@@ -17,6 +17,7 @@ pub struct Config {
     pub emulation: Emulation,
     pub audio: Audio,
     pub input: Input,
+    pub paths: PathSettings,
     /// Per-system settings: `[systems.gb] palette = "pocket"`. Keys and
     /// values come from each system's `SystemSettings` schema.
     pub systems: BTreeMap<String, BTreeMap<String, String>>,
@@ -27,6 +28,16 @@ pub struct Config {
 pub struct General {
     /// Save the game's state on exit and restore it on the next launch.
     pub auto_resume: bool,
+}
+
+/// Extra folders. Saves, states and screenshots always use the data folder.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PathSettings {
+    /// Firmware collections to search, before the built-in `bios` folder.
+    /// Files are found by name anywhere up to two folder levels deep, so
+    /// existing collections work as they are: `bios = ["L:/library/bios"]`.
+    pub bios: Vec<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

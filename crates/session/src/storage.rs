@@ -16,6 +16,8 @@ pub struct Paths {
     pub saves: PathBuf,
     pub states: PathBuf,
     pub screenshots: PathBuf,
+    /// Firmware, one folder per system: `bios/gb/dmg_boot.bin`.
+    pub bios: PathBuf,
 }
 
 impl Paths {
@@ -26,6 +28,7 @@ impl Paths {
             saves: data_dir.join("saves"),
             states: data_dir.join("states"),
             screenshots: data_dir.join("screenshots"),
+            bios: data_dir.join("bios"),
         }
     }
 }

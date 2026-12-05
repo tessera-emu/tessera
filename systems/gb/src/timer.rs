@@ -11,12 +11,18 @@
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
+/// The counter bit whose falling edge clocks the APU frame sequencer (512 Hz).
+const APU_BIT: u16 = 1 << 12;
+
 #[derive(Debug, Clone, Default)]
 pub struct Timer {
     counter: u16,
     tima: u8,
     tma: u8,
     tac: u8,
+    /// Falling edges of counter bit 12 (DIV bit 4) not yet passed on to the
+    /// APU, which clocks its frame sequencer from them.
+    apu_events: u32,
 }
 
 impl Timer {
@@ -53,12 +59,21 @@ impl Timer {
         // point of view; stepping per M-cycle keeps edge detection exact.
         for _ in 0..cycles / 4 {
             let before = self.signal();
+            let apu_bit = self.counter & APU_BIT != 0;
             self.counter = self.counter.wrapping_add(4);
+            if apu_bit && self.counter & APU_BIT == 0 {
+                self.apu_events += 1;
+            }
             if before && !self.signal() {
                 irq |= self.increment_tima();
             }
         }
         irq
+    }
+
+    /// Frame-sequencer clocks for the APU since the last call.
+    pub fn take_apu_events(&mut self) -> u32 {
+        std::mem::take(&mut self.apu_events)
     }
 
     pub fn read(&self, addr: u16) -> u8 {
@@ -74,7 +89,12 @@ impl Timer {
     pub fn write(&mut self, addr: u16, value: u8) -> bool {
         let before = self.signal();
         match addr {
-            0xFF04 => self.counter = 0,
+            0xFF04 => {
+                if self.counter & APU_BIT != 0 {
+                    self.apu_events += 1;
+                }
+                self.counter = 0;
+            }
             0xFF05 => self.tima = value,
             0xFF06 => self.tma = value,
             _ => self.tac = value & 0b111,

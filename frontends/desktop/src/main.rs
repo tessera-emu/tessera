@@ -107,6 +107,8 @@ fn main() -> Result<()> {
 
         let now = Instant::now();
         session.update(now - last, &pad, &mut audio);
+        let rumble = if session.status() == Status::Paused { 0.0 } else { session.system().rumble() };
+        input.set_rumble(rumble);
         last = now;
 
         for notice in session.take_notices() {

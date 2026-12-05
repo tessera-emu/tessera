@@ -1,9 +1,11 @@
 //! The Game Boy memory map: cartridge, RAM, and the I/O registers that
-//! exist so far (joypad, serial, timer, interrupt flags, PPU, OAM DMA).
+//! exist so far (joypad, serial, timer, interrupt flags, PPU, OAM DMA, APU,
+//! boot ROM overlay).
 
 use tessera_core::{Bus, StateError, StateReader, StateWriter};
 use tessera_cpu::sm83::irq;
 
+use crate::apu::Apu;
 use crate::cartridge::Cartridge;
 use crate::ppu::Ppu;
 use crate::timer::Timer;
@@ -11,6 +13,7 @@ use crate::timer::Timer;
 pub(crate) struct Memory {
     pub cart: Option<Cartridge>,
     pub ppu: Ppu,
+    pub apu: Apu,
     pub wram: Box<[u8; 0x2000]>,
     /// Backing store for I/O registers without dedicated logic yet.
     io: [u8; 0x80],
@@ -27,6 +30,9 @@ pub(crate) struct Memory {
     pub serial_out: Vec<u8>,
     /// Total T-cycles elapsed; mirrors the scheduler's clock.
     pub cycle: u64,
+    /// Boot ROM overlaid on 0x0000-0x00FF until the game writes 0xFF50.
+    boot_rom: Option<Box<[u8; 256]>>,
+    boot_mapped: bool,
 }
 
 impl Memory {
@@ -34,6 +40,7 @@ impl Memory {
         Self {
             cart,
             ppu: Ppu::new(),
+            apu: Apu::post_boot(),
             wram: Box::new([0; 0x2000]),
             io: [0; 0x80],
             hram: [0; 0x7F],
@@ -44,7 +51,25 @@ impl Memory {
             joypad: 0,
             serial_out: Vec::new(),
             cycle: 0,
+            boot_rom: None,
+            boot_mapped: false,
         }
+    }
+
+    /// Power-on state for running a boot ROM: everything off and zeroed, as
+    /// the boot ROM expects to find it.
+    pub fn with_boot_rom(cart: Option<Cartridge>, boot: Box<[u8; 256]>) -> Self {
+        let mut m = Self::new(cart);
+        m.apu = Apu::new();
+        m.timer = Timer::default();
+        m.ppu.write(0xFF40, 0);
+        m.ppu.write(0xFF47, 0);
+        // Turning the LCD off presents a blank frame; not wanted at power-on.
+        m.ppu.take_frame_ready();
+        m.iflag = 0xE0;
+        m.boot_rom = Some(boot);
+        m.boot_mapped = true;
+        m
     }
 
     pub fn request_interrupt(&mut self, mask: u8) {
@@ -57,8 +82,13 @@ impl Memory {
         if self.timer.tick(cycles) {
             self.request_interrupt(irq::TIMER);
         }
+        let frame_steps = self.timer.take_apu_events();
+        self.apu.tick(cycles, frame_steps);
         let irqs = self.ppu.tick(cycles);
         self.request_interrupt(irqs);
+        if let Some(cart) = &mut self.cart {
+            cart.tick(cycles);
+        }
     }
 
     /// OAM DMA: copy 160 bytes from `page << 8` into OAM. Done instantly;
@@ -91,6 +121,8 @@ impl Memory {
         w.u8(self.iflag);
         w.u8(self.joyp_select);
         self.timer.save(w);
+        self.apu.save(w);
+        w.bool(self.boot_mapped);
         w.u64(self.cycle);
         if let Some(c) = &self.cart {
             c.save(w);
@@ -106,6 +138,8 @@ impl Memory {
         self.iflag = r.u8()?;
         self.joyp_select = r.u8()?;
         self.timer.load(r)?;
+        self.apu.load(r)?;
+        self.boot_mapped = r.bool()? && self.boot_rom.is_some();
         self.cycle = r.u64()?;
         if let Some(c) = &mut self.cart {
             c.load(r)?;
@@ -121,6 +155,12 @@ impl Bus for Memory {
 
     fn peek8(&self, addr: u64) -> u8 {
         let a = addr as u16;
+        if self.boot_mapped
+            && a < 0x100
+            && let Some(boot) = &self.boot_rom
+        {
+            return boot[a as usize];
+        }
         match a {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => self.cart.as_ref().map_or(0xFF, |c| c.read(a)),
             0x8000..=0x9FFF => self.ppu.vram[(a - 0x8000) as usize],
@@ -132,6 +172,7 @@ impl Bus for Memory {
             0xFF02 => self.io[0x02] | 0x7E,
             0xFF04..=0xFF07 => self.timer.read(a),
             0xFF0F => self.iflag | 0xE0,
+            0xFF10..=0xFF3F => self.apu.read(a),
             0xFF40..=0xFF45 | 0xFF47..=0xFF4B => self.ppu.read(a),
             0xFF01..=0xFF7F => self.io[(a - 0xFF00) as usize],
             0xFF80..=0xFFFE => self.hram[(a - 0xFF80) as usize],
@@ -172,6 +213,12 @@ impl Bus for Memory {
                 }
             }
             0xFF0F => self.iflag = value & 0x1F,
+            0xFF10..=0xFF3F => self.apu.write(a, value),
+            0xFF50 => {
+                if value != 0 {
+                    self.boot_mapped = false;
+                }
+            }
             0xFF40..=0xFF45 | 0xFF47..=0xFF4B => {
                 let irqs = self.ppu.write(a, value);
                 self.request_interrupt(irqs);

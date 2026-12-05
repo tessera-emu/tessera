@@ -55,6 +55,18 @@ fast-forward. Config lives in `%APPDATA%\tessera` on Windows
 (`~/.config/tessera` on Linux), and saves, states and screenshots go in the
 platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
 
+Firmware is found by file name in the data folder's `bios` folder and in
+any collections listed in `config.toml`, up to two folder levels deep, so
+an existing collection works as it is:
+
+```toml
+[paths]
+bios = ['L:\library\bios']
+```
+
+The Game Boy boot ROM (`dmg_boot.bin` or `gb_bios.bin`) is optional and
+plays the startup logo.
+
 ## Targets
 
 `x86_64` and `aarch64` on Windows and Linux, `aarch64` macOS (via MoltenVK),

@@ -1,5 +1,6 @@
 //! The emulation session: one loaded game plus everything around it.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use tessera_core::{Framebuffer, InputState, StateReader, StateWriter, System, SystemInfo};
@@ -84,6 +85,9 @@ impl Session {
                 }
             }
         }
+        let mut bios_roots = config.paths.bios.clone();
+        bios_roots.push(paths.bios.clone());
+        load_bios(system.as_mut(), info.id, &bios_roots);
 
         let rewind_capacity = if config.emulation.rewind_seconds == 0 {
             0
@@ -420,6 +424,64 @@ impl Session {
             && let Err(e) = self.save_to(Slot::Auto)
         {
             log::error!("auto-save failed: {e}");
+        }
+    }
+}
+
+/// Folders to search for firmware under one collection root, best first:
+/// `<root>/<system id>`, `<root>`, then every folder up to two levels deep
+/// (sorted, so the choice is stable). Collections are organised every way
+/// imaginable ("Nintendo - Gameboy", "gb", flat), so names decide, not
+/// folder layout.
+fn bios_search_dirs(root: &Path, system_id: &str) -> Vec<PathBuf> {
+    let subdirs = |dir: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        v.sort();
+        v
+    };
+    let mut dirs = vec![root.join(system_id), root.to_path_buf()];
+    for level1 in subdirs(root) {
+        let level2 = subdirs(&level1);
+        dirs.push(level1);
+        dirs.extend(level2);
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
+    dirs
+}
+
+/// Install every firmware file the system lists, from the first matching
+/// file in `roots` that the system accepts. A file under a known name with
+/// the wrong size or contents is skipped with a warning, and the search
+/// continues.
+fn load_bios(system: &mut dyn System, system_id: &str, roots: &[PathBuf]) {
+    for bios in system.bios_files() {
+        let names: Vec<&str> = std::iter::once(bios.file_name).chain(bios.alt_names.iter().copied()).collect();
+        let candidates = roots
+            .iter()
+            .filter(|r| r.is_dir())
+            .flat_map(|r| bios_search_dirs(r, system_id))
+            .flat_map(|dir| names.iter().map(move |n| dir.join(n)).collect::<Vec<_>>())
+            .filter(|p| p.is_file());
+        let mut found = false;
+        for path in candidates {
+            match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|d| system.load_bios(bios.file_name, &d)) {
+                Ok(()) => {
+                    log::info!("firmware: {}", path.display());
+                    found = true;
+                    break;
+                }
+                Err(e) => log::warn!("skipping {}: {e}", path.display()),
+            }
+        }
+        if !found && bios.required {
+            log::error!("missing required firmware {} ({})", bios.file_name, bios.description);
         }
     }
 }

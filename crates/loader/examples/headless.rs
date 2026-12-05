@@ -1,10 +1,10 @@
 //! Run a game with no window or audio, for debugging and benchmarking.
 //!
 //!     cargo run --release -p tessera-loader --example headless -- <file> [frames]
-//!         [--png out.png] [--press <button>@<frame>]...
+//!         [--png out.png] [--wav out.wav] [--bios file] [--press <button>@<frame>]...
 //!
 //! Reports emulation speed, any serial output, and whether the CPU locked up.
-//! `--png` saves the last frame. `--press start@300` holds a button for 6
+//! `--png` saves the last frame. `--wav` records the audio (16-bit stereo). `--press start@300` holds a button for 6
 //! frames starting at frame 300 (buttons: up down left right a b start select).
 
 use std::time::Instant;
@@ -35,16 +35,42 @@ fn save_png(fb: &Framebuffer, path: &str) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+/// Write interleaved stereo f32 samples as a 16-bit PCM WAV file.
+fn save_wav(samples: &[f32], rate: u32, path: &str) -> std::io::Result<()> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 4).to_le_bytes());
+    out.extend_from_slice(&4u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        out.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    std::fs::write(path, out)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut path = None;
     let mut frames: u32 = 600;
     let mut png_out = None;
+    let mut wav_out = None;
+    let mut bios = None;
     let mut presses: Vec<(Button, u32)> = Vec::new();
 
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--png" => png_out = Some(args.next().ok_or("--png needs a path")?),
+            "--wav" => wav_out = Some(args.next().ok_or("--wav needs a path")?),
+            "--bios" => bios = Some(args.next().ok_or("--bios needs a path")?),
             "--press" => {
                 let spec = args.next().ok_or("--press needs button@frame")?;
                 let (b, f) = spec.split_once('@').ok_or("expected button@frame")?;
@@ -54,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => frames = a.parse()?,
         }
     }
-    let path = path.ok_or("usage: headless <file> [frames] [--png out.png] [--press button@frame]")?;
+    let path = path.ok_or("usage: headless <file> [frames] [--png out.png] [--wav out.wav] [--press button@frame]")?;
 
     let name = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
     let file = unpack(&name, std::fs::read(&path)?)?;
@@ -64,8 +90,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         SystemKind::GameBoy => {
             let cart = tessera_gb::Cartridge::from_bytes(file.data)?;
             let h = &cart.header;
-            println!("cart: {:?}, {}, {} ROM banks, {} KiB RAM", h.title, h.mapper_name(), h.rom_banks, h.ram_bytes / 1024);
+            println!("cart: {:?}, {}, {} ROM banks, {} KiB RAM", h.title, cart.mapper_name(), h.rom_banks, h.ram_bytes / 1024);
             let mut gb = tessera_gb::GameBoy::new(Some(cart));
+            if let Some(path) = &bios {
+                let name = gb.bios_files()[0].file_name;
+                gb.load_bios(name, &std::fs::read(path)?)?;
+                println!("booting through {path}");
+            }
+            let mut audio = Vec::new();
             let start = Instant::now();
             for frame in 0..frames {
                 let mut input = InputState::default();
@@ -75,6 +107,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 gb.run_frame(&input);
+                if wav_out.is_some() {
+                    gb.drain_audio(&mut audio);
+                } else {
+                    gb.drain_audio(&mut Vec::new());
+                }
             }
             let secs = start.elapsed().as_secs_f64();
             let fps = gb.info().frame_rate;
@@ -85,6 +122,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match gb.cpu_error() {
                 Some(e) => println!("CPU LOCKED: {e:?}"),
                 None => println!("CPU still running"),
+            }
+            if let Some(out) = wav_out {
+                save_wav(&audio, gb.info().audio_sample_rate, &out)?;
+                let peak = audio.iter().fold(0f32, |m, v| m.max(v.abs()));
+                println!("saved {out} ({:.1} s, peak {peak:.2})", audio.len() as f64 / 2.0 / gb.info().audio_sample_rate as f64);
             }
             if let Some(out) = png_out {
                 save_png(gb.framebuffer(), &out)?;

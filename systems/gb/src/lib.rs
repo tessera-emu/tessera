@@ -1,10 +1,12 @@
 //! Nintendo Game Boy (DMG).
 //!
 //! Implemented: complete SM83 CPU, interrupts, timer, joypad, serial output,
-//! PPU (background, window, sprites, STAT/VBlank interrupts), OAM DMA,
-//! ROM-only and MBC1 cartridges, save states.
-//! Not yet: APU (silence is produced), MBC2/3/5, Game Boy Color.
+//! PPU (background, window, sprites, STAT/VBlank interrupts), OAM DMA, APU
+//! (all four channels), ROM-only/MBC1/MBC2/MBC3+RTC/MBC5+rumble cartridges,
+//! optional boot ROM, save states.
+//! Not yet: Game Boy Color.
 
+mod apu;
 mod cartridge;
 mod memory;
 mod ppu;
@@ -15,7 +17,7 @@ pub use ppu::{DMG_SHADES, PALETTES};
 
 use memory::Memory;
 use tessera_core::{
-    Button, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System,
+    BiosFile, Button, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System,
     SystemInfo,
 };
 use tessera_cpu::sm83::{Cpu, StepError, irq};
@@ -30,7 +32,7 @@ pub const CYCLES_PER_FRAME: u64 = CYCLES_PER_LINE * 154;
 pub const AUDIO_RATE: u32 = 48_000;
 
 const STATE_TAG: [u8; 4] = *b"GB  ";
-const STATE_VERSION: u16 = 3;
+const STATE_VERSION: u16 = 4;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -43,28 +45,54 @@ const BUTTONS: &[(Button, &str)] = &[
     (Button::Start, "Start"),
 ];
 
-const SETTINGS: &[SettingDef] = &[SettingDef {
+const SETTINGS: &[SettingDef] = &[
+    SettingDef {
     key: "palette",
     label: "Screen palette",
     description: "Colours used for the four shades of the monochrome screen.",
     kind: SettingKind::Choice(&[("dmg", "Original (green)"), ("pocket", "Pocket (grey)"), ("grey", "Greyscale")]),
     default: "dmg",
+    },
+    SettingDef {
+        key: "boot_rom",
+        label: "Startup animation",
+        description: "Run the boot ROM (the scrolling logo) before the game, if dmg_boot.bin is installed.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+];
+
+const BIOS: &[BiosFile] = &[BiosFile {
+    file_name: "dmg_boot.bin",
+    alt_names: &["gb_bios.bin", "dmg0_boot.bin", "dmg_rom.bin"],
+    description: "Game Boy boot ROM (startup logo). Optional.",
+    size: 256,
+    required: false,
 }];
 
 pub struct GameBoy {
     cpu: Cpu,
     mem: Memory,
     frame_count: u64,
-    /// Fractional audio sample accumulator so long-run sample count is exact.
-    audio_phase: u64,
-    audio: Vec<f32>,
     /// Index into [`PALETTES`]; kept across resets.
     palette: usize,
+    boot_rom: Option<Box<[u8; 256]>>,
+    use_boot_rom: bool,
+    /// Rumble motor duty over the last frame.
+    rumble: f32,
 }
 
 impl GameBoy {
     pub fn new(cart: Option<Cartridge>) -> Self {
-        Self { cpu: Cpu::new(), mem: Memory::new(cart), frame_count: 0, audio_phase: 0, audio: Vec::new(), palette: 0 }
+        Self {
+            cpu: Cpu::new(),
+            mem: Memory::new(cart),
+            frame_count: 0,
+            palette: 0,
+            boot_rom: None,
+            use_boot_rom: true,
+            rumble: 0.0,
+        }
     }
 
     pub fn cartridge(&self) -> Option<&Cartridge> {
@@ -85,15 +113,6 @@ impl GameBoy {
     /// Total T-cycles emulated since power-on.
     pub fn cycles(&self) -> u64 {
         self.mem.cycle
-    }
-
-    /// Silence until the APU exists, at a sample count exactly matching the
-    /// emulated time so frontends' audio sync behaves like it will later.
-    fn generate_silence(&mut self, cycles: u64) {
-        self.audio_phase += AUDIO_RATE as u64 * cycles;
-        let n = self.audio_phase / CLOCK_HZ;
-        self.audio_phase %= CLOCK_HZ;
-        self.audio.extend(std::iter::repeat_n(0.0, n as usize * 2));
     }
 
     /// Map abstract buttons onto the DMG pad. Nintendo's A is the right face
@@ -149,7 +168,7 @@ impl System for GameBoy {
                 break;
             }
         }
-        self.generate_silence(self.mem.cycle - start);
+        self.rumble = self.mem.cart.as_mut().map_or(0.0, Cartridge::take_rumble);
         self.frame_count += 1;
     }
 
@@ -158,7 +177,7 @@ impl System for GameBoy {
     }
 
     fn drain_audio(&mut self, out: &mut Vec<f32>) {
-        out.append(&mut self.audio);
+        self.mem.apu.drain(out);
     }
 
     fn save_state(&self, w: &mut StateWriter) {
@@ -202,22 +221,32 @@ impl System for GameBoy {
     }
 
     fn reset(&mut self) {
-        // Power cycling keeps cartridge RAM (it's battery-backed) and settings.
+        // Power cycling keeps cartridge RAM (it's battery-backed), settings
+        // and the boot ROM.
         let cart = self.mem.cart.take();
-        let palette = self.palette;
-        *self = Self::new(cart);
-        self.palette = palette;
-        self.mem.ppu.set_shades(PALETTES[palette].2);
+        let fresh = Self::new(None);
+        let old = std::mem::replace(self, fresh);
+        self.palette = old.palette;
+        self.use_boot_rom = old.use_boot_rom;
+        self.boot_rom = old.boot_rom;
+        match &self.boot_rom {
+            Some(boot) if self.use_boot_rom => {
+                self.mem = Memory::with_boot_rom(cart, boot.clone());
+                // The boot ROM starts from all-zero registers at 0x0000.
+                self.cpu = Cpu::default();
+            }
+            _ => self.mem = Memory::new(cart),
+        }
+        self.mem.ppu.set_shades(PALETTES[self.palette].2);
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
-        let cart = self.mem.cart.as_ref()?;
-        (cart.header.has_battery() && !cart.ram().is_empty()).then(|| cart.ram().to_vec())
+        self.mem.cart.as_ref()?.battery_data()
     }
 
     fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
         match self.mem.cart.as_mut() {
-            Some(cart) if cart.header.has_battery() => cart.load_ram(data),
+            Some(cart) if cart.header.has_battery() => cart.load_battery_data(data),
             _ => Err("this cartridge has no battery-backed RAM".into()),
         }
     }
@@ -291,8 +320,34 @@ impl System for GameBoy {
                 self.mem.ppu.set_shades(PALETTES[i].2);
                 Ok(())
             }
+            "boot_rom" => {
+                self.use_boot_rom = value == "true";
+                Ok(())
+            }
             _ => Err(format!("unknown setting {key:?}")),
         }
+    }
+
+    fn bios_files(&self) -> &'static [BiosFile] {
+        BIOS
+    }
+
+    fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
+        if file_name != BIOS[0].file_name {
+            return Err(format!("{file_name} is not a Game Boy firmware file"));
+        }
+        let boot: Box<[u8; 256]> = data
+            .to_vec()
+            .into_boxed_slice()
+            .try_into()
+            .map_err(|_| format!("{file_name} is {} bytes; the DMG boot ROM is 256 bytes", data.len()))?;
+        self.boot_rom = Some(boot);
+        self.reset();
+        Ok(())
+    }
+
+    fn rumble(&self) -> f32 {
+        self.rumble
     }
 }
 
@@ -394,5 +449,84 @@ mod tests {
         other.run_frame(&InputState::default());
         assert_eq!(other.cycles(), gb.cycles());
         assert_eq!(other.framebuffer().pixels, gb.framebuffer().pixels);
+    }
+
+    /// A stand-in boot ROM: `LD A,1`, NOPs, then `LDH (0x50),A` in the last
+    /// two bytes, so it unmaps itself and falls through to 0x0100 like the
+    /// real one.
+    fn fake_boot_rom() -> Vec<u8> {
+        let mut boot = vec![0u8; 256];
+        boot[0] = 0x3E;
+        boot[1] = 0x01;
+        boot[0xFE] = 0xE0;
+        boot[0xFF] = 0x50;
+        boot
+    }
+
+    #[test]
+    fn boot_rom_runs_then_unmaps() {
+        use tessera_core::Bus;
+        let mut gb = GameBoy::new(Some(battery_cart()));
+        assert!(gb.load_bios("dmg_boot.bin", &[0; 10]).is_err(), "wrong size");
+        assert!(gb.load_bios("cgb_boot.bin", &fake_boot_rom()).is_err(), "wrong name");
+        gb.load_bios("dmg_boot.bin", &fake_boot_rom()).unwrap();
+        assert_eq!(gb.cpu.regs.pc, 0);
+        assert_eq!(gb.mem.peek8(0x0000), 0x3E, "boot ROM overlays the cartridge");
+        gb.run_frame(&InputState::default());
+        assert_eq!(gb.mem.peek8(0x0000), 0x00, "unmapped after the write to 0xFF50");
+        assert!(gb.cpu.regs.pc >= 0x100);
+    }
+
+    #[test]
+    fn boot_rom_can_be_turned_off() {
+        let mut gb = GameBoy::new(None);
+        gb.apply_setting("boot_rom", "false").unwrap();
+        gb.load_bios("dmg_boot.bin", &fake_boot_rom()).unwrap();
+        assert_eq!(gb.cpu.regs.pc, 0x100, "skips straight to the game");
+    }
+
+    #[test]
+    fn games_make_sound() {
+        // Program: power on, full volume, channel 2 at 50% duty, trigger, loop.
+        let mut rom = vec![0u8; 0x8000];
+        let prog: &[u8] = &[
+            0x3E, 0x80, 0xE0, 0x26, // NR52 = 0x80
+            0x3E, 0x77, 0xE0, 0x24, // NR50 = 0x77
+            0x3E, 0xFF, 0xE0, 0x25, // NR51 = 0xFF
+            0x3E, 0x80, 0xE0, 0x16, // NR21: 50% duty
+            0x3E, 0xF0, 0xE0, 0x17, // NR22: volume 15
+            0x3E, 0xD6, 0xE0, 0x18, // NR23
+            0x3E, 0x86, 0xE0, 0x19, // NR24: trigger
+            0x18, 0xFE, // JR -2
+        ];
+        rom[0x100..0x104].copy_from_slice(&[0x00, 0xC3, 0x50, 0x01]);
+        rom[0x150..0x150 + prog.len()].copy_from_slice(prog);
+        rom[0x14D] = rom[0x134..=0x14C].iter().fold(0u8, |a, &b| a.wrapping_sub(b).wrapping_sub(1));
+        let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()));
+        let mut out = Vec::new();
+        for _ in 0..30 {
+            gb.run_frame(&InputState::default());
+        }
+        gb.drain_audio(&mut out);
+        let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.1, "peak {peak}");
+    }
+
+    #[test]
+    fn mbc3_clock_survives_save_states() {
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x147] = 0x10; // MBC3 + timer + RAM + battery
+        rom[0x149] = 0x02;
+        rom[0x14D] = rom[0x134..=0x14C].iter().fold(0u8, |a, &b| a.wrapping_sub(b).wrapping_sub(1));
+        let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom.clone()).unwrap()));
+        for _ in 0..61 {
+            gb.run_frame(&InputState::default()); // ~1 s: the clock ticks once
+        }
+        let mut w = StateWriter::new();
+        gb.save_state(&mut w);
+        let bytes = w.into_bytes();
+        let mut other = GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()));
+        other.load_state(&mut StateReader::new(&bytes)).unwrap();
+        assert_eq!(other.battery_save().unwrap()[..0x2000 + 40], gb.battery_save().unwrap()[..0x2000 + 40]);
     }
 }

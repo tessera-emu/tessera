@@ -30,6 +30,7 @@ const PAD_CODES: &[(Pad, &str)] = &[
 pub struct SdlInput {
     subsystem: GamepadSubsystem,
     pads: Vec<Gamepad>,
+    last_rumble: f32,
 }
 
 /// Analog values read alongside the digital codes.
@@ -42,7 +43,7 @@ pub struct Analog {
 
 impl SdlInput {
     pub fn new(subsystem: GamepadSubsystem) -> Self {
-        Self { subsystem, pads: Vec::new() }
+        Self { subsystem, pads: Vec::new(), last_rumble: 0.0 }
     }
 
     pub fn gamepad_added(&mut self, id: JoystickId) {
@@ -57,6 +58,20 @@ impl SdlInput {
 
     pub fn gamepad_removed(&mut self, id: JoystickId) {
         self.pads.retain(|p| p.id().ok() != Some(id));
+    }
+
+    /// Drive every connected pad's motors (0..=1). Called once per frame;
+    /// each call lasts a little longer than a frame so the motor runs
+    /// continuously while the game keeps it on.
+    pub fn set_rumble(&mut self, strength: f32) {
+        if strength == 0.0 && self.last_rumble == 0.0 {
+            return;
+        }
+        self.last_rumble = strength;
+        let level = (strength.clamp(0.0, 1.0) * u16::MAX as f32) as u16;
+        for pad in &mut self.pads {
+            let _ = pad.set_rumble(level, level, 100);
+        }
     }
 
     /// Codes for everything currently held, plus analog positions. All

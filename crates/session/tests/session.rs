@@ -204,3 +204,45 @@ fn slot_selection_wraps() {
     assert_eq!(s.slot(), 1);
     assert!(s.hotkey(Action::Quit, true));
 }
+
+#[test]
+fn boot_rom_is_loaded_from_the_bios_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    // Writes 0x42 to 0xC000, then unmaps itself like the real boot ROM.
+    let mut boot = vec![0u8; 256];
+    boot[..5].copy_from_slice(&[0x3E, 0x42, 0xEA, 0x00, 0xC0]);
+    boot[0xFE..].copy_from_slice(&[0xE0, 0x50]);
+    std::fs::create_dir_all(dir.path().join("bios/gb")).unwrap();
+    std::fs::write(dir.path().join("bios/gb/dmg_boot.bin"), boot).unwrap();
+
+    let mut s = open(dir.path(), no_resume());
+    let mut audio = NullAudio::default();
+    run_frames(&mut s, &mut audio, 2);
+    let mut b = [0u8];
+    assert!(s.system().read_memory("wram", 0, &mut b));
+    assert_eq!(b[0], 0x42, "the boot ROM ran");
+}
+
+#[test]
+fn boot_rom_is_found_in_an_existing_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let mut boot = vec![0u8; 256];
+    boot[..5].copy_from_slice(&[0x3E, 0x42, 0xEA, 0x00, 0xC0]);
+    boot[0xFE..].copy_from_slice(&[0xE0, 0x50]);
+    // A wrong-size file under the main name is found first and skipped; the
+    // real one sits under an alternative name in a descriptive folder.
+    std::fs::create_dir_all(library.join("Misc")).unwrap();
+    std::fs::write(library.join("Misc/dmg_boot.bin"), [0u8; 100]).unwrap();
+    std::fs::create_dir_all(library.join("Nintendo - Gameboy")).unwrap();
+    std::fs::write(library.join("Nintendo - Gameboy/gb_bios.bin"), boot).unwrap();
+
+    let mut cfg = no_resume();
+    cfg.paths.bios = vec![library];
+    let mut s = open(dir.path(), cfg);
+    let mut audio = NullAudio::default();
+    run_frames(&mut s, &mut audio, 2);
+    let mut b = [0u8];
+    assert!(s.system().read_memory("wram", 0, &mut b));
+    assert_eq!(b[0], 0x42, "the boot ROM from the collection ran");
+}

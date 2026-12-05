@@ -112,4 +112,39 @@ pub trait System {
     fn apply_setting(&mut self, key: &str, _value: &str) -> Result<(), String> {
         Err(format!("unknown setting {key:?}"))
     }
+
+    // ----- BIOS / firmware --------------------------------------------------
+
+    /// Firmware files this system can use. Users supply them; frontends look
+    /// for them by file name in the system's BIOS folder.
+    fn bios_files(&self) -> &'static [BiosFile] {
+        &[]
+    }
+
+    /// Install a firmware file listed by [`System::bios_files`]. Takes effect
+    /// immediately (the system resets onto it).
+    fn load_bios(&mut self, file_name: &str, _data: &[u8]) -> Result<(), String> {
+        Err(format!("{file_name} is not a firmware file for this system"))
+    }
+
+    // ----- feedback -----------------------------------------------------------
+
+    /// Controller rumble strength over the last frame, 0.0 to 1.0.
+    fn rumble(&self) -> f32 {
+        0.0
+    }
+}
+
+/// A firmware file a system can use.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BiosFile {
+    /// Expected file name, e.g. `"dmg_boot.bin"`.
+    pub file_name: &'static str,
+    /// Other names the same file commonly goes by in BIOS collections.
+    pub alt_names: &'static [&'static str],
+    pub description: &'static str,
+    /// Exact size in bytes.
+    pub size: usize,
+    /// Whether games can't run without it.
+    pub required: bool,
 }

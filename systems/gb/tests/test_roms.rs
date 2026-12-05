@@ -1,5 +1,6 @@
-//! Runs serial-reporting test ROMs (Blargg's `cpu_instrs`, `instr_timing`,
-//! etc.) headlessly and checks for "Passed".
+//! Runs Blargg-style test ROMs headlessly. Results are read from the serial
+//! port (`cpu_instrs`, `instr_timing`) or from the signature block in
+//! cartridge RAM at 0xA000 (`dmg_sound`, `mem_timing-2`).
 //!
 //! Test ROMs are not redistributed with Tessera. Put them under
 //! `test-roms/gb/` at the workspace root (any nesting), or point
@@ -39,6 +40,20 @@ enum Outcome {
     Failed(String),
 }
 
+/// The 0xA000 protocol: bytes 1-3 are DE B0 61 once the ROM is reporting,
+/// byte 0 is 0x80 while running and the result code (0 = pass) after, and
+/// the text log starts at byte 4, NUL-terminated.
+fn ram_result(gb: &GameBoy) -> Option<(u8, String)> {
+    let mut head = [0u8; 4];
+    if !gb.read_memory("cart_ram", 0, &mut head) || head[1..] != [0xDE, 0xB0, 0x61] || head[0] == 0x80 {
+        return None;
+    }
+    let mut text = vec![0u8; 0x1000];
+    gb.read_memory("cart_ram", 4, &mut text);
+    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+    Some((head[0], String::from_utf8_lossy(&text[..end]).into_owned()))
+}
+
 fn run(path: &Path) -> Outcome {
     let cart = match Cartridge::from_bytes(std::fs::read(path).unwrap()) {
         Ok(c) => c,
@@ -58,6 +73,10 @@ fn run(path: &Path) -> Outcome {
                 gb.run_frame(&input);
             }
             return Outcome::Failed(String::from_utf8_lossy(gb.serial_output()).into_owned());
+        }
+        if let Some((code, text)) = ram_result(&gb) {
+            return if code == 0 { Outcome::Passed } else { Outcome::Failed(format!("result {code}
+{text}")) };
         }
         if let Some(e) = gb.cpu_error() {
             return Outcome::Failed(format!("CPU locked: {e:?}\nserial: {out}"));

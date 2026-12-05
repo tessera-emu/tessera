@@ -70,13 +70,18 @@ battery saves, state slots, rewind and fast-forward working from hotkeys.
 Needed before the GUI is worth polishing: games without sound or saves
 don't feel finished.
 
-- [ ] APU: 2 pulse channels with sweep and envelope, wave channel, noise channel, frame sequencer on the scheduler, band-limited synthesis
-- [ ] MBC2, MBC3 + real-time clock (persisted, advances while the game is closed), MBC5 (+ rumble)
-- [ ] MBC1 multicart detection
-- [ ] Optional user-supplied boot ROM
+- [x] APU: 2 pulse channels with sweep and envelope, wave channel, noise channel, frame sequencer clocked from DIV, length/sweep/power-off quirks, output capacitor high-pass
+- [~] Synthesis: event-stepped channels, each sample the exact average over its time slice (box filter). A windowed-sinc band-limited synthesizer can replace it if aliasing is audible on high notes
+- [ ] Wave-RAM access glitches and envelope "zombie mode" (needed for full `dmg_sound` passes)
+- [x] MBC2, MBC3 + real-time clock (runs on emulated time; `.sav` uses the VBA-M/BGB/mGBA 48-byte clock block and catches up on real time since the save), MBC30, MBC5 + rumble (wired to gamepad motors)
+- [x] MBC1 multicart detection
+- [x] Optional user-supplied boot ROM (`bios/gb/dmg_boot.bin`, can be turned off per system)
+- [ ] Verify against Blargg's `dmg_sound` (the test harness reads its cart-RAM results)
+- [ ] Speed: emulation dropped from ~75× to ~43× real time with the APU running. Fine on desktop; profile before Android
 
 **Exit criteria:** commercial ROM-only, MBC1, MBC3 and MBC5 games boot
-with sound and keep their saves across restarts.
+with sound and keep their saves across restarts. *(MBC1 confirmed with a
+commercial game; MBC2/3/5 so far only with synthetic test cartridges.)*
 
 ---
 
