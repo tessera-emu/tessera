@@ -1,0 +1,19 @@
+//! CPU front ends shared across systems.
+//!
+//! Each family is implemented once and reused by every console that has it:
+//!
+//! | Module    | Used by                                         | Status  |
+//! |-----------|-------------------------------------------------|---------|
+//! | `sm83`    | Game Boy / Game Boy Color                       | started |
+//! | `mos6502` | NES                                             | planned |
+//! | `m68k`    | Genesis, Saturn (sub), Neo Geo                  | planned |
+//! | `mips`    | PS1, N64, PS2 (EE + IOP), PSP                   | planned |
+//! | `arm`     | GBA, DS, 3DS                                    | planned |
+//! | `sh`      | Saturn (SH-2), Dreamcast (SH-4)                 | planned |
+//! | `ppc`     | GameCube, Wii, Wii U, Xbox 360, PS3 PPU         | planned |
+//! | `x86`     | Original Xbox                                   | planned |
+//!
+//! Older CPUs run as interpreters. From PS1 onward, front ends will also
+//! lower guest code into the shared IR in `tessera-jit` for recompilation.
+
+pub mod sm83;

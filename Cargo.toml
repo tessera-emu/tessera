@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/platform",
+    "crates/cpu",
+    "crates/jit",
+    "crates/gpu",
+    "crates/loader",
+    "systems/gb",
+    "frontends/desktop",
+]
+default-members = ["frontends/desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/OWNER/tessera"
+rust-version = "1.88"
+
+[workspace.dependencies]
+tessera-core = { path = "crates/core" }
+tessera-platform = { path = "crates/platform" }
+tessera-cpu = { path = "crates/cpu" }
+tessera-jit = { path = "crates/jit" }
+tessera-gpu = { path = "crates/gpu" }
+tessera-gb = { path = "systems/gb" }
+tessera-loader = { path = "crates/loader" }
+
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+ash = "0.38"
+ash-window = "0.13"
+raw-window-handle = { version = "0.6", features = ["std"] }
+sdl3 = "0.23"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[profile.dev]
+# Emulators are unusably slow at opt-level 0; keep debug info but optimize.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

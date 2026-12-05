@@ -1,0 +1,8 @@
+[package]
+name = "tessera-core"
+description = "Platform-agnostic emulation core: scheduler, bus, system trait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

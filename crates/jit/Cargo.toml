@@ -1,0 +1,10 @@
+[package]
+name = "tessera-jit"
+description = "Shared IR and Cranelift-based dynamic recompiler (placeholder)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# cranelift-codegen / cranelift-frontend / cranelift-jit will be added
+# once the first JIT-backed system (PS1) begins.

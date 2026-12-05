@@ -1,0 +1,15 @@
+[package]
+name = "tessera-loader"
+description = "Opens game files (plain or archived) and builds the matching System"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tessera-core.workspace = true
+tessera-gb.workspace = true
+zip = { workspace = true }
+
+
+[dev-dependencies]
+png = "0.18"

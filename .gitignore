@@ -1,0 +1,13 @@
+/target
+*.gb
+*.gbc
+*.nes
+*.iso
+*.bin
+/bios
+.idea/
+.vscode/
+/test-roms
+*.zip
+*.sgb
+*.7z

@@ -1,0 +1,9 @@
+[package]
+name = "tessera-cpu"
+description = "CPU front ends (decoders/interpreters) shared across systems"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tessera-core.workspace = true

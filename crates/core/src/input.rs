@@ -1,0 +1,54 @@
+//! A controller-agnostic input snapshot. Each system maps these abstract
+//! buttons onto its own pad; frontends map keyboards/gamepads onto these.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Button {
+    Up,
+    Down,
+    Left,
+    Right,
+    /// Bottom face button (Xbox A / PlayStation Cross position).
+    South,
+    /// Right face button (Xbox B / PlayStation Circle position).
+    East,
+    /// Left face button (Xbox X / PlayStation Square position).
+    West,
+    /// Top face button (Xbox Y / PlayStation Triangle position).
+    North,
+    L1,
+    R1,
+    L2,
+    R2,
+    L3,
+    R3,
+    Start,
+    Select,
+    Home,
+}
+
+/// Digital buttons as a bitmask plus two analog sticks and triggers.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct InputState {
+    buttons: u32,
+    /// Left stick, each axis in `[-1.0, 1.0]`.
+    pub left_stick: (f32, f32),
+    /// Right stick, each axis in `[-1.0, 1.0]`.
+    pub right_stick: (f32, f32),
+    /// Analog triggers in `[0.0, 1.0]`.
+    pub triggers: (f32, f32),
+}
+
+impl InputState {
+    pub fn is_pressed(&self, b: Button) -> bool {
+        self.buttons & (1 << b as u32) != 0
+    }
+
+    pub fn set(&mut self, b: Button, pressed: bool) {
+        if pressed {
+            self.buttons |= 1 << b as u32;
+        } else {
+            self.buttons &= !(1 << b as u32);
+        }
+    }
+}

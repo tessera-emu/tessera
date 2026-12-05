@@ -1,0 +1,22 @@
+[package]
+name = "tessera-desktop"
+description = "Desktop frontend (Windows / Linux / macOS) on SDL3 + Vulkan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tessera"
+path = "src/main.rs"
+
+[dependencies]
+tessera-core.workspace = true
+tessera-platform.workspace = true
+tessera-gpu.workspace = true
+tessera-gb.workspace = true
+tessera-loader.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+sdl3 = { workspace = true, features = ["build-from-source-static", "raw-window-handle"] }
+raw-window-handle.workspace = true
