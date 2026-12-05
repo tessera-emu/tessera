@@ -16,7 +16,7 @@ default-members = ["frontends/desktop"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/OWNER/tessera"
+repository = "https://github.com/tessera-emu/tessera"
 rust-version = "1.88"
 
 [workspace.dependencies]
