@@ -1,0 +1,19 @@
+[package]
+name = "tessera-session"
+description = "Portable emulation session: run loop, config, input mapping, save states, rewind, audio sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tessera-core.workspace = true
+tessera-platform.workspace = true
+tessera-loader.workspace = true
+log.workspace = true
+serde = { workspace = true }
+toml = { workspace = true }
+png = { workspace = true }
+
+[dev-dependencies]
+tessera-gb.workspace = true
+tempfile = { workspace = true }

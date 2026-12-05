@@ -1,0 +1,18 @@
+//! The emulation session shared by every frontend.
+//!
+//! A frontend (desktop SDL3 app, Android app, a future GUI) supplies a
+//! window, an audio device and raw input codes. This crate does everything
+//! else: pacing, audio rate control, input mapping, hotkeys, save states,
+//! rewind, battery saves, screenshots and configuration.
+
+pub mod config;
+pub mod input;
+pub mod rewind;
+pub mod session;
+pub mod storage;
+pub mod timing;
+
+pub use config::Config;
+pub use input::{Action, HotkeyEvent, InputMapper};
+pub use session::{Notice, SLOT_COUNT, Session, Status};
+pub use storage::{GameFiles, Paths, Slot};

@@ -31,8 +31,7 @@ Requirements: Rust (stable), a C toolchain and CMake (SDL3 is built from
 source and linked statically), and a Vulkan driver.
 
 ```sh
-cargo run                    # Game Boy stub, no cartridge
-cargo run -- path/to/game.gb # with a ROM (.gb/.gbc/.sgb, or a .zip containing one)
+cargo run -- path/to/game.gb # .gb/.gbc/.sgb, or a .zip containing one
 cargo test --workspace --exclude tessera-desktop
 ```
 
@@ -40,8 +39,21 @@ Test ROMs (e.g. Blargg's `cpu_instrs`) are not included. Drop `.gb` files
 anywhere under `test-roms/gb/` and run
 `cargo test -p tessera-gb --test test_roms -- --nocapture`.
 
-Keys: arrows = D-pad, Z/X/A/S = face buttons, Enter = Start,
-Right Shift = Select, F5/F7 = save/load state, F2 = reset, Esc = quit.
+Default keys (remap them in `config.toml`):
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| Arrows | D-pad | P | Pause |
+| X / Z | A / B | . | Frame advance |
+| Enter / Right Shift | Start / Select | Tab (hold) / `` ` `` | Fast-forward / toggle |
+| F5 / F7 | Save / load state | Backspace (hold) | Rewind |
+| F6 / F8 | Previous / next slot | F12 | Screenshot |
+| F2 | Reset | Esc | Quit |
+
+Gamepads are hot-pluggable; the left and right triggers rewind and
+fast-forward. Config lives in `%APPDATA%\tessera` on Windows
+(`~/.config/tessera` on Linux), and saves, states and screenshots go in the
+platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
 
 ## Targets
 

@@ -1,0 +1,425 @@
+//! The emulation session: one loaded game plus everything around it.
+
+use std::time::{Duration, Instant};
+
+use tessera_core::{Framebuffer, InputState, StateReader, StateWriter, System, SystemInfo};
+use tessera_loader::Loaded;
+use tessera_platform::AudioOutput;
+
+use crate::config::Config;
+use crate::input::Action;
+use crate::rewind::RewindBuffer;
+use crate::storage::{self, GameFiles, Paths, Slot};
+use crate::timing::{AudioResampler, FramePacer};
+
+pub const SLOT_COUNT: u8 = 10;
+
+/// How often (in emulated frames) battery RAM is checked for changes.
+const BATTERY_CHECK_INTERVAL: u32 = 60;
+/// Time budget per update when fast-forwarding without a speed cap.
+const UNCAPPED_BUDGET: Duration = Duration::from_millis(14);
+
+/// What the session is currently doing, for display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Running,
+    Paused,
+    FastForward,
+    Rewinding,
+}
+
+/// A short message for the user ("Saved slot 3"). Frontends show these as
+/// toasts; they're also logged.
+#[derive(Debug, Clone)]
+pub struct Notice {
+    pub text: String,
+    pub at: Instant,
+}
+
+pub struct Session {
+    system: Box<dyn System>,
+    info: SystemInfo,
+    title: String,
+    files: GameFiles,
+    paths: Paths,
+    config: Config,
+
+    paused: bool,
+    frame_advance: bool,
+    ff_held: bool,
+    ff_toggled: bool,
+    rewinding: bool,
+    slot: u8,
+
+    pacer: FramePacer,
+    resampler: Option<AudioResampler>,
+    samples: Vec<f32>,
+    rewind: RewindBuffer,
+    frames_since_rewind: u32,
+
+    last_battery: Option<Vec<u8>>,
+    frames_since_battery_check: u32,
+    notices: Vec<Notice>,
+}
+
+impl Session {
+    /// Start a session for a loaded game: apply per-system settings, restore
+    /// the battery save, and resume from the auto-save if enabled.
+    pub fn new(loaded: Loaded, paths: Paths, config: Config) -> Self {
+        let Loaded { mut system, title, file, .. } = loaded;
+        let info = system.info();
+        let files = GameFiles::new(&file.name);
+
+        if let Some(settings) = config.system_settings(info.id) {
+            for (key, value) in settings {
+                let valid = system.settings().iter().find(|d| d.key == key).map(|d| d.validate(value));
+                match valid {
+                    Some(Ok(())) => {
+                        if let Err(e) = system.apply_setting(key, value) {
+                            log::warn!("[systems.{}] {key}: {e}", info.id);
+                        }
+                    }
+                    Some(Err(e)) => log::warn!("[systems.{}] {e}", info.id),
+                    None => log::warn!("[systems.{}] unknown setting {key:?}", info.id),
+                }
+            }
+        }
+
+        let rewind_capacity = if config.emulation.rewind_seconds == 0 {
+            0
+        } else {
+            (config.emulation.rewind_seconds as f64 * info.frame_rate / config.emulation.rewind_interval.max(1) as f64)
+                as usize
+        };
+
+        let mut session = Self {
+            title: if title.is_empty() { files.stem.clone() } else { title },
+            system,
+            info,
+            files,
+            paths,
+            paused: false,
+            frame_advance: false,
+            ff_held: false,
+            ff_toggled: false,
+            rewinding: false,
+            slot: 1,
+            pacer: FramePacer::default(),
+            resampler: None,
+            samples: Vec::new(),
+            rewind: RewindBuffer::new(rewind_capacity),
+            frames_since_rewind: 0,
+            last_battery: None,
+            frames_since_battery_check: 0,
+            notices: Vec::new(),
+            config,
+        };
+        session.load_battery();
+        if session.config.general.auto_resume && session.files.state(&session.paths, Slot::Auto).exists() {
+            match session.load_from(Slot::Auto) {
+                Ok(()) => session.notify("Resumed where you left off"),
+                Err(e) => session.notify(format!("Could not resume: {e}")),
+            }
+        }
+        session
+    }
+
+    // ----- accessors ----------------------------------------------------------
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn info(&self) -> &SystemInfo {
+        &self.info
+    }
+
+    pub fn framebuffer(&self) -> &Framebuffer {
+        self.system.framebuffer()
+    }
+
+    pub fn system(&self) -> &dyn System {
+        self.system.as_ref()
+    }
+
+    pub fn slot(&self) -> u8 {
+        self.slot
+    }
+
+    pub fn status(&self) -> Status {
+        if self.rewinding {
+            Status::Rewinding
+        } else if self.paused {
+            Status::Paused
+        } else if self.fast_forwarding() {
+            Status::FastForward
+        } else {
+            Status::Running
+        }
+    }
+
+    /// Notices raised since the last call.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.notices)
+    }
+
+    fn notify(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        log::info!("{text}");
+        self.notices.push(Notice { text, at: Instant::now() });
+    }
+
+    fn fast_forwarding(&self) -> bool {
+        self.ff_held || self.ff_toggled
+    }
+
+    // ----- running --------------------------------------------------------------
+
+    /// Advance emulation by `elapsed` host time. Call once per host frame.
+    /// Returns true if a new frame was produced.
+    pub fn update(&mut self, elapsed: Duration, input: &InputState, audio: &mut dyn AudioOutput) -> bool {
+        if self.rewinding {
+            return self.step_rewind(elapsed);
+        }
+        if self.paused {
+            if std::mem::take(&mut self.frame_advance) {
+                self.run_frame(input, None);
+                return true;
+            }
+            return false;
+        }
+
+        let ff = self.fast_forwarding();
+        let speed = if ff { self.config.emulation.fast_forward_speed } else { 1 };
+
+        if ff && speed == 0 {
+            let start = Instant::now();
+            loop {
+                self.run_frame(input, None);
+                if start.elapsed() >= UNCAPPED_BUDGET {
+                    break;
+                }
+            }
+            return true;
+        }
+
+        let due = self.pacer.frames_due(elapsed, self.info.frame_rate, speed as f64);
+        for _ in 0..due {
+            // Audio is muted while fast-forwarding.
+            self.run_frame(input, if ff { None } else { Some(&mut *audio) });
+        }
+        due > 0
+    }
+
+    fn run_frame(&mut self, input: &InputState, audio: Option<&mut dyn AudioOutput>) {
+        self.system.run_frame(input);
+
+        self.samples.clear();
+        self.system.drain_audio(&mut self.samples);
+        if let Some(audio) = audio {
+            let rate = audio.sample_rate();
+            let target = (self.config.audio.latency_ms as usize * rate as usize / 1000).max(1);
+            let fill = audio.buffered_frames() as f64 / target as f64;
+            let resampler =
+                self.resampler.get_or_insert_with(|| AudioResampler::new(self.info.audio_sample_rate, rate));
+            let out = resampler.process(&self.samples, fill, self.config.audio.volume.clamp(0.0, 1.0));
+            audio.queue(out);
+        }
+
+        self.frames_since_rewind += 1;
+        if self.frames_since_rewind >= self.config.emulation.rewind_interval.max(1) {
+            self.frames_since_rewind = 0;
+            let mut w = StateWriter::new();
+            self.system.save_state(&mut w);
+            self.rewind.push(w.into_bytes());
+        }
+
+        self.frames_since_battery_check += 1;
+        if self.frames_since_battery_check >= BATTERY_CHECK_INTERVAL {
+            self.frames_since_battery_check = 0;
+            self.flush_battery();
+        }
+    }
+
+    /// Rewind plays back captured states at the native frame rate.
+    fn step_rewind(&mut self, elapsed: Duration) -> bool {
+        let due = self.pacer.frames_due(elapsed, self.info.frame_rate, 1.0);
+        let mut changed = false;
+        for _ in 0..due {
+            // Keep the oldest state so releasing rewind resumes from it.
+            if self.rewind.len() <= 1 {
+                break;
+            }
+            self.rewind.pop();
+            if let Some(prev) = self.rewind.peek() {
+                if let Err(e) = self.system.load_state(&mut StateReader::new(prev)) {
+                    log::error!("rewind: {e}");
+                    self.rewind.clear();
+                    break;
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    // ----- hotkeys --------------------------------------------------------------
+
+    /// Handle a hotkey press or release. Returns true if the user asked to quit.
+    pub fn hotkey(&mut self, action: Action, pressed: bool) -> bool {
+        match (action, pressed) {
+            (Action::FastForward, p) => self.ff_held = p,
+            (Action::Rewind, p) => self.set_rewinding(p),
+            (_, false) => {}
+            (Action::Pause, true) => self.toggle_pause(),
+            (Action::FrameAdvance, true) => {
+                self.paused = true;
+                self.frame_advance = true;
+            }
+            (Action::FastForwardToggle, true) => {
+                self.ff_toggled = !self.ff_toggled;
+                self.pacer.reset();
+            }
+            (Action::Reset, true) => self.reset(),
+            (Action::SaveState, true) => self.save_slot(self.slot),
+            (Action::LoadState, true) => self.load_slot(self.slot),
+            (Action::NextSlot, true) => self.select_slot(self.slot % SLOT_COUNT + 1),
+            (Action::PrevSlot, true) => self.select_slot((self.slot + SLOT_COUNT - 2) % SLOT_COUNT + 1),
+            (Action::Screenshot, true) => self.screenshot(),
+            (Action::Quit, true) => return true,
+            _ => {}
+        }
+        false
+    }
+
+    pub fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+        self.pacer.reset();
+        self.notify(if self.paused { "Paused" } else { "Resumed" });
+    }
+
+    pub fn set_rewinding(&mut self, on: bool) {
+        if on && self.rewind.len() <= 1 {
+            if self.config.emulation.rewind_seconds == 0 {
+                self.notify("Rewind is disabled in settings");
+            }
+            return;
+        }
+        self.rewinding = on;
+        self.pacer.reset();
+    }
+
+    pub fn reset(&mut self) {
+        self.system.reset();
+        self.rewind.clear();
+        self.notify("Reset");
+    }
+
+    pub fn select_slot(&mut self, slot: u8) {
+        self.slot = slot.clamp(1, SLOT_COUNT);
+        let used = self.files.state(&self.paths, Slot::Numbered(self.slot)).exists();
+        self.notify(format!("Slot {}{}", self.slot, if used { "" } else { " (empty)" }));
+    }
+
+    // ----- save states ----------------------------------------------------------
+
+    pub fn save_slot(&mut self, slot: u8) {
+        match self.save_to(Slot::Numbered(slot)) {
+            Ok(()) => self.notify(format!("Saved slot {slot}")),
+            Err(e) => self.notify(format!("Save failed: {e}")),
+        }
+    }
+
+    pub fn load_slot(&mut self, slot: u8) {
+        match self.load_from(Slot::Numbered(slot)) {
+            Ok(()) => self.notify(format!("Loaded slot {slot}")),
+            Err(e) => self.notify(format!("Load failed: {e}")),
+        }
+    }
+
+    fn save_to(&mut self, slot: Slot) -> Result<(), String> {
+        let mut w = StateWriter::new();
+        self.system.save_state(&mut w);
+        let file = storage::wrap_state(self.info.id, &w.into_bytes());
+        storage::write_atomic(&self.files.state(&self.paths, slot), &file).map_err(|e| e.to_string())?;
+        match storage::encode_png(self.system.framebuffer()) {
+            Ok(png) => {
+                if let Err(e) = storage::write_atomic(&self.files.thumbnail(&self.paths, slot), &png) {
+                    log::warn!("thumbnail: {e}");
+                }
+            }
+            Err(e) => log::warn!("thumbnail: {e}"),
+        }
+        Ok(())
+    }
+
+    fn load_from(&mut self, slot: Slot) -> Result<(), String> {
+        let path = self.files.state(&self.paths, slot);
+        let file = std::fs::read(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "slot is empty".to_string(),
+            _ => e.to_string(),
+        })?;
+        let state = storage::unwrap_state(self.info.id, &file)?;
+
+        // Systems only commit after parsing succeeds (see
+        // `System::load_state`), so a bad file can't corrupt the running game.
+        self.system.load_state(&mut StateReader::new(state)).map_err(|e| e.to_string())?;
+        self.rewind.clear();
+        self.pacer.reset();
+        Ok(())
+    }
+
+    // ----- battery saves ----------------------------------------------------------
+
+    fn load_battery(&mut self) {
+        let path = self.files.battery(&self.paths);
+        match std::fs::read(&path) {
+            Ok(data) => match self.system.load_battery_save(&data) {
+                Ok(()) => log::info!("loaded {}", path.display()),
+                Err(e) => self.notify(format!("Could not load save file: {e}")),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => self.notify(format!("Could not read save file: {e}")),
+        }
+        self.last_battery = self.system.battery_save();
+    }
+
+    /// Write the battery save if it changed since the last write.
+    pub fn flush_battery(&mut self) {
+        let Some(data) = self.system.battery_save() else { return };
+        if self.last_battery.as_ref() == Some(&data) {
+            return;
+        }
+        let path = self.files.battery(&self.paths);
+        match storage::write_atomic(&path, &data) {
+            Ok(()) => {
+                log::debug!("wrote {}", path.display());
+                self.last_battery = Some(data);
+            }
+            Err(e) => self.notify(format!("Could not write save file: {e}")),
+        }
+    }
+
+    // ----- screenshots ------------------------------------------------------------
+
+    pub fn screenshot(&mut self) {
+        let path = self.files.next_screenshot(&self.paths);
+        let result = storage::encode_png(self.system.framebuffer())
+            .map_err(|e| e.to_string())
+            .and_then(|png| storage::write_atomic(&path, &png).map_err(|e| e.to_string()));
+        match result {
+            Ok(()) => self.notify(format!("Screenshot saved: {}", path.display())),
+            Err(e) => self.notify(format!("Screenshot failed: {e}")),
+        }
+    }
+
+    /// Persist everything before exit: battery RAM and the resume state.
+    pub fn shutdown(&mut self) {
+        self.flush_battery();
+        if self.config.general.auto_resume
+            && let Err(e) = self.save_to(Slot::Auto)
+        {
+            log::error!("auto-save failed: {e}");
+        }
+    }
+}

@@ -27,35 +27,40 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
 
 ---
 
-## Phase 1: Emulation session & core services
+## Phase 1: Emulation session & core services (done)
 
-The plumbing the GUI sits on. Built in a new portable crate
-(`tessera-session`) shared by the desktop and Android frontends.
+The plumbing the GUI sits on, in the portable `tessera-session` crate
+shared by the desktop and (later) Android frontends. Unchecked items move
+to the phase that needs them.
 
 **Core trait additions** (`tessera-core`)
-- [ ] `SystemDescriptor`: display size and pixel aspect ratio, controller layout (which abstract buttons exist and their labels), file extensions, BIOS requirements
-- [ ] `MemoryMap`: named, readable/writable memory regions. Powers cheats, the debugger, the memory viewer and RetroAchievements
-- [ ] `SystemSettings`: a declarative settings schema so the GUI can render per-system options without knowing the system
-- [ ] Battery-save hooks: `save_ram()` / `load_save_ram()` for cartridge RAM and RTC
+- [~] System description: display size, pixel aspect ratio, controller layout with button labels. File extensions and BIOS requirements come with the first system that needs them
+- [x] Memory regions: named, readable/writable regions with guest addresses. Powers cheats, the debugger, the memory viewer and RetroAchievements
+- [x] Settings schema: declarative toggles/choices/ranges so the GUI can render per-system options without knowing the system (GB: palette)
+- [x] Battery-save hooks for cartridge RAM (RTC comes with MBC3 in Phase 2)
 
 **Session runner**
-- [ ] Run loop owned by the session: pause, resume, frame advance, reset
-- [ ] Fast-forward (uncapped and fixed ×2/×4) and slow motion
-- [ ] Audio: dynamic rate control resampler (no crackle, no drift), volume, mute during fast-forward
-- [ ] Rewind: ring buffer of compressed save states, configurable length
+- [x] Run loop owned by the session: pause, resume, frame advance, reset
+- [x] Fast-forward: uncapped or a fixed multiplier, hold or toggle, muted
+- [ ] Slow motion
+- [x] Audio: dynamic rate control resampler (no crackle, no drift), volume
+- [x] Rewind: ring buffer of XOR+RLE delta-compressed states, configurable length and granularity
 
 **Persistence**
-- [ ] Config file (TOML) with platform-correct paths (`%APPDATA%`, XDG, Android app storage)
+- [x] Config file (TOML) in platform folders, or one folder via `TESSERA_HOME` (portable mode). Missing options get defaults; a broken file is reported and never overwritten
 - [ ] Per-game overrides layered on global settings
-- [ ] Battery saves (`.sav`) written on change and on exit
-- [ ] Save-state slots with thumbnail, timestamp and game ID; auto-save state on exit and resume on launch
-- [ ] Screenshots (PNG) to a configurable folder
+- [x] Battery saves (`.sav`) written on change and on exit, atomically
+- [x] Ten save-state slots with PNG thumbnail, timestamp and system ID; auto-save on exit, resume on launch
+- [x] Screenshots (PNG)
 
 **Input**
-- [ ] Remappable bindings per system, multiple profiles, hotkeys (save/load/rewind/fast-forward/screenshot)
-- [ ] Hot-plugged controllers, per-port assignment, turbo buttons
+- [x] Remappable bindings (keyboard and gamepad, several codes per action) and hotkeys
+- [ ] Multiple binding profiles, per-system bindings
+- [~] Hot-plugged controllers work; per-port assignment and turbo buttons remain
 
-**Exit criteria:** the existing desktop app runs on the session crate, with
+Until the GUI exists, status and notices show in the window title.
+
+**Exit criteria (met):** the desktop app runs on the session crate, with
 battery saves, state slots, rewind and fast-forward working from hotkeys.
 
 ---

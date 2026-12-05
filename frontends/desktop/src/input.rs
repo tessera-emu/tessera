@@ -1,54 +1,48 @@
+//! Turns SDL keyboard and gamepad state into the input codes the session's
+//! `InputMapper` understands: `"Key:<SDL scancode name>"` and `"Pad:<name>"`.
+
 use sdl3::GamepadSubsystem;
 use sdl3::gamepad::{Axis, Button as Pad, Gamepad};
 use sdl3::joystick::JoystickId;
-use sdl3::keyboard::{KeyboardState, Scancode};
-use tessera_core::{Button, InputState};
-use tessera_platform::InputSource;
+use sdl3::keyboard::KeyboardState;
 
-const KEYMAP: &[(Scancode, Button)] = &[
-    (Scancode::Up, Button::Up),
-    (Scancode::Down, Button::Down),
-    (Scancode::Left, Button::Left),
-    (Scancode::Right, Button::Right),
-    (Scancode::Z, Button::South),
-    (Scancode::X, Button::East),
-    (Scancode::A, Button::West),
-    (Scancode::S, Button::North),
-    (Scancode::Q, Button::L1),
-    (Scancode::W, Button::R1),
-    (Scancode::Return, Button::Start),
-    (Scancode::RShift, Button::Select),
+/// Triggers count as pressed past this point (0..1).
+const TRIGGER_THRESHOLD: f32 = 0.5;
+
+const PAD_CODES: &[(Pad, &str)] = &[
+    (Pad::DPadUp, "Pad:DPadUp"),
+    (Pad::DPadDown, "Pad:DPadDown"),
+    (Pad::DPadLeft, "Pad:DPadLeft"),
+    (Pad::DPadRight, "Pad:DPadRight"),
+    (Pad::South, "Pad:South"),
+    (Pad::East, "Pad:East"),
+    (Pad::West, "Pad:West"),
+    (Pad::North, "Pad:North"),
+    (Pad::LeftShoulder, "Pad:LeftShoulder"),
+    (Pad::RightShoulder, "Pad:RightShoulder"),
+    (Pad::LeftStick, "Pad:LeftStick"),
+    (Pad::RightStick, "Pad:RightStick"),
+    (Pad::Start, "Pad:Start"),
+    (Pad::Back, "Pad:Back"),
+    (Pad::Guide, "Pad:Guide"),
 ];
 
-const PADMAP: &[(Pad, Button)] = &[
-    (Pad::DPadUp, Button::Up),
-    (Pad::DPadDown, Button::Down),
-    (Pad::DPadLeft, Button::Left),
-    (Pad::DPadRight, Button::Right),
-    (Pad::South, Button::South),
-    (Pad::East, Button::East),
-    (Pad::West, Button::West),
-    (Pad::North, Button::North),
-    (Pad::LeftShoulder, Button::L1),
-    (Pad::RightShoulder, Button::R1),
-    (Pad::LeftStick, Button::L3),
-    (Pad::RightStick, Button::R3),
-    (Pad::Start, Button::Start),
-    (Pad::Back, Button::Select),
-    (Pad::Guide, Button::Home),
-];
-
-/// Keyboard plus every connected gamepad, merged into player 1 for now.
-/// Per-port assignment comes with the settings UI.
 pub struct SdlInput {
     subsystem: GamepadSubsystem,
     pads: Vec<Gamepad>,
-    state: InputState,
+}
+
+/// Analog values read alongside the digital codes.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Analog {
+    pub left_stick: (f32, f32),
+    pub right_stick: (f32, f32),
+    pub triggers: (f32, f32),
 }
 
 impl SdlInput {
     pub fn new(subsystem: GamepadSubsystem) -> Self {
-        Self { subsystem, pads: Vec::new(), state: InputState::default() }
+        Self { subsystem, pads: Vec::new() }
     }
 
     pub fn gamepad_added(&mut self, id: JoystickId) {
@@ -65,32 +59,54 @@ impl SdlInput {
         self.pads.retain(|p| p.id().ok() != Some(id));
     }
 
-    pub fn update(&mut self, keys: &KeyboardState) {
-        let mut s = InputState::default();
-        for &(sc, b) in KEYMAP {
-            if keys.is_scancode_pressed(sc) {
-                s.set(b, true);
-            }
-        }
+    /// Codes for everything currently held, plus analog positions. All
+    /// connected gamepads are merged (per-port assignment comes with the GUI).
+    pub fn poll(&self, keys: &KeyboardState) -> (Vec<String>, Analog) {
+        let mut codes: Vec<String> = keys.pressed_scancodes().map(|sc| format!("Key:{}", sc.name())).collect();
+        let mut analog = Analog::default();
         for pad in &self.pads {
-            for &(pb, b) in PADMAP {
-                if pad.button(pb) {
-                    s.set(b, true);
-                }
-            }
+            codes.extend(PAD_CODES.iter().filter(|(b, _)| pad.button(*b)).map(|(_, c)| c.to_string()));
             let axis = |a| pad.axis(a) as f32 / i16::MAX as f32;
-            s.left_stick = (axis(Axis::LeftX), axis(Axis::LeftY));
-            s.right_stick = (axis(Axis::RightX), axis(Axis::RightY));
-            s.triggers = (axis(Axis::TriggerLeft), axis(Axis::TriggerRight));
-            s.set(Button::L2, s.triggers.0 > 0.5);
-            s.set(Button::R2, s.triggers.1 > 0.5);
+            analog.left_stick = (axis(Axis::LeftX), axis(Axis::LeftY));
+            analog.right_stick = (axis(Axis::RightX), axis(Axis::RightY));
+            analog.triggers = (axis(Axis::TriggerLeft), axis(Axis::TriggerRight));
+            if analog.triggers.0 > TRIGGER_THRESHOLD {
+                codes.push("Pad:LeftTrigger".into());
+            }
+            if analog.triggers.1 > TRIGGER_THRESHOLD {
+                codes.push("Pad:RightTrigger".into());
+            }
         }
-        self.state = s;
+        (codes, analog)
     }
 }
 
-impl InputSource for SdlInput {
-    fn poll(&mut self, _port: usize) -> InputState {
-        self.state
+#[cfg(test)]
+mod tests {
+    use sdl3::keyboard::Scancode;
+
+    /// Every default keyboard binding must name a real SDL scancode, or the
+    /// binding silently never fires.
+    #[test]
+    fn default_key_bindings_are_valid_sdl_names() {
+        for (action, codes) in tessera_session::input::default_bindings() {
+            for code in codes {
+                if let Some(name) = code.strip_prefix("Key:") {
+                    let sc = Scancode::from_name(name);
+                    assert!(sc.is_some(), "{action}: {name:?} is not an SDL scancode name");
+                    assert_eq!(sc.unwrap().name(), name, "{action}: name does not round-trip");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pad_codes_cover_default_bindings() {
+        let known: Vec<&str> = super::PAD_CODES.iter().map(|(_, c)| *c).chain(["Pad:LeftTrigger", "Pad:RightTrigger"]).collect();
+        for (action, codes) in tessera_session::input::default_bindings() {
+            for code in codes.iter().filter(|c| c.starts_with("Pad:")) {
+                assert!(known.contains(&code.as_str()), "{action}: {code} is never produced");
+            }
+        }
     }
 }

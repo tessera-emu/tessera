@@ -1,43 +1,66 @@
 //! Tessera desktop frontend: SDL3 for windowing/input/audio, Vulkan (via
-//! `tessera-gpu`) for presentation.
+//! `tessera-gpu`) for presentation, `tessera-session` for everything else.
 //!
-//! Usage: `tessera [path/to/rom.gb]`. With no ROM, the Game Boy stub runs
-//! anyway so the full video/audio/input path can be exercised.
+//! Usage: `tessera <game file>` (plain or zipped).
 //!
-//! Keys: arrows = D-pad, Z/X/A/S = face buttons (South/East/West/North),
-//! Enter = Start, Right Shift = Select, F5 = save state, F7 = load state,
-//! F2 = reset, Esc = quit.
+//! Default keys (all remappable in config.toml): arrows = D-pad,
+//! X / Z = A / B, Enter = Start, Right Shift = Select, P = pause,
+//! . = frame advance, Tab (hold) / ` (toggle) = fast-forward,
+//! Backspace (hold) = rewind, F5 / F7 = save / load state, F6 / F8 = slot,
+//! F12 = screenshot, F2 = reset, Esc = quit.
+//!
+//! Files: config in the platform config dir (`%APPDATA%\tessera` on
+//! Windows), saves/states/screenshots in the data dir. Set `TESSERA_HOME`
+//! to keep everything in one folder instead (portable mode).
 
 mod audio;
 mod input;
 
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use sdl3::event::{Event, WindowEvent};
-use sdl3::keyboard::Scancode;
-use tessera_core::{StateReader, StateWriter, System};
-use tessera_platform::{AudioOutput, InputSource};
+use tessera_session::{Config, InputMapper, Paths, Session, Status};
+
+/// How long a notice stays in the window title.
+const NOTICE_DURATION: Duration = Duration::from_secs(3);
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    let rom_path = std::env::args().nth(1);
-    let (mut system, title) = load_system(rom_path.as_deref())?;
-    let info = system.info();
-    log::info!("{} @ {:.4} fps", info.name, info.frame_rate);
+    let Some(rom_path) = std::env::args().nth(1) else {
+        bail!("usage: tessera <game file>");
+    };
+
+    let paths = resolve_paths()?;
+    log::info!("config: {}", paths.config_file.display());
+    let config = match Config::load_or_create(&paths.config_file) {
+        Ok(c) => c,
+        Err(e) => {
+            log::error!("{}: {e}; using defaults (file left untouched)", paths.config_file.display());
+            Config::default()
+        }
+    };
+
+    let bytes = std::fs::read(&rom_path).with_context(|| format!("reading {rom_path}"))?;
+    let name = Path::new(&rom_path).file_name().and_then(|n| n.to_str()).unwrap_or(&rom_path);
+    let loaded = tessera_loader::load(name, bytes).with_context(|| format!("loading {name}"))?;
+    if let Some(archive) = &loaded.file.archive {
+        log::info!("{archive}: using {:?}", loaded.file.name);
+    }
+
+    let mapper_bindings = config.input.bindings.clone();
+    let mut session = Session::new(loaded, paths, config);
+    let info = session.info().clone();
+    log::info!("{:?} on {} @ {:.4} fps", session.title(), info.name, info.frame_rate);
 
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
-    let (fw, fh) = (system.framebuffer().width, system.framebuffer().height);
-    let window_title = match &title {
-        Some(t) => format!("{t} - Tessera"),
-        None => "Tessera".to_string(),
-    };
+    let (fw, fh) = (session.framebuffer().width, session.framebuffer().height);
     let window = video
-        .window(&window_title, fw * 4, fh * 4)
+        .window("Tessera", fw * 4, fh * 4)
         .vulkan()
         .resizable()
         .high_pixel_density()
@@ -54,41 +77,16 @@ fn main() -> Result<()> {
 
     let mut audio = audio::SdlAudio::new(&sdl.audio()?, info.audio_sample_rate)?;
     let mut input = input::SdlInput::new(sdl.gamepad()?);
+    let mut mapper = InputMapper::new(&mapper_bindings);
     let mut event_pump = sdl.event_pump()?;
 
-    // Keep ~3 emulated frames of audio queued. Below half that we run an
-    // extra frame to catch up; above double we skip emulation for one vsync.
-    // A dynamic-rate-control resampler replaces this later.
-    let target_audio = (info.audio_sample_rate as f64 / info.frame_rate * 3.0) as usize;
-    let mut samples = Vec::with_capacity(4096);
-    let mut quick_save: Option<Vec<u8>> = None;
+    let mut title = TitleBar::default();
+    let mut last = Instant::now();
 
     'main: loop {
         for event in event_pump.poll_iter() {
             match event {
                 Event::Quit { .. } => break 'main,
-                Event::KeyDown { scancode: Some(sc), repeat: false, .. } => match sc {
-                    Scancode::Escape => break 'main,
-                    Scancode::F2 => {
-                        system.reset();
-                        log::info!("reset");
-                    }
-                    Scancode::F5 => {
-                        let mut w = StateWriter::new();
-                        system.save_state(&mut w);
-                        let bytes = w.into_bytes();
-                        log::info!("saved state ({} bytes)", bytes.len());
-                        quick_save = Some(bytes);
-                    }
-                    Scancode::F7 => match &quick_save {
-                        Some(bytes) => match system.load_state(&mut StateReader::new(bytes)) {
-                            Ok(()) => log::info!("loaded state"),
-                            Err(e) => log::error!("load state failed: {e}"),
-                        },
-                        None => log::warn!("no saved state yet (press F5)"),
-                    },
-                    _ => {}
-                },
                 Event::Window { win_event: WindowEvent::PixelSizeChanged(..), .. } => presenter.resize(),
                 Event::GamepadAdded { which, .. } => input.gamepad_added(which),
                 Event::GamepadRemoved { which, .. } => input.gamepad_removed(which),
@@ -96,50 +94,73 @@ fn main() -> Result<()> {
             }
         }
 
-        input.update(&event_pump.keyboard_state());
-        let pad = input.poll(0);
-
-        let buffered = audio.buffered_frames();
-        let frames = if buffered < target_audio / 2 {
-            2
-        } else if buffered > target_audio * 2 {
-            0
-        } else {
-            1
-        };
-        for _ in 0..frames {
-            system.run_frame(&pad);
-            system.drain_audio(&mut samples);
-            audio.queue(&samples);
-            samples.clear();
+        let (codes, analog) = input.poll(&event_pump.keyboard_state());
+        let (mut pad, hotkeys) = mapper.update(codes.iter().map(String::as_str));
+        pad.left_stick = analog.left_stick;
+        pad.right_stick = analog.right_stick;
+        pad.triggers = analog.triggers;
+        for ev in hotkeys {
+            if session.hotkey(ev.action, ev.pressed) {
+                break 'main;
+            }
         }
 
-        presenter.present(system.framebuffer(), window.size_in_pixels())?;
-        if frames == 0 {
-            // Presentation is vsynced, but don't spin if the compositor isn't.
-            std::thread::sleep(Duration::from_millis(1));
+        let now = Instant::now();
+        session.update(now - last, &pad, &mut audio);
+        last = now;
+
+        for notice in session.take_notices() {
+            title.notice = Some((notice.text, notice.at));
         }
+        title.apply(&window, &session);
+
+        // Vsynced: this blocks until the next display refresh.
+        presenter.present(session.framebuffer(), window.size_in_pixels())?;
     }
 
+    session.shutdown();
     Ok(())
 }
 
-/// Load a game file (plain or zipped) via `tessera-loader`. Returns the
-/// system and the game's title, if known.
-fn load_system(path: Option<&str>) -> Result<(Box<dyn System>, Option<String>)> {
-    let Some(path) = path else {
-        log::info!("no ROM given; running the Game Boy stub with no cartridge");
-        return Ok((Box::new(tessera_gb::GameBoy::new(None)), None));
-    };
-    let bytes = std::fs::read(path).with_context(|| format!("reading {path}"))?;
-    let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path);
-    let loaded = tessera_loader::load(name, bytes).with_context(|| format!("loading {name}"))?;
-
-    match &loaded.file.archive {
-        Some(archive) => log::info!("{archive}: using {:?} ({} bytes)", loaded.file.name, loaded.file.data.len()),
-        None => log::info!("{}: {} bytes", loaded.file.name, loaded.file.data.len()),
+/// Platform config/data folders, or one folder in portable mode.
+fn resolve_paths() -> Result<Paths> {
+    if let Some(home) = std::env::var_os("TESSERA_HOME") {
+        let home = PathBuf::from(home);
+        return Ok(Paths::new(&home, &home));
     }
-    log::info!("{:?} → {:?}", loaded.title, loaded.kind);
-    let title = (!loaded.title.is_empty()).then(|| loaded.title.clone());
-    Ok((loaded.system, title))
+    let config = dirs::config_dir().context("no config directory on this system")?.join("tessera");
+    let data = dirs::data_dir().context("no data directory on this system")?.join("tessera");
+    Ok(Paths::new(&config, &data))
+}
+
+/// Until the GUI exists, status and notices are shown in the window title.
+#[derive(Default)]
+struct TitleBar {
+    current: String,
+    notice: Option<(String, Instant)>,
+}
+
+impl TitleBar {
+    fn apply(&mut self, window: &sdl3::video::Window, session: &Session) {
+        let mut t = format!("{} - Tessera", session.title());
+        match session.status() {
+            Status::Running => {}
+            Status::Paused => t.push_str("  [Paused]"),
+            Status::FastForward => t.push_str("  [Fast-forward]"),
+            Status::Rewinding => t.push_str("  [Rewinding]"),
+        }
+        t.push_str(&format!("  [Slot {}]", session.slot()));
+        if let Some((text, at)) = &self.notice {
+            if at.elapsed() < NOTICE_DURATION {
+                t.push_str("  — ");
+                t.push_str(text);
+            } else {
+                self.notice = None;
+            }
+        }
+        if t != self.current {
+            let _ = window.set_title(&t);
+            self.current = t;
+        }
+    }
 }

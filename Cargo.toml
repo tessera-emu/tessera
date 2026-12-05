@@ -7,6 +7,7 @@ members = [
     "crates/jit",
     "crates/gpu",
     "crates/loader",
+    "crates/session",
     "systems/gb",
     "frontends/desktop",
 ]
@@ -27,6 +28,7 @@ tessera-jit = { path = "crates/jit" }
 tessera-gpu = { path = "crates/gpu" }
 tessera-gb = { path = "systems/gb" }
 tessera-loader = { path = "crates/loader" }
+tessera-session = { path = "crates/session" }
 
 anyhow = "1"
 log = "0.4"
@@ -36,6 +38,11 @@ ash-window = "0.13"
 raw-window-handle = { version = "0.6", features = ["std"] }
 sdl3 = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+png = "0.18"
+dirs = "7"
+tempfile = "3"
 
 [profile.dev]
 # Emulators are unusably slow at opt-level 0; keep debug info but optimize.

@@ -10,11 +10,11 @@ name = "tessera"
 path = "src/main.rs"
 
 [dependencies]
-tessera-core.workspace = true
 tessera-platform.workspace = true
 tessera-gpu.workspace = true
-tessera-gb.workspace = true
 tessera-loader.workspace = true
+tessera-session.workspace = true
+dirs = { workspace = true }
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true

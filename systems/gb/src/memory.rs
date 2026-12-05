@@ -11,10 +11,10 @@ use crate::timer::Timer;
 pub(crate) struct Memory {
     pub cart: Option<Cartridge>,
     pub ppu: Ppu,
-    wram: Box<[u8; 0x2000]>,
+    pub wram: Box<[u8; 0x2000]>,
     /// Backing store for I/O registers without dedicated logic yet.
     io: [u8; 0x80],
-    hram: [u8; 0x7F],
+    pub hram: [u8; 0x7F],
     ie: u8,
     iflag: u8,
     timer: Timer,

@@ -45,6 +45,11 @@ impl Header {
             _ => "unknown",
         }
     }
+
+    /// Whether the cartridge keeps its RAM (and RTC) alive with a battery.
+    pub fn has_battery(&self) -> bool {
+        matches!(self.cartridge_type, 0x03 | 0x06 | 0x09 | 0x0D | 0x0F | 0x10 | 0x13 | 0x1B | 0x1E | 0x22 | 0xFF)
+    }
 }
 
 /// Memory bank controller state.
@@ -105,7 +110,29 @@ impl Cartridge {
             0x01..=0x03 => Mapper::Mbc1 { rom_bank: 1, upper: 0, ram_enabled: false, mode: 0 },
             _ => Mapper::None,
         };
-        Ok(Self { ram: vec![0; ram_bytes as usize], header, rom, mapper })
+        // Uninitialised SRAM on real carts reads mostly 0xFF.
+        Ok(Self { ram: vec![0xFF; ram_bytes as usize], header, rom, mapper })
+    }
+
+    /// Cartridge RAM (battery-backed on some carts).
+    pub fn ram(&self) -> &[u8] {
+        &self.ram
+    }
+
+    pub fn ram_mut(&mut self) -> &mut [u8] {
+        &mut self.ram
+    }
+
+    /// Restore cartridge RAM from a save file. Files from other emulators
+    /// sometimes carry extra bytes (e.g. an appended RTC block), so a longer
+    /// file is accepted and truncated; a shorter one is rejected.
+    pub fn load_ram(&mut self, data: &[u8]) -> Result<(), String> {
+        if data.len() < self.ram.len() {
+            return Err(format!("save file is {} bytes; this cartridge has {} bytes of RAM", data.len(), self.ram.len()));
+        }
+        let n = self.ram.len();
+        self.ram.copy_from_slice(&data[..n]);
+        Ok(())
     }
 
     fn rom_at(&self, offset: usize) -> u8 {

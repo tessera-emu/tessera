@@ -4,24 +4,32 @@
 //! no files, no windows, no threads, no clocks. Systems receive input and
 //! produce video/audio through plain data types, which keeps them portable
 //! to every frontend and lets them run headless in CI.
+//!
+//! Frontend features (save states, rewind, cheats, the debugger, settings
+//! screens) are written against the [`System`] trait only, so every system
+//! that implements it gets them for free.
 
 pub mod bus;
 pub mod input;
+pub mod memory;
 pub mod scheduler;
+pub mod settings;
 pub mod state;
 pub mod video;
 
 pub use bus::Bus;
 pub use input::{Button, InputState};
+pub use memory::MemoryRegion;
 pub use scheduler::Scheduler;
+pub use settings::{SettingDef, SettingKind};
 pub use state::{StateError, StateReader, StateWriter};
 pub use video::Framebuffer;
 
 /// Static facts about an emulated system, used by frontends to configure
-/// timing and audio before the first frame runs.
+/// timing, audio, scaling and input mapping before the first frame runs.
 #[derive(Debug, Clone)]
 pub struct SystemInfo {
-    /// Short identifier, e.g. `"gb"`.
+    /// Short identifier, e.g. `"gb"`. Used in file names and config keys.
     pub id: &'static str,
     /// Human-readable name, e.g. `"Nintendo Game Boy"`.
     pub name: &'static str,
@@ -29,6 +37,11 @@ pub struct SystemInfo {
     pub frame_rate: f64,
     /// Rate of the interleaved stereo samples produced by [`System::drain_audio`].
     pub audio_sample_rate: u32,
+    /// Width ÷ height of one emulated pixel on the original display.
+    pub pixel_aspect: f32,
+    /// The abstract buttons this system uses, with the label printed on the
+    /// original controller. Drives input-mapping UIs.
+    pub buttons: &'static [(Button, &'static str)],
 }
 
 /// A complete emulated machine. Every console implements this.
@@ -53,4 +66,50 @@ pub trait System {
 
     /// Reset as if the power button were cycled.
     fn reset(&mut self);
+
+    // ----- battery-backed saves ---------------------------------------------
+
+    /// Contents of battery-backed storage (cartridge save RAM, RTC, memory
+    /// card...), or `None` if this game has none. Frontends persist this to
+    /// a `.sav` file whenever it changes.
+    fn battery_save(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Restore battery-backed storage from a `.sav` file.
+    fn load_battery_save(&mut self, _data: &[u8]) -> Result<(), String> {
+        Err("this game has no battery-backed save".into())
+    }
+
+    // ----- memory access (cheats, debugger, achievements) -------------------
+
+    /// Named memory regions exposed to tools.
+    fn memory_regions(&self) -> Vec<MemoryRegion> {
+        Vec::new()
+    }
+
+    /// Read bytes from a region without side effects. Returns false if the
+    /// region doesn't exist or the range is out of bounds.
+    fn read_memory(&self, _region: &str, _offset: usize, _buf: &mut [u8]) -> bool {
+        false
+    }
+
+    /// Write bytes into a region. Returns false if the region doesn't exist,
+    /// is read-only, or the range is out of bounds.
+    fn write_memory(&mut self, _region: &str, _offset: usize, _data: &[u8]) -> bool {
+        false
+    }
+
+    // ----- per-system settings ----------------------------------------------
+
+    /// Options this system offers. GUIs render settings pages from this.
+    fn settings(&self) -> &'static [SettingDef] {
+        &[]
+    }
+
+    /// Apply a setting by key. Values are strings so they round-trip through
+    /// config files unchanged; see [`SettingKind`] for the expected format.
+    fn apply_setting(&mut self, key: &str, _value: &str) -> Result<(), String> {
+        Err(format!("unknown setting {key:?}"))
+    }
 }

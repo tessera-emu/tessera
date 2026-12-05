@@ -1,0 +1,279 @@
+//! Maps raw input codes to emulated buttons and hotkeys.
+//!
+//! Frontends describe what's held as plain strings: `"Key:<name>"` for
+//! keyboard keys and `"Pad:<name>"` for gamepad buttons/triggers. That keeps
+//! this layer identical on desktop and Android and makes bindings readable
+//! in the config file.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use tessera_core::{Button, InputState};
+
+/// Everything a binding can trigger: an emulated button or a hotkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    Up,
+    Down,
+    Left,
+    Right,
+    South,
+    East,
+    West,
+    North,
+    L1,
+    R1,
+    L2,
+    R2,
+    L3,
+    R3,
+    Start,
+    Select,
+    // Hotkeys
+    Pause,
+    FrameAdvance,
+    Reset,
+    SaveState,
+    LoadState,
+    NextSlot,
+    PrevSlot,
+    Screenshot,
+    /// Held: fast-forward while pressed.
+    FastForward,
+    FastForwardToggle,
+    /// Held: rewind while pressed.
+    Rewind,
+    Quit,
+}
+
+impl Action {
+    pub const ALL: [Action; 28] = [
+        Action::Up,
+        Action::Down,
+        Action::Left,
+        Action::Right,
+        Action::South,
+        Action::East,
+        Action::West,
+        Action::North,
+        Action::L1,
+        Action::R1,
+        Action::L2,
+        Action::R2,
+        Action::L3,
+        Action::R3,
+        Action::Start,
+        Action::Select,
+        Action::Pause,
+        Action::FrameAdvance,
+        Action::Reset,
+        Action::SaveState,
+        Action::LoadState,
+        Action::NextSlot,
+        Action::PrevSlot,
+        Action::Screenshot,
+        Action::FastForward,
+        Action::FastForwardToggle,
+        Action::Rewind,
+        Action::Quit,
+    ];
+
+    /// Name used in the config file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Up => "up",
+            Action::Down => "down",
+            Action::Left => "left",
+            Action::Right => "right",
+            Action::South => "south",
+            Action::East => "east",
+            Action::West => "west",
+            Action::North => "north",
+            Action::L1 => "l1",
+            Action::R1 => "r1",
+            Action::L2 => "l2",
+            Action::R2 => "r2",
+            Action::L3 => "l3",
+            Action::R3 => "r3",
+            Action::Start => "start",
+            Action::Select => "select",
+            Action::Pause => "pause",
+            Action::FrameAdvance => "frame_advance",
+            Action::Reset => "reset",
+            Action::SaveState => "save_state",
+            Action::LoadState => "load_state",
+            Action::NextSlot => "next_slot",
+            Action::PrevSlot => "prev_slot",
+            Action::Screenshot => "screenshot",
+            Action::FastForward => "fast_forward",
+            Action::FastForwardToggle => "fast_forward_toggle",
+            Action::Rewind => "rewind",
+            Action::Quit => "quit",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Action> {
+        Action::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    /// The emulated button this action presses, if it isn't a hotkey.
+    pub fn button(self) -> Option<Button> {
+        Some(match self {
+            Action::Up => Button::Up,
+            Action::Down => Button::Down,
+            Action::Left => Button::Left,
+            Action::Right => Button::Right,
+            Action::South => Button::South,
+            Action::East => Button::East,
+            Action::West => Button::West,
+            Action::North => Button::North,
+            Action::L1 => Button::L1,
+            Action::R1 => Button::R1,
+            Action::L2 => Button::L2,
+            Action::R2 => Button::R2,
+            Action::L3 => Button::L3,
+            Action::R3 => Button::R3,
+            Action::Start => Button::Start,
+            Action::Select => Button::Select,
+            _ => return None,
+        })
+    }
+
+    pub fn is_hotkey(self) -> bool {
+        self.button().is_none()
+    }
+}
+
+pub fn default_bindings() -> BTreeMap<String, Vec<String>> {
+    let table: &[(Action, &[&str])] = &[
+        (Action::Up, &["Key:Up", "Pad:DPadUp"]),
+        (Action::Down, &["Key:Down", "Pad:DPadDown"]),
+        (Action::Left, &["Key:Left", "Pad:DPadLeft"]),
+        (Action::Right, &["Key:Right", "Pad:DPadRight"]),
+        (Action::South, &["Key:Z", "Pad:South"]),
+        (Action::East, &["Key:X", "Pad:East"]),
+        (Action::West, &["Key:A", "Pad:West"]),
+        (Action::North, &["Key:S", "Pad:North"]),
+        (Action::L1, &["Key:Q", "Pad:LeftShoulder"]),
+        (Action::R1, &["Key:W", "Pad:RightShoulder"]),
+        (Action::L2, &["Key:1"]),
+        (Action::R2, &["Key:2"]),
+        (Action::L3, &["Pad:LeftStick"]),
+        (Action::R3, &["Pad:RightStick"]),
+        (Action::Start, &["Key:Return", "Pad:Start"]),
+        (Action::Select, &["Key:Right Shift", "Pad:Back"]),
+        (Action::Pause, &["Key:P"]),
+        (Action::FrameAdvance, &["Key:."]),
+        (Action::Reset, &["Key:F2"]),
+        (Action::SaveState, &["Key:F5"]),
+        (Action::LoadState, &["Key:F7"]),
+        (Action::NextSlot, &["Key:F8"]),
+        (Action::PrevSlot, &["Key:F6"]),
+        (Action::Screenshot, &["Key:F12"]),
+        (Action::FastForward, &["Key:Tab", "Pad:RightTrigger"]),
+        (Action::FastForwardToggle, &["Key:`"]),
+        (Action::Rewind, &["Key:Backspace", "Pad:LeftTrigger"]),
+        (Action::Quit, &["Key:Escape"]),
+    ];
+    table.iter().map(|(a, codes)| (a.name().to_string(), codes.iter().map(|c| c.to_string()).collect())).collect()
+}
+
+/// A hotkey edge: pressed or released this update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyEvent {
+    pub action: Action,
+    pub pressed: bool,
+}
+
+pub struct InputMapper {
+    by_code: HashMap<String, Vec<Action>>,
+    held_hotkeys: HashSet<Action>,
+}
+
+impl InputMapper {
+    pub fn new(bindings: &BTreeMap<String, Vec<String>>) -> Self {
+        let mut by_code: HashMap<String, Vec<Action>> = HashMap::new();
+        for (name, codes) in bindings {
+            let Some(action) = Action::from_name(name) else {
+                log::warn!("config: ignoring binding for unknown action {name:?}");
+                continue;
+            };
+            for code in codes {
+                by_code.entry(code.clone()).or_default().push(action);
+            }
+        }
+        Self { by_code, held_hotkeys: HashSet::new() }
+    }
+
+    /// Turn the set of currently held codes into the emulated pad state
+    /// plus hotkey press/release edges since the previous call.
+    pub fn update<'a>(&mut self, held: impl IntoIterator<Item = &'a str>) -> (InputState, Vec<HotkeyEvent>) {
+        let mut state = InputState::default();
+        let mut hotkeys = HashSet::new();
+        for code in held {
+            for &action in self.by_code.get(code).into_iter().flatten() {
+                match action.button() {
+                    Some(b) => state.set(b, true),
+                    None => {
+                        hotkeys.insert(action);
+                    }
+                }
+            }
+        }
+
+        let mut events: Vec<HotkeyEvent> = hotkeys
+            .difference(&self.held_hotkeys)
+            .map(|&action| HotkeyEvent { action, pressed: true })
+            .chain(self.held_hotkeys.difference(&hotkeys).map(|&action| HotkeyEvent { action, pressed: false }))
+            .collect();
+        // Deterministic order for callers and tests.
+        events.sort_by_key(|e| (Action::ALL.iter().position(|a| *a == e.action), !e.pressed));
+        self.held_hotkeys = hotkeys;
+        (state, events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_round_trip() {
+        for a in Action::ALL {
+            assert_eq!(Action::from_name(a.name()), Some(a));
+        }
+    }
+
+    #[test]
+    fn every_action_has_a_default() {
+        let d = default_bindings();
+        for a in Action::ALL {
+            assert!(d.contains_key(a.name()), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn maps_buttons_and_reports_hotkey_edges() {
+        let mut m = InputMapper::new(&default_bindings());
+        let (s, ev) = m.update(["Key:Z", "Pad:Start", "Key:F5"]);
+        assert!(s.is_pressed(Button::South));
+        assert!(s.is_pressed(Button::Start));
+        assert_eq!(ev, [HotkeyEvent { action: Action::SaveState, pressed: true }]);
+
+        // Still held: no new edge.
+        let (_, ev) = m.update(["Key:F5"]);
+        assert!(ev.is_empty());
+
+        // Released.
+        let (s, ev) = m.update([]);
+        assert!(!s.is_pressed(Button::South));
+        assert_eq!(ev, [HotkeyEvent { action: Action::SaveState, pressed: false }]);
+    }
+
+    #[test]
+    fn unknown_codes_are_ignored() {
+        let mut m = InputMapper::new(&default_bindings());
+        let (s, ev) = m.update(["Key:NoSuchKey"]);
+        assert_eq!(s, InputState::default());
+        assert!(ev.is_empty());
+    }
+}

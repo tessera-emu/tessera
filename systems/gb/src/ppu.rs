@@ -29,6 +29,13 @@ const MAX_SPRITES_PER_LINE: usize = 10;
 pub const DMG_SHADES: [[u8; 4]; 4] =
     [[0xE0, 0xF8, 0xD0, 0xFF], [0x88, 0xC0, 0x70, 0xFF], [0x34, 0x68, 0x56, 0xFF], [0x08, 0x18, 0x20, 0xFF]];
 
+/// Selectable screen palettes: (setting id, label, shades lightest first).
+pub const PALETTES: &[(&str, &str, [[u8; 4]; 4])] = &[
+    ("dmg", "Original (green)", DMG_SHADES),
+    ("pocket", "Pocket (grey)", [[0xC4, 0xCF, 0xA1, 0xFF], [0x8B, 0x95, 0x6D, 0xFF], [0x4D, 0x53, 0x3C, 0xFF], [0x1F, 0x1F, 0x1F, 0xFF]]),
+    ("grey", "Greyscale", [[0xFF, 0xFF, 0xFF, 0xFF], [0xAA, 0xAA, 0xAA, 0xFF], [0x55, 0x55, 0x55, 0xFF], [0x00, 0x00, 0x00, 0xFF]]),
+];
+
 // LCDC bits
 const LCDC_BG_ON: u8 = 1 << 0;
 const LCDC_OBJ_ON: u8 = 1 << 1;
@@ -85,6 +92,8 @@ pub struct Ppu {
     stat_line: bool,
     frame: Framebuffer,
     frame_ready: bool,
+    /// Colours for the four shades (a user setting, not saved in states).
+    shades: [[u8; 4]; 4],
 }
 
 impl Ppu {
@@ -110,6 +119,7 @@ impl Ppu {
             stat_line: false,
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
             frame_ready: false,
+            shades: DMG_SHADES,
         };
         ppu.clear_frame();
         ppu
@@ -117,6 +127,10 @@ impl Ppu {
 
     pub fn frame(&self) -> &Framebuffer {
         &self.frame
+    }
+
+    pub fn set_shades(&mut self, shades: [[u8; 4]; 4]) {
+        self.shades = shades;
     }
 
     pub fn lcd_on(&self) -> bool {
@@ -130,7 +144,7 @@ impl Ppu {
 
     fn clear_frame(&mut self) {
         for px in self.frame.pixels.as_chunks_mut::<4>().0 {
-            px.copy_from_slice(&DMG_SHADES[0]);
+            px.copy_from_slice(&self.shades[0]);
         }
     }
 
@@ -349,7 +363,7 @@ impl Ppu {
                 }
                 _ => (self.bgp >> (bg[x] * 2)) & 3,
             };
-            self.frame.set_pixel(x as u32, ly as u32, DMG_SHADES[shade as usize]);
+            self.frame.set_pixel(x as u32, ly as u32, self.shades[shade as usize]);
         }
     }
 
