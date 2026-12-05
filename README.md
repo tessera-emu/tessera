@@ -4,9 +4,18 @@ One emulator, many systems: a single integrated Rust codebase (not a
 plugin-core host) aiming to cover consoles from the 8-bit era up through
 the PS3 and Xbox 360.
 
-> Status: early. Game Boy is playable without sound: complete SM83 CPU,
-> PPU (background, window, sprites), timer, joypad, ROM-only + MBC1 carts.
-> Next: APU, MBC3/5, Game Boy Color. See the [roadmap](docs/ROADMAP.md).
+> Status: early. The Game Boy (original, monochrome) is playable with sound,
+> battery saves, save states, rewind and fast-forward. ROM-only, MBC1/2/3/5
+> cartridges, real-time clock, rumble, optional boot ROM. Next: a desktop
+> GUI, then Game Boy Color. See the [roadmap](docs/ROADMAP.md).
+
+| dmg-acid2 (pixel-perfect against the reference) | Libbet and the Magic Floor |
+|---|---|
+| ![dmg-acid2 test ROM rendered by Tessera](docs/images/dmg-acid2.png) | ![Libbet and the Magic Floor running in Tessera](docs/images/libbet.png) |
+
+<sub>[dmg-acid2](https://github.com/mattcurrie/dmg-acid2) by Matt Currie
+(MIT). [Libbet and the Magic Floor](https://github.com/pinobatch/libbet) by
+Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 
 ## Layout
 
@@ -18,6 +27,7 @@ the PS3 and Xbox 360.
 | `crates/jit`          | Shared IR + Cranelift recompiler (placeholder) |
 | `crates/gpu`          | Vulkan renderer (`ash`) |
 | `crates/loader`       | Opens game files (plain or `.zip`), identifies the system, builds it. `--example headless` runs a game without a window |
+| `crates/session`      | Everything around a running game, shared by all frontends: config, input mapping, pacing, audio sync, saves, states, rewind, firmware search |
 | `systems/gb`          | Game Boy |
 | `frontends/desktop`   | Windows / Linux / macOS app (SDL3 + Vulkan) |
 | `frontends/android`   | Android app (planned: Kotlin shell + Rust via JNI) |
