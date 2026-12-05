@@ -77,11 +77,24 @@ with sound and keep their saves across restarts.
 
 ## Phase 3: Desktop GUI
 
-**Toolkit decision (first task).** Recommended: **egui**, rendered through
-the existing Vulkan presenter (`egui-ash-renderer`), so menus and debug
-tools can overlay a running game and share one renderer. Alternative:
-Slint (more polished widgets, harder to overlay on Vulkan). Record the
-decision here once made.
+**Toolkit decision (first task).** Evaluate the candidates below, build a
+small prototype in the top two (library grid + in-game pause overlay on a
+running game + controller navigation), then record the decision here.
+
+| Candidate | Notes going in |
+|---|---|
+| **egui** | Immediate-mode; renders through the existing Vulkan presenter (`egui-ash-renderer`), so overlays and debug tools share one renderer. Fastest to build tooling with; default look needs theming work. Current front-runner. |
+| **Slint** | Declarative `.slint` markup, polished widgets, has an Android backend. Overlaying a live Vulkan game view is harder. |
+| **GPUI** | Zed's GPU-accelerated Rust framework; strong look and performance. Owns its own renderer, so the game view would be a texture handed to it (fine for software-rendered systems; needs a GPU texture-sharing path for later consoles). Check platform maturity (especially Windows and Linux) and confirm it has no Android story, so Android stays on Compose. |
+| **NSH** | To be evaluated. *(Needs a link or full name to research.)* |
+
+Evaluation criteria:
+- Can it composite UI over a running game rendered by our Vulkan code, without a CPU round-trip?
+- Windows, Linux and macOS support today, and how much could be reused on Android (or whether Android stays a separate Compose shell)
+- Controller-only navigation and focus handling (couch mode)
+- How good it looks out of the box, and how far theming goes
+- Maturity: documentation, release cadence, API stability, licence compatibility with GPL-3.0
+- Build impact: compile time, binary size, native dependencies
 
 **Library and launching**
 - [ ] Game library: watched folders, grid and list views, search and filter by system
