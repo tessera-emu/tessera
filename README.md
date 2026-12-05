@@ -6,7 +6,7 @@ the PS3 and Xbox 360.
 
 > Status: early. Game Boy is playable without sound: complete SM83 CPU,
 > PPU (background, window, sprites), timer, joypad, ROM-only + MBC1 carts.
-> Next: APU, MBC3/5, Game Boy Color.
+> Next: APU, MBC3/5, Game Boy Color. See the [roadmap](docs/ROADMAP.md).
 
 ## Layout
 
