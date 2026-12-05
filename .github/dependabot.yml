@@ -1,0 +1,21 @@
+# Weekly dependency update PRs. Minor and patch bumps are grouped into one
+# PR per ecosystem to keep the noise down; major versions come separately
+# because they usually need code changes. Security updates are on as well
+# (repository setting) and are not limited by this schedule.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
