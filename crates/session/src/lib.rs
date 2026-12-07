@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod input;
+pub mod nav;
 pub mod rewind;
 pub mod session;
 pub mod storage;
@@ -14,5 +15,6 @@ pub mod timing;
 
 pub use config::Config;
 pub use input::{Action, HotkeyEvent, InputMapper};
+pub use nav::{NavAction, NavInput};
 pub use session::{Notice, SLOT_COUNT, Session, Status};
 pub use storage::{GameFiles, Paths, Slot};

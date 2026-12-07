@@ -1,0 +1,201 @@
+// Tessera skin: default.
+//
+// A skin is a .slint file loaded at runtime. It must export a component
+// named `App` with the properties and callbacks below (the "skin
+// contract"); everything else - layout, colours, fonts, animation - is up
+// to the skin. Tessera owns the logic: which item is selected, what the
+// menu contains, where the game image goes and how big it is.
+
+export struct Game { title: string, system: string, thumb: image }
+export struct TouchButton { x: length, y: length, size: length, label: string, pressed: bool }
+
+component Hint inherits HorizontalLayout {
+    in property <string> button;
+    in property <string> label;
+    spacing: 8px;
+    Rectangle {
+        background: #3c3c3c;
+        border-radius: 6px;
+        HorizontalLayout {
+            padding-left: 8px; padding-right: 8px; padding-top: 2px; padding-bottom: 2px;
+            Text { text: button; color: white; font-weight: 700; font-size: 15px; }
+        }
+    }
+    Text { text: label; color: #9aa0ab; font-size: 15px; vertical-alignment: center; }
+}
+
+component Tile inherits Rectangle {
+    in property <Game> game;
+    in property <bool> selected;
+    callback clicked;
+    width: 220px;
+    height: 236px;
+    border-radius: 12px;
+    background: ta.has-hover && !selected ? #2c3039 : #22252d;
+    border-width: selected ? 3px : 0px;
+    border-color: #4f9dff;
+    drop-shadow-blur: selected ? 24px : 0px;
+    drop-shadow-color: #4f9dff90;
+    animate drop-shadow-blur, border-width { duration: 120ms; }
+    img := Image {
+        x: 12px; y: 12px;
+        width: parent.width - 24px;
+        height: self.width * 0.9;
+        source: game.thumb;
+        image-rendering: pixelated;
+    }
+    Text {
+        x: 12px; y: img.y + img.height + 10px;
+        width: parent.width - 24px;
+        text: game.title; color: white; font-size: 17px; overflow: elide;
+    }
+    Text {
+        x: 12px; y: img.y + img.height + 34px;
+        text: game.system; color: #9aa0ab; font-size: 13px;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component App inherits Window {
+    title: "Tessera (Slint spike)";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: #14161b;
+
+    // --- Skin contract -------------------------------------------------
+    in property <[Game]> games;
+    in property <int> selected;
+    in property <int> screen;              // 0 library, 1 playing, 2 paused
+    in property <image> frame;             // the game, already scaled and shaded
+    in property <length> frame-x;
+    in property <length> frame-y;
+    in property <length> frame-width;
+    in property <length> frame-height;
+    in property <[string]> menu;
+    in property <int> menu-item;
+    in property <string> game-title;
+    in property <[string]> toasts;
+    in property <[TouchButton]> touch-buttons;
+    out property <int> columns: max(1, floor((self.width - 64px + 20px) / 240px));
+    callback tile-clicked(int);
+    callback menu-clicked(int);
+    // --------------------------------------------------------------------
+
+    if screen == 0 : VerticalLayout {
+        padding: 32px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            Text { text: "Library"; font-size: 28px; color: white; }
+            Text { text: games.length + " games"; font-size: 15px; color: #9aa0ab; vertical-alignment: center; }
+        }
+        Flickable {
+            property <int> sel: root.selected;
+            property <length> row-h: 256px;
+            content-width: self.width;
+            content-height: ceil(games.length / columns) * row-h + 16px;
+            animate content-y { duration: 160ms; easing: ease-out; }
+            changed sel => {
+                self.content-y = -clamp(floor(sel / columns) * row-h - (self.height - row-h) / 2,
+                                        0px, max(0px, self.content-height - self.height));
+            }
+            for g[i] in games : Tile {
+                x: mod(i, columns) * 240px + 8px;
+                y: floor(i / columns) * row-h + 8px;
+                game: g;
+                selected: i == root.selected;
+                clicked => { root.tile-clicked(i); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            alignment: start;
+            Hint { button: "A"; label: "Play"; }
+            Hint { button: "Arrows / D-pad"; label: "Move"; }
+        }
+    }
+
+    if screen != 0 : Rectangle {
+        background: black;
+        Image {
+            x: frame-x;
+            y: frame-y;
+            width: frame-width;
+            height: frame-height;
+            source: frame;
+            image-fit: fill;
+        }
+    }
+
+    for b in touch-buttons : Rectangle {
+        x: b.x - b.size / 2;
+        y: b.y - b.size / 2;
+        width: b.size;
+        height: b.size;
+        border-radius: b.size / 2;
+        background: b.pressed ? #ffffff70 : #ffffff22;
+        border-width: 2px;
+        border-color: #ffffff50;
+        Text { text: b.label; color: white; font-size: 18px; font-weight: 700; }
+    }
+
+    if screen == 2 : Rectangle {
+        background: #000000aa;
+        Rectangle {
+            width: 408px;
+            height: menu-box.preferred-height;
+            background: #14161bf2;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: #ffffff14;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #00000099;
+            menu-box := VerticalLayout {
+                padding: 24px;
+                spacing: 4px;
+                Text { text: game-title; font-size: 28px; color: white; }
+                Text { text: "Paused"; font-size: 15px; color: #9aa0ab; }
+                Rectangle { height: 12px; }
+                for item[i] in menu : Rectangle {
+                    height: 44px;
+                    border-radius: 10px;
+                    background: i == menu-item ? #4f9dff : transparent;
+                    animate background { duration: 100ms; }
+                    Text {
+                        x: 16px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: item;
+                        color: i == menu-item ? white : #dcdcdc;
+                        font-size: 18px;
+                    }
+                    TouchArea { clicked => { root.menu-clicked(i); } }
+                }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    spacing: 20px;
+                    alignment: start;
+                    Hint { button: "A"; label: "Select"; }
+                    Hint { button: "B"; label: "Resume"; }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        x: parent.width - self.width - 24px;
+        y: 24px;
+        width: 280px;
+        height: self.preferred-height;
+        spacing: 8px;
+        for t in toasts : Rectangle {
+            background: #000000c8;
+            border-radius: 8px;
+            HorizontalLayout {
+                padding: 12px;
+                Text { text: t; color: white; font-size: 15px; wrap: word-wrap; }
+            }
+        }
+    }
+}

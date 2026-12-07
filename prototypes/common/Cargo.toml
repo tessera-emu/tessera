@@ -1,0 +1,17 @@
+[package]
+name = "tessera-proto-common"
+description = "Shared pieces of the GUI toolkit prototypes (Phase 3 evaluation)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tessera-core.workspace = true
+tessera-platform.workspace = true
+tessera-loader.workspace = true
+tessera-session.workspace = true
+anyhow.workspace = true
+log.workspace = true
+dirs.workspace = true
+sdl3 = { workspace = true, features = ["build-from-source-static", "raw-window-handle"] }

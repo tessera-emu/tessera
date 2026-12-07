@@ -1,0 +1,23 @@
+[package]
+name = "tessera-proto-slint-spike"
+description = "Phase 3 spike: Slint with our own wgpu game rendering, raw touch, and runtime-loaded skins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "proto-slint-spike"
+path = "src/main.rs"
+
+[dependencies]
+tessera-proto-common = { path = "../common" }
+tessera-core.workspace = true
+tessera-session.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+sdl3 = { workspace = true, features = ["build-from-source-static"] }
+slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030", "renderer-femtovg-wgpu"] }
+slint-interpreter = "1.19"
+spin_on = "0.1"
