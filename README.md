@@ -1,3 +1,5 @@
+<img src="assets/icons/tessera.svg" width="96" alt="Tessera icon">
+
 # Tessera
 
 One emulator, many systems: a single integrated Rust codebase (not a
