@@ -6,8 +6,9 @@ the PS3 and Xbox 360.
 
 > Status: early. The Game Boy (original, monochrome) is playable with sound,
 > battery saves, save states, rewind and fast-forward. ROM-only, MBC1/2/3/5
-> cartridges, real-time clock, rumble, optional boot ROM. Next: a desktop
-> GUI, then Game Boy Color. See the [roadmap](docs/ROADMAP.md).
+> cartridges, real-time clock, rumble, optional boot ROM. Next: the Tessera
+> app, one Slint UI for desktop and Android, then Game Boy Color. See the
+> [roadmap](docs/ROADMAP.md).
 
 | dmg-acid2 (pixel-perfect against the reference) | Libbet and the Magic Floor |
 |---|---|
@@ -30,7 +31,7 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 | `crates/session`      | Everything around a running game, shared by all frontends: config, input mapping, pacing, audio sync, saves, states, rewind, firmware search |
 | `systems/gb`          | Game Boy |
 | `frontends/desktop`   | Windows / Linux / macOS app (SDL3 + Vulkan) |
-| `frontends/android`   | Android app (planned: Kotlin shell + Rust via JNI) |
+| `frontends/android`   | Android app (planned: the same Slint app on `android-activity`) |
 
 **Rule:** `core`, `cpu`, `jit` and `systems/*` never touch the OS. Everything
 platform-specific lives in `platform` implementations inside a frontend.
