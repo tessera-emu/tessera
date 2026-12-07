@@ -14,8 +14,11 @@ members = [
     "prototypes/common",
     "prototypes/slint-spike",
     "prototypes/slint-vulkan",
+    "prototypes/slint-android",
 ]
 default-members = ["frontends/desktop"]
+# Patched third-party crates, used through [patch.crates-io] below.
+exclude = ["prototypes/vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -47,6 +50,11 @@ toml = "1"
 png = "0.18"
 dirs = "7"
 tempfile = "3"
+
+[patch.crates-io]
+# Slint's Android backend plus a raw input hook (Android spike only); see
+# prototypes/vendor/i-slint-backend-android-activity/TESSERA-PATCH.md.
+i-slint-backend-android-activity = { path = "prototypes/vendor/i-slint-backend-android-activity" }
 
 [profile.dev]
 # Emulators are unusably slow at opt-level 0; keep debug info but optimize.

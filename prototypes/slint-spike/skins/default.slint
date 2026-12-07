@@ -96,10 +96,14 @@ export component App inherits Window {
             content-width: self.width;
             content-height: ceil(games.length / columns) * row-h + 16px;
             animate content-y { duration: 160ms; easing: ease-out; }
-            changed sel => {
+            // Keep the selected row centred. Also on creation: the grid is
+            // rebuilt each time the library screen comes back.
+            function scroll-to-selected() {
                 self.content-y = -clamp(floor(sel / columns) * row-h - (self.height - row-h) / 2,
                                         0px, max(0px, self.content-height - self.height));
             }
+            init => { self.scroll-to-selected(); }
+            changed sel => { self.scroll-to-selected(); }
             for g[i] in games : Tile {
                 x: mod(i, columns) * 240px + 8px;
                 y: floor(i / columns) * row-h + 8px;

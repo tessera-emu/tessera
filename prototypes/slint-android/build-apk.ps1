@@ -1,0 +1,95 @@
+# Build the Android spike, package it as an APK with the SDK's own tools
+# (no Gradle), install it on the connected device and start it.
+#
+#   prototypes/slint-android/build-apk.ps1            # debug build
+#   prototypes/slint-android/build-apk.ps1 -Release
+#   prototypes/slint-android/build-apk.ps1 -NoRun     # build and package only
+#
+# Needs ANDROID_HOME (SDK with build-tools and a platform), ANDROID_NDK_HOME,
+# JDK 17+ (JAVA_HOME or on PATH), cargo-ndk and the aarch64-linux-android
+# Rust target. Signs with the standard debug keystore (~/.android/debug.keystore),
+# creating it if it is missing.
+
+param(
+    [switch]$Release,
+    [switch]$NoRun
+)
+$ErrorActionPreference = 'Stop'
+
+$here = $PSScriptRoot
+$repo = Resolve-Path "$here\..\.."
+$sdk = $env:ANDROID_HOME
+if (-not $sdk) { $sdk = "$env:LOCALAPPDATA\Android\Sdk" }
+if (-not $env:ANDROID_NDK_HOME) {
+    $env:ANDROID_NDK_HOME = (Get-ChildItem "$sdk\ndk" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+}
+$env:ANDROID_HOME = $sdk
+$env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
+$buildTools = (Get-ChildItem "$sdk\build-tools" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+$platform = (Get-ChildItem "$sdk\platforms" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+# Slint's build script (android-build crate) can't parse newer platform folder
+# names such as "android-37.0", so point it at the jar directly.
+$env:ANDROID_JAR = "$platform\android.jar"
+$adb = "$sdk\platform-tools\adb.exe"
+# Shells opened before the JDK was installed don't have JAVA_HOME yet.
+if (-not $env:JAVA_HOME) {
+    $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
+    if (-not $env:JAVA_HOME) { $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'Machine') }
+}
+if (-not $env:JAVA_HOME) { throw 'JAVA_HOME is not set; install JDK 17+' }
+$env:JAVA_HOME = $env:JAVA_HOME.TrimEnd('\')
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+$keytool = "$env:JAVA_HOME\bin\keytool.exe"
+
+$package = 'io.github.tessera_emu.proto.slint'
+$lib = 'libtessera_proto_slint_android.so'
+$profile = if ($Release) { 'release' } else { 'debug' }
+$out = "$repo\target\android-spike"
+
+Write-Host "== cargo ndk ($profile)"
+$cargoArgs = @('ndk', '-t', 'arm64-v8a', '--platform', '29', 'build', '-p', 'tessera-proto-slint-android')
+if ($Release) { $cargoArgs += '--release' }
+Push-Location $repo
+try { cargo @cargoArgs; if ($LASTEXITCODE) { throw "cargo ndk failed ($LASTEXITCODE)" } }
+finally { Pop-Location }
+
+Write-Host "== package"
+if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+New-Item -ItemType Directory -Force $out | Out-Null
+& "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$here\AndroidManifest.xml" -I "$platform\android.jar"
+if ($LASTEXITCODE) { throw "aapt2 link failed" }
+
+# Native libraries must be stored uncompressed, so Android can map them
+# straight from the APK (extractNativeLibs=false); zipalign -P 16 then
+# page-aligns them. (.NET's zip API in Windows PowerShell still deflates
+# "NoCompression" entries, so use the JDK's jar tool with -0.)
+New-Item -ItemType Directory -Force "$out\stage\lib\arm64-v8a" | Out-Null
+Copy-Item "$repo\target\aarch64-linux-android\$profile\$lib" "$out\stage\lib\arm64-v8a\$lib"
+& "$env:JAVA_HOME\bin\jar.exe" --update --no-compress --file "$out\base.apk" -C "$out\stage" lib
+if ($LASTEXITCODE) { throw "adding the native library failed" }
+
+& "$buildTools\zipalign.exe" -f -P 16 4 "$out\base.apk" "$out\aligned.apk"
+if ($LASTEXITCODE) { throw "zipalign failed" }
+& "$buildTools\zipalign.exe" -c -P 16 4 "$out\aligned.apk"
+if ($LASTEXITCODE) { throw "the native library is not page-aligned" }
+
+$keystore = "$env:USERPROFILE\.android\debug.keystore"
+if (-not (Test-Path $keystore)) {
+    Write-Host "== creating the debug keystore at $keystore"
+    New-Item -ItemType Directory -Force (Split-Path $keystore) | Out-Null
+    & $keytool -genkeypair -keystore $keystore -storepass android -alias androiddebugkey -keypass android `
+        -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+    if ($LASTEXITCODE) { throw "keytool failed" }
+}
+& "$buildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:android --out "$out\tessera-spike.apk" "$out\aligned.apk"
+if ($LASTEXITCODE) { throw "apksigner failed" }
+$size = (Get-Item "$out\tessera-spike.apk").Length / 1MB
+Write-Host ("== {0:N1} MB  {1}" -f $size, "$out\tessera-spike.apk")
+
+if ($NoRun) { return }
+Write-Host "== install and start"
+& $adb install -r "$out\tessera-spike.apk"
+if ($LASTEXITCODE) { throw "adb install failed" }
+& $adb logcat -c
+& $adb shell am start -n "$package/android.app.NativeActivity"
+Write-Host "Log: adb logcat -s tessera"

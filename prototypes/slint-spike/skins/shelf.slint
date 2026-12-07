@@ -41,10 +41,14 @@ export component App inherits Window {
                 property <int> sel: root.selected;
                 content-height: games.length * 48px;
                 animate content-y { duration: 140ms; easing: ease-out; }
-                changed sel => {
+                // Keep the selected row centred, also when the list is
+                // rebuilt on returning to the library.
+                function scroll-to-selected() {
                     self.content-y = -clamp(sel * 48px - (self.height - 48px) / 2,
                                             0px, max(0px, self.content-height - self.height));
                 }
+                init => { self.scroll-to-selected(); }
+                changed sel => { self.scroll-to-selected(); }
                 for g[i] in games : Rectangle {
                     y: i * 48px;
                     height: 44px;

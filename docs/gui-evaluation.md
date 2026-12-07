@@ -217,6 +217,62 @@ UI, presentation, shader passes and the simpler systems, and Slint on top.
 On platforms without Vulkan (macOS via Metal) those cores would need
 MoltenVK or their own path.
 
+## Android spike
+
+The first milestone after the decision: run the whole stack on a real
+Android device before building on it (`prototypes/slint-android`). Device:
+Retroid Pocket 5 (Snapdragon 865, Adreno 650, Vulkan 1.3, Android 13,
+1920×1080). Built without Gradle: `cargo ndk`, then `aapt2`, `zipalign`
+and `apksigner` in a script.
+
+```
+prototypes/slint-android/build-apk.ps1 -Release
+adb logcat -s tessera
+```
+
+| Test | Result (Retroid Pocket 5) |
+|---|---|
+| **Startup** | First frame 250–370 ms after `android_main`, skin compile included (10–15 ms); 32.8 MB release APK |
+| **Library** | 2,881 Game Boy files on the SD card listed in 0.11 s; the first frame with all 2,881 tiles 567 ms after start |
+| **Pacing** | 60.0 renders/s, 0 late frames, worst gap 18–22 ms; emulation plus the game pass 2.3–4.6 ms, Slint 0.3–1.9 ms per frame. Integer scaling exact (7×, 1120×1008) |
+| **Touch** | The on-screen gamepad held two buttons at once (D-pad and B, logged as "2 fingers down") |
+| **Controller** | Built-in buttons, D-pad (reported as a hat), both sticks and analog L2/R2 all reach the game and the menus; Back opens the pause menu instead of leaving the app |
+| **Skins** | `.slint` files in the app's storage folder switch from the pause menu while running, in 38–49 ms including the compile; an edited skin reloads with no rebuild; a broken skin shows its error and the current skin stays; the choice is remembered |
+| **Our own device** | Tessera creates the `VkDevice` with `ash`, wgpu wraps it and Slint's Skia renderer draws with it (`set_requested_graphics_api` with `WGPUConfiguration::Manual`) |
+| **Raw Vulkan renderer** | 1280×720 at 59.7–60.2 frames/s on queue 1, 0.7–1.1 ms per frame, shown by Slint at 60 fps with a menu, a toast and a skin switch on top |
+| **App lifecycle** | Background and resume: Slint drops and rebuilds its surface on our device and the game and the raw renderer carry on. Activity destroyed and restarted in the same process: our device is reused and the renderer thread stopped |
+
+What it took, or still needs:
+
+- **Slint's Android backend has no input hook.** It handles touch itself
+  (pinch gestures, as on desktop), drops gamepad buttons and doesn't
+  enable the stick axes. The spike carries a patched copy of the backend
+  (`prototypes/vendor`, a small `set_input_filter` hook) that sees every
+  raw event first. To propose upstream, as the Android counterpart of the
+  winit hook.
+- **Skia, not FemtoVG.** On Android Slint draws with its Skia renderer
+  through wgpu 30. The rust-skia prebuilt is built with NDK r27 and needs
+  a libc++ symbol (`std::__ndk1::__hash_memory`) missing from NDK r29; a
+  small Rust shim supplies it. Dropping the shim needs a matching NDK or a
+  newer prebuilt.
+- **No `VK_EXT_fragment_shader_interlock` on the Adreno 650** (driver
+  2023-09-27). Accurate 360 EDRAM emulation leans on it, so Android needs
+  a fallback path for that (or newer Adreno/Mali drivers); check other
+  GPUs before the 360 work.
+- **Android quirks, fixed:** the system shows the soft keyboard on resume
+  for Slint's text-input view (`windowSoftInputMode="stateAlwaysHidden"`);
+  when an activity ends, the window callbacks and the app state hold each
+  other, so work it started (the renderer thread) has to be stopped
+  explicitly; Slint's build script can't parse the `android-37.0`
+  platform folder name (worked around with `ANDROID_JAR`).
+- **Android quirk, open:** while the window is in touch mode (always at
+  launch), Android swallows the first arrow key that arrives as a key
+  press. Hat-based D-pads like the Retroid's are unaffected; keyboards and
+  key-based D-pads lose one press. Needs a small Java activity.
+- **Not done:** audio (AAudio), immersive full screen (the navigation bar
+  shows), display-synced pacing (the timer-driven 59.73 Hz core repeats
+  0–11 frames per 3 s on a 60 Hz display), and a Mali device.
+
 ## Feature requirements
 
 The feature list from 2026-12-06, and what each needs:
@@ -261,10 +317,10 @@ presenter from our ash code to wgpu.
 
 Open questions for the first milestone, in order:
 
-- **Android first.** Run the wgpu interop, touch, skins and a shared raw
-  Vulkan device on a real Android phone (Adreno and Mali) before building
-  much on top. It is the main target and the one thing no spike has
-  covered.
+- **Android first.** Done on Adreno (see [Android spike](#android-spike)):
+  the wgpu interop, touch, controllers, skins and a shared raw Vulkan
+  device all work. Still to check on a Mali device; propose the input hook
+  to Slint.
 - Trim the binary (Slint features, LTO) and decide whether skins ship in
   every build.
 - Check the wgpu interop and the winit hook on macOS, and the shared raw

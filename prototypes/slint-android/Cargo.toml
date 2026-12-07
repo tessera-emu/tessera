@@ -1,0 +1,33 @@
+[package]
+name = "tessera-proto-slint-android"
+description = "Phase 3 spike: the Slint + wgpu stack (game image, touch, skins, shared Vulkan device) on Android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# Android loads the app as a shared library through NativeActivity.
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[target.'cfg(target_os = "android")'.dependencies]
+tessera-core.workspace = true
+tessera-platform.workspace = true
+tessera-loader.workspace = true
+tessera-session.workspace = true
+anyhow.workspace = true
+log.workspace = true
+android_logger = "0.15"
+slint = { version = "~1.19", features = ["backend-android-activity-06", "unstable-wgpu-30"] }
+slint-interpreter = "~1.19"
+# For the raw input hook (patched copy, see prototypes/vendor) and for
+# handing Slint our own GPU device (`set_requested_graphics_api`).
+i-slint-backend-android-activity = { version = "=1.19.1", features = ["aa-06", "native-activity"] }
+spin_on = "0.1"
+# For `RequestedGraphicsAPI`, the type `set_requested_graphics_api` takes.
+i-slint-core = { version = "=1.19.1", features = ["unstable-wgpu-30"] }
+# Same wgpu as Slint's; here to turn on WGSL for the game shader and the
+# Vulkan HAL, for creating the device ourselves.
+wgpu = { version = "30", default-features = false, features = ["wgsl", "vulkan"] }
+ash = "0.38"
