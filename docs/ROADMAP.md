@@ -5,14 +5,18 @@
 Make the Game Boy a complete, polished experience **before** starting a
 second console. The GB is small enough that accuracy work is cheap, which
 leaves most of the effort for the parts every later system reuses: the
-GUI, save states, rewind, input mapping, the game library, cheats, the
-debugger and the Android app.
+app, save states, rewind, input mapping, the game library, cheats and the
+debugger.
 
 The rule that makes later consoles easier: **features are built against
 traits in `tessera-core`, never against the Game Boy directly.** A new
 system implements the core traits and gets every frontend feature for
 free. Anything system-specific (a VRAM viewer, palette options) plugs in
 through an optional extension trait.
+
+**One app, desktop and Android.** The UI is written once in Slint and
+runs on Windows, Linux, macOS and Android. The platform shells only
+start it and connect what Slint doesn't cover (gamepads, audio, storage).
 
 Status key: `[ ]` not started · `[~]` in progress · `[x]` done
 
@@ -29,15 +33,15 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
 
 ## Phase 1: Emulation session & core services (done)
 
-The plumbing the GUI sits on, in the portable `tessera-session` crate
-shared by the desktop and (later) Android frontends. Unchecked items move
-to the phase that needs them.
+The plumbing the app sits on, in the portable `tessera-session` crate
+shared by every frontend. Unchecked items move to the phase that needs
+them.
 
 **Core trait additions** (`tessera-core`)
 - [~] System description: display size, pixel aspect ratio, controller layout with button labels. File extensions and BIOS requirements come with the first system that needs them
 - [x] Memory regions: named, readable/writable regions with guest addresses. Powers cheats, the debugger, the memory viewer and RetroAchievements
-- [x] Settings schema: declarative toggles/choices/ranges so the GUI can render per-system options without knowing the system (GB: palette)
-- [x] Battery-save hooks for cartridge RAM (RTC comes with MBC3 in Phase 2)
+- [x] Settings schema: declarative toggles/choices/ranges so the app can render per-system options without knowing the system (GB: palette)
+- [x] Battery-save hooks for cartridge RAM
 
 **Session runner**
 - [x] Run loop owned by the session: pause, resume, frame advance, reset
@@ -55,10 +59,9 @@ to the phase that needs them.
 
 **Input**
 - [x] Remappable bindings (keyboard and gamepad, several codes per action) and hotkeys
+- [x] Controller and D-pad navigation for menus (`nav`: repeat, swallow-until-release)
 - [ ] Multiple binding profiles, per-system bindings
 - [~] Hot-plugged controllers work; per-port assignment and turbo buttons remain
-
-Until the GUI exists, status and notices show in the window title.
 
 **Exit criteria (met):** the desktop app runs on the session crate, with
 battery saves, state slots, rewind and fast-forward working from hotkeys.
@@ -67,7 +70,7 @@ battery saves, state slots, rewind and fast-forward working from hotkeys.
 
 ## Phase 2: Game Boy audio and cartridges
 
-Needed before the GUI is worth polishing: games without sound or saves
+Needed before the app is worth polishing: games without sound or saves
 don't feel finished.
 
 - [x] APU: 2 pulse channels with sweep and envelope, wave channel, noise channel, frame sequencer clocked from DIV, length/sweep/power-off quirks, output capacitor high-pass
@@ -77,7 +80,7 @@ don't feel finished.
 - [x] MBC1 multicart detection
 - [x] Optional user-supplied boot ROM (`bios/gb/dmg_boot.bin`, can be turned off per system)
 - [ ] Verify against Blargg's `dmg_sound` (the test harness reads its cart-RAM results)
-- [ ] Speed: emulation dropped from ~75× to ~43× real time with the APU running. Fine on desktop; profile before Android
+- [~] Speed: emulation dropped from ~75× to ~43× real time with the APU running. On the Android test device (Snapdragon 865) emulation plus the game pass takes 2.3–4.6 ms per frame, so there is headroom; profile again on a low-end phone
 
 **Exit criteria:** commercial ROM-only, MBC1, MBC3 and MBC5 games boot
 with sound and keep their saves across restarts. *(MBC1 confirmed with a
@@ -85,65 +88,111 @@ commercial game; MBC2/3/5 so far only with synthetic test cartridges.)*
 
 ---
 
-## Phase 3: Desktop GUI
+## Phase 3: The Tessera app
 
-**Toolkit decision (first task).** Evaluate the candidates below, build a
-small prototype in the top two (library grid + in-game pause overlay on a
-running game + controller navigation), then record the decision here.
+**Decided (2026-12-06):** Slint for the UI, rendering through wgpu on a
+GPU device Tessera creates, with runtime `.slint` skins. Raw Vulkan
+renderers for the 360 and PS3 share that device. Prototyped on desktop
+and proven on Android (Retroid Pocket 5, Adreno 650): pacing, integer
+scaling, shaders, multi-touch, controllers, live skin switching and a
+raw Vulkan renderer on a second queue all work. Measurements, workarounds
+and open issues are in [gui-evaluation.md](gui-evaluation.md).
 
-**Decision: Slint** (2026-12-06), rendering through wgpu on a device
-Tessera owns, with runtime `.slint` skins. Raw Vulkan renderers for the
-360 and PS3 share that device. egui and Slint were prototyped and
-measured, then a Slint spike (wgpu game rendering, touch, skins) and a
-raw Vulkan spike settled it. First milestone: prove the stack on a real
-Android device. Details in [gui-evaluation.md](gui-evaluation.md).
+**Shape of the app**
+- `crates/app` (new): the whole app. Slint UI logic, the built-in skin,
+  skin loading, the game pass, frame-hook pacing, the library, menus.
+  Platform-agnostic; talks to the platform through `tessera-platform`.
+- `frontends/desktop`: rewritten as a thin shell. Slint's winit backend
+  for the window, touch and keys; SDL3 stays for gamepads, rumble and
+  audio.
+- `frontends/android`: a `cdylib` on `android-activity`, built by script
+  into an APK (no Gradle). Raw touch, keys and joysticks through the input
+  hook; AAudio for sound.
+- `crates/gpu`: becomes the owner of the Vulkan device (created with
+  `ash`, handed to wgpu and Slint) and, later, home of the raw Vulkan
+  renderers. The ash presenter is retired; wgpu presents.
+- The prototypes are deleted once the app replaces them; their findings
+  stay in [gui-evaluation.md](gui-evaluation.md).
 
-| Candidate | Notes going in |
-|---|---|
-| **egui** | Immediate-mode; renders through the existing Vulkan presenter (`egui-ash-renderer`), so overlays and debug tools share one renderer. Fastest to build tooling with; default look needs theming work. Front-runner going in. |
-| **Slint** | Declarative `.slint` markup, polished widgets, has an Android backend. Overlaying a live Vulkan game view is harder. |
-| **GPUI** | Zed's GPU-accelerated Rust framework; strong look and performance. Owns its own renderer, so the game view would be a texture handed to it (fine for software-rendered systems; needs a GPU texture-sharing path for later consoles). Check platform maturity (especially Windows and Linux) and confirm it has no Android story, so Android stays on Compose. |
-| **NSH** ([Native Shell](https://github.com/longbridge/nsh)) | One codebase (Rust or TSX) rendered with each platform's native views: Win32/Direct2D, AppKit, GTK 4, **Android views**, iOS, plus a GPUI backend. The only candidate that could share one UI between desktop and Android, replacing the separate Compose shell planned in Phase 6. Apps own their visual design (theme, Tailwind-style classes). Apache-2.0. Very young (first public in Oct 2026), so API stability is the main risk. To check: hosting our Vulkan game surface as a native child view (`nshm` native components), gamepad focus navigation, and whether a pure-Rust app avoids the JS runtime as the docs say. |
+Milestones run in order. Each ends with something that runs on desktop
+**and** Android.
 
-Evaluation criteria:
-- Can it composite UI over a running game rendered by our Vulkan code, without a CPU round-trip?
-- Windows, Linux and macOS support today, and how much could be reused on Android (or whether Android stays a separate Compose shell)
-- Controller-only navigation and focus handling (couch mode)
-- How good it looks out of the box, and how far theming goes
-- Maturity: documentation, release cadence, API stability, licence compatibility with GPL-3.0
-- Build impact: compile time, binary size, native dependencies
+### 3.1 Foundations
 
-**Library and launching**
-- [ ] Game library: watched folders, grid and list views, search and filter by system
+The skeleton everything else is built on, ported from the spikes with
+production structure.
+
+- [ ] `crates/app` skeleton; desktop and Android shells start it and show the built-in skin
+- [ ] GPU device owned by Tessera (`crates/gpu`): created with `ash`, wrapped by wgpu, handed to Slint; reused across Android activity restarts, never destroyed (see the exit-crash note in gui-evaluation.md)
+- [ ] Game pass on wgpu: framebuffer upload, integer-scale pass, image handed to Slint at 1:1 pixels
+- [ ] Pacing: emulation in Slint's frame hook, locked to the display; on Android driven by the display's vsync (Choreographer), not a timer, so a 59.73 Hz core stops repeating frames on a 60 Hz panel
+- [ ] Input layer: platform events into the session's input codes; `nav` drives menus. Desktop through the winit hook plus SDL3 gamepads; Android through `set_input_filter`
+- [ ] Slint's Android input hook: propose `set_input_filter` upstream; until it lands, keep the patched backend in `vendor/` (moved out of `prototypes/`)
+- [ ] Audio output: SDL3 on desktop, AAudio on Android, both behind `tessera-platform::AudioOutput`
+- [ ] Android lifecycle: background/resume keeps the game (paused), activity restarts stop what they started, battery saves and auto-state written on pause
+- [ ] Android basics: immersive full screen, keyboard kept hidden, 16 KB page-size support
+- [ ] Skin contract v1: the properties, callbacks and structs a skin gets, versioned, documented, and checked when a skin loads (missing or extra names reported, not crashed on)
+- [ ] CI: build the Android APK and the desktop app on every PR; drop the `--exclude` workarounds once the prototypes are gone
+
+**Done when:** a game picked from a hard-coded folder plays with sound
+and controller input on desktop and on the Android test device, through
+the new crates.
+
+### 3.2 Library and launching
+
+- [ ] ROM folders: watched folders on desktop; on Android the Storage Access Framework (pick a folder once, keep the grant) instead of "All files access"
+- [ ] Library views: grid and list, search, filter by system; fast with thousands of entries (2,881 files listed in 0.11 s on the spike)
 - [ ] Metadata from ROM headers; content hashing (CRC32/SHA-1) for identification
-- [ ] Optional No-Intro DAT matching for proper titles; box art later
-- [ ] Recent games, favourites, open-file dialog, drag-and-drop (plain and zipped)
+- [ ] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later
+- [ ] Recent games, favourites, resume where you left off
+- [ ] Desktop: open-file dialog, drag-and-drop (plain and zipped)
 
-**In-game experience**
-- [ ] Quick menu overlay on pause: resume, save/load slots with thumbnails, reset, settings, quit
-- [ ] Toast notifications (state saved, controller connected), optional FPS/speed counter
-- [ ] Fullscreen and borderless windows, window-size presets
+### 3.3 In-game experience
 
-**Settings screens**
-- [ ] Video: integer / fit / stretch scaling, aspect correction, vsync, filters
-- [ ] Audio: device, volume, latency
-- [ ] Input: interactive rebinding ("press a button"), profiles, hotkeys
-- [ ] Paths, plus per-system pages generated from `SystemSettings`
+- [ ] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library
+- [ ] Toasts (state saved, controller connected, skin errors), optional FPS/speed counter
+- [ ] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customisable position and size
+- [ ] Rewind and fast-forward from controller hotkeys and touch
+- [ ] Desktop: fullscreen and borderless windows, window-size presets
 
-**Video filters and shaders**
+### 3.4 Settings
+
+- [ ] Video: integer / fit / stretch scaling, aspect correction, vsync
+- [ ] Audio: device (desktop), volume, latency
+- [ ] Input: interactive rebinding ("press a button"), profiles, hotkeys, per-system bindings
+- [ ] Per-system pages generated from `SystemSettings`; per-game overrides
+- [ ] Skins: pick, preview and reload from settings; skins folder per platform
+- [ ] Paths: ROM folders, saves, BIOS
+
+### 3.5 Video filters and shaders
+
 - [ ] DMG palettes (classic green, greyscale, custom), LCD grid / pixel ghosting
-- [ ] Vulkan post-processing pipeline (scanlines, CRT-style) that later systems reuse
+- [ ] Shader pipeline on wgpu (scanlines, CRT-style; the spike's CRT pass as the first), reused by later systems
 
-**Couch / mini-PC mode**
-- [ ] Fully controller-navigable UI, large-text "big picture" layout, launch straight into fullscreen
+### 3.6 Couch mode and TV
 
-**Polish and distribution**
-- [ ] Visual identity: theme, app icon, logo
-- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`
+- [ ] Fully controller-navigable everywhere (no dead ends that need touch or a mouse)
+- [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
+- [ ] Android TV: leanback launcher entry, D-pad remote navigation
+- [ ] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (needs a small Java activity)
 
-**Exit criteria:** a new user can install from GitHub Releases, point the
-app at a ROM folder, pick a game with a controller, and play, save and
-rewind without touching a config file or the keyboard.
+### 3.7 Polish and distribution
+
+- [ ] Visual identity: built-in skin design, app icon, logo
+- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB)
+- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
+- [ ] Retire the old SDL3 + ash frontend code
+
+**Exit criteria:** a new user can install from GitHub Releases on desktop
+or Android, point the app at a ROM folder, pick a game with a controller
+or by touch, and play, save and rewind without touching a config file.
+
+**Open questions** (decide during Phase 3)
+- **macOS:** our own Vulkan device means MoltenVK; or let wgpu use Metal there and keep raw Vulkan renderers off macOS. Check the winit hook too
+- **Mali and other GPUs:** run the Android build on a Mali device and a low-end phone
+- **Skia prebuilt:** it needs a libc++ symbol NDK r29 lacks (shimmed in the spike); align the NDK or drop the shim when a newer prebuilt lands
+- **Exit-time device destruction:** report to Slint, or keep never destroying the device
+- **Slint version:** the wgpu interop is marked unstable; pin `~1.19` and plan each upgrade
 
 ---
 
@@ -158,14 +207,19 @@ rewind without touching a config file or the keyboard.
   Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset
 
 **Exit criteria:** all listed test ROMs pass, and a compatibility list of
-50+ popular GB/GBC titles plays without known issues.
+50+ popular GB/GBC titles plays without known issues, on desktop and
+Android.
 
 ---
 
 ## Phase 5: Power-user features
 
+**First decision:** where dev tools live. Slint panels keep one toolkit;
+egui beside Slint is quicker for dense debug views (registers, memory,
+disassembly). Decide before building the debugger.
+
 - [ ] Cheats: Game Genie and GameShark codes for GB, generic RAM patches through `MemoryMap`, per-game cheat files
-- [ ] Debugger: CPU registers, disassembly, breakpoints and watchpoints, step / step-over, memory editor
+- [ ] Debugger: CPU registers, disassembly, breakpoints and watchpoints, step / step-over, memory editor (desktop first)
 - [ ] GB-specific viewers via the extension trait: tiles, tile maps, OAM, palettes, I/O registers
 - [ ] Input recording and playback (deterministic movies), useful for regression tests too
 - [ ] RetroAchievements (stretch) via `MemoryMap`
@@ -173,32 +227,20 @@ rewind without touching a config file or the keyboard.
 
 ---
 
-## Phase 6: Android
-
-- [ ] App shell: Kotlin + Jetpack Compose, or the desktop UI itself if the Phase 3 toolkit choice (e.g. NSH) supports Android. Rust session crate as a `cdylib` built with `cargo-ndk`
-- [ ] Vulkan rendering on a `SurfaceView`, AAudio output, Storage Access Framework for ROM folders
-- [ ] Library, settings and save states sharing the desktop config schema and file formats
-- [ ] Customisable touch overlay, physical controller support, Android TV navigation
-- [ ] 16 KB page-size support; optional custom Adreno driver loading
-- [ ] APK on GitHub Releases; F-Droid / Play Store later
-
-**Exit criteria:** feature parity with desktop for everything in Phases 1–3.
-
----
-
-## Phase 7: Next systems
+## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
-settings schema, memory map and (optionally) debugger panels.
+settings schema, memory map and (optionally) debugger panels. The app,
+skins and on-screen gamepad pick it up from those.
 
 1. **NES** (6502): proves the multi-system library and settings UX
 2. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
 3. **SNES** and **Genesis** (65C816, 68000 + Z80)
-4. **PS1** (MIPS): first system with the JIT and GPU emulation
-5. Onward toward Gen 6 and Gen 7 (see README)
+4. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu)
+5. Onward toward Gen 6 and Gen 7 (see README). The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
 
 **Per-system definition of done**
 - [ ] Core traits implemented (`System`, `SystemDescriptor`, `MemoryMap`, `SystemSettings`, battery saves)
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI
-- [ ] Appears correctly in the library, settings and input-mapping UIs on desktop and Android
+- [ ] Appears correctly in the library, settings, input-mapping UIs and on-screen gamepad on desktop and Android
