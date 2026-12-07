@@ -1,0 +1,20 @@
+[package]
+name = "tessera-proto-slint-vulkan"
+description = "Phase 3 spike: raw Vulkan rendering on our own device, shared with wgpu and shown by Slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "proto-slint-vulkan"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+ash = "0.38"
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
+slint = { version = "1.19", features = ["unstable-wgpu-30", "renderer-femtovg-wgpu"] }
+spin_on = "0.1"

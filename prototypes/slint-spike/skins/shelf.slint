@@ -1,0 +1,166 @@
+// Tessera skin: "shelf" - a light, list-and-preview layout, to show that a
+// skin can change the whole layout, not just colours. Same contract as
+// default.slint. Load with TESSERA_SKIN=path/to/shelf.slint.
+
+export struct Game { title: string, system: string, thumb: image }
+export struct TouchButton { x: length, y: length, size: length, label: string, pressed: bool }
+
+export component App inherits Window {
+    title: "Tessera (Slint spike)";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: #f3efe6;
+
+    in property <[Game]> games;
+    in property <int> selected;
+    in property <int> screen;
+    in property <image> frame;
+    in property <length> frame-x;
+    in property <length> frame-y;
+    in property <length> frame-width;
+    in property <length> frame-height;
+    in property <[string]> menu;
+    in property <int> menu-item;
+    in property <string> game-title;
+    in property <[string]> toasts;
+    in property <[TouchButton]> touch-buttons;
+    out property <int> columns: 1;
+    callback tile-clicked(int);
+    callback menu-clicked(int);
+
+    if screen == 0 : HorizontalLayout {
+        padding: 40px;
+        spacing: 40px;
+        VerticalLayout {
+            width: 420px;
+            spacing: 4px;
+            Text { text: "TESSERA"; font-size: 14px; letter-spacing: 6px; color: #b5562c; font-weight: 700; }
+            Text { text: "Your shelf"; font-size: 34px; color: #2b2622; }
+            Rectangle { height: 16px; }
+            Flickable {
+                property <int> sel: root.selected;
+                content-height: games.length * 48px;
+                animate content-y { duration: 140ms; easing: ease-out; }
+                changed sel => {
+                    self.content-y = -clamp(sel * 48px - (self.height - 48px) / 2,
+                                            0px, max(0px, self.content-height - self.height));
+                }
+                for g[i] in games : Rectangle {
+                    y: i * 48px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: i == root.selected ? #2b2622 : transparent;
+                    animate background { duration: 120ms; }
+                    Text {
+                        x: 20px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: g.title;
+                        font-size: 19px;
+                        color: i == root.selected ? #f3efe6 : #2b2622;
+                    }
+                    TouchArea { clicked => { root.tile-clicked(i); } }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 16px;
+            Rectangle {
+                background: white;
+                border-radius: 4px;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                drop-shadow-color: #00000030;
+                height: self.width * 0.9;
+                Image {
+                    x: 16px; y: 16px;
+                    width: parent.width - 32px;
+                    height: parent.height - 32px;
+                    source: games.length > 0 ? games[root.selected].thumb : @image-url("");
+                    image-rendering: pixelated;
+                }
+            }
+            Text {
+                text: games.length > 0 ? games[root.selected].title : "";
+                font-size: 30px; color: #2b2622; horizontal-alignment: center;
+            }
+            Text {
+                text: games.length > 0 ? games[root.selected].system + "  ·  press A to play" : "";
+                font-size: 15px; color: #8a8076; horizontal-alignment: center;
+            }
+        }
+    }
+
+    if screen != 0 : Rectangle {
+        background: #1d1a17;
+        Image {
+            x: frame-x;
+            y: frame-y;
+            width: frame-width;
+            height: frame-height;
+            source: frame;
+            image-fit: fill;
+        }
+    }
+
+    for b in touch-buttons : Rectangle {
+        x: b.x - b.size / 2;
+        y: b.y - b.size / 2;
+        width: b.size;
+        height: b.size;
+        border-radius: 8px;
+        background: b.pressed ? #b5562cd0 : #f3efe640;
+        Text { text: b.label; color: white; font-size: 18px; font-weight: 700; }
+    }
+
+    // Pause menu: a sheet on the right edge instead of a centred card.
+    if screen == 2 : Rectangle {
+        background: #00000060;
+        Rectangle {
+            x: parent.width - self.width;
+            width: 380px;
+            background: #f3efe6;
+            VerticalLayout {
+                padding: 36px;
+                spacing: 6px;
+                alignment: start;
+                Text { text: "PAUSED"; font-size: 13px; letter-spacing: 5px; color: #b5562c; font-weight: 700; }
+                Text { text: game-title; font-size: 26px; color: #2b2622; wrap: word-wrap; }
+                Rectangle { height: 20px; }
+                for item[i] in menu : Rectangle {
+                    height: 46px;
+                    border-radius: 23px;
+                    background: i == menu-item ? #2b2622 : transparent;
+                    animate background { duration: 100ms; }
+                    Text {
+                        x: 20px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: item;
+                        font-size: 18px;
+                        color: i == menu-item ? #f3efe6 : #2b2622;
+                    }
+                    TouchArea { clicked => { root.menu-clicked(i); } }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        x: 24px;
+        y: parent.height - self.height - 24px;
+        width: 300px;
+        height: self.preferred-height;
+        spacing: 8px;
+        for t in toasts : Rectangle {
+            background: #2b2622;
+            border-radius: 20px;
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 18px;
+                Text { text: t; color: #f3efe6; font-size: 15px; wrap: word-wrap; }
+            }
+        }
+    }
+}

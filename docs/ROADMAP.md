@@ -91,9 +91,16 @@ commercial game; MBC2/3/5 so far only with synthetic test cartridges.)*
 small prototype in the top two (library grid + in-game pause overlay on a
 running game + controller navigation), then record the decision here.
 
+**Decision: Slint** (2026-12-06), rendering through wgpu on a device
+Tessera owns, with runtime `.slint` skins. Raw Vulkan renderers for the
+360 and PS3 share that device. egui and Slint were prototyped and
+measured, then a Slint spike (wgpu game rendering, touch, skins) and a
+raw Vulkan spike settled it. First milestone: prove the stack on a real
+Android device. Details in [gui-evaluation.md](gui-evaluation.md).
+
 | Candidate | Notes going in |
 |---|---|
-| **egui** | Immediate-mode; renders through the existing Vulkan presenter (`egui-ash-renderer`), so overlays and debug tools share one renderer. Fastest to build tooling with; default look needs theming work. Current front-runner. |
+| **egui** | Immediate-mode; renders through the existing Vulkan presenter (`egui-ash-renderer`), so overlays and debug tools share one renderer. Fastest to build tooling with; default look needs theming work. Front-runner going in. |
 | **Slint** | Declarative `.slint` markup, polished widgets, has an Android backend. Overlaying a live Vulkan game view is harder. |
 | **GPUI** | Zed's GPU-accelerated Rust framework; strong look and performance. Owns its own renderer, so the game view would be a texture handed to it (fine for software-rendered systems; needs a GPU texture-sharing path for later consoles). Check platform maturity (especially Windows and Linux) and confirm it has no Android story, so Android stays on Compose. |
 | **NSH** ([Native Shell](https://github.com/longbridge/nsh)) | One codebase (Rust or TSX) rendered with each platform's native views: Win32/Direct2D, AppKit, GTK 4, **Android views**, iOS, plus a GPUI backend. The only candidate that could share one UI between desktop and Android, replacing the separate Compose shell planned in Phase 6. Apps own their visual design (theme, Tailwind-style classes). Apache-2.0. Very young (first public in Oct 2026), so API stability is the main risk. To check: hosting our Vulkan game surface as a native child view (`nshm` native components), gamepad focus navigation, and whether a pure-Rust app avoids the JS runtime as the docs say. |

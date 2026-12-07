@@ -30,7 +30,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Test portable crates
-        run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop
+        run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan
       - name: Install SDL3 build deps (Linux)
         if: runner.os == 'Linux'
         # Package list from SDL's docs/README-linux.md (Ubuntu section).
@@ -46,7 +46,7 @@ jobs:
       - name: Build desktop frontend
         run: .github/scripts/annotate-on-failure.sh "Desktop build failed" cargo build -p tessera-desktop
       - name: Clippy
-        run: .github/scripts/annotate-on-failure.sh "Clippy failed" cargo clippy --workspace -- -D warnings
+        run: .github/scripts/annotate-on-failure.sh "Clippy failed" cargo clippy --workspace --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan -- -D warnings
 
   android:
     name: android (aarch64, portable crates)
