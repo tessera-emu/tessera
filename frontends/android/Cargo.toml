@@ -19,3 +19,8 @@ anyhow.workspace = true
 log.workspace = true
 android_logger = "0.15"
 slint = { version = "~1.19", features = ["backend-android-activity-06", "unstable-wgpu-30"] }
+# `set_requested_graphics_api` (handing Slint our GPU device) and the type it
+# takes. Pinned to Slint's exact version; the backend is the patched copy
+# (see [patch.crates-io] in the workspace).
+i-slint-backend-android-activity = { version = "=1.19.1", features = ["aa-06", "native-activity"] }
+i-slint-core = { version = "=1.19.1", features = ["unstable-wgpu-30"] }

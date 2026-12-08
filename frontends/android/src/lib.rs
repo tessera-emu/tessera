@@ -8,7 +8,7 @@
 //! Build and install with `frontends/android/build-apk.ps1`; read the log
 //! with `adb logcat -s tessera`.
 //!
-//! Phase 3.1 in progress: the app shows the library. Our own GPU device, the
+//! Phase 3.1 in progress: the app shows the library on Tessera's GPU device. The
 //! raw input hook, audio and lifecycle handling move in from
 //! `prototypes/slint-android` as the app grows (see `docs/ROADMAP.md`).
 
@@ -33,6 +33,14 @@ fn android_main(app: slint::android::AndroidApp) {
 #[cfg(target_os = "android")]
 fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
     slint::android::init(app).map_err(|e| anyhow::anyhow!("slint::android::init: {e}"))?;
+    // Slint renders on Tessera's GPU device; this must happen before the
+    // event loop creates the window surface.
+    if let Some(gpu) = tessera_app::gpu::slint_config() {
+        i_slint_backend_android_activity::set_requested_graphics_api(Some(
+            i_slint_core::graphics::RequestedGraphicsAPI::WGPU30(gpu),
+        ))
+        .map_err(|e| anyhow::anyhow!("handing Slint the GPU device: {e}"))?;
+    }
     tessera_app::run(tessera_app::Platform {
         library_dirs: rom_dirs(),
         skin: tessera_app::SkinSource::BuiltIn,

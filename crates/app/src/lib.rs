@@ -6,7 +6,7 @@
 //! and drawn by the skin.
 //!
 //! This is the Phase 3.1 skeleton: it shows the library in the chosen skin.
-//! Playing games, input, audio and the GPU device move in from the
+//! Playing games, input and audio move in from the
 //! prototypes in the following steps (see `docs/ROADMAP.md`).
 
 use std::path::PathBuf;
@@ -15,6 +15,7 @@ use anyhow::{Result, anyhow};
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
 use slint_interpreter::{Struct, Value};
 
+pub mod gpu;
 pub mod library;
 pub mod skin;
 

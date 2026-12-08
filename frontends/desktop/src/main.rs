@@ -27,11 +27,12 @@ fn main() -> Result<()> {
         None => SkinSource::BuiltIn,
     };
 
-    // The app draws games with its own wgpu code, so Slint must render
-    // through wgpu too.
+    // Slint renders through wgpu on Tessera's GPU device, which the app's
+    // own renderers share.
+    let gpu = tessera_app::gpu::slint_config().unwrap_or_default();
     slint::BackendSelector::new()
         .backend_name("winit".into())
-        .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::default())
+        .require_wgpu_30(gpu)
         .select()
         .context("selecting Slint's winit backend with wgpu")?;
 

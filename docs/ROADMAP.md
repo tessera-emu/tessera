@@ -122,8 +122,8 @@ Milestones run in order. Each ends with something that runs on desktop
 The skeleton everything else is built on, ported from the spikes with
 production structure.
 
-- [ ] `crates/app` skeleton; desktop and Android shells start it and show the built-in skin
-- [ ] GPU device owned by Tessera (`crates/gpu`): created with `ash`, wrapped by wgpu, handed to Slint; reused across Android activity restarts, never destroyed (see the exit-crash note in gui-evaluation.md)
+- [x] `crates/app` skeleton; desktop and Android shells start it and show the built-in skin
+- [x] GPU device owned by Tessera (`crates/gpu`): created with `ash`, wrapped by wgpu, handed to Slint; reused across Android activity restarts, never destroyed (see the exit-crash note in gui-evaluation.md)
 - [ ] Game pass on wgpu: framebuffer upload, integer-scale pass, image handed to Slint at 1:1 pixels
 - [ ] Pacing: emulation in Slint's frame hook, locked to the display; on Android driven by the display's vsync (Choreographer), not a timer, so a 59.73 Hz core stops repeating frames on a 60 Hz panel
 - [ ] Input layer: platform events into the session's input codes; `nav` drives menus. Desktop through the winit hook plus SDL3 gamepads; Android through `set_input_filter`

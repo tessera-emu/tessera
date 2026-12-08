@@ -28,7 +28,7 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 | `crates/platform`     | Traits frontends implement: video, audio, input, storage |
 | `crates/cpu`          | CPU front ends shared across systems (SM83 started; MIPS, PPC, ARM… planned) |
 | `crates/jit`          | Shared IR + Cranelift recompiler (placeholder) |
-| `crates/gpu`          | Vulkan renderer (`ash`) |
+| `crates/gpu`          | The GPU device Tessera owns (`ash` + wgpu), shared with Slint and, later, raw Vulkan renderers |
 | `crates/loader`       | Opens game files (plain or `.zip`), identifies the system, builds it. `--example headless` runs a game without a window |
 | `crates/session`      | Everything around a running game, shared by all frontends: config, input mapping, pacing, audio sync, saves, states, rewind, firmware search |
 | `systems/gb`          | Game Boy |
