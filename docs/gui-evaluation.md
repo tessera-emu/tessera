@@ -247,7 +247,7 @@ What it took, or still needs:
 - **Slint's Android backend has no input hook.** It handles touch itself
   (pinch gestures, as on desktop), drops gamepad buttons and doesn't
   enable the stick axes. The spike carries a patched copy of the backend
-  (`prototypes/vendor`, a small `set_input_filter` hook) that sees every
+  (now `vendor/`, a small `set_input_filter` hook) that sees every
   raw event first. To propose upstream, as the Android counterpart of the
   winit hook.
 - **Skia, not FemtoVG.** On Android Slint draws with its Skia renderer

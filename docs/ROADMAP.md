@@ -127,7 +127,7 @@ production structure.
 - [x] Game pass on wgpu: framebuffer upload, integer-scale pass, image handed to Slint at 1:1 pixels
 - [x] Pacing: emulation in Slint's frame hook, locked to the display; on Android driven by the display's vsync (Choreographer), not a timer, so a 59.73 Hz core stops repeating frames on a 60 Hz panel
 - [x] Input layer: platform events into the session's input codes; `nav` drives menus. Desktop through the winit hook plus SDL3 gamepads; Android through `set_input_filter`
-- [ ] Slint's Android input hook: propose `set_input_filter` upstream; until it lands, keep the patched backend in `vendor/` (moved out of `prototypes/`)
+- [~] Slint's Android input hook: propose `set_input_filter` upstream; until it lands, keep the patched backend in `vendor/` (moved out of `prototypes/`)
 - [ ] Audio output: SDL3 on desktop, AAudio on Android, both behind `tessera-platform::AudioOutput`
 - [ ] Android lifecycle: background/resume keeps the game (paused), activity restarts stop what they started, battery saves and auto-state written on pause
 - [ ] Android basics: immersive full screen, keyboard kept hidden, 16 KB page-size support

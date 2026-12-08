@@ -1,6 +1,6 @@
 //! The Android input source: raw key and controller events through the
 //! patched Slint backend's `set_input_filter` hook (see
-//! `prototypes/vendor/i-slint-backend-android-activity`), turned into the
+//! `vendor/i-slint-backend-android-activity`), turned into the
 //! same `Pad:*` / `Key:*` codes the desktop produces. From the Android
 //! spike.
 //!

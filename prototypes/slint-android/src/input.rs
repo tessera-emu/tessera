@@ -1,5 +1,5 @@
 //! Raw Android input through the patched backend's `set_input_filter` hook
-//! (see `prototypes/vendor/i-slint-backend-android-activity`): every finger
+//! (see `vendor/i-slint-backend-android-activity`): every finger
 //! with its id, game controller buttons, d-pad, hats and sticks, turned into
 //! the same `Pad:*` / `Key:*` codes the desktop app's SDL input produces, so
 //! `NavInput` and `InputMapper` work unchanged.

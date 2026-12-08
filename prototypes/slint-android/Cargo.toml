@@ -21,7 +21,7 @@ log.workspace = true
 android_logger = "0.15"
 slint = { version = "~1.19", features = ["backend-android-activity-06", "unstable-wgpu-30"] }
 slint-interpreter = "~1.19"
-# For the raw input hook (patched copy, see prototypes/vendor) and for
+# For the raw input hook (patched copy, see vendor/) and for
 # handing Slint our own GPU device (`set_requested_graphics_api`).
 i-slint-backend-android-activity = { version = "=1.19.1", features = ["aa-06", "native-activity"] }
 spin_on = "0.1"

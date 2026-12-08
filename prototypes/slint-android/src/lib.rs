@@ -9,7 +9,7 @@
 //!    integer-scale game pass, and the log reports frame pacing. Needs "All
 //!    files access" (MANAGE_EXTERNAL_STORAGE) to read the SD card. No audio.
 //! 3. Input: raw Android touch, key and joystick events (through a patched
-//!    Slint backend, see `prototypes/vendor`) become the desktop app's input
+//!    Slint backend, see `vendor/`) become the desktop app's input
 //!    codes, for the game, the menus and a multi-touch on-screen gamepad.
 //! 4. Skins: `.slint` files in the app's `files/skins` folder are picked
 //!    from the pause menu and swapped in while running.
