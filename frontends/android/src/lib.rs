@@ -8,10 +8,13 @@
 //! Build and install with `frontends/android/build-apk.ps1`; read the log
 //! with `adb logcat -s tessera`.
 //!
-//! Phase 3.1 in progress: the app shows the library on Tessera's GPU device. The
-//! raw input hook, audio and lifecycle handling move in from
+//! Input: keys and controllers through the patched backend's input filter
+//! (`input.rs`); touches go to Slint. Phase 3.1 in progress: audio and
+//! lifecycle handling move in from
 //! `prototypes/slint-android` as the app grows (see `docs/ROADMAP.md`).
 
+#[cfg(target_os = "android")]
+mod input;
 #[cfg(target_os = "android")]
 mod libcxx_shim;
 #[cfg(target_os = "android")]
@@ -46,7 +49,8 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         .and_then(|d| std::fs::read_to_string(d.join("autostart")).ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    slint::android::init(app).map_err(|e| anyhow::anyhow!("slint::android::init: {e}"))?;
+    slint::android::init(app.clone()).map_err(|e| anyhow::anyhow!("slint::android::init: {e}"))?;
+    let input = input::AndroidInput::install(&app)?;
     // Slint renders on Tessera's GPU device; this must happen before the
     // event loop creates the window surface.
     if let Some(gpu) = tessera_app::gpu::slint_config() {
@@ -60,6 +64,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         paths,
         autostart,
         vsync: Some(vsync::Choreographer::get()),
+        input: Box::new(input),
         skin: tessera_app::SkinSource::BuiltIn,
     })
 }

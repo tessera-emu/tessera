@@ -2,31 +2,37 @@
 //!
 //! Platform shells (`frontends/desktop`, `frontends/android`) set up Slint's
 //! backend for their platform, then call [`run`] with what only they know
-//! (where games, settings and skins live). Everything the user sees is
-//! decided here and drawn by the skin.
+//! (where games, settings and skins live, how to read controllers). Everything
+//! the user sees is decided here and drawn by the skin.
 //!
-//! Phase 3.1, in progress: the library is shown; picking a game runs it in
-//! Slint's frame hook, paced to the display, and draws it through the game
-//! pass. Input and audio move in from the prototypes in the following steps
-//! (see `docs/ROADMAP.md`).
+//! Phase 3.1, in progress: the library is browsed with a controller, keys or
+//! touch; a picked game runs in Slint's frame hook, paced to the display, and
+//! is drawn through the game pass. The menu button pauses it (resume, reset,
+//! quit to library). Audio moves in from the prototypes next (see
+//! `docs/ROADMAP.md`).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
 use slint_interpreter::{ComponentInstance, Struct, Value};
 use tessera_core::InputState;
-use tessera_session::{Config, Session};
+use tessera_session::input::Action;
+use tessera_session::nav::{self, NavAction, NavInput};
+use tessera_session::{Config, InputMapper, Session, Status};
 
 mod audio;
 mod game_pass;
 pub mod gpu;
+pub mod input;
 pub mod library;
 mod pacing;
 pub mod skin;
 
+pub use input::{InputFrame, InputSource};
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
 pub use tessera_session::Paths;
@@ -35,8 +41,11 @@ use game_pass::GamePass;
 use library::Entry;
 use pacing::FrameClock;
 
+/// How often input is read and menus updated. Input runs on its own timer
+/// so menus respond while nothing is being redrawn.
+const INPUT_INTERVAL: Duration = Duration::from_millis(4);
+
 /// What the platform shell tells the app.
-#[derive(Clone)]
 pub struct Platform {
     /// Folders scanned for games.
     pub library_dirs: Vec<PathBuf>,
@@ -50,13 +59,38 @@ pub struct Platform {
     /// Display vsync timestamps, where the platform has them (Android).
     /// Without one, frames are driven by continuous redraws.
     pub vsync: Option<std::sync::Arc<dyn VsyncSource>>,
+    /// Keyboards and controllers.
+    pub input: Box<dyn InputSource>,
 }
 
 /// The skin's `screen` property.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Screen {
     Library = 0,
     Playing = 1,
+    Paused = 2,
+}
+
+/// The pause menu. The full in-game menu (save slots, settings) is
+/// milestone 3.3.
+#[derive(Clone, Copy, PartialEq)]
+enum MenuItem {
+    Resume,
+    Reset,
+    Quit,
+}
+
+const MENU: [MenuItem; 3] = [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit];
+
+fn menu_labels() -> Vec<String> {
+    MENU.iter()
+        .map(|m| match m {
+            MenuItem::Resume => "Resume",
+            MenuItem::Reset => "Reset",
+            MenuItem::Quit => "Quit to library",
+        })
+        .map(String::from)
+        .collect()
 }
 
 struct State {
@@ -66,8 +100,21 @@ struct State {
     session: Option<Session>,
     audio: audio::NullAudio,
     screen: Screen,
-    /// Controller state for the next emulated frame. Nothing sets it until
-    /// the input layer arrives.
+    /// The selected library entry.
+    selected: usize,
+    /// The selected pause-menu item.
+    menu_item: usize,
+    input: Box<dyn InputSource>,
+    nav: NavInput,
+    mapper: InputMapper,
+    /// Ignore the game controls until everything is released, so the
+    /// button that started or resumed a game doesn't also press a button in
+    /// it.
+    hold_until_release: bool,
+    /// A tile or menu item tapped or clicked since the last input tick.
+    clicked: Option<usize>,
+    menu_clicked: Option<usize>,
+    /// Controller state for the next emulated frame.
     pad: InputState,
     /// Drives frames while a game runs, and measures the display.
     clock: FrameClock,
@@ -113,14 +160,25 @@ pub fn run(platform: Platform) -> Result<()> {
     );
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
+    skin::set(&ui, "menu", skin::strings(&menu_labels()));
 
+    let mut input = platform.input;
+    input.attach(ui.window());
     let state = Rc::new(RefCell::new(State {
+        mapper: InputMapper::new(&config.input.bindings),
         entries,
         paths: platform.paths,
         config,
         session: None,
         audio: audio::NullAudio,
         screen: Screen::Library,
+        selected: 0,
+        menu_item: 0,
+        input,
+        nav: NavInput::new(),
+        hold_until_release: false,
+        clicked: None,
+        menu_clicked: None,
         pad: InputState::default(),
         clock: FrameClock::new(platform.vsync),
         crt: false,
@@ -128,17 +186,33 @@ pub fn run(platform: Platform) -> Result<()> {
 
     {
         let st = state.clone();
-        let weak = ui.as_weak();
         ui.set_callback("tile-clicked", move |args| {
-            if let (Some(Value::Number(i)), Some(ui)) = (args.first(), weak.upgrade()) {
-                open_game(&mut st.borrow_mut(), &ui, *i as usize);
+            if let Some(Value::Number(i)) = args.first() {
+                st.borrow_mut().clicked = Some(*i as usize);
+            }
+            Value::Void
+        })
+        .map_err(|e| anyhow!("skin: {e}"))?;
+        let st = state.clone();
+        ui.set_callback("menu-clicked", move |args| {
+            if let Some(Value::Number(i)) = args.first() {
+                st.borrow_mut().menu_clicked = Some(*i as usize);
             }
             Value::Void
         })
         .map_err(|e| anyhow!("skin: {e}"))?;
     }
-    ui.set_callback("menu-clicked", |_| Value::Void)
-        .map_err(|e| anyhow!("skin: {e}"))?;
+
+    let input_timer = slint::Timer::default();
+    {
+        let st = state.clone();
+        let weak = ui.as_weak();
+        input_timer.start(slint::TimerMode::Repeated, INPUT_INTERVAL, move || {
+            if let Some(ui) = weak.upgrade() {
+                input_tick(&mut st.borrow_mut(), &ui);
+            }
+        });
+    }
 
     // Emulation and the game pass run in Slint's per-frame rendering hook,
     // on the device Slint renders with.
@@ -175,27 +249,159 @@ pub fn run(platform: Platform) -> Result<()> {
             .iter()
             .position(|e| e.title.to_lowercase().contains(&want));
         match found {
-            Some(i) => {
-                // Once the event loop runs and the window exists.
-                let st = state.clone();
-                let weak = ui.as_weak();
-                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                    if let Some(ui) = weak.upgrade() {
-                        open_game(&mut st.borrow_mut(), &ui, i);
-                    }
-                });
-            }
+            // Opened by the first input tick, once the window exists.
+            Some(i) => state.borrow_mut().clicked = Some(i),
             None => log::warn!("autostart: no game title contains {want:?}"),
         }
     }
 
     ui.run()?;
+    input_timer.stop();
     let mut st = state.borrow_mut();
     st.clock.stop();
+    st.input.set_rumble(0.0);
     if let Some(s) = st.session.as_mut() {
         s.shutdown();
     }
     Ok(())
+}
+
+/// Input, menus and screen changes. Runs every few milliseconds.
+fn input_tick(st: &mut State, ui: &ComponentInstance) {
+    let was = st.screen;
+    let now = Instant::now();
+    let frame = st.input.poll();
+    let codes = || frame.codes.iter().map(String::as_str);
+
+    let mut actions = st.nav.update(codes(), frame.left_stick, now);
+    let (mut pad, hotkeys) = st.mapper.update(codes());
+    pad.left_stick = frame.left_stick;
+    pad.right_stick = frame.right_stick;
+    pad.triggers = frame.triggers;
+    if st.hold_until_release {
+        st.hold_until_release = !frame.codes.is_empty();
+        pad = InputState::default();
+    }
+
+    let mut open = st.clicked.take();
+    if let Some(i) = st.menu_clicked.take() {
+        st.menu_item = i.min(MENU.len() - 1);
+        actions.push(NavAction::Accept);
+    }
+
+    match st.screen {
+        Screen::Library => {
+            let columns = skin::get_number(ui, "columns").max(1.0) as usize;
+            for a in &actions {
+                match a {
+                    NavAction::Accept => open = Some(st.selected),
+                    NavAction::Back | NavAction::Menu => {}
+                    dir => {
+                        st.selected = nav::grid_move(st.selected, st.entries.len(), columns, *dir)
+                    }
+                }
+            }
+        }
+        Screen::Playing => {
+            let mut open_menu = actions.contains(&NavAction::Menu);
+            if let Some(s) = st.session.as_mut() {
+                for ev in hotkeys {
+                    if ev.action == Action::Quit {
+                        open_menu |= ev.pressed;
+                    } else {
+                        s.hotkey(ev.action, ev.pressed);
+                    }
+                }
+            }
+            if open_menu {
+                pause(st, ui, now, &frame);
+            }
+        }
+        Screen::Paused => {
+            let (mut resume, mut quit) = (false, false);
+            for a in &actions {
+                match a {
+                    NavAction::Up | NavAction::Down => {
+                        st.menu_item = nav::list_move(st.menu_item, MENU.len(), *a)
+                    }
+                    NavAction::Back | NavAction::Menu => resume = true,
+                    NavAction::Accept => match MENU[st.menu_item] {
+                        MenuItem::Resume => resume = true,
+                        MenuItem::Reset => {
+                            if let Some(s) = st.session.as_mut() {
+                                s.reset();
+                            }
+                            resume = true;
+                        }
+                        MenuItem::Quit => quit = true,
+                    },
+                    _ => {}
+                }
+            }
+            if quit {
+                quit_to_library(st);
+            } else if resume {
+                if let Some(s) = st.session.as_mut()
+                    && s.status() == Status::Paused
+                {
+                    s.toggle_pause();
+                }
+                st.hold_until_release = true;
+                st.screen = Screen::Playing;
+                st.clock.start(ui);
+                ui.window().request_redraw();
+            }
+        }
+    }
+
+    if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
+        st.selected = i;
+        open_game(st, ui, i);
+        st.nav.swallow(codes(), now);
+    }
+
+    st.pad = if st.screen == Screen::Playing {
+        pad
+    } else {
+        InputState::default()
+    };
+    let rumble = match (&st.session, st.screen) {
+        (Some(s), Screen::Playing) => s.system().rumble(),
+        _ => 0.0,
+    };
+    st.input.set_rumble(rumble);
+
+    if st.screen != was {
+        log::info!("screen: {was:?} -> {:?}", st.screen);
+    }
+
+    // Push changed state to the skin.
+    skin::set_number_if_changed(ui, "screen", st.screen as i32 as f64);
+    skin::set_number_if_changed(ui, "selected", st.selected as f64);
+    skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
+}
+
+/// Pause the game and show the menu.
+fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFrame) {
+    if let Some(s) = st.session.as_mut()
+        && s.status() != Status::Paused
+    {
+        s.toggle_pause();
+    }
+    // The button that opened the menu mustn't also act in it.
+    st.nav.swallow(frame.codes.iter().map(String::as_str), now);
+    st.menu_item = 0;
+    st.screen = Screen::Paused;
+    st.clock.stop();
+    ui.window().request_redraw();
+}
+
+fn quit_to_library(st: &mut State) {
+    if let Some(mut s) = st.session.take() {
+        s.shutdown();
+    }
+    st.clock.stop();
+    st.screen = Screen::Library;
 }
 
 /// Start library entry `i`.
@@ -216,13 +422,12 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
         session.info().name,
         session.info().frame_rate
     );
-    skin::set(ui, "selected", Value::Number(i as f64));
     skin::set(ui, "game-title", Value::String(session.title().into()));
-    skin::set(ui, "screen", Value::Number(Screen::Playing as i32 as f64));
     if let Some(mut old) = st.session.replace(session) {
         old.shutdown();
     }
     st.screen = Screen::Playing;
+    st.hold_until_release = true;
     st.clock.start(ui);
     // Start the render loop; the frame hook keeps it going.
     ui.window().request_redraw();

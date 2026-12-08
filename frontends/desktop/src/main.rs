@@ -10,10 +10,13 @@
 //! Windows), or one folder with `TESSERA_HOME`; the same places as the
 //! previous frontend.
 //!
-//! Phase 3.1 in progress: picked games play, without sound or controls; SDL3
-//! gamepads, keys and audio come back as the app grows (see `docs/ROADMAP.md`).
-//! `input.rs` and `audio.rs` are the previous frontend's SDL3 glue, kept for
-//! that step and still used by the prototypes.
+//! Input: keys through the window, controllers through SDL3 (`input.rs`, the
+//! previous frontend's glue, shared with the prototypes). Phase 3.1 in
+//! progress: no sound yet; `audio.rs` comes back with the audio step (see
+//! `docs/ROADMAP.md`).
+
+mod input;
+mod platform_input;
 
 use std::path::PathBuf;
 
@@ -48,6 +51,9 @@ fn main() -> Result<()> {
         autostart: std::env::var("TESSERA_AUTOSTART").ok(),
         // Presenting waits for vsync, so continuous redraws track the display.
         vsync: None,
+        input: Box::new(
+            platform_input::DesktopInput::new().context("starting SDL for controllers")?,
+        ),
     })
 }
 

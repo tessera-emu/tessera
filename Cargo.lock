@@ -4756,8 +4756,10 @@ dependencies = [
  "dirs",
  "env_logger",
  "log",
+ "sdl3",
  "slint",
  "tessera-app",
+ "tessera-session",
 ]
 
 [[package]]

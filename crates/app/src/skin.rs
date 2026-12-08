@@ -70,3 +70,11 @@ pub fn set_number_if_changed(ui: &ComponentInstance, name: &str, n: f64) {
         set(ui, name, Value::Number(n));
     }
 }
+
+/// A number property, or 0 if the skin lacks it.
+pub fn get_number(ui: &ComponentInstance, name: &str) -> f64 {
+    match ui.get_property(name) {
+        Ok(Value::Number(n)) => n,
+        _ => 0.0,
+    }
+}
