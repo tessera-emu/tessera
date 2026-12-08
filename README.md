@@ -1,4 +1,4 @@
-<img src="assets/icons/tessera.svg" width="96" alt="Tessera icon">
+<p align="center"><img src="assets/icons/tessera.svg" width="96" alt="Tessera icon"></p>
 
 # Tessera
 
@@ -84,6 +84,11 @@ plays the startup logo.
 
 `x86_64` and `aarch64` on Windows and Linux, `aarch64` macOS (via MoltenVK),
 and `aarch64-linux-android`. iOS is out of scope (no JIT allowed).
+
+## Support
+
+If you'd like to support Tessera's development, you can do so on
+[Patreon](https://www.patreon.com/packetthrower).
 
 ## Legal
 
