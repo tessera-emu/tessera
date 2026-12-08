@@ -46,6 +46,8 @@ fn main() -> Result<()> {
         paths: resolve_paths()?,
         skin,
         autostart: std::env::var("TESSERA_AUTOSTART").ok(),
+        // Presenting waits for vsync, so continuous redraws track the display.
+        vsync: None,
     })
 }
 

@@ -6,14 +6,13 @@
 //! decided here and drawn by the skin.
 //!
 //! Phase 3.1, in progress: the library is shown; picking a game runs it in
-//! Slint's frame hook and draws it through the game pass. Input, audio and
-//! display-locked pacing move in from the prototypes in the following steps
+//! Slint's frame hook, paced to the display, and draws it through the game
+//! pass. Input and audio move in from the prototypes in the following steps
 //! (see `docs/ROADMAP.md`).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
@@ -25,16 +24,19 @@ mod audio;
 mod game_pass;
 pub mod gpu;
 pub mod library;
+mod pacing;
 pub mod skin;
 
+pub use pacing::VsyncSource;
 pub use skin::SkinSource;
 pub use tessera_session::Paths;
 
 use game_pass::GamePass;
 use library::Entry;
+use pacing::FrameClock;
 
 /// What the platform shell tells the app.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Platform {
     /// Folders scanned for games.
     pub library_dirs: Vec<PathBuf>,
@@ -45,6 +47,9 @@ pub struct Platform {
     /// Part of a game's title (any case) to start at launch, for hands-off
     /// test runs.
     pub autostart: Option<String>,
+    /// Display vsync timestamps, where the platform has them (Android).
+    /// Without one, frames are driven by continuous redraws.
+    pub vsync: Option<std::sync::Arc<dyn VsyncSource>>,
 }
 
 /// The skin's `screen` property.
@@ -64,8 +69,8 @@ struct State {
     /// Controller state for the next emulated frame. Nothing sets it until
     /// the input layer arrives.
     pad: InputState,
-    /// When the session last ran, so it can catch up to real time.
-    last_emulated: Instant,
+    /// Drives frames while a game runs, and measures the display.
+    clock: FrameClock,
     /// The game pass's CRT effect (scanlines and an aperture grille).
     crt: bool,
 }
@@ -117,7 +122,7 @@ pub fn run(platform: Platform) -> Result<()> {
         audio: audio::NullAudio,
         screen: Screen::Library,
         pad: InputState::default(),
-        last_emulated: Instant::now(),
+        clock: FrameClock::new(platform.vsync),
         crt: false,
     }));
 
@@ -185,7 +190,9 @@ pub fn run(platform: Platform) -> Result<()> {
     }
 
     ui.run()?;
-    if let Some(s) = state.borrow_mut().session.as_mut() {
+    let mut st = state.borrow_mut();
+    st.clock.stop();
+    if let Some(s) = st.session.as_mut() {
         s.shutdown();
     }
     Ok(())
@@ -216,7 +223,7 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
         old.shutdown();
     }
     st.screen = Screen::Playing;
-    st.last_emulated = Instant::now();
+    st.clock.start(ui);
     // Start the render loop; the frame hook keeps it going.
     ui.window().request_redraw();
 }
@@ -237,9 +244,10 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     let Some(session) = st.session.as_mut() else {
         return;
     };
-    let now = Instant::now();
-    session.update(now - st.last_emulated, &st.pad, &mut st.audio);
-    st.last_emulated = now;
+    let tick = st.clock.tick();
+    session.set_display_rate(tick.display_hz);
+    let new_frame = session.update(tick.elapsed, &st.pad, &mut st.audio);
+    st.clock.record(new_frame);
 
     let window = ui.window();
     let size = window.size();
@@ -256,7 +264,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         skin::set_number_if_changed(ui, "frame-width", (p.w as f32 / sf) as f64);
         skin::set_number_if_changed(ui, "frame-height", (p.h as f32 / sf) as f64);
     }
-    if st.screen == Screen::Playing {
+    if st.screen == Screen::Playing && st.clock.needs_redraw_requests() {
         window.request_redraw();
     }
 }

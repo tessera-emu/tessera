@@ -14,6 +14,8 @@
 
 #[cfg(target_os = "android")]
 mod libcxx_shim;
+#[cfg(target_os = "android")]
+mod vsync;
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -57,6 +59,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         library_dirs: rom_dirs(),
         paths,
         autostart,
+        vsync: Some(vsync::Choreographer::get()),
         skin: tessera_app::SkinSource::BuiltIn,
     })
 }

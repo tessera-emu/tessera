@@ -1,22 +1,43 @@
 //! Frame pacing and audio rate control.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
-/// Decides how many emulated frames to run for a slice of host time, so
-/// emulation runs at the system's native rate regardless of the display's
-/// refresh rate (60 Hz, 144 Hz, VRR...).
+/// Decides how many emulated frames to run for a slice of host time.
+///
+/// Two modes:
+/// - **Locked to the display** when its refresh rate is the system's frame
+///   rate or a whole multiple of it, within [`LOCK_TOLERANCE`]: exactly one
+///   frame per refresh (or per 2, 3… refreshes). A 59.73 Hz Game Boy on a
+///   60 Hz panel then runs 0.46% fast and never repeats or skips a frame;
+///   the audio resampler absorbs the difference.
+/// - **Timed** otherwise (144 Hz, VRR, unknown rate, fast-forward): frames
+///   follow host time at the native rate, repeating or skipping as needed.
 #[derive(Debug, Default)]
 pub struct FramePacer {
-    /// Fractional frames owed.
+    /// Fractional frames owed (timed mode).
     owed: f64,
+    /// Refreshes owed, as a fraction (locked mode).
+    refreshes: f64,
+    /// Whole refreshes counted toward the next frame (locked mode, when
+    /// several refreshes make one frame).
+    counted: u32,
 }
 
 /// Never run more than this many frames in one update; beyond it we're too
 /// far behind (debugger pause, window drag) and should drop time instead.
 const MAX_CATCH_UP: u32 = 4;
 
+/// How far the display may be from the system's rate (or a multiple of it)
+/// and still be locked to: covers 59.73 Hz on 60 Hz (0.46%) and 59.94 Hz
+/// panels, and stays inside what the audio resampler can absorb.
+pub const LOCK_TOLERANCE: f64 = 0.006;
+
 impl FramePacer {
+    /// Frames due after `elapsed` of host time at `fps` × `speed`.
     pub fn frames_due(&mut self, elapsed: Duration, fps: f64, speed: f64) -> u32 {
+        self.refreshes = 0.0;
+        self.counted = 0;
         self.owed += elapsed.as_secs_f64() * fps * speed;
         let due = self.owed.floor();
         if due > MAX_CATCH_UP as f64 {
@@ -27,20 +48,94 @@ impl FramePacer {
         due as u32
     }
 
+    /// Like [`Self::frames_due`], but locked to a display refreshing at
+    /// `display_hz` when the rates allow it (see the type's docs). Call once
+    /// per rendered frame with the time since the previous one.
+    pub fn frames_due_on_display(&mut self, elapsed: Duration, display_hz: f64, fps: f64, speed: f64) -> u32 {
+        let Some(per_frame) = refreshes_per_frame(display_hz, fps * speed) else {
+            return self.frames_due(elapsed, fps, speed);
+        };
+        self.owed = 0.0;
+        // Refreshes since the last call: normally exactly one. Rounding the
+        // running total absorbs timing jitter; a missed refresh counts two.
+        self.refreshes += elapsed.as_secs_f64() * display_hz;
+        let whole = (self.refreshes + 0.5).floor().max(0.0);
+        self.refreshes -= whole;
+        self.counted += whole as u32;
+        let due = self.counted / per_frame;
+        self.counted %= per_frame;
+        due.min(MAX_CATCH_UP)
+    }
+
     /// Forget owed time, e.g. after unpausing.
     pub fn reset(&mut self) {
-        self.owed = 0.0;
+        *self = Self::default();
+    }
+}
+
+/// Display refreshes per emulated frame if the display can be locked to
+/// (its rate is `fps` or a whole multiple of it, within [`LOCK_TOLERANCE`]).
+pub fn refreshes_per_frame(display_hz: f64, fps: f64) -> Option<u32> {
+    if !(display_hz > 0.0 && fps > 0.0) {
+        return None;
+    }
+    let n = (display_hz / fps).round();
+    (n >= 1.0 && ((display_hz / n - fps) / fps).abs() <= LOCK_TOLERANCE).then_some(n as u32)
+}
+
+/// Estimates the display's refresh rate from the intervals between frames
+/// (vsync timestamps, or render times when presentation waits for vsync).
+#[derive(Debug, Default)]
+pub struct RefreshEstimator {
+    intervals: VecDeque<f64>,
+}
+
+/// Intervals kept: about half a second at 60 Hz.
+const ESTIMATE_WINDOW: usize = 32;
+
+impl RefreshEstimator {
+    /// Record the time between two frames.
+    pub fn push(&mut self, interval: Duration) {
+        if self.intervals.len() == ESTIMATE_WINDOW {
+            self.intervals.pop_front();
+        }
+        self.intervals.push_back(interval.as_secs_f64());
+    }
+
+    /// The refresh rate in Hz, once there are enough steady intervals: the
+    /// mean of those within 20% of the median, if at least three quarters
+    /// of them are. Missed refreshes and stalls fall outside and are
+    /// ignored; an unsteady rate (VRR, a busy system) gives `None`.
+    pub fn hz(&self) -> Option<f64> {
+        if self.intervals.len() < ESTIMATE_WINDOW {
+            return None;
+        }
+        let mut sorted: Vec<f64> = self.intervals.iter().copied().collect();
+        sorted.sort_by(f64::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        if median <= 0.0 {
+            return None;
+        }
+        let near: Vec<f64> = sorted.into_iter().filter(|i| (i / median - 1.0).abs() <= 0.2).collect();
+        if near.len() * 4 < ESTIMATE_WINDOW * 3 {
+            return None;
+        }
+        Some(near.len() as f64 / near.iter().sum::<f64>())
+    }
+
+    pub fn reset(&mut self) {
+        self.intervals.clear();
     }
 }
 
 /// Streaming stereo resampler with dynamic rate control.
 ///
 /// The emulated system and the audio device run on different clocks, and
-/// emulation is paced by the host's timer, so the audio queue slowly drains
-/// or overfills. Instead of crackling when that happens, the resampling
-/// ratio is nudged by up to ±0.5% according to how full the queue is,
-/// which keeps it hovering at the target latency. The pitch change is
-/// inaudible.
+/// emulation is paced by the host's timer or locked to the display (up to
+/// [`LOCK_TOLERANCE`] fast or slow), so the audio queue slowly drains or
+/// overfills. Instead of crackling when that happens, the resampling ratio
+/// is nudged by up to ±1% according to how full the queue is, which keeps
+/// it hovering near the target latency. The pitch change is inaudible.
 pub struct AudioResampler {
     in_rate: f64,
     out_rate: f64,
@@ -50,7 +145,7 @@ pub struct AudioResampler {
     out: Vec<f32>,
 }
 
-const MAX_RATE_ADJUST: f64 = 0.005;
+const MAX_RATE_ADJUST: f64 = 0.01;
 
 impl AudioResampler {
     pub fn new(in_rate: u32, out_rate: u32) -> Self {
@@ -101,6 +196,82 @@ mod tests {
         let total: u32 = (0..600).map(|_| p.frames_due(Duration::from_secs_f64(1.0 / 60.0), fps, 1.0)).sum();
         // 10 s of host time → ~597 emulated frames.
         assert!((596..=598).contains(&total), "{total}");
+    }
+
+    /// Frame intervals around `1 / hz` with ±10% jitter, deterministic.
+    fn jittered(hz: f64, n: usize) -> impl Iterator<Item = Duration> {
+        (0..n).map(move |i| {
+            let jitter = [0.0, 0.1, -0.1, 0.05, -0.05][i % 5];
+            Duration::from_secs_f64((1.0 + jitter) / hz)
+        })
+    }
+
+    #[test]
+    fn locked_pacer_runs_one_frame_per_refresh() {
+        let mut p = FramePacer::default();
+        // 59.73 Hz on a 60 Hz panel: every refresh gets exactly one frame,
+        // even with jitter, so none repeats.
+        for d in jittered(60.0, 600) {
+            assert_eq!(p.frames_due_on_display(d, 60.0, 59.7275, 1.0), 1);
+        }
+    }
+
+    #[test]
+    fn locked_pacer_counts_a_missed_refresh() {
+        let mut p = FramePacer::default();
+        assert_eq!(p.frames_due_on_display(Duration::from_secs_f64(2.0 / 60.0), 60.0, 59.7275, 1.0), 2);
+    }
+
+    #[test]
+    fn locked_pacer_splits_extra_renders() {
+        // Two renders inside one refresh (e.g. an input event) share it.
+        let mut p = FramePacer::default();
+        let half = Duration::from_secs_f64(0.5 / 60.0);
+        let total = p.frames_due_on_display(half, 60.0, 60.0, 1.0) + p.frames_due_on_display(half, 60.0, 60.0, 1.0);
+        assert_eq!(total, 1);
+    }
+
+    #[test]
+    fn locked_pacer_on_a_multiple_of_the_rate() {
+        // 120 Hz: one frame every second refresh.
+        let mut p = FramePacer::default();
+        let due: Vec<u32> = jittered(120.0, 8).map(|d| p.frames_due_on_display(d, 120.0, 59.7275, 1.0)).collect();
+        assert_eq!(due.iter().sum::<u32>(), 4);
+        assert!(due.iter().all(|&n| n <= 1), "{due:?}");
+    }
+
+    #[test]
+    fn pacer_falls_back_to_time_when_rates_differ() {
+        assert_eq!(refreshes_per_frame(60.0, 59.7275), Some(1));
+        assert_eq!(refreshes_per_frame(59.94, 59.7275), Some(1));
+        assert_eq!(refreshes_per_frame(119.88, 59.7275), Some(2));
+        assert_eq!(refreshes_per_frame(144.0, 59.7275), None);
+        assert_eq!(refreshes_per_frame(50.0, 59.7275), None);
+        assert_eq!(refreshes_per_frame(60.0, 59.7275 * 2.0), None); // fast-forward
+        let mut p = FramePacer::default();
+        let total: u32 = (0..1440).map(|_| p.frames_due_on_display(Duration::from_secs_f64(1.0 / 144.0), 144.0, 59.7275, 1.0)).sum();
+        assert!((596..=598).contains(&total), "{total}");
+    }
+
+    #[test]
+    fn refresh_estimate_ignores_missed_refreshes() {
+        let mut e = RefreshEstimator::default();
+        assert_eq!(e.hz(), None);
+        for (i, d) in jittered(60.0, ESTIMATE_WINDOW).enumerate() {
+            // Every eighth frame missed a refresh.
+            e.push(if i % 8 == 7 { d * 2 } else { d });
+        }
+        let hz = e.hz().unwrap();
+        assert!((hz - 60.0).abs() < 0.5, "{hz}");
+    }
+
+    #[test]
+    fn refresh_estimate_rejects_unsteady_rates() {
+        let mut e = RefreshEstimator::default();
+        for i in 0..ESTIMATE_WINDOW {
+            e.push(Duration::from_secs_f64(1.0 / [60.0, 90.0, 144.0][i % 3]));
+        }
+        assert_eq!(e.hz(), None);
     }
 
     #[test]
