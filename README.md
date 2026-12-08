@@ -1,4 +1,4 @@
-<img src="assets/icons/tessera.svg" width="96" alt="Tessera icon">
+<p align="center"><img src="assets/icons/tessera.svg" width="96" alt="Tessera icon"></p>
 
 # Tessera
 
