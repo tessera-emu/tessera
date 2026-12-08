@@ -111,8 +111,9 @@ and open issues are in [gui-evaluation.md](gui-evaluation.md).
 - `crates/gpu`: becomes the owner of the Vulkan device (created with
   `ash`, handed to wgpu and Slint) and, later, home of the raw Vulkan
   renderers. The ash presenter is retired; wgpu presents.
-- The prototypes are deleted once the app replaces them; their findings
-  stay in [gui-evaluation.md](gui-evaluation.md).
+- The prototypes stay until the Game Boy is finished (through Phase 5),
+  then are deleted; their findings stay in
+  [gui-evaluation.md](gui-evaluation.md).
 
 Milestones run in order. Each ends with something that runs on desktop
 **and** Android.
@@ -132,7 +133,7 @@ production structure.
 - [x] Android lifecycle: background/resume keeps the game (paused), activity restarts stop what they started, battery saves and auto-state written on pause
 - [x] Android basics: immersive full screen, keyboard kept hidden, 16 KB page-size support
 - [x] Skin contract v1: the properties, callbacks and structs a skin gets, versioned, documented ([skins.md](skins.md)), and checked when a skin loads (missing or extra names reported, not crashed on)
-- [ ] CI: build the Android APK and the desktop app on every PR; drop the `--exclude` workarounds once the prototypes are gone
+- [x] CI: build the Android APK (uploaded as an artifact) and the desktop app on every PR. The `--exclude` workarounds for the prototypes go with them (start of Phase 6)
 
 **Done when:** a game picked from a hard-coded folder plays with sound
 and controller input on desktop and on the Android test device, through
@@ -232,6 +233,9 @@ disassembly). Decide before building the debugger.
 Each new system should only need its emulation code plus its descriptor,
 settings schema, memory map and (optionally) debugger panels. The app,
 skins and on-screen gamepad pick it up from those.
+
+First, with the Game Boy finished: delete `prototypes/` and drop CI's
+`--exclude` lists for them.
 
 1. **NES** (6502): proves the multi-system library and settings UX
 2. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas

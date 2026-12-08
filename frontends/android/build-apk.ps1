@@ -26,6 +26,9 @@ if (-not $env:ANDROID_NDK_HOME) {
 $env:ANDROID_HOME = $sdk
 $env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
 $buildTools = (Get-ChildItem "$sdk\build-tools" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+# Slint's build script dexes its Java helper with these build-tools too
+# (otherwise it assumes a fixed version, which may not be installed).
+$env:ANDROID_BUILD_TOOLS_VERSION = Split-Path $buildTools -Leaf
 $platform = (Get-ChildItem "$sdk\platforms" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
 # Slint's build script (android-build crate) can't parse newer platform folder
 # names such as "android-37.0", so point it at the jar directly.
