@@ -89,7 +89,7 @@ mod tests {
         for f in ["b game (U).gb", "a game.zip", "notes.txt"] {
             std::fs::write(dir.join(f), b"").unwrap();
         }
-        let titles: Vec<String> = scan(&[dir.clone()]).into_iter().map(|e| e.title).collect();
+        let titles: Vec<String> = scan(std::slice::from_ref(&dir)).into_iter().map(|e| e.title).collect();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(titles, ["a game", "b game"]);
     }

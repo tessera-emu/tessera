@@ -9,10 +9,11 @@
 //! with `adb logcat -s tessera`.
 //!
 //! Input: keys and controllers through the patched backend's input filter
-//! (`input.rs`); touches go to Slint. Phase 3.1 in progress: audio and
-//! lifecycle handling move in from
-//! `prototypes/slint-android` as the app grows (see `docs/ROADMAP.md`).
+//! (`input.rs`); touches go to Slint. Sound: AAudio (`audio.rs`). Phase 3.1
+//! in progress: lifecycle handling comes next (see `docs/ROADMAP.md`).
 
+#[cfg(target_os = "android")]
+mod audio;
 #[cfg(target_os = "android")]
 mod input;
 #[cfg(target_os = "android")]
@@ -66,6 +67,13 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         vsync: Some(vsync::Choreographer::get()),
         input: Box::new(input),
         skin: tessera_app::SkinSource::BuiltIn,
+        audio: match audio::AAudioOutput::new() {
+            Ok(out) => Box::new(out),
+            Err(e) => {
+                log::warn!("no sound: {e:#}");
+                Box::new(tessera_app::NullAudio)
+            }
+        },
     })
 }
 

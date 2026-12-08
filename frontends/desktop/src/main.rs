@@ -11,17 +11,17 @@
 //! previous frontend.
 //!
 //! Input: keys through the window, controllers through SDL3 (`input.rs`, the
-//! previous frontend's glue, shared with the prototypes). Phase 3.1 in
-//! progress: no sound yet; `audio.rs` comes back with the audio step (see
-//! `docs/ROADMAP.md`).
+//! previous frontend's glue, shared with the prototypes). Sound: SDL3
+//! (`audio.rs`, also shared), at 48 kHz; SDL converts to the device.
 
+mod audio;
 mod input;
 mod platform_input;
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use tessera_app::{Paths, Platform, SkinSource};
+use tessera_app::{AudioOutput, NullAudio, Paths, Platform, SkinSource};
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -44,6 +44,19 @@ fn main() -> Result<()> {
         .select()
         .context("selecting Slint's winit backend with wgpu")?;
 
+    // SDL serves controllers and sound.
+    // SDL has no window of its own here, so let controllers report while
+    // the Slint window has focus.
+    sdl3::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+    let sdl = sdl3::init().context("starting SDL")?;
+    let audio: Box<dyn AudioOutput> = match open_audio(&sdl) {
+        Ok(out) => Box::new(out),
+        Err(e) => {
+            log::warn!("no sound: {e:#}");
+            Box::new(NullAudio)
+        }
+    };
+
     tessera_app::run(Platform {
         library_dirs,
         paths: resolve_paths()?,
@@ -52,9 +65,17 @@ fn main() -> Result<()> {
         // Presenting waits for vsync, so continuous redraws track the display.
         vsync: None,
         input: Box::new(
-            platform_input::DesktopInput::new().context("starting SDL for controllers")?,
+            platform_input::DesktopInput::new(&sdl).context("starting SDL for controllers")?,
         ),
+        audio,
     })
+}
+
+/// The output rate. SDL converts to whatever the device runs at.
+const AUDIO_RATE: u32 = 48_000;
+
+fn open_audio(sdl: &sdl3::Sdl) -> Result<audio::SdlAudio> {
+    audio::SdlAudio::new(&sdl.audio()?, AUDIO_RATE)
 }
 
 /// `TESSERA_HOME` keeps everything in one folder (portable mode); otherwise

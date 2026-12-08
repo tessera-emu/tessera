@@ -8,8 +8,8 @@
 //! Phase 3.1, in progress: the library is browsed with a controller, keys or
 //! touch; a picked game runs in Slint's frame hook, paced to the display, and
 //! is drawn through the game pass. The menu button pauses it (resume, reset,
-//! quit to library). Audio moves in from the prototypes next (see
-//! `docs/ROADMAP.md`).
+//! quit to library). Sound plays through the platform's output (see
+//! [`Platform::audio`]).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -32,9 +32,11 @@ pub mod library;
 mod pacing;
 pub mod skin;
 
+pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource};
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
+pub use tessera_platform::AudioOutput;
 pub use tessera_session::Paths;
 
 use game_pass::GamePass;
@@ -61,6 +63,10 @@ pub struct Platform {
     pub vsync: Option<std::sync::Arc<dyn VsyncSource>>,
     /// Keyboards and controllers.
     pub input: Box<dyn InputSource>,
+    /// Where sound goes: one stream, open for the app's lifetime. The
+    /// session resamples each game's audio to its rate. [`NullAudio`] if
+    /// the platform's output can't be opened.
+    pub audio: Box<dyn AudioOutput>,
 }
 
 /// The skin's `screen` property.
@@ -98,7 +104,8 @@ struct State {
     paths: Paths,
     config: Config,
     session: Option<Session>,
-    audio: audio::NullAudio,
+    audio: audio::Metered,
+    audio_fill: audio::FillMonitor,
     screen: Screen,
     /// The selected library entry.
     selected: usize,
@@ -170,7 +177,8 @@ pub fn run(platform: Platform) -> Result<()> {
         paths: platform.paths,
         config,
         session: None,
-        audio: audio::NullAudio,
+        audio: audio::Metered::new(platform.audio),
+        audio_fill: audio::FillMonitor::new(),
         screen: Screen::Library,
         selected: 0,
         menu_item: 0,
@@ -349,6 +357,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
                 st.hold_until_release = true;
                 st.screen = Screen::Playing;
                 st.clock.start(ui);
+                st.audio_fill.reset();
                 ui.window().request_redraw();
             }
         }
@@ -429,6 +438,7 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
     st.screen = Screen::Playing;
     st.hold_until_release = true;
     st.clock.start(ui);
+    st.audio_fill.reset();
     // Start the render loop; the frame hook keeps it going.
     ui.window().request_redraw();
 }
@@ -451,6 +461,13 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     };
     let tick = st.clock.tick();
     session.set_display_rate(tick.display_hz);
+    let latency = st.config.audio.latency_ms;
+    if st.screen == Screen::Playing {
+        let primed = audio::prime(&mut st.audio, latency);
+        // Measured before this frame's audio is queued, as the resampler
+        // sees it.
+        st.audio_fill.record(&mut st.audio, latency, primed);
+    }
     let new_frame = session.update(tick.elapsed, &st.pad, &mut st.audio);
     st.clock.record(new_frame);
 

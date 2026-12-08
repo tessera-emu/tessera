@@ -134,22 +134,32 @@ impl RefreshEstimator {
 /// emulation is paced by the host's timer or locked to the display (up to
 /// [`LOCK_TOLERANCE`] fast or slow), so the audio queue slowly drains or
 /// overfills. Instead of crackling when that happens, the resampling ratio
-/// is nudged by up to ±1% according to how full the queue is, which keeps
-/// it hovering near the target latency. The pitch change is inaudible.
+/// is nudged according to how full the queue is: at once in proportion to
+/// the error (up to ±1%), and by a slow trim (also up to ±1%) that learns a
+/// steady rate mismatch, such as the display lock's, so the queue settles
+/// back on the target latency instead of parking above or below it. The
+/// pitch change is inaudible.
 pub struct AudioResampler {
     in_rate: f64,
     out_rate: f64,
     /// Read position in input frames, relative to `last` (index 0).
     pos: f64,
     last: [f32; 2],
+    /// Learned rate correction for a steady clock mismatch.
+    trim: f64,
     out: Vec<f32>,
 }
 
 const MAX_RATE_ADJUST: f64 = 0.01;
+/// Trim change per chunk (about one per frame) per unit of fill error.
+/// With the proportional term this settles a mismatch in about a minute
+/// without overshooting much (damping about 0.6 at a 64 ms target).
+const TRIM_GAIN: f64 = 0.00002;
+const MAX_TRIM: f64 = 0.01;
 
 impl AudioResampler {
     pub fn new(in_rate: u32, out_rate: u32) -> Self {
-        Self { in_rate: in_rate as f64, out_rate: out_rate as f64, pos: 1.0, last: [0.0; 2], out: Vec::new() }
+        Self { in_rate: in_rate as f64, out_rate: out_rate as f64, pos: 1.0, last: [0.0; 2], trim: 0.0, out: Vec::new() }
     }
 
     /// Resample interleaved stereo `input`. `fill` is the output queue level
@@ -161,7 +171,9 @@ impl AudioResampler {
             return &self.out;
         }
         // Queue too full → step through input faster → fewer output samples.
-        let adjust = 1.0 + MAX_RATE_ADJUST * (fill - 1.0).clamp(-1.0, 1.0);
+        let error = (fill - 1.0).clamp(-1.0, 1.0);
+        self.trim = (self.trim + TRIM_GAIN * error).clamp(-MAX_TRIM, MAX_TRIM);
+        let adjust = 1.0 + self.trim + MAX_RATE_ADJUST * error;
         let step = self.in_rate / self.out_rate * adjust;
 
         // Index 0 is the previous chunk's last frame; 1..=frames is `input`.
@@ -301,6 +313,28 @@ mod tests {
         };
         assert!(count(2.0) < count(1.0));
         assert!(count(0.0) > count(1.0));
+    }
+
+    #[test]
+    fn resampler_settles_on_target_under_a_steady_mismatch() {
+        // Display lock: a 59.7275 fps core shown at 60 Hz sends 0.46% more
+        // audio than the device plays. The queue must settle on target, not
+        // park where the proportional nudge alone balances the mismatch.
+        let mut r = AudioResampler::new(48_000, 48_000);
+        let target = 3072.0;
+        let mut queued = target;
+        let chunk = vec![0.0f32; 2 * 804]; // 800 frames per frame × 60 / 59.7275
+        let mut fills = Vec::new();
+        for _ in 0..60 * 180 {
+            queued += (r.process(&chunk, queued / target, 1.0).len() / 2) as f64;
+            queued -= 800.0;
+            fills.push(queued / target);
+        }
+        let last_minute = &fills[fills.len() - 3600..];
+        let worst = last_minute.iter().map(|f| (f - 1.0).abs()).fold(0.0, f64::max);
+        assert!(worst < 0.05, "fill off target by {worst}");
+        let peak = fills.iter().copied().fold(0.0, f64::max);
+        assert!(peak < 1.5, "overshot to {peak}");
     }
 
     #[test]

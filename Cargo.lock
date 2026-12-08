@@ -4759,6 +4759,7 @@ dependencies = [
  "sdl3",
  "slint",
  "tessera-app",
+ "tessera-platform",
  "tessera-session",
 ]
 

@@ -24,7 +24,7 @@ slint = { version = "~1.19", features = ["backend-android-activity-06", "unstabl
 # (see [patch.crates-io] in the workspace).
 i-slint-backend-android-activity = { version = "=1.19.1", features = ["aa-06", "native-activity"] }
 i-slint-core = { version = "=1.19.1", features = ["unstable-wgpu-30"] }
-# The looper and Choreographer, for the vsync thread (same versions as
-# android-activity's).
-ndk = { version = "0.9", default-features = false }
+# The looper and Choreographer for the vsync thread, and AAudio (same
+# versions as android-activity's).
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-28"] }
 ndk-sys = "0.6"

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 tessera-app.workspace = true
+tessera-platform.workspace = true
 dirs.workspace = true
 anyhow.workspace = true
 log.workspace = true

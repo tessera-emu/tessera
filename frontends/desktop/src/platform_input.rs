@@ -31,15 +31,11 @@ pub struct DesktopInput {
 }
 
 impl DesktopInput {
-    pub fn new() -> Result<Self> {
-        // SDL has no window of its own here, so let controllers report while
-        // the Slint window has focus.
-        sdl3::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
-        let sdl = sdl3::init()?;
+    pub fn new(sdl: &sdl3::Sdl) -> Result<Self> {
         let pads = SdlInput::new(sdl.gamepad()?);
         let events = sdl.event_pump()?;
         Ok(Self {
-            _sdl: sdl,
+            _sdl: sdl.clone(),
             events,
             pads,
             keys: Rc::default(),
