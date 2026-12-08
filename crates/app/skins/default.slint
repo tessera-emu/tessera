@@ -1,13 +1,13 @@
 // Tessera skin: default.
 //
 // A skin is a .slint file loaded at runtime. It must export a component
-// named `App` with the properties and callbacks below (the "skin
-// contract"); everything else - layout, colours, fonts, animation - is up
-// to the skin. Tessera owns the logic: which item is selected, what the
-// menu contains, where the game image goes and how big it is.
+// named `App` with the properties and callbacks below: skin contract v1,
+// documented in docs/skins.md. Everything else - layout, colours, fonts,
+// animation - is up to the skin. Tessera owns the logic: which item is
+// selected, what the menu contains, where the game image goes and how big
+// it is.
 
 export struct Game { title: string, system: string, thumb: image }
-export struct TouchButton { x: length, y: length, size: length, label: string, pressed: bool }
 
 component Hint inherits HorizontalLayout {
     in property <string> button;
@@ -62,7 +62,8 @@ export component App inherits Window {
     preferred-height: 800px;
     background: #14161b;
 
-    // --- Skin contract -------------------------------------------------
+    // --- Skin contract v1 (docs/skins.md) ------------------------------
+    out property <int> skin-contract: 1;
     in property <[Game]> games;
     in property <int> selected;
     in property <int> screen;              // 0 library, 1 playing, 2 paused
@@ -75,7 +76,6 @@ export component App inherits Window {
     in property <int> menu-item;
     in property <string> game-title;
     in property <[string]> toasts;
-    in property <[TouchButton]> touch-buttons;
     out property <int> columns: max(1, floor((self.width - 64px + 20px) / 240px));
     callback tile-clicked(int);
     callback menu-clicked(int);
@@ -130,18 +130,6 @@ export component App inherits Window {
             source: frame;
             image-fit: fill;
         }
-    }
-
-    for b in touch-buttons : Rectangle {
-        x: b.x - b.size / 2;
-        y: b.y - b.size / 2;
-        width: b.size;
-        height: b.size;
-        border-radius: b.size / 2;
-        background: b.pressed ? #ffffff70 : #ffffff22;
-        border-width: 2px;
-        border-color: #ffffff50;
-        Text { text: b.label; color: white; font-size: 18px; font-weight: 700; }
     }
 
     if screen == 2 : Rectangle {

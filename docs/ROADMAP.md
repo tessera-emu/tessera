@@ -131,7 +131,7 @@ production structure.
 - [x] Audio output: SDL3 on desktop, AAudio on Android, both behind `tessera-platform::AudioOutput`
 - [x] Android lifecycle: background/resume keeps the game (paused), activity restarts stop what they started, battery saves and auto-state written on pause
 - [x] Android basics: immersive full screen, keyboard kept hidden, 16 KB page-size support
-- [ ] Skin contract v1: the properties, callbacks and structs a skin gets, versioned, documented, and checked when a skin loads (missing or extra names reported, not crashed on)
+- [x] Skin contract v1: the properties, callbacks and structs a skin gets, versioned, documented ([skins.md](skins.md)), and checked when a skin loads (missing or extra names reported, not crashed on)
 - [ ] CI: build the Android APK and the desktop app on every PR; drop the `--exclude` workarounds once the prototypes are gone
 
 **Done when:** a game picked from a hard-coded folder plays with sound

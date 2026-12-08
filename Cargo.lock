@@ -4726,6 +4726,7 @@ name = "tessera-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "i-slint-backend-testing",
  "log",
  "slint",
  "slint-interpreter",

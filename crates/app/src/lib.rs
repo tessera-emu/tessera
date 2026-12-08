@@ -17,12 +17,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use slint::{ComponentHandle, Image, ModelRc, VecModel};
-use slint_interpreter::{ComponentInstance, Struct, Value};
+use slint::{ComponentHandle, ModelRc, VecModel};
+use slint_interpreter::{ComponentInstance, Value};
 use tessera_core::InputState;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
-use tessera_session::{Config, InputMapper, Session, Status};
+use tessera_session::{Config, InputMapper, Notice, Session, Status};
 
 mod audio;
 mod game_pass;
@@ -127,6 +127,8 @@ struct State {
     clock: FrameClock,
     /// The game pass's CRT effect (scanlines and an aperture grille).
     crt: bool,
+    /// Session notices on screen, newest last.
+    toasts: Vec<Notice>,
 }
 
 /// Run the app until its window closes. Slint's backend must already be set
@@ -152,13 +154,7 @@ pub fn run(platform: Platform) -> Result<()> {
 
     let games: Vec<Value> = entries
         .iter()
-        .map(|e| {
-            Value::Struct(Struct::from_iter([
-                ("title".to_string(), Value::String(e.title.as_str().into())),
-                ("system".to_string(), Value::String(e.system.into())),
-                ("thumb".to_string(), Value::Image(Image::default())),
-            ]))
-        })
+        .map(|e| skin::game(&e.title, e.system))
         .collect();
     skin::set(
         &ui,
@@ -190,27 +186,28 @@ pub fn run(platform: Platform) -> Result<()> {
         pad: InputState::default(),
         clock: FrameClock::new(platform.vsync),
         crt: false,
+        toasts: Vec::new(),
     }));
     // Silent until a game plays.
     state.borrow_mut().audio.pause();
 
+    // Optional in the skin contract (touch and mouse); the load check has
+    // already reported a skin without them.
     {
         let st = state.clone();
-        ui.set_callback("tile-clicked", move |args| {
+        let _ = ui.set_callback("tile-clicked", move |args| {
             if let Some(Value::Number(i)) = args.first() {
                 st.borrow_mut().clicked = Some(*i as usize);
             }
             Value::Void
-        })
-        .map_err(|e| anyhow!("skin: {e}"))?;
+        });
         let st = state.clone();
-        ui.set_callback("menu-clicked", move |args| {
+        let _ = ui.set_callback("menu-clicked", move |args| {
             if let Some(Value::Number(i)) = args.first() {
                 st.borrow_mut().menu_clicked = Some(*i as usize);
             }
             Value::Void
-        })
-        .map_err(|e| anyhow!("skin: {e}"))?;
+        });
     }
 
     let input_timer = slint::Timer::default();
@@ -403,6 +400,27 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     skin::set_number_if_changed(ui, "screen", st.screen as i32 as f64);
     skin::set_number_if_changed(ui, "selected", st.selected as f64);
     skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
+    update_toasts(st, ui, now);
+}
+
+/// How long a notice stays on screen.
+const TOAST_TIME: Duration = Duration::from_secs(3);
+
+/// Show the session's notices ("Paused", "Resumed where you left off") for
+/// a few seconds each.
+fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
+    let before = st.toasts.len();
+    st.toasts.retain(|t| now.duration_since(t.at) < TOAST_TIME);
+    let mut changed = st.toasts.len() != before;
+    if let Some(s) = st.session.as_mut() {
+        let new = s.take_notices();
+        changed |= !new.is_empty();
+        st.toasts.extend(new);
+    }
+    if changed {
+        let texts: Vec<String> = st.toasts.iter().map(|t| t.text.clone()).collect();
+        skin::set(ui, "toasts", skin::strings(&texts));
+    }
 }
 
 /// Pause the game and show the menu.

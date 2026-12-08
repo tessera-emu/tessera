@@ -1,13 +1,17 @@
 //! Skins: the whole UI is a `.slint` file compiled at runtime. A skin must
-//! export a component named `App` with the properties and callbacks listed
-//! at the top of `skins/default.slint` (the skin contract).
+//! export a component named `App` with the properties and callbacks of the
+//! skin contract ([`CONTRACT`], documented in `docs/skins.md`). A skin that
+//! breaks the contract still loads: what's missing or mistyped is reported,
+//! and the parts of the UI that depend on it don't work.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use slint::{ModelRc, VecModel};
-use slint_interpreter::{ComponentInstance, Value};
+use slint::{Image, ModelRc, VecModel};
+use slint_interpreter::{ComponentDefinition, ComponentInstance, Struct, Value, ValueType};
 
 /// The built-in skin, used when no other is chosen or the chosen one fails.
 const BUILT_IN: &str = include_str!("../skins/default.slint");
@@ -20,9 +24,207 @@ pub enum SkinSource {
     File(PathBuf),
 }
 
+/// The skin contract version this build implements. Within a version, new
+/// names are only ever added as optional, so older skins keep working; a
+/// name removed, renamed, retyped or made required means a new version.
+pub const CONTRACT_VERSION: i32 = 1;
+
+/// What the skin's `App` declares for a contract name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// A property: `in` when Tessera sets it, `out` when it reads it.
+    Property(ValueType),
+    Callback,
+}
+
+/// One name in the contract.
+#[derive(Debug)]
+pub struct Item {
+    pub name: &'static str,
+    pub kind: Kind,
+    /// The app can't be used without it. Optional names only add something
+    /// (touch, toasts, a better grid).
+    pub required: bool,
+}
+
+const fn req(name: &'static str, kind: Kind) -> Item {
+    Item {
+        name,
+        kind,
+        required: true,
+    }
+}
+
+const fn opt(name: &'static str, kind: Kind) -> Item {
+    Item {
+        name,
+        kind,
+        required: false,
+    }
+}
+
+const NUMBER: Kind = Kind::Property(ValueType::Number);
+const STRING: Kind = Kind::Property(ValueType::String);
+const MODEL: Kind = Kind::Property(ValueType::Model);
+const IMAGE: Kind = Kind::Property(ValueType::Image);
+
+/// Skin contract v1. `docs/skins.md` describes each name.
+pub const CONTRACT: &[Item] = &[
+    req("skin-contract", NUMBER),
+    req("screen", NUMBER),
+    req("games", MODEL),
+    req("selected", NUMBER),
+    req("frame", IMAGE),
+    req("frame-x", NUMBER),
+    req("frame-y", NUMBER),
+    req("frame-width", NUMBER),
+    req("frame-height", NUMBER),
+    req("menu", MODEL),
+    req("menu-item", NUMBER),
+    opt("game-title", STRING),
+    opt("toasts", MODEL),
+    opt("columns", NUMBER),
+    opt("tile-clicked", Kind::Callback),
+    opt("menu-clicked", Kind::Callback),
+];
+
+/// How a skin's `App` measures up against the contract.
+#[derive(Debug, Default, PartialEq)]
+pub struct Report {
+    pub missing_required: Vec<&'static str>,
+    pub missing_optional: Vec<&'static str>,
+    /// Declared with the wrong type, or as a property instead of a
+    /// callback (or the other way round).
+    pub wrong_kind: Vec<&'static str>,
+    /// Public names the contract doesn't have; Tessera never touches them.
+    pub unknown: Vec<String>,
+}
+
+/// Slint reports names as written; `a_b` and `a-b` are the same name.
+fn normalize(name: &str) -> String {
+    name.replace('_', "-")
+}
+
+/// Compare a compiled skin's `App` with the contract.
+pub fn check(def: &ComponentDefinition) -> Report {
+    let props: Vec<(String, ValueType)> =
+        def.properties().map(|(n, t)| (normalize(&n), t)).collect();
+    let callbacks: Vec<String> = def.callbacks().map(|n| normalize(&n)).collect();
+    let mut report = Report::default();
+    for item in CONTRACT {
+        let found = match item.kind {
+            Kind::Property(want) => props
+                .iter()
+                .find(|(n, _)| n == item.name)
+                .map(|(_, t)| *t == want),
+            Kind::Callback => callbacks.iter().any(|n| n == item.name).then_some(true),
+        };
+        let found = found.or_else(|| {
+            // Present, but as the other kind.
+            let other = match item.kind {
+                Kind::Property(_) => callbacks.iter().any(|n| n == item.name),
+                Kind::Callback => props.iter().any(|(n, _)| n == item.name),
+            };
+            other.then_some(false)
+        });
+        match found {
+            Some(true) => {}
+            Some(false) => report.wrong_kind.push(item.name),
+            None if item.required => report.missing_required.push(item.name),
+            None => report.missing_optional.push(item.name),
+        }
+    }
+    let known = |n: &str| CONTRACT.iter().any(|i| i.name == n);
+    report.unknown = props
+        .into_iter()
+        .map(|(n, _)| n)
+        .chain(callbacks)
+        .filter(|n| !known(n))
+        .collect();
+    report
+}
+
+fn log_report(report: &Report) {
+    if !report.missing_required.is_empty() {
+        log::warn!(
+            "skin: missing contract names, the parts of the UI that need them won't work: {}",
+            report.missing_required.join(", ")
+        );
+    }
+    if !report.wrong_kind.is_empty() {
+        log::warn!(
+            "skin: wrong type for contract names (see docs/skins.md): {}",
+            report.wrong_kind.join(", ")
+        );
+    }
+    if !report.missing_optional.is_empty() {
+        log::info!(
+            "skin: optional names not used: {}",
+            report.missing_optional.join(", ")
+        );
+    }
+    if !report.unknown.is_empty() {
+        log::info!(
+            "skin: names that aren't in contract v{CONTRACT_VERSION} (Tessera leaves them alone): {}",
+            report.unknown.join(", ")
+        );
+    }
+}
+
+/// Check the version the skin says it was written for.
+fn check_version(ui: &ComponentInstance) {
+    match ui.get_property("skin-contract") {
+        Ok(Value::Number(v)) if v as i32 == CONTRACT_VERSION => {}
+        Ok(Value::Number(v)) if v as i32 > CONTRACT_VERSION => log::warn!(
+            "skin: written for skin contract v{v}, this Tessera has v{CONTRACT_VERSION}; \
+             parts of it may not work"
+        ),
+        Ok(Value::Number(v)) => log::warn!(
+            "skin: written for skin contract v{v}, which this Tessera (v{CONTRACT_VERSION}) \
+             no longer supports; parts of it may not work"
+        ),
+        _ => log::warn!(
+            "skin: no `out property <int> skin-contract`; treating it as v{CONTRACT_VERSION}"
+        ),
+    }
+}
+
+/// A library entry as the skin's `Game` struct.
+pub fn game(title: &str, system: &str) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("title".to_string(), Value::String(title.into())),
+        ("system".to_string(), Value::String(system.into())),
+        ("thumb".to_string(), Value::Image(Image::default())),
+    ]))
+}
+
+/// A skin's `Game` must have exactly the contract's fields: Slint rejects
+/// a struct value with fields its type lacks. Try one, so a mismatch is
+/// reported clearly instead of as an empty library. False only when `games`
+/// exists but won't take the contract's `Game`.
+fn game_struct_matches(ui: &ComponentInstance) -> bool {
+    let sample = Value::Model(ModelRc::new(VecModel::from(vec![game("", "")])));
+    if ui.set_property("games", sample).is_ok() {
+        let _ = ui.set_property("games", Value::Model(ModelRc::default()));
+        return true;
+    }
+    ui.get_property("games").is_err()
+}
+
+fn check_game_struct(ui: &ComponentInstance) {
+    if !game_struct_matches(ui) {
+        log::warn!(
+            "skin: `games` must be `[Game]` with `struct Game {{ title: string, \
+             system: string, thumb: image }}` (exactly these fields); the library \
+             will be empty"
+        );
+    }
+}
+
 /// Compile a skin and create its `App` component.
 pub fn load(source: &SkinSource) -> Result<ComponentInstance> {
     let t = Instant::now();
+    FAILED.with_borrow_mut(|f| f.clear());
     let mut compiler = slint_interpreter::Compiler::new();
     // Skins are written against a fixed language edition, so newer Slint
     // releases keep loading them the same way.
@@ -36,10 +238,16 @@ pub fn load(source: &SkinSource) -> Result<ComponentInstance> {
     for d in result.diagnostics() {
         log::warn!("skin: {d}");
     }
+    if result.has_errors() {
+        anyhow::bail!("the skin has errors (see above)");
+    }
     let def = result
         .component("App")
         .context("the skin has no exported `App` component")?;
+    log_report(&check(&def));
     let ui = def.create()?;
+    check_version(&ui);
+    check_game_struct(&ui);
     log::info!(
         "skin {source:?} compiled and created in {:.0} ms",
         t.elapsed().as_secs_f64() * 1000.0
@@ -47,10 +255,21 @@ pub fn load(source: &SkinSource) -> Result<ComponentInstance> {
     Ok(ui)
 }
 
-/// Set a skin property, logging (not failing) if the skin lacks it.
+thread_local! {
+    /// Properties that failed to set, so each is reported once rather than
+    /// every frame.
+    static FAILED: RefCell<HashSet<String>> = RefCell::default();
+}
+
+/// Set a skin property. If the skin lacks it, or declares it with another
+/// type, the load check has already said so; this notes it once, at debug
+/// level, rather than every frame.
 pub fn set(ui: &ComponentInstance, name: &str, value: Value) {
     if let Err(e) = ui.set_property(name, value) {
-        log::warn!("skin property {name}: {e}");
+        let first = FAILED.with_borrow_mut(|f| f.insert(name.to_string()));
+        if first {
+            log::debug!("skin property {name}: {e}");
+        }
     }
 }
 
@@ -76,5 +295,71 @@ pub fn get_number(ui: &ComponentInstance, name: &str) -> f64 {
     match ui.get_property(name) {
         Ok(Value::Number(n)) => n,
         _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compile(source: &str) -> ComponentDefinition {
+        let mut compiler = slint_interpreter::Compiler::new();
+        compiler.set_edition((1, 19));
+        let result =
+            spin_on::spin_on(compiler.build_from_source(source.into(), "test.slint".into()));
+        let errors: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
+        result
+            .component("App")
+            .unwrap_or_else(|| panic!("{errors:?}"))
+    }
+
+    #[test]
+    fn built_in_skin_follows_the_contract() {
+        assert_eq!(check(&compile(BUILT_IN)), Report::default());
+    }
+
+    #[test]
+    fn broken_skin_is_reported() {
+        let def = compile(
+            r#"export component App inherits Window {
+                out property <int> skin-contract: 1;
+                in property <int> screen;
+                in property <[string]> games;
+                in property <string> selected;       // should be a number
+                callback frame();                   // should be an image property
+                in property <int> my-extra;
+                callback tile-clicked(int);
+            }"#,
+        );
+        let r = check(&def);
+        assert_eq!(r.wrong_kind, ["selected", "frame"]);
+        assert_eq!(
+            r.missing_required,
+            [
+                "frame-x",
+                "frame-y",
+                "frame-width",
+                "frame-height",
+                "menu",
+                "menu-item"
+            ]
+        );
+        assert_eq!(
+            r.missing_optional,
+            ["game-title", "toasts", "columns", "menu-clicked"]
+        );
+        assert_eq!(r.unknown, ["my-extra"]);
+    }
+
+    #[test]
+    fn game_struct_must_match_exactly() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = compile(BUILT_IN).create().unwrap();
+        assert!(game_struct_matches(&ui));
+        let other = compile(
+            r#"export struct Game { title: string }
+            export component App inherits Window { in property <[Game]> games; }"#,
+        );
+        assert!(!game_struct_matches(&other.create().unwrap()));
     }
 }

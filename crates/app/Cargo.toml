@@ -19,3 +19,7 @@ slint = { version = "~1.19", features = ["unstable-wgpu-30"] }
 # Skins are `.slint` files compiled at runtime.
 slint-interpreter = "~1.19"
 spin_on = "0.1"
+
+[dev-dependencies]
+# A windowless Slint backend, so tests can create skins on headless CI.
+i-slint-backend-testing = "=1.19.1"
