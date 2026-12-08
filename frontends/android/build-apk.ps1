@@ -56,6 +56,28 @@ finally { Pop-Location }
 Write-Host "== package"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $out | Out-Null
+
+# Android 15+ devices may use 16 KB memory pages; a library whose segments
+# are aligned for 4 KB pages won't load there. NDK r28+ links for 16 KB by
+# default; check, so an older NDK can't slip through.
+$so = "$repo\target\aarch64-linux-android\$profile\$lib"
+$readelf = "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-readelf.exe"
+$loads = & $readelf -lW $so | Select-String '^\s*LOAD\s'
+if (-not $loads) { throw "llvm-readelf found no LOAD segments in $so" }
+foreach ($l in $loads) {
+    if ([Convert]::ToInt64(($l.Line -split '\s+')[-1], 16) -lt 0x4000) {
+        throw "$lib is not aligned for 16 KB pages (use NDK r28 or newer): $($l.Line.Trim())"
+    }
+}
+
+# The activity (java/): compiled against the platform and turned into dex.
+$javaSrc = Get-ChildItem "$here\java" -Recurse -Filter *.java | ForEach-Object FullName
+& "$env:JAVA_HOME\bin\javac.exe" --release 11 -nowarn -cp "$platform\android.jar" -d "$out\classes" $javaSrc
+if ($LASTEXITCODE) { throw "javac failed" }
+New-Item -ItemType Directory -Force "$out\dex" | Out-Null
+$classes = Get-ChildItem "$out\classes" -Recurse -Filter *.class | ForEach-Object FullName
+& "$buildTools\d8.bat" --release --min-api 29 --lib "$platform\android.jar" --output "$out\dex" $classes
+if ($LASTEXITCODE) { throw "d8 failed" }
 # The launcher icon, from the shared app icon. One large density is enough:
 # the launcher scales it down.
 New-Item -ItemType Directory -Force "$out\res\mipmap-xxxhdpi" | Out-Null
@@ -70,9 +92,11 @@ if ($LASTEXITCODE) { throw "aapt2 link failed" }
 # page-aligns them. (.NET's zip API in Windows PowerShell still deflates
 # "NoCompression" entries, so use the JDK's jar tool with -0.)
 New-Item -ItemType Directory -Force "$out\stage\lib\arm64-v8a" | Out-Null
-Copy-Item "$repo\target\aarch64-linux-android\$profile\$lib" "$out\stage\lib\arm64-v8a\$lib"
+Copy-Item $so "$out\stage\lib\arm64-v8a\$lib"
 & "$env:JAVA_HOME\bin\jar.exe" --update --no-compress --file "$out\base.apk" -C "$out\stage" lib
 if ($LASTEXITCODE) { throw "adding the native library failed" }
+& "$env:JAVA_HOME\bin\jar.exe" --update --file "$out\base.apk" -C "$out\dex" classes.dex
+if ($LASTEXITCODE) { throw "adding the activity's dex failed" }
 
 & "$buildTools\zipalign.exe" -f -P 16 4 "$out\base.apk" "$out\aligned.apk"
 if ($LASTEXITCODE) { throw "zipalign failed" }
@@ -97,5 +121,5 @@ Write-Host "== install and start"
 & $adb install -r "$out\tessera.apk"
 if ($LASTEXITCODE) { throw "adb install failed" }
 & $adb logcat -c
-& $adb shell am start -n "$package/android.app.NativeActivity"
+& $adb shell am start -n "$package/.TesseraActivity"
 Write-Host "Log: adb logcat -s tessera"

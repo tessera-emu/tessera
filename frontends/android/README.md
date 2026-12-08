@@ -4,9 +4,10 @@ The same Slint app as on desktop (see [the roadmap](../../docs/ROADMAP.md),
 Phase 3), in a thin Android shell. Proven in `prototypes/slint-android`;
 results in [gui-evaluation.md](../../docs/gui-evaluation.md#android-spike).
 
-- A `cdylib` on `android-activity` (NativeActivity), built with `cargo-ndk`
-  for `aarch64-linux-android` and packaged into an APK by script (`aapt2`,
-  `zipalign`, `apksigner`; no Gradle).
+- A `cdylib` on `android-activity`, run by `TesseraActivity` (`java/`, a
+  NativeActivity that also keeps the app in immersive full screen), built
+  with `cargo-ndk` for `aarch64-linux-android` and packaged into an APK by
+  script (`javac`, `d8`, `aapt2`, `zipalign`, `apksigner`; no Gradle).
 - UI: `crates/app` with Slint's Android backend (Skia through wgpu).
 - Rendering: the Vulkan device from `tessera-gpu`, shared with wgpu and
   Slint; later also the raw Vulkan renderers.
@@ -15,5 +16,6 @@ results in [gui-evaluation.md](../../docs/gui-evaluation.md#android-spike).
 - Audio: AAudio, implementing `tessera_platform::AudioOutput`.
 - Storage: Storage Access Framework, implementing `tessera_platform::Storage`.
 - Pacing: driven by the display's vsync (Choreographer).
-- Must support 16 KB page sizes (Android 15+).
+- 16 KB page sizes (Android 15+): the build script checks the library's
+  segment alignment (NDK r28+ links for 16 KB) and page-aligns it in the APK.
 - Optional custom Turnip driver loading on Adreno (libadrenotools).

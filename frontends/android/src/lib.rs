@@ -5,8 +5,9 @@
 //! storage volume (the layout ES-DE and most Android frontends use); reading
 //! them needs "All files access" (MANAGE_EXTERNAL_STORAGE).
 //!
-//! Build and install with `frontends/android/build-apk.ps1`; read the log
-//! with `adb logcat -s tessera`.
+//! Runs under `TesseraActivity` (`java/`), which keeps the app in immersive
+//! full screen. Build and install with `frontends/android/build-apk.ps1`;
+//! read the log with `adb logcat -s tessera`.
 //!
 //! Input: keys and controllers through the patched backend's input filter
 //! (`input.rs`); touches go to Slint. Sound: AAudio (`audio.rs`).

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Tessera app. A NativeActivity that loads the Rust library;
-     there is no Java code of our own (Slint loads its small helper at runtime). -->
+<!-- The Tessera app. TesseraActivity (java/) is a NativeActivity that loads
+     the Rust library; Slint loads its own small helper at runtime. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.tessera_emu.tessera"
     android:versionCode="1"
@@ -15,11 +15,11 @@
     <application
         android:label="Tessera"
         android:icon="@mipmap/ic_launcher"
-        android:hasCode="false"
+        android:hasCode="true"
         android:extractNativeLibs="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".TesseraActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density"
             android:screenOrientation="sensorLandscape"
