@@ -13,3 +13,9 @@ ash.workspace = true
 # handed to it. Vulkan only, plus WGSL for our shaders.
 wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "wgsl"] }
 spin_on = "0.1"
+
+# On Apple platforms wgpu's `vulkan` feature does nothing: Vulkan there runs
+# over MoltenVK and needs `vulkan-portability`. Without MoltenVK installed,
+# no Vulkan GPU is found and the app lets Slint pick its own device (Metal).
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["vulkan-portability"] }
