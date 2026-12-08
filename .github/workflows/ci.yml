@@ -29,11 +29,10 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Test portable crates
-        run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android
-      - name: Install SDL3 build deps (Linux)
+      - name: Install Slint and SDL3 build deps (Linux)
         if: runner.os == 'Linux'
-        # Package list from SDL's docs/README-linux.md (Ubuntu section).
+        # SDL3: package list from its docs/README-linux.md (Ubuntu section),
+        # for the prototypes. Slint (crates/app): fontconfig.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -42,7 +41,10 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev libdecor-0-dev \
             libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
-            libdbus-1-dev libibus-1.0-dev libudev-dev
+            libdbus-1-dev libibus-1.0-dev libudev-dev \
+            libfontconfig1-dev
+      - name: Test portable crates
+        run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android
       - name: Build desktop frontend
         run: .github/scripts/annotate-on-failure.sh "Desktop build failed" cargo build -p tessera-desktop
       - name: Clippy

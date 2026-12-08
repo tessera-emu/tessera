@@ -4784,6 +4784,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-android"
+version = "0.1.0"
+dependencies = [
+ "android_logger",
+ "anyhow",
+ "log",
+ "slint",
+ "tessera-app",
+]
+
+[[package]]
+name = "tessera-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "slint",
+ "slint-interpreter",
+ "spin_on",
+ "tessera-loader",
+]
+
+[[package]]
 name = "tessera-core"
 version = "0.1.0"
 
@@ -4799,15 +4822,10 @@ name = "tessera-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dirs",
  "env_logger",
  "log",
- "raw-window-handle",
- "sdl3",
- "tessera-gpu",
- "tessera-loader",
- "tessera-platform",
- "tessera-session",
+ "slint",
+ "tessera-app",
 ]
 
 [[package]]

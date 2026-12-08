@@ -1,0 +1,21 @@
+[package]
+name = "tessera-android"
+description = "Android shell for the Tessera app, on Slint's android-activity backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# Android loads the app as a shared library through NativeActivity.
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+# Everything is Android-only, so host builds of the workspace see an empty
+# library.
+[target.'cfg(target_os = "android")'.dependencies]
+tessera-app.workspace = true
+anyhow.workspace = true
+log.workspace = true
+android_logger = "0.15"
+slint = { version = "~1.19", features = ["backend-android-activity-06", "unstable-wgpu-30"] }

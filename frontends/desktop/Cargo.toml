@@ -1,6 +1,6 @@
 [package]
 name = "tessera-desktop"
-description = "Desktop frontend (Windows / Linux / macOS) on SDL3 + Vulkan"
+description = "Desktop shell (Windows / Linux / macOS) for the Tessera app, on Slint's winit backend"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,13 +10,8 @@ name = "tessera"
 path = "src/main.rs"
 
 [dependencies]
-tessera-platform.workspace = true
-tessera-gpu.workspace = true
-tessera-loader.workspace = true
-tessera-session.workspace = true
-dirs = { workspace = true }
+tessera-app.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true
-sdl3 = { workspace = true, features = ["build-from-source-static", "raw-window-handle"] }
-raw-window-handle.workspace = true
+slint = { version = "~1.19", features = ["unstable-wgpu-30", "renderer-femtovg-wgpu"] }

@@ -9,7 +9,9 @@ members = [
     "crates/loader",
     "crates/session",
     "systems/gb",
+    "crates/app",
     "frontends/desktop",
+    "frontends/android",
     # Phase 3 GUI toolkit prototypes. Not built in CI.
     "prototypes/common",
     "prototypes/slint-spike",
@@ -36,6 +38,7 @@ tessera-gpu = { path = "crates/gpu" }
 tessera-gb = { path = "systems/gb" }
 tessera-loader = { path = "crates/loader" }
 tessera-session = { path = "crates/session" }
+tessera-app = { path = "crates/app" }
 
 anyhow = "1"
 log = "0.4"
