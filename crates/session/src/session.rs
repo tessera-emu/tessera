@@ -446,7 +446,9 @@ impl Session {
         }
     }
 
-    /// Persist everything before exit: battery RAM and the resume state.
+    /// Persist everything: battery RAM and the resume state. Call before
+    /// exit, and whenever the process may be killed (an Android app leaving
+    /// the screen). Safe to call more than once.
     pub fn shutdown(&mut self) {
         self.flush_battery();
         if self.config.general.auto_resume

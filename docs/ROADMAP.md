@@ -129,7 +129,7 @@ production structure.
 - [x] Input layer: platform events into the session's input codes; `nav` drives menus. Desktop through the winit hook plus SDL3 gamepads; Android through `set_input_filter`
 - [~] Slint's Android input hook: propose `set_input_filter` upstream; until it lands, keep the patched backend in `vendor/` (moved out of `prototypes/`)
 - [x] Audio output: SDL3 on desktop, AAudio on Android, both behind `tessera-platform::AudioOutput`
-- [ ] Android lifecycle: background/resume keeps the game (paused), activity restarts stop what they started, battery saves and auto-state written on pause
+- [x] Android lifecycle: background/resume keeps the game (paused), activity restarts stop what they started, battery saves and auto-state written on pause
 - [ ] Android basics: immersive full screen, keyboard kept hidden, 16 KB page-size support
 - [ ] Skin contract v1: the properties, callbacks and structs a skin gets, versioned, documented, and checked when a skin loads (missing or extra names reported, not crashed on)
 - [ ] CI: build the Android APK and the desktop app on every PR; drop the `--exclude` workarounds once the prototypes are gone

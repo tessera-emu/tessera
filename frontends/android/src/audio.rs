@@ -152,4 +152,29 @@ impl AudioOutput for AAudioOutput {
     fn sample_rate(&self) -> u32 {
         RATE
     }
+
+    fn pause(&mut self) {
+        if let Some(s) = &self.stream
+            && let Err(e) = s.request_pause()
+        {
+            log::warn!("audio: pausing failed: {e}");
+        }
+    }
+
+    fn resume(&mut self) {
+        if self.stream.is_none() || self.disconnected.load(Ordering::Acquire) {
+            // Opened streams start playing.
+            self.reopen();
+        } else if let Some(s) = &self.stream
+            && let Err(e) = s.request_start()
+        {
+            log::warn!("audio: resuming failed: {e}");
+        }
+    }
+}
+
+impl Drop for AAudioOutput {
+    fn drop(&mut self) {
+        log::info!("audio: closing the AAudio stream");
+    }
 }

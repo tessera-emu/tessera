@@ -19,6 +19,11 @@ pub trait AudioOutput {
     /// this for audio-driven sync and dynamic rate control.
     fn buffered_frames(&self) -> usize;
     fn sample_rate(&self) -> u32;
+    /// Stop playing while nothing is fed (menus, the app in the
+    /// background), so the device can idle. What's buffered stays queued.
+    fn pause(&mut self) {}
+    /// Play again after [`AudioOutput::pause`].
+    fn resume(&mut self) {}
 }
 
 /// Produces the current input snapshot for player `port`.

@@ -39,6 +39,14 @@ impl AudioOutput for Metered {
     fn sample_rate(&self) -> u32 {
         self.inner.sample_rate()
     }
+
+    fn pause(&mut self) {
+        self.inner.pause();
+    }
+
+    fn resume(&mut self) {
+        self.inner.resume();
+    }
 }
 
 /// Discards audio. Used when the platform's output can't be opened.

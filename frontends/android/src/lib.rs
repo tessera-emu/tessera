@@ -9,8 +9,13 @@
 //! with `adb logcat -s tessera`.
 //!
 //! Input: keys and controllers through the patched backend's input filter
-//! (`input.rs`); touches go to Slint. Sound: AAudio (`audio.rs`). Phase 3.1
-//! in progress: lifecycle handling comes next (see `docs/ROADMAP.md`).
+//! (`input.rs`); touches go to Slint. Sound: AAudio (`audio.rs`).
+//!
+//! Lifecycle: leaving the screen tears down Slint's window, and the app
+//! pauses the game behind its menu, pauses sound and saves (the process may
+//! be killed in the background). An activity restart runs `android_main`
+//! again in the same process; the GPU device and vsync thread are reused,
+//! and the previous run closes its own sound stream.
 
 #[cfg(target_os = "android")]
 mod audio;

@@ -42,4 +42,16 @@ impl AudioOutput for SdlAudio {
     fn sample_rate(&self) -> u32 {
         self.rate
     }
+
+    fn pause(&mut self) {
+        if let Err(e) = self.stream.pause() {
+            log::warn!("audio pause failed: {e}");
+        }
+    }
+
+    fn resume(&mut self) {
+        if let Err(e) = self.stream.resume() {
+            log::warn!("audio resume failed: {e}");
+        }
+    }
 }

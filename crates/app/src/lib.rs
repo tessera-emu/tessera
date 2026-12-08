@@ -191,6 +191,8 @@ pub fn run(platform: Platform) -> Result<()> {
         clock: FrameClock::new(platform.vsync),
         crt: false,
     }));
+    // Silent until a game plays.
+    state.borrow_mut().audio.pause();
 
     {
         let st = state.clone();
@@ -244,7 +246,14 @@ pub fn run(platform: Platform) -> Result<()> {
                         frame_hook(&mut st.borrow_mut(), &ui, pass);
                     }
                 }
-                (slint::RenderingState::RenderingTeardown, _) => pass = None,
+                (slint::RenderingState::RenderingTeardown, _) => {
+                    pass = None;
+                    // On Android the window goes when the app leaves the
+                    // screen, and the process may be killed after.
+                    if let Ok(mut st) = st.try_borrow_mut() {
+                        suspend(&mut st);
+                    }
+                }
                 _ => {}
             })
             .map_err(|e| anyhow!("rendering notifier: {e:?}"))?;
@@ -268,9 +277,14 @@ pub fn run(platform: Platform) -> Result<()> {
     let mut st = state.borrow_mut();
     st.clock.stop();
     st.input.set_rumble(0.0);
-    if let Some(s) = st.session.as_mut() {
+    if let Some(mut s) = st.session.take() {
         s.shutdown();
     }
+    // Close the sound stream now. The skin's callbacks and rendering
+    // notifier hold this state and can outlive the run: on an Android
+    // activity restart, the next run starts in the same process.
+    st.audio = audio::Metered::new(Box::new(NullAudio));
+    log::info!("app closed");
     Ok(())
 }
 
@@ -357,6 +371,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
                 st.hold_until_release = true;
                 st.screen = Screen::Playing;
                 st.clock.start(ui);
+                st.audio.resume();
                 st.audio_fill.reset();
                 ui.window().request_redraw();
             }
@@ -402,6 +417,7 @@ fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFram
     st.menu_item = 0;
     st.screen = Screen::Paused;
     st.clock.stop();
+    st.audio.pause();
     ui.window().request_redraw();
 }
 
@@ -411,6 +427,28 @@ fn quit_to_library(st: &mut State) {
     }
     st.clock.stop();
     st.screen = Screen::Library;
+    st.audio.pause();
+}
+
+/// The app may be killed from here on. Pause the game behind its menu, so
+/// it waits when the app comes back, and save everything.
+fn suspend(st: &mut State) {
+    if st.screen == Screen::Playing {
+        if let Some(s) = st.session.as_mut()
+            && s.status() != Status::Paused
+        {
+            s.toggle_pause();
+        }
+        st.menu_item = 0;
+        st.screen = Screen::Paused;
+        st.clock.stop();
+        log::info!("suspended: game paused");
+    }
+    st.audio.pause();
+    st.input.set_rumble(0.0);
+    if let Some(s) = st.session.as_mut() {
+        s.shutdown();
+    }
 }
 
 /// Start library entry `i`.
@@ -438,6 +476,7 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
     st.screen = Screen::Playing;
     st.hold_until_release = true;
     st.clock.start(ui);
+    st.audio.resume();
     st.audio_fill.reset();
     // Start the render loop; the frame hook keeps it going.
     ui.window().request_redraw();
