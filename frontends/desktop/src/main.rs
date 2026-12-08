@@ -3,17 +3,22 @@
 //!
 //! Usage: `tessera [folder...]`. Games are listed from the folders given,
 //! else from the current directory. `TESSERA_SKIN=file.slint` starts with
-//! that skin instead of the built-in one.
+//! that skin instead of the built-in one; `TESSERA_AUTOSTART=title` starts
+//! the first game whose title contains it.
 //!
-//! Phase 3.1 in progress: the app shows the library; playing games, SDL3
-//! gamepads and audio come back as the app grows (see `docs/ROADMAP.md`).
+//! Config and saves: the platform's config and data folders (`%APPDATA%` on
+//! Windows), or one folder with `TESSERA_HOME`; the same places as the
+//! previous frontend.
+//!
+//! Phase 3.1 in progress: picked games play, without sound or controls; SDL3
+//! gamepads, keys and audio come back as the app grows (see `docs/ROADMAP.md`).
 //! `input.rs` and `audio.rs` are the previous frontend's SDL3 glue, kept for
 //! that step and still used by the prototypes.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use tessera_app::{Platform, SkinSource};
+use tessera_app::{Paths, Platform, SkinSource};
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -36,5 +41,27 @@ fn main() -> Result<()> {
         .select()
         .context("selecting Slint's winit backend with wgpu")?;
 
-    tessera_app::run(Platform { library_dirs, skin })
+    tessera_app::run(Platform {
+        library_dirs,
+        paths: resolve_paths()?,
+        skin,
+        autostart: std::env::var("TESSERA_AUTOSTART").ok(),
+    })
+}
+
+/// `TESSERA_HOME` keeps everything in one folder (portable mode); otherwise
+/// config goes in the platform's config folder and saves, states and
+/// screenshots in its data folder.
+fn resolve_paths() -> Result<Paths> {
+    if let Some(home) = std::env::var_os("TESSERA_HOME") {
+        let home = PathBuf::from(home);
+        return Ok(Paths::new(&home, &home));
+    }
+    let config = dirs::config_dir()
+        .context("no config directory")?
+        .join("tessera");
+    let data = dirs::data_dir()
+        .context("no data directory")?
+        .join("tessera");
+    Ok(Paths::new(&config, &data))
 }

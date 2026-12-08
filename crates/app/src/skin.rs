@@ -62,3 +62,11 @@ pub fn strings(items: &[String]) -> Value {
         .collect();
     Value::Model(ModelRc::new(VecModel::from(v)))
 }
+
+/// Set a number property, skipping the write (and the redraw it causes) when
+/// it hasn't changed.
+pub fn set_number_if_changed(ui: &ComponentInstance, name: &str, n: f64) {
+    if !matches!(ui.get_property(name), Ok(Value::Number(old)) if old == n) {
+        set(ui, name, Value::Number(n));
+    }
+}

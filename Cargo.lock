@@ -4728,8 +4728,11 @@ dependencies = [
  "slint",
  "slint-interpreter",
  "spin_on",
+ "tessera-core",
  "tessera-gpu",
  "tessera-loader",
+ "tessera-platform",
+ "tessera-session",
 ]
 
 [[package]]
@@ -4748,6 +4751,7 @@ name = "tessera-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dirs",
  "env_logger",
  "log",
  "slint",

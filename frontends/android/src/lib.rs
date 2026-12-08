@@ -32,6 +32,18 @@ fn android_main(app: slint::android::AndroidApp) {
 
 #[cfg(target_os = "android")]
 fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
+    // Config, saves and states live in the app's private storage for now.
+    let data = app
+        .internal_data_path()
+        .ok_or_else(|| anyhow::anyhow!("no internal data path"))?;
+    let paths = tessera_app::Paths::new(&data.join("config"), &data.join("data"));
+    // `files/autostart` under /sdcard/Android/data/<package>/, which `adb
+    // push` can reach: part of a game's title to start at launch.
+    let autostart = app
+        .external_data_path()
+        .and_then(|d| std::fs::read_to_string(d.join("autostart")).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     slint::android::init(app).map_err(|e| anyhow::anyhow!("slint::android::init: {e}"))?;
     // Slint renders on Tessera's GPU device; this must happen before the
     // event loop creates the window surface.
@@ -43,6 +55,8 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
     }
     tessera_app::run(tessera_app::Platform {
         library_dirs: rom_dirs(),
+        paths,
+        autostart,
         skin: tessera_app::SkinSource::BuiltIn,
     })
 }

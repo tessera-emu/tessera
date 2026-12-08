@@ -6,8 +6,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+tessera-core.workspace = true
 tessera-gpu.workspace = true
 tessera-loader.workspace = true
+tessera-platform.workspace = true
+tessera-session.workspace = true
 anyhow.workspace = true
 log.workspace = true
 # The shells pick Slint's backend (winit on desktop, android-activity on
