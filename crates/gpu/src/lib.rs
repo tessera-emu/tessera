@@ -1,12 +1,15 @@
-//! Vulkan renderer built on `ash`.
+//! GPU code shared by the app and, later, by GPU-emulating systems.
 //!
-//! Today it does one job: take a CPU-side [`Framebuffer`] and present it,
-//! scaled with integer-preserving aspect ratio and nearest filtering. Later,
-//! GPU-emulating systems (PS2 onward) will render into images owned here.
+//! Today it owns the device: [`GpuDevice`] creates the `VkDevice` with `ash`
+//! and wraps it for wgpu, so the UI (Slint), the game pass and raw Vulkan
+//! renderers all use one device.
 //!
-//! Vulkan is the single graphics API on every target: native on Windows,
-//! Linux and Android, via MoltenVK on macOS.
+//! Vulkan is the single graphics API on Windows, Linux and Android. macOS
+//! (MoltenVK or Metal) is an open question; there, [`GpuDevice::get`] fails
+//! and the app falls back to the device Slint makes.
 
-mod presenter;
+mod device;
 
-pub use presenter::Presenter;
+pub use device::GpuDevice;
+/// The wgpu version shared with Slint (`slint::wgpu_30`).
+pub use wgpu;

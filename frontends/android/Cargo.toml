@@ -1,0 +1,30 @@
+[package]
+name = "tessera-android"
+description = "Android shell for the Tessera app, on Slint's android-activity backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# Android loads the app as a shared library through NativeActivity.
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+# Everything is Android-only, so host builds of the workspace see an empty
+# library.
+[target.'cfg(target_os = "android")'.dependencies]
+tessera-app.workspace = true
+anyhow.workspace = true
+log.workspace = true
+android_logger = "0.15"
+slint = { version = "~1.19", features = ["backend-android-activity-06", "unstable-wgpu-30"] }
+# `set_requested_graphics_api` (handing Slint our GPU device) and the type it
+# takes. Pinned to Slint's exact version; the backend is the patched copy
+# (see [patch.crates-io] in the workspace).
+i-slint-backend-android-activity = { version = "=1.19.1", features = ["aa-06", "native-activity"] }
+i-slint-core = { version = "=1.19.1", features = ["unstable-wgpu-30"] }
+# The looper and Choreographer for the vsync thread, and AAudio (same
+# versions as android-activity's).
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-28"] }
+ndk-sys = "0.6"

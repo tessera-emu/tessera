@@ -1,0 +1,128 @@
+# Build the Android app, package it as an APK with the SDK's own tools
+# (no Gradle), install it on the connected device and start it.
+#
+#   frontends/android/build-apk.ps1            # debug build
+#   frontends/android/build-apk.ps1 -Release
+#   frontends/android/build-apk.ps1 -NoRun     # build and package only
+#
+# Needs ANDROID_HOME (SDK with build-tools and a platform), ANDROID_NDK_HOME,
+# JDK 17+ (JAVA_HOME or on PATH), cargo-ndk and the aarch64-linux-android
+# Rust target. Signs with the standard debug keystore (~/.android/debug.keystore),
+# creating it if it is missing.
+
+param(
+    [switch]$Release,
+    [switch]$NoRun
+)
+$ErrorActionPreference = 'Stop'
+
+$here = $PSScriptRoot
+$repo = Resolve-Path "$here\..\.."
+$sdk = $env:ANDROID_HOME
+if (-not $sdk) { $sdk = "$env:LOCALAPPDATA\Android\Sdk" }
+if (-not $env:ANDROID_NDK_HOME) {
+    $env:ANDROID_NDK_HOME = (Get-ChildItem "$sdk\ndk" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+}
+$env:ANDROID_HOME = $sdk
+$env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
+$buildTools = (Get-ChildItem "$sdk\build-tools" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+# Slint's build script dexes its Java helper with these build-tools too
+# (otherwise it assumes a fixed version, which may not be installed).
+$env:ANDROID_BUILD_TOOLS_VERSION = Split-Path $buildTools -Leaf
+$platform = (Get-ChildItem "$sdk\platforms" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+# Slint's build script (android-build crate) can't parse newer platform folder
+# names such as "android-37.0", so point it at the jar directly.
+$env:ANDROID_JAR = "$platform\android.jar"
+$adb = "$sdk\platform-tools\adb.exe"
+# Shells opened before the JDK was installed don't have JAVA_HOME yet.
+if (-not $env:JAVA_HOME) {
+    $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
+    if (-not $env:JAVA_HOME) { $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'Machine') }
+}
+if (-not $env:JAVA_HOME) { throw 'JAVA_HOME is not set; install JDK 17+' }
+$env:JAVA_HOME = $env:JAVA_HOME.TrimEnd('\')
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+$keytool = "$env:JAVA_HOME\bin\keytool.exe"
+
+$package = 'io.github.tessera_emu.tessera'
+$lib = 'libtessera_android.so'
+$profile = if ($Release) { 'release' } else { 'debug' }
+$out = "$repo\target\android-app"
+
+Write-Host "== cargo ndk ($profile)"
+$cargoArgs = @('ndk', '-t', 'arm64-v8a', '--platform', '29', 'build', '-p', 'tessera-android')
+if ($Release) { $cargoArgs += '--release' }
+Push-Location $repo
+try { cargo @cargoArgs; if ($LASTEXITCODE) { throw "cargo ndk failed ($LASTEXITCODE)" } }
+finally { Pop-Location }
+
+Write-Host "== package"
+if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+New-Item -ItemType Directory -Force $out | Out-Null
+
+# Android 15+ devices may use 16 KB memory pages; a library whose segments
+# are aligned for 4 KB pages won't load there. NDK r28+ links for 16 KB by
+# default; check, so an older NDK can't slip through.
+$so = "$repo\target\aarch64-linux-android\$profile\$lib"
+$readelf = "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-readelf.exe"
+$loads = & $readelf -lW $so | Select-String '^\s*LOAD\s'
+if (-not $loads) { throw "llvm-readelf found no LOAD segments in $so" }
+foreach ($l in $loads) {
+    if ([Convert]::ToInt64(($l.Line -split '\s+')[-1], 16) -lt 0x4000) {
+        throw "$lib is not aligned for 16 KB pages (use NDK r28 or newer): $($l.Line.Trim())"
+    }
+}
+
+# The activity (java/): compiled against the platform and turned into dex.
+$javaSrc = Get-ChildItem "$here\java" -Recurse -Filter *.java | ForEach-Object FullName
+& "$env:JAVA_HOME\bin\javac.exe" --release 11 -nowarn -cp "$platform\android.jar" -d "$out\classes" $javaSrc
+if ($LASTEXITCODE) { throw "javac failed" }
+New-Item -ItemType Directory -Force "$out\dex" | Out-Null
+$classes = Get-ChildItem "$out\classes" -Recurse -Filter *.class | ForEach-Object FullName
+& "$buildTools\d8.bat" --release --min-api 29 --lib "$platform\android.jar" --output "$out\dex" $classes
+if ($LASTEXITCODE) { throw "d8 failed" }
+# The launcher icon, from the shared app icon. One large density is enough:
+# the launcher scales it down.
+New-Item -ItemType Directory -Force "$out\res\mipmap-xxxhdpi" | Out-Null
+Copy-Item "$repo\assets\icons\tessera-512.png" "$out\res\mipmap-xxxhdpi\ic_launcher.png"
+& "$buildTools\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
+if ($LASTEXITCODE) { throw "aapt2 compile failed" }
+& "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$here\AndroidManifest.xml" -I "$platform\android.jar" "$out\res.zip"
+if ($LASTEXITCODE) { throw "aapt2 link failed" }
+
+# Native libraries must be stored uncompressed, so Android can map them
+# straight from the APK (extractNativeLibs=false); zipalign -P 16 then
+# page-aligns them. (.NET's zip API in Windows PowerShell still deflates
+# "NoCompression" entries, so use the JDK's jar tool with -0.)
+New-Item -ItemType Directory -Force "$out\stage\lib\arm64-v8a" | Out-Null
+Copy-Item $so "$out\stage\lib\arm64-v8a\$lib"
+& "$env:JAVA_HOME\bin\jar.exe" --update --no-compress --file "$out\base.apk" -C "$out\stage" lib
+if ($LASTEXITCODE) { throw "adding the native library failed" }
+& "$env:JAVA_HOME\bin\jar.exe" --update --file "$out\base.apk" -C "$out\dex" classes.dex
+if ($LASTEXITCODE) { throw "adding the activity's dex failed" }
+
+& "$buildTools\zipalign.exe" -f -P 16 4 "$out\base.apk" "$out\aligned.apk"
+if ($LASTEXITCODE) { throw "zipalign failed" }
+& "$buildTools\zipalign.exe" -c -P 16 4 "$out\aligned.apk"
+if ($LASTEXITCODE) { throw "the native library is not page-aligned" }
+
+$keystore = "$env:USERPROFILE\.android\debug.keystore"
+if (-not (Test-Path $keystore)) {
+    Write-Host "== creating the debug keystore at $keystore"
+    New-Item -ItemType Directory -Force (Split-Path $keystore) | Out-Null
+    & $keytool -genkeypair -keystore $keystore -storepass android -alias androiddebugkey -keypass android `
+        -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+    if ($LASTEXITCODE) { throw "keytool failed" }
+}
+& "$buildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:android --out "$out\tessera.apk" "$out\aligned.apk"
+if ($LASTEXITCODE) { throw "apksigner failed" }
+$size = (Get-Item "$out\tessera.apk").Length / 1MB
+Write-Host ("== {0:N1} MB  {1}" -f $size, "$out\tessera.apk")
+
+if ($NoRun) { return }
+Write-Host "== install and start"
+& $adb install -r "$out\tessera.apk"
+if ($LASTEXITCODE) { throw "adb install failed" }
+& $adb logcat -c
+& $adb shell am start -n "$package/.TesseraActivity"
+Write-Host "Log: adb logcat -s tessera"

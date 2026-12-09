@@ -29,11 +29,10 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Test portable crates
-        run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android
-      - name: Install SDL3 build deps (Linux)
+      - name: Install Slint and SDL3 build deps (Linux)
         if: runner.os == 'Linux'
-        # Package list from SDL's docs/README-linux.md (Ubuntu section).
+        # SDL3: package list from its docs/README-linux.md (Ubuntu section),
+        # for the prototypes. Slint (crates/app): fontconfig.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -42,21 +41,45 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev libdecor-0-dev \
             libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
-            libdbus-1-dev libibus-1.0-dev libudev-dev
+            libdbus-1-dev libibus-1.0-dev libudev-dev \
+            libfontconfig1-dev
+      - name: Test portable crates
+        run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android
       - name: Build desktop frontend
         run: .github/scripts/annotate-on-failure.sh "Desktop build failed" cargo build -p tessera-desktop
       - name: Clippy
         run: .github/scripts/annotate-on-failure.sh "Clippy failed" cargo clippy --workspace --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android -- -D warnings
 
   android:
-    name: android (aarch64, portable crates)
-    runs-on: ubuntu-latest
+    name: android (APK)
+    # build-apk.ps1 drives the SDK's Windows tools (aapt2.exe, d8.bat, ...),
+    # so CI builds the APK the same way a developer does.
+    runs-on: windows-latest
+    env:
+      # The NDK used locally; r28+ links for 16 KB pages, which the script
+      # checks. Pinned so the runner image's default NDK can't change it.
+      NDK_VERSION: 29.0.14206865
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install the NDK
+        run: |
+          echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
       - run: cargo install cargo-ndk --locked
-      - name: Build portable crates for Android
-        run: .github/scripts/annotate-on-failure.sh "Android build failed" cargo ndk -t arm64-v8a build -p tessera-gb -p tessera-gpu
+      - name: Build the APK
+        run: .github/scripts/annotate-on-failure.sh "Android APK build failed" powershell -NoProfile -ExecutionPolicy Bypass -File frontends/android/build-apk.ps1 -Release -NoRun
+      - name: Upload the APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: tessera-android
+          path: target/android-app/tessera.apk
+          retention-days: 14
+          if-no-files-found: error

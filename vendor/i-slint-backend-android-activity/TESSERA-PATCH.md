@@ -7,12 +7,12 @@ addition, marked `TESSERA PATCH` in the source:
   Android `InputEvent` before Slint does and can claim it
   (`androidwindowadapter.rs`, `process_inputs`).
 
-Why: on desktop the Phase 3 spike reads raw multi-touch and physical keys
+Why: on desktop the app reads raw physical keys (and, later, multi-touch)
 through Slint's winit hook. The Android backend has no such hook; it handles
 touches internally and drops game controller buttons (and Android then turns
 an unhandled B button into Back). See `docs/gui-evaluation.md`.
 
-Used through `[patch.crates-io]` in the workspace `Cargo.toml`, by the
-Android spike only. To be proposed to Slint upstream; drop this copy once a
-hook like it ships. Licence: as upstream (see `LICENSES/`); Tessera uses it
-under GPL-3.0.
+Used through `[patch.crates-io]` in the workspace `Cargo.toml`, by
+`frontends/android` and the Android spike. To be proposed to Slint upstream;
+drop this copy once a hook like it ships. Licence: as upstream (see
+`LICENSES/`); Tessera uses it under GPL-3.0.

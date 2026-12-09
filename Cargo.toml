@@ -9,7 +9,9 @@ members = [
     "crates/loader",
     "crates/session",
     "systems/gb",
+    "crates/app",
     "frontends/desktop",
+    "frontends/android",
     # Phase 3 GUI toolkit prototypes. Not built in CI.
     "prototypes/common",
     "prototypes/slint-spike",
@@ -18,7 +20,7 @@ members = [
 ]
 default-members = ["frontends/desktop"]
 # Patched third-party crates, used through [patch.crates-io] below.
-exclude = ["prototypes/vendor"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -36,13 +38,12 @@ tessera-gpu = { path = "crates/gpu" }
 tessera-gb = { path = "systems/gb" }
 tessera-loader = { path = "crates/loader" }
 tessera-session = { path = "crates/session" }
+tessera-app = { path = "crates/app" }
 
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
 ash = "0.38"
-ash-window = "0.13"
-raw-window-handle = { version = "0.6", features = ["std"] }
 sdl3 = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 serde = { version = "1", features = ["derive"] }
@@ -52,9 +53,10 @@ dirs = "7"
 tempfile = "3"
 
 [patch.crates-io]
-# Slint's Android backend plus a raw input hook (Android spike only); see
-# prototypes/vendor/i-slint-backend-android-activity/TESSERA-PATCH.md.
-i-slint-backend-android-activity = { path = "prototypes/vendor/i-slint-backend-android-activity" }
+# Slint's Android backend plus a raw input hook (frontends/android and the
+# Android spike); see
+# vendor/i-slint-backend-android-activity/TESSERA-PATCH.md.
+i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
 
 [profile.dev]
 # Emulators are unusably slow at opt-level 0; keep debug info but optimize.

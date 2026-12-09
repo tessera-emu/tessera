@@ -1,0 +1,37 @@
+//! Input from the platform, as the input codes the session understands:
+//! `"Key:<SDL scancode name>"` for keyboards and `"Pad:<button>"` for
+//! controllers (see `tessera_session::input`). The app turns them into menu
+//! actions (`nav`) and controller state for the game (`InputMapper`).
+
+/// One poll's worth of input.
+#[derive(Debug, Default, Clone)]
+pub struct InputFrame {
+    /// Codes held now, plus any pressed and released since the last poll
+    /// (so a quick tap still counts once).
+    pub codes: Vec<String>,
+    pub left_stick: (f32, f32),
+    pub right_stick: (f32, f32),
+    pub triggers: (f32, f32),
+}
+
+/// A platform's keyboards and controllers.
+pub trait InputSource {
+    /// Called with the app's window once the skin is created, so the source
+    /// can hook the window's raw events (desktop: winit key events).
+    fn attach(&mut self, _window: &slint::Window) {}
+
+    /// Everything held now. Called every few milliseconds.
+    fn poll(&mut self) -> InputFrame;
+
+    /// Drive controller motors (0 = off, 1 = full). Called every poll.
+    fn set_rumble(&mut self, _strength: f32) {}
+}
+
+/// No input: for platforms that don't have a source yet.
+pub struct NoInput;
+
+impl InputSource for NoInput {
+    fn poll(&mut self) -> InputFrame {
+        InputFrame::default()
+    }
+}

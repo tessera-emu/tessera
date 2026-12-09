@@ -1,0 +1,212 @@
+//! The desktop's input source: keys from the window (winit, through
+//! Slint's winit hook) and controllers from SDL3 (gamepad mappings, rumble).
+//! Both become the session's input codes.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+use anyhow::Result;
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use tessera_app::{InputFrame, InputSource};
+use winit::event::WindowEvent;
+use winit::keyboard::{KeyCode, PhysicalKey};
+
+use crate::input::SdlInput;
+
+#[derive(Default)]
+struct Keys {
+    /// Keys held, as input codes.
+    held: HashMap<KeyCode, String>,
+    /// Keys pressed since the last poll, so a quick tap still counts.
+    pressed: BTreeSet<String>,
+}
+
+pub struct DesktopInput {
+    // Kept alive: dropping it shuts SDL down.
+    _sdl: sdl3::Sdl,
+    events: sdl3::EventPump,
+    pads: SdlInput,
+    keys: Rc<RefCell<Keys>>,
+}
+
+impl DesktopInput {
+    pub fn new(sdl: &sdl3::Sdl) -> Result<Self> {
+        let pads = SdlInput::new(sdl.gamepad()?);
+        let events = sdl.event_pump()?;
+        Ok(Self {
+            _sdl: sdl.clone(),
+            events,
+            pads,
+            keys: Rc::default(),
+        })
+    }
+}
+
+impl InputSource for DesktopInput {
+    fn attach(&mut self, window: &slint::Window) {
+        let keys = self.keys.clone();
+        window.on_winit_window_event(move |_, event| {
+            let Ok(mut keys) = keys.try_borrow_mut() else {
+                return EventResult::Propagate;
+            };
+            match event {
+                WindowEvent::KeyboardInput { event, .. } => {
+                    if let PhysicalKey::Code(code) = event.physical_key {
+                        if event.state.is_pressed() {
+                            if let Some(name) = sdl_key_name(code) {
+                                let c = format!("Key:{name}");
+                                keys.pressed.insert(c.clone());
+                                keys.held.insert(code, c);
+                            }
+                        } else {
+                            keys.held.remove(&code);
+                        }
+                    }
+                }
+                // Keys released while the window is in the background never
+                // report their release.
+                WindowEvent::Focused(false) => keys.held.clear(),
+                _ => {}
+            }
+            EventResult::Propagate
+        });
+    }
+
+    fn poll(&mut self) -> InputFrame {
+        for event in self.events.poll_iter() {
+            match event {
+                sdl3::event::Event::GamepadAdded { which, .. } => self.pads.gamepad_added(which),
+                sdl3::event::Event::GamepadRemoved { which, .. } => {
+                    self.pads.gamepad_removed(which)
+                }
+                _ => {}
+            }
+        }
+        let (pad_codes, analog) = self.pads.poll(&self.events.keyboard_state());
+        let mut keys = self.keys.borrow_mut();
+        let pressed = std::mem::take(&mut keys.pressed);
+        let key_codes: BTreeSet<String> = keys.held.values().cloned().chain(pressed).collect();
+        InputFrame {
+            // SDL's keyboard state is empty without an SDL window; keys come
+            // from winit.
+            codes: pad_codes
+                .into_iter()
+                .filter(|c| !c.starts_with("Key:"))
+                .chain(key_codes)
+                .collect(),
+            left_stick: analog.left_stick,
+            right_stick: analog.right_stick,
+            triggers: analog.triggers,
+        }
+    }
+
+    fn set_rumble(&mut self, strength: f32) {
+        self.pads.set_rumble(strength);
+    }
+}
+
+/// winit physical key → SDL scancode name, as used in the input bindings.
+fn sdl_key_name(code: KeyCode) -> Option<String> {
+    use KeyCode as K;
+    let name = match code {
+        K::ArrowUp => "Up",
+        K::ArrowDown => "Down",
+        K::ArrowLeft => "Left",
+        K::ArrowRight => "Right",
+        K::Enter => "Return",
+        K::NumpadEnter => "Keypad Enter",
+        K::Escape => "Escape",
+        K::Backspace => "Backspace",
+        K::Tab => "Tab",
+        K::Space => "Space",
+        K::ShiftLeft => "Left Shift",
+        K::ShiftRight => "Right Shift",
+        K::ControlLeft => "Left Ctrl",
+        K::ControlRight => "Right Ctrl",
+        K::AltLeft => "Left Alt",
+        K::AltRight => "Right Alt",
+        K::Period => ".",
+        K::Comma => ",",
+        K::Slash => "/",
+        K::Semicolon => ";",
+        K::Quote => "'",
+        K::BracketLeft => "[",
+        K::BracketRight => "]",
+        K::Backslash => "\\",
+        K::Minus => "-",
+        K::Equal => "=",
+        K::Backquote => "`",
+        K::F1 => "F1",
+        K::F2 => "F2",
+        K::F3 => "F3",
+        K::F4 => "F4",
+        K::F5 => "F5",
+        K::F6 => "F6",
+        K::F7 => "F7",
+        K::F8 => "F8",
+        K::F9 => "F9",
+        K::F10 => "F10",
+        K::F11 => "F11",
+        K::F12 => "F12",
+        other => {
+            // KeyA..KeyZ, Digit0..Digit9
+            let dbg = format!("{other:?}");
+            let rest = dbg
+                .strip_prefix("Key")
+                .or_else(|| dbg.strip_prefix("Digit"))?;
+            return (rest.len() == 1).then(|| rest.to_string());
+        }
+    };
+    Some(name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every key the default bindings use must be produced from some winit
+    /// key, under the same SDL name.
+    #[test]
+    fn default_key_bindings_are_reachable() {
+        let all = [
+            KeyCode::ArrowUp,
+            KeyCode::ArrowDown,
+            KeyCode::ArrowLeft,
+            KeyCode::ArrowRight,
+            KeyCode::Enter,
+            KeyCode::Escape,
+            KeyCode::Backspace,
+            KeyCode::Tab,
+            KeyCode::ShiftRight,
+            KeyCode::Period,
+            KeyCode::Backquote,
+            KeyCode::KeyZ,
+            KeyCode::KeyX,
+            KeyCode::KeyA,
+            KeyCode::KeyS,
+            KeyCode::KeyQ,
+            KeyCode::KeyW,
+            KeyCode::KeyP,
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::F2,
+            KeyCode::F5,
+            KeyCode::F6,
+            KeyCode::F7,
+            KeyCode::F8,
+            KeyCode::F12,
+        ];
+        let produced: Vec<String> = all.into_iter().filter_map(sdl_key_name).collect();
+        for (action, codes) in tessera_session::input::default_bindings() {
+            for code in codes {
+                if let Some(name) = code.strip_prefix("Key:") {
+                    assert!(
+                        produced.iter().any(|p| p == name),
+                        "{action}: {name:?} is never produced from a winit key"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -53,6 +53,8 @@ pub struct Session {
     slot: u8,
 
     pacer: FramePacer,
+    /// The display's refresh rate, if known, for locking emulation to it.
+    display_hz: Option<f64>,
     resampler: Option<AudioResampler>,
     samples: Vec<f32>,
     rewind: RewindBuffer,
@@ -109,6 +111,7 @@ impl Session {
             rewinding: false,
             slot: 1,
             pacer: FramePacer::default(),
+            display_hz: None,
             resampler: None,
             samples: Vec::new(),
             rewind: RewindBuffer::new(rewind_capacity),
@@ -179,8 +182,34 @@ impl Session {
 
     // ----- running --------------------------------------------------------------
 
-    /// Advance emulation by `elapsed` host time. Call once per host frame.
-    /// Returns true if a new frame was produced.
+    /// Tell the session how fast the display refreshes (`None`: unknown or
+    /// variable). When the rate is the system's frame rate or a multiple of
+    /// it, emulation locks to the display: one frame per refresh, none
+    /// repeated (see [`FramePacer`]).
+    pub fn set_display_rate(&mut self, hz: Option<f64>) {
+        // Log when pacing changes mode: unknown, timed, or locked (n per frame).
+        let mode = hz.map(|hz| crate::timing::refreshes_per_frame(hz, self.info.frame_rate));
+        if self.display_hz.map(|old| crate::timing::refreshes_per_frame(old, self.info.frame_rate)) != mode {
+            match (hz, mode.flatten()) {
+                (Some(hz), Some(n)) => log::info!("pacing: locked to the {hz:.2} Hz display ({n} refresh(es) per frame)"),
+                (Some(hz), None) => log::info!("pacing: {hz:.2} Hz display, timed to {:.4} fps", self.info.frame_rate),
+                (None, _) => log::info!("pacing: display rate unknown, timed"),
+            }
+        }
+        self.display_hz = hz;
+    }
+
+    fn frames_due(&mut self, elapsed: Duration, speed: f64) -> u32 {
+        let fps = self.info.frame_rate;
+        match self.display_hz {
+            Some(hz) => self.pacer.frames_due_on_display(elapsed, hz, fps, speed),
+            None => self.pacer.frames_due(elapsed, fps, speed),
+        }
+    }
+
+    /// Advance emulation by `elapsed` host time. Call once per host frame
+    /// (per display refresh, for display locking). Returns true if a new
+    /// frame was produced.
     pub fn update(&mut self, elapsed: Duration, input: &InputState, audio: &mut dyn AudioOutput) -> bool {
         if self.rewinding {
             return self.step_rewind(elapsed);
@@ -207,7 +236,7 @@ impl Session {
             return true;
         }
 
-        let due = self.pacer.frames_due(elapsed, self.info.frame_rate, speed as f64);
+        let due = self.frames_due(elapsed, speed as f64);
         for _ in 0..due {
             // Audio is muted while fast-forwarding.
             self.run_frame(input, if ff { None } else { Some(&mut *audio) });
@@ -247,7 +276,7 @@ impl Session {
 
     /// Rewind plays back captured states at the native frame rate.
     fn step_rewind(&mut self, elapsed: Duration) -> bool {
-        let due = self.pacer.frames_due(elapsed, self.info.frame_rate, 1.0);
+        let due = self.frames_due(elapsed, 1.0);
         let mut changed = false;
         for _ in 0..due {
             // Keep the oldest state so releasing rewind resumes from it.
@@ -417,7 +446,9 @@ impl Session {
         }
     }
 
-    /// Persist everything before exit: battery RAM and the resume state.
+    /// Persist everything: battery RAM and the resume state. Call before
+    /// exit, and whenever the process may be killed (an Android app leaving
+    /// the screen). Safe to call more than once.
     pub fn shutdown(&mut self) {
         self.flush_battery();
         if self.config.general.auto_resume

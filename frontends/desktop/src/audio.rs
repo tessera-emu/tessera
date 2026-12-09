@@ -15,6 +15,11 @@ impl SdlAudio {
         let spec = AudioSpec { freq: Some(rate as i32), channels: Some(2), format: Some(AudioFormat::f32_sys()) };
         let stream = audio.default_playback_device().open_device_stream(Some(&spec))?;
         stream.resume()?;
+        log::info!(
+            "audio: {} driver, device {:?}, {rate} Hz",
+            audio.current_audio_driver(),
+            stream.device_name().unwrap_or_default()
+        );
         Ok(Self { stream, rate })
     }
 }
@@ -36,5 +41,17 @@ impl AudioOutput for SdlAudio {
 
     fn sample_rate(&self) -> u32 {
         self.rate
+    }
+
+    fn pause(&mut self) {
+        if let Err(e) = self.stream.pause() {
+            log::warn!("audio pause failed: {e}");
+        }
+    }
+
+    fn resume(&mut self) {
+        if let Err(e) = self.stream.resume() {
+            log::warn!("audio resume failed: {e}");
+        }
     }
 }
