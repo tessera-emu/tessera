@@ -45,10 +45,12 @@ pub enum Action {
     Quit,
     /// Show or hide the frame rate and speed.
     ShowFps,
+    /// Fullscreen on or off (desktop).
+    Fullscreen,
 }
 
 impl Action {
-    pub const ALL: [Action; 29] = [
+    pub const ALL: [Action; 30] = [
         Action::Up,
         Action::Down,
         Action::Left,
@@ -78,6 +80,7 @@ impl Action {
         Action::Rewind,
         Action::Quit,
         Action::ShowFps,
+        Action::Fullscreen,
     ];
 
     /// Name used in the config file.
@@ -112,6 +115,7 @@ impl Action {
             Action::Rewind => "rewind",
             Action::Quit => "quit",
             Action::ShowFps => "show_fps",
+            Action::Fullscreen => "fullscreen",
         }
     }
 
@@ -178,6 +182,7 @@ pub fn default_bindings() -> BTreeMap<String, Vec<String>> {
         (Action::Rewind, &["Key:Backspace", "Pad:LeftTrigger"]),
         (Action::Quit, &["Key:Escape"]),
         (Action::ShowFps, &["Key:F3", "Pad:Back+Pad:North"]),
+        (Action::Fullscreen, &["Key:F11"]),
     ];
     table.iter().map(|(a, codes)| (a.name().to_string(), codes.iter().map(|c| c.to_string()).collect())).collect()
 }

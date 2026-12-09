@@ -154,7 +154,7 @@ the new crates.
 - [x] Toasts (state saved, controller connected, skin errors), optional FPS/speed counter (F3, or Select + Y on a controller: bindings can now be combos)
 - [x] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customisable position and size (Touch controls in the pause menu; kept per system and orientation)
 - [x] Rewind and fast-forward from controller hotkeys and touch (the triggers, and two held buttons on the on-screen gamepad; the counter says "Rewinding" meanwhile)
-- [ ] Desktop: fullscreen and borderless windows, window-size presets
+- [x] Desktop: fullscreen and borderless windows, window-size presets (F11, and Window size, Fullscreen and Borderless in the pause menu; sizes are whole multiples of the game's screen that fit the monitor, kept in the config)
 
 ### 3.4 Settings
 

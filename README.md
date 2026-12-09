@@ -63,7 +63,7 @@ Default keys (remap them in `config.toml`):
 | F5 / F7 | Save / load state | Backspace (hold) | Rewind |
 | F6 / F8 | Previous / next slot | F12 | Screenshot |
 | F2 | Reset | Esc | Pause menu |
-| F3 | Frame-rate counter | | |
+| F3 | Frame-rate counter | F11 | Fullscreen |
 
 Gamepads are hot-pluggable, with a notice when one connects or
 disconnects; the left and right triggers rewind and fast-forward, and
@@ -81,6 +81,11 @@ and make them bigger or smaller, kept per system and orientation, and
 turns the rewind and fast-forward buttons off if you'd rather not have
 them (the ◀◀ ▶▶ chip). On
 desktop, `TESSERA_MOUSE_TOUCH=1` makes the mouse a finger, for trying it.
+
+On desktop the pause menu also sets the window: Window size steps
+through whole multiples of the game's screen that fit the monitor (A,
+or Left and Right), and Fullscreen and Borderless switch those on and
+off. All three are remembered for the next start.
 
 Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on
 Linux), and saves, states and screenshots go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.

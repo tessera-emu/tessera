@@ -26,6 +26,7 @@ pub struct Config {
     /// `moved = { East = [0.9, 0.5] }` for a control centred at those
     /// shares of the screen's width and height.
     pub touch: BTreeMap<String, TouchLayout>,
+    pub window: WindowSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +40,18 @@ pub struct General {
     pub show_fps: bool,
     /// Rewind and fast-forward buttons on the on-screen gamepad.
     pub touch_speed_buttons: bool,
+}
+
+/// The desktop window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowSettings {
+    pub fullscreen: bool,
+    /// No title bar or border.
+    pub borderless: bool,
+    /// The size last picked from the window sizes in the pause menu, in
+    /// physical pixels; the window opens at it.
+    pub size: Option<[u32; 2]>,
 }
 
 /// One arrangement of the on-screen gamepad.

@@ -168,6 +168,8 @@ component Tile inherits Rectangle {
 
 export component App inherits Window {
     title: "Tessera";
+    in property <bool> borderless;        // no title bar or border (desktop)
+    no-frame: borderless;
     preferred-width: 1280px;
     preferred-height: 800px;
     background: #14161b;
@@ -364,6 +366,10 @@ export component App inherits Window {
     if screen == 2 && slot-action == "" && !touch-arranging : Rectangle {
         background: #000000aa;
         Rectangle {
+            // Placed, not laid out: its rows size themselves from the
+            // window, so the window mustn't size itself from it.
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
             width: 408px;
             height: menu-box.preferred-height;
             background: #14161bf2;
@@ -379,7 +385,8 @@ export component App inherits Window {
                 Text { text: "Paused"; font-size: 15px; color: #9aa0ab; }
                 Rectangle { height: 12px; }
                 for item[i] in menu : Rectangle {
-                    height: 44px;
+                    // Shorter rows in a short window, so the whole menu fits.
+                    height: clamp((root.height - 200px) / max(1, menu.length) - 4px, 26px, 44px);
                     border-radius: 10px;
                     background: i == menu-item ? #4f9dff : transparent;
                     animate background { duration: 100ms; }
@@ -389,7 +396,7 @@ export component App inherits Window {
                         vertical-alignment: center;
                         text: item;
                         color: i == menu-item ? white : #dcdcdc;
-                        font-size: 18px;
+                        font-size: min(18px, max(15px, self.height * 0.5));
                     }
                     TouchArea { clicked => { root.menu-clicked(i); } }
                 }
