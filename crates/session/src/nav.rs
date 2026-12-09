@@ -21,9 +21,15 @@ pub enum NavAction {
     Back,
     /// Open or close the in-game menu: Guide, or Start + Select together.
     Menu,
+    /// The previous or next page of a screen with pages (settings): the
+    /// shoulder buttons, or Page Up and Page Down.
+    PrevPage,
+    NextPage,
 }
 
 const DIRECTIONS: [NavAction; 4] = [NavAction::Up, NavAction::Down, NavAction::Left, NavAction::Right];
+/// Actions that fire once per press.
+const BUTTONS: [NavAction; 5] = [NavAction::Accept, NavAction::Back, NavAction::Menu, NavAction::PrevPage, NavAction::NextPage];
 
 /// Held-down directions repeat after this delay...
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
@@ -42,6 +48,8 @@ fn codes_for(action: NavAction) -> &'static [&'static str] {
         NavAction::Accept => &["Key:Return", "Key:Keypad Enter", "Pad:South"],
         NavAction::Back => &["Key:Escape", "Key:Backspace", "Pad:East"],
         NavAction::Menu => &["Pad:Guide"],
+        NavAction::PrevPage => &["Key:PageUp", "Pad:LeftShoulder"],
+        NavAction::NextPage => &["Key:PageDown", "Pad:RightShoulder"],
     }
 }
 
@@ -50,7 +58,7 @@ fn codes_for(action: NavAction) -> &'static [&'static str] {
 pub struct NavInput {
     /// For each held direction: when it was pressed and when it last fired.
     held: [Option<(Instant, Instant)>; 4],
-    prev_buttons: [bool; 3],
+    prev_buttons: [bool; 5],
     prev_chord: bool,
 }
 
@@ -90,7 +98,7 @@ impl NavInput {
         }
 
         // Buttons fire once per press, no repeat.
-        for (i, action) in [NavAction::Accept, NavAction::Back, NavAction::Menu].into_iter().enumerate() {
+        for (i, action) in BUTTONS.into_iter().enumerate() {
             let pressed = down(action);
             if pressed && !self.prev_buttons[i] {
                 out.push(action);
@@ -120,7 +128,7 @@ impl NavInput {
         for (i, &dir) in DIRECTIONS.iter().enumerate() {
             self.held[i] = down(dir).then_some((now + Duration::from_secs(3600), now));
         }
-        for (i, action) in [NavAction::Accept, NavAction::Back, NavAction::Menu].into_iter().enumerate() {
+        for (i, action) in BUTTONS.into_iter().enumerate() {
             self.prev_buttons[i] = down(action);
         }
         self.prev_chord = codes.contains(&"Pad:Start") && codes.contains(&"Pad:Back");

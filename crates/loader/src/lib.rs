@@ -13,7 +13,7 @@ use std::fmt;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use tessera_core::System;
+use tessera_core::{System, SystemInfo};
 
 mod sha1;
 pub use sha1::sha1;
@@ -29,6 +29,37 @@ pub enum SystemKind {
 }
 
 impl SystemKind {
+    pub const ALL: [SystemKind; 1] = [SystemKind::GameBoy];
+
+    /// What the system is, without a game: its id, name and buttons.
+    pub fn info(self) -> SystemInfo {
+        match self {
+            SystemKind::GameBoy => tessera_gb::GameBoy::new(None).info(),
+        }
+    }
+
+    /// The short name players know it by, as the library and settings
+    /// show it.
+    pub fn label(self) -> &'static str {
+        match self {
+            SystemKind::GameBoy => "Game Boy",
+        }
+    }
+
+    /// The firmware files the system can use.
+    pub fn bios_files(self) -> &'static [tessera_core::BiosFile] {
+        match self {
+            SystemKind::GameBoy => tessera_gb::GameBoy::new(None).bios_files(),
+        }
+    }
+
+    /// The options the system offers, for its settings page.
+    pub fn settings(self) -> &'static [tessera_core::SettingDef] {
+        match self {
+            SystemKind::GameBoy => tessera_gb::GameBoy::new(None).settings(),
+        }
+    }
+
     /// Identify a system from a file name's extension.
     pub fn from_file_name(name: &str) -> Option<Self> {
         let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();

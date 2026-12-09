@@ -1,11 +1,12 @@
-//! The game pass: upload the core's frame, render it at the largest integer
-//! scale that fits the window (optionally with a CRT effect) into a texture
+//! The game pass: upload the core's frame, render it at the size the scaling
+//! setting gives (optionally with a CRT effect) into a texture
 //! on Slint's wgpu device, and hand that texture to Slint as an image shown
 //! at 1:1 pixels. From the desktop and Android spikes.
 
 use slint::Image;
 use slint::wgpu_30::wgpu;
 use tessera_core::Framebuffer;
+use tessera_session::Scaling;
 
 const SHADER: &str = r#"
 struct U { src: vec2<f32>, scale: f32, crt: f32 };
@@ -170,15 +171,30 @@ impl GamePass {
         })
     }
 
-    /// Upload `fb`, render it at the largest integer scale that fits
-    /// `window` (physical pixels), and say where it goes.
-    pub fn draw(&mut self, fb: &Framebuffer, window: (u32, u32), crt: bool) -> Option<Placement> {
+    /// Make the next picture in a new texture, given to the skin again (a
+    /// new skin has never had it).
+    pub fn new_picture(&mut self) {
+        self.out = None;
+    }
+
+    /// Upload `fb`, render it as `scaling` says into `window` (physical
+    /// pixels), its pixels `aspect` times as wide as they are tall, and
+    /// say where it goes.
+    pub fn draw(
+        &mut self,
+        fb: &Framebuffer,
+        window: (u32, u32),
+        crt: bool,
+        scaling: Scaling,
+        aspect: f32,
+    ) -> Option<Placement> {
         let src_size = (fb.width, fb.height);
         if src_size.0 == 0 || window.0 == 0 || window.1 == 0 {
             return None;
         }
-        let scale = (window.0 / src_size.0).min(window.1 / src_size.1).max(1);
-        let out_size = (src_size.0 * scale, src_size.1 * scale);
+        let out_size = picture_size(src_size, window, scaling, aspect);
+        // Output pixels per source row, for the scanlines.
+        let scale = out_size.1 as f32 / src_size.1 as f32;
 
         if self.src.as_ref().map(|s| s.1) != Some(src_size) {
             let t = self.texture(
@@ -224,7 +240,7 @@ impl GamePass {
         let u: [f32; 4] = [
             src_size.0 as f32,
             src_size.1 as f32,
-            scale as f32,
+            scale,
             if crt { 1.0 } else { 0.0 },
         ];
         let bytes: Vec<u8> = u.iter().flat_map(|f| f.to_ne_bytes()).collect();
@@ -275,11 +291,62 @@ impl GamePass {
         self.queue.submit([enc.finish()]);
 
         Some(Placement {
-            x: (window.0 - out_size.0) / 2,
-            y: (window.1 - out_size.1) / 2,
+            x: window.0.saturating_sub(out_size.0) / 2,
+            y: window.1.saturating_sub(out_size.1) / 2,
             w: out_size.0,
             h: out_size.1,
             new_image,
         })
+    }
+}
+
+/// The picture's size in `window` for a `src`-sized frame whose pixels are
+/// `aspect` times as wide as tall: the largest whole multiple of the height
+/// that fits (Integer), as large as fits at its shape (Fit), or the window
+/// (Stretch). Never smaller than the frame's height in rows.
+pub fn picture_size(
+    src: (u32, u32),
+    window: (u32, u32),
+    scaling: Scaling,
+    aspect: f32,
+) -> (u32, u32) {
+    let width = src.0 as f32 * aspect;
+    let height = src.1 as f32;
+    let fit = (window.0 as f32 / width).min(window.1 as f32 / height);
+    let scale = match scaling {
+        Scaling::Stretch => return window,
+        Scaling::Integer => fit.floor().max(1.0),
+        Scaling::Fit => fit,
+    };
+    (
+        (width * scale).round() as u32,
+        (height * scale).round() as u32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scaling_modes() {
+        let gb = (160, 144);
+        // 1000 x 700: 4x is 640 x 576; fit is 700 / 144 = 4.86x.
+        assert_eq!(
+            picture_size(gb, (1000, 700), Scaling::Integer, 1.0),
+            (640, 576)
+        );
+        assert_eq!(picture_size(gb, (1000, 700), Scaling::Fit, 1.0), (778, 700));
+        assert_eq!(
+            picture_size(gb, (1000, 700), Scaling::Stretch, 1.0),
+            (1000, 700)
+        );
+        // Pixels twice as wide: integer scale from the height still fits.
+        assert_eq!(
+            picture_size((100, 100), (1000, 500), Scaling::Integer, 2.0),
+            (1000, 500)
+        );
+        // Too small a window still shows 1x.
+        assert_eq!(picture_size(gb, (100, 100), Scaling::Integer, 1.0), gb);
     }
 }

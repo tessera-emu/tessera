@@ -27,3 +27,4 @@ roxmltree = "0.21"
 i-slint-backend-testing = "=1.19.1"
 # Real zips for the library tests.
 zip.workspace = true
+tempfile.workspace = true

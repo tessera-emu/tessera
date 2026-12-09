@@ -24,6 +24,14 @@ pub trait AudioOutput {
     fn pause(&mut self) {}
     /// Play again after [`AudioOutput::pause`].
     fn resume(&mut self) {}
+    /// The output devices the user can choose from, by name; empty where
+    /// the platform picks (Android).
+    fn devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Play on the named device, or the system default for `None` (or a
+    /// device that's gone).
+    fn use_device(&mut self, _name: Option<&str>) {}
 }
 
 /// Produces the current input snapshot for player `port`.

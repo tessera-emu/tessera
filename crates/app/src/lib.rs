@@ -22,11 +22,13 @@ use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use slint_interpreter::{ComponentInstance, Value};
 use tessera_core::InputState;
+use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{Config, InputMapper, LibraryView, Notice, SLOT_COUNT, Session, Status};
 
 mod audio;
+mod bindings;
 mod browse;
 mod game_pass;
 pub mod gpu;
@@ -34,7 +36,9 @@ pub mod input;
 pub mod library;
 mod pacing;
 mod played;
+mod settings;
 pub mod skin;
+mod system_page;
 mod touch;
 
 pub use audio::NullAudio;
@@ -67,6 +71,9 @@ pub enum Folders {
     Platform(Box<dyn GameFolders>),
 }
 
+/// Asks for a folder, with a title; None if the user cancels.
+pub type PickFolder = dyn Fn(&str) -> Option<PathBuf>;
+
 /// What the platform shell tells the app.
 pub struct Platform {
     /// Where games are found.
@@ -91,6 +98,10 @@ pub struct Platform {
     /// dialog). Blocks until they choose; `None` if they cancel. Without
     /// one, games come only from the library.
     pub pick_file: Option<Box<dyn Fn() -> Option<PathBuf>>>,
+    /// Ask the user for a folder, with this title (desktop: the system's
+    /// folder dialog). Blocks until they choose. Without one, the Folders
+    /// settings can't add folders or move the game data.
+    pub pick_folder: Option<Box<PickFolder>>,
     /// A desktop window's extras: with one, the pause menu offers
     /// fullscreen, borderless and window sizes, and F11 works.
     pub window: Option<Box<dyn DesktopWindow>>,
@@ -108,6 +119,7 @@ enum Screen {
     Library = 0,
     Playing = 1,
     Paused = 2,
+    Settings = 3,
 }
 
 /// The pause menu's items. Settings come with milestone 3.4.
@@ -116,6 +128,7 @@ enum MenuItem {
     Resume,
     SaveState,
     LoadState,
+    Settings,
     TouchControls,
     WindowSize,
     Fullscreen,
@@ -130,6 +143,7 @@ impl MenuItem {
             MenuItem::Resume => "Resume",
             MenuItem::SaveState => "Save state",
             MenuItem::LoadState => "Load state",
+            MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
             MenuItem::Fullscreen => "Fullscreen",
@@ -142,18 +156,25 @@ impl MenuItem {
 
 /// The pause menu for a skin: the save-state items only if it can show the
 /// slots, arranging the on-screen gamepad once the screen's been touched,
-/// and the window's size and kind on desktop.
-fn menu_for(has_slots: bool, touch: bool, window: bool) -> Vec<MenuItem> {
+/// and the window's size and kind on desktop. With a settings screen,
+/// fullscreen and borderless are found there instead.
+fn menu_for(has_slots: bool, touch: bool, window: bool, settings: bool) -> Vec<MenuItem> {
     use MenuItem::*;
     let mut menu = vec![Resume];
     if has_slots {
         menu.extend([SaveState, LoadState]);
     }
+    if settings {
+        menu.push(Settings);
+    }
     if touch {
         menu.push(TouchControls);
     }
     if window {
-        menu.extend([WindowSize, Fullscreen, Borderless]);
+        menu.push(WindowSize);
+        if !settings {
+            menu.extend([Fullscreen, Borderless]);
+        }
     }
     menu.extend([Reset, Quit]);
     menu
@@ -165,6 +186,7 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         ui.get_property("slots").is_ok(),
         st.touch_used,
         st.window.is_some(),
+        has_settings(ui),
     );
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
@@ -228,6 +250,13 @@ enum LibraryEvent {
 
 struct State {
     folders: Arc<dyn GameFolders>,
+    /// Desktop: the game folders given on the command line (the config's
+    /// come after them). None where the platform keeps the folders.
+    cli_dirs: Option<Vec<PathBuf>>,
+    /// The platform's game folders, by name, for the Folders page.
+    folder_names: Vec<String>,
+    /// Where saves, states and screenshots go unless the config moves them.
+    default_game_data: PathBuf,
     entries: Vec<Entry>,
     /// The library being listed again, if it is.
     scan: Option<library::Scan>,
@@ -267,6 +296,10 @@ struct State {
     arrange_clicked: Option<String>,
     /// See [`Platform::pick_file`].
     pick_file: Option<Rc<dyn Fn() -> Option<PathBuf>>>,
+    /// See [`Platform::pick_folder`].
+    pick_folder: Option<Rc<PickFolder>>,
+    /// A folder to ask for, and what it's for, when the state is free.
+    want_folder: Option<FolderFor>,
     /// See [`Platform::window`].
     window: Option<Box<dyn DesktopWindow>>,
     /// The saved window settings have been applied (once the window
@@ -276,6 +309,25 @@ struct State {
     /// adding the frame changes it a moment later, as Windows keeps the
     /// outer size.
     hold_size_until: Option<Instant>,
+    /// The settings screen: its page and selected entry, and the screen
+    /// to go back to.
+    settings_page: usize,
+    /// A system's page changes the game being played, not all its games.
+    settings_for_game: bool,
+    settings_item: usize,
+    settings_from: Screen,
+    /// Taps and clicks on the settings screen and the library's Settings.
+    settings_events: Vec<SettingsEvent>,
+    /// The audio devices offered, listed when the settings open.
+    audio_devices: Vec<String>,
+    /// Waiting for a key or button to bind, on a bindings page.
+    capture: Option<bindings::Capture>,
+    /// Delete this profile was pressed once: the next press deletes it.
+    confirm_delete: bool,
+    /// The controllers connected, by name.
+    controllers: Vec<String>,
+    /// The profile the running game's bindings come from (`None`: Default).
+    active_profile: Option<String>,
     /// The window size the menu's labels were made for.
     menu_window_size: (u32, u32),
     /// The user asked to open a file: the input timer asks for it once the
@@ -328,11 +380,26 @@ struct State {
     toasts: Vec<Notice>,
     /// A notice was added outside the session since the skin was told.
     toasts_added: bool,
+    /// The skin in use, when its file last changed, and when that was
+    /// last looked at: a skin is reloaded when its file changes.
+    skin: SkinSource,
+    skin_modified: Option<SystemTime>,
+    skin_checked: Instant,
+    /// A skin to change to (or reload), at the end of the input tick.
+    skin_wanted: Option<SkinSource>,
+    /// Counts the skins loaded: only the one in use runs the game.
+    skin_generation: u64,
+    /// The skin changed in the same window: the game pass gives it the
+    /// picture again.
+    skin_needs_picture: bool,
+    /// The skins folder's skins, and their names for the settings.
+    skins: Vec<(String, PathBuf)>,
+    skin_names: Vec<String>,
 }
 
 /// Run the app until its window closes. Slint's backend must already be set
 /// up by the shell.
-pub fn run(platform: Platform) -> Result<()> {
+pub fn run(mut platform: Platform) -> Result<()> {
     let (config, config_ok) = match Config::load_or_create(&platform.paths.config_file) {
         Ok(c) => (c, true),
         Err(e) => {
@@ -342,6 +409,16 @@ pub fn run(platform: Platform) -> Result<()> {
             );
             (Config::default(), false)
         }
+    };
+    // Saves, states and screenshots: where the config says, if not the
+    // usual folder.
+    let default_game_data = platform.paths.game_data_folder();
+    if let Some(dir) = &config.paths.game_data {
+        platform.paths.use_game_data_folder(dir);
+    }
+    let cli_dirs = match &platform.folders {
+        Folders::Dirs(dirs) => Some(dirs.clone()),
+        Folders::Platform(_) => None,
     };
     let folders: Arc<dyn GameFolders> = match platform.folders {
         Folders::Dirs(mut dirs) => {
@@ -355,10 +432,21 @@ pub fn run(platform: Platform) -> Result<()> {
     let entries = library::cached(&platform.paths).unwrap_or_default();
     let scan = library::Scan::start(folders.clone(), platform.paths.clone());
 
+    // The skin: one given at launch, or the one chosen in the settings.
+    let _ = std::fs::create_dir_all(&platform.paths.skins);
+    let skins = skin::find(&platform.paths.skins);
+    let mut skin_source = match (&platform.skin, &config.general.skin) {
+        (SkinSource::BuiltIn, Some(name)) => skin_named(&skins, Some(name)).unwrap_or_else(|| {
+            log::warn!("no skin {name:?} in {}", platform.paths.skins.display());
+            SkinSource::BuiltIn
+        }),
+        (given, _) => given.clone(),
+    };
     // Skin problems show as toasts too: the log isn't where people look.
-    let (ui, skin_problems) = match skin::load(&platform.skin) {
+    let (ui, skin_problems) = match skin::load(&skin_source) {
         Ok(loaded) => loaded,
-        Err(e) if !matches!(platform.skin, SkinSource::BuiltIn) => {
+        Err(e) if skin_source != SkinSource::BuiltIn => {
+            skin_source = SkinSource::BuiltIn;
             log::error!("{e:#}; using the built-in skin");
             let (ui, mut problems) = skin::load(&SkinSource::BuiltIn)?;
             problems.insert(
@@ -373,16 +461,24 @@ pub fn run(platform: Platform) -> Result<()> {
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     // Skins without the slots screen get the menu without save states.
-    let menu = menu_for(ui.get_property("slots").is_ok(), false, false);
+    let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false);
     let labels: Vec<String> = menu.iter().map(|m| m.label().to_string()).collect();
     skin::set(&ui, "menu", skin::strings(&labels));
     skin::set(&ui, "slot-action", Value::String("".into()));
 
     let mut input = platform.input;
     input.attach(ui.window());
+    let mut audio = audio::Metered::new(platform.audio);
+    // The device the user chose, if not the system's default.
+    if let Some(name) = config.audio.device.as_deref() {
+        audio.use_device(Some(name));
+    }
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
+        folder_names: folders.names(),
         folders,
+        cli_dirs,
+        default_game_data,
         entries,
         scan: Some(scan),
         folders_checked: Instant::now(),
@@ -401,9 +497,21 @@ pub fn run(platform: Platform) -> Result<()> {
         drag: None,
         arrange_clicked: None,
         pick_file: platform.pick_file.map(Rc::from),
+        pick_folder: platform.pick_folder.map(Rc::from),
+        want_folder: None,
         window: platform.window,
         window_applied: false,
         menu_window_size: (0, 0),
+        settings_page: 0,
+        settings_for_game: false,
+        settings_item: 0,
+        settings_from: Screen::Library,
+        settings_events: Vec::new(),
+        audio_devices: Vec::new(),
+        capture: None,
+        confirm_delete: false,
+        controllers: Vec::new(),
+        active_profile: None,
         hold_size_until: None,
         want_file: false,
         library_events: Vec::new(),
@@ -412,7 +520,7 @@ pub fn run(platform: Platform) -> Result<()> {
         config,
         config_ok,
         session: None,
-        audio: audio::Metered::new(platform.audio),
+        audio,
         audio_fill: audio::FillMonitor::new(),
         screen: Screen::Library,
         selected: 0,
@@ -431,6 +539,14 @@ pub fn run(platform: Platform) -> Result<()> {
         crt: false,
         toasts: Vec::new(),
         toasts_added: false,
+        skin_modified: skin::modified(&skin_source),
+        skin: skin_source,
+        skin_checked: Instant::now(),
+        skin_wanted: None,
+        skin_generation: 0,
+        skin_needs_picture: false,
+        skin_names: skins.iter().map(|(n, _)| n.clone()).collect(),
+        skins,
     }));
     for p in skin_problems {
         toast_for(&mut state.borrow_mut(), p, Duration::from_secs(10));
@@ -450,82 +566,24 @@ pub fn run(platform: Platform) -> Result<()> {
         refresh_library(&mut st, &ui, keep);
     }
 
-    // Optional in the skin contract (touch and mouse); the load check has
-    // already reported a skin without them.
-    {
-        let st = state.clone();
-        let _ = ui.set_callback("tile-clicked", move |args| {
-            if let Some(Value::Number(i)) = args.first() {
-                st.borrow_mut().clicked = Some(*i as usize);
-            }
-            Value::Void
-        });
-        let st = state.clone();
-        let _ = ui.set_callback("menu-clicked", move |args| {
-            if let Some(Value::Number(i)) = args.first() {
-                st.borrow_mut().menu_clicked = Some(*i as usize);
-            }
-            Value::Void
-        });
-        let st = state.clone();
-        let _ = ui.set_callback("touch-arrange", move |args| {
-            if let Some(Value::String(what)) = args.first() {
-                st.borrow_mut().arrange_clicked = Some(what.to_string());
-            }
-            Value::Void
-        });
-        let st = state.clone();
-        let _ = ui.set_callback("slot-clicked", move |args| {
-            if let Some(Value::Number(i)) = args.first() {
-                st.borrow_mut().slot_clicked = Some(*i as usize);
-            }
-            Value::Void
-        });
-        type ToEvent = fn(&[Value]) -> Option<LibraryEvent>;
-        fn index(args: &[Value]) -> Option<usize> {
-            match args.first() {
-                Some(Value::Number(i)) if *i >= 0.0 => Some(*i as usize),
-                _ => None,
-            }
-        }
-        let library: [(&str, ToEvent); 7] = [
-            ("add-folder-clicked", |_| Some(LibraryEvent::AddFolder)),
-            ("open-file-clicked", |_| Some(LibraryEvent::OpenFile)),
-            ("system-clicked", |a| index(a).map(LibraryEvent::System)),
-            ("view-clicked", |a| {
-                index(a).map(|i| {
-                    LibraryEvent::View(if i == 1 {
-                        LibraryView::List
-                    } else {
-                        LibraryView::Grid
-                    })
-                })
-            }),
-            ("search-clicked", |_| Some(LibraryEvent::Search)),
-            ("search-edited", |a| match a.first() {
-                Some(Value::String(s)) => Some(LibraryEvent::SearchEdited(s.to_string())),
-                _ => None,
-            }),
-            ("search-done", |_| Some(LibraryEvent::SearchDone)),
-        ];
-        for (name, to_event) in library {
-            let st = state.clone();
-            let _ = ui.set_callback(name, move |args| {
-                if let (Some(ev), Ok(mut st)) = (to_event(args), st.try_borrow_mut()) {
-                    st.library_events.push(ev);
-                }
-                Value::Void
-            });
-        }
-    }
-
+    // The skin can change while the app runs: the input tick and the
+    // rendering hook reach the one in use through `current`.
+    let current = Rc::new(RefCell::new(ui.clone_strong()));
+    wire(&state, &ui);
+    hook_rendering(&state, &current, 0)?;
     let input_timer = slint::Timer::default();
     {
         let st = state.clone();
-        let weak = ui.as_weak();
+        let current = current.clone();
         input_timer.start(slint::TimerMode::Repeated, INPUT_INTERVAL, move || {
-            if let Some(ui) = weak.upgrade() {
+            let ui = current.borrow().clone_strong();
+            {
                 input_tick(&mut st.borrow_mut(), &ui);
+                let wanted = st.borrow_mut().skin_wanted.take();
+                if let Some(source) = wanted {
+                    change_skin(&st, &current, source);
+                    return;
+                }
                 // The open dialog runs its own event loop, and Slint may
                 // draw meanwhile, which needs the state: ask with it free.
                 let pick = {
@@ -537,46 +595,24 @@ pub fn run(platform: Platform) -> Result<()> {
                 if let Some(path) = pick.and_then(|pick| pick()) {
                     open_file(&mut st.borrow_mut(), &ui, &path);
                 }
+                let folder = {
+                    let mut s = st.borrow_mut();
+                    let pick = s.pick_folder.clone();
+                    s.want_folder.take().zip(pick)
+                };
+                if let Some((what, pick)) = folder
+                    && let Some(path) = pick(what.title())
+                {
+                    folder_picked(&mut st.borrow_mut(), &ui, what, path);
+                }
             }
         });
     }
 
-    // Emulation and the game pass run in Slint's per-frame rendering hook,
-    // on the device Slint renders with.
-    {
-        let st = state.clone();
-        let weak = ui.as_weak();
-        let mut pass: Option<GamePass> = None;
-        ui.window()
-            .set_rendering_notifier(move |rs, api| match (rs, api) {
-                (
-                    slint::RenderingState::RenderingSetup,
-                    slint::GraphicsAPI::WGPU30 { device, queue, .. },
-                ) => {
-                    pass = Some(GamePass::new(device.clone(), queue.clone()));
-                }
-                (slint::RenderingState::RenderingSetup, other) => {
-                    log::error!("Slint is not rendering with wgpu: {other:?}");
-                }
-                (slint::RenderingState::BeforeRendering, _) => {
-                    if let (Some(pass), Some(ui)) = (pass.as_mut(), weak.upgrade()) {
-                        frame_hook(&mut st.borrow_mut(), &ui, pass);
-                    }
-                }
-                (slint::RenderingState::RenderingTeardown, _) => {
-                    pass = None;
-                    // On Android the window goes when the app leaves the
-                    // screen, and the process may be killed after.
-                    if let Ok(mut st) = st.try_borrow_mut() {
-                        suspend(&mut st);
-                    }
-                }
-                _ => {}
-            })
-            .map_err(|e| anyhow!("rendering notifier: {e:?}"))?;
-    }
-
-    ui.run()?;
+    ui.show()?;
+    drop(ui);
+    slint::run_event_loop()?;
+    let _ = current.borrow().hide();
     input_timer.stop();
     let mut st = state.borrow_mut();
     st.clock.stop();
@@ -592,18 +628,307 @@ pub fn run(platform: Platform) -> Result<()> {
     Ok(())
 }
 
+/// Connect a skin's callbacks to the state. Optional in the skin contract
+/// (touch and mouse); the load check has already reported a skin without
+/// them.
+fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
+    let st = state.clone();
+    let _ = ui.set_callback("tile-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("menu-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().menu_clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    for (name, to_event) in [
+        (
+            "settings-clicked",
+            (|_| Some(SettingsEvent::Open)) as fn(&[Value]) -> Option<SettingsEvent>,
+        ),
+        ("settings-back-clicked", |_| Some(SettingsEvent::Back)),
+        ("settings-page-clicked", |args| match args.first() {
+            Some(Value::Number(i)) => Some(SettingsEvent::Page(*i as usize)),
+            _ => None,
+        }),
+        ("settings-row-clicked", |args| match args.first() {
+            Some(Value::Number(i)) => Some(SettingsEvent::Select(*i as usize)),
+            _ => None,
+        }),
+        ("settings-step", |args| match (args.first(), args.get(1)) {
+            (Some(Value::Number(i)), Some(Value::Bool(forward))) => {
+                Some(SettingsEvent::Step(*i as usize, *forward))
+            }
+            _ => None,
+        }),
+    ] {
+        let st = state.clone();
+        let _ = ui.set_callback(name, move |args| {
+            if let Some(e) = to_event(args) {
+                st.borrow_mut().settings_events.push(e);
+            }
+            Value::Void
+        });
+    }
+    let st = state.clone();
+    let _ = ui.set_callback("touch-arrange", move |args| {
+        if let Some(Value::String(what)) = args.first() {
+            st.borrow_mut().arrange_clicked = Some(what.to_string());
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("slot-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().slot_clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    type ToEvent = fn(&[Value]) -> Option<LibraryEvent>;
+    fn index(args: &[Value]) -> Option<usize> {
+        match args.first() {
+            Some(Value::Number(i)) if *i >= 0.0 => Some(*i as usize),
+            _ => None,
+        }
+    }
+    let library: [(&str, ToEvent); 7] = [
+        ("add-folder-clicked", |_| Some(LibraryEvent::AddFolder)),
+        ("open-file-clicked", |_| Some(LibraryEvent::OpenFile)),
+        ("system-clicked", |a| index(a).map(LibraryEvent::System)),
+        ("view-clicked", |a| {
+            index(a).map(|i| {
+                LibraryEvent::View(if i == 1 {
+                    LibraryView::List
+                } else {
+                    LibraryView::Grid
+                })
+            })
+        }),
+        ("search-clicked", |_| Some(LibraryEvent::Search)),
+        ("search-edited", |a| match a.first() {
+            Some(Value::String(s)) => Some(LibraryEvent::SearchEdited(s.to_string())),
+            _ => None,
+        }),
+        ("search-done", |_| Some(LibraryEvent::SearchDone)),
+    ];
+    for (name, to_event) in library {
+        let st = state.clone();
+        let _ = ui.set_callback(name, move |args| {
+            if let (Some(ev), Ok(mut st)) = (to_event(args), st.try_borrow_mut()) {
+                st.library_events.push(ev);
+            }
+            Value::Void
+        });
+    }
+}
+
+/// Emulation and the game pass run in Slint's per-frame rendering hook, on
+/// the device Slint renders with. `generation` is the skin's number: only
+/// the skin in use runs the game. On Android every skin shares one window,
+/// and its hook stays as the skins change.
+fn hook_rendering(
+    state: &Rc<RefCell<State>>,
+    current: &Rc<RefCell<ComponentInstance>>,
+    generation: u64,
+) -> Result<()> {
+    let st = state.clone();
+    let ui = current.borrow().clone_strong();
+    let current = current.clone();
+    let mut pass: Option<GamePass> = None;
+    ui.window()
+        .set_rendering_notifier(move |rs, api| match (rs, api) {
+            (
+                slint::RenderingState::RenderingSetup,
+                slint::GraphicsAPI::WGPU30 { device, queue, .. },
+            ) => {
+                pass = Some(GamePass::new(device.clone(), queue.clone()));
+            }
+            (slint::RenderingState::RenderingSetup, other) => {
+                log::error!("Slint is not rendering with wgpu: {other:?}");
+            }
+            (slint::RenderingState::BeforeRendering, _) => {
+                // A skin on its way out draws nothing of the game.
+                let ui = current.try_borrow().ok().map(|c| c.clone_strong());
+                if let (Some(pass), Some(ui)) = (pass.as_mut(), ui)
+                    && st.borrow().skin_generation == generation
+                {
+                    frame_hook(&mut st.borrow_mut(), &ui, pass);
+                }
+            }
+            (slint::RenderingState::RenderingTeardown, _) => {
+                pass = None;
+                // On Android the window goes when the app leaves the
+                // screen, and the process may be killed after.
+                // Not when it's a skin being swapped out.
+                if let Ok(mut st) = st.try_borrow_mut()
+                    && st.skin_generation == generation
+                {
+                    suspend(&mut st);
+                }
+            }
+            _ => {}
+        })
+        .map_err(|e| anyhow!("rendering notifier: {e:?}"))?;
+    Ok(())
+}
+
+/// The skin with this name in the skins folder; None is the built-in one.
+fn skin_named(skins: &[(String, PathBuf)], name: Option<&str>) -> Option<SkinSource> {
+    match name {
+        None => Some(SkinSource::BuiltIn),
+        Some(name) => skins
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, path)| SkinSource::File(path.clone())),
+    }
+}
+
+/// Once a second, reload the skin if its file changed (someone is editing
+/// it).
+fn check_skin_file(st: &mut State, now: Instant) {
+    if now.duration_since(st.skin_checked) < FOLDER_CHECK_INTERVAL {
+        return;
+    }
+    st.skin_checked = now;
+    let modified = skin::modified(&st.skin);
+    if modified.is_some() && modified != st.skin_modified {
+        st.skin_modified = modified;
+        st.skin_wanted = Some(st.skin.clone());
+    }
+}
+
+/// Load a skin and put it in place of the one in use, carrying on where
+/// the app was: same screen, game and selection, window the same size. If
+/// it doesn't load, the one in use stays.
+fn change_skin(
+    state: &Rc<RefCell<State>>,
+    current: &Rc<RefCell<ComponentInstance>>,
+    source: SkinSource,
+) {
+    let reload = state.borrow().skin == source;
+    let (ui, problems) = match skin::load(&source) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            log::error!("{e:#}");
+            let what = if reload {
+                "The skin didn't reload"
+            } else {
+                "That skin didn't load"
+            };
+            toast_for(
+                &mut state.borrow_mut(),
+                format!("{what} (see the log): keeping the one in use"),
+                Duration::from_secs(10),
+            );
+            return;
+        }
+    };
+    let old = current.borrow().clone_strong();
+    // Desktop: each skin has its own window, which takes the old one's
+    // place. Android: there's one window, and the new skin is put in it.
+    let own_window = !std::ptr::eq(ui.window(), old.window());
+    wire(state, &ui);
+    if own_window {
+        let generation = {
+            let mut st = state.borrow_mut();
+            st.skin_generation += 1;
+            st.skin_generation
+        };
+        // The hook reads the skin from `current`: in place before it runs.
+        *current.borrow_mut() = ui.clone_strong();
+        if let Err(e) = hook_rendering(state, current, generation) {
+            log::error!("{e:#}");
+            state.borrow_mut().skin_generation -= 1;
+            *current.borrow_mut() = old;
+            return;
+        }
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.input.attach(ui.window());
+        if st.window.is_some() && own_window {
+            let window = old.window();
+            ui.window().set_size(window.size());
+            ui.window().set_position(window.position());
+            ui.window().set_fullscreen(st.config.window.fullscreen);
+            skin::set(&ui, "borderless", Value::Bool(st.config.window.borderless));
+        }
+        show_state(&mut st, &ui);
+        st.skin_modified = skin::modified(&source);
+        st.skin = source;
+        for p in problems {
+            toast_for(&mut st, p, Duration::from_secs(10));
+        }
+        if reload {
+            toast(&mut st, "Skin reloaded".into());
+        }
+    }
+    *current.borrow_mut() = ui.clone_strong();
+    if let Err(e) = ui.show() {
+        log::error!("showing the skin: {e}");
+    }
+    if own_window {
+        let _ = old.hide();
+    }
+    ui.window().request_redraw();
+}
+
+/// Put everything the app shows into a skin that has just been made.
+fn show_state(st: &mut State, ui: &ComponentInstance) {
+    // The save slots close: the pause menu shows again.
+    st.slot_action = None;
+    skin::set(ui, "slot-action", Value::String("".into()));
+    let view = st.config.general.library_view as i32;
+    skin::set(ui, "library-view", Value::Number(view as f64));
+    set_menu(st, ui);
+    let keep = selected_location(st);
+    refresh_library(st, ui, keep);
+    if let Some(s) = &st.session {
+        skin::set(ui, "game-title", Value::String(s.title().into()));
+    }
+    // The skin's own state starts again: send it all.
+    st.skin_needs_picture = true;
+    st.toasts_added = true;
+    st.touch_looks.clear();
+    st.touch_laid_out_for = None;
+    st.fps_since = None;
+    match st.screen {
+        Screen::Settings if has_settings(ui) => {
+            let pages: Vec<String> = settings_pages().into_iter().map(page_title).collect();
+            skin::set(ui, "settings-pages", skin::strings(&pages));
+            show_settings(st, ui);
+        }
+        Screen::Settings => st.screen = st.settings_from,
+        _ => {}
+    }
+    skin::set(ui, "screen", Value::Number(st.screen as i32 as f64));
+    skin::set(ui, "selected", Value::Number(st.selected as f64));
+    skin::set(ui, "menu-item", Value::Number(st.menu_item as f64));
+}
+
 /// Input, menus and screen changes. Runs every few milliseconds.
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
     apply_window_settings(st, ui);
     hold_window_size(st, ui);
     let was = st.screen;
     let now = Instant::now();
+    check_skin_file(st, now);
     let frame = st.input.poll();
     for name in &frame.connected {
         toast(st, format!("{name} connected"));
     }
     for name in &frame.disconnected {
         toast(st, format!("{name} disconnected"));
+    }
+    // A controller with its own profile brings it in, or takes it out.
+    if frame.controllers != st.controllers {
+        st.controllers = frame.controllers.clone();
+        rebuild_mapper(st);
     }
     // A game file dropped on the window starts, in place of any running.
     if let Some(path) = frame.dropped.first() {
@@ -625,6 +950,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let mut actions = st.nav.update(nav_codes, frame.left_stick, now);
     let (mut pad, hotkeys) = st.mapper.update(codes());
     if st.window.is_some()
+        && st.capture.is_none()
         && hotkeys
             .iter()
             .any(|e| e.action == Action::Fullscreen && e.pressed)
@@ -656,6 +982,9 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         actions.push(NavAction::Accept);
     }
 
+    if st.screen == Screen::Library && st.settings_events.contains(&SettingsEvent::Open) {
+        open_settings(st, ui, Screen::Library);
+    }
     match st.screen {
         Screen::Library => {
             if let Some(i) = library_input(st, ui, &actions, &frame, now) {
@@ -685,6 +1014,20 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
             }
         }
         Screen::Paused => paused_input(st, ui, &mut actions),
+        Screen::Settings => {
+            // A folder the platform's picker added shows at once.
+            if current_page(st) == SettingsPage::Folders
+                && now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL
+            {
+                st.folders_checked = now;
+                if st.folders.changed() {
+                    st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+                    st.folder_names = st.folders.names();
+                    show_settings(st, ui);
+                }
+            }
+            settings_input(st, ui, &actions, &frame, now)
+        }
     }
 
     if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
@@ -743,6 +1086,7 @@ fn library_input(
         st.folders_checked = now;
         if st.folders.changed() {
             st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+            st.folder_names = st.folders.names();
         }
     }
 
@@ -804,6 +1148,9 @@ fn library_input(
                     refresh = true;
                 }
             }
+            NavAction::Menu if has_settings(ui) => open_settings(st, ui, Screen::Library),
+            // The library's shoulders jump by letter (above).
+            NavAction::PrevPage | NavAction::NextPage => {}
             NavAction::Menu => {}
             dir => {
                 let columns = skin::get_number(ui, "columns").max(1.0) as usize;
@@ -1237,6 +1584,10 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                     open_slots(st, ui, SlotAction::Load);
                     return;
                 }
+                MenuItem::Settings => {
+                    open_settings(st, ui, Screen::Paused);
+                    return;
+                }
                 MenuItem::TouchControls => {
                     set_arranging(st, ui, true);
                     return;
@@ -1413,6 +1764,1165 @@ fn apply_window_settings(st: &mut State, ui: &ComponentInstance) {
     }
     if settings.fullscreen {
         ui.window().set_fullscreen(true);
+    }
+}
+
+/// A tap or click on the settings screen, or the library's Settings.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SettingsEvent {
+    Open,
+    Back,
+    Page(usize),
+    /// Select entry `.0`.
+    Select(usize),
+    /// Change entry `.0` a step forward (or back).
+    Step(usize, bool),
+}
+
+/// A page of the settings screen: settings to step through, or bindings.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SettingsPage {
+    Options(settings::Page),
+    /// A system's own options.
+    System(SystemKind),
+    /// A system's controls.
+    Controls(SystemKind),
+    Hotkeys,
+    /// Game, BIOS and game data folders.
+    Folders,
+}
+
+fn settings_pages() -> Vec<SettingsPage> {
+    let mut pages: Vec<SettingsPage> = settings::Page::ALL
+        .iter()
+        .map(|p| SettingsPage::Options(*p))
+        .collect();
+    pages.extend(
+        SystemKind::ALL
+            .iter()
+            .filter(|k| !k.settings().is_empty())
+            .map(|k| SettingsPage::System(*k)),
+    );
+    pages.extend(SystemKind::ALL.iter().map(|k| SettingsPage::Controls(*k)));
+    pages.push(SettingsPage::Hotkeys);
+    pages.push(SettingsPage::Folders);
+    pages
+}
+
+fn page_title(page: SettingsPage) -> String {
+    match page {
+        SettingsPage::Options(p) => p.title().into(),
+        // With one system, its controls are just "Controls".
+        SettingsPage::System(k) => k.label().into(),
+        SettingsPage::Controls(_) if SystemKind::ALL.len() == 1 => "Controls".into(),
+        SettingsPage::Controls(k) => format!("{} controls", k.label()),
+        SettingsPage::Hotkeys => "Hotkeys".into(),
+        SettingsPage::Folders => "Folders".into(),
+    }
+}
+
+fn current_page(st: &State) -> SettingsPage {
+    let pages = settings_pages();
+    pages[st.settings_page.min(pages.len() - 1)]
+}
+
+/// A system's own options, for all its games or for the one being played.
+struct SystemPage {
+    id: &'static str,
+    name: &'static str,
+    defs: &'static [tessera_core::SettingDef],
+    /// The game being played, if it's this system's.
+    game: Option<String>,
+    /// Its title, as the help names it.
+    title: String,
+}
+
+impl SystemPage {
+    /// Rows before the options: "Applies to", while one of the system's
+    /// games is being played.
+    fn first(&self) -> usize {
+        usize::from(self.game.is_some())
+    }
+
+    fn len(&self) -> usize {
+        self.first() + self.defs.len()
+    }
+
+    fn def(&self, row: usize) -> Option<&'static tessera_core::SettingDef> {
+        row.checked_sub(self.first()).and_then(|i| self.defs.get(i))
+    }
+
+    fn scope(&self, for_game: bool) -> system_page::Scope<'_> {
+        match &self.game {
+            Some(game) if for_game => system_page::Scope::Game {
+                system: self.id,
+                game,
+            },
+            _ => system_page::Scope::System(self.id),
+        }
+    }
+}
+
+fn system_settings_page(st: &State) -> Option<SystemPage> {
+    let SettingsPage::System(kind) = current_page(st) else {
+        return None;
+    };
+    let info = kind.info();
+    let playing = st.session.as_ref().filter(|s| s.info().id == info.id);
+    let game = playing.map(|s| s.game().to_string());
+    let title = playing.map(|s| s.title().to_string()).unwrap_or_default();
+    Some(SystemPage {
+        id: info.id,
+        name: kind.label(),
+        defs: kind.settings(),
+        game,
+        title,
+    })
+}
+
+/// A system page's rows and the selected one's help.
+fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
+    let scope = page.scope(st.settings_for_game);
+    let mut rows = Vec::new();
+    let mut help = String::new();
+    if page.game.is_some() {
+        let applies = if st.settings_for_game {
+            "This game only".to_string()
+        } else {
+            format!("All {} games", page.name)
+        };
+        rows.push(skin::setting_row("Applies to", &applies, true));
+        if st.settings_item == 0 {
+            help = format!(
+                "Whether the settings below change every {} game, or only {}.",
+                page.name, page.title
+            );
+        }
+    }
+    for (i, def) in page.defs.iter().enumerate() {
+        let (value, own) = system_page::value(&st.config, scope, def);
+        rows.push(skin::setting_row(
+            def.label,
+            &system_page::label(def, &value),
+            true,
+        ));
+        if st.settings_item == page.first() + i {
+            help = def.description.to_string();
+            if own {
+                help += " Set for this game; X goes back to the setting for all games.";
+            } else if st.settings_for_game {
+                help += " As for all games until you change it.";
+            }
+        }
+    }
+    (rows, help)
+}
+
+/// Left, Right or A on a system page's row.
+fn change_system_row(st: &mut State, page: &SystemPage, row: usize, forward: bool) {
+    match page.def(row) {
+        Some(def) => {
+            system_page::step(
+                &mut st.config,
+                page.scope(st.settings_for_game),
+                def,
+                forward,
+            );
+            system_setting_changed(st, page, def);
+        }
+        None => st.settings_for_game = !st.settings_for_game,
+    }
+}
+
+/// Save the change, and give the game being played its new value.
+fn system_setting_changed(st: &mut State, page: &SystemPage, def: &tessera_core::SettingDef) {
+    save_config(st);
+    if let (Some(game), Some(s)) = (&page.game, st.session.as_mut()) {
+        let scope = system_page::Scope::Game {
+            system: page.id,
+            game,
+        };
+        let (value, _) = system_page::value(&st.config, scope, def);
+        if let Err(e) = s.apply_setting(def.key, &value) {
+            log::warn!("{}: {e}", def.key);
+        }
+    }
+}
+
+/// What a picked folder is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FolderFor {
+    Games,
+    Bios,
+    GameData,
+}
+
+impl FolderFor {
+    fn title(self) -> &'static str {
+        match self {
+            FolderFor::Games => "Add a game folder",
+            FolderFor::Bios => "Add a BIOS folder",
+            FolderFor::GameData => "Move saves, states and screenshots to",
+        }
+    }
+}
+
+/// A game folder on the Folders page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GameFolder {
+    /// Given on the command line: stays for this run.
+    CommandLine(usize),
+    /// In the config's `[paths] roms`.
+    Config(usize),
+    /// Kept by the platform (Android).
+    Platform(usize),
+}
+
+/// A row of the Folders page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FolderRow {
+    Games(GameFolder),
+    AddGames,
+    /// A firmware collection in the config's `[paths] bios`.
+    Bios(usize),
+    /// Tessera's own firmware folder.
+    OwnBios,
+    AddBios,
+    /// Whether a system's firmware file (by its index) is found.
+    Firmware(SystemKind, usize),
+    /// Where saves, states and screenshots go.
+    GameData,
+}
+
+fn folder_rows(st: &State) -> Vec<FolderRow> {
+    let mut rows = Vec::new();
+    match &st.cli_dirs {
+        Some(cli) => {
+            rows.extend((0..cli.len()).map(|i| FolderRow::Games(GameFolder::CommandLine(i))));
+            rows.extend(
+                (0..st.config.paths.roms.len()).map(|i| FolderRow::Games(GameFolder::Config(i))),
+            );
+            if st.pick_folder.is_some() {
+                rows.push(FolderRow::AddGames);
+            }
+        }
+        None => {
+            rows.extend(
+                (0..st.folder_names.len()).map(|i| FolderRow::Games(GameFolder::Platform(i))),
+            );
+            if st.folders.can_add() {
+                rows.push(FolderRow::AddGames);
+            }
+        }
+    }
+    rows.extend((0..st.config.paths.bios.len()).map(FolderRow::Bios));
+    rows.push(FolderRow::OwnBios);
+    if st.pick_folder.is_some() {
+        rows.push(FolderRow::AddBios);
+    }
+    for kind in SystemKind::ALL {
+        rows.extend((0..kind.bios_files().len()).map(|i| FolderRow::Firmware(kind, i)));
+    }
+    rows.push(FolderRow::GameData);
+    rows
+}
+
+/// A path to show in `max` characters: its end, which says the most.
+fn short_path(path: &Path, max: usize) -> String {
+    let s = path.display().to_string();
+    let n = s.chars().count();
+    if n <= max {
+        s
+    } else {
+        let tail: String = s.chars().skip(n + 1 - max).collect();
+        format!("…{tail}")
+    }
+}
+
+/// A Folders row's label, value and help.
+fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, String, String) {
+    let confirm = selected && st.confirm_delete;
+    let removable = |full: String, what: &str| {
+        if confirm {
+            format!("{full}. Press X again to remove it.")
+        } else {
+            format!("{full}. X removes it ({what} stay where they are).")
+        }
+    };
+    match row {
+        FolderRow::Games(g) => {
+            let (label, help) = match g {
+                GameFolder::CommandLine(i) => {
+                    let p = &st.cli_dirs.as_deref().unwrap_or_default()[i];
+                    (
+                        short_path(p, 60),
+                        format!("{}. Given when Tessera started.", p.display()),
+                    )
+                }
+                GameFolder::Config(i) => {
+                    let p = &st.config.paths.roms[i];
+                    (short_path(p, 60), removable(p.display().to_string(), "the games"))
+                }
+                GameFolder::Platform(i) => {
+                    let name = st.folder_names[i].clone();
+                    (name.clone(), removable(name, "the games"))
+                }
+            };
+            (label, "Game folder".into(), help)
+        }
+        FolderRow::AddGames => (
+            "Add a game folder".into(),
+            String::new(),
+            "Pick a folder with games in it. Folders inside it are searched too.".into(),
+        ),
+        FolderRow::Bios(i) => {
+            let p = &st.config.paths.bios[i];
+            (
+                short_path(p, 60),
+                "BIOS folder".into(),
+                removable(p.display().to_string(), "the files"),
+            )
+        }
+        FolderRow::OwnBios => {
+            let how = if st.window.is_some() {
+                "Put firmware files here, or add a folder where you keep them."
+            } else {
+                "Put firmware files here with a file manager or adb."
+            };
+            (
+                "Tessera's own BIOS folder".into(),
+                "BIOS folder".into(),
+                format!(
+                    "{}. {how}",
+                    st.paths.bios.display().to_string().replace("/storage/emulated/0/", "Internal storage/")
+                ),
+            )
+        }
+        FolderRow::AddBios => (
+            "Add a BIOS folder".into(),
+            String::new(),
+            "Use a firmware collection where it is: files are found by name, in it and two levels of folders inside.".into(),
+        ),
+        FolderRow::Firmware(kind, i) => {
+            let bios = &kind.bios_files()[i];
+            let info = kind.info();
+            let roots = tessera_session::bios_roots(&st.config, &st.paths);
+            let found = tessera_session::find_bios(bios, info.id, &roots);
+            let value = match (&found, bios.required) {
+                (Some(_), _) => "Found",
+                (None, true) => "Missing",
+                (None, false) => "Not found",
+            };
+            let help = match &found {
+                Some(p) => format!("{} Found at {}.", bios.description, p.display()),
+                None => format!(
+                    "{} Put {} in a BIOS folder.",
+                    bios.description, bios.file_name
+                ),
+            };
+            (
+                format!("{}: {}", kind.label(), bios.file_name),
+                value.into(),
+                help,
+            )
+        }
+        FolderRow::GameData => {
+            let dir = st.paths.game_data_folder();
+            let help = if st.pick_folder.is_none() {
+                format!("{}. Kept in the app's own storage.", dir.display())
+            } else if st.session.is_some() {
+                format!("{}. Quit the game to move them.", dir.display())
+            } else if st.config.paths.game_data.is_some() {
+                format!(
+                    "{}. A picks another folder and moves them there; X moves them back to the usual folder.",
+                    dir.display()
+                )
+            } else {
+                format!(
+                    "{}. A picks another folder and moves them there (say, one that syncs).",
+                    dir.display()
+                )
+            };
+            let value = if st.pick_folder.is_some() {
+                short_path(&dir, 24)
+            } else {
+                "App storage".into()
+            };
+            ("Saves, states and screenshots".into(), value, help)
+        }
+    }
+}
+
+/// A or a click on a Folders row.
+fn change_folder_row(st: &mut State, row: FolderRow) {
+    st.confirm_delete = false;
+    match row {
+        FolderRow::AddGames if st.cli_dirs.is_some() => st.want_folder = Some(FolderFor::Games),
+        FolderRow::AddGames => {
+            log::info!("asking for a game folder");
+            st.folders.add_folder();
+        }
+        FolderRow::AddBios => st.want_folder = Some(FolderFor::Bios),
+        FolderRow::GameData if st.pick_folder.is_some() => {
+            if st.session.is_some() {
+                toast(st, "Quit the game first: its saves are in use".into());
+            } else {
+                st.want_folder = Some(FolderFor::GameData);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// X on a Folders row: remove a folder (asking twice), or move the game
+/// data back to the usual folder.
+fn reset_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
+    let removing = matches!(
+        row,
+        FolderRow::Games(GameFolder::Config(_) | GameFolder::Platform(_)) | FolderRow::Bios(_)
+    );
+    if removing && !std::mem::take(&mut st.confirm_delete) {
+        st.confirm_delete = true;
+        return;
+    }
+    match row {
+        FolderRow::Games(GameFolder::Config(i)) => {
+            let gone = st.config.paths.roms.remove(i);
+            save_config(st);
+            rebuild_game_folders(st);
+            toast(st, format!("Removed {}", gone.display()));
+        }
+        FolderRow::Games(GameFolder::Platform(i)) => {
+            let name = st.folder_names.get(i).cloned().unwrap_or_default();
+            st.folders.remove(i);
+            st.folder_names = st.folders.names();
+            toast(st, format!("Removed {name}"));
+        }
+        FolderRow::Bios(i) => {
+            let gone = st.config.paths.bios.remove(i);
+            save_config(st);
+            toast(st, format!("Removed {}", gone.display()));
+        }
+        FolderRow::GameData
+            if st.config.paths.game_data.is_some()
+                && st.pick_folder.is_some()
+                && st.session.is_none() =>
+        {
+            move_game_data(st, ui, None);
+        }
+        _ => {}
+    }
+}
+
+/// The folder the user picked, for what they picked it for.
+fn folder_picked(st: &mut State, ui: &ComponentInstance, what: FolderFor, path: PathBuf) {
+    log::info!("{}: {}", what.title(), path.display());
+    match what {
+        FolderFor::Games => {
+            if !st.config.paths.roms.contains(&path) {
+                st.config.paths.roms.push(path.clone());
+                save_config(st);
+                rebuild_game_folders(st);
+            }
+            toast(st, format!("Added {}", path.display()));
+        }
+        FolderFor::Bios => {
+            if !st.config.paths.bios.contains(&path) {
+                st.config.paths.bios.push(path.clone());
+                save_config(st);
+            }
+            toast(st, format!("Added {}", path.display()));
+        }
+        FolderFor::GameData => move_game_data(st, ui, Some(path.clone())),
+    }
+    // The new folder's row is the one selected.
+    let added = match what {
+        FolderFor::Games => st
+            .config
+            .paths
+            .roms
+            .iter()
+            .position(|p| *p == path)
+            .map(|i| FolderRow::Games(GameFolder::Config(i))),
+        FolderFor::Bios => st
+            .config
+            .paths
+            .bios
+            .iter()
+            .position(|p| *p == path)
+            .map(FolderRow::Bios),
+        FolderFor::GameData => None,
+    };
+    if let Some(i) = added.and_then(|row| folder_rows(st).iter().position(|r| *r == row)) {
+        st.settings_item = i;
+    }
+    if st.screen == Screen::Settings {
+        show_settings(st, ui);
+    }
+}
+
+/// Desktop: list the command line's folders and the config's again.
+fn rebuild_game_folders(st: &mut State) {
+    if let Some(cli) = &st.cli_dirs {
+        let mut dirs = cli.clone();
+        dirs.extend(st.config.paths.roms.iter().cloned());
+        st.folders = Arc::new(DirFolders::new(dirs));
+        st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+    }
+}
+
+/// Move saves, states and screenshots to `dir` (None: the usual folder),
+/// and keep them there from now on. If anything fails, they all stay
+/// where they were.
+fn move_game_data(st: &mut State, ui: &ComponentInstance, dir: Option<PathBuf>) {
+    let target = dir.clone().unwrap_or_else(|| st.default_game_data.clone());
+    let mut to = st.paths.clone();
+    to.use_game_data_folder(&target);
+    if to.saves == st.paths.saves {
+        return;
+    }
+    match tessera_session::move_game_data(&st.paths, &to) {
+        Ok(moved) => {
+            st.paths = to;
+            st.config.paths.game_data = dir.filter(|d| *d != st.default_game_data);
+            save_config(st);
+            let mut note = format!("Moved {} files to {}", moved.moved, target.display());
+            if moved.kept > 0 {
+                note += &format!(
+                    "; {} left in the old folder (the new one has files of the same name)",
+                    moved.kept
+                );
+            }
+            toast_for(st, note, Duration::from_secs(6));
+            // Pictures of states and screenshots come from the new folders.
+            st.pictures = None;
+            let keep = selected_location(st);
+            refresh_library(st, ui, keep);
+        }
+        Err(e) => {
+            log::error!("moving the game data to {}: {e}", target.display());
+            toast_for(
+                st,
+                format!("Couldn't move them ({e}); everything stays where it was"),
+                Duration::from_secs(10),
+            );
+        }
+    }
+}
+
+/// A row of a bindings page.
+#[derive(Clone, Debug, PartialEq)]
+enum BindRow {
+    /// Which profile the system's games use.
+    Profile,
+    /// The controller the profile is tied to.
+    Device,
+    NewProfile,
+    DeleteProfile,
+    Bind(bindings::Row),
+}
+
+/// A bindings page: its rows, and whose bindings they show.
+struct BindPage {
+    rows: Vec<BindRow>,
+    /// The system (with its name), or `None` for the hotkeys.
+    system: Option<(&'static str, &'static str)>,
+    /// The profile being shown (`None`: Default).
+    profile: Option<String>,
+}
+
+impl BindPage {
+    fn scope(&self) -> bindings::Scope<'_> {
+        match self.system {
+            Some((id, _)) => bindings::Scope::System {
+                id,
+                profile: self.profile.as_deref(),
+            },
+            None => bindings::Scope::Shared,
+        }
+    }
+
+    /// The actions bound on the page, which one press mustn't share.
+    fn actions(&self) -> Vec<Action> {
+        self.rows
+            .iter()
+            .filter_map(|r| match r {
+                BindRow::Bind(b) => Some(b.action),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Whether the skin has a settings screen.
+fn has_settings(ui: &ComponentInstance) -> bool {
+    ui.get_property("settings-rows").is_ok()
+}
+
+/// Show the settings, coming back to `from` when they close.
+fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
+    st.settings_from = from;
+    st.settings_item = 0;
+    st.settings_for_game = false;
+    st.settings_events.clear();
+    st.capture = None;
+    st.confirm_delete = false;
+    st.audio_devices = st.audio.devices();
+    st.skins = skin::find(&st.paths.skins);
+    st.folder_names = st.folders.names();
+    st.skin_names = st.skins.iter().map(|(n, _)| n.clone()).collect();
+    st.screen = Screen::Settings;
+    let pages: Vec<String> = settings_pages().into_iter().map(page_title).collect();
+    skin::set(ui, "settings-pages", skin::strings(&pages));
+    show_settings(st, ui);
+}
+
+/// The page's entries, for this platform; none on a bindings page.
+fn settings_entries(st: &State) -> Vec<&'static settings::Entry> {
+    match current_page(st) {
+        SettingsPage::Options(page) => settings::entries(page, &settings_context(st)),
+        _ => Vec::new(),
+    }
+}
+
+/// The page's rows, if it's a bindings page: a system's controls, with its
+/// profile first, or the hotkeys.
+fn binding_page(st: &State) -> Option<BindPage> {
+    match current_page(st) {
+        SettingsPage::Controls(kind) => {
+            let info = kind.info();
+            let profile = st.config.chosen_profile(info.id).map(str::to_string);
+            let mut rows = vec![BindRow::Profile];
+            if profile.is_some() {
+                rows.push(BindRow::Device);
+            }
+            rows.extend(bindings::control_rows(&info).into_iter().map(BindRow::Bind));
+            rows.push(BindRow::NewProfile);
+            if profile.is_some() {
+                rows.push(BindRow::DeleteProfile);
+            }
+            Some(BindPage {
+                rows,
+                system: Some((info.id, info.name)),
+                profile,
+            })
+        }
+        SettingsPage::Hotkeys => Some(BindPage {
+            rows: bindings::hotkey_rows(st.window.is_some())
+                .into_iter()
+                .map(BindRow::Bind)
+                .collect(),
+            system: None,
+            profile: None,
+        }),
+        SettingsPage::Options(_) | SettingsPage::System(_) | SettingsPage::Folders => None,
+    }
+}
+
+fn settings_rows_len(st: &State) -> usize {
+    if current_page(st) == SettingsPage::Folders {
+        return folder_rows(st).len();
+    }
+    match (binding_page(st), system_settings_page(st)) {
+        (Some(p), _) => p.rows.len(),
+        (None, Some(p)) => p.len(),
+        (None, None) => settings_entries(st).len(),
+    }
+}
+
+/// What the settings depend on besides the config.
+fn settings_context(st: &State) -> settings::Context<'_> {
+    settings::Context {
+        desktop: st.window.is_some(),
+        devices: &st.audio_devices,
+        skins: &st.skin_names,
+    }
+}
+
+/// A bindings row's value as shown, whether Left and Right step it, and its
+/// help.
+fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (String, bool, String) {
+    let profile = page.profile.as_deref().unwrap_or("Default");
+    let (id, system) = page.system.unwrap_or(("", ""));
+    match &page.rows[i] {
+        BindRow::Profile => {
+            let active = st.config.profile_for(id, &st.controllers);
+            let note = if active != page.profile.as_deref() {
+                format!(
+                    " In use now: {} (its controller is connected).",
+                    active.unwrap_or("Default")
+                )
+            } else {
+                String::new()
+            };
+            (
+                profile.to_string(),
+                true,
+                format!(
+                    "Which bindings {system} games use: Default, or a profile you've made. \
+                     A profile tied to a controller is used instead while it's connected.{note}"
+                ),
+            )
+        }
+        BindRow::Device => {
+            let device = page
+                .profile
+                .as_ref()
+                .and_then(|p| st.config.input.profiles.get(p)?.device.clone());
+            (
+                device.unwrap_or_else(|| "Any controller".into()),
+                true,
+                "Use this profile whenever this controller is connected, whatever profile \
+                 the games would use otherwise. Connected controllers are listed."
+                    .into(),
+            )
+        }
+        BindRow::NewProfile => (
+            "Make".into(),
+            false,
+            format!("Make a new profile from the bindings shown, and use it for {system} games."),
+        ),
+        BindRow::DeleteProfile => (
+            if st.confirm_delete {
+                "Press again to delete".into()
+            } else {
+                "Delete".into()
+            },
+            false,
+            format!("Delete {profile}. {system} games go back to Default."),
+        ),
+        BindRow::Bind(row) => {
+            let value = match &st.capture {
+                Some(cap) if cap.row == i => "Press…".to_string(),
+                _ => {
+                    let mut codes = bindings::bound(&st.config, page.scope(), row.action);
+                    let mut pads_only = false;
+                    // Without a desktop, keys are kept (for a keyboard plugged in)
+                    // but only controller bindings are shown.
+                    if st.window.is_none() {
+                        codes.retain(|c| c.starts_with("Pad:"));
+                        // All of them are: no need to say so.
+                        pads_only = true;
+                    }
+                    let shown = bindings::describe(&codes);
+                    if pads_only {
+                        shown.replace("Pad ", "")
+                    } else {
+                        shown
+                    }
+                }
+            };
+            let help = match &st.capture {
+                Some(cap) => format!(
+                    "Press a key or button for {}, or two together for a combo. \
+                     Stops in {} s if nothing is pressed.",
+                    row.label,
+                    cap.seconds_left(now)
+                ),
+                None if page.system.is_some() => format!(
+                    "A, Enter or a click to change it; X or Delete puts back the default. \
+                     For {system} games, in the {profile} profile."
+                ),
+                None => {
+                    "A, Enter or a click to change it; X or Delete puts back the default.".into()
+                }
+            };
+            (value, false, help)
+        }
+    }
+}
+
+fn bind_row_label(row: &BindRow) -> String {
+    match row {
+        BindRow::Profile => "Profile".into(),
+        BindRow::Device => "Use with".into(),
+        BindRow::NewProfile => "New profile".into(),
+        BindRow::DeleteProfile => "Delete this profile".into(),
+        BindRow::Bind(b) => b.label.clone(),
+    }
+}
+
+/// Put the page, its rows and the selected one's help in the skin.
+fn show_settings(st: &State, ui: &ComponentInstance) {
+    let (rows, help): (Vec<Value>, String) = match binding_page(st) {
+        Some(page) => {
+            let now = Instant::now();
+            let mut help = String::new();
+            let values = (0..page.rows.len())
+                .map(|i| {
+                    let (value, steps, row_help) = bind_row_shown(st, &page, i, now);
+                    if i == st.settings_item {
+                        help = row_help;
+                    }
+                    skin::setting_row(&bind_row_label(&page.rows[i]), &value, steps)
+                })
+                .collect();
+            (values, help)
+        }
+        None if current_page(st) == SettingsPage::Folders => {
+            let mut help = String::new();
+            let rows = folder_rows(st)
+                .into_iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let selected = i == st.settings_item;
+                    let (label, value, row_help) = folder_row_shown(st, row, selected);
+                    if selected {
+                        help = row_help;
+                    }
+                    skin::setting_row(&label, &value, false)
+                })
+                .collect();
+            (rows, help)
+        }
+        None if let Some(page) = system_settings_page(st) => system_rows(st, &page),
+        None => {
+            let entries = settings_entries(st);
+            let values = entries
+                .iter()
+                .map(|e| {
+                    skin::setting_row(
+                        e.label,
+                        &settings::shown(e, &st.config, &settings_context(st)),
+                        true,
+                    )
+                })
+                .collect();
+            let help = entries.get(st.settings_item).map_or("", |e| e.help);
+            (values, help.to_string())
+        }
+    };
+    skin::set(ui, "settings-page", Value::Number(st.settings_page as f64));
+    skin::set(
+        ui,
+        "settings-rows",
+        Value::Model(ModelRc::new(VecModel::from(rows))),
+    );
+    skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
+    skin::set(ui, "settings-help", Value::String(help.into()));
+}
+
+/// The settings screen's input: Up and Down pick an entry, Left and Right
+/// (or A) change it, the shoulders switch pages, B goes back. On a
+/// bindings page A waits for the new key or button, and X puts back the
+/// default.
+fn settings_input(
+    st: &mut State,
+    ui: &ComponentInstance,
+    actions: &[NavAction],
+    frame: &InputFrame,
+    now: Instant,
+) {
+    if st.capture.is_some() {
+        capture_input(st, ui, frame, now);
+        return;
+    }
+    let pages = settings_pages().len();
+    let mut changed = false;
+    let mut events = std::mem::take(&mut st.settings_events);
+    let page = binding_page(st);
+    for &a in actions {
+        // Left and Right only step what has values to step through.
+        let steps = match &page {
+            Some(p) => matches!(
+                p.rows.get(st.settings_item),
+                Some(BindRow::Profile | BindRow::Device)
+            ),
+            None => current_page(st) != SettingsPage::Folders,
+        };
+        events.push(match a {
+            NavAction::Up | NavAction::Down => {
+                let count = settings_rows_len(st);
+                st.settings_item = nav::list_move(st.settings_item, count, a);
+                st.confirm_delete = false;
+                changed = true;
+                continue;
+            }
+            NavAction::Left | NavAction::Right if !steps => continue,
+            NavAction::Left => SettingsEvent::Step(st.settings_item, false),
+            NavAction::Right | NavAction::Accept => SettingsEvent::Step(st.settings_item, true),
+            NavAction::PrevPage => SettingsEvent::Page((st.settings_page + pages - 1) % pages),
+            NavAction::NextPage => SettingsEvent::Page((st.settings_page + 1) % pages),
+            NavAction::Back | NavAction::Menu => SettingsEvent::Back,
+        });
+    }
+    // X (Delete on a keyboard) puts a binding or an option back to its
+    // default.
+    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    let reset = fresh("Pad:West") || fresh("Key:Delete");
+    if reset
+        && current_page(st) == SettingsPage::Folders
+        && let Some(row) = folder_rows(st).get(st.settings_item).copied()
+    {
+        reset_folder_row(st, ui, row);
+        changed = true;
+    }
+    if reset
+        && let Some(page) = system_settings_page(st)
+        && let Some(def) = page.def(st.settings_item)
+    {
+        system_page::reset(&mut st.config, page.scope(st.settings_for_game), def);
+        system_setting_changed(st, &page, def);
+        changed = true;
+    }
+    if reset
+        && let Some(page) = &page
+        && let Some(BindRow::Bind(row)) = page.rows.get(st.settings_item)
+    {
+        bindings::reset(&mut st.config, page.scope(), row.action);
+        bindings_changed(st);
+        changed = true;
+    }
+    for e in events {
+        match e {
+            SettingsEvent::Open => {}
+            SettingsEvent::Back => {
+                st.screen = st.settings_from;
+                return;
+            }
+            SettingsEvent::Page(p) => {
+                st.settings_page = p.min(pages - 1);
+                st.settings_item = 0;
+                st.confirm_delete = false;
+            }
+            SettingsEvent::Select(i) => {
+                st.settings_item = i.min(settings_rows_len(st).saturating_sub(1));
+                st.confirm_delete = false;
+            }
+            SettingsEvent::Step(i, forward) => match binding_page(st) {
+                Some(page) => {
+                    if i < page.rows.len() {
+                        st.settings_item = i;
+                        change_binding_row(st, &page, i, forward, frame, now);
+                    }
+                }
+                None if current_page(st) == SettingsPage::Folders => {
+                    if let Some(row) = folder_rows(st).get(i).copied() {
+                        st.settings_item = i;
+                        change_folder_row(st, row);
+                    }
+                }
+                None if let Some(page) = system_settings_page(st) => {
+                    if i < page.len() {
+                        st.settings_item = i;
+                        change_system_row(st, &page, i, forward);
+                    }
+                }
+                None => {
+                    if let Some(entry) = settings_entries(st).get(i).copied() {
+                        st.settings_item = i;
+                        change_setting(st, ui, entry, forward);
+                    }
+                }
+            },
+        }
+        changed = true;
+    }
+    if changed {
+        st.settings_item = st
+            .settings_item
+            .min(settings_rows_len(st).saturating_sub(1));
+        show_settings(st, ui);
+    }
+}
+
+/// A or a click on a bindings row: wait for a key or button, step the
+/// profile or its controller, or make or delete a profile.
+fn change_binding_row(
+    st: &mut State,
+    page: &BindPage,
+    i: usize,
+    forward: bool,
+    frame: &InputFrame,
+    now: Instant,
+) {
+    let deleting = std::mem::take(&mut st.confirm_delete);
+    let Some((id, _)) = page.system else {
+        // Hotkeys: every row is a binding.
+        let held = frame.codes.iter().map(String::as_str);
+        st.capture = Some(bindings::Capture::new(i, held, now));
+        return;
+    };
+    let step = |choices: &[Option<String>], current: &Option<String>| {
+        let n = choices.len();
+        let at = choices.iter().position(|c| c == current).unwrap_or(0);
+        choices[if forward {
+            (at + 1) % n
+        } else {
+            (at + n - 1) % n
+        }]
+        .clone()
+    };
+    match &page.rows[i] {
+        BindRow::Profile => {
+            let mut choices = vec![None];
+            choices.extend(st.config.input.profiles.keys().cloned().map(Some));
+            let next = step(&choices, &page.profile);
+            bindings::choose_profile(&mut st.config, id, next.as_deref());
+        }
+        BindRow::Device => {
+            let Some(name) = page.profile.clone() else {
+                return;
+            };
+            let current = st
+                .config
+                .input
+                .profiles
+                .get(&name)
+                .and_then(|p| p.device.clone());
+            let mut choices = vec![None];
+            choices.extend(st.controllers.iter().cloned().map(Some));
+            if current.is_some() && !choices.contains(&current) {
+                choices.push(current.clone());
+            }
+            let next = step(&choices, &current);
+            if let Some(p) = st.config.input.profiles.get_mut(&name) {
+                p.device = next;
+            }
+        }
+        BindRow::NewProfile => {
+            let name = bindings::new_profile(&mut st.config, id, page.profile.as_deref());
+            toast(st, format!("Made {name}"));
+            st.settings_item = 0;
+        }
+        BindRow::DeleteProfile => {
+            let Some(name) = page.profile.clone() else {
+                return;
+            };
+            if !deleting {
+                st.confirm_delete = true;
+                return;
+            }
+            bindings::delete_profile(&mut st.config, &name);
+            toast(st, format!("Deleted {name}"));
+            st.settings_item = 0;
+        }
+        BindRow::Bind(_) => {
+            let held = frame.codes.iter().map(String::as_str);
+            st.capture = Some(bindings::Capture::new(i, held, now));
+            return;
+        }
+    }
+    bindings_changed(st);
+}
+
+/// Waiting for the new key or button: nothing else acts on what's pressed.
+/// A tap or click anywhere on the screen gives up.
+fn capture_input(st: &mut State, ui: &ComponentInstance, frame: &InputFrame, now: Instant) {
+    let Some(cap) = st.capture.as_mut() else {
+        return;
+    };
+    let shown = cap.seconds_left(now);
+    let codes = frame.codes.iter().map(String::as_str);
+    let outcome = if st.settings_events.is_empty() {
+        cap.update(codes, now)
+    } else {
+        st.settings_events.clear();
+        Some(bindings::Captured::Cancelled)
+    };
+    match outcome {
+        None => {
+            if st
+                .capture
+                .as_ref()
+                .is_some_and(|c| c.seconds_left(now) != shown)
+            {
+                show_settings(st, ui);
+            }
+            return;
+        }
+        Some(bindings::Captured::Bound(code)) => {
+            st.capture = None;
+            if let Some(page) = binding_page(st)
+                && let Some(BindRow::Bind(row)) = page.rows.get(st.settings_item)
+            {
+                let group = page.actions();
+                let moved = bindings::bind(&mut st.config, page.scope(), &group, row.action, &code);
+                let was = moved.and_then(|a| {
+                    page.rows.iter().find_map(|r| match r {
+                        BindRow::Bind(b) if b.action == a => Some(b.label.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(was) = was {
+                    let name = bindings::describe(std::slice::from_ref(&code));
+                    toast(st, format!("{name} moved from {was} to {}", row.label));
+                }
+                bindings_changed(st);
+            }
+        }
+        Some(bindings::Captured::Cancelled) => st.capture = None,
+    }
+    // What's still held mustn't act once the menus listen again.
+    st.nav.swallow(frame.codes.iter().map(String::as_str), now);
+    show_settings(st, ui);
+}
+
+/// Save changed bindings and use them from now on.
+fn bindings_changed(st: &mut State) {
+    save_config(st);
+    rebuild_mapper(st);
+}
+
+/// Map input with the bindings for the game playing: its system's, in the
+/// profile it uses (a connected controller's own, or the one chosen), over
+/// the shared ones. Says so when a controller brings its profile in or out.
+fn rebuild_mapper(st: &mut State) {
+    let (bindings, profile) = match &st.session {
+        Some(s) => {
+            let id = s.info().id;
+            let profile = st.config.profile_for(id, &st.controllers);
+            (
+                st.config.bindings_in(id, profile),
+                profile.map(str::to_string),
+            )
+        }
+        None => (st.config.input.bindings.clone(), None),
+    };
+    st.mapper = InputMapper::new(&bindings);
+    if st.session.is_some() && profile != st.active_profile {
+        let name = profile.as_deref().unwrap_or("Default");
+        toast(st, format!("Controls: {name}"));
+    }
+    st.active_profile = profile;
+}
+
+/// Change a setting a step, save it, and put it into effect.
+fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entry, forward: bool) {
+    match entry.key {
+        // These have more to do than store the value.
+        "fullscreen" => return toggle_fullscreen(st, ui),
+        "borderless" => return toggle_borderless(st, ui),
+        _ => {
+            let ctx = settings::Context {
+                desktop: st.window.is_some(),
+                devices: &st.audio_devices,
+                skins: &st.skin_names,
+            };
+            settings::step(entry, &mut st.config, forward, &ctx)
+        }
+    }
+    save_config(st);
+    match entry.key {
+        "library_view" => {
+            let view = st.config.general.library_view as i32;
+            skin::set(ui, "library-view", Value::Number(view as f64));
+        }
+        "skin" => match skin_named(&st.skins, st.config.general.skin.as_deref()) {
+            Some(source) => st.skin_wanted = Some(source),
+            None => toast(st, "That skin isn't in the skins folder any more".into()),
+        },
+        "volume" | "latency" | "audio_device" => {
+            if entry.key == "audio_device" {
+                st.audio.use_device(st.config.audio.device.as_deref());
+            }
+            if let Some(s) = st.session.as_mut() {
+                s.set_audio(st.config.audio.clone());
+            }
+        }
+        // Lay the gamepad out afresh, with or without them.
+        "touch_speed_buttons" => st.touch_laid_out_for = None,
+        _ => {}
     }
 }
 
@@ -1681,6 +3191,7 @@ fn start_game(
     if let Some(mut old) = st.session.replace(session) {
         old.shutdown();
     }
+    rebuild_mapper(st);
     st.screen = Screen::Playing;
     st.hold_until_release = true;
     st.clock.start(ui);
@@ -1710,7 +3221,20 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     let window = ui.window();
     let size = window.size();
     let sf = window.scale_factor();
-    if let Some(p) = pass.draw(session.framebuffer(), (size.width, size.height), st.crt) {
+    if std::mem::take(&mut st.skin_needs_picture) {
+        pass.new_picture();
+    }
+    if let Some(p) = pass.draw(
+        session.framebuffer(),
+        (size.width, size.height),
+        st.crt,
+        st.config.video.scaling,
+        if st.config.video.aspect_correction {
+            session.info().pixel_aspect
+        } else {
+            1.0
+        },
+    ) {
         if let Some(img) = p.new_image {
             log::info!("game image {}x{} at ({}, {})", p.w, p.h, p.x, p.y);
             skin::set(ui, "frame", Value::Image(img));
@@ -1755,7 +3279,7 @@ mod tests {
     #[test]
     fn save_states_only_with_a_slots_screen() {
         assert_eq!(
-            menu_for(true, false, false),
+            menu_for(true, false, false, false),
             [
                 MenuItem::Resume,
                 MenuItem::SaveState,
@@ -1765,12 +3289,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            menu_for(false, false, false),
+            menu_for(false, false, false, false),
             [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
         );
         // Arranging the on-screen gamepad, once the screen's been touched.
         assert_eq!(
-            menu_for(false, true, false),
+            menu_for(false, true, false, false),
             [
                 MenuItem::Resume,
                 MenuItem::TouchControls,

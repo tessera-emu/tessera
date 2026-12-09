@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -17,7 +17,7 @@ use slint_interpreter::{ComponentDefinition, ComponentInstance, Struct, Value, V
 const BUILT_IN: &str = include_str!("../skins/default.slint");
 
 /// Where a skin comes from.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum SkinSource {
     #[default]
     BuiltIn,
@@ -102,6 +102,16 @@ pub const CONTRACT: &[Item] = &[
     opt("touch-arranging", BOOL),
     opt("touch-speed-buttons", BOOL),
     opt("borderless", BOOL),
+    opt("settings-pages", MODEL),
+    opt("settings-page", NUMBER),
+    opt("settings-rows", MODEL),
+    opt("settings-item", NUMBER),
+    opt("settings-help", STRING),
+    opt("settings-clicked", Kind::Callback),
+    opt("settings-page-clicked", Kind::Callback),
+    opt("settings-row-clicked", Kind::Callback),
+    opt("settings-step", Kind::Callback),
+    opt("settings-back-clicked", Kind::Callback),
     opt("touch-arrange", Kind::Callback),
     opt("library-view", NUMBER),
     opt("view-clicked", Kind::Callback),
@@ -243,6 +253,16 @@ pub fn game(title: &str, system: &str, thumb: Image) -> Value {
     ]))
 }
 
+/// A `SettingRow` for the skin's `settings-rows`: `steps` when Left and
+/// Right move its value through choices or a range.
+pub fn setting_row(label: &str, value: &str, steps: bool) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("label".to_string(), Value::String(label.into())),
+        ("value".to_string(), Value::String(value.into())),
+        ("steps".to_string(), Value::Bool(steps)),
+    ]))
+}
+
 /// A `TouchControl` for the skin's `touch-controls`.
 pub fn touch_control(c: &crate::touch::Control, p: &crate::touch::Pressed) -> Value {
     Value::Struct(Struct::from_iter([
@@ -296,6 +316,43 @@ fn check_game_struct(ui: &ComponentInstance) -> Option<String> {
              will be empty"
     );
     Some("The skin's Game struct doesn't match the skin contract: the library will be empty".into())
+}
+
+/// The skins in `dir`, by name, sorted: `name.slint`, or a folder `name`
+/// with `skin.slint` in it (and the pictures it uses).
+pub fn find(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, PathBuf)> = read
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if path.is_dir() {
+                let name = path.file_name()?.to_str()?.to_string();
+                let file = path.join("skin.slint");
+                file.is_file().then_some((name, file))
+            } else if path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("slint"))
+            {
+                Some((path.file_stem()?.to_str()?.to_string(), path))
+            } else {
+                None
+            }
+        })
+        .collect();
+    found.sort_by_key(|(name, _)| name.to_lowercase());
+    found.dedup_by(|a, b| a.0 == b.0);
+    found
+}
+
+/// When a skin's file last changed, to reload it when it does.
+pub fn modified(source: &SkinSource) -> Option<std::time::SystemTime> {
+    match source {
+        SkinSource::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+        SkinSource::BuiltIn => None,
+    }
 }
 
 /// Compile a skin and create its `App` component. Also returns short notes
@@ -388,6 +445,19 @@ pub fn get_number(ui: &ComponentInstance, name: &str) -> f64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn skins_are_files_or_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("night.slint"), "").unwrap();
+        std::fs::create_dir(dir.path().join("Mosaic")).unwrap();
+        std::fs::write(dir.path().join("Mosaic/skin.slint"), "").unwrap();
+        std::fs::create_dir(dir.path().join("empty")).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "").unwrap();
+        let names: Vec<String> = find(dir.path()).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["Mosaic", "night"]);
+        assert!(find(&dir.path().join("missing")).is_empty());
+    }
+
     fn compile(source: &str) -> ComponentDefinition {
         let mut compiler = slint_interpreter::Compiler::new();
         compiler.set_edition((1, 19));
@@ -465,6 +535,16 @@ mod tests {
                 "touch-arranging",
                 "touch-speed-buttons",
                 "borderless",
+                "settings-pages",
+                "settings-page",
+                "settings-rows",
+                "settings-item",
+                "settings-help",
+                "settings-clicked",
+                "settings-page-clicked",
+                "settings-row-clicked",
+                "settings-step",
+                "settings-back-clicked",
                 "touch-arrange",
                 "library-view",
                 "view-clicked",

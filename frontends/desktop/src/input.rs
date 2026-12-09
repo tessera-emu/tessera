@@ -62,6 +62,11 @@ impl SdlInput {
         }
     }
 
+    /// The names of the gamepads open now.
+    pub fn names(&self) -> Vec<String> {
+        self.pads.iter().map(|p| p.name().unwrap_or_else(|| "Controller".into())).collect()
+    }
+
     /// Close a gamepad that was unplugged. Returns its name.
     pub fn gamepad_removed(&mut self, id: JoystickId) -> Option<String> {
         let i = self.pads.iter().position(|p| p.id().ok() == Some(id))?;
@@ -129,8 +134,9 @@ mod tests {
     fn pad_codes_cover_default_bindings() {
         let known: Vec<&str> = super::PAD_CODES.iter().map(|(_, c)| *c).chain(["Pad:LeftTrigger", "Pad:RightTrigger"]).collect();
         for (action, codes) in tessera_session::input::default_bindings() {
-            for code in codes.iter().filter(|c| c.starts_with("Pad:")) {
-                assert!(known.contains(&code.as_str()), "{action}: {code} is never produced");
+            // A combo ("Pad:Back+Pad:West") needs each of its buttons.
+            for code in codes.iter().flat_map(|c| c.split('+')).filter(|c| c.starts_with("Pad:")) {
+                assert!(known.contains(&code), "{action}: {code} is never produced");
             }
         }
     }

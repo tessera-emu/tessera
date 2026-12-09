@@ -13,8 +13,8 @@ pub mod session;
 pub mod storage;
 pub mod timing;
 
-pub use config::{Config, LibraryView};
-pub use input::{Action, HotkeyEvent, InputMapper};
+pub use config::{Config, LibraryView, Profile, Scaling};
+pub use input::{Action, HotkeyEvent, InputMapper, default_bindings};
 pub use nav::{NavAction, NavInput};
-pub use session::{Notice, SLOT_COUNT, Session, SlotInfo, Status};
-pub use storage::{GameFiles, Paths, Slot};
+pub use session::{Notice, SLOT_COUNT, Session, SlotInfo, Status, bios_roots, find_bios};
+pub use storage::{GameFiles, Moved, Paths, Slot, move_game_data};

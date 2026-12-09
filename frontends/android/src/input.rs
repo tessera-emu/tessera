@@ -321,6 +321,7 @@ impl InputSource for AndroidInput {
             dropped: Vec::new(),
             connected: std::mem::take(&mut self.connected),
             disconnected: std::mem::take(&mut self.disconnected),
+            controllers: self.gamepads.iter().flat_map(|g| g.values().cloned()).collect(),
             touches: raw.touches.values().copied().collect(),
             touch_began: std::mem::take(&mut raw.touch_began),
         }

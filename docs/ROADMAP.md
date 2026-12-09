@@ -150,7 +150,7 @@ the new crates.
 
 ### 3.3 In-game experience
 
-- [x] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library (Save state and Load state show the 10 slots with their pictures and when they were saved; the Settings entry arrives with the settings themselves in 3.4)
+- [x] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library (Save state and Load state show the 10 slots with their pictures and when they were saved; Settings opens the settings screen)
 - [x] Toasts (state saved, controller connected, skin errors), optional FPS/speed counter (F3, or Select + Y on a controller: bindings can now be combos)
 - [x] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customisable position and size (Touch controls in the pause menu; kept per system and orientation)
 - [x] Rewind and fast-forward from controller hotkeys and touch (the triggers, and two held buttons on the on-screen gamepad; the counter says "Rewinding" meanwhile)
@@ -158,31 +158,47 @@ the new crates.
 
 ### 3.4 Settings
 
-- [ ] Video: integer / fit / stretch scaling, aspect correction, vsync
-- [ ] Audio: device (desktop), volume, latency
-- [ ] Input: interactive rebinding ("press a button"), profiles, hotkeys, per-system bindings
-- [ ] Per-system pages generated from `SystemSettings`; per-game overrides
-- [ ] Skins: pick, preview and reload from settings; skins folder per platform
-- [ ] Paths: ROM folders, saves, BIOS
+- [x] Settings screen: pages switched with the shoulders, each setting changed a step with Left and Right, a line of help for the selected one; from the library (Back, or the Settings button) and the pause menu
+- [x] Video: integer / fit / stretch scaling, aspect correction, the frame-rate counter, and fullscreen and borderless on desktop (vsync stays on: Slint's wgpu renderer always presents with it, and frame pacing relies on it)
+- [x] Audio: volume (in 5% steps), latency (16 to 256 ms), and the output device on desktop (System default, or one by name; it changes at once, and a device that's gone falls back to the default)
+- [x] Input: interactive rebinding ("press a button", or two together for a combo; X puts back the default), hotkeys (on controllers, Select with another button: Select + R1 saves, Select + L1 loads, Select + Left and Right pick the slot, Select + R2 turns fast-forward on or off, Select + X takes a screenshot; Android shows only controller bindings), per-system bindings (each system's Controls page binds its own buttons, by the names its controller prints; hotkeys are shared)
+- [x] Input profiles: named sets of control bindings, kept per system; each system chooses one (Profile, on its Controls page), and a profile tied to a controller ("Use with") takes over while that controller is connected. Hotkeys are shared by every profile. Renaming waits for a text field (the config file meanwhile)
+- [x] Per-system pages made from the options each system declares (the Game Boy's screen palette and startup animation); per-game overrides: while a game plays, "Applies to" switches its system's page between all its games and this game only (`[games."<name>"]`, over `[systems.<id>]`), changes reach the game at once, and X puts a setting back
+- [x] Skins: a skins folder per platform (Android: under `Android/data`, where a file manager reaches it); Settings → General → Skin switches at once, even during a game (stepping through previews them); a skin reloads when its file changes; one that fails to load leaves the one in use
+- [x] Paths: Settings → Folders lists, adds and removes game folders (Android: its own picker, named "SD card/ROMs") and BIOS folders (desktop), says whether each firmware file is found, and on desktop moves saves, states and screenshots to another folder and back (copy everything, then remove the originals only if every copy worked; not while a game runs). Android's BIOS folder moved to shared storage, beside the skins
 
 ### 3.5 Video filters and shaders
 
 - [ ] DMG palettes (classic green, greyscale, custom), LCD grid / pixel ghosting
 - [ ] Shader pipeline on wgpu (scanlines, CRT-style; the spike's CRT pass as the first), reused by later systems
 
-### 3.6 Couch mode and TV
+### 3.6 Polish and distribution
+
+Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design/HANDOFF.md)): dark purple with an orange accent, a light whole-library view, Chakra Petch and Inter
+
+- [ ] Tokens: one Slint globals file with the hand-off's colours, type, spacing, radii and selection style, and a scale per form factor (desktop 1×, 1080p handheld and TV about 2.4× type, 4:3 handhelds their own sizes); every screen reads it. Bundle Chakra Petch and Inter (both OFL)
+- [ ] Restyle what exists: library grid and list, pause menu (with the game's picture, name and system), save states (Save / Load on LB / RB, "Save here" on empty slots), settings rows with a help panel, button hints (only A in orange), toasts, the frame-rate counter as a pill (orange while fast-forwarding), the Android touch controls (pressed control lights orange)
+- [ ] Placeholders: games without art get a gradient in their system's hue with the title's initials; systems the same with their short code (GB, SNES)
+- [ ] Logo: the icon (`assets/icons/tessera.svg`) beside TESSERA in Chakra Petch; app icon already in `assets/icons`
+- [ ] Settings tabs: General, Video, Audio, Systems, Hotkeys. Systems lists every system grouped by maker (with what's changed); each opens a page with its Options and Controls side by side, replacing today's tab per system and Controls tab. Hotkeys shows combos as button chips; Volume becomes a slider; Scaling gets a preview
+- [ ] System picker: maker tabs on LB / RB, the selected system shown large (name, game count, recently played), a row of system cards; A opens one system's games (All / Recently played / Favourites), X all games
+- [ ] Whole library (light): a sidebar with All games, Recently played, Favourites and the systems with counts; list view rows with a picture, favourite star, system and last played
+- [ ] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in
+- [ ] New General settings: "Start in" (system picker or whole library) and "Theme" (Dark, Light, System); check the help text written during design against what each setting does
+- [ ] Undecided: where Open file goes on handhelds and TV; hiding Borderless window there. TV home and the 4:3 layouts are drawn too and go with 3.7
+
+Distribution
+
+- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB)
+- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
+- [ ] Retire the old SDL3 + ash frontend code
+
+### 3.7 Couch mode and TV
 
 - [ ] Fully controller-navigable everywhere (no dead ends that need touch or a mouse)
 - [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
 - [ ] Android TV: leanback launcher entry, D-pad remote navigation
 - [ ] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (needs a small Java activity)
-
-### 3.7 Polish and distribution
-
-- [ ] Visual identity: built-in skin design, app icon, logo
-- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB)
-- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
-- [ ] Retire the old SDL3 + ash frontend code
 
 **Exit criteria:** a new user can install from GitHub Releases on desktop
 or Android, point the app at a ROM folder, pick a game with a controller

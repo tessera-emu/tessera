@@ -15,12 +15,17 @@ use crate::input::{Action, default_bindings};
 pub struct Config {
     pub general: General,
     pub emulation: Emulation,
+    pub video: Video,
     pub audio: Audio,
     pub input: Input,
     pub paths: PathSettings,
     /// Per-system settings: `[systems.gb] palette = "pocket"`. Keys and
     /// values come from each system's `SystemSettings` schema.
     pub systems: BTreeMap<String, BTreeMap<String, String>>,
+    /// One game's own system settings, over its system's:
+    /// `[games."Tetris (World)"] palette = "grey"`, by the ROM file's name
+    /// without its extension (as saves are).
+    pub games: BTreeMap<String, BTreeMap<String, String>>,
     /// How the player arranged the on-screen gamepad, per system and
     /// orientation: `[touch.gb-landscape] scale = 1.2`, and
     /// `moved = { East = [0.9, 0.5] }` for a control centred at those
@@ -40,6 +45,9 @@ pub struct General {
     pub show_fps: bool,
     /// Rewind and fast-forward buttons on the on-screen gamepad.
     pub touch_speed_buttons: bool,
+    /// The skin, by name: a `.slint` file or a folder with `skin.slint` in
+    /// the skins folder. None is the built-in one.
+    pub skin: Option<String>,
 }
 
 /// The desktop window.
@@ -79,7 +87,7 @@ pub enum LibraryView {
     List,
 }
 
-/// Extra folders. Saves, states and screenshots always use the data folder.
+/// Extra folders, and where game data goes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PathSettings {
@@ -91,6 +99,9 @@ pub struct PathSettings {
     /// are found up to two folder levels deep: `roms = ["L:/roms"]` lists
     /// `L:/roms/gb/Tetris.gb`. Android uses folders picked in the app.
     pub roms: Vec<std::path::PathBuf>,
+    /// Where saves, states and screenshots go (in `saves`, `states` and
+    /// `screenshots` folders there), if not the data folder.
+    pub game_data: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,6 +115,29 @@ pub struct Emulation {
     pub fast_forward_speed: u32,
 }
 
+/// How the game picture is shown.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Video {
+    pub scaling: Scaling,
+    /// Show pixels at the original display's shape (`SystemInfo::pixel_aspect`)
+    /// rather than square.
+    pub aspect_correction: bool,
+}
+
+/// How the game picture fills the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scaling {
+    /// The largest whole multiple that fits: every pixel the same size.
+    #[default]
+    Integer,
+    /// As large as fits, keeping the shape.
+    Fit,
+    /// Fill the window.
+    Stretch,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Audio {
@@ -111,6 +145,8 @@ pub struct Audio {
     pub volume: f32,
     /// Target amount of queued audio. Lower = less lag, higher = fewer dropouts.
     pub latency_ms: u32,
+    /// The output device by name; `None` follows the system's default.
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -119,11 +155,30 @@ pub struct Input {
     /// Action name → input codes (`"Key:Z"`, `"Pad:South"`). Any code in the
     /// list triggers the action.
     pub bindings: BTreeMap<String, Vec<String>>,
+    /// Per-system changes to `bindings`: `[input.systems.gb] east = ["Key:X"]`
+    /// replaces what `east` is bound to while a Game Boy game plays.
+    pub systems: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Named sets of bindings to choose from: `[input.profiles."Couch"]`.
+    pub profiles: BTreeMap<String, Profile>,
+    /// The profile each system's games use, by system id; Default (the
+    /// bindings above) where there's none.
+    pub use_profile: BTreeMap<String, String>,
+}
+
+/// A named set of bindings: per-system changes to the shared bindings, as
+/// in `Input::systems`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    /// Use this profile whenever this controller (by name) is connected,
+    /// whatever profile the system uses otherwise.
+    pub device: Option<String>,
+    pub systems: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None }
     }
 }
 
@@ -135,13 +190,18 @@ impl Default for Emulation {
 
 impl Default for Audio {
     fn default() -> Self {
-        Self { volume: 1.0, latency_ms: 64 }
+        Self { volume: 1.0, latency_ms: 64, device: None }
     }
 }
 
 impl Default for Input {
     fn default() -> Self {
-        Self { bindings: default_bindings() }
+        Self {
+            bindings: default_bindings(),
+            systems: BTreeMap::new(),
+            profiles: BTreeMap::new(),
+            use_profile: BTreeMap::new(),
+        }
     }
 }
 
@@ -190,10 +250,15 @@ impl Config {
     }
 
     /// Actions added in newer versions get their default bindings without
-    /// touching anything the user customised.
+    /// touching anything the user customised. So do controller bindings
+    /// added to an action still at its keyboard-only default from before.
     fn fill_missing_bindings(&mut self) {
         for (action, codes) in default_bindings() {
-            self.input.bindings.entry(action).or_insert(codes);
+            let keys: Vec<String> = codes.iter().filter(|c| c.starts_with("Key:")).cloned().collect();
+            let saved = self.input.bindings.entry(action).or_insert_with(|| codes.clone());
+            if *saved == keys && keys != codes {
+                *saved = codes;
+            }
         }
     }
 
@@ -202,9 +267,51 @@ impl Config {
         self.systems.get(system_id)
     }
 
+    /// The settings a game plays with: its own over its system's.
+    pub fn game_settings(&self, system_id: &str, game: &str) -> BTreeMap<String, String> {
+        let mut all = self.systems.get(system_id).cloned().unwrap_or_default();
+        if let Some(own) = self.games.get(game) {
+            all.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        all
+    }
+
     /// Codes bound to `action`.
     pub fn bindings_for(&self, action: Action) -> &[String] {
         self.input.bindings.get(action.name()).map_or(&[], Vec::as_slice)
+    }
+
+    /// The profile a system's games use: a connected controller's own
+    /// profile, or else the one chosen for the system (`None`: Default).
+    pub fn profile_for(&self, system_id: &str, connected: &[String]) -> Option<&str> {
+        let by_device = self.input.profiles.iter().find(|(_, p)| p.device.as_ref().is_some_and(|d| connected.contains(d)));
+        by_device
+            .map(|(name, _)| name.as_str())
+            .or_else(|| self.chosen_profile(system_id))
+    }
+
+    /// The profile chosen for a system, if it still exists (`None`: Default).
+    pub fn chosen_profile(&self, system_id: &str) -> Option<&str> {
+        self.input.use_profile.get(system_id).map(String::as_str).filter(|n| self.input.profiles.contains_key(*n))
+    }
+
+    /// The bindings in force for a system's games: the shared ones, with the
+    /// system's own changes over them.
+    pub fn bindings_for_system(&self, system_id: &str) -> BTreeMap<String, Vec<String>> {
+        self.bindings_in(system_id, None)
+    }
+
+    /// The bindings for a system's games under a profile (`None`: Default).
+    pub fn bindings_in(&self, system_id: &str, profile: Option<&str>) -> BTreeMap<String, Vec<String>> {
+        let own = match profile {
+            Some(name) => self.input.profiles.get(name).and_then(|p| p.systems.get(system_id)),
+            None => self.input.systems.get(system_id),
+        };
+        let mut all = self.input.bindings.clone();
+        if let Some(own) = own {
+            all.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        all
     }
 }
 
@@ -220,12 +327,35 @@ mod tests {
     }
 
     #[test]
+    fn profiles_by_choice_or_by_controller() {
+        let mut cfg = Config::default();
+        let p = cfg.input.profiles.entry("Couch".into()).or_default();
+        p.systems.entry("gb".into()).or_default().insert("east".into(), vec!["Pad:North".into()]);
+        assert_eq!(cfg.profile_for("gb", &[]), None, "Default until chosen");
+        cfg.input.use_profile.insert("gb".into(), "Couch".into());
+        assert_eq!(cfg.profile_for("gb", &[]), Some("Couch"));
+        assert_eq!(cfg.bindings_in("gb", Some("Couch"))["east"], ["Pad:North"]);
+        assert_eq!(cfg.bindings_in("gb", Some("Couch"))["south"], ["Key:Z", "Pad:South"], "the rest shared");
+
+        // A controller's own profile wins while it's connected.
+        cfg.input.profiles.entry("Xbox".into()).or_default().device = Some("Xbox Wireless Controller".into());
+        assert_eq!(cfg.profile_for("gb", &["Xbox Wireless Controller".into()]), Some("Xbox"));
+        // A deleted profile falls back to Default.
+        cfg.input.profiles.remove("Couch");
+        assert_eq!(cfg.profile_for("gb", &[]), None);
+    }
+
+    #[test]
     fn round_trips_through_toml() {
         let mut cfg = Config::default();
         cfg.systems.entry("gb".into()).or_default().insert("palette".into(), "pocket".into());
         let touch = cfg.touch.entry("gb-landscape".into()).or_default();
         touch.scale = 1.25;
         touch.moved.insert("East".into(), [0.9, 0.5]);
+        let couch = cfg.input.profiles.entry("Couch".into()).or_default();
+        couch.device = Some("Xbox Wireless Controller".into());
+        couch.systems.entry("gb".into()).or_default().insert("east".into(), vec!["Pad:North".into()]);
+        cfg.input.use_profile.insert("gb".into(), "Couch".into());
         let text = toml::to_string_pretty(&cfg).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back, cfg);
@@ -239,6 +369,20 @@ mod tests {
         let cfg = Config::load_or_create(&path).unwrap();
         assert_eq!(cfg.bindings_for(Action::Start), ["Key:Space"]);
         assert!(!cfg.bindings_for(Action::Up).is_empty(), "missing actions get defaults");
+    }
+
+    #[test]
+    fn old_keyboard_only_hotkeys_get_controller_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let text = "[input.bindings]
+save_state = [\"Key:F5\"]
+load_state = [\"Key:F9\"]
+";
+        std::fs::write(&path, text).unwrap();
+        let cfg = Config::load_or_create(&path).unwrap();
+        assert_eq!(cfg.bindings_for(Action::SaveState), ["Key:F5", "Pad:Back+Pad:RightShoulder"]);
+        assert_eq!(cfg.bindings_for(Action::LoadState), ["Key:F9"], "changed by the user: kept");
     }
 
     #[test]

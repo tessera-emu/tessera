@@ -47,6 +47,14 @@ impl AudioOutput for Metered {
     fn resume(&mut self) {
         self.inner.resume();
     }
+
+    fn devices(&self) -> Vec<String> {
+        self.inner.devices()
+    }
+
+    fn use_device(&mut self, name: Option<&str>) {
+        self.inner.use_device(name);
+    }
 }
 
 /// Discards audio. Used when the platform's output can't be opened.

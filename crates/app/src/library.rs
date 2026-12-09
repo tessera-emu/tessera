@@ -68,6 +68,15 @@ pub trait GameFolders: Send + Sync {
     /// picker). The answer comes later, through
     /// [`changed`](GameFolders::changed).
     fn add_folder(&self) {}
+
+    /// The folders, as the user knows them, if the platform keeps them
+    /// (Android). Desktop folders come from the config instead.
+    fn names(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Stop using folder `index` (in [`names`](GameFolders::names)' order).
+    fn remove(&self, _index: usize) {}
 }
 
 /// Folders a listing visited, with their modification times then.
@@ -784,7 +793,7 @@ fn folder_system(folder: &str) -> Option<&'static str> {
 /// folder holds dozens). What's inside is checked when it's opened.
 fn probe(file: FoundFile) -> Option<Entry> {
     let system = match tessera_loader::SystemKind::from_file_name(&file.name) {
-        Some(tessera_loader::SystemKind::GameBoy) => "Game Boy",
+        Some(kind) => kind.label(),
         None if file.name.to_lowercase().ends_with(".zip") => match folder_system(&file.folder) {
             Some(system) => system,
             None if file.folder.is_empty() => "",

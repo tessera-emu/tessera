@@ -159,6 +159,7 @@ impl InputSource for DesktopInput {
             dropped,
             connected: std::mem::take(&mut self.connected),
             disconnected: std::mem::take(&mut self.disconnected),
+            controllers: self.pads.names(),
             touches,
             touch_began,
         }
@@ -184,6 +185,10 @@ fn sdl_key_name(code: KeyCode) -> Option<String> {
         K::Tab => "Tab",
         K::PageUp => "PageUp",
         K::PageDown => "PageDown",
+        K::Delete => "Delete",
+        K::Insert => "Insert",
+        K::Home => "Home",
+        K::End => "End",
         K::Space => "Space",
         K::ShiftLeft => "Left Shift",
         K::ShiftRight => "Right Shift",
@@ -233,6 +238,11 @@ mod tests {
     /// Every key the default bindings use must be produced from some winit
     /// key, under the same SDL name.
     #[test]
+    fn delete_resets_settings() {
+        assert_eq!(sdl_key_name(KeyCode::Delete).as_deref(), Some("Delete"));
+    }
+
+    #[test]
     fn default_key_bindings_are_reachable() {
         let all = [
             KeyCode::ArrowUp,
@@ -260,11 +270,18 @@ mod tests {
             KeyCode::F6,
             KeyCode::F7,
             KeyCode::F8,
+            KeyCode::F1,
+            KeyCode::F3,
+            KeyCode::F4,
+            KeyCode::F9,
+            KeyCode::F10,
+            KeyCode::F11,
+            KeyCode::Delete,
             KeyCode::F12,
         ];
         let produced: Vec<String> = all.into_iter().filter_map(sdl_key_name).collect();
         for (action, codes) in tessera_session::input::default_bindings() {
-            for code in codes {
+            for code in codes.iter().flat_map(|c| c.split('+')) {
                 if let Some(name) = code.strip_prefix("Key:") {
                     assert!(
                         produced.iter().any(|p| p == name),

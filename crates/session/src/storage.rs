@@ -29,6 +29,9 @@ pub struct Paths {
     pub dats: PathBuf,
     /// When each game was last played, and favourites.
     pub played: PathBuf,
+    /// Skins to choose from: `name.slint`, or `name/skin.slint` with the
+    /// pictures it uses.
+    pub skins: PathBuf,
 }
 
 impl Paths {
@@ -42,10 +45,128 @@ impl Paths {
             bios: data_dir.join("bios"),
             library_cache: data_dir.join("library.tsv"),
             library_ids: data_dir.join("library-ids.tsv"),
+            skins: data_dir.join("skins"),
             dats: data_dir.join("dats"),
             played: data_dir.join("played.tsv"),
         }
     }
+}
+
+impl Paths {
+    /// Keep saves, states and screenshots in `dir` (in `saves`, `states`
+    /// and `screenshots` folders there) instead of the data folder.
+    pub fn use_game_data_folder(&mut self, dir: &Path) {
+        self.saves = dir.join("saves");
+        self.states = dir.join("states");
+        self.screenshots = dir.join("screenshots");
+    }
+
+    /// The folder holding saves, states and screenshots.
+    pub fn game_data_folder(&self) -> PathBuf {
+        self.saves.parent().map_or_else(|| self.saves.clone(), Path::to_path_buf)
+    }
+}
+
+/// What moving the game data did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Moved {
+    /// Files now in the new folder.
+    pub moved: usize,
+    /// Files left where they were, because the new folder already had a
+    /// file of that name.
+    pub kept: usize,
+}
+
+/// Move saves, states and screenshots from `from`'s folders to `to`'s.
+/// Everything is copied first; only when every copy has worked are the
+/// originals removed, so a failure part way leaves them all where they
+/// were (and the copies made so far are removed again). A file already in
+/// the new folder wins: the old one stays where it was.
+pub fn move_game_data(from: &Paths, to: &Paths) -> std::io::Result<Moved> {
+    let pairs = [(&from.saves, &to.saves), (&from.states, &to.states), (&from.screenshots, &to.screenshots)];
+    let mut copied: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut kept = 0;
+    let mut result = Ok(());
+    'pairs: for (src_dir, dst_dir) in pairs {
+        if src_dir == dst_dir {
+            continue;
+        }
+        for src in files_under(src_dir) {
+            let Ok(rel) = src.strip_prefix(src_dir) else { continue };
+            let dst = dst_dir.join(rel);
+            if dst.exists() {
+                kept += 1;
+                continue;
+            }
+            let copy = dst.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::copy(&src, &dst));
+            match copy {
+                Ok(n) if std::fs::metadata(&src).is_ok_and(|m| m.len() == n) => copied.push((src, dst)),
+                Ok(_) => {
+                    let _ = std::fs::remove_file(&dst);
+                    result = Err(std::io::Error::other(format!("{} copied short", src.display())));
+                    break 'pairs;
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&dst);
+                    result = Err(std::io::Error::new(e.kind(), format!("{}: {e}", src.display())));
+                    break 'pairs;
+                }
+            }
+        }
+    }
+    if let Err(e) = result {
+        for (_, dst) in &copied {
+            let _ = std::fs::remove_file(dst);
+        }
+        return Err(e);
+    }
+    for (src, _) in &copied {
+        if let Err(e) = std::fs::remove_file(src) {
+            log::warn!("moved {}, but couldn't remove the original: {e}", src.display());
+        }
+    }
+    // Folders the move emptied go too (best effort; the top ones stay).
+    for (src_dir, _) in pairs {
+        for dir in dirs_under(src_dir).into_iter().rev() {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+    Ok(Moved { moved: copied.len(), kept })
+}
+
+/// Every file under `dir`, at any depth, sorted.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Every folder under `dir` (not `dir` itself), parents before children.
+fn dirs_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.push(path.clone());
+                stack.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// A save-state slot: numbered, or the automatic resume slot.
@@ -182,6 +303,33 @@ pub fn unwrap_state<'a>(system_id: &str, file: &'a [u8]) -> Result<&'a [u8], Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_data_moves_and_keeps_what_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Paths::new(dir.path(), &dir.path().join("old"));
+        let mut new = old.clone();
+        new.use_game_data_folder(&dir.path().join("new"));
+        assert_eq!(new.game_data_folder(), dir.path().join("new"));
+        let put = |p: &Path, text: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        put(&old.saves.join("Tetris.sav"), "old save");
+        put(&old.states.join("Tetris.slot1.state"), "state");
+        put(&old.screenshots.join("gb/Tetris-1.png"), "png");
+        put(&old.saves.join("Zelda.sav"), "old zelda");
+        put(&new.saves.join("Zelda.sav"), "new zelda");
+
+        let moved = move_game_data(&old, &new).unwrap();
+        assert_eq!(moved, Moved { moved: 3, kept: 1 });
+        assert_eq!(std::fs::read_to_string(new.saves.join("Tetris.sav")).unwrap(), "old save");
+        assert_eq!(std::fs::read_to_string(new.screenshots.join("gb/Tetris-1.png")).unwrap(), "png");
+        assert_eq!(std::fs::read_to_string(new.saves.join("Zelda.sav")).unwrap(), "new zelda");
+        assert!(!old.saves.join("Tetris.sav").exists());
+        assert!(!old.screenshots.join("gb").exists(), "emptied folders go");
+        assert_eq!(std::fs::read_to_string(old.saves.join("Zelda.sav")).unwrap(), "old zelda", "kept");
+    }
 
     #[test]
     fn file_names_are_sanitised() {

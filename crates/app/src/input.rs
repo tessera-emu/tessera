@@ -19,6 +19,8 @@ pub struct InputFrame {
     pub connected: Vec<String>,
     /// Controllers disconnected since the last poll, by name.
     pub disconnected: Vec<String>,
+    /// The controllers connected now, by name, however long they've been.
+    pub controllers: Vec<String>,
     /// Fingers on the screen now, in physical pixels from the window's
     /// top left.
     pub touches: Vec<(f32, f32)>,
