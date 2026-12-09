@@ -16,21 +16,57 @@ defaults:
     shell: bash
 
 jobs:
+  # Docs-only changes (Markdown anywhere, or anything under docs/) skip the
+  # builds. The jobs below still run and report success under their usual
+  # names, because main's ruleset requires those checks by name; only their
+  # steps are skipped, on an Ubuntu runner.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$PR_BASE" ]; then range="$PR_BASE...$PR_HEAD"; else range="$BEFORE..$GITHUB_SHA"; fi
+          # Anything unexpected (a new branch, a force-push) builds everything.
+          if ! files=$(git diff --name-only "$range" 2>/dev/null) || [ -z "$files" ]; then
+            code=true
+          elif grep -qvE '(\.md$|^docs/)' <<< "$files"; then
+            code=true
+          else
+            code=false
+          fi
+          echo "Changed files:"; echo "$files"
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test:
     name: test (${{ matrix.os }})
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # A docs-only run skips every step, so it takes a cheap Ubuntu runner
+    # instead of waiting for a macOS or Windows one; the check keeps its name.
+    runs-on: ${{ needs.changes.outputs.code == 'true' && matrix.os || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
       - uses: dtolnay/rust-toolchain@stable
+        if: needs.changes.outputs.code == 'true'
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.code == 'true'
       - name: Install Slint and SDL3 build deps (Linux)
-        if: runner.os == 'Linux'
+        if: needs.changes.outputs.code == 'true' && runner.os == 'Linux'
         # SDL3: package list from its docs/README-linux.md (Ubuntu section),
         # for the prototypes. Slint (crates/app): fontconfig.
         run: |
@@ -44,39 +80,51 @@ jobs:
             libdbus-1-dev libibus-1.0-dev libudev-dev \
             libfontconfig1-dev
       - name: Test portable crates
+        if: needs.changes.outputs.code == 'true'
         run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android
       - name: Build desktop frontend
+        if: needs.changes.outputs.code == 'true'
         run: .github/scripts/annotate-on-failure.sh "Desktop build failed" cargo build -p tessera-desktop
       - name: Clippy
+        if: needs.changes.outputs.code == 'true'
         run: .github/scripts/annotate-on-failure.sh "Clippy failed" cargo clippy --workspace --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android -- -D warnings
 
   android:
     name: android (APK)
+    needs: changes
     # build-apk.ps1 drives the SDK's Windows tools (aapt2.exe, d8.bat, ...),
     # so CI builds the APK the same way a developer does.
-    runs-on: windows-latest
+    runs-on: ${{ needs.changes.outputs.code == 'true' && 'windows-latest' || 'ubuntu-latest' }}
     env:
       # The NDK used locally; r28+ links for 16 KB pages, which the script
       # checks. Pinned so the runner image's default NDK can't change it.
       NDK_VERSION: 29.0.14206865
     steps:
       - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
       - uses: dtolnay/rust-toolchain@stable
+        if: needs.changes.outputs.code == 'true'
         with:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.code == 'true'
       - uses: actions/setup-java@v5
+        if: needs.changes.outputs.code == 'true'
         with:
           distribution: temurin
           java-version: 21
       - name: Install the NDK
+        if: needs.changes.outputs.code == 'true'
         run: |
           echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
       - run: cargo install cargo-ndk --locked
+        if: needs.changes.outputs.code == 'true'
       - name: Build the APK
+        if: needs.changes.outputs.code == 'true'
         run: .github/scripts/annotate-on-failure.sh "Android APK build failed" powershell -NoProfile -ExecutionPolicy Bypass -File frontends/android/build-apk.ps1 -Release -NoRun
       - name: Upload the APK
+        if: needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v5
         with:
           name: tessera-android
