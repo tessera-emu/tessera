@@ -52,6 +52,48 @@ GPUs: H700 and RK3326 have a Mali-G31 (Bifrost); RK3566 has a Mali-G52
    for this reason; `cargo zigbuild` can target an older glibc from any
    host).
 
+## Similar projects to learn from
+
+No PortMaster port is quite like Tessera, but the engine ports come close:
+one player program with its own interface that runs content the user
+supplies.
+
+- **ScummVM**: the best model. One program runs many "systems" (adventure
+  game engines), has its own launcher and uses game data the user brings,
+  the same shape as Tessera. ROCKNIX lists it with its engines.
+- **EasyRPG, Pico-8, TIC-80, LÖVE**: players for RPG Maker games, fantasy
+  consoles and Lua games. PortMaster ships an aarch64 build of every major
+  LÖVE version, and many "game" entries are packaging around these engines.
+- **Moonlight**: a true app (a game-streaming client), listed under Apps
+  next to PortMaster itself on CrossMix-OS. ROCKNIX also lists a media
+  player and a music player under "Other".
+
+Outside PortMaster:
+
+- **[Ruffle-Handheld](https://github.com/SilverPsychoo/Ruffle-Handheld)**:
+  Ruffle (a Flash emulator written in Rust) packaged for these systems. Its
+  muOS issue, a "kmsdrm not available" panic fixed by switching SDL to the
+  Mali video driver, is the exact problem Tessera would hit.
+- **[Halo CE on the RG35XX H](https://github.com/kirklandsig/halo-ce-anbernic-rg35xx)**:
+  a native H700 port under Knulli that routes SDL3 calls through the
+  system's own SDL2 to reach the Mali framebuffer.
+
+No PortMaster port written in Rust turned up, but a port is a shell script
+that launches a binary, so the language doesn't matter.
+
+## Distribution routes
+
+- **PortMaster** (see the
+  [PortMaster-New repo](https://github.com/PortsMaster/PortMaster-New) and
+  the [packaging guide](https://portmaster.games/packaging.html)): each port
+  is a folder with `port.json`, a launch script, a README, a screenshot and
+  the port's files. Copy the layout from the ScummVM or LÖVE entries.
+- **Bundled with a system**: most emulators on these devices don't come
+  through PortMaster at all; the systems ship them. ArkOS and ROCKNIX
+  include standalone emulators (PPSSPP and others) next to RetroArch. Once
+  Tessera is stable, getting it packaged into ROCKNIX or Knulli as a
+  standalone emulator would reach more people than PortMaster.
+
 ## Screen sizes
 
 Most of these devices are 640×480 (RG35XX family, RG40XX, RG353), which the
@@ -87,6 +129,13 @@ would need a square variant.
 - ArkOS: [dArkOS v04232026 (Vulkan on RK3566)](https://newreleases.io/project/github/christianhaitian/dArkOS/release/v04232026)
 - Slint: [LinuxKMS backend](https://docs.slint.dev/latest/docs/slint/guide/backends-and-renderers/backend_linuxkms/),
   [backends and renderers](https://docs.slint.dev/latest/docs/slint/guide/backends-and-renderers/backends_and_renderers/)
-- PortMaster: [build environments](https://portmaster.games/build-environments.html)
+- PortMaster: [build environments](https://portmaster.games/build-environments.html),
+  [porting guide](https://portmaster.games/porting.html),
+  [packaging guide](https://portmaster.games/packaging.html),
+  [PortMaster-New repo](https://github.com/PortsMaster/PortMaster-New),
+  [legacy ports list](https://github.com/PortsMaster/PortMaster-Releases/blob/main/ports.md)
+- Ports and apps on these systems: [ROCKNIX ports page](https://rocknix.org/systems/ports/),
+  [CrossMix-OS PortMaster page](https://github.com/cizia64/CrossMix-OS/wiki/PortMaster),
+  [ArkOS emulators and ports](https://github.com/christianhaitian/arkos/wiki/ArkOS-Emulators-and-Ports-information)
 - Anbernic: [store listing (Linux 64-bit)](https://anbernic.com/en-de),
   [community stock-OS modifications](https://newreleases.io/project/github/cbepx-me/Anbernic-H700-RG-xx-StockOS-Modification/release/20260826)
