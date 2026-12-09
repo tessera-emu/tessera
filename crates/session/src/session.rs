@@ -349,6 +349,11 @@ impl Session {
         self.notify(if self.paused { "Paused" } else { "Resumed" });
     }
 
+    /// Whether the game is running backwards.
+    pub fn rewinding(&self) -> bool {
+        self.rewinding
+    }
+
     pub fn set_rewinding(&mut self, on: bool) {
         if on && self.rewind.len() <= 1 {
             if self.config.emulation.rewind_seconds == 0 {

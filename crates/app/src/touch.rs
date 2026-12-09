@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use tessera_core::{Button, InputState};
+use tessera_session::input::Action;
 
 /// What a control is, which decides its shape and how it's pressed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,6 +43,8 @@ pub struct Control {
     pub kind: Kind,
     /// The button it presses; `Up` for the d-pad, which presses all four.
     pub button: Button,
+    /// Instead of a button, the hotkey it holds (rewind, fast-forward).
+    pub hotkey: Option<Action>,
     /// The label printed on the original controller.
     pub label: String,
     pub x: f32,
@@ -64,6 +67,17 @@ pub struct Pressed {
     /// right are positive).
     pub dx: f32,
     pub dy: f32,
+}
+
+/// What the fingers on the gamepad do.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Touched {
+    /// The buttons pressed.
+    pub state: InputState,
+    /// The hotkeys held (rewind, fast-forward).
+    pub hotkeys: Vec<Action>,
+    /// How each control looks.
+    pub looks: Vec<Pressed>,
 }
 
 /// A rectangle in logical pixels: x, y, width, height.
@@ -123,6 +137,7 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
         out.push(Control {
             kind: Kind::DPad,
             button: Button::Up,
+            hotkey: None,
             label: String::new(),
             x: left_x - dpad_size / 2.0,
             y: cluster_y - dpad_size / 2.0,
@@ -155,6 +170,7 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
         out.push(Control {
             kind: Kind::Round,
             button: *b,
+            hotkey: None,
             label: label(*b),
             x: right_x + ox - round / 2.0,
             y: cluster_y + oy - round / 2.0,
@@ -175,6 +191,7 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
             out.push(Control {
                 kind: Kind::Pill,
                 button: b,
+                hotkey: None,
                 label: label(b),
                 x: cx - pill_w / 2.0,
                 y: pills_y - pill_h / 2.0,
@@ -191,6 +208,7 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
             out.push(Control {
                 kind: Kind::Shoulder,
                 button: b,
+                hotkey: None,
                 label: label(b),
                 x: if left { 0.3 * u } else { w - 0.3 * u - sh_w },
                 y: 0.3 * u,
@@ -199,13 +217,42 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
             });
         }
     }
+
+    // Rewind and fast-forward, held like the triggers: in the top corners
+    // beside the picture (under the shoulders if there are any), or at the
+    // ends of the Select and Start row under it.
+    let top = if !beside {
+        pills_y - pill_h / 2.0
+    } else if has(Button::L1) || has(Button::R1) {
+        0.6 * u + sh_h
+    } else {
+        // Clear of the frame-rate counter and any camera cutout.
+        0.9 * u
+    };
+    for (action, label, left) in [
+        (Action::Rewind, "\u{25C0}\u{25C0}", true),
+        (Action::FastForward, "\u{25B6}\u{25B6}", false),
+    ] {
+        out.push(Control {
+            kind: Kind::Pill,
+            button: Button::Home,
+            hotkey: Some(action),
+            label: label.into(),
+            x: if left { 0.3 * u } else { w - 0.3 * u - pill_w },
+            y: top,
+            width: pill_w,
+            height: pill_h,
+        });
+    }
     out
 }
 
-/// The name a control's place is saved under: `dpad`, or the button.
+/// The name a control's place is saved under: `dpad`, the hotkey's
+/// name (`rewind`), or the button.
 pub fn key(c: &Control) -> String {
-    match c.kind {
-        Kind::DPad => "dpad".into(),
+    match (c.kind, c.hotkey) {
+        (Kind::DPad, _) => "dpad".into(),
+        (_, Some(action)) => action.name().into(),
         _ => format!("{:?}", c.button),
     }
 }
@@ -246,9 +293,11 @@ pub fn hit(controls: &[Control], x: f32, y: f32) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
-/// The buttons `touches` press (logical pixels), and how each control looks.
-pub fn press(controls: &[Control], touches: &[(f32, f32)]) -> (InputState, Vec<Pressed>) {
+/// What fingers at `touches` (logical pixels) do: the buttons they press,
+/// the hotkeys they hold, and how each control looks.
+pub fn press(controls: &[Control], touches: &[(f32, f32)]) -> Touched {
     let mut state = InputState::default();
+    let mut hotkeys = Vec::new();
     let mut looks = vec![Pressed::default(); controls.len()];
     for &(tx, ty) in touches {
         // Each finger presses the control it's nearest the middle of, so
@@ -275,12 +324,21 @@ pub fn press(controls: &[Control], touches: &[(f32, f32)]) -> (InputState, Vec<P
             if dx != 0.0 || dy != 0.0 {
                 looks[i] = Pressed { on: true, dx, dy };
             }
+        } else if let Some(action) = c.hotkey {
+            if !hotkeys.contains(&action) {
+                hotkeys.push(action);
+            }
+            looks[i].on = true;
         } else {
             state.set(c.button, true);
             looks[i].on = true;
         }
     }
-    (state, looks)
+    Touched {
+        state,
+        hotkeys,
+        looks,
+    }
 }
 
 /// How far a touch is from the control's centre, as a share of its size,
@@ -302,7 +360,7 @@ fn dpad_direction(dx: f32, dy: f32, radius: f32) -> (f32, f32) {
     if (dx * dx + dy * dy).sqrt() < radius * 0.2 {
         return (0.0, 0.0);
     }
-    // Eight 45° sectors, starting with right.
+    // Eight 45Â° sectors, starting with right.
     let angle = dy.atan2(dx).to_degrees();
     let sector = ((angle + 22.5).rem_euclid(360.0) / 45.0) as i32;
     match sector {
@@ -342,9 +400,13 @@ mod tests {
 
     #[test]
     fn a_landscape_screen_puts_the_controls_beside_the_picture() {
-        // 960 × 540 with a 600-wide picture in the middle.
+        // 960 Ã 540 with a 600-wide picture in the middle.
         let c = layout(GB, (960.0, 540.0), (180.0, 0.0, 600.0, 540.0));
-        assert_eq!(c.len(), 5, "d-pad, A, B, Select, Start");
+        assert_eq!(
+            c.len(),
+            7,
+            "d-pad, A, B, Select, Start, rewind, fast-forward"
+        );
         let dpad = find(&c, Button::Up);
         assert!(dpad.x + dpad.width <= 180.0, "left of the picture");
         for b in [Button::East, Button::South] {
@@ -372,7 +434,7 @@ mod tests {
     fn fingers_press_what_they_touch() {
         let c = layout(GB, (960.0, 540.0), (180.0, 0.0, 600.0, 540.0));
         let a = centre_of(find(&c, Button::East));
-        let (state, looks) = press(&c, &[a]);
+        let Touched { state, looks, .. } = press(&c, &[a]);
         assert!(state.is_pressed(Button::East) && !state.is_pressed(Button::South));
         assert!(looks.iter().filter(|p| p.on).count() == 1);
 
@@ -381,15 +443,23 @@ mod tests {
         let (cx, cy) = centre_of(dpad);
         let r = dpad.width / 2.0;
         let start = centre_of(find(&c, Button::Start));
-        let (state, _) = press(&c, &[(cx - r * 0.5, cy - r * 0.5), start]);
+        let Touched { state, .. } = press(&c, &[(cx - r * 0.5, cy - r * 0.5), start]);
         for b in [Button::Up, Button::Left, Button::Start] {
             assert!(state.is_pressed(b), "{b:?}");
         }
         assert!(!state.is_pressed(Button::Down) && !state.is_pressed(Button::Right));
 
         // The middle of the d-pad and empty screen press nothing.
-        let (state, _) = press(&c, &[(cx, cy), (480.0, 270.0)]);
+        let Touched { state, .. } = press(&c, &[(cx, cy), (480.0, 270.0)]);
         assert_eq!(state, InputState::default());
+
+        // Rewind is held, not pressed: it's no game button.
+        let rewind = c.iter().find(|c| c.hotkey == Some(Action::Rewind)).unwrap();
+        assert!(rewind.x < 180.0 && rewind.y < 100.0, "top left");
+        let t = press(&c, &[centre_of(rewind), a]);
+        assert_eq!(t.hotkeys, [Action::Rewind]);
+        assert!(t.state.is_pressed(Button::East) && !t.state.is_pressed(Button::Home));
+        assert_eq!(key(rewind), "rewind");
     }
 
     #[test]

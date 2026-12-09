@@ -37,6 +37,8 @@ pub struct General {
     pub library_view: LibraryView,
     /// Show the frame rate and speed while a game plays.
     pub show_fps: bool,
+    /// Rewind and fast-forward buttons on the on-screen gamepad.
+    pub touch_speed_buttons: bool,
 }
 
 /// One arrangement of the on-screen gamepad.
@@ -108,7 +110,7 @@ pub struct Input {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true }
     }
 }
 

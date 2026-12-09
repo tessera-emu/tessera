@@ -213,6 +213,8 @@ struct State {
     touch_laid_out_for: Option<[f32; 6]>,
     /// How the controls looked when last sent to the skin.
     touch_looks: Vec<touch::Pressed>,
+    /// The hotkeys held on the gamepad (rewind, fast-forward).
+    touch_hotkeys: Vec<Action>,
     /// The screen has been touched this run: the pause menu offers to
     /// arrange the gamepad.
     touch_used: bool,
@@ -342,6 +344,7 @@ pub fn run(platform: Platform) -> Result<()> {
         touch_controls: Vec::new(),
         touch_laid_out_for: None,
         touch_looks: Vec::new(),
+        touch_hotkeys: Vec::new(),
         touch_used: false,
         arranging: false,
         drag: None,
@@ -616,8 +619,9 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
 
     let touched = update_touch(st, ui, &frame);
+    touch_hotkeys(st, &touched.hotkeys);
     st.pad = if st.screen == Screen::Playing {
-        merge(pad, touched)
+        merge(pad, touched.state)
     } else {
         InputState::default()
     };
@@ -807,8 +811,8 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
 }
 
 /// The on-screen gamepad: show or hide it, lay it out for the window and
-/// the picture, and return the buttons the fingers on it press.
-fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> InputState {
+/// the picture, and return what the fingers on it do.
+fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> touch::Touched {
     if frame.touch_began {
         st.touch_visible = true;
         st.touch_used = true;
@@ -819,9 +823,14 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> I
     }
     let shown = (st.touch_visible && st.screen == Screen::Playing) || st.arranging;
     skin::set_if_changed(ui, "touch-visible", Value::Bool(shown));
+    skin::set_if_changed(
+        ui,
+        "touch-speed-buttons",
+        Value::Bool(st.config.general.touch_speed_buttons),
+    );
     let Some(session) = st.session.as_ref().filter(|_| shown) else {
         st.drag = None;
-        return InputState::default();
+        return touch::Touched::default();
     };
 
     let window = ui.window();
@@ -846,6 +855,9 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> I
     let mut relaid = st.touch_laid_out_for != Some(key);
     if relaid {
         st.touch_controls = touch::layout(session.info().buttons, screen, picture);
+        if !st.config.general.touch_speed_buttons {
+            st.touch_controls.retain(|c| c.hotkey.is_none());
+        }
         if let Some(arranged) = st.config.touch.get(&touch_key(session, screen)) {
             touch::arrange(
                 &mut st.touch_controls,
@@ -862,21 +874,24 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> I
         .iter()
         .map(|&(x, y)| (x / sf, y / sf))
         .collect();
-    let (pressed, looks) = if st.arranging {
+    let mut touched = if st.arranging {
         relaid |= drag_control(st, &fingers, frame.touch_began, screen);
         let mut looks = vec![touch::Pressed::default(); st.touch_controls.len()];
         if let Some((i, _)) = st.drag {
             looks[i].on = true;
         }
-        (InputState::default(), looks)
+        touch::Touched {
+            looks,
+            ..Default::default()
+        }
     } else {
         touch::press(&st.touch_controls, &fingers)
     };
-    if relaid || looks != st.touch_looks {
+    if relaid || touched.looks != st.touch_looks {
         let controls: Vec<Value> = st
             .touch_controls
             .iter()
-            .zip(&looks)
+            .zip(&touched.looks)
             .map(|(c, p)| skin::touch_control(c, p))
             .collect();
         skin::set(
@@ -884,9 +899,26 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> I
             "touch-controls",
             Value::Model(ModelRc::new(VecModel::from(controls))),
         );
-        st.touch_looks = looks;
+        st.touch_looks = std::mem::take(&mut touched.looks);
     }
-    pressed
+    touched
+}
+
+/// Rewind and fast-forward held on the gamepad: tell the session when
+/// they start and stop, as the triggers do.
+fn touch_hotkeys(st: &mut State, held: &[Action]) {
+    if held == st.touch_hotkeys.as_slice() {
+        return;
+    }
+    if let Some(s) = st.session.as_mut() {
+        for &a in st.touch_hotkeys.iter().filter(|a| !held.contains(a)) {
+            s.hotkey(a, false);
+        }
+        for &a in held.iter().filter(|a| !st.touch_hotkeys.contains(a)) {
+            s.hotkey(a, true);
+        }
+    }
+    st.touch_hotkeys = held.to_vec();
 }
 
 /// Where the arrangement for this game's system and the screen's shape is
@@ -953,6 +985,7 @@ fn arrange_touch(st: &mut State, what: &str, screen: (f32, f32)) {
         "reset" => {
             st.config.touch.remove(&key);
         }
+        "speed" => st.config.general.touch_speed_buttons ^= true,
         _ => return,
     }
     save_config(st);
@@ -1008,7 +1041,12 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
         Some((t0, f0)) if now.duration_since(t0) >= FPS_INTERVAL => {
             let secs = now.duration_since(t0).as_secs_f64();
             let fps = frames.saturating_sub(f0) as f64 / secs;
-            let text = fps_text(fps, s.info().frame_rate);
+            // Frames run backwards aren't counted: say so rather than 0.
+            let text = if s.rewinding() {
+                "Rewinding".to_string()
+            } else {
+                fps_text(fps, s.info().frame_rate)
+            };
             skin::set_if_changed(ui, "stats", Value::String(text.into()));
             st.fps_since = Some((now, frames));
         }

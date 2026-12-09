@@ -72,11 +72,14 @@ combo: `"Pad:Back+Pad:North"` acts while every part is held, and its
 buttons don't also act on their own meanwhile.
 
 On a touch screen, touching the game shows an on-screen gamepad laid out
-for the system (a d-pad, the face buttons, Select and Start), beside the
-picture in landscape and under it in portrait; pressing a key or a
+for the system (a d-pad, the face buttons, Select and Start, and rewind
+and fast-forward, held like the triggers), beside the picture in
+landscape and under it in portrait; pressing a key or a
 controller button hides it again. Several fingers work at once. Touch
 controls in the pause menu lets you drag its controls where you want them
-and make them bigger or smaller, kept per system and orientation. On
+and make them bigger or smaller, kept per system and orientation, and
+turns the rewind and fast-forward buttons off if you'd rather not have
+them (the ◀◀ ▶▶ chip). On
 desktop, `TESSERA_MOUSE_TOUCH=1` makes the mouse a finger, for trying it.
 
 Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on

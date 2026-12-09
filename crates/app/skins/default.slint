@@ -202,7 +202,8 @@ export component App inherits Window {
     in property <[TouchControl]> touch-controls;  // the on-screen gamepad, in logical pixels
     in property <bool> touch-visible;     // show it (a touch shows it; keys or a controller hide it)
     in property <bool> touch-arranging;   // the player is arranging it, from the pause menu
-    callback touch-arrange(string);       // "smaller", "larger", "reset" or "done"
+    in property <bool> touch-speed-buttons; // the rewind and fast-forward buttons are on
+    callback touch-arrange(string);       // "smaller", "larger", "speed" (rewind and fast-forward on or off), "reset" or "done"
     in property <int> library-view;       // 0 grid, 1 list
     callback view-clicked(int);
     in property <[string]> systems;       // the filter's choices, "All" first
@@ -471,6 +472,7 @@ export component App inherits Window {
                 alignment: center;
                 Chip { label: "Smaller"; clicked => { root.touch-arrange("smaller"); } }
                 Chip { label: "Larger"; clicked => { root.touch-arrange("larger"); } }
+                Chip { label: "◀◀ ▶▶"; on: touch-speed-buttons; clicked => { root.touch-arrange("speed"); } }
                 Chip { label: "Reset"; clicked => { root.touch-arrange("reset"); } }
                 Chip { label: "Done"; on: true; clicked => { root.touch-arrange("done"); } }
             }
