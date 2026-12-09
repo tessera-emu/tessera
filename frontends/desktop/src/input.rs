@@ -62,6 +62,11 @@ impl SdlInput {
         }
     }
 
+    /// The names of the gamepads open now.
+    pub fn names(&self) -> Vec<String> {
+        self.pads.iter().map(|p| p.name().unwrap_or_else(|| "Controller".into())).collect()
+    }
+
     /// Close a gamepad that was unplugged. Returns its name.
     pub fn gamepad_removed(&mut self, id: JoystickId) -> Option<String> {
         let i = self.pads.iter().position(|p| p.id().ok() == Some(id))?;

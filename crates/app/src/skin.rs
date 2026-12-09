@@ -253,11 +253,13 @@ pub fn game(title: &str, system: &str, thumb: Image) -> Value {
     ]))
 }
 
-/// A `SettingRow` for the skin's `settings-rows`.
-pub fn setting_row(label: &str, value: &str) -> Value {
+/// A `SettingRow` for the skin's `settings-rows`: `steps` when Left and
+/// Right move its value through choices or a range.
+pub fn setting_row(label: &str, value: &str, steps: bool) -> Value {
     Value::Struct(Struct::from_iter([
         ("label".to_string(), Value::String(label.into())),
         ("value".to_string(), Value::String(value.into())),
+        ("steps".to_string(), Value::Bool(steps)),
     ]))
 }
 

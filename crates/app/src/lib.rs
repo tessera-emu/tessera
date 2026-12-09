@@ -22,11 +22,13 @@ use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use slint_interpreter::{ComponentInstance, Value};
 use tessera_core::InputState;
+use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{Config, InputMapper, LibraryView, Notice, SLOT_COUNT, Session, Status};
 
 mod audio;
+mod bindings;
 mod browse;
 mod game_pass;
 pub mod gpu;
@@ -297,6 +299,14 @@ struct State {
     settings_events: Vec<SettingsEvent>,
     /// The audio devices offered, listed when the settings open.
     audio_devices: Vec<String>,
+    /// Waiting for a key or button to bind, on a bindings page.
+    capture: Option<bindings::Capture>,
+    /// Delete this profile was pressed once: the next press deletes it.
+    confirm_delete: bool,
+    /// The controllers connected, by name.
+    controllers: Vec<String>,
+    /// The profile the running game's bindings come from (`None`: Default).
+    active_profile: Option<String>,
     /// The window size the menu's labels were made for.
     menu_window_size: (u32, u32),
     /// The user asked to open a file: the input timer asks for it once the
@@ -435,6 +445,10 @@ pub fn run(platform: Platform) -> Result<()> {
         settings_from: Screen::Library,
         settings_events: Vec::new(),
         audio_devices: Vec::new(),
+        capture: None,
+        confirm_delete: false,
+        controllers: Vec::new(),
+        active_profile: None,
         hold_size_until: None,
         want_file: false,
         library_events: Vec::new(),
@@ -665,6 +679,11 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     for name in &frame.disconnected {
         toast(st, format!("{name} disconnected"));
     }
+    // A controller with its own profile brings it in, or takes it out.
+    if frame.controllers != st.controllers {
+        st.controllers = frame.controllers.clone();
+        rebuild_mapper(st);
+    }
     // A game file dropped on the window starts, in place of any running.
     if let Some(path) = frame.dropped.first() {
         open_file(st, ui, path);
@@ -685,6 +704,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let mut actions = st.nav.update(nav_codes, frame.left_stick, now);
     let (mut pad, hotkeys) = st.mapper.update(codes());
     if st.window.is_some()
+        && st.capture.is_none()
         && hotkeys
             .iter()
             .any(|e| e.action == Action::Fullscreen && e.pressed)
@@ -748,7 +768,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
             }
         }
         Screen::Paused => paused_input(st, ui, &mut actions),
-        Screen::Settings => settings_input(st, ui, &actions),
+        Screen::Settings => settings_input(st, ui, &actions, &frame, now),
     }
 
     if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
@@ -1499,6 +1519,84 @@ enum SettingsEvent {
     Step(usize, bool),
 }
 
+/// A page of the settings screen: settings to step through, or bindings.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SettingsPage {
+    Options(settings::Page),
+    /// A system's controls.
+    Controls(SystemKind),
+    Hotkeys,
+}
+
+fn settings_pages() -> Vec<SettingsPage> {
+    let mut pages: Vec<SettingsPage> = settings::Page::ALL
+        .iter()
+        .map(|p| SettingsPage::Options(*p))
+        .collect();
+    pages.extend(SystemKind::ALL.iter().map(|k| SettingsPage::Controls(*k)));
+    pages.push(SettingsPage::Hotkeys);
+    pages
+}
+
+fn page_title(page: SettingsPage) -> String {
+    match page {
+        SettingsPage::Options(p) => p.title().into(),
+        // With one system, its controls are just "Controls".
+        SettingsPage::Controls(_) if SystemKind::ALL.len() == 1 => "Controls".into(),
+        SettingsPage::Controls(k) => format!("{} controls", k.info().name),
+        SettingsPage::Hotkeys => "Hotkeys".into(),
+    }
+}
+
+fn current_page(st: &State) -> SettingsPage {
+    let pages = settings_pages();
+    pages[st.settings_page.min(pages.len() - 1)]
+}
+
+/// A row of a bindings page.
+#[derive(Clone, Debug, PartialEq)]
+enum BindRow {
+    /// Which profile the system's games use.
+    Profile,
+    /// The controller the profile is tied to.
+    Device,
+    NewProfile,
+    DeleteProfile,
+    Bind(bindings::Row),
+}
+
+/// A bindings page: its rows, and whose bindings they show.
+struct BindPage {
+    rows: Vec<BindRow>,
+    /// The system (with its name), or `None` for the hotkeys.
+    system: Option<(&'static str, &'static str)>,
+    /// The profile being shown (`None`: Default).
+    profile: Option<String>,
+}
+
+impl BindPage {
+    fn scope(&self) -> bindings::Scope<'_> {
+        match self.system {
+            Some((id, _)) => bindings::Scope::System {
+                id,
+                profile: self.profile.as_deref(),
+            },
+            None => bindings::Scope::Shared,
+        }
+    }
+
+    /// The actions bound on the page, which one press mustn't share.
+    fn actions(&self) -> Vec<Action> {
+        self.rows
+            .iter()
+            .filter_map(|r| match r {
+                BindRow::Bind(b) => Some(b.action),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// Whether the skin has a settings screen.
 fn has_settings(ui: &ComponentInstance) -> bool {
     ui.get_property("settings-rows").is_ok()
@@ -1509,19 +1607,59 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_from = from;
     st.settings_item = 0;
     st.settings_events.clear();
+    st.capture = None;
+    st.confirm_delete = false;
     st.audio_devices = st.audio.devices();
     st.screen = Screen::Settings;
-    let pages: Vec<String> = settings::Page::ALL
-        .iter()
-        .map(|p| p.title().to_string())
-        .collect();
+    let pages: Vec<String> = settings_pages().into_iter().map(page_title).collect();
     skin::set(ui, "settings-pages", skin::strings(&pages));
     show_settings(st, ui);
 }
 
-/// The page's entries, for this platform.
+/// The page's entries, for this platform; none on a bindings page.
 fn settings_entries(st: &State) -> Vec<&'static settings::Entry> {
-    settings::entries(settings::Page::ALL[st.settings_page], &settings_context(st))
+    match current_page(st) {
+        SettingsPage::Options(page) => settings::entries(page, &settings_context(st)),
+        _ => Vec::new(),
+    }
+}
+
+/// The page's rows, if it's a bindings page: a system's controls, with its
+/// profile first, or the hotkeys.
+fn binding_page(st: &State) -> Option<BindPage> {
+    match current_page(st) {
+        SettingsPage::Controls(kind) => {
+            let info = kind.info();
+            let profile = st.config.chosen_profile(info.id).map(str::to_string);
+            let mut rows = vec![BindRow::Profile];
+            if profile.is_some() {
+                rows.push(BindRow::Device);
+            }
+            rows.extend(bindings::control_rows(&info).into_iter().map(BindRow::Bind));
+            rows.push(BindRow::NewProfile);
+            if profile.is_some() {
+                rows.push(BindRow::DeleteProfile);
+            }
+            Some(BindPage {
+                rows,
+                system: Some((info.id, info.name)),
+                profile,
+            })
+        }
+        SettingsPage::Hotkeys => Some(BindPage {
+            rows: bindings::hotkey_rows(st.window.is_some())
+                .into_iter()
+                .map(BindRow::Bind)
+                .collect(),
+            system: None,
+            profile: None,
+        }),
+        SettingsPage::Options(_) => None,
+    }
+}
+
+fn settings_rows_len(st: &State) -> usize {
+    binding_page(st).map_or_else(|| settings_entries(st).len(), |p| p.rows.len())
 }
 
 /// What the settings depend on besides the config.
@@ -1532,18 +1670,142 @@ fn settings_context(st: &State) -> settings::Context<'_> {
     }
 }
 
-/// Put the page, its entries and the selected one's help in the skin.
-fn show_settings(st: &State, ui: &ComponentInstance) {
-    let entries = settings_entries(st);
-    let rows: Vec<Value> = entries
-        .iter()
-        .map(|e| {
-            skin::setting_row(
-                e.label,
-                &settings::shown(e, &st.config, &settings_context(st)),
+/// A bindings row's value as shown, whether Left and Right step it, and its
+/// help.
+fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (String, bool, String) {
+    let profile = page.profile.as_deref().unwrap_or("Default");
+    let (id, system) = page.system.unwrap_or(("", ""));
+    match &page.rows[i] {
+        BindRow::Profile => {
+            let active = st.config.profile_for(id, &st.controllers);
+            let note = if active != page.profile.as_deref() {
+                format!(
+                    " In use now: {} (its controller is connected).",
+                    active.unwrap_or("Default")
+                )
+            } else {
+                String::new()
+            };
+            (
+                profile.to_string(),
+                true,
+                format!(
+                    "Which bindings {system} games use: Default, or a profile you've made. \
+                     A profile tied to a controller is used instead while it's connected.{note}"
+                ),
             )
-        })
-        .collect();
+        }
+        BindRow::Device => {
+            let device = page
+                .profile
+                .as_ref()
+                .and_then(|p| st.config.input.profiles.get(p)?.device.clone());
+            (
+                device.unwrap_or_else(|| "Any controller".into()),
+                true,
+                "Use this profile whenever this controller is connected, whatever profile \
+                 the games would use otherwise. Connected controllers are listed."
+                    .into(),
+            )
+        }
+        BindRow::NewProfile => (
+            "Make".into(),
+            false,
+            format!("Make a new profile from the bindings shown, and use it for {system} games."),
+        ),
+        BindRow::DeleteProfile => (
+            if st.confirm_delete {
+                "Press again to delete".into()
+            } else {
+                "Delete".into()
+            },
+            false,
+            format!("Delete {profile}. {system} games go back to Default."),
+        ),
+        BindRow::Bind(row) => {
+            let value = match &st.capture {
+                Some(cap) if cap.row == i => "Press…".to_string(),
+                _ => {
+                    let mut codes = bindings::bound(&st.config, page.scope(), row.action);
+                    let mut pads_only = false;
+                    // Without a desktop, keys are kept (for a keyboard plugged in)
+                    // but only controller bindings are shown.
+                    if st.window.is_none() {
+                        codes.retain(|c| c.starts_with("Pad:"));
+                        // All of them are: no need to say so.
+                        pads_only = true;
+                    }
+                    let shown = bindings::describe(&codes);
+                    if pads_only {
+                        shown.replace("Pad ", "")
+                    } else {
+                        shown
+                    }
+                }
+            };
+            let help = match &st.capture {
+                Some(cap) => format!(
+                    "Press a key or button for {}, or two together for a combo. \
+                     Stops in {} s if nothing is pressed.",
+                    row.label,
+                    cap.seconds_left(now)
+                ),
+                None if page.system.is_some() => format!(
+                    "A, Enter or a click to change it; X or Delete puts back the default. \
+                     For {system} games, in the {profile} profile."
+                ),
+                None => {
+                    "A, Enter or a click to change it; X or Delete puts back the default.".into()
+                }
+            };
+            (value, false, help)
+        }
+    }
+}
+
+fn bind_row_label(row: &BindRow) -> String {
+    match row {
+        BindRow::Profile => "Profile".into(),
+        BindRow::Device => "Use with".into(),
+        BindRow::NewProfile => "New profile".into(),
+        BindRow::DeleteProfile => "Delete this profile".into(),
+        BindRow::Bind(b) => b.label.clone(),
+    }
+}
+
+/// Put the page, its rows and the selected one's help in the skin.
+fn show_settings(st: &State, ui: &ComponentInstance) {
+    let (rows, help): (Vec<Value>, String) = match binding_page(st) {
+        Some(page) => {
+            let now = Instant::now();
+            let mut help = String::new();
+            let values = (0..page.rows.len())
+                .map(|i| {
+                    let (value, steps, row_help) = bind_row_shown(st, &page, i, now);
+                    if i == st.settings_item {
+                        help = row_help;
+                    }
+                    skin::setting_row(&bind_row_label(&page.rows[i]), &value, steps)
+                })
+                .collect();
+            (values, help)
+        }
+        None => {
+            let entries = settings_entries(st);
+            let values = entries
+                .iter()
+                .map(|e| {
+                    skin::setting_row(
+                        e.label,
+                        &settings::shown(e, &st.config, &settings_context(st)),
+                        true,
+                    )
+                })
+                .collect();
+            let help = entries.get(st.settings_item).map_or("", |e| e.help);
+            (values, help.to_string())
+        }
+    };
     skin::set(ui, "settings-page", Value::Number(st.settings_page as f64));
     skin::set(
         ui,
@@ -1551,30 +1813,62 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
         Value::Model(ModelRc::new(VecModel::from(rows))),
     );
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
-    let help = entries.get(st.settings_item).map_or("", |e| e.help);
     skin::set(ui, "settings-help", Value::String(help.into()));
 }
 
 /// The settings screen's input: Up and Down pick an entry, Left and Right
-/// (or A) change it, the shoulders switch pages, B goes back.
-fn settings_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction]) {
-    let pages = settings::Page::ALL.len();
+/// (or A) change it, the shoulders switch pages, B goes back. On a
+/// bindings page A waits for the new key or button, and X puts back the
+/// default.
+fn settings_input(
+    st: &mut State,
+    ui: &ComponentInstance,
+    actions: &[NavAction],
+    frame: &InputFrame,
+    now: Instant,
+) {
+    if st.capture.is_some() {
+        capture_input(st, ui, frame, now);
+        return;
+    }
+    let pages = settings_pages().len();
     let mut changed = false;
     let mut events = std::mem::take(&mut st.settings_events);
+    let page = binding_page(st);
     for &a in actions {
+        // Left and Right only step what has values to step through.
+        let steps = match &page {
+            Some(p) => matches!(
+                p.rows.get(st.settings_item),
+                Some(BindRow::Profile | BindRow::Device)
+            ),
+            None => true,
+        };
         events.push(match a {
             NavAction::Up | NavAction::Down => {
-                let count = settings_entries(st).len();
+                let count = settings_rows_len(st);
                 st.settings_item = nav::list_move(st.settings_item, count, a);
+                st.confirm_delete = false;
                 changed = true;
                 continue;
             }
+            NavAction::Left | NavAction::Right if !steps => continue,
             NavAction::Left => SettingsEvent::Step(st.settings_item, false),
             NavAction::Right | NavAction::Accept => SettingsEvent::Step(st.settings_item, true),
             NavAction::PrevPage => SettingsEvent::Page((st.settings_page + pages - 1) % pages),
             NavAction::NextPage => SettingsEvent::Page((st.settings_page + 1) % pages),
             NavAction::Back | NavAction::Menu => SettingsEvent::Back,
         });
+    }
+    // X (Delete on a keyboard) puts a binding back to its default.
+    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    if (fresh("Pad:West") || fresh("Key:Delete"))
+        && let Some(page) = &page
+        && let Some(BindRow::Bind(row)) = page.rows.get(st.settings_item)
+    {
+        bindings::reset(&mut st.config, page.scope(), row.action);
+        bindings_changed(st);
+        changed = true;
     }
     for e in events {
         match e {
@@ -1586,22 +1880,196 @@ fn settings_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction])
             SettingsEvent::Page(p) => {
                 st.settings_page = p.min(pages - 1);
                 st.settings_item = 0;
+                st.confirm_delete = false;
             }
             SettingsEvent::Select(i) => {
-                st.settings_item = i.min(settings_entries(st).len().saturating_sub(1))
+                st.settings_item = i.min(settings_rows_len(st).saturating_sub(1));
+                st.confirm_delete = false;
             }
-            SettingsEvent::Step(i, forward) => {
-                if let Some(entry) = settings_entries(st).get(i).copied() {
-                    st.settings_item = i;
-                    change_setting(st, ui, entry, forward);
+            SettingsEvent::Step(i, forward) => match binding_page(st) {
+                Some(page) => {
+                    if i < page.rows.len() {
+                        st.settings_item = i;
+                        change_binding_row(st, &page, i, forward, frame, now);
+                    }
                 }
-            }
+                None => {
+                    if let Some(entry) = settings_entries(st).get(i).copied() {
+                        st.settings_item = i;
+                        change_setting(st, ui, entry, forward);
+                    }
+                }
+            },
         }
         changed = true;
     }
     if changed {
+        st.settings_item = st
+            .settings_item
+            .min(settings_rows_len(st).saturating_sub(1));
         show_settings(st, ui);
     }
+}
+
+/// A or a click on a bindings row: wait for a key or button, step the
+/// profile or its controller, or make or delete a profile.
+fn change_binding_row(
+    st: &mut State,
+    page: &BindPage,
+    i: usize,
+    forward: bool,
+    frame: &InputFrame,
+    now: Instant,
+) {
+    let deleting = std::mem::take(&mut st.confirm_delete);
+    let Some((id, _)) = page.system else {
+        // Hotkeys: every row is a binding.
+        let held = frame.codes.iter().map(String::as_str);
+        st.capture = Some(bindings::Capture::new(i, held, now));
+        return;
+    };
+    let step = |choices: &[Option<String>], current: &Option<String>| {
+        let n = choices.len();
+        let at = choices.iter().position(|c| c == current).unwrap_or(0);
+        choices[if forward {
+            (at + 1) % n
+        } else {
+            (at + n - 1) % n
+        }]
+        .clone()
+    };
+    match &page.rows[i] {
+        BindRow::Profile => {
+            let mut choices = vec![None];
+            choices.extend(st.config.input.profiles.keys().cloned().map(Some));
+            let next = step(&choices, &page.profile);
+            bindings::choose_profile(&mut st.config, id, next.as_deref());
+        }
+        BindRow::Device => {
+            let Some(name) = page.profile.clone() else {
+                return;
+            };
+            let current = st
+                .config
+                .input
+                .profiles
+                .get(&name)
+                .and_then(|p| p.device.clone());
+            let mut choices = vec![None];
+            choices.extend(st.controllers.iter().cloned().map(Some));
+            if current.is_some() && !choices.contains(&current) {
+                choices.push(current.clone());
+            }
+            let next = step(&choices, &current);
+            if let Some(p) = st.config.input.profiles.get_mut(&name) {
+                p.device = next;
+            }
+        }
+        BindRow::NewProfile => {
+            let name = bindings::new_profile(&mut st.config, id, page.profile.as_deref());
+            toast(st, format!("Made {name}"));
+            st.settings_item = 0;
+        }
+        BindRow::DeleteProfile => {
+            let Some(name) = page.profile.clone() else {
+                return;
+            };
+            if !deleting {
+                st.confirm_delete = true;
+                return;
+            }
+            bindings::delete_profile(&mut st.config, &name);
+            toast(st, format!("Deleted {name}"));
+            st.settings_item = 0;
+        }
+        BindRow::Bind(_) => {
+            let held = frame.codes.iter().map(String::as_str);
+            st.capture = Some(bindings::Capture::new(i, held, now));
+            return;
+        }
+    }
+    bindings_changed(st);
+}
+
+/// Waiting for the new key or button: nothing else acts on what's pressed.
+/// A tap or click anywhere on the screen gives up.
+fn capture_input(st: &mut State, ui: &ComponentInstance, frame: &InputFrame, now: Instant) {
+    let Some(cap) = st.capture.as_mut() else {
+        return;
+    };
+    let shown = cap.seconds_left(now);
+    let codes = frame.codes.iter().map(String::as_str);
+    let outcome = if st.settings_events.is_empty() {
+        cap.update(codes, now)
+    } else {
+        st.settings_events.clear();
+        Some(bindings::Captured::Cancelled)
+    };
+    match outcome {
+        None => {
+            if st
+                .capture
+                .as_ref()
+                .is_some_and(|c| c.seconds_left(now) != shown)
+            {
+                show_settings(st, ui);
+            }
+            return;
+        }
+        Some(bindings::Captured::Bound(code)) => {
+            st.capture = None;
+            if let Some(page) = binding_page(st)
+                && let Some(BindRow::Bind(row)) = page.rows.get(st.settings_item)
+            {
+                let group = page.actions();
+                let moved = bindings::bind(&mut st.config, page.scope(), &group, row.action, &code);
+                let was = moved.and_then(|a| {
+                    page.rows.iter().find_map(|r| match r {
+                        BindRow::Bind(b) if b.action == a => Some(b.label.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(was) = was {
+                    let name = bindings::describe(std::slice::from_ref(&code));
+                    toast(st, format!("{name} moved from {was} to {}", row.label));
+                }
+                bindings_changed(st);
+            }
+        }
+        Some(bindings::Captured::Cancelled) => st.capture = None,
+    }
+    // What's still held mustn't act once the menus listen again.
+    st.nav.swallow(frame.codes.iter().map(String::as_str), now);
+    show_settings(st, ui);
+}
+
+/// Save changed bindings and use them from now on.
+fn bindings_changed(st: &mut State) {
+    save_config(st);
+    rebuild_mapper(st);
+}
+
+/// Map input with the bindings for the game playing: its system's, in the
+/// profile it uses (a connected controller's own, or the one chosen), over
+/// the shared ones. Says so when a controller brings its profile in or out.
+fn rebuild_mapper(st: &mut State) {
+    let (bindings, profile) = match &st.session {
+        Some(s) => {
+            let id = s.info().id;
+            let profile = st.config.profile_for(id, &st.controllers);
+            (
+                st.config.bindings_in(id, profile),
+                profile.map(str::to_string),
+            )
+        }
+        None => (st.config.input.bindings.clone(), None),
+    };
+    st.mapper = InputMapper::new(&bindings);
+    if st.session.is_some() && profile != st.active_profile {
+        let name = profile.as_deref().unwrap_or("Default");
+        toast(st, format!("Controls: {name}"));
+    }
+    st.active_profile = profile;
 }
 
 /// Change a setting a step, save it, and put it into effect.
@@ -1903,6 +2371,7 @@ fn start_game(
     if let Some(mut old) = st.session.replace(session) {
         old.shutdown();
     }
+    rebuild_mapper(st);
     st.screen = Screen::Playing;
     st.hold_until_release = true;
     st.clock.start(ui);

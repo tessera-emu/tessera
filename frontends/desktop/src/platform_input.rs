@@ -159,6 +159,7 @@ impl InputSource for DesktopInput {
             dropped,
             connected: std::mem::take(&mut self.connected),
             disconnected: std::mem::take(&mut self.disconnected),
+            controllers: self.pads.names(),
             touches,
             touch_began,
         }

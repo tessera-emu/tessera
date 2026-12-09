@@ -12,7 +12,7 @@ import { ListView } from "std-widgets.slint";
 export struct Game { title: string, system: string, thumb: image }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
-export struct SettingRow { label: string, value: string }
+export struct SettingRow { label: string, value: string, steps: bool }
 
 component Hint inherits HorizontalLayout {
     in property <string> button;
@@ -490,49 +490,66 @@ export component App inherits Window {
                     clicked => { root.settings-page-clicked(i); }
                 }
             }
-            for row[i] in settings-rows : Rectangle {
-                height: 48px;
-                border-radius: 10px;
-                background: i == settings-item ? #262c38 : transparent;
-                // The row selects; the value and its arrows change it.
-                TouchArea { clicked => { root.settings-row-clicked(i); } }
-                HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 8px;
-                    Text {
-                        text: row.label;
-                        color: white;
-                        font-size: 17px;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
+            // The rows scroll, keeping the selected one in view.
+            rows := Flickable {
+                vertical-stretch: 1;
+                content-height: settings-rows.length * 52px;
+                property <int> item: settings-item;
+                changed item => {
+                    let top = self.item * 52px;
+                    if (top < -self.content-y) {
+                        self.content-y = -top;
+                    } else if (top + 48px > -self.content-y + self.height) {
+                        self.content-y = -(top + 48px - self.height);
                     }
-                    Rectangle {
-                        width: 40px;
-                        horizontal-stretch: 0;
-                        Text { width: 100%; height: 100%; text: "‹"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
-                        TouchArea { clicked => { root.settings-step(i, false); } }
-                    }
-                    Rectangle {
-                        width: 260px;
-                        horizontal-stretch: 0;
+                }
+                for row[i] in settings-rows : Rectangle {
+                    x: 0;
+                    y: i * 52px;
+                    width: rows.width;
+                    height: 48px;
+                    border-radius: 10px;
+                    background: i == settings-item ? #262c38 : transparent;
+                    // The row selects; the value and its arrows change it.
+                    TouchArea { clicked => { root.settings-row-clicked(i); } }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 8px;
                         Text {
-                            width: 100%;
-                            height: 100%;
-                            text: row.value;
-                            overflow: elide;
-                            color: i == settings-item ? #4f9dff : #dcdcdc;
+                            text: row.label;
+                            color: white;
                             font-size: 17px;
                             vertical-alignment: center;
-                            horizontal-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
                         }
-                        TouchArea { clicked => { root.settings-step(i, true); } }
-                    }
-                    Rectangle {
-                        width: 40px;
-                        horizontal-stretch: 0;
-                        Text { width: 100%; height: 100%; text: "›"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
-                        TouchArea { clicked => { root.settings-step(i, true); } }
+                        Rectangle {
+                            width: 40px;
+                            horizontal-stretch: 0;
+                            if row.steps : Text { width: 100%; height: 100%; text: "‹"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
+                            if row.steps : TouchArea { clicked => { root.settings-step(i, false); } }
+                        }
+                        Rectangle {
+                            width: 260px;
+                            horizontal-stretch: 0;
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: row.value;
+                                overflow: elide;
+                                color: i == settings-item ? #4f9dff : #dcdcdc;
+                                font-size: 17px;
+                                vertical-alignment: center;
+                                horizontal-alignment: center;
+                            }
+                            TouchArea { clicked => { root.settings-step(i, true); } }
+                        }
+                        Rectangle {
+                            width: 40px;
+                            horizontal-stretch: 0;
+                            if row.steps : Text { width: 100%; height: 100%; text: "›"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
+                            if row.steps : TouchArea { clicked => { root.settings-step(i, true); } }
+                        }
                     }
                 }
             }
@@ -542,7 +559,6 @@ export component App inherits Window {
                 font-size: 15px;
                 wrap: word-wrap;
             }
-            Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: 20px;
                 alignment: start;
