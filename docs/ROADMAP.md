@@ -165,21 +165,14 @@ the new crates.
 - [x] Input profiles: named sets of control bindings, kept per system; each system chooses one (Profile, on its Controls page), and a profile tied to a controller ("Use with") takes over while that controller is connected. Hotkeys are shared by every profile. Renaming waits for a text field (the config file meanwhile)
 - [x] Per-system pages made from the options each system declares (the Game Boy's screen palette and startup animation); per-game overrides: while a game plays, "Applies to" switches its system's page between all its games and this game only (`[games."<name>"]`, over `[systems.<id>]`), changes reach the game at once, and X puts a setting back
 - [x] Skins: a skins folder per platform (Android: under `Android/data`, where a file manager reaches it); Settings → General → Skin switches at once, even during a game (stepping through previews them); a skin reloads when its file changes; one that fails to load leaves the one in use
-- [ ] Paths: ROM folders, saves, BIOS
+- [x] Paths: Settings → Folders lists, adds and removes game folders (Android: its own picker, named "SD card/ROMs") and BIOS folders (desktop), says whether each firmware file is found, and on desktop moves saves, states and screenshots to another folder and back (copy everything, then remove the originals only if every copy worked; not while a game runs). Android's BIOS folder moved to shared storage, beside the skins
 
 ### 3.5 Video filters and shaders
 
 - [ ] DMG palettes (classic green, greyscale, custom), LCD grid / pixel ghosting
 - [ ] Shader pipeline on wgpu (scanlines, CRT-style; the spike's CRT pass as the first), reused by later systems
 
-### 3.6 Couch mode and TV
-
-- [ ] Fully controller-navigable everywhere (no dead ends that need touch or a mouse)
-- [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
-- [ ] Android TV: leanback launcher entry, D-pad remote navigation
-- [ ] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (needs a small Java activity)
-
-### 3.7 Polish and distribution
+### 3.6 Polish and distribution
 
 Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design/HANDOFF.md)): dark purple with an orange accent, a light whole-library view, Chakra Petch and Inter
 
@@ -192,13 +185,20 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [ ] Whole library (light): a sidebar with All games, Recently played, Favourites and the systems with counts; list view rows with a picture, favourite star, system and last played
 - [ ] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in
 - [ ] New General settings: "Start in" (system picker or whole library) and "Theme" (Dark, Light, System); check the help text written during design against what each setting does
-- [ ] Undecided: where Open file goes on handhelds and TV; hiding Borderless window there. TV home and the 4:3 layouts are drawn too and go with 3.6
+- [ ] Undecided: where Open file goes on handhelds and TV; hiding Borderless window there. TV home and the 4:3 layouts are drawn too and go with 3.7
 
 Distribution
 
 - [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB)
 - [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
 - [ ] Retire the old SDL3 + ash frontend code
+
+### 3.7 Couch mode and TV
+
+- [ ] Fully controller-navigable everywhere (no dead ends that need touch or a mouse)
+- [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
+- [ ] Android TV: leanback launcher entry, D-pad remote navigation
+- [ ] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (needs a small Java activity)
 
 **Exit criteria:** a new user can install from GitHub Releases on desktop
 or Android, point the app at a ROM folder, pick a game with a controller

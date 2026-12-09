@@ -71,6 +71,9 @@ pub enum Folders {
     Platform(Box<dyn GameFolders>),
 }
 
+/// Asks for a folder, with a title; None if the user cancels.
+pub type PickFolder = dyn Fn(&str) -> Option<PathBuf>;
+
 /// What the platform shell tells the app.
 pub struct Platform {
     /// Where games are found.
@@ -95,6 +98,10 @@ pub struct Platform {
     /// dialog). Blocks until they choose; `None` if they cancel. Without
     /// one, games come only from the library.
     pub pick_file: Option<Box<dyn Fn() -> Option<PathBuf>>>,
+    /// Ask the user for a folder, with this title (desktop: the system's
+    /// folder dialog). Blocks until they choose. Without one, the Folders
+    /// settings can't add folders or move the game data.
+    pub pick_folder: Option<Box<PickFolder>>,
     /// A desktop window's extras: with one, the pause menu offers
     /// fullscreen, borderless and window sizes, and F11 works.
     pub window: Option<Box<dyn DesktopWindow>>,
@@ -243,6 +250,13 @@ enum LibraryEvent {
 
 struct State {
     folders: Arc<dyn GameFolders>,
+    /// Desktop: the game folders given on the command line (the config's
+    /// come after them). None where the platform keeps the folders.
+    cli_dirs: Option<Vec<PathBuf>>,
+    /// The platform's game folders, by name, for the Folders page.
+    folder_names: Vec<String>,
+    /// Where saves, states and screenshots go unless the config moves them.
+    default_game_data: PathBuf,
     entries: Vec<Entry>,
     /// The library being listed again, if it is.
     scan: Option<library::Scan>,
@@ -282,6 +296,10 @@ struct State {
     arrange_clicked: Option<String>,
     /// See [`Platform::pick_file`].
     pick_file: Option<Rc<dyn Fn() -> Option<PathBuf>>>,
+    /// See [`Platform::pick_folder`].
+    pick_folder: Option<Rc<PickFolder>>,
+    /// A folder to ask for, and what it's for, when the state is free.
+    want_folder: Option<FolderFor>,
     /// See [`Platform::window`].
     window: Option<Box<dyn DesktopWindow>>,
     /// The saved window settings have been applied (once the window
@@ -381,7 +399,7 @@ struct State {
 
 /// Run the app until its window closes. Slint's backend must already be set
 /// up by the shell.
-pub fn run(platform: Platform) -> Result<()> {
+pub fn run(mut platform: Platform) -> Result<()> {
     let (config, config_ok) = match Config::load_or_create(&platform.paths.config_file) {
         Ok(c) => (c, true),
         Err(e) => {
@@ -391,6 +409,16 @@ pub fn run(platform: Platform) -> Result<()> {
             );
             (Config::default(), false)
         }
+    };
+    // Saves, states and screenshots: where the config says, if not the
+    // usual folder.
+    let default_game_data = platform.paths.game_data_folder();
+    if let Some(dir) = &config.paths.game_data {
+        platform.paths.use_game_data_folder(dir);
+    }
+    let cli_dirs = match &platform.folders {
+        Folders::Dirs(dirs) => Some(dirs.clone()),
+        Folders::Platform(_) => None,
     };
     let folders: Arc<dyn GameFolders> = match platform.folders {
         Folders::Dirs(mut dirs) => {
@@ -447,7 +475,10 @@ pub fn run(platform: Platform) -> Result<()> {
     }
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
+        folder_names: folders.names(),
         folders,
+        cli_dirs,
+        default_game_data,
         entries,
         scan: Some(scan),
         folders_checked: Instant::now(),
@@ -466,6 +497,8 @@ pub fn run(platform: Platform) -> Result<()> {
         drag: None,
         arrange_clicked: None,
         pick_file: platform.pick_file.map(Rc::from),
+        pick_folder: platform.pick_folder.map(Rc::from),
+        want_folder: None,
         window: platform.window,
         window_applied: false,
         menu_window_size: (0, 0),
@@ -561,6 +594,16 @@ pub fn run(platform: Platform) -> Result<()> {
                 };
                 if let Some(path) = pick.and_then(|pick| pick()) {
                     open_file(&mut st.borrow_mut(), &ui, &path);
+                }
+                let folder = {
+                    let mut s = st.borrow_mut();
+                    let pick = s.pick_folder.clone();
+                    s.want_folder.take().zip(pick)
+                };
+                if let Some((what, pick)) = folder
+                    && let Some(path) = pick(what.title())
+                {
+                    folder_picked(&mut st.borrow_mut(), &ui, what, path);
                 }
             }
         });
@@ -971,7 +1014,20 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
             }
         }
         Screen::Paused => paused_input(st, ui, &mut actions),
-        Screen::Settings => settings_input(st, ui, &actions, &frame, now),
+        Screen::Settings => {
+            // A folder the platform's picker added shows at once.
+            if current_page(st) == SettingsPage::Folders
+                && now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL
+            {
+                st.folders_checked = now;
+                if st.folders.changed() {
+                    st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+                    st.folder_names = st.folders.names();
+                    show_settings(st, ui);
+                }
+            }
+            settings_input(st, ui, &actions, &frame, now)
+        }
     }
 
     if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
@@ -1030,6 +1086,7 @@ fn library_input(
         st.folders_checked = now;
         if st.folders.changed() {
             st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+            st.folder_names = st.folders.names();
         }
     }
 
@@ -1731,6 +1788,8 @@ enum SettingsPage {
     /// A system's controls.
     Controls(SystemKind),
     Hotkeys,
+    /// Game, BIOS and game data folders.
+    Folders,
 }
 
 fn settings_pages() -> Vec<SettingsPage> {
@@ -1746,6 +1805,7 @@ fn settings_pages() -> Vec<SettingsPage> {
     );
     pages.extend(SystemKind::ALL.iter().map(|k| SettingsPage::Controls(*k)));
     pages.push(SettingsPage::Hotkeys);
+    pages.push(SettingsPage::Folders);
     pages
 }
 
@@ -1757,6 +1817,7 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::Controls(_) if SystemKind::ALL.len() == 1 => "Controls".into(),
         SettingsPage::Controls(k) => format!("{} controls", k.label()),
         SettingsPage::Hotkeys => "Hotkeys".into(),
+        SettingsPage::Folders => "Folders".into(),
     }
 }
 
@@ -1888,6 +1949,367 @@ fn system_setting_changed(st: &mut State, page: &SystemPage, def: &tessera_core:
     }
 }
 
+/// What a picked folder is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FolderFor {
+    Games,
+    Bios,
+    GameData,
+}
+
+impl FolderFor {
+    fn title(self) -> &'static str {
+        match self {
+            FolderFor::Games => "Add a game folder",
+            FolderFor::Bios => "Add a BIOS folder",
+            FolderFor::GameData => "Move saves, states and screenshots to",
+        }
+    }
+}
+
+/// A game folder on the Folders page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GameFolder {
+    /// Given on the command line: stays for this run.
+    CommandLine(usize),
+    /// In the config's `[paths] roms`.
+    Config(usize),
+    /// Kept by the platform (Android).
+    Platform(usize),
+}
+
+/// A row of the Folders page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FolderRow {
+    Games(GameFolder),
+    AddGames,
+    /// A firmware collection in the config's `[paths] bios`.
+    Bios(usize),
+    /// Tessera's own firmware folder.
+    OwnBios,
+    AddBios,
+    /// Whether a system's firmware file (by its index) is found.
+    Firmware(SystemKind, usize),
+    /// Where saves, states and screenshots go.
+    GameData,
+}
+
+fn folder_rows(st: &State) -> Vec<FolderRow> {
+    let mut rows = Vec::new();
+    match &st.cli_dirs {
+        Some(cli) => {
+            rows.extend((0..cli.len()).map(|i| FolderRow::Games(GameFolder::CommandLine(i))));
+            rows.extend(
+                (0..st.config.paths.roms.len()).map(|i| FolderRow::Games(GameFolder::Config(i))),
+            );
+            if st.pick_folder.is_some() {
+                rows.push(FolderRow::AddGames);
+            }
+        }
+        None => {
+            rows.extend(
+                (0..st.folder_names.len()).map(|i| FolderRow::Games(GameFolder::Platform(i))),
+            );
+            if st.folders.can_add() {
+                rows.push(FolderRow::AddGames);
+            }
+        }
+    }
+    rows.extend((0..st.config.paths.bios.len()).map(FolderRow::Bios));
+    rows.push(FolderRow::OwnBios);
+    if st.pick_folder.is_some() {
+        rows.push(FolderRow::AddBios);
+    }
+    for kind in SystemKind::ALL {
+        rows.extend((0..kind.bios_files().len()).map(|i| FolderRow::Firmware(kind, i)));
+    }
+    rows.push(FolderRow::GameData);
+    rows
+}
+
+/// A path to show in `max` characters: its end, which says the most.
+fn short_path(path: &Path, max: usize) -> String {
+    let s = path.display().to_string();
+    let n = s.chars().count();
+    if n <= max {
+        s
+    } else {
+        let tail: String = s.chars().skip(n + 1 - max).collect();
+        format!("…{tail}")
+    }
+}
+
+/// A Folders row's label, value and help.
+fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, String, String) {
+    let confirm = selected && st.confirm_delete;
+    let removable = |full: String, what: &str| {
+        if confirm {
+            format!("{full}. Press X again to remove it.")
+        } else {
+            format!("{full}. X removes it ({what} stay where they are).")
+        }
+    };
+    match row {
+        FolderRow::Games(g) => {
+            let (label, help) = match g {
+                GameFolder::CommandLine(i) => {
+                    let p = &st.cli_dirs.as_deref().unwrap_or_default()[i];
+                    (
+                        short_path(p, 60),
+                        format!("{}. Given when Tessera started.", p.display()),
+                    )
+                }
+                GameFolder::Config(i) => {
+                    let p = &st.config.paths.roms[i];
+                    (short_path(p, 60), removable(p.display().to_string(), "the games"))
+                }
+                GameFolder::Platform(i) => {
+                    let name = st.folder_names[i].clone();
+                    (name.clone(), removable(name, "the games"))
+                }
+            };
+            (label, "Game folder".into(), help)
+        }
+        FolderRow::AddGames => (
+            "Add a game folder".into(),
+            String::new(),
+            "Pick a folder with games in it. Folders inside it are searched too.".into(),
+        ),
+        FolderRow::Bios(i) => {
+            let p = &st.config.paths.bios[i];
+            (
+                short_path(p, 60),
+                "BIOS folder".into(),
+                removable(p.display().to_string(), "the files"),
+            )
+        }
+        FolderRow::OwnBios => {
+            let how = if st.window.is_some() {
+                "Put firmware files here, or add a folder where you keep them."
+            } else {
+                "Put firmware files here with a file manager or adb."
+            };
+            (
+                "Tessera's own BIOS folder".into(),
+                "BIOS folder".into(),
+                format!(
+                    "{}. {how}",
+                    st.paths.bios.display().to_string().replace("/storage/emulated/0/", "Internal storage/")
+                ),
+            )
+        }
+        FolderRow::AddBios => (
+            "Add a BIOS folder".into(),
+            String::new(),
+            "Use a firmware collection where it is: files are found by name, in it and two levels of folders inside.".into(),
+        ),
+        FolderRow::Firmware(kind, i) => {
+            let bios = &kind.bios_files()[i];
+            let info = kind.info();
+            let roots = tessera_session::bios_roots(&st.config, &st.paths);
+            let found = tessera_session::find_bios(bios, info.id, &roots);
+            let value = match (&found, bios.required) {
+                (Some(_), _) => "Found",
+                (None, true) => "Missing",
+                (None, false) => "Not found",
+            };
+            let help = match &found {
+                Some(p) => format!("{} Found at {}.", bios.description, p.display()),
+                None => format!(
+                    "{} Put {} in a BIOS folder.",
+                    bios.description, bios.file_name
+                ),
+            };
+            (
+                format!("{}: {}", kind.label(), bios.file_name),
+                value.into(),
+                help,
+            )
+        }
+        FolderRow::GameData => {
+            let dir = st.paths.game_data_folder();
+            let help = if st.pick_folder.is_none() {
+                format!("{}. Kept in the app's own storage.", dir.display())
+            } else if st.session.is_some() {
+                format!("{}. Quit the game to move them.", dir.display())
+            } else if st.config.paths.game_data.is_some() {
+                format!(
+                    "{}. A picks another folder and moves them there; X moves them back to the usual folder.",
+                    dir.display()
+                )
+            } else {
+                format!(
+                    "{}. A picks another folder and moves them there (say, one that syncs).",
+                    dir.display()
+                )
+            };
+            let value = if st.pick_folder.is_some() {
+                short_path(&dir, 24)
+            } else {
+                "App storage".into()
+            };
+            ("Saves, states and screenshots".into(), value, help)
+        }
+    }
+}
+
+/// A or a click on a Folders row.
+fn change_folder_row(st: &mut State, row: FolderRow) {
+    st.confirm_delete = false;
+    match row {
+        FolderRow::AddGames if st.cli_dirs.is_some() => st.want_folder = Some(FolderFor::Games),
+        FolderRow::AddGames => {
+            log::info!("asking for a game folder");
+            st.folders.add_folder();
+        }
+        FolderRow::AddBios => st.want_folder = Some(FolderFor::Bios),
+        FolderRow::GameData if st.pick_folder.is_some() => {
+            if st.session.is_some() {
+                toast(st, "Quit the game first: its saves are in use".into());
+            } else {
+                st.want_folder = Some(FolderFor::GameData);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// X on a Folders row: remove a folder (asking twice), or move the game
+/// data back to the usual folder.
+fn reset_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
+    let removing = matches!(
+        row,
+        FolderRow::Games(GameFolder::Config(_) | GameFolder::Platform(_)) | FolderRow::Bios(_)
+    );
+    if removing && !std::mem::take(&mut st.confirm_delete) {
+        st.confirm_delete = true;
+        return;
+    }
+    match row {
+        FolderRow::Games(GameFolder::Config(i)) => {
+            let gone = st.config.paths.roms.remove(i);
+            save_config(st);
+            rebuild_game_folders(st);
+            toast(st, format!("Removed {}", gone.display()));
+        }
+        FolderRow::Games(GameFolder::Platform(i)) => {
+            let name = st.folder_names.get(i).cloned().unwrap_or_default();
+            st.folders.remove(i);
+            st.folder_names = st.folders.names();
+            toast(st, format!("Removed {name}"));
+        }
+        FolderRow::Bios(i) => {
+            let gone = st.config.paths.bios.remove(i);
+            save_config(st);
+            toast(st, format!("Removed {}", gone.display()));
+        }
+        FolderRow::GameData
+            if st.config.paths.game_data.is_some()
+                && st.pick_folder.is_some()
+                && st.session.is_none() =>
+        {
+            move_game_data(st, ui, None);
+        }
+        _ => {}
+    }
+}
+
+/// The folder the user picked, for what they picked it for.
+fn folder_picked(st: &mut State, ui: &ComponentInstance, what: FolderFor, path: PathBuf) {
+    log::info!("{}: {}", what.title(), path.display());
+    match what {
+        FolderFor::Games => {
+            if !st.config.paths.roms.contains(&path) {
+                st.config.paths.roms.push(path.clone());
+                save_config(st);
+                rebuild_game_folders(st);
+            }
+            toast(st, format!("Added {}", path.display()));
+        }
+        FolderFor::Bios => {
+            if !st.config.paths.bios.contains(&path) {
+                st.config.paths.bios.push(path.clone());
+                save_config(st);
+            }
+            toast(st, format!("Added {}", path.display()));
+        }
+        FolderFor::GameData => move_game_data(st, ui, Some(path.clone())),
+    }
+    // The new folder's row is the one selected.
+    let added = match what {
+        FolderFor::Games => st
+            .config
+            .paths
+            .roms
+            .iter()
+            .position(|p| *p == path)
+            .map(|i| FolderRow::Games(GameFolder::Config(i))),
+        FolderFor::Bios => st
+            .config
+            .paths
+            .bios
+            .iter()
+            .position(|p| *p == path)
+            .map(FolderRow::Bios),
+        FolderFor::GameData => None,
+    };
+    if let Some(i) = added.and_then(|row| folder_rows(st).iter().position(|r| *r == row)) {
+        st.settings_item = i;
+    }
+    if st.screen == Screen::Settings {
+        show_settings(st, ui);
+    }
+}
+
+/// Desktop: list the command line's folders and the config's again.
+fn rebuild_game_folders(st: &mut State) {
+    if let Some(cli) = &st.cli_dirs {
+        let mut dirs = cli.clone();
+        dirs.extend(st.config.paths.roms.iter().cloned());
+        st.folders = Arc::new(DirFolders::new(dirs));
+        st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+    }
+}
+
+/// Move saves, states and screenshots to `dir` (None: the usual folder),
+/// and keep them there from now on. If anything fails, they all stay
+/// where they were.
+fn move_game_data(st: &mut State, ui: &ComponentInstance, dir: Option<PathBuf>) {
+    let target = dir.clone().unwrap_or_else(|| st.default_game_data.clone());
+    let mut to = st.paths.clone();
+    to.use_game_data_folder(&target);
+    if to.saves == st.paths.saves {
+        return;
+    }
+    match tessera_session::move_game_data(&st.paths, &to) {
+        Ok(moved) => {
+            st.paths = to;
+            st.config.paths.game_data = dir.filter(|d| *d != st.default_game_data);
+            save_config(st);
+            let mut note = format!("Moved {} files to {}", moved.moved, target.display());
+            if moved.kept > 0 {
+                note += &format!(
+                    "; {} left in the old folder (the new one has files of the same name)",
+                    moved.kept
+                );
+            }
+            toast_for(st, note, Duration::from_secs(6));
+            // Pictures of states and screenshots come from the new folders.
+            st.pictures = None;
+            let keep = selected_location(st);
+            refresh_library(st, ui, keep);
+        }
+        Err(e) => {
+            log::error!("moving the game data to {}: {e}", target.display());
+            toast_for(
+                st,
+                format!("Couldn't move them ({e}); everything stays where it was"),
+                Duration::from_secs(10),
+            );
+        }
+    }
+}
+
 /// A row of a bindings page.
 #[derive(Clone, Debug, PartialEq)]
 enum BindRow {
@@ -1947,6 +2369,7 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.confirm_delete = false;
     st.audio_devices = st.audio.devices();
     st.skins = skin::find(&st.paths.skins);
+    st.folder_names = st.folders.names();
     st.skin_names = st.skins.iter().map(|(n, _)| n.clone()).collect();
     st.screen = Screen::Settings;
     let pages: Vec<String> = settings_pages().into_iter().map(page_title).collect();
@@ -1992,11 +2415,14 @@ fn binding_page(st: &State) -> Option<BindPage> {
             system: None,
             profile: None,
         }),
-        SettingsPage::Options(_) | SettingsPage::System(_) => None,
+        SettingsPage::Options(_) | SettingsPage::System(_) | SettingsPage::Folders => None,
     }
 }
 
 fn settings_rows_len(st: &State) -> usize {
+    if current_page(st) == SettingsPage::Folders {
+        return folder_rows(st).len();
+    }
     match (binding_page(st), system_settings_page(st)) {
         (Some(p), _) => p.rows.len(),
         (None, Some(p)) => p.len(),
@@ -2133,6 +2559,22 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
                 .collect();
             (values, help)
         }
+        None if current_page(st) == SettingsPage::Folders => {
+            let mut help = String::new();
+            let rows = folder_rows(st)
+                .into_iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let selected = i == st.settings_item;
+                    let (label, value, row_help) = folder_row_shown(st, row, selected);
+                    if selected {
+                        help = row_help;
+                    }
+                    skin::setting_row(&label, &value, false)
+                })
+                .collect();
+            (rows, help)
+        }
         None if let Some(page) = system_settings_page(st) => system_rows(st, &page),
         None => {
             let entries = settings_entries(st);
@@ -2186,7 +2628,7 @@ fn settings_input(
                 p.rows.get(st.settings_item),
                 Some(BindRow::Profile | BindRow::Device)
             ),
-            None => true,
+            None => current_page(st) != SettingsPage::Folders,
         };
         events.push(match a {
             NavAction::Up | NavAction::Down => {
@@ -2208,6 +2650,13 @@ fn settings_input(
     // default.
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
     let reset = fresh("Pad:West") || fresh("Key:Delete");
+    if reset
+        && current_page(st) == SettingsPage::Folders
+        && let Some(row) = folder_rows(st).get(st.settings_item).copied()
+    {
+        reset_folder_row(st, ui, row);
+        changed = true;
+    }
     if reset
         && let Some(page) = system_settings_page(st)
         && let Some(def) = page.def(st.settings_item)
@@ -2245,6 +2694,12 @@ fn settings_input(
                     if i < page.rows.len() {
                         st.settings_item = i;
                         change_binding_row(st, &page, i, forward, frame, now);
+                    }
+                }
+                None if current_page(st) == SettingsPage::Folders => {
+                    if let Some(row) = folder_rows(st).get(i).copied() {
+                        st.settings_item = i;
+                        change_folder_row(st, row);
                     }
                 }
                 None if let Some(page) = system_settings_page(st) => {

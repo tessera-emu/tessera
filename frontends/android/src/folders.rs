@@ -127,6 +127,23 @@ impl GameFolders for SafFolders {
                 .map(drop)
         });
     }
+
+    fn names(&self) -> Vec<String> {
+        let text = self.with_activity("folderNames", |env, activity| {
+            let s = env
+                .call_method(activity, jni_str!("folderNames"), jni_sig!("()Ljava/lang/String;"), &[])?
+                .l()?;
+            env.cast_local::<JString>(s)?.try_to_string(env)
+        });
+        text.unwrap_or_default().lines().map(folder_label).collect()
+    }
+
+    fn remove(&self, index: usize) {
+        self.with_activity("removeFolder", |env, activity| {
+            env.call_method(activity, jni_str!("removeFolder"), jni_sig!("(I)V"), &[JValue::Int(index as i32)])
+                .map(drop)
+        });
+    }
 }
 
 /// Run `f` with a JNI environment and `TesseraActivity`. Java exceptions are
@@ -153,4 +170,14 @@ pub(crate) fn with_activity<T>(
         result
     });
     result.map_err(|e| log::warn!("{what}: {e}")).ok()
+}
+
+/// A folder's tree document id as people know it: "primary:ROMs/gb" is
+/// "Internal storage/ROMs/gb", "1234-ABCD:Games" is "SD card/Games".
+fn folder_label(id: &str) -> String {
+    match id.split_once(':') {
+        Some(("primary", path)) => format!("Internal storage/{path}"),
+        Some((_, path)) => format!("SD card/{path}"),
+        None => id.to_string(),
+    }
 }

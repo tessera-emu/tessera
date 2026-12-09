@@ -143,6 +143,34 @@ public class TesseraActivity extends NativeActivity {
         return n;
     }
 
+    /** The game folders, one per line, as their tree document ids
+     *  ("primary:ROMs/gb", or a volume id like "1234-ABCD:Games"). */
+    public String folderNames() {
+        StringBuilder out = new StringBuilder();
+        for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            if (p.isReadPermission() && DocumentsContract.isTreeUri(p.getUri())) {
+                out.append(DocumentsContract.getTreeDocumentId(p.getUri())).append('\n');
+            }
+        }
+        return out.toString();
+    }
+
+    /** Stop using game folder `index` (in folderNames' order): the app gives
+     *  up its access to it. */
+    public void removeFolder(int index) {
+        int n = 0;
+        for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            if (p.isReadPermission() && DocumentsContract.isTreeUri(p.getUri())) {
+                if (n++ == index) {
+                    getContentResolver().releasePersistableUriPermission(p.getUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Log.i(TAG, "game folder removed: " + p.getUri());
+                    foldersVersion++;
+                    return;
+                }
+            }
+        }
+    }
+
     /** Every file in the game folders and in folders below them, down to
      *  `depth` levels: one "name\tfolder\turi\tsize\tmodified\n" line each,
      *  where folder is the name of the folder it's in (empty directly in a

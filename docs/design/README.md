@@ -2,7 +2,7 @@
 
 Screenshots of Tessera's built-in skin as of Phase 3.4, for design
 exploration (the "Visual identity" item in [the roadmap](../ROADMAP.md),
-Phase 3.7). Only homebrew and test ROMs appear: libbet (Damian Yerrick,
+Phase 3.6). Only homebrew and test ROMs appear: libbet (Damian Yerrick,
 zlib licence), dmg-acid2 (Matt Currie, MIT) and made-up test entries
 ("Alpha Quest" and the like, which have no pictures).
 
@@ -86,4 +86,4 @@ Attach the screenshots, then:
 > copied into code.
 
 Follow-ups worth trying: the same screens at 1920×1080 for the handheld,
-a "big picture" TV layout (roadmap Phase 3.6), and an app icon.
+a "big picture" TV layout (roadmap Phase 3.7), and an app icon.

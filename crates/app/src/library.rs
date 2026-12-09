@@ -68,6 +68,15 @@ pub trait GameFolders: Send + Sync {
     /// picker). The answer comes later, through
     /// [`changed`](GameFolders::changed).
     fn add_folder(&self) {}
+
+    /// The folders, as the user knows them, if the platform keeps them
+    /// (Android). Desktop folders come from the config instead.
+    fn names(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Stop using folder `index` (in [`names`](GameFolders::names)' order).
+    fn remove(&self, _index: usize) {}
 }
 
 /// Folders a listing visited, with their modification times then.

@@ -46,6 +46,13 @@ impl SystemKind {
         }
     }
 
+    /// The firmware files the system can use.
+    pub fn bios_files(self) -> &'static [tessera_core::BiosFile] {
+        match self {
+            SystemKind::GameBoy => tessera_gb::GameBoy::new(None).bios_files(),
+        }
+    }
+
     /// The options the system offers, for its settings page.
     pub fn settings(self) -> &'static [tessera_core::SettingDef] {
         match self {

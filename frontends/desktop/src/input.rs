@@ -134,8 +134,9 @@ mod tests {
     fn pad_codes_cover_default_bindings() {
         let known: Vec<&str> = super::PAD_CODES.iter().map(|(_, c)| *c).chain(["Pad:LeftTrigger", "Pad:RightTrigger"]).collect();
         for (action, codes) in tessera_session::input::default_bindings() {
-            for code in codes.iter().filter(|c| c.starts_with("Pad:")) {
-                assert!(known.contains(&code.as_str()), "{action}: {code} is never produced");
+            // A combo ("Pad:Back+Pad:West") needs each of its buttons.
+            for code in codes.iter().flat_map(|c| c.split('+')).filter(|c| c.starts_with("Pad:")) {
+                assert!(known.contains(&code), "{action}: {code} is never produced");
             }
         }
     }

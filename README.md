@@ -90,17 +90,28 @@ off. All three are remembered for the next start.
 Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on
 Linux), and saves, states and screenshots go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
 
+Settings → Folders lists the game folders and the BIOS folders, adds and
+removes them (Android: through its own folder picker), and says whether
+each system's firmware is found. On desktop it also moves saves, states
+and screenshots to another folder (say, one that syncs): everything is
+copied, and the originals go only once every copy has worked; X moves
+them back. On Android, firmware goes in
+`Android/data/io.github.tessera_emu.tessera/files/bios`, where a file
+manager or `adb push` reaches it.
+
 Firmware is found by file name in the data folder's `bios` folder and in
-any collections listed in `config.toml`, up to two folder levels deep, so
-an existing collection works as it is:
+any collections added there, up to two folder levels deep, so an existing
+collection works as it is. The same folders can be set in `config.toml`:
 
 ```toml
 [paths]
 bios = ['L:\library\bios']
+roms = ['L:\roms']
+game_data = 'D:\Sync\tessera'
 ```
 
-Game folders go there too (`roms = ['L:\roms']`), alongside any given on
-the command line. The library follows changes to them while the app runs.
+Game folders are used alongside any given on the command line. The
+library follows changes to them while the app runs.
 In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
 V (Select) switches between grid and list, Page Up / Page Down (the
 shoulder buttons) jump to the previous or next letter, and Space (R2)

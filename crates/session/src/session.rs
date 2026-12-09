@@ -98,8 +98,7 @@ impl Session {
                 }
             }
         }
-        let mut bios_roots = config.paths.bios.clone();
-        bios_roots.push(paths.bios.clone());
+        let bios_roots = bios_roots(&config, &paths);
         load_bios(system.as_mut(), info.id, &bios_roots);
 
         let rewind_capacity = if config.emulation.rewind_seconds == 0 {
@@ -539,6 +538,25 @@ fn bios_search_dirs(root: &Path, system_id: &str) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|d| seen.insert(d.clone()));
     dirs
+}
+
+/// Where `bios` would be found in `roots`: the first file under one of its
+/// names with the right size. The roots are searched as [`load_bios`] does.
+pub fn find_bios(bios: &tessera_core::BiosFile, system_id: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+    let names: Vec<&str> = std::iter::once(bios.file_name).chain(bios.alt_names.iter().copied()).collect();
+    roots
+        .iter()
+        .filter(|r| r.is_dir())
+        .flat_map(|r| bios_search_dirs(r, system_id))
+        .flat_map(|dir| names.iter().map(move |n| dir.join(n)).collect::<Vec<_>>())
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == bios.size as u64))
+}
+
+/// The firmware folders a session searches: the config's, then Tessera's own.
+pub fn bios_roots(config: &Config, paths: &Paths) -> Vec<PathBuf> {
+    let mut roots = config.paths.bios.clone();
+    roots.push(paths.bios.clone());
+    roots
 }
 
 /// Install every firmware file the system lists, from the first matching

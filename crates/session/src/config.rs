@@ -87,7 +87,7 @@ pub enum LibraryView {
     List,
 }
 
-/// Extra folders. Saves, states and screenshots always use the data folder.
+/// Extra folders, and where game data goes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PathSettings {
@@ -99,6 +99,9 @@ pub struct PathSettings {
     /// are found up to two folder levels deep: `roms = ["L:/roms"]` lists
     /// `L:/roms/gb/Tetris.gb`. Android uses folders picked in the app.
     pub roms: Vec<std::path::PathBuf>,
+    /// Where saves, states and screenshots go (in `saves`, `states` and
+    /// `screenshots` folders there), if not the data folder.
+    pub game_data: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
