@@ -150,9 +150,9 @@ the new crates.
 
 ### 3.3 In-game experience
 
-- [ ] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library (all but settings, which comes with 3.4: Save state and Load state show the 10 slots with their pictures and when they were saved)
+- [x] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library (Save state and Load state show the 10 slots with their pictures and when they were saved; the Settings entry arrives with the settings themselves in 3.4)
 - [x] Toasts (state saved, controller connected, skin errors), optional FPS/speed counter (F3, or Select + Y on a controller: bindings can now be combos)
-- [ ] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customisable position and size
+- [x] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customisable position and size (Touch controls in the pause menu; kept per system and orientation)
 - [ ] Rewind and fast-forward from controller hotkeys and touch
 - [ ] Desktop: fullscreen and borderless windows, window-size presets
 

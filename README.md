@@ -71,6 +71,14 @@ Select + Y (North) shows the frame-rate counter. A binding can be such a
 combo: `"Pad:Back+Pad:North"` acts while every part is held, and its
 buttons don't also act on their own meanwhile.
 
+On a touch screen, touching the game shows an on-screen gamepad laid out
+for the system (a d-pad, the face buttons, Select and Start), beside the
+picture in landscape and under it in portrait; pressing a key or a
+controller button hides it again. Several fingers work at once. Touch
+controls in the pause menu lets you drag its controls where you want them
+and make them bigger or smaller, kept per system and orientation. On
+desktop, `TESSERA_MOUSE_TOUCH=1` makes the mouse a finger, for trying it.
+
 Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on
 Linux), and saves, states and screenshots go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
 

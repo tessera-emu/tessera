@@ -35,6 +35,7 @@ pub mod library;
 mod pacing;
 mod played;
 pub mod skin;
+mod touch;
 
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource};
@@ -106,6 +107,7 @@ enum MenuItem {
     Resume,
     SaveState,
     LoadState,
+    TouchControls,
     Reset,
     Quit,
 }
@@ -116,6 +118,7 @@ impl MenuItem {
             MenuItem::Resume => "Resume",
             MenuItem::SaveState => "Save state",
             MenuItem::LoadState => "Load state",
+            MenuItem::TouchControls => "Touch controls",
             MenuItem::Reset => "Reset",
             MenuItem::Quit => "Quit to library",
         }
@@ -123,14 +126,26 @@ impl MenuItem {
 }
 
 /// The pause menu for a skin: the save-state items only if it can show the
-/// slots.
-fn menu_for(has_slots: bool) -> Vec<MenuItem> {
+/// slots, and arranging the on-screen gamepad once the screen's been
+/// touched.
+fn menu_for(has_slots: bool, touch: bool) -> Vec<MenuItem> {
     use MenuItem::*;
+    let mut menu = vec![Resume];
     if has_slots {
-        vec![Resume, SaveState, LoadState, Reset, Quit]
-    } else {
-        vec![Resume, Reset, Quit]
+        menu.extend([SaveState, LoadState]);
     }
+    if touch {
+        menu.push(TouchControls);
+    }
+    menu.extend([Reset, Quit]);
+    menu
+}
+
+/// Put the pause menu for the skin and the screen in the skin.
+fn set_menu(st: &mut State, ui: &ComponentInstance) {
+    st.menu = menu_for(ui.get_property("slots").is_ok(), st.touch_used);
+    let labels: Vec<String> = st.menu.iter().map(|m| m.label().to_string()).collect();
+    skin::set(ui, "menu", skin::strings(&labels));
 }
 
 /// What picking a save slot does.
@@ -189,6 +204,25 @@ struct State {
     played: Played,
     /// When the frame-rate counter last measured, and the frame count then.
     fps_since: Option<(Instant, u64)>,
+    /// The on-screen gamepad: shown after a touch, hidden on key or
+    /// controller input.
+    touch_visible: bool,
+    touch_controls: Vec<touch::Control>,
+    /// The window size and picture rectangle the controls were laid out
+    /// for.
+    touch_laid_out_for: Option<[f32; 6]>,
+    /// How the controls looked when last sent to the skin.
+    touch_looks: Vec<touch::Pressed>,
+    /// The screen has been touched this run: the pause menu offers to
+    /// arrange the gamepad.
+    touch_used: bool,
+    /// Arranging the gamepad, from the pause menu.
+    arranging: bool,
+    /// The control a finger carries while arranging, and the finger's
+    /// offset from its centre.
+    drag: Option<(usize, (f32, f32))>,
+    /// A button on the arranging bar was tapped.
+    arrange_clicked: Option<String>,
     /// See [`Platform::pick_file`].
     pick_file: Option<Rc<dyn Fn() -> Option<PathBuf>>>,
     /// The user asked to open a file: the input timer asks for it once the
@@ -286,7 +320,7 @@ pub fn run(platform: Platform) -> Result<()> {
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     // Skins without the slots screen get the menu without save states.
-    let menu = menu_for(ui.get_property("slots").is_ok());
+    let menu = menu_for(ui.get_property("slots").is_ok(), false);
     let labels: Vec<String> = menu.iter().map(|m| m.label().to_string()).collect();
     skin::set(&ui, "menu", skin::strings(&labels));
     skin::set(&ui, "slot-action", Value::String("".into()));
@@ -304,6 +338,14 @@ pub fn run(platform: Platform) -> Result<()> {
         pictures: None,
         played: Played::load(&platform.paths.played),
         fps_since: None,
+        touch_visible: false,
+        touch_controls: Vec::new(),
+        touch_laid_out_for: None,
+        touch_looks: Vec::new(),
+        touch_used: false,
+        arranging: false,
+        drag: None,
+        arrange_clicked: None,
         pick_file: platform.pick_file.map(Rc::from),
         want_file: false,
         library_events: Vec::new(),
@@ -364,6 +406,13 @@ pub fn run(platform: Platform) -> Result<()> {
         let _ = ui.set_callback("menu-clicked", move |args| {
             if let Some(Value::Number(i)) = args.first() {
                 st.borrow_mut().menu_clicked = Some(*i as usize);
+            }
+            Value::Void
+        });
+        let st = state.clone();
+        let _ = ui.set_callback("touch-arrange", move |args| {
+            if let Some(Value::String(what)) = args.first() {
+                st.borrow_mut().arrange_clicked = Some(what.to_string());
             }
             Value::Void
         });
@@ -566,8 +615,9 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.nav.swallow(codes(), now);
     }
 
+    let touched = update_touch(st, ui, &frame);
     st.pad = if st.screen == Screen::Playing {
-        pad
+        merge(pad, touched)
     } else {
         InputState::default()
     };
@@ -756,6 +806,175 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
     }
 }
 
+/// The on-screen gamepad: show or hide it, lay it out for the window and
+/// the picture, and return the buttons the fingers on it press.
+fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> InputState {
+    if frame.touch_began {
+        st.touch_visible = true;
+        st.touch_used = true;
+    }
+    // Keys or a controller: the player has buttons, so out of the way.
+    if !frame.codes.is_empty() {
+        st.touch_visible = false;
+    }
+    let shown = (st.touch_visible && st.screen == Screen::Playing) || st.arranging;
+    skin::set_if_changed(ui, "touch-visible", Value::Bool(shown));
+    let Some(session) = st.session.as_ref().filter(|_| shown) else {
+        st.drag = None;
+        return InputState::default();
+    };
+
+    let window = ui.window();
+    let sf = window.scale_factor();
+    let size = window.size().to_logical(sf);
+    let screen = (size.width, size.height);
+    let num = |name| skin::get_number(ui, name) as f32;
+    let picture = (
+        num("frame-x"),
+        num("frame-y"),
+        num("frame-width"),
+        num("frame-height"),
+    );
+    let key = [
+        size.width,
+        size.height,
+        picture.0,
+        picture.1,
+        picture.2,
+        picture.3,
+    ];
+    let mut relaid = st.touch_laid_out_for != Some(key);
+    if relaid {
+        st.touch_controls = touch::layout(session.info().buttons, screen, picture);
+        if let Some(arranged) = st.config.touch.get(&touch_key(session, screen)) {
+            touch::arrange(
+                &mut st.touch_controls,
+                arranged.scale,
+                &arranged.moved,
+                screen,
+            );
+        }
+        st.touch_laid_out_for = Some(key);
+    }
+
+    let fingers: Vec<(f32, f32)> = frame
+        .touches
+        .iter()
+        .map(|&(x, y)| (x / sf, y / sf))
+        .collect();
+    let (pressed, looks) = if st.arranging {
+        relaid |= drag_control(st, &fingers, frame.touch_began, screen);
+        let mut looks = vec![touch::Pressed::default(); st.touch_controls.len()];
+        if let Some((i, _)) = st.drag {
+            looks[i].on = true;
+        }
+        (InputState::default(), looks)
+    } else {
+        touch::press(&st.touch_controls, &fingers)
+    };
+    if relaid || looks != st.touch_looks {
+        let controls: Vec<Value> = st
+            .touch_controls
+            .iter()
+            .zip(&looks)
+            .map(|(c, p)| skin::touch_control(c, p))
+            .collect();
+        skin::set(
+            ui,
+            "touch-controls",
+            Value::Model(ModelRc::new(VecModel::from(controls))),
+        );
+        st.touch_looks = looks;
+    }
+    pressed
+}
+
+/// Where the arrangement for this game's system and the screen's shape is
+/// kept in the config.
+fn touch_key(session: &Session, screen: (f32, f32)) -> String {
+    let shape = if screen.0 >= screen.1 {
+        "landscape"
+    } else {
+        "portrait"
+    };
+    format!("{}-{shape}", session.info().id)
+}
+
+/// While arranging: a finger put on a control carries it, and where it's
+/// let go is saved. Whether a control moved.
+fn drag_control(st: &mut State, fingers: &[(f32, f32)], began: bool, screen: (f32, f32)) -> bool {
+    let Some(&(fx, fy)) = fingers.first() else {
+        // Let go: keep the place.
+        if let Some((i, _)) = st.drag.take()
+            && let Some(session) = st.session.as_ref()
+        {
+            let c = &st.touch_controls[i];
+            let (cx, cy) = c.centre();
+            let name = touch::key(c);
+            let key = touch_key(session, screen);
+            st.config
+                .touch
+                .entry(key)
+                .or_default()
+                .moved
+                .insert(name, [cx / screen.0, cy / screen.1]);
+            save_config(st);
+        }
+        return false;
+    };
+    if st.drag.is_none() && began {
+        st.drag = touch::hit(&st.touch_controls, fx, fy).map(|i| {
+            let (cx, cy) = st.touch_controls[i].centre();
+            (i, (cx - fx, cy - fy))
+        });
+    }
+    let Some((i, (ox, oy))) = st.drag else {
+        return false;
+    };
+    let c = &mut st.touch_controls[i];
+    let before = (c.x, c.y);
+    touch::place(c, fx + ox, fy + oy, screen);
+    (c.x, c.y) != before
+}
+
+/// The arranging bar's buttons: resize everything, or go back to the
+/// default arrangement.
+fn arrange_touch(st: &mut State, what: &str, screen: (f32, f32)) {
+    let Some(session) = st.session.as_ref() else {
+        return;
+    };
+    let key = touch_key(session, screen);
+    match what {
+        "smaller" | "larger" => {
+            let arranged = st.config.touch.entry(key).or_default();
+            let step = if what == "larger" { 1.1 } else { 1.0 / 1.1 };
+            arranged.scale = (arranged.scale * step).clamp(0.6, 1.8);
+        }
+        "reset" => {
+            st.config.touch.remove(&key);
+        }
+        _ => return,
+    }
+    save_config(st);
+    // Lay out afresh on the next tick.
+    st.touch_laid_out_for = None;
+}
+
+/// The buttons pressed on either; sticks and triggers from `a`.
+fn merge(a: InputState, b: InputState) -> InputState {
+    use tessera_core::Button::*;
+    let mut out = a;
+    for button in [
+        Up, Down, Left, Right, South, East, West, North, L1, R1, L2, R2, L3, R3, Start, Select,
+        Home,
+    ] {
+        if b.is_pressed(button) {
+            out.set(button, true);
+        }
+    }
+    out
+}
+
 /// Keep a setting the user changed. A config file that didn't load is left
 /// alone.
 fn save_config(st: &State) {
@@ -828,6 +1047,7 @@ fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFram
     // The button that opened the menu mustn't also act in it.
     st.nav.swallow(frame.codes.iter().map(String::as_str), now);
     st.menu_item = 0;
+    set_menu(st, ui);
     close_slots(st, ui);
     st.screen = Screen::Paused;
     st.clock.stop();
@@ -837,6 +1057,20 @@ fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFram
 
 /// The pause menu's input, and the save slots' when they're shown over it.
 fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAction>) {
+    if st.arranging {
+        let clicked = st.arrange_clicked.take();
+        let done = clicked.as_deref() == Some("done")
+            || actions
+                .iter()
+                .any(|a| matches!(a, NavAction::Back | NavAction::Menu | NavAction::Accept));
+        if done {
+            set_arranging(st, ui, false);
+        } else if let Some(what) = clicked {
+            let size = ui.window().size().to_logical(ui.window().scale_factor());
+            arrange_touch(st, &what, (size.width, size.height));
+        }
+        return;
+    }
     if let Some(i) = st.slot_clicked.take()
         && st.slot_action.is_some()
     {
@@ -887,6 +1121,10 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                     open_slots(st, ui, SlotAction::Load);
                     return;
                 }
+                MenuItem::TouchControls => {
+                    set_arranging(st, ui, true);
+                    return;
+                }
                 MenuItem::Reset => {
                     if let Some(s) = st.session.as_mut() {
                         s.reset();
@@ -907,6 +1145,15 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
     } else if resume {
         resume_game(st, ui);
     }
+}
+
+/// Start or stop arranging the on-screen gamepad over the paused game.
+fn set_arranging(st: &mut State, ui: &ComponentInstance, on: bool) {
+    st.arranging = on;
+    st.drag = None;
+    st.arrange_clicked = None;
+    skin::set(ui, "touch-arranging", Value::Bool(on));
+    ui.window().request_redraw();
 }
 
 /// Show the save slots over the pause menu, on the current slot.
@@ -1239,7 +1486,7 @@ mod tests {
     #[test]
     fn save_states_only_with_a_slots_screen() {
         assert_eq!(
-            menu_for(true),
+            menu_for(true, false),
             [
                 MenuItem::Resume,
                 MenuItem::SaveState,
@@ -1249,8 +1496,18 @@ mod tests {
             ]
         );
         assert_eq!(
-            menu_for(false),
+            menu_for(false, false),
             [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
+        );
+        // Arranging the on-screen gamepad, once the screen's been touched.
+        assert_eq!(
+            menu_for(false, true),
+            [
+                MenuItem::Resume,
+                MenuItem::TouchControls,
+                MenuItem::Reset,
+                MenuItem::Quit
+            ]
         );
         assert_eq!(SLOT_COUNT as usize % SLOT_COLUMNS, 0, "full rows of slots");
     }

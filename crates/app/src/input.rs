@@ -19,6 +19,11 @@ pub struct InputFrame {
     pub connected: Vec<String>,
     /// Controllers disconnected since the last poll, by name.
     pub disconnected: Vec<String>,
+    /// Fingers on the screen now, in physical pixels from the window's
+    /// top left.
+    pub touches: Vec<(f32, f32)>,
+    /// A finger went down since the last poll.
+    pub touch_began: bool,
 }
 
 /// A platform's keyboards and controllers.

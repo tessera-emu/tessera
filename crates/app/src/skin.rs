@@ -97,6 +97,10 @@ pub const CONTRACT: &[Item] = &[
     opt("slot-item", NUMBER),
     opt("slot-action", STRING),
     opt("slot-clicked", Kind::Callback),
+    opt("touch-controls", MODEL),
+    opt("touch-visible", BOOL),
+    opt("touch-arranging", BOOL),
+    opt("touch-arrange", Kind::Callback),
     opt("library-view", NUMBER),
     opt("view-clicked", Kind::Callback),
     opt("systems", MODEL),
@@ -234,6 +238,21 @@ pub fn game(title: &str, system: &str, thumb: Image) -> Value {
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
         ("thumb".to_string(), Value::Image(thumb)),
+    ]))
+}
+
+/// A `TouchControl` for the skin's `touch-controls`.
+pub fn touch_control(c: &crate::touch::Control, p: &crate::touch::Pressed) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("kind".to_string(), Value::String(c.kind.name().into())),
+        ("label".to_string(), Value::String(c.label.as_str().into())),
+        ("x".to_string(), Value::Number(c.x.into())),
+        ("y".to_string(), Value::Number(c.y.into())),
+        ("width".to_string(), Value::Number(c.width.into())),
+        ("height".to_string(), Value::Number(c.height.into())),
+        ("pressed".to_string(), Value::Bool(p.on)),
+        ("dx".to_string(), Value::Number(p.dx.into())),
+        ("dy".to_string(), Value::Number(p.dy.into())),
     ]))
 }
 
@@ -439,6 +458,10 @@ mod tests {
                 "slot-item",
                 "slot-action",
                 "slot-clicked",
+                "touch-controls",
+                "touch-visible",
+                "touch-arranging",
+                "touch-arrange",
                 "library-view",
                 "view-clicked",
                 "systems",

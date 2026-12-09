@@ -11,6 +11,7 @@ import { ListView } from "std-widgets.slint";
 
 export struct Game { title: string, system: string, thumb: image }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
+export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
 
 component Hint inherits HorizontalLayout {
     in property <string> button;
@@ -62,6 +63,39 @@ component Row inherits Rectangle {
         text: game.system; color: selected ? white : #9aa0ab; font-size: 15px;
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// One on-screen control. Tessera lays them out and says what's pressed;
+// this only draws them.
+component TouchPad inherits Rectangle {
+    in property <TouchControl> control;
+    x: control.x * 1px;
+    y: control.y * 1px;
+    width: control.width * 1px;
+    height: control.height * 1px;
+    property <color> idle: #ffffff2e;
+    property <color> lit: #4f9dffb0;
+    if control.kind == "dpad" : Rectangle {
+        // A plus: two bars, and the arms held lit up.
+        Rectangle { x: 0; y: root.height / 3; width: root.width; height: root.height / 3; background: idle; border-radius: 8px; }
+        Rectangle { x: root.width / 3; y: 0; width: root.width / 3; height: root.height; background: idle; border-radius: 8px; }
+        if control.dx < 0 : Rectangle { x: 0; y: root.height / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
+        if control.dx > 0 : Rectangle { x: root.width * 2 / 3; y: root.height / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
+        if control.dy < 0 : Rectangle { x: root.width / 3; y: 0; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
+        if control.dy > 0 : Rectangle { x: root.width / 3; y: root.height * 2 / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
+    }
+    if control.kind != "dpad" : Rectangle {
+        background: control.pressed ? lit : idle;
+        border-radius: control.kind == "round" ? root.width / 2 : root.height / 2;
+        border-width: 2px;
+        border-color: #ffffff40;
+        Text {
+            text: control.label;
+            color: #ffffffd0;
+            font-weight: 700;
+            font-size: control.kind == "round" ? root.height * 0.4 : root.height * 0.45;
+        }
+    }
 }
 
 component SlotTile inherits Rectangle {
@@ -165,6 +199,10 @@ export component App inherits Window {
     in property <int> slot-item;
     in property <string> slot-action;     // "save" or "load" while the slots show, else ""
     callback slot-clicked(int);
+    in property <[TouchControl]> touch-controls;  // the on-screen gamepad, in logical pixels
+    in property <bool> touch-visible;     // show it (a touch shows it; keys or a controller hide it)
+    in property <bool> touch-arranging;   // the player is arranging it, from the pause menu
+    callback touch-arrange(string);       // "smaller", "larger", "reset" or "done"
     in property <int> library-view;       // 0 grid, 1 list
     callback view-clicked(int);
     in property <[string]> systems;       // the filter's choices, "All" first
@@ -322,7 +360,7 @@ export component App inherits Window {
         }
     }
 
-    if screen == 2 && slot-action == "" : Rectangle {
+    if screen == 2 && slot-action == "" && !touch-arranging : Rectangle {
         background: #000000aa;
         Rectangle {
             width: 408px;
@@ -404,6 +442,37 @@ export component App inherits Window {
                     Hint { button: "A"; label: slot-action == "save" ? "Save here" : "Load"; }
                     Hint { button: "B"; label: "Back"; }
                 }
+            }
+        }
+    }
+
+    if touch-visible : Rectangle {
+        for c in touch-controls : TouchPad { control: c; }
+    }
+
+    if screen == 2 && touch-arranging : Rectangle {
+        x: (root.width - self.width) / 2;
+        y: 16px;
+        width: arrange-bar.preferred-width;
+        height: arrange-bar.preferred-height;
+        background: #14161bf2;
+        border-radius: 12px;
+        arrange-bar := VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Text {
+                text: "Drag the controls where you want them";
+                color: #dcdcdc;
+                font-size: 15px;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: center;
+                Chip { label: "Smaller"; clicked => { root.touch-arrange("smaller"); } }
+                Chip { label: "Larger"; clicked => { root.touch-arrange("larger"); } }
+                Chip { label: "Reset"; clicked => { root.touch-arrange("reset"); } }
+                Chip { label: "Done"; on: true; clicked => { root.touch-arrange("done"); } }
             }
         }
     }

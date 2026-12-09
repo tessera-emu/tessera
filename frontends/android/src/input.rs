@@ -18,7 +18,7 @@ use jni::objects::JString;
 use jni::{jni_sig, jni_str};
 use slint::android::android_activity::AndroidApp;
 use slint::android::android_activity::input::{
-    Axis, InputEvent, KeyAction, KeyEvent, Keycode, MotionEvent,
+    Axis, InputEvent, KeyAction, KeyEvent, Keycode, MotionAction, MotionEvent,
 };
 use tessera_app::{InputFrame, InputSource};
 
@@ -29,6 +29,7 @@ use crate::folders::with_activity;
 const SOURCE_JOYSTICK: u32 = 0x0100_0010;
 const SOURCE_GAMEPAD: u32 = 0x0000_0401;
 const SOURCE_DPAD: u32 = 0x0000_0201;
+const SOURCE_TOUCHSCREEN: u32 = 0x0000_1002;
 
 /// Stick deflection below this counts as centred.
 const DEADZONE: f32 = 0.15;
@@ -47,6 +48,10 @@ struct RawInput {
     triggers: (f32, f32),
     /// Axes already logged as in use.
     logged: BTreeSet<&'static str>,
+    /// Fingers on the screen, by pointer id, in physical pixels.
+    touches: BTreeMap<i32, (f32, f32)>,
+    /// A finger went down since the last poll.
+    touch_began: bool,
 }
 
 impl RawInput {
@@ -55,6 +60,12 @@ impl RawInput {
         match event {
             InputEvent::MotionEvent(m) => {
                 let source: u32 = m.source().into();
+                if source & SOURCE_TOUCHSCREEN == SOURCE_TOUCHSCREEN {
+                    // Noted for the on-screen gamepad, and left to Slint
+                    // too, for taps on the skin.
+                    self.on_touch(m);
+                    return false;
+                }
                 if source & SOURCE_JOYSTICK == SOURCE_JOYSTICK {
                     self.on_axes(m);
                     true
@@ -64,6 +75,29 @@ impl RawInput {
             }
             InputEvent::KeyEvent(k) => self.on_key(k),
             _ => false,
+        }
+    }
+
+    /// Keep the fingers on the screen up to date.
+    fn on_touch(&mut self, m: &MotionEvent<'_>) {
+        match m.action() {
+            MotionAction::Down | MotionAction::PointerDown | MotionAction::Move => {
+                if m.action() != MotionAction::Move {
+                    self.touch_began = true;
+                }
+                for p in m.pointers() {
+                    self.touches.insert(p.pointer_id(), (p.x(), p.y()));
+                }
+            }
+            MotionAction::Up | MotionAction::PointerUp => {
+                let lifted = m.pointer_at_index(m.pointer_index()).pointer_id();
+                self.touches.remove(&lifted);
+                if m.action() == MotionAction::Up {
+                    self.touches.clear();
+                }
+            }
+            MotionAction::Cancel => self.touches.clear(),
+            _ => {}
         }
     }
 
@@ -287,6 +321,8 @@ impl InputSource for AndroidInput {
             dropped: Vec::new(),
             connected: std::mem::take(&mut self.connected),
             disconnected: std::mem::take(&mut self.disconnected),
+            touches: raw.touches.values().copied().collect(),
+            touch_began: std::mem::take(&mut raw.touch_began),
         }
     }
 }
