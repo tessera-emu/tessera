@@ -34,7 +34,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
 | `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has worked out a whole-pixel scale, and any other size blurs it. |
-| `menu` | `[string]` | yes | The pause menu's items. |
+| `menu` | `[string]` | yes | The pause menu's items: Resume, Save state, Load state, Reset, Quit to library. A skin without `slots` gets no Save state or Load state. |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
 | `toasts` | `[string]` | no | Short notices ("Paused", "Resumed where you left off"), oldest first. Each stays about 3 seconds. |
@@ -46,6 +46,9 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `system-filter` | `int` | no | Index of the chosen filter in `systems`; `games` holds only what it lets through. X (F on a keyboard) moves to the next. |
 | `search` | `string` | no | The search text; `games` holds only titles containing all its words. |
 | `searching` | `bool` | no | The user is typing a search (Y, or / on a keyboard). Give your text field the keyboard focus while it's true and take it away when it turns false. A or Enter ends the search and keeps it; B or Escape clears it. |
+| `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
+| `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
+| `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
 rejects a value with fields the skin's struct lacks, so adding a field
@@ -65,6 +68,16 @@ neither. Its size is the game's screen, 160 × 144 for the Game Boy. If
 the skin's `Game` doesn't match, the log says so and the library stays
 empty.
 
+`SaveSlot` is a struct of the same kind:
+
+```slint
+export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
+```
+
+`title` names the slot ("Slot 3"), `detail` says when it was saved ("5
+minutes ago"), `thumb` is the game's picture then, and `used` is false
+for an empty slot, whose `detail` and `thumb` are empty.
+
 ### Read by Tessera (`out` properties)
 
 | Name | Type | Required | Meaning |
@@ -77,6 +90,7 @@ empty.
 |---|---|---|
 | `tile-clicked(int)` | no | A game was tapped or clicked: starts it. |
 | `menu-clicked(int)` | no | A menu item was tapped or clicked. |
+| `slot-clicked(int)` | no | A save slot was tapped or clicked: it saves or loads, as A does. |
 | `add-folder-clicked()` | no | The skin's add-folder control was tapped or clicked: asks the user for a game folder, where `can-add-folders` is true. |
 | `open-file-clicked()` | no | The skin's open-file control was clicked: asks the user for a game file and starts it, where `can-open-files` is true. |
 | `view-clicked(int)` | no | The user chose a library view (`0` grid, `1` list). |

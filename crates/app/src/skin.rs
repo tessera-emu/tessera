@@ -92,6 +92,10 @@ pub const CONTRACT: &[Item] = &[
     opt("add-folder-clicked", Kind::Callback),
     opt("can-open-files", BOOL),
     opt("open-file-clicked", Kind::Callback),
+    opt("slots", MODEL),
+    opt("slot-item", NUMBER),
+    opt("slot-action", STRING),
+    opt("slot-clicked", Kind::Callback),
     opt("library-view", NUMBER),
     opt("view-clicked", Kind::Callback),
     opt("systems", MODEL),
@@ -211,6 +215,16 @@ pub fn game(title: &str, system: &str, thumb: Image) -> Value {
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
         ("thumb".to_string(), Value::Image(thumb)),
+    ]))
+}
+
+/// A `SaveSlot` for the skin's `slots`.
+pub fn save_slot(title: &str, detail: &str, thumb: Image, used: bool) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("title".to_string(), Value::String(title.into())),
+        ("detail".to_string(), Value::String(detail.into())),
+        ("thumb".to_string(), Value::Image(thumb)),
+        ("used".to_string(), Value::Bool(used)),
     ]))
 }
 
@@ -345,6 +359,19 @@ mod tests {
         assert_eq!(check(&compile(BUILT_IN)), Report::default());
     }
 
+    /// Warnings too: a binding loop, say, only warns, but can misbehave
+    /// (one once shrank the window).
+    #[test]
+    fn built_in_skin_compiles_cleanly() {
+        let mut compiler = slint_interpreter::Compiler::new();
+        compiler.set_edition((1, 19));
+        let result = spin_on::spin_on(
+            compiler.build_from_source(BUILT_IN.into(), "skins/default.slint".into()),
+        );
+        let diagnostics: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    }
+
     #[test]
     fn broken_skin_is_reported() {
         let def = compile(
@@ -383,6 +410,10 @@ mod tests {
                 "add-folder-clicked",
                 "can-open-files",
                 "open-file-clicked",
+                "slots",
+                "slot-item",
+                "slot-action",
+                "slot-clicked",
                 "library-view",
                 "view-clicked",
                 "systems",

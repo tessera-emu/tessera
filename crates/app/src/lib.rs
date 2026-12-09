@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -24,7 +24,7 @@ use slint_interpreter::{ComponentInstance, Value};
 use tessera_core::InputState;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
-use tessera_session::{Config, InputMapper, LibraryView, Notice, Session, Status};
+use tessera_session::{Config, InputMapper, LibraryView, Notice, SLOT_COUNT, Session, Status};
 
 mod audio;
 mod browse;
@@ -100,26 +100,58 @@ enum Screen {
     Paused = 2,
 }
 
-/// The pause menu. The full in-game menu (save slots, settings) is
-/// milestone 3.3.
-#[derive(Clone, Copy, PartialEq)]
+/// The pause menu's items. Settings come with milestone 3.4.
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuItem {
     Resume,
+    SaveState,
+    LoadState,
     Reset,
     Quit,
 }
 
-const MENU: [MenuItem; 3] = [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit];
-
-fn menu_labels() -> Vec<String> {
-    MENU.iter()
-        .map(|m| match m {
+impl MenuItem {
+    fn label(self) -> &'static str {
+        match self {
             MenuItem::Resume => "Resume",
+            MenuItem::SaveState => "Save state",
+            MenuItem::LoadState => "Load state",
             MenuItem::Reset => "Reset",
             MenuItem::Quit => "Quit to library",
-        })
-        .map(String::from)
-        .collect()
+        }
+    }
+}
+
+/// The pause menu for a skin: the save-state items only if it can show the
+/// slots.
+fn menu_for(has_slots: bool) -> Vec<MenuItem> {
+    use MenuItem::*;
+    if has_slots {
+        vec![Resume, SaveState, LoadState, Reset, Quit]
+    } else {
+        vec![Resume, Reset, Quit]
+    }
+}
+
+/// What picking a save slot does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SlotAction {
+    Save,
+    Load,
+}
+
+/// The slots screen's columns, as the skin contract fixes them.
+const SLOT_COLUMNS: usize = 5;
+
+/// How long ago, in words: "just now", "5 minutes ago", "2 days ago".
+fn ago(secs: u64) -> String {
+    let (n, unit) = match secs {
+        0..60 => return "Just now".into(),
+        60..3600 => (secs / 60, "minute"),
+        3600..86_400 => (secs / 3600, "hour"),
+        _ => (secs / 86_400, "day"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
 /// A library control the skin reported.
@@ -177,8 +209,16 @@ struct State {
     /// The selected game, as an index into the games shown
     /// (`browse.shown`).
     selected: usize,
+    /// The pause menu, for this skin.
+    menu: Vec<MenuItem>,
     /// The selected pause-menu item.
     menu_item: usize,
+    /// The save slots shown over the pause menu, and what picking one does.
+    slot_action: Option<SlotAction>,
+    /// The selected slot, from 0.
+    slot_item: usize,
+    /// A slot tapped or clicked since the last input tick.
+    slot_clicked: Option<usize>,
     input: Box<dyn InputSource>,
     nav: NavInput,
     mapper: InputMapper,
@@ -237,7 +277,11 @@ pub fn run(platform: Platform) -> Result<()> {
 
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
-    skin::set(&ui, "menu", skin::strings(&menu_labels()));
+    // Skins without the slots screen get the menu without save states.
+    let menu = menu_for(ui.get_property("slots").is_ok());
+    let labels: Vec<String> = menu.iter().map(|m| m.label().to_string()).collect();
+    skin::set(&ui, "menu", skin::strings(&labels));
+    skin::set(&ui, "slot-action", Value::String("".into()));
 
     let mut input = platform.input;
     input.attach(ui.window());
@@ -263,7 +307,11 @@ pub fn run(platform: Platform) -> Result<()> {
         audio_fill: audio::FillMonitor::new(),
         screen: Screen::Library,
         selected: 0,
+        menu,
         menu_item: 0,
+        slot_action: None,
+        slot_item: 0,
+        slot_clicked: None,
         input,
         nav: NavInput::new(),
         hold_until_release: false,
@@ -304,6 +352,13 @@ pub fn run(platform: Platform) -> Result<()> {
         let _ = ui.set_callback("menu-clicked", move |args| {
             if let Some(Value::Number(i)) = args.first() {
                 st.borrow_mut().menu_clicked = Some(*i as usize);
+            }
+            Value::Void
+        });
+        let st = state.clone();
+        let _ = ui.set_callback("slot-clicked", move |args| {
+            if let Some(Value::Number(i)) = args.first() {
+                st.borrow_mut().slot_clicked = Some(*i as usize);
             }
             Value::Void
         });
@@ -452,7 +507,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
 
     let mut open = st.clicked.take();
     if let Some(i) = st.menu_clicked.take() {
-        st.menu_item = i.min(MENU.len() - 1);
+        st.menu_item = i.min(st.menu.len() - 1);
         actions.push(NavAction::Accept);
     }
 
@@ -477,47 +532,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
                 pause(st, ui, now, &frame);
             }
         }
-        Screen::Paused => {
-            let (mut resume, mut quit) = (false, false);
-            for a in &actions {
-                match a {
-                    NavAction::Up | NavAction::Down => {
-                        st.menu_item = nav::list_move(st.menu_item, MENU.len(), *a)
-                    }
-                    NavAction::Back | NavAction::Menu => resume = true,
-                    NavAction::Accept => match MENU[st.menu_item] {
-                        MenuItem::Resume => resume = true,
-                        MenuItem::Reset => {
-                            if let Some(s) = st.session.as_mut() {
-                                s.reset();
-                            }
-                            resume = true;
-                        }
-                        MenuItem::Quit => quit = true,
-                    },
-                    _ => {}
-                }
-            }
-            if quit {
-                quit_to_library(st);
-                // It may have left a new picture.
-                st.pictures = None;
-                let keep = selected_location(st);
-                refresh_library(st, ui, keep);
-            } else if resume {
-                if let Some(s) = st.session.as_mut()
-                    && s.status() == Status::Paused
-                {
-                    s.toggle_pause();
-                }
-                st.hold_until_release = true;
-                st.screen = Screen::Playing;
-                st.clock.start(ui);
-                st.audio.resume();
-                st.audio_fill.reset();
-                ui.window().request_redraw();
-            }
-        }
+        Screen::Paused => paused_input(st, ui, &mut actions),
     }
 
     if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
@@ -738,9 +753,173 @@ fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFram
     // The button that opened the menu mustn't also act in it.
     st.nav.swallow(frame.codes.iter().map(String::as_str), now);
     st.menu_item = 0;
+    close_slots(st, ui);
     st.screen = Screen::Paused;
     st.clock.stop();
     st.audio.pause();
+    ui.window().request_redraw();
+}
+
+/// The pause menu's input, and the save slots' when they're shown over it.
+fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAction>) {
+    if let Some(i) = st.slot_clicked.take()
+        && st.slot_action.is_some()
+    {
+        st.slot_item = i.min(SLOT_COUNT as usize - 1);
+        skin::set_number_if_changed(ui, "slot-item", st.slot_item as f64);
+        actions.push(NavAction::Accept);
+    }
+    if let Some(action) = st.slot_action {
+        let mut moved = false;
+        for &a in actions.iter() {
+            match a {
+                NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right => {
+                    st.slot_item =
+                        nav::grid_move(st.slot_item, SLOT_COUNT as usize, SLOT_COLUMNS, a);
+                    moved = true;
+                }
+                NavAction::Back => {
+                    close_slots(st, ui);
+                    return;
+                }
+                NavAction::Accept => {
+                    pick_slot(st, ui, action);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if moved {
+            skin::set_number_if_changed(ui, "slot-item", st.slot_item as f64);
+        }
+        return;
+    }
+
+    let (mut resume, mut quit) = (false, false);
+    for &a in actions.iter() {
+        match a {
+            NavAction::Up | NavAction::Down => {
+                st.menu_item = nav::list_move(st.menu_item, st.menu.len(), a)
+            }
+            NavAction::Back | NavAction::Menu => resume = true,
+            NavAction::Accept => match st.menu[st.menu_item] {
+                MenuItem::Resume => resume = true,
+                MenuItem::SaveState => {
+                    open_slots(st, ui, SlotAction::Save);
+                    return;
+                }
+                MenuItem::LoadState => {
+                    open_slots(st, ui, SlotAction::Load);
+                    return;
+                }
+                MenuItem::Reset => {
+                    if let Some(s) = st.session.as_mut() {
+                        s.reset();
+                    }
+                    resume = true;
+                }
+                MenuItem::Quit => quit = true,
+            },
+            _ => {}
+        }
+    }
+    if quit {
+        quit_to_library(st);
+        // It may have left a new picture.
+        st.pictures = None;
+        let keep = selected_location(st);
+        refresh_library(st, ui, keep);
+    } else if resume {
+        resume_game(st, ui);
+    }
+}
+
+/// Show the save slots over the pause menu, on the current slot.
+fn open_slots(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
+    let Some(s) = st.session.as_ref() else {
+        return;
+    };
+    st.slot_item = usize::from(s.slot().max(1) - 1);
+    st.slot_action = Some(action);
+    show_slots(st, ui);
+    let name = match action {
+        SlotAction::Save => "save",
+        SlotAction::Load => "load",
+    };
+    skin::set(ui, "slot-item", Value::Number(st.slot_item as f64));
+    skin::set(ui, "slot-action", Value::String(name.into()));
+}
+
+fn close_slots(st: &mut State, ui: &ComponentInstance) {
+    st.slot_action = None;
+    skin::set(ui, "slot-action", Value::String("".into()));
+    // The pictures aren't needed until the slots are shown again.
+    skin::set(ui, "slots", Value::Model(ModelRc::default()));
+}
+
+/// The skin's `slots`: each slot's picture and when it was saved.
+fn show_slots(st: &State, ui: &ComponentInstance) {
+    let Some(s) = st.session.as_ref() else {
+        return;
+    };
+    let now = SystemTime::now();
+    let slots: Vec<Value> = (1..=SLOT_COUNT)
+        .map(|n| {
+            let info = s.slot_info(n);
+            let detail = match info.saved {
+                Some(t) => ago(now.duration_since(t).map_or(0, |d| d.as_secs())),
+                None => "Empty".into(),
+            };
+            let thumb = info
+                .thumbnail
+                .and_then(|p| slint::Image::load_from_path(&p).ok())
+                .unwrap_or_default();
+            skin::save_slot(&format!("Slot {n}"), &detail, thumb, info.saved.is_some())
+        })
+        .collect();
+    skin::set(
+        ui,
+        "slots",
+        Value::Model(ModelRc::new(VecModel::from(slots))),
+    );
+}
+
+/// Save to or load from the selected slot. Saving goes back to the menu;
+/// loading carries on with the game.
+fn pick_slot(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
+    let n = st.slot_item as u8 + 1;
+    let Some(s) = st.session.as_mut() else {
+        return;
+    };
+    match action {
+        SlotAction::Save => {
+            s.save_slot(n);
+            close_slots(st, ui);
+        }
+        SlotAction::Load if s.slot_info(n).saved.is_none() => {
+            toast(st, format!("Slot {n} is empty"));
+        }
+        SlotAction::Load => {
+            if s.load_slot(n) {
+                close_slots(st, ui);
+                resume_game(st, ui);
+            }
+        }
+    }
+}
+
+/// Leave the pause menu for the game.
+fn resume_game(st: &mut State, ui: &ComponentInstance) {
+    if let Some(s) = st.session.as_mut()
+        && s.status() == Status::Paused
+    {
+        s.toggle_pause();
+    }
+    st.hold_until_release = true;
+    st.screen = Screen::Playing;
+    st.clock.start(ui);
+    st.audio.resume();
+    st.audio_fill.reset();
     ui.window().request_redraw();
 }
 
@@ -976,4 +1155,37 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
         start.elapsed().as_secs_f64()
     );
     pictures
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_states_only_with_a_slots_screen() {
+        assert_eq!(
+            menu_for(true),
+            [
+                MenuItem::Resume,
+                MenuItem::SaveState,
+                MenuItem::LoadState,
+                MenuItem::Reset,
+                MenuItem::Quit
+            ]
+        );
+        assert_eq!(
+            menu_for(false),
+            [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
+        );
+        assert_eq!(SLOT_COUNT as usize % SLOT_COLUMNS, 0, "full rows of slots");
+    }
+
+    #[test]
+    fn slot_times_in_words() {
+        assert_eq!(ago(5), "Just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(125), "2 minutes ago");
+        assert_eq!(ago(3600), "1 hour ago");
+        assert_eq!(ago(3 * 86_400 + 5), "3 days ago");
+    }
 }

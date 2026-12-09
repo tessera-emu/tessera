@@ -15,6 +15,15 @@ use crate::timing::{AudioResampler, FramePacer};
 
 pub const SLOT_COUNT: u8 = 10;
 
+/// A numbered save slot, as the pause menu shows it.
+#[derive(Debug, Clone, Default)]
+pub struct SlotInfo {
+    /// When it was saved; `None` if the slot is empty.
+    pub saved: Option<std::time::SystemTime>,
+    /// The game's picture when it was saved.
+    pub thumbnail: Option<PathBuf>,
+}
+
 /// How often (in emulated frames) battery RAM is checked for changes.
 const BATTERY_CHECK_INTERVAL: u32 = 60;
 /// Time budget per update when fast-forwarding without a speed cap.
@@ -314,8 +323,8 @@ impl Session {
                 self.pacer.reset();
             }
             (Action::Reset, true) => self.reset(),
-            (Action::SaveState, true) => self.save_slot(self.slot),
-            (Action::LoadState, true) => self.load_slot(self.slot),
+            (Action::SaveState, true) => { self.save_slot(self.slot); }
+            (Action::LoadState, true) => { self.load_slot(self.slot); }
             (Action::NextSlot, true) => self.select_slot(self.slot % SLOT_COUNT + 1),
             (Action::PrevSlot, true) => self.select_slot((self.slot + SLOT_COUNT - 2) % SLOT_COUNT + 1),
             (Action::Screenshot, true) => self.screenshot(),
@@ -356,17 +365,31 @@ impl Session {
 
     // ----- save states ----------------------------------------------------------
 
-    pub fn save_slot(&mut self, slot: u8) {
-        match self.save_to(Slot::Numbered(slot)) {
-            Ok(()) => self.notify(format!("Saved slot {slot}")),
-            Err(e) => self.notify(format!("Save failed: {e}")),
+    /// Save to `slot`, which becomes the current slot. True if it worked.
+    pub fn save_slot(&mut self, slot: u8) -> bool {
+        self.slot = slot.clamp(1, SLOT_COUNT);
+        match self.save_to(Slot::Numbered(self.slot)) {
+            Ok(()) => { self.notify(format!("Saved slot {}", self.slot)); true }
+            Err(e) => { self.notify(format!("Save failed: {e}")); false }
         }
     }
 
-    pub fn load_slot(&mut self, slot: u8) {
-        match self.load_from(Slot::Numbered(slot)) {
-            Ok(()) => self.notify(format!("Loaded slot {slot}")),
-            Err(e) => self.notify(format!("Load failed: {e}")),
+    /// Load from `slot`, which becomes the current slot. True if it worked.
+    pub fn load_slot(&mut self, slot: u8) -> bool {
+        self.slot = slot.clamp(1, SLOT_COUNT);
+        match self.load_from(Slot::Numbered(self.slot)) {
+            Ok(()) => { self.notify(format!("Loaded slot {}", self.slot)); true }
+            Err(e) => { self.notify(format!("Load failed: {e}")); false }
+        }
+    }
+
+    /// What's in `slot`: when it was saved and its picture, if it's used.
+    pub fn slot_info(&self, slot: u8) -> SlotInfo {
+        let state = self.files.state(&self.paths, Slot::Numbered(slot));
+        let thumbnail = self.files.thumbnail(&self.paths, Slot::Numbered(slot));
+        SlotInfo {
+            saved: std::fs::metadata(state).and_then(|m| m.modified()).ok(),
+            thumbnail: thumbnail.exists().then_some(thumbnail),
         }
     }
 
