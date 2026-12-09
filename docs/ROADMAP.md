@@ -163,7 +163,7 @@ the new crates.
 - [x] Audio: volume (in 5% steps), latency (16 to 256 ms), and the output device on desktop (System default, or one by name; it changes at once, and a device that's gone falls back to the default)
 - [x] Input: interactive rebinding ("press a button", or two together for a combo; X puts back the default), hotkeys (on controllers, Select with another button: Select + R1 saves, Select + L1 loads, Select + Left and Right pick the slot, Select + R2 turns fast-forward on or off, Select + X takes a screenshot; Android shows only controller bindings), per-system bindings (each system's Controls page binds its own buttons, by the names its controller prints; hotkeys are shared)
 - [x] Input profiles: named sets of control bindings, kept per system; each system chooses one (Profile, on its Controls page), and a profile tied to a controller ("Use with") takes over while that controller is connected. Hotkeys are shared by every profile. Renaming waits for a text field (the config file meanwhile)
-- [ ] Per-system pages generated from `SystemSettings`; per-game overrides
+- [x] Per-system pages made from the options each system declares (the Game Boy's screen palette and startup animation); per-game overrides: while a game plays, "Applies to" switches its system's page between all its games and this game only (`[games."<name>"]`, over `[systems.<id>]`), changes reach the game at once, and X puts a setting back
 - [ ] Skins: pick, preview and reload from settings; skins folder per platform
 - [ ] Paths: ROM folders, saves, BIOS
 

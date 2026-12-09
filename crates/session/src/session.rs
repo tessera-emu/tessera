@@ -84,8 +84,8 @@ impl Session {
         let info = system.info();
         let files = GameFiles::new(&file.name);
 
-        if let Some(settings) = config.system_settings(info.id) {
-            for (key, value) in settings {
+        {
+            for (key, value) in &config.game_settings(info.id, &files.stem) {
                 let valid = system.settings().iter().find(|d| d.key == key).map(|d| d.validate(value));
                 match valid {
                     Some(Ok(())) => {
@@ -144,6 +144,18 @@ impl Session {
     }
 
     // ----- accessors ----------------------------------------------------------
+
+    /// The game's name in the config's `[games]` and in save files.
+    pub fn game(&self) -> &str {
+        &self.files.stem
+    }
+
+    /// Change one of the system's settings while it runs.
+    pub fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let def = self.system.settings().iter().find(|d| d.key == key).ok_or_else(|| format!("unknown setting {key:?}"))?;
+        def.validate(value)?;
+        self.system.apply_setting(key, value)
+    }
 
     pub fn title(&self) -> &str {
         &self.title

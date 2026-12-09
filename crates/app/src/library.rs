@@ -784,7 +784,7 @@ fn folder_system(folder: &str) -> Option<&'static str> {
 /// folder holds dozens). What's inside is checked when it's opened.
 fn probe(file: FoundFile) -> Option<Entry> {
     let system = match tessera_loader::SystemKind::from_file_name(&file.name) {
-        Some(tessera_loader::SystemKind::GameBoy) => "Game Boy",
+        Some(kind) => kind.label(),
         None if file.name.to_lowercase().ends_with(".zip") => match folder_system(&file.folder) {
             Some(system) => system,
             None if file.folder.is_empty() => "",

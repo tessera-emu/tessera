@@ -38,6 +38,7 @@ mod pacing;
 mod played;
 mod settings;
 pub mod skin;
+mod system_page;
 mod touch;
 
 pub use audio::NullAudio;
@@ -293,6 +294,8 @@ struct State {
     /// The settings screen: its page and selected entry, and the screen
     /// to go back to.
     settings_page: usize,
+    /// A system's page changes the game being played, not all its games.
+    settings_for_game: bool,
     settings_item: usize,
     settings_from: Screen,
     /// Taps and clicks on the settings screen and the library's Settings.
@@ -441,6 +444,7 @@ pub fn run(platform: Platform) -> Result<()> {
         window_applied: false,
         menu_window_size: (0, 0),
         settings_page: 0,
+        settings_for_game: false,
         settings_item: 0,
         settings_from: Screen::Library,
         settings_events: Vec::new(),
@@ -1523,6 +1527,8 @@ enum SettingsEvent {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum SettingsPage {
     Options(settings::Page),
+    /// A system's own options.
+    System(SystemKind),
     /// A system's controls.
     Controls(SystemKind),
     Hotkeys,
@@ -1533,6 +1539,12 @@ fn settings_pages() -> Vec<SettingsPage> {
         .iter()
         .map(|p| SettingsPage::Options(*p))
         .collect();
+    pages.extend(
+        SystemKind::ALL
+            .iter()
+            .filter(|k| !k.settings().is_empty())
+            .map(|k| SettingsPage::System(*k)),
+    );
     pages.extend(SystemKind::ALL.iter().map(|k| SettingsPage::Controls(*k)));
     pages.push(SettingsPage::Hotkeys);
     pages
@@ -1542,8 +1554,9 @@ fn page_title(page: SettingsPage) -> String {
     match page {
         SettingsPage::Options(p) => p.title().into(),
         // With one system, its controls are just "Controls".
+        SettingsPage::System(k) => k.label().into(),
         SettingsPage::Controls(_) if SystemKind::ALL.len() == 1 => "Controls".into(),
-        SettingsPage::Controls(k) => format!("{} controls", k.info().name),
+        SettingsPage::Controls(k) => format!("{} controls", k.label()),
         SettingsPage::Hotkeys => "Hotkeys".into(),
     }
 }
@@ -1551,6 +1564,129 @@ fn page_title(page: SettingsPage) -> String {
 fn current_page(st: &State) -> SettingsPage {
     let pages = settings_pages();
     pages[st.settings_page.min(pages.len() - 1)]
+}
+
+/// A system's own options, for all its games or for the one being played.
+struct SystemPage {
+    id: &'static str,
+    name: &'static str,
+    defs: &'static [tessera_core::SettingDef],
+    /// The game being played, if it's this system's.
+    game: Option<String>,
+    /// Its title, as the help names it.
+    title: String,
+}
+
+impl SystemPage {
+    /// Rows before the options: "Applies to", while one of the system's
+    /// games is being played.
+    fn first(&self) -> usize {
+        usize::from(self.game.is_some())
+    }
+
+    fn len(&self) -> usize {
+        self.first() + self.defs.len()
+    }
+
+    fn def(&self, row: usize) -> Option<&'static tessera_core::SettingDef> {
+        row.checked_sub(self.first()).and_then(|i| self.defs.get(i))
+    }
+
+    fn scope(&self, for_game: bool) -> system_page::Scope<'_> {
+        match &self.game {
+            Some(game) if for_game => system_page::Scope::Game {
+                system: self.id,
+                game,
+            },
+            _ => system_page::Scope::System(self.id),
+        }
+    }
+}
+
+fn system_settings_page(st: &State) -> Option<SystemPage> {
+    let SettingsPage::System(kind) = current_page(st) else {
+        return None;
+    };
+    let info = kind.info();
+    let playing = st.session.as_ref().filter(|s| s.info().id == info.id);
+    let game = playing.map(|s| s.game().to_string());
+    let title = playing.map(|s| s.title().to_string()).unwrap_or_default();
+    Some(SystemPage {
+        id: info.id,
+        name: kind.label(),
+        defs: kind.settings(),
+        game,
+        title,
+    })
+}
+
+/// A system page's rows and the selected one's help.
+fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
+    let scope = page.scope(st.settings_for_game);
+    let mut rows = Vec::new();
+    let mut help = String::new();
+    if page.game.is_some() {
+        let applies = if st.settings_for_game {
+            "This game only".to_string()
+        } else {
+            format!("All {} games", page.name)
+        };
+        rows.push(skin::setting_row("Applies to", &applies, true));
+        if st.settings_item == 0 {
+            help = format!(
+                "Whether the settings below change every {} game, or only {}.",
+                page.name, page.title
+            );
+        }
+    }
+    for (i, def) in page.defs.iter().enumerate() {
+        let (value, own) = system_page::value(&st.config, scope, def);
+        rows.push(skin::setting_row(
+            def.label,
+            &system_page::label(def, &value),
+            true,
+        ));
+        if st.settings_item == page.first() + i {
+            help = def.description.to_string();
+            if own {
+                help += " Set for this game; X goes back to the setting for all games.";
+            } else if st.settings_for_game {
+                help += " As for all games until you change it.";
+            }
+        }
+    }
+    (rows, help)
+}
+
+/// Left, Right or A on a system page's row.
+fn change_system_row(st: &mut State, page: &SystemPage, row: usize, forward: bool) {
+    match page.def(row) {
+        Some(def) => {
+            system_page::step(
+                &mut st.config,
+                page.scope(st.settings_for_game),
+                def,
+                forward,
+            );
+            system_setting_changed(st, page, def);
+        }
+        None => st.settings_for_game = !st.settings_for_game,
+    }
+}
+
+/// Save the change, and give the game being played its new value.
+fn system_setting_changed(st: &mut State, page: &SystemPage, def: &tessera_core::SettingDef) {
+    save_config(st);
+    if let (Some(game), Some(s)) = (&page.game, st.session.as_mut()) {
+        let scope = system_page::Scope::Game {
+            system: page.id,
+            game,
+        };
+        let (value, _) = system_page::value(&st.config, scope, def);
+        if let Err(e) = s.apply_setting(def.key, &value) {
+            log::warn!("{}: {e}", def.key);
+        }
+    }
 }
 
 /// A row of a bindings page.
@@ -1606,6 +1742,7 @@ fn has_settings(ui: &ComponentInstance) -> bool {
 fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_from = from;
     st.settings_item = 0;
+    st.settings_for_game = false;
     st.settings_events.clear();
     st.capture = None;
     st.confirm_delete = false;
@@ -1654,12 +1791,16 @@ fn binding_page(st: &State) -> Option<BindPage> {
             system: None,
             profile: None,
         }),
-        SettingsPage::Options(_) => None,
+        SettingsPage::Options(_) | SettingsPage::System(_) => None,
     }
 }
 
 fn settings_rows_len(st: &State) -> usize {
-    binding_page(st).map_or_else(|| settings_entries(st).len(), |p| p.rows.len())
+    match (binding_page(st), system_settings_page(st)) {
+        (Some(p), _) => p.rows.len(),
+        (None, Some(p)) => p.len(),
+        (None, None) => settings_entries(st).len(),
+    }
 }
 
 /// What the settings depend on besides the config.
@@ -1790,6 +1931,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
                 .collect();
             (values, help)
         }
+        None if let Some(page) = system_settings_page(st) => system_rows(st, &page),
         None => {
             let entries = settings_entries(st);
             let values = entries
@@ -1860,9 +2002,19 @@ fn settings_input(
             NavAction::Back | NavAction::Menu => SettingsEvent::Back,
         });
     }
-    // X (Delete on a keyboard) puts a binding back to its default.
+    // X (Delete on a keyboard) puts a binding or an option back to its
+    // default.
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
-    if (fresh("Pad:West") || fresh("Key:Delete"))
+    let reset = fresh("Pad:West") || fresh("Key:Delete");
+    if reset
+        && let Some(page) = system_settings_page(st)
+        && let Some(def) = page.def(st.settings_item)
+    {
+        system_page::reset(&mut st.config, page.scope(st.settings_for_game), def);
+        system_setting_changed(st, &page, def);
+        changed = true;
+    }
+    if reset
         && let Some(page) = &page
         && let Some(BindRow::Bind(row)) = page.rows.get(st.settings_item)
     {
@@ -1891,6 +2043,12 @@ fn settings_input(
                     if i < page.rows.len() {
                         st.settings_item = i;
                         change_binding_row(st, &page, i, forward, frame, now);
+                    }
+                }
+                None if let Some(page) = system_settings_page(st) => {
+                    if i < page.len() {
+                        st.settings_item = i;
+                        change_system_row(st, &page, i, forward);
                     }
                 }
                 None => {

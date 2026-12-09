@@ -38,6 +38,21 @@ impl SystemKind {
         }
     }
 
+    /// The short name players know it by, as the library and settings
+    /// show it.
+    pub fn label(self) -> &'static str {
+        match self {
+            SystemKind::GameBoy => "Game Boy",
+        }
+    }
+
+    /// The options the system offers, for its settings page.
+    pub fn settings(self) -> &'static [tessera_core::SettingDef] {
+        match self {
+            SystemKind::GameBoy => tessera_gb::GameBoy::new(None).settings(),
+        }
+    }
+
     /// Identify a system from a file name's extension.
     pub fn from_file_name(name: &str) -> Option<Self> {
         let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();

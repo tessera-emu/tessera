@@ -22,6 +22,10 @@ pub struct Config {
     /// Per-system settings: `[systems.gb] palette = "pocket"`. Keys and
     /// values come from each system's `SystemSettings` schema.
     pub systems: BTreeMap<String, BTreeMap<String, String>>,
+    /// One game's own system settings, over its system's:
+    /// `[games."Tetris (World)"] palette = "grey"`, by the ROM file's name
+    /// without its extension (as saves are).
+    pub games: BTreeMap<String, BTreeMap<String, String>>,
     /// How the player arranged the on-screen gamepad, per system and
     /// orientation: `[touch.gb-landscape] scale = 1.2`, and
     /// `moved = { East = [0.9, 0.5] }` for a control centred at those
@@ -255,6 +259,15 @@ impl Config {
     /// Settings for one system, as stored in `[systems.<id>]`.
     pub fn system_settings(&self, system_id: &str) -> Option<&BTreeMap<String, String>> {
         self.systems.get(system_id)
+    }
+
+    /// The settings a game plays with: its own over its system's.
+    pub fn game_settings(&self, system_id: &str, game: &str) -> BTreeMap<String, String> {
+        let mut all = self.systems.get(system_id).cloned().unwrap_or_default();
+        if let Some(own) = self.games.get(game) {
+            all.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        all
     }
 
     /// Codes bound to `action`.
