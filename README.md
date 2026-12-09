@@ -62,12 +62,17 @@ Default keys (remap them in `config.toml`):
 | Enter / Right Shift | Start / Select | Tab (hold) / `` ` `` | Fast-forward / toggle |
 | F5 / F7 | Save / load state | Backspace (hold) | Rewind |
 | F6 / F8 | Previous / next slot | F12 | Screenshot |
-| F2 | Reset | Esc | Quit |
+| F2 | Reset | Esc | Pause menu |
+| F3 | Frame-rate counter | | |
 
-Gamepads are hot-pluggable; the left and right triggers rewind and
-fast-forward. Config lives in `%APPDATA%\tessera` on Windows
-(`~/.config/tessera` on Linux), and saves, states and screenshots go in the
-platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
+Gamepads are hot-pluggable, with a notice when one connects or
+disconnects; the left and right triggers rewind and fast-forward, and
+Select + Y (North) shows the frame-rate counter. A binding can be such a
+combo: `"Pad:Back+Pad:North"` acts while every part is held, and its
+buttons don't also act on their own meanwhile.
+
+Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on
+Linux), and saves, states and screenshots go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
 
 Firmware is found by file name in the data folder's `bios` folder and in
 any collections listed in `config.toml`, up to two folder levels deep, so

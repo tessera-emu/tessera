@@ -152,6 +152,7 @@ export component App inherits Window {
     in property <int> menu-item;
     in property <string> game-title;
     in property <[string]> toasts;
+    in property <string> stats;            // the frame-rate counter while on, else ""
     out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 64px + 20px) / 240px));
     callback tile-clicked(int);
     callback menu-clicked(int);
@@ -405,6 +406,16 @@ export component App inherits Window {
                 }
             }
         }
+    }
+
+    if screen == 1 && stats != "" : Rectangle {
+        x: 12px;
+        y: 12px;
+        width: stats-text.preferred-width + 16px;
+        height: stats-text.preferred-height + 8px;
+        background: #000000a0;
+        border-radius: 6px;
+        stats-text := Text { x: 8px; y: 4px; text: stats; color: white; font-size: 14px; }
     }
 
     VerticalLayout {

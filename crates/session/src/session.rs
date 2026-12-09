@@ -68,6 +68,8 @@ pub struct Session {
     samples: Vec<f32>,
     rewind: RewindBuffer,
     frames_since_rewind: u32,
+    /// Frames emulated so far, rewound ones included.
+    frames_run: u64,
 
     last_battery: Option<Vec<u8>>,
     frames_since_battery_check: u32,
@@ -125,6 +127,7 @@ impl Session {
             samples: Vec::new(),
             rewind: RewindBuffer::new(rewind_capacity),
             frames_since_rewind: 0,
+            frames_run: 0,
             last_battery: None,
             frames_since_battery_check: 0,
             notices: Vec::new(),
@@ -156,6 +159,11 @@ impl Session {
 
     pub fn system(&self) -> &dyn System {
         self.system.as_ref()
+    }
+
+    /// Frames emulated so far: the frame rate is how fast this grows.
+    pub fn frames_run(&self) -> u64 {
+        self.frames_run
     }
 
     pub fn slot(&self) -> u8 {
@@ -255,6 +263,7 @@ impl Session {
 
     fn run_frame(&mut self, input: &InputState, audio: Option<&mut dyn AudioOutput>) {
         self.system.run_frame(input);
+        self.frames_run += 1;
 
         self.samples.clear();
         self.system.drain_audio(&mut self.samples);

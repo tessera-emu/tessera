@@ -31,6 +31,11 @@ pub struct DesktopInput {
     events: sdl3::EventPump,
     pads: SdlInput,
     keys: Rc<RefCell<Keys>>,
+    /// Until then, controllers that turn up were there at startup: no
+    /// notice for those.
+    quiet_until: std::time::Instant,
+    connected: Vec<String>,
+    disconnected: Vec<String>,
 }
 
 impl DesktopInput {
@@ -42,6 +47,9 @@ impl DesktopInput {
             events,
             pads,
             keys: Rc::default(),
+            quiet_until: std::time::Instant::now() + std::time::Duration::from_millis(1500),
+            connected: Vec::new(),
+            disconnected: Vec::new(),
         })
     }
 }
@@ -80,9 +88,15 @@ impl InputSource for DesktopInput {
     fn poll(&mut self) -> InputFrame {
         for event in self.events.poll_iter() {
             match event {
-                sdl3::event::Event::GamepadAdded { which, .. } => self.pads.gamepad_added(which),
+                sdl3::event::Event::GamepadAdded { which, .. } => {
+                    if let Some(name) = self.pads.gamepad_added(which)
+                        && std::time::Instant::now() >= self.quiet_until
+                    {
+                        self.connected.push(name);
+                    }
+                }
                 sdl3::event::Event::GamepadRemoved { which, .. } => {
-                    self.pads.gamepad_removed(which)
+                    self.disconnected.extend(self.pads.gamepad_removed(which));
                 }
                 _ => {}
             }
@@ -104,6 +118,8 @@ impl InputSource for DesktopInput {
             right_stick: analog.right_stick,
             triggers: analog.triggers,
             dropped,
+            connected: std::mem::take(&mut self.connected),
+            disconnected: std::mem::take(&mut self.disconnected),
         }
     }
 

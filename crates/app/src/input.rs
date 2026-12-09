@@ -14,6 +14,11 @@ pub struct InputFrame {
     pub triggers: (f32, f32),
     /// Files dropped on the window since the last poll (desktop).
     pub dropped: Vec<std::path::PathBuf>,
+    /// Controllers connected since the last poll, by name. Those already
+    /// there when the app starts aren't reported.
+    pub connected: Vec<String>,
+    /// Controllers disconnected since the last poll, by name.
+    pub disconnected: Vec<String>,
 }
 
 /// A platform's keyboards and controllers.

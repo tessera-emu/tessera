@@ -37,7 +37,8 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `menu` | `[string]` | yes | The pause menu's items: Resume, Save state, Load state, Reset, Quit to library. A skin without `slots` gets no Save state or Load state. |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
-| `toasts` | `[string]` | no | Short notices ("Paused", "Resumed where you left off"), oldest first. Each stays about 3 seconds. |
+| `toasts` | `[string]` | no | Short notices, oldest first: "Saved slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
+| `stats` | `string` | no | The frame-rate counter ("59.7 fps · 100%": frames emulated per second, and the speed as a share of the system's own) while the user has it on (F3, or Select + Y) and a game plays; empty otherwise. |
 | `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
 | `can-add-folders` | `bool` | no | The platform can ask the user for a game folder (Android). Show a way to do it: Start does it from the library, and so does A when the library is empty. |
 | `can-open-files` | `bool` | no | The platform can ask the user for a game file to open (desktop). Show a way to do it: O does it from the library. |

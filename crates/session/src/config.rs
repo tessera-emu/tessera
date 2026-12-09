@@ -30,6 +30,8 @@ pub struct General {
     pub auto_resume: bool,
     /// How the library shows games: `"grid"` or `"list"`.
     pub library_view: LibraryView,
+    /// Show the frame rate and speed while a game plays.
+    pub show_fps: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,7 +86,7 @@ pub struct Input {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false }
     }
 }
 

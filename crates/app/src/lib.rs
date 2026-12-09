@@ -187,6 +187,8 @@ struct State {
     pictures: Option<HashMap<String, slint::Image>>,
     /// When each game was last played, and favourites.
     played: Played,
+    /// When the frame-rate counter last measured, and the frame count then.
+    fps_since: Option<(Instant, u64)>,
     /// See [`Platform::pick_file`].
     pick_file: Option<Rc<dyn Fn() -> Option<PathBuf>>>,
     /// The user asked to open a file: the input timer asks for it once the
@@ -266,11 +268,17 @@ pub fn run(platform: Platform) -> Result<()> {
     let entries = library::cached(&platform.paths).unwrap_or_default();
     let scan = library::Scan::start(folders.clone(), platform.paths.clone());
 
-    let ui = match skin::load(&platform.skin) {
-        Ok(ui) => ui,
+    // Skin problems show as toasts too: the log isn't where people look.
+    let (ui, skin_problems) = match skin::load(&platform.skin) {
+        Ok(loaded) => loaded,
         Err(e) if !matches!(platform.skin, SkinSource::BuiltIn) => {
             log::error!("{e:#}; using the built-in skin");
-            skin::load(&SkinSource::BuiltIn)?
+            let (ui, mut problems) = skin::load(&SkinSource::BuiltIn)?;
+            problems.insert(
+                0,
+                "The skin didn't load (see the log): using the built-in one".into(),
+            );
+            (ui, problems)
         }
         Err(e) => return Err(e),
     };
@@ -295,6 +303,7 @@ pub fn run(platform: Platform) -> Result<()> {
         browse: Browse::default(),
         pictures: None,
         played: Played::load(&platform.paths.played),
+        fps_since: None,
         pick_file: platform.pick_file.map(Rc::from),
         want_file: false,
         library_events: Vec::new(),
@@ -323,6 +332,9 @@ pub fn run(platform: Platform) -> Result<()> {
         toasts: Vec::new(),
         toasts_added: false,
     }));
+    for p in skin_problems {
+        toast_for(&mut state.borrow_mut(), p, Duration::from_secs(10));
+    }
     {
         let mut st = state.borrow_mut();
         // Silent until a game plays.
@@ -478,6 +490,12 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let was = st.screen;
     let now = Instant::now();
     let frame = st.input.poll();
+    for name in &frame.connected {
+        toast(st, format!("{name} connected"));
+    }
+    for name in &frame.disconnected {
+        toast(st, format!("{name} disconnected"));
+    }
     // A game file dropped on the window starts, in place of any running.
     if let Some(path) = frame.dropped.first() {
         open_file(st, ui, path);
@@ -519,14 +537,21 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         }
         Screen::Playing => {
             let mut open_menu = actions.contains(&NavAction::Menu);
+            let mut show_fps = false;
             if let Some(s) = st.session.as_mut() {
                 for ev in hotkeys {
-                    if ev.action == Action::Quit {
-                        open_menu |= ev.pressed;
-                    } else {
-                        s.hotkey(ev.action, ev.pressed);
+                    match ev.action {
+                        Action::Quit => open_menu |= ev.pressed,
+                        Action::ShowFps => show_fps |= ev.pressed,
+                        _ => {
+                            s.hotkey(ev.action, ev.pressed);
+                        }
                     }
                 }
+            }
+            if show_fps {
+                st.config.general.show_fps = !st.config.general.show_fps;
+                save_config(st);
             }
             if open_menu {
                 pause(st, ui, now, &frame);
@@ -560,6 +585,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     skin::set_number_if_changed(ui, "screen", st.screen as i32 as f64);
     skin::set_number_if_changed(ui, "selected", st.selected as f64);
     skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
+    update_stats(st, ui, now);
     update_toasts(st, ui, now);
     st.held = frame.codes.iter().cloned().collect();
 }
@@ -673,11 +699,7 @@ fn library_input(
                 if st.config.general.library_view != view {
                     st.config.general.library_view = view;
                     skin::set(ui, "library-view", Value::Number(view as i32 as f64));
-                    if st.config_ok
-                        && let Err(e) = st.config.save(&st.paths.config_file)
-                    {
-                        log::warn!("cannot save {}: {e}", st.paths.config_file.display());
-                    }
+                    save_config(st);
                 }
             }
             LibraryEvent::Search => st.browse.searching = true,
@@ -734,11 +756,64 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
     }
 }
 
+/// Keep a setting the user changed. A config file that didn't load is left
+/// alone.
+fn save_config(st: &State) {
+    if st.config_ok
+        && let Err(e) = st.config.save(&st.paths.config_file)
+    {
+        log::warn!("cannot save {}: {e}", st.paths.config_file.display());
+    }
+}
+
+/// How often the frame-rate counter is worked out again.
+const FPS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// The frame-rate counter: frames emulated per second, and the speed as a
+/// share of the system's own rate (fast-forward shows over 100%).
+fn fps_text(fps: f64, native: f64) -> String {
+    format!("{fps:.1} fps · {:.0}%", fps / native * 100.0)
+}
+
+/// Keep the skin's `stats` current while the counter is on and a game
+/// plays; empty otherwise.
+fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
+    let shown = st.config.general.show_fps && st.screen == Screen::Playing;
+    let Some(s) = st.session.as_ref().filter(|_| shown) else {
+        st.fps_since = None;
+        skin::set_if_changed(ui, "stats", Value::String("".into()));
+        return;
+    };
+    let frames = s.frames_run();
+    match st.fps_since {
+        Some((t0, f0)) if now.duration_since(t0) >= FPS_INTERVAL => {
+            let secs = now.duration_since(t0).as_secs_f64();
+            let fps = frames.saturating_sub(f0) as f64 / secs;
+            let text = fps_text(fps, s.info().frame_rate);
+            skin::set_if_changed(ui, "stats", Value::String(text.into()));
+            st.fps_since = Some((now, frames));
+        }
+        Some(_) => {}
+        None => st.fps_since = Some((now, frames)),
+    }
+}
+
 /// Show a notice of the app's own for a few seconds.
 fn toast(st: &mut State, text: String) {
     st.toasts.push(Notice {
         text,
         at: Instant::now(),
+    });
+    st.toasts_added = true;
+}
+
+/// A notice that stays up for `time` rather than the usual few seconds:
+/// for problems the user needs time to read.
+fn toast_for(st: &mut State, text: String, time: Duration) {
+    st.toasts.push(Notice {
+        text,
+        // Notices go after TOAST_TIME from `at`.
+        at: Instant::now() + time.saturating_sub(TOAST_TIME),
     });
     st.toasts_added = true;
 }
@@ -1178,6 +1253,12 @@ mod tests {
             [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
         );
         assert_eq!(SLOT_COUNT as usize % SLOT_COLUMNS, 0, "full rows of slots");
+    }
+
+    #[test]
+    fn fps_counter_text() {
+        assert_eq!(fps_text(59.7275, 59.7275), "59.7 fps · 100%");
+        assert_eq!(fps_text(179.2, 59.7275), "179.2 fps · 300%");
     }
 
     #[test]

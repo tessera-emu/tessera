@@ -27,30 +27,12 @@ impl SafFolders {
         }
     }
 
-    /// Run `f` with a JNI environment and the activity. Java exceptions are
-    /// logged and cleared; any error gives `None`.
     fn with_activity<T>(
         &self,
         what: &str,
         f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>,
     ) -> Option<T> {
-        let vm = JavaVM::singleton().unwrap_or_else(|_| unsafe {
-            // Safety: android-activity's pointer to the process's VM.
-            JavaVM::from_raw(self.app.vm_as_ptr().cast())
-        });
-        let result = vm.attach_current_thread(|env| -> jni::errors::Result<T> {
-            let raw: jni::sys::jobject = self.app.activity_as_ptr().cast();
-            // Safety: android-activity holds this global reference for as
-            // long as the activity, which outlives this call.
-            let activity = unsafe { env.as_cast_raw::<JObject>(&raw)? };
-            let result = f(env, &activity);
-            if env.exception_check() {
-                env.exception_describe();
-                env.exception_clear();
-            }
-            result
-        });
-        result.map_err(|e| log::warn!("{what}: {e}")).ok()
+        with_activity(&self.app, what, f)
     }
 
     fn version(&self) -> Option<i32> {
@@ -145,4 +127,30 @@ impl GameFolders for SafFolders {
                 .map(drop)
         });
     }
+}
+
+/// Run `f` with a JNI environment and `TesseraActivity`. Java exceptions are
+/// logged and cleared; any error gives `None`.
+pub(crate) fn with_activity<T>(
+    app: &AndroidApp,
+    what: &str,
+    f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>,
+) -> Option<T> {
+    let vm = JavaVM::singleton().unwrap_or_else(|_| unsafe {
+        // Safety: android-activity's pointer to the process's VM.
+        JavaVM::from_raw(app.vm_as_ptr().cast())
+    });
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<T> {
+        let raw: jni::sys::jobject = app.activity_as_ptr().cast();
+        // Safety: android-activity holds this global reference for as
+        // long as the activity, which outlives this call.
+        let activity = unsafe { env.as_cast_raw::<JObject>(&raw)? };
+        let result = f(env, &activity);
+        if env.exception_check() {
+            env.exception_describe();
+            env.exception_clear();
+        }
+        result
+    });
+    result.map_err(|e| log::warn!("{what}: {e}")).ok()
 }
