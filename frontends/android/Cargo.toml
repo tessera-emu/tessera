@@ -28,3 +28,6 @@ i-slint-core = { version = "=1.19.1", features = ["unstable-wgpu-30"] }
 # versions as android-activity's).
 ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-28"] }
 ndk-sys = "0.6"
+# Calls into TesseraActivity (game folders). The version android-activity
+# and Slint's backend use.
+jni = "0.22"

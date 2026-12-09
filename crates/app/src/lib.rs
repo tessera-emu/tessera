@@ -14,6 +14,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -34,6 +35,7 @@ pub mod skin;
 
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource};
+pub use library::{DirFolders, FoundFile, GameFolders};
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
 pub use tessera_platform::AudioOutput;
@@ -47,10 +49,22 @@ use pacing::FrameClock;
 /// so menus respond while nothing is being redrawn.
 const INPUT_INTERVAL: Duration = Duration::from_millis(4);
 
+/// How often the library screen checks its folders for changes.
+const FOLDER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Where the library's games come from.
+pub enum Folders {
+    /// Folders on the file system: these (say, from the command line) plus
+    /// `roms` under `[paths]` in the config file. Watched for changes.
+    Dirs(Vec<PathBuf>),
+    /// The platform's own (Android: folders the user picked).
+    Platform(Box<dyn GameFolders>),
+}
+
 /// What the platform shell tells the app.
 pub struct Platform {
-    /// Folders scanned for games.
-    pub library_dirs: Vec<PathBuf>,
+    /// Where games are found.
+    pub folders: Folders,
     /// Where the config file, saves, states and screenshots go.
     pub paths: Paths,
     /// The skin to start with; the built-in one is used if it fails.
@@ -100,7 +114,19 @@ fn menu_labels() -> Vec<String> {
 }
 
 struct State {
+    folders: Arc<dyn GameFolders>,
     entries: Vec<Entry>,
+    /// The library being listed again, if it is.
+    scan: Option<library::Scan>,
+    /// When the library last checked its folders for changes.
+    folders_checked: Instant,
+    /// Part of a title to start once the first scan is done (lower case).
+    autostart: Option<String>,
+    /// Start was held at the last input tick (it adds a folder on the
+    /// library screen).
+    start_held: bool,
+    /// The skin's add-folder button was tapped or clicked.
+    add_folder_clicked: bool,
     paths: Paths,
     config: Config,
     session: Option<Session>,
@@ -127,8 +153,10 @@ struct State {
     clock: FrameClock,
     /// The game pass's CRT effect (scanlines and an aperture grille).
     crt: bool,
-    /// Session notices on screen, newest last.
+    /// Notices on screen (the session's and the app's), newest last.
     toasts: Vec<Notice>,
+    /// A notice was added outside the session since the skin was told.
+    toasts_added: bool,
 }
 
 /// Run the app until its window closes. Slint's backend must already be set
@@ -141,7 +169,15 @@ pub fn run(platform: Platform) -> Result<()> {
         );
         Config::default()
     });
-    let entries = library::scan(&platform.library_dirs);
+    let folders: Arc<dyn GameFolders> = match platform.folders {
+        Folders::Dirs(mut dirs) => {
+            dirs.extend(config.paths.roms.iter().cloned());
+            Arc::new(DirFolders::new(dirs))
+        }
+        Folders::Platform(f) => Arc::from(f),
+    };
+    // The window comes up while the games are listed.
+    let scan = library::Scan::start(folders.clone());
 
     let ui = match skin::load(&platform.skin) {
         Ok(ui) => ui,
@@ -152,15 +188,7 @@ pub fn run(platform: Platform) -> Result<()> {
         Err(e) => return Err(e),
     };
 
-    let games: Vec<Value> = entries
-        .iter()
-        .map(|e| skin::game(&e.title, e.system))
-        .collect();
-    skin::set(
-        &ui,
-        "games",
-        Value::Model(ModelRc::new(VecModel::from(games))),
-    );
+    show_library(&ui, &[], folders.as_ref(), true);
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     skin::set(&ui, "menu", skin::strings(&menu_labels()));
@@ -169,7 +197,13 @@ pub fn run(platform: Platform) -> Result<()> {
     input.attach(ui.window());
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
-        entries,
+        folders,
+        entries: Vec::new(),
+        scan: Some(scan),
+        folders_checked: Instant::now(),
+        autostart: platform.autostart.map(|s| s.to_lowercase()),
+        start_held: false,
+        add_folder_clicked: false,
         paths: platform.paths,
         config,
         session: None,
@@ -187,6 +221,7 @@ pub fn run(platform: Platform) -> Result<()> {
         clock: FrameClock::new(platform.vsync),
         crt: false,
         toasts: Vec::new(),
+        toasts_added: false,
     }));
     // Silent until a game plays.
     state.borrow_mut().audio.pause();
@@ -206,6 +241,11 @@ pub fn run(platform: Platform) -> Result<()> {
             if let Some(Value::Number(i)) = args.first() {
                 st.borrow_mut().menu_clicked = Some(*i as usize);
             }
+            Value::Void
+        });
+        let st = state.clone();
+        let _ = ui.set_callback("add-folder-clicked", move |_| {
+            st.borrow_mut().add_folder_clicked = true;
             Value::Void
         });
     }
@@ -256,19 +296,6 @@ pub fn run(platform: Platform) -> Result<()> {
             .map_err(|e| anyhow!("rendering notifier: {e:?}"))?;
     }
 
-    if let Some(want) = platform.autostart.map(|s| s.to_lowercase()) {
-        let found = state
-            .borrow()
-            .entries
-            .iter()
-            .position(|e| e.title.to_lowercase().contains(&want));
-        match found {
-            // Opened by the first input tick, once the window exists.
-            Some(i) => state.borrow_mut().clicked = Some(i),
-            None => log::warn!("autostart: no game title contains {want:?}"),
-        }
-    }
-
     ui.run()?;
     input_timer.stop();
     let mut st = state.borrow_mut();
@@ -310,6 +337,29 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
 
     match st.screen {
         Screen::Library => {
+            // Start adds a folder; so does A in an empty library.
+            let start = frame.codes.iter().any(|c| c == "Pad:Start");
+            let add_folder = std::mem::take(&mut st.add_folder_clicked)
+                || (start && !st.start_held)
+                || (st.entries.is_empty()
+                    && st.scan.is_none()
+                    && actions.contains(&NavAction::Accept));
+            st.start_held = start;
+            if add_folder && st.folders.can_add() {
+                log::info!("asking for a game folder");
+                st.folders.add_folder();
+            }
+            if let Some(entries) = st.scan.as_ref().and_then(|s| s.result()) {
+                st.scan = None;
+                show_entries(st, ui, entries);
+            } else if st.scan.is_none()
+                && now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL
+            {
+                st.folders_checked = now;
+                if st.folders.changed() {
+                    st.scan = Some(library::Scan::start(st.folders.clone()));
+                }
+            }
             let columns = skin::get_number(ui, "columns").max(1.0) as usize;
             for a in &actions {
                 match a {
@@ -411,7 +461,7 @@ const TOAST_TIME: Duration = Duration::from_secs(3);
 fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
     let before = st.toasts.len();
     st.toasts.retain(|t| now.duration_since(t.at) < TOAST_TIME);
-    let mut changed = st.toasts.len() != before;
+    let mut changed = st.toasts.len() != before || std::mem::take(&mut st.toasts_added);
     if let Some(s) = st.session.as_mut() {
         let new = s.take_notices();
         changed |= !new.is_empty();
@@ -421,6 +471,15 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
         let texts: Vec<String> = st.toasts.iter().map(|t| t.text.clone()).collect();
         skin::set(ui, "toasts", skin::strings(&texts));
     }
+}
+
+/// Show a notice of the app's own for a few seconds.
+fn toast(st: &mut State, text: String) {
+    st.toasts.push(Notice {
+        text,
+        at: Instant::now(),
+    });
+    st.toasts_added = true;
 }
 
 /// Pause the game and show the menu.
@@ -469,15 +528,71 @@ fn suspend(st: &mut State) {
     }
 }
 
+/// Give the skin the library: its games, and a line on what to do when
+/// there are none.
+fn show_library(
+    ui: &ComponentInstance,
+    entries: &[Entry],
+    folders: &dyn GameFolders,
+    scanning: bool,
+) {
+    let games: Vec<Value> = entries
+        .iter()
+        .map(|e| skin::game(&e.title, e.system))
+        .collect();
+    skin::set(
+        ui,
+        "games",
+        Value::Model(ModelRc::new(VecModel::from(games))),
+    );
+    let status = if !entries.is_empty() {
+        ""
+    } else if scanning {
+        "Looking for games…"
+    } else if folders.folder_count() > 0 {
+        "No games in the game folders yet."
+    } else if folders.can_add() {
+        "Choose the folder your games are in."
+    } else {
+        "No game folders. List them under roms in config.toml, or pass them on the command line."
+    };
+    skin::set(ui, "library-status", Value::String(status.into()));
+    skin::set(ui, "can-add-folders", Value::Bool(folders.can_add()));
+}
+
+/// Show a finished scan, keeping the selection on the same game where it's
+/// still there. The first one also starts the autostart game.
+fn show_entries(st: &mut State, ui: &ComponentInstance, entries: Vec<Entry>) {
+    let selected = st.entries.get(st.selected).map(|e| e.location.clone());
+    st.entries = entries;
+    st.selected = selected
+        .and_then(|loc| st.entries.iter().position(|e| e.location == loc))
+        .unwrap_or(st.selected)
+        .min(st.entries.len().saturating_sub(1));
+    show_library(ui, &st.entries, st.folders.as_ref(), false);
+    if let Some(want) = st.autostart.take() {
+        match st
+            .entries
+            .iter()
+            .position(|e| e.title.to_lowercase().contains(&want))
+        {
+            // Opened by the next input tick.
+            Some(i) => st.clicked = Some(i),
+            None => log::warn!("autostart: no game title contains {want:?}"),
+        }
+    }
+}
+
 /// Start library entry `i`.
 fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
-    let Some(entry) = st.entries.get(i) else {
+    let Some(entry) = st.entries.get(i).cloned() else {
         return;
     };
-    let session = match load(entry, &st.paths, &st.config) {
+    let session = match load(st.folders.as_ref(), &entry, &st.paths, &st.config) {
         Ok(s) => s,
         Err(e) => {
-            log::error!("could not start {}: {e:#}", entry.path.display());
+            log::error!("could not start {}: {e:#}", entry.location);
+            toast(st, format!("Could not start {}", entry.title));
             return;
         }
     };
@@ -500,14 +615,14 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
     ui.window().request_redraw();
 }
 
-fn load(entry: &Entry, paths: &Paths, config: &Config) -> Result<Session> {
-    let name = entry
-        .path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let data = std::fs::read(&entry.path).context("reading the file")?;
-    let loaded = tessera_loader::load(name, data)?;
+fn load(
+    folders: &dyn GameFolders,
+    entry: &Entry,
+    paths: &Paths,
+    config: &Config,
+) -> Result<Session> {
+    let data = folders.read(&entry.location).context("reading the file")?;
+    let loaded = tessera_loader::load(&entry.name, data)?;
     Ok(Session::new(loaded, paths.clone(), config.clone()))
 }
 

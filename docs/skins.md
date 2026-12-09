@@ -38,6 +38,8 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
 | `toasts` | `[string]` | no | Short notices ("Paused", "Resumed where you left off"), oldest first. Each stays about 3 seconds. |
+| `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
+| `can-add-folders` | `bool` | no | The platform can ask the user for a game folder (Android). Show a way to do it: Start does it from the library, and so does A when the library is empty. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
 rejects a value with fields the skin's struct lacks, so adding a field
@@ -64,6 +66,7 @@ the library stays empty.
 |---|---|---|
 | `tile-clicked(int)` | no | A game was tapped or clicked: starts it. |
 | `menu-clicked(int)` | no | A menu item was tapped or clicked. |
+| `add-folder-clicked()` | no | The skin's add-folder control was tapped or clicked: asks the user for a game folder, where `can-add-folders` is true. |
 
 Controllers and keys work without these; they add touch and mouse.
 

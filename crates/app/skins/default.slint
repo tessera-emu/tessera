@@ -79,6 +79,9 @@ export component App inherits Window {
     out property <int> columns: max(1, floor((self.width - 64px + 20px) / 240px));
     callback tile-clicked(int);
     callback menu-clicked(int);
+    in property <string> library-status;  // what to do when there are no games
+    in property <bool> can-add-folders;
+    callback add-folder-clicked;
     // --------------------------------------------------------------------
 
     if screen == 0 : VerticalLayout {
@@ -86,9 +89,18 @@ export component App inherits Window {
         spacing: 16px;
         HorizontalLayout {
             spacing: 12px;
-            alignment: start;
-            Text { text: "Library"; font-size: 28px; color: white; }
-            Text { text: games.length + " games"; font-size: 15px; color: #9aa0ab; vertical-alignment: center; }
+            Text { text: "Library"; font-size: 28px; color: white; horizontal-stretch: 0; }
+            Text { text: games.length + " games"; font-size: 15px; color: #9aa0ab; vertical-alignment: center; horizontal-stretch: 0; }
+            Rectangle { horizontal-stretch: 1; }
+            if can-add-folders : Rectangle {
+                border-radius: 8px;
+                background: add-ta.has-hover ? #3a4150 : #2c3039;
+                HorizontalLayout {
+                    padding-left: 14px; padding-right: 14px; padding-top: 6px; padding-bottom: 6px;
+                    Text { text: "Add folder"; color: white; font-size: 15px; vertical-alignment: center; }
+                }
+                add-ta := TouchArea { clicked => { root.add-folder-clicked(); } }
+            }
         }
         Flickable {
             property <int> sel: root.selected;
@@ -111,12 +123,19 @@ export component App inherits Window {
                 selected: i == root.selected;
                 clicked => { root.tile-clicked(i); }
             }
+            if games.length == 0 : Text {
+                x: 8px; y: 24px;
+                width: parent.width - 16px;
+                text: library-status;
+                color: #9aa0ab; font-size: 20px; wrap: word-wrap;
+            }
         }
         HorizontalLayout {
             spacing: 20px;
             alignment: start;
-            Hint { button: "A"; label: "Play"; }
+            if games.length > 0 : Hint { button: "A"; label: "Play"; }
             Hint { button: "Arrows / D-pad"; label: "Move"; }
+            if can-add-folders : Hint { button: "Start"; label: "Add folder"; }
         }
     }
 

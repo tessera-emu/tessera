@@ -141,7 +141,7 @@ the new crates.
 
 ### 3.2 Library and launching
 
-- [ ] ROM folders: watched folders on desktop; on Android the Storage Access Framework (pick a folder once, keep the grant) instead of "All files access"
+- [x] ROM folders: watched folders on desktop; on Android the Storage Access Framework (pick a folder once, keep the grant) instead of "All files access"
 - [ ] Library views: grid and list, search, filter by system; fast with thousands of entries (2,881 files listed in 0.11 s on the spike)
 - [ ] Metadata from ROM headers; content hashing (CRC32/SHA-1) for identification
 - [ ] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later

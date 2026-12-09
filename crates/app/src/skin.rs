@@ -67,6 +67,7 @@ const NUMBER: Kind = Kind::Property(ValueType::Number);
 const STRING: Kind = Kind::Property(ValueType::String);
 const MODEL: Kind = Kind::Property(ValueType::Model);
 const IMAGE: Kind = Kind::Property(ValueType::Image);
+const BOOL: Kind = Kind::Property(ValueType::Bool);
 
 /// Skin contract v1. `docs/skins.md` describes each name.
 pub const CONTRACT: &[Item] = &[
@@ -86,6 +87,9 @@ pub const CONTRACT: &[Item] = &[
     opt("columns", NUMBER),
     opt("tile-clicked", Kind::Callback),
     opt("menu-clicked", Kind::Callback),
+    opt("library-status", STRING),
+    opt("can-add-folders", BOOL),
+    opt("add-folder-clicked", Kind::Callback),
 ];
 
 /// How a skin's `App` measures up against the contract.
@@ -346,7 +350,15 @@ mod tests {
         );
         assert_eq!(
             r.missing_optional,
-            ["game-title", "toasts", "columns", "menu-clicked"]
+            [
+                "game-title",
+                "toasts",
+                "columns",
+                "menu-clicked",
+                "library-status",
+                "can-add-folders",
+                "add-folder-clicked"
+            ]
         );
         assert_eq!(r.unknown, ["my-extra"]);
     }

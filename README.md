@@ -45,7 +45,7 @@ Requirements: Rust (stable), a C toolchain and CMake (SDL3 is built from
 source and linked statically), and a Vulkan driver.
 
 ```sh
-cargo run -- path/to/games  # lists the .gb/.gbc/.sgb/.zip files in the folder (playing them returns during Phase 3.1)
+cargo run -- path/to/games  # the library: games in the folder and two levels below it
 cargo test --workspace --exclude tessera-desktop
 ```
 
@@ -77,6 +77,9 @@ an existing collection works as it is:
 [paths]
 bios = ['L:\library\bios']
 ```
+
+Game folders go there too (`roms = ['L:\roms']`), alongside any given on
+the command line. The library follows changes to them while the app runs.
 
 The Game Boy boot ROM (`dmg_boot.bin` or `gb_bios.bin`) is optional and
 plays the startup logo.

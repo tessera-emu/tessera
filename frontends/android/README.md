@@ -14,7 +14,9 @@ results in [gui-evaluation.md](../../docs/gui-evaluation.md#android-spike).
 - Input: raw touch, keys and joysticks through Slint's backend input hook
   (`set_input_filter`, patched in `vendor/` until upstream has one).
 - Audio: AAudio, implementing `tessera_platform::AudioOutput`.
-- Storage: Storage Access Framework, implementing `tessera_platform::Storage`.
+- Game folders: the Storage Access Framework (`src/folders.rs`). The user
+  picks each folder once in the system picker and the app keeps read access;
+  no storage permission.
 - Pacing: driven by the display's vsync (Choreographer).
 - 16 KB page sizes (Android 15+): the build script checks the library's
   segment alignment (NDK r28+ links for 16 KB) and page-aligns it in the APK.

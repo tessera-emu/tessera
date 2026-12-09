@@ -38,6 +38,10 @@ pub struct PathSettings {
     /// Files are found by name anywhere up to two folder levels deep, so
     /// existing collections work as they are: `bios = ["L:/library/bios"]`.
     pub bios: Vec<std::path::PathBuf>,
+    /// Game folders for the library, watched for changes (desktop). Games
+    /// are found up to two folder levels deep: `roms = ["L:/roms"]` lists
+    /// `L:/roms/gb/Tetris.gb`. Android uses folders picked in the app.
+    pub roms: Vec<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
