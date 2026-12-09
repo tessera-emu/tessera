@@ -13,6 +13,7 @@ import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -106,6 +107,26 @@ public class TesseraActivity extends NativeActivity {
             Log.w(TAG, "cannot keep access to " + tree + ": " + e);
         }
         foldersVersion++;
+    }
+
+    /**
+     * Connected controllers, one per line: device id, a tab, the name. Built-in
+     * controls (a handheld's) count too; virtual devices don't.
+     */
+    public String gamepads() {
+        StringBuilder out = new StringBuilder();
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice d = InputDevice.getDevice(id);
+            if (d == null || d.isVirtual()) {
+                continue;
+            }
+            int s = d.getSources();
+            if ((s & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                    || (s & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+                out.append(id).append('\t').append(d.getName().replace('\n', ' ')).append('\n');
+            }
+        }
+        return out.toString();
     }
 
     public int foldersVersion() {

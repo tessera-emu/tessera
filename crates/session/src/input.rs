@@ -43,10 +43,14 @@ pub enum Action {
     /// Held: rewind while pressed.
     Rewind,
     Quit,
+    /// Show or hide the frame rate and speed.
+    ShowFps,
+    /// Fullscreen on or off (desktop).
+    Fullscreen,
 }
 
 impl Action {
-    pub const ALL: [Action; 28] = [
+    pub const ALL: [Action; 30] = [
         Action::Up,
         Action::Down,
         Action::Left,
@@ -75,6 +79,8 @@ impl Action {
         Action::FastForwardToggle,
         Action::Rewind,
         Action::Quit,
+        Action::ShowFps,
+        Action::Fullscreen,
     ];
 
     /// Name used in the config file.
@@ -108,6 +114,8 @@ impl Action {
             Action::FastForwardToggle => "fast_forward_toggle",
             Action::Rewind => "rewind",
             Action::Quit => "quit",
+            Action::ShowFps => "show_fps",
+            Action::Fullscreen => "fullscreen",
         }
     }
 
@@ -173,6 +181,8 @@ pub fn default_bindings() -> BTreeMap<String, Vec<String>> {
         (Action::FastForwardToggle, &["Key:`"]),
         (Action::Rewind, &["Key:Backspace", "Pad:LeftTrigger"]),
         (Action::Quit, &["Key:Escape"]),
+        (Action::ShowFps, &["Key:F3", "Pad:Back+Pad:North"]),
+        (Action::Fullscreen, &["Key:F11"]),
     ];
     table.iter().map(|(a, codes)| (a.name().to_string(), codes.iter().map(|c| c.to_string()).collect())).collect()
 }
@@ -186,38 +196,55 @@ pub struct HotkeyEvent {
 
 pub struct InputMapper {
     by_code: HashMap<String, Vec<Action>>,
+    /// Bindings that need several codes held together (`"Pad:Back+Pad:North"`).
+    combos: Vec<(Vec<String>, Action)>,
     held_hotkeys: HashSet<Action>,
 }
 
 impl InputMapper {
     pub fn new(bindings: &BTreeMap<String, Vec<String>>) -> Self {
         let mut by_code: HashMap<String, Vec<Action>> = HashMap::new();
+        let mut combos = Vec::new();
         for (name, codes) in bindings {
             let Some(action) = Action::from_name(name) else {
                 log::warn!("config: ignoring binding for unknown action {name:?}");
                 continue;
             };
             for code in codes {
-                by_code.entry(code.clone()).or_default().push(action);
+                if code.contains('+') {
+                    combos.push((code.split('+').map(|c| c.trim().to_string()).collect(), action));
+                } else {
+                    by_code.entry(code.clone()).or_default().push(action);
+                }
             }
         }
-        Self { by_code, held_hotkeys: HashSet::new() }
+        Self { by_code, combos, held_hotkeys: HashSet::new() }
     }
 
     /// Turn the set of currently held codes into the emulated pad state
-    /// plus hotkey press/release edges since the previous call.
+    /// plus hotkey press/release edges since the previous call. While a
+    /// combo is held, its codes don't also act on their own.
     pub fn update<'a>(&mut self, held: impl IntoIterator<Item = &'a str>) -> (InputState, Vec<HotkeyEvent>) {
+        let held: HashSet<&str> = held.into_iter().collect();
+        let active: Vec<&(Vec<String>, Action)> =
+            self.combos.iter().filter(|(parts, _)| parts.iter().all(|p| held.contains(p.as_str()))).collect();
+        let in_combo = |code: &str| active.iter().any(|(parts, _)| parts.iter().any(|p| p == code));
+
         let mut state = InputState::default();
         let mut hotkeys = HashSet::new();
-        for code in held {
-            for &action in self.by_code.get(code).into_iter().flatten() {
-                match action.button() {
-                    Some(b) => state.set(b, true),
-                    None => {
-                        hotkeys.insert(action);
-                    }
-                }
+        let mut apply = |action: Action| match action.button() {
+            Some(b) => state.set(b, true),
+            None => {
+                hotkeys.insert(action);
             }
+        };
+        for code in held.iter().filter(|c| !in_combo(c)) {
+            for &action in self.by_code.get(*code).into_iter().flatten() {
+                apply(action);
+            }
+        }
+        for (_, action) in &active {
+            apply(*action);
         }
 
         let mut events: Vec<HotkeyEvent> = hotkeys
@@ -267,6 +294,25 @@ mod tests {
         let (s, ev) = m.update([]);
         assert!(!s.is_pressed(Button::South));
         assert_eq!(ev, [HotkeyEvent { action: Action::SaveState, pressed: false }]);
+    }
+
+    #[test]
+    fn combos_need_every_part_and_hide_them() {
+        let mut m = InputMapper::new(&default_bindings());
+        // Select alone is the game's Select.
+        let (s, ev) = m.update(["Pad:Back"]);
+        assert!(s.is_pressed(Button::Select));
+        assert!(ev.is_empty());
+        // With North: the counter, and neither button reaches the game.
+        let (s, ev) = m.update(["Pad:Back", "Pad:North"]);
+        assert_eq!(s, InputState::default());
+        assert_eq!(ev, [HotkeyEvent { action: Action::ShowFps, pressed: true }]);
+        // Other buttons still work meanwhile.
+        let (s, ev) = m.update(["Pad:Back", "Pad:North", "Pad:South"]);
+        assert!(s.is_pressed(Button::South) && !s.is_pressed(Button::Select));
+        assert!(ev.is_empty());
+        let (_, ev) = m.update(["Pad:Back"]);
+        assert_eq!(ev, [HotkeyEvent { action: Action::ShowFps, pressed: false }]);
     }
 
     #[test]

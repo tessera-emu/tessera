@@ -21,6 +21,12 @@ pub struct Config {
     /// Per-system settings: `[systems.gb] palette = "pocket"`. Keys and
     /// values come from each system's `SystemSettings` schema.
     pub systems: BTreeMap<String, BTreeMap<String, String>>,
+    /// How the player arranged the on-screen gamepad, per system and
+    /// orientation: `[touch.gb-landscape] scale = 1.2`, and
+    /// `moved = { East = [0.9, 0.5] }` for a control centred at those
+    /// shares of the screen's width and height.
+    pub touch: BTreeMap<String, TouchLayout>,
+    pub window: WindowSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,6 +36,39 @@ pub struct General {
     pub auto_resume: bool,
     /// How the library shows games: `"grid"` or `"list"`.
     pub library_view: LibraryView,
+    /// Show the frame rate and speed while a game plays.
+    pub show_fps: bool,
+    /// Rewind and fast-forward buttons on the on-screen gamepad.
+    pub touch_speed_buttons: bool,
+}
+
+/// The desktop window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowSettings {
+    pub fullscreen: bool,
+    /// No title bar or border.
+    pub borderless: bool,
+    /// The size last picked from the window sizes in the pause menu, in
+    /// physical pixels; the window opens at it.
+    pub size: Option<[u32; 2]>,
+}
+
+/// One arrangement of the on-screen gamepad.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TouchLayout {
+    /// Every control's size, times the default.
+    pub scale: f32,
+    /// Controls moved from their default places, by name (`dpad`, or the
+    /// button: `East`, `Start`...).
+    pub moved: BTreeMap<String, [f32; 2]>,
+}
+
+impl Default for TouchLayout {
+    fn default() -> Self {
+        Self { scale: 1.0, moved: BTreeMap::new() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,7 +123,7 @@ pub struct Input {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true }
     }
 }
 
@@ -184,6 +223,9 @@ mod tests {
     fn round_trips_through_toml() {
         let mut cfg = Config::default();
         cfg.systems.entry("gb".into()).or_default().insert("palette".into(), "pocket".into());
+        let touch = cfg.touch.entry("gb-landscape".into()).or_default();
+        touch.scale = 1.25;
+        touch.moved.insert("East".into(), [0.9, 0.5]);
         let text = toml::to_string_pretty(&cfg).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back, cfg);

@@ -34,10 +34,16 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
 | `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has worked out a whole-pixel scale, and any other size blurs it. |
-| `menu` | `[string]` | yes | The pause menu's items. |
+| `menu` | `[string]` | yes | The pause menu's items: Resume, Save state, Load state, Reset, Quit to library. A skin without `slots` gets no Save state or Load state. |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
-| `toasts` | `[string]` | no | Short notices ("Paused", "Resumed where you left off"), oldest first. Each stays about 3 seconds. |
+| `toasts` | `[string]` | no | Short notices, oldest first: "Saved slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
+| `stats` | `string` | no | The frame-rate counter ("59.7 fps · 100%": frames emulated per second, and the speed as a share of the system's own) while the user has it on (F3, or Select + Y) and a game plays; empty otherwise. |
+| `borderless` | `bool` | no | The user wants the desktop window without a title bar or border. Bind the window's `no-frame` to it (`no-frame: borderless;`); Slint takes the frame from there. Without it the pause menu doesn't offer Borderless. |
+| `touch-controls` | `[TouchControl]` | no | The on-screen gamepad's controls, placed in logical pixels for the window and the game picture (and as the player arranged them), with what's pressed. Draw each at its `x`, `y`, `width` and `height`: Tessera does the hit testing, so the skin needs no touch areas for them. |
+| `touch-visible` | `bool` | no | Show the on-screen gamepad: after the screen is touched in a game, until a key or controller button is pressed, and while it's being arranged. |
+| `touch-arranging` | `bool` | no | The player is arranging the gamepad (Touch controls, in the pause menu): show it over the paused game with Smaller, Larger, rewind and fast-forward on or off, Reset and Done buttons instead of the menu. Dragging a control moves it. |
+| `touch-speed-buttons` | `bool` | no | Whether the gamepad has its rewind and fast-forward buttons, for showing that while it's arranged (`touch-controls` already leaves them out when they're off). |
 | `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
 | `can-add-folders` | `bool` | no | The platform can ask the user for a game folder (Android). Show a way to do it: Start does it from the library, and so does A when the library is empty. |
 | `can-open-files` | `bool` | no | The platform can ask the user for a game file to open (desktop). Show a way to do it: O does it from the library. |
@@ -46,6 +52,9 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `system-filter` | `int` | no | Index of the chosen filter in `systems`; `games` holds only what it lets through. X (F on a keyboard) moves to the next. |
 | `search` | `string` | no | The search text; `games` holds only titles containing all its words. |
 | `searching` | `bool` | no | The user is typing a search (Y, or / on a keyboard). Give your text field the keyboard focus while it's true and take it away when it turns false. A or Enter ends the search and keeps it; B or Escape clears it. |
+| `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
+| `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
+| `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
 rejects a value with fields the skin's struct lacks, so adding a field
@@ -65,6 +74,29 @@ neither. Its size is the game's screen, 160 × 144 for the Game Boy. If
 the skin's `Game` doesn't match, the log says so and the library stays
 empty.
 
+`SaveSlot` is a struct of the same kind:
+
+```slint
+export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
+```
+
+`title` names the slot ("Slot 3"), `detail` says when it was saved ("5
+minutes ago"), `thumb` is the game's picture then, and `used` is false
+for an empty slot, whose `detail` and `thumb` are empty.
+
+And `TouchControl`:
+
+```slint
+export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
+```
+
+`kind` is `"dpad"`, `"round"` (a face button), `"pill"` (Select, Start,
+rewind and fast-forward) or `"shoulder"`; `label` is what the original
+controller prints on it ("A"), or "◀◀" and "▶▶" for rewind and
+fast-forward. `pressed` says a finger is on it; for the d-pad, `dx` and `dy` say
+which way it's held, each -1, 0 or 1 (right and down are positive).
+While the gamepad is arranged, `pressed` marks the control being carried.
+
 ### Read by Tessera (`out` properties)
 
 | Name | Type | Required | Meaning |
@@ -77,6 +109,8 @@ empty.
 |---|---|---|
 | `tile-clicked(int)` | no | A game was tapped or clicked: starts it. |
 | `menu-clicked(int)` | no | A menu item was tapped or clicked. |
+| `slot-clicked(int)` | no | A save slot was tapped or clicked: it saves or loads, as A does. |
+| `touch-arrange(string)` | no | A button while arranging the gamepad: `"smaller"`, `"larger"`, `"speed"` (rewind and fast-forward buttons on or off), `"reset"` (to the default places and size) or `"done"`. |
 | `add-folder-clicked()` | no | The skin's add-folder control was tapped or clicked: asks the user for a game folder, where `can-add-folders` is true. |
 | `open-file-clicked()` | no | The skin's open-file control was clicked: asks the user for a game file and starts it, where `can-open-files` is true. |
 | `view-clicked(int)` | no | The user chose a library view (`0` grid, `1` list). |

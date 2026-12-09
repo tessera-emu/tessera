@@ -46,18 +46,28 @@ impl SdlInput {
         Self { subsystem, pads: Vec::new(), last_rumble: 0.0 }
     }
 
-    pub fn gamepad_added(&mut self, id: JoystickId) {
+    /// Open a gamepad that was plugged in. Returns its name.
+    pub fn gamepad_added(&mut self, id: JoystickId) -> Option<String> {
         match self.subsystem.open(id) {
             Ok(pad) => {
-                log::info!("gamepad connected: {}", pad.name().unwrap_or_else(|| "unknown".into()));
+                let name = pad.name().unwrap_or_else(|| "Controller".into());
+                log::info!("gamepad connected: {name}");
                 self.pads.push(pad);
+                Some(name)
             }
-            Err(e) => log::warn!("could not open gamepad: {e}"),
+            Err(e) => {
+                log::warn!("could not open gamepad: {e}");
+                None
+            }
         }
     }
 
-    pub fn gamepad_removed(&mut self, id: JoystickId) {
-        self.pads.retain(|p| p.id().ok() != Some(id));
+    /// Close a gamepad that was unplugged. Returns its name.
+    pub fn gamepad_removed(&mut self, id: JoystickId) -> Option<String> {
+        let i = self.pads.iter().position(|p| p.id().ok() == Some(id))?;
+        let name = self.pads.remove(i).name().unwrap_or_else(|| "Controller".into());
+        log::info!("gamepad disconnected: {name}");
+        Some(name)
     }
 
     /// Drive every connected pad's motors (0..=1). Called once per frame;

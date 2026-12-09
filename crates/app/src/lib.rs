@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -24,7 +24,7 @@ use slint_interpreter::{ComponentInstance, Value};
 use tessera_core::InputState;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
-use tessera_session::{Config, InputMapper, LibraryView, Notice, Session, Status};
+use tessera_session::{Config, InputMapper, LibraryView, Notice, SLOT_COUNT, Session, Status};
 
 mod audio;
 mod browse;
@@ -35,6 +35,7 @@ pub mod library;
 mod pacing;
 mod played;
 pub mod skin;
+mod touch;
 
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource};
@@ -90,6 +91,15 @@ pub struct Platform {
     /// dialog). Blocks until they choose; `None` if they cancel. Without
     /// one, games come only from the library.
     pub pick_file: Option<Box<dyn Fn() -> Option<PathBuf>>>,
+    /// A desktop window's extras: with one, the pause menu offers
+    /// fullscreen, borderless and window sizes, and F11 works.
+    pub window: Option<Box<dyn DesktopWindow>>,
+}
+
+/// What a desktop window can do beyond Slint's own window API.
+pub trait DesktopWindow {
+    /// The size of the monitor the window is on, in physical pixels.
+    fn monitor_size(&self, window: &slint::Window) -> Option<(u32, u32)>;
 }
 
 /// The skin's `screen` property.
@@ -100,26 +110,103 @@ enum Screen {
     Paused = 2,
 }
 
-/// The pause menu. The full in-game menu (save slots, settings) is
-/// milestone 3.3.
-#[derive(Clone, Copy, PartialEq)]
+/// The pause menu's items. Settings come with milestone 3.4.
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuItem {
     Resume,
+    SaveState,
+    LoadState,
+    TouchControls,
+    WindowSize,
+    Fullscreen,
+    Borderless,
     Reset,
     Quit,
 }
 
-const MENU: [MenuItem; 3] = [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit];
-
-fn menu_labels() -> Vec<String> {
-    MENU.iter()
-        .map(|m| match m {
+impl MenuItem {
+    fn label(self) -> &'static str {
+        match self {
             MenuItem::Resume => "Resume",
+            MenuItem::SaveState => "Save state",
+            MenuItem::LoadState => "Load state",
+            MenuItem::TouchControls => "Touch controls",
+            MenuItem::WindowSize => "Window size",
+            MenuItem::Fullscreen => "Fullscreen",
+            MenuItem::Borderless => "Borderless",
             MenuItem::Reset => "Reset",
             MenuItem::Quit => "Quit to library",
-        })
-        .map(String::from)
-        .collect()
+        }
+    }
+}
+
+/// The pause menu for a skin: the save-state items only if it can show the
+/// slots, arranging the on-screen gamepad once the screen's been touched,
+/// and the window's size and kind on desktop.
+fn menu_for(has_slots: bool, touch: bool, window: bool) -> Vec<MenuItem> {
+    use MenuItem::*;
+    let mut menu = vec![Resume];
+    if has_slots {
+        menu.extend([SaveState, LoadState]);
+    }
+    if touch {
+        menu.push(TouchControls);
+    }
+    if window {
+        menu.extend([WindowSize, Fullscreen, Borderless]);
+    }
+    menu.extend([Reset, Quit]);
+    menu
+}
+
+/// Put the pause menu for the skin and the screen in the skin.
+fn set_menu(st: &mut State, ui: &ComponentInstance) {
+    st.menu = menu_for(
+        ui.get_property("slots").is_ok(),
+        st.touch_used,
+        st.window.is_some(),
+    );
+    // Borderless needs the skin to bind `no-frame` to it.
+    if ui.get_property("borderless").is_err() {
+        st.menu.retain(|&m| m != MenuItem::Borderless);
+    }
+    let labels: Vec<String> = st.menu.iter().map(|&m| menu_label(st, ui, m)).collect();
+    skin::set(ui, "menu", skin::strings(&labels));
+}
+
+/// A menu item's words, with the setting it shows.
+fn menu_label(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
+    let on_off = |on: bool| if on { "On" } else { "Off" };
+    match item {
+        MenuItem::Fullscreen => format!("Fullscreen: {}", on_off(st.config.window.fullscreen)),
+        MenuItem::Borderless => format!("Borderless: {}", on_off(st.config.window.borderless)),
+        MenuItem::WindowSize => match window_scale(st, ui) {
+            Some(n) => format!("Window size: {n}\u{00D7}"),
+            None => "Window size".into(),
+        },
+        _ => item.label().into(),
+    }
+}
+
+/// What picking a save slot does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SlotAction {
+    Save,
+    Load,
+}
+
+/// The slots screen's columns, as the skin contract fixes them.
+const SLOT_COLUMNS: usize = 5;
+
+/// How long ago, in words: "just now", "5 minutes ago", "2 days ago".
+fn ago(secs: u64) -> String {
+    let (n, unit) = match secs {
+        0..60 => return "Just now".into(),
+        60..3600 => (secs / 60, "minute"),
+        3600..86_400 => (secs / 3600, "hour"),
+        _ => (secs / 86_400, "day"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
 /// A library control the skin reported.
@@ -155,8 +242,42 @@ struct State {
     pictures: Option<HashMap<String, slint::Image>>,
     /// When each game was last played, and favourites.
     played: Played,
+    /// When the frame-rate counter last measured, and the frame count then.
+    fps_since: Option<(Instant, u64)>,
+    /// The on-screen gamepad: shown after a touch, hidden on key or
+    /// controller input.
+    touch_visible: bool,
+    touch_controls: Vec<touch::Control>,
+    /// The window size and picture rectangle the controls were laid out
+    /// for.
+    touch_laid_out_for: Option<[f32; 6]>,
+    /// How the controls looked when last sent to the skin.
+    touch_looks: Vec<touch::Pressed>,
+    /// The hotkeys held on the gamepad (rewind, fast-forward).
+    touch_hotkeys: Vec<Action>,
+    /// The screen has been touched this run: the pause menu offers to
+    /// arrange the gamepad.
+    touch_used: bool,
+    /// Arranging the gamepad, from the pause menu.
+    arranging: bool,
+    /// The control a finger carries while arranging, and the finger's
+    /// offset from its centre.
+    drag: Option<(usize, (f32, f32))>,
+    /// A button on the arranging bar was tapped.
+    arrange_clicked: Option<String>,
     /// See [`Platform::pick_file`].
     pick_file: Option<Rc<dyn Fn() -> Option<PathBuf>>>,
+    /// See [`Platform::window`].
+    window: Option<Box<dyn DesktopWindow>>,
+    /// The saved window settings have been applied (once the window
+    /// exists).
+    window_applied: bool,
+    /// Until when to hold the window at its chosen size: dropping or
+    /// adding the frame changes it a moment later, as Windows keeps the
+    /// outer size.
+    hold_size_until: Option<Instant>,
+    /// The window size the menu's labels were made for.
+    menu_window_size: (u32, u32),
     /// The user asked to open a file: the input timer asks for it once the
     /// tick is over.
     want_file: bool,
@@ -177,8 +298,16 @@ struct State {
     /// The selected game, as an index into the games shown
     /// (`browse.shown`).
     selected: usize,
+    /// The pause menu, for this skin.
+    menu: Vec<MenuItem>,
     /// The selected pause-menu item.
     menu_item: usize,
+    /// The save slots shown over the pause menu, and what picking one does.
+    slot_action: Option<SlotAction>,
+    /// The selected slot, from 0.
+    slot_item: usize,
+    /// A slot tapped or clicked since the last input tick.
+    slot_clicked: Option<usize>,
     input: Box<dyn InputSource>,
     nav: NavInput,
     mapper: InputMapper,
@@ -226,18 +355,28 @@ pub fn run(platform: Platform) -> Result<()> {
     let entries = library::cached(&platform.paths).unwrap_or_default();
     let scan = library::Scan::start(folders.clone(), platform.paths.clone());
 
-    let ui = match skin::load(&platform.skin) {
-        Ok(ui) => ui,
+    // Skin problems show as toasts too: the log isn't where people look.
+    let (ui, skin_problems) = match skin::load(&platform.skin) {
+        Ok(loaded) => loaded,
         Err(e) if !matches!(platform.skin, SkinSource::BuiltIn) => {
             log::error!("{e:#}; using the built-in skin");
-            skin::load(&SkinSource::BuiltIn)?
+            let (ui, mut problems) = skin::load(&SkinSource::BuiltIn)?;
+            problems.insert(
+                0,
+                "The skin didn't load (see the log): using the built-in one".into(),
+            );
+            (ui, problems)
         }
         Err(e) => return Err(e),
     };
 
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
-    skin::set(&ui, "menu", skin::strings(&menu_labels()));
+    // Skins without the slots screen get the menu without save states.
+    let menu = menu_for(ui.get_property("slots").is_ok(), false, false);
+    let labels: Vec<String> = menu.iter().map(|m| m.label().to_string()).collect();
+    skin::set(&ui, "menu", skin::strings(&labels));
+    skin::set(&ui, "slot-action", Value::String("".into()));
 
     let mut input = platform.input;
     input.attach(ui.window());
@@ -251,7 +390,21 @@ pub fn run(platform: Platform) -> Result<()> {
         browse: Browse::default(),
         pictures: None,
         played: Played::load(&platform.paths.played),
+        fps_since: None,
+        touch_visible: false,
+        touch_controls: Vec::new(),
+        touch_laid_out_for: None,
+        touch_looks: Vec::new(),
+        touch_hotkeys: Vec::new(),
+        touch_used: false,
+        arranging: false,
+        drag: None,
+        arrange_clicked: None,
         pick_file: platform.pick_file.map(Rc::from),
+        window: platform.window,
+        window_applied: false,
+        menu_window_size: (0, 0),
+        hold_size_until: None,
         want_file: false,
         library_events: Vec::new(),
         held: HashSet::new(),
@@ -263,7 +416,11 @@ pub fn run(platform: Platform) -> Result<()> {
         audio_fill: audio::FillMonitor::new(),
         screen: Screen::Library,
         selected: 0,
+        menu,
         menu_item: 0,
+        slot_action: None,
+        slot_item: 0,
+        slot_clicked: None,
         input,
         nav: NavInput::new(),
         hold_until_release: false,
@@ -275,6 +432,9 @@ pub fn run(platform: Platform) -> Result<()> {
         toasts: Vec::new(),
         toasts_added: false,
     }));
+    for p in skin_problems {
+        toast_for(&mut state.borrow_mut(), p, Duration::from_secs(10));
+    }
     {
         let mut st = state.borrow_mut();
         // Silent until a game plays.
@@ -304,6 +464,20 @@ pub fn run(platform: Platform) -> Result<()> {
         let _ = ui.set_callback("menu-clicked", move |args| {
             if let Some(Value::Number(i)) = args.first() {
                 st.borrow_mut().menu_clicked = Some(*i as usize);
+            }
+            Value::Void
+        });
+        let st = state.clone();
+        let _ = ui.set_callback("touch-arrange", move |args| {
+            if let Some(Value::String(what)) = args.first() {
+                st.borrow_mut().arrange_clicked = Some(what.to_string());
+            }
+            Value::Void
+        });
+        let st = state.clone();
+        let _ = ui.set_callback("slot-clicked", move |args| {
+            if let Some(Value::Number(i)) = args.first() {
+                st.borrow_mut().slot_clicked = Some(*i as usize);
             }
             Value::Void
         });
@@ -420,9 +594,17 @@ pub fn run(platform: Platform) -> Result<()> {
 
 /// Input, menus and screen changes. Runs every few milliseconds.
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
+    apply_window_settings(st, ui);
+    hold_window_size(st, ui);
     let was = st.screen;
     let now = Instant::now();
     let frame = st.input.poll();
+    for name in &frame.connected {
+        toast(st, format!("{name} connected"));
+    }
+    for name in &frame.disconnected {
+        toast(st, format!("{name} disconnected"));
+    }
     // A game file dropped on the window starts, in place of any running.
     if let Some(path) = frame.dropped.first() {
         open_file(st, ui, path);
@@ -442,6 +624,24 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         .collect();
     let mut actions = st.nav.update(nav_codes, frame.left_stick, now);
     let (mut pad, hotkeys) = st.mapper.update(codes());
+    if st.window.is_some()
+        && hotkeys
+            .iter()
+            .any(|e| e.action == Action::Fullscreen && e.pressed)
+    {
+        toggle_fullscreen(st, ui);
+        if st.screen == Screen::Paused {
+            set_menu(st, ui);
+        }
+    }
+    let size = ui.window().size();
+    if st.screen == Screen::Paused
+        && st.window.is_some()
+        && st.menu_window_size != (size.width, size.height)
+    {
+        st.menu_window_size = (size.width, size.height);
+        set_menu(st, ui);
+    }
     pad.left_stick = frame.left_stick;
     pad.right_stick = frame.right_stick;
     pad.triggers = frame.triggers;
@@ -452,7 +652,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
 
     let mut open = st.clicked.take();
     if let Some(i) = st.menu_clicked.take() {
-        st.menu_item = i.min(MENU.len() - 1);
+        st.menu_item = i.min(st.menu.len() - 1);
         actions.push(NavAction::Accept);
     }
 
@@ -464,60 +664,27 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         }
         Screen::Playing => {
             let mut open_menu = actions.contains(&NavAction::Menu);
+            let mut show_fps = false;
             if let Some(s) = st.session.as_mut() {
                 for ev in hotkeys {
-                    if ev.action == Action::Quit {
-                        open_menu |= ev.pressed;
-                    } else {
-                        s.hotkey(ev.action, ev.pressed);
+                    match ev.action {
+                        Action::Quit => open_menu |= ev.pressed,
+                        Action::ShowFps => show_fps |= ev.pressed,
+                        _ => {
+                            s.hotkey(ev.action, ev.pressed);
+                        }
                     }
                 }
+            }
+            if show_fps {
+                st.config.general.show_fps = !st.config.general.show_fps;
+                save_config(st);
             }
             if open_menu {
                 pause(st, ui, now, &frame);
             }
         }
-        Screen::Paused => {
-            let (mut resume, mut quit) = (false, false);
-            for a in &actions {
-                match a {
-                    NavAction::Up | NavAction::Down => {
-                        st.menu_item = nav::list_move(st.menu_item, MENU.len(), *a)
-                    }
-                    NavAction::Back | NavAction::Menu => resume = true,
-                    NavAction::Accept => match MENU[st.menu_item] {
-                        MenuItem::Resume => resume = true,
-                        MenuItem::Reset => {
-                            if let Some(s) = st.session.as_mut() {
-                                s.reset();
-                            }
-                            resume = true;
-                        }
-                        MenuItem::Quit => quit = true,
-                    },
-                    _ => {}
-                }
-            }
-            if quit {
-                quit_to_library(st);
-                // It may have left a new picture.
-                st.pictures = None;
-                let keep = selected_location(st);
-                refresh_library(st, ui, keep);
-            } else if resume {
-                if let Some(s) = st.session.as_mut()
-                    && s.status() == Status::Paused
-                {
-                    s.toggle_pause();
-                }
-                st.hold_until_release = true;
-                st.screen = Screen::Playing;
-                st.clock.start(ui);
-                st.audio.resume();
-                st.audio_fill.reset();
-                ui.window().request_redraw();
-            }
-        }
+        Screen::Paused => paused_input(st, ui, &mut actions),
     }
 
     if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
@@ -526,8 +693,10 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.nav.swallow(codes(), now);
     }
 
+    let touched = update_touch(st, ui, &frame);
+    touch_hotkeys(st, &touched.hotkeys);
     st.pad = if st.screen == Screen::Playing {
-        pad
+        merge(pad, touched.state)
     } else {
         InputState::default()
     };
@@ -545,6 +714,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     skin::set_number_if_changed(ui, "screen", st.screen as i32 as f64);
     skin::set_number_if_changed(ui, "selected", st.selected as f64);
     skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
+    update_stats(st, ui, now);
     update_toasts(st, ui, now);
     st.held = frame.codes.iter().cloned().collect();
 }
@@ -658,11 +828,7 @@ fn library_input(
                 if st.config.general.library_view != view {
                     st.config.general.library_view = view;
                     skin::set(ui, "library-view", Value::Number(view as i32 as f64));
-                    if st.config_ok
-                        && let Err(e) = st.config.save(&st.paths.config_file)
-                    {
-                        log::warn!("cannot save {}: {e}", st.paths.config_file.display());
-                    }
+                    save_config(st);
                 }
             }
             LibraryEvent::Search => st.browse.searching = true,
@@ -719,11 +885,267 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
     }
 }
 
+/// The on-screen gamepad: show or hide it, lay it out for the window and
+/// the picture, and return what the fingers on it do.
+fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> touch::Touched {
+    if frame.touch_began {
+        st.touch_visible = true;
+        st.touch_used = true;
+    }
+    // Keys or a controller: the player has buttons, so out of the way.
+    if !frame.codes.is_empty() {
+        st.touch_visible = false;
+    }
+    let shown = (st.touch_visible && st.screen == Screen::Playing) || st.arranging;
+    skin::set_if_changed(ui, "touch-visible", Value::Bool(shown));
+    skin::set_if_changed(
+        ui,
+        "touch-speed-buttons",
+        Value::Bool(st.config.general.touch_speed_buttons),
+    );
+    let Some(session) = st.session.as_ref().filter(|_| shown) else {
+        st.drag = None;
+        return touch::Touched::default();
+    };
+
+    let window = ui.window();
+    let sf = window.scale_factor();
+    let size = window.size().to_logical(sf);
+    let screen = (size.width, size.height);
+    let num = |name| skin::get_number(ui, name) as f32;
+    let picture = (
+        num("frame-x"),
+        num("frame-y"),
+        num("frame-width"),
+        num("frame-height"),
+    );
+    let key = [
+        size.width,
+        size.height,
+        picture.0,
+        picture.1,
+        picture.2,
+        picture.3,
+    ];
+    let mut relaid = st.touch_laid_out_for != Some(key);
+    if relaid {
+        st.touch_controls = touch::layout(session.info().buttons, screen, picture);
+        if !st.config.general.touch_speed_buttons {
+            st.touch_controls.retain(|c| c.hotkey.is_none());
+        }
+        if let Some(arranged) = st.config.touch.get(&touch_key(session, screen)) {
+            touch::arrange(
+                &mut st.touch_controls,
+                arranged.scale,
+                &arranged.moved,
+                screen,
+            );
+        }
+        st.touch_laid_out_for = Some(key);
+    }
+
+    let fingers: Vec<(f32, f32)> = frame
+        .touches
+        .iter()
+        .map(|&(x, y)| (x / sf, y / sf))
+        .collect();
+    let mut touched = if st.arranging {
+        relaid |= drag_control(st, &fingers, frame.touch_began, screen);
+        let mut looks = vec![touch::Pressed::default(); st.touch_controls.len()];
+        if let Some((i, _)) = st.drag {
+            looks[i].on = true;
+        }
+        touch::Touched {
+            looks,
+            ..Default::default()
+        }
+    } else {
+        touch::press(&st.touch_controls, &fingers)
+    };
+    if relaid || touched.looks != st.touch_looks {
+        let controls: Vec<Value> = st
+            .touch_controls
+            .iter()
+            .zip(&touched.looks)
+            .map(|(c, p)| skin::touch_control(c, p))
+            .collect();
+        skin::set(
+            ui,
+            "touch-controls",
+            Value::Model(ModelRc::new(VecModel::from(controls))),
+        );
+        st.touch_looks = std::mem::take(&mut touched.looks);
+    }
+    touched
+}
+
+/// Rewind and fast-forward held on the gamepad: tell the session when
+/// they start and stop, as the triggers do.
+fn touch_hotkeys(st: &mut State, held: &[Action]) {
+    if held == st.touch_hotkeys.as_slice() {
+        return;
+    }
+    if let Some(s) = st.session.as_mut() {
+        for &a in st.touch_hotkeys.iter().filter(|a| !held.contains(a)) {
+            s.hotkey(a, false);
+        }
+        for &a in held.iter().filter(|a| !st.touch_hotkeys.contains(a)) {
+            s.hotkey(a, true);
+        }
+    }
+    st.touch_hotkeys = held.to_vec();
+}
+
+/// Where the arrangement for this game's system and the screen's shape is
+/// kept in the config.
+fn touch_key(session: &Session, screen: (f32, f32)) -> String {
+    let shape = if screen.0 >= screen.1 {
+        "landscape"
+    } else {
+        "portrait"
+    };
+    format!("{}-{shape}", session.info().id)
+}
+
+/// While arranging: a finger put on a control carries it, and where it's
+/// let go is saved. Whether a control moved.
+fn drag_control(st: &mut State, fingers: &[(f32, f32)], began: bool, screen: (f32, f32)) -> bool {
+    let Some(&(fx, fy)) = fingers.first() else {
+        // Let go: keep the place.
+        if let Some((i, _)) = st.drag.take()
+            && let Some(session) = st.session.as_ref()
+        {
+            let c = &st.touch_controls[i];
+            let (cx, cy) = c.centre();
+            let name = touch::key(c);
+            let key = touch_key(session, screen);
+            st.config
+                .touch
+                .entry(key)
+                .or_default()
+                .moved
+                .insert(name, [cx / screen.0, cy / screen.1]);
+            save_config(st);
+        }
+        return false;
+    };
+    if st.drag.is_none() && began {
+        st.drag = touch::hit(&st.touch_controls, fx, fy).map(|i| {
+            let (cx, cy) = st.touch_controls[i].centre();
+            (i, (cx - fx, cy - fy))
+        });
+    }
+    let Some((i, (ox, oy))) = st.drag else {
+        return false;
+    };
+    let c = &mut st.touch_controls[i];
+    let before = (c.x, c.y);
+    touch::place(c, fx + ox, fy + oy, screen);
+    (c.x, c.y) != before
+}
+
+/// The arranging bar's buttons: resize everything, or go back to the
+/// default arrangement.
+fn arrange_touch(st: &mut State, what: &str, screen: (f32, f32)) {
+    let Some(session) = st.session.as_ref() else {
+        return;
+    };
+    let key = touch_key(session, screen);
+    match what {
+        "smaller" | "larger" => {
+            let arranged = st.config.touch.entry(key).or_default();
+            let step = if what == "larger" { 1.1 } else { 1.0 / 1.1 };
+            arranged.scale = (arranged.scale * step).clamp(0.6, 1.8);
+        }
+        "reset" => {
+            st.config.touch.remove(&key);
+        }
+        "speed" => st.config.general.touch_speed_buttons ^= true,
+        _ => return,
+    }
+    save_config(st);
+    // Lay out afresh on the next tick.
+    st.touch_laid_out_for = None;
+}
+
+/// The buttons pressed on either; sticks and triggers from `a`.
+fn merge(a: InputState, b: InputState) -> InputState {
+    use tessera_core::Button::*;
+    let mut out = a;
+    for button in [
+        Up, Down, Left, Right, South, East, West, North, L1, R1, L2, R2, L3, R3, Start, Select,
+        Home,
+    ] {
+        if b.is_pressed(button) {
+            out.set(button, true);
+        }
+    }
+    out
+}
+
+/// Keep a setting the user changed. A config file that didn't load is left
+/// alone.
+fn save_config(st: &State) {
+    if st.config_ok
+        && let Err(e) = st.config.save(&st.paths.config_file)
+    {
+        log::warn!("cannot save {}: {e}", st.paths.config_file.display());
+    }
+}
+
+/// How often the frame-rate counter is worked out again.
+const FPS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// The frame-rate counter: frames emulated per second, and the speed as a
+/// share of the system's own rate (fast-forward shows over 100%).
+fn fps_text(fps: f64, native: f64) -> String {
+    format!("{fps:.1} fps · {:.0}%", fps / native * 100.0)
+}
+
+/// Keep the skin's `stats` current while the counter is on and a game
+/// plays; empty otherwise.
+fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
+    let shown = st.config.general.show_fps && st.screen == Screen::Playing;
+    let Some(s) = st.session.as_ref().filter(|_| shown) else {
+        st.fps_since = None;
+        skin::set_if_changed(ui, "stats", Value::String("".into()));
+        return;
+    };
+    let frames = s.frames_run();
+    match st.fps_since {
+        Some((t0, f0)) if now.duration_since(t0) >= FPS_INTERVAL => {
+            let secs = now.duration_since(t0).as_secs_f64();
+            let fps = frames.saturating_sub(f0) as f64 / secs;
+            // Frames run backwards aren't counted: say so rather than 0.
+            let text = if s.rewinding() {
+                "Rewinding".to_string()
+            } else {
+                fps_text(fps, s.info().frame_rate)
+            };
+            skin::set_if_changed(ui, "stats", Value::String(text.into()));
+            st.fps_since = Some((now, frames));
+        }
+        Some(_) => {}
+        None => st.fps_since = Some((now, frames)),
+    }
+}
+
 /// Show a notice of the app's own for a few seconds.
 fn toast(st: &mut State, text: String) {
     st.toasts.push(Notice {
         text,
         at: Instant::now(),
+    });
+    st.toasts_added = true;
+}
+
+/// A notice that stays up for `time` rather than the usual few seconds:
+/// for problems the user needs time to read.
+fn toast_for(st: &mut State, text: String, time: Duration) {
+    st.toasts.push(Notice {
+        text,
+        // Notices go after TOAST_TIME from `at`.
+        at: Instant::now() + time.saturating_sub(TOAST_TIME),
     });
     st.toasts_added = true;
 }
@@ -738,9 +1160,357 @@ fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFram
     // The button that opened the menu mustn't also act in it.
     st.nav.swallow(frame.codes.iter().map(String::as_str), now);
     st.menu_item = 0;
+    set_menu(st, ui);
+    close_slots(st, ui);
     st.screen = Screen::Paused;
     st.clock.stop();
     st.audio.pause();
+    ui.window().request_redraw();
+}
+
+/// The pause menu's input, and the save slots' when they're shown over it.
+fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAction>) {
+    if st.arranging {
+        let clicked = st.arrange_clicked.take();
+        let done = clicked.as_deref() == Some("done")
+            || actions
+                .iter()
+                .any(|a| matches!(a, NavAction::Back | NavAction::Menu | NavAction::Accept));
+        if done {
+            set_arranging(st, ui, false);
+        } else if let Some(what) = clicked {
+            let size = ui.window().size().to_logical(ui.window().scale_factor());
+            arrange_touch(st, &what, (size.width, size.height));
+        }
+        return;
+    }
+    if let Some(i) = st.slot_clicked.take()
+        && st.slot_action.is_some()
+    {
+        st.slot_item = i.min(SLOT_COUNT as usize - 1);
+        skin::set_number_if_changed(ui, "slot-item", st.slot_item as f64);
+        actions.push(NavAction::Accept);
+    }
+    if let Some(action) = st.slot_action {
+        let mut moved = false;
+        for &a in actions.iter() {
+            match a {
+                NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right => {
+                    st.slot_item =
+                        nav::grid_move(st.slot_item, SLOT_COUNT as usize, SLOT_COLUMNS, a);
+                    moved = true;
+                }
+                NavAction::Back => {
+                    close_slots(st, ui);
+                    return;
+                }
+                NavAction::Accept => {
+                    pick_slot(st, ui, action);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if moved {
+            skin::set_number_if_changed(ui, "slot-item", st.slot_item as f64);
+        }
+        return;
+    }
+
+    let (mut resume, mut quit) = (false, false);
+    for &a in actions.iter() {
+        match a {
+            NavAction::Up | NavAction::Down => {
+                st.menu_item = nav::list_move(st.menu_item, st.menu.len(), a)
+            }
+            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::WindowSize => {
+                step_window_size(st, ui, a == NavAction::Right)
+            }
+            NavAction::Back | NavAction::Menu => resume = true,
+            NavAction::Accept => match st.menu[st.menu_item] {
+                MenuItem::Resume => resume = true,
+                MenuItem::SaveState => {
+                    open_slots(st, ui, SlotAction::Save);
+                    return;
+                }
+                MenuItem::LoadState => {
+                    open_slots(st, ui, SlotAction::Load);
+                    return;
+                }
+                MenuItem::TouchControls => {
+                    set_arranging(st, ui, true);
+                    return;
+                }
+                MenuItem::WindowSize => step_window_size(st, ui, true),
+                MenuItem::Fullscreen => {
+                    toggle_fullscreen(st, ui);
+                    set_menu(st, ui);
+                }
+                MenuItem::Borderless => {
+                    toggle_borderless(st, ui);
+                    set_menu(st, ui);
+                }
+                MenuItem::Reset => {
+                    if let Some(s) = st.session.as_mut() {
+                        s.reset();
+                    }
+                    resume = true;
+                }
+                MenuItem::Quit => quit = true,
+            },
+            _ => {}
+        }
+    }
+    if quit {
+        quit_to_library(st);
+        // It may have left a new picture.
+        st.pictures = None;
+        let keep = selected_location(st);
+        refresh_library(st, ui, keep);
+    } else if resume {
+        resume_game(st, ui);
+    }
+}
+
+/// The window sizes on offer for a game whose screen is `native` (pixel
+/// aspect applied), in physical pixels: whole multiples of it that fit
+/// the monitor, leaving room for a title bar and taskbar unless the window
+/// is borderless. At least 400 pixels tall, and always at least one.
+fn window_presets(
+    native: (u32, u32),
+    monitor: Option<(u32, u32)>,
+    borderless: bool,
+) -> Vec<(u32, u32)> {
+    let (mw, mh) = monitor.unwrap_or((u32::MAX, u32::MAX));
+    let room = if borderless { 1.0 } else { 0.9 };
+    let mh = (mh as f64 * room) as u32;
+    // Smaller windows leave no room for the library and the menus.
+    const MIN_HEIGHT: u32 = 400;
+    let mut out = Vec::new();
+    for n in 1..=12 {
+        let size = (native.0 * n, native.1 * n);
+        if size.1 < MIN_HEIGHT {
+            continue;
+        }
+        if !out.is_empty() && (size.0 > mw || size.1 > mh || monitor.is_none() && n > 6) {
+            break;
+        }
+        out.push(size);
+    }
+    out
+}
+
+/// The window sizes on offer for the game playing, if any.
+fn window_sizes(st: &State, ui: &ComponentInstance) -> Vec<(u32, u32)> {
+    let Some(s) = st.session.as_ref() else {
+        return Vec::new();
+    };
+    let fb = s.framebuffer();
+    let width = (fb.width as f32 * s.info().pixel_aspect).round() as u32;
+    let monitor = st.window.as_ref().and_then(|w| w.monitor_size(ui.window()));
+    window_presets((width, fb.height), monitor, st.config.window.borderless)
+}
+
+/// Which of the window sizes the window is at, as a multiple.
+fn window_scale(st: &State, ui: &ComponentInstance) -> Option<u32> {
+    let native = st.session.as_ref()?.framebuffer().height;
+    if st.config.window.fullscreen {
+        return None;
+    }
+    let size = ui.window().size();
+    window_sizes(st, ui)
+        .iter()
+        .find(|&&s| s == (size.width, size.height))
+        .map(|s| s.1 / native)
+}
+
+/// The next window size up (or down), wrapping around.
+fn step_window_size(st: &mut State, ui: &ComponentInstance, up: bool) {
+    let sizes = window_sizes(st, ui);
+    if sizes.is_empty() {
+        return;
+    }
+    let height = ui.window().size().height;
+    let next = if up {
+        sizes.iter().find(|s| s.1 > height).unwrap_or(&sizes[0])
+    } else {
+        sizes
+            .iter()
+            .rev()
+            .find(|s| s.1 < height)
+            .unwrap_or(&sizes[sizes.len() - 1])
+    };
+    if st.config.window.fullscreen {
+        st.config.window.fullscreen = false;
+        ui.window().set_fullscreen(false);
+    }
+    ui.window()
+        .set_size(slint::PhysicalSize::new(next.0, next.1));
+    st.config.window.size = Some([next.0, next.1]);
+    save_config(st);
+}
+
+fn toggle_fullscreen(st: &mut State, ui: &ComponentInstance) {
+    st.config.window.fullscreen ^= true;
+    ui.window().set_fullscreen(st.config.window.fullscreen);
+    save_config(st);
+}
+
+fn toggle_borderless(st: &mut State, ui: &ComponentInstance) {
+    let at_chosen = window_scale(st, ui).is_some();
+    st.config.window.borderless ^= true;
+    // Slint sets the window's frame from the skin's `no-frame`.
+    skin::set(ui, "borderless", Value::Bool(st.config.window.borderless));
+    save_config(st);
+    if at_chosen {
+        st.hold_size_until = Some(Instant::now() + HOLD_SIZE);
+    }
+}
+
+/// How long to hold the window at its chosen size after the frame changes.
+const HOLD_SIZE: Duration = Duration::from_millis(500);
+
+/// Keep the window at its chosen size while the frame comes or goes.
+fn hold_window_size(st: &mut State, ui: &ComponentInstance) {
+    let Some(until) = st.hold_size_until else {
+        return;
+    };
+    let target = st
+        .config
+        .window
+        .size
+        .filter(|_| !st.config.window.fullscreen);
+    match target {
+        Some([width, height]) if Instant::now() < until => {
+            let size = ui.window().size();
+            if (size.width, size.height) != (width, height) {
+                ui.window()
+                    .set_size(slint::PhysicalSize::new(width, height));
+            }
+        }
+        _ => st.hold_size_until = None,
+    }
+}
+
+/// Open the window as it was left: size, border and fullscreen. Waits for
+/// the first input tick, when the window exists.
+fn apply_window_settings(st: &mut State, ui: &ComponentInstance) {
+    if st.window_applied {
+        return;
+    }
+    st.window_applied = true;
+    if st.window.is_none() {
+        return;
+    }
+    let settings = &st.config.window;
+    if let Some([width, height]) = settings.size {
+        ui.window()
+            .set_size(slint::PhysicalSize::new(width, height));
+    }
+    skin::set(ui, "borderless", Value::Bool(settings.borderless));
+    if settings.size.is_some() {
+        st.hold_size_until = Some(Instant::now() + HOLD_SIZE);
+    }
+    if settings.fullscreen {
+        ui.window().set_fullscreen(true);
+    }
+}
+
+/// Start or stop arranging the on-screen gamepad over the paused game.
+fn set_arranging(st: &mut State, ui: &ComponentInstance, on: bool) {
+    st.arranging = on;
+    st.drag = None;
+    st.arrange_clicked = None;
+    skin::set(ui, "touch-arranging", Value::Bool(on));
+    ui.window().request_redraw();
+}
+
+/// Show the save slots over the pause menu, on the current slot.
+fn open_slots(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
+    let Some(s) = st.session.as_ref() else {
+        return;
+    };
+    st.slot_item = usize::from(s.slot().max(1) - 1);
+    st.slot_action = Some(action);
+    show_slots(st, ui);
+    let name = match action {
+        SlotAction::Save => "save",
+        SlotAction::Load => "load",
+    };
+    skin::set(ui, "slot-item", Value::Number(st.slot_item as f64));
+    skin::set(ui, "slot-action", Value::String(name.into()));
+}
+
+fn close_slots(st: &mut State, ui: &ComponentInstance) {
+    st.slot_action = None;
+    skin::set(ui, "slot-action", Value::String("".into()));
+    // The pictures aren't needed until the slots are shown again.
+    skin::set(ui, "slots", Value::Model(ModelRc::default()));
+}
+
+/// The skin's `slots`: each slot's picture and when it was saved.
+fn show_slots(st: &State, ui: &ComponentInstance) {
+    let Some(s) = st.session.as_ref() else {
+        return;
+    };
+    let now = SystemTime::now();
+    let slots: Vec<Value> = (1..=SLOT_COUNT)
+        .map(|n| {
+            let info = s.slot_info(n);
+            let detail = match info.saved {
+                Some(t) => ago(now.duration_since(t).map_or(0, |d| d.as_secs())),
+                None => "Empty".into(),
+            };
+            let thumb = info
+                .thumbnail
+                .and_then(|p| slint::Image::load_from_path(&p).ok())
+                .unwrap_or_default();
+            skin::save_slot(&format!("Slot {n}"), &detail, thumb, info.saved.is_some())
+        })
+        .collect();
+    skin::set(
+        ui,
+        "slots",
+        Value::Model(ModelRc::new(VecModel::from(slots))),
+    );
+}
+
+/// Save to or load from the selected slot. Saving goes back to the menu;
+/// loading carries on with the game.
+fn pick_slot(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
+    let n = st.slot_item as u8 + 1;
+    let Some(s) = st.session.as_mut() else {
+        return;
+    };
+    match action {
+        SlotAction::Save => {
+            s.save_slot(n);
+            close_slots(st, ui);
+        }
+        SlotAction::Load if s.slot_info(n).saved.is_none() => {
+            toast(st, format!("Slot {n} is empty"));
+        }
+        SlotAction::Load => {
+            if s.load_slot(n) {
+                close_slots(st, ui);
+                resume_game(st, ui);
+            }
+        }
+    }
+}
+
+/// Leave the pause menu for the game.
+fn resume_game(st: &mut State, ui: &ComponentInstance) {
+    if let Some(s) = st.session.as_mut()
+        && s.status() == Status::Paused
+    {
+        s.toggle_pause();
+    }
+    st.hold_until_release = true;
+    st.screen = Screen::Playing;
+    st.clock.start(ui);
+    st.audio.resume();
+    st.audio_fill.reset();
     ui.window().request_redraw();
 }
 
@@ -976,4 +1746,67 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
         start.elapsed().as_secs_f64()
     );
     pictures
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_states_only_with_a_slots_screen() {
+        assert_eq!(
+            menu_for(true, false, false),
+            [
+                MenuItem::Resume,
+                MenuItem::SaveState,
+                MenuItem::LoadState,
+                MenuItem::Reset,
+                MenuItem::Quit
+            ]
+        );
+        assert_eq!(
+            menu_for(false, false, false),
+            [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
+        );
+        // Arranging the on-screen gamepad, once the screen's been touched.
+        assert_eq!(
+            menu_for(false, true, false),
+            [
+                MenuItem::Resume,
+                MenuItem::TouchControls,
+                MenuItem::Reset,
+                MenuItem::Quit
+            ]
+        );
+        assert_eq!(SLOT_COUNT as usize % SLOT_COLUMNS, 0, "full rows of slots");
+    }
+
+    #[test]
+    fn window_sizes_are_multiples_that_fit_the_monitor() {
+        let gb = (160, 144);
+        // 1080p: from 3x (the first at least 400 high) up to 6x (864 high)
+        // with room for a title bar; 7x (1008) only when borderless.
+        let sizes = window_presets(gb, Some((1920, 1080)), false);
+        assert_eq!(sizes.first(), Some(&(480, 432)));
+        assert_eq!(sizes.last(), Some(&(960, 864)));
+        assert_eq!(window_presets(gb, Some((1920, 1080)), true).len(), 5);
+        // Always one; without a monitor, up to 6x.
+        assert_eq!(window_presets(gb, Some((100, 100)), false), [(480, 432)]);
+        assert_eq!(window_presets(gb, None, false).len(), 4);
+    }
+
+    #[test]
+    fn fps_counter_text() {
+        assert_eq!(fps_text(59.7275, 59.7275), "59.7 fps · 100%");
+        assert_eq!(fps_text(179.2, 59.7275), "179.2 fps · 300%");
+    }
+
+    #[test]
+    fn slot_times_in_words() {
+        assert_eq!(ago(5), "Just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(125), "2 minutes ago");
+        assert_eq!(ago(3600), "1 hour ago");
+        assert_eq!(ago(3 * 86_400 + 5), "3 days ago");
+    }
 }

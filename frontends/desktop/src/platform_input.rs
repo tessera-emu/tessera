@@ -10,7 +10,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use tessera_app::{InputFrame, InputSource};
-use winit::event::WindowEvent;
+use winit::event::{MouseButton, TouchPhase, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::input::SdlInput;
@@ -23,6 +23,15 @@ struct Keys {
     pressed: BTreeSet<String>,
     /// Files dropped on the window since the last poll.
     dropped: Vec<std::path::PathBuf>,
+    /// Fingers on the screen, by id, in physical pixels.
+    touches: HashMap<u64, (f32, f32)>,
+    /// A finger went down since the last poll.
+    touch_began: bool,
+    /// With `TESSERA_MOUSE_TOUCH` set, the mouse is a finger too: where it
+    /// is, and whether its left button is down.
+    mouse_touch: bool,
+    cursor: (f32, f32),
+    mouse_down: bool,
 }
 
 pub struct DesktopInput {
@@ -31,6 +40,11 @@ pub struct DesktopInput {
     events: sdl3::EventPump,
     pads: SdlInput,
     keys: Rc<RefCell<Keys>>,
+    /// Until then, controllers that turn up were there at startup: no
+    /// notice for those.
+    quiet_until: std::time::Instant,
+    connected: Vec<String>,
+    disconnected: Vec<String>,
 }
 
 impl DesktopInput {
@@ -42,6 +56,9 @@ impl DesktopInput {
             events,
             pads,
             keys: Rc::default(),
+            quiet_until: std::time::Instant::now() + std::time::Duration::from_millis(1500),
+            connected: Vec::new(),
+            disconnected: Vec::new(),
         })
     }
 }
@@ -49,6 +66,7 @@ impl DesktopInput {
 impl InputSource for DesktopInput {
     fn attach(&mut self, window: &slint::Window) {
         let keys = self.keys.clone();
+        keys.borrow_mut().mouse_touch = std::env::var_os("TESSERA_MOUSE_TOUCH").is_some();
         window.on_winit_window_event(move |_, event| {
             let Ok(mut keys) = keys.try_borrow_mut() else {
                 return EventResult::Propagate;
@@ -71,6 +89,30 @@ impl InputSource for DesktopInput {
                 // report their release.
                 WindowEvent::Focused(false) => keys.held.clear(),
                 WindowEvent::DroppedFile(path) => keys.dropped.push(path.clone()),
+                WindowEvent::Touch(t) => {
+                    let at = (t.location.x as f32, t.location.y as f32);
+                    match t.phase {
+                        TouchPhase::Started => {
+                            keys.touch_began = true;
+                            keys.touches.insert(t.id, at);
+                        }
+                        TouchPhase::Moved => {
+                            keys.touches.insert(t.id, at);
+                        }
+                        TouchPhase::Ended | TouchPhase::Cancelled => {
+                            keys.touches.remove(&t.id);
+                        }
+                    }
+                }
+                WindowEvent::CursorMoved { position, .. } => {
+                    keys.cursor = (position.x as f32, position.y as f32);
+                }
+                WindowEvent::MouseInput { state, button: MouseButton::Left, .. }
+                    if keys.mouse_touch =>
+                {
+                    keys.mouse_down = state.is_pressed();
+                    keys.touch_began |= keys.mouse_down;
+                }
                 _ => {}
             }
             EventResult::Propagate
@@ -80,9 +122,15 @@ impl InputSource for DesktopInput {
     fn poll(&mut self) -> InputFrame {
         for event in self.events.poll_iter() {
             match event {
-                sdl3::event::Event::GamepadAdded { which, .. } => self.pads.gamepad_added(which),
+                sdl3::event::Event::GamepadAdded { which, .. } => {
+                    if let Some(name) = self.pads.gamepad_added(which)
+                        && std::time::Instant::now() >= self.quiet_until
+                    {
+                        self.connected.push(name);
+                    }
+                }
                 sdl3::event::Event::GamepadRemoved { which, .. } => {
-                    self.pads.gamepad_removed(which)
+                    self.disconnected.extend(self.pads.gamepad_removed(which));
                 }
                 _ => {}
             }
@@ -91,6 +139,11 @@ impl InputSource for DesktopInput {
         let mut keys = self.keys.borrow_mut();
         let pressed = std::mem::take(&mut keys.pressed);
         let dropped = std::mem::take(&mut keys.dropped);
+        let mut touches: Vec<(f32, f32)> = keys.touches.values().copied().collect();
+        if keys.mouse_down {
+            touches.push(keys.cursor);
+        }
+        let touch_began = std::mem::take(&mut keys.touch_began);
         let key_codes: BTreeSet<String> = keys.held.values().cloned().chain(pressed).collect();
         InputFrame {
             // SDL's keyboard state is empty without an SDL window; keys come
@@ -104,6 +157,10 @@ impl InputSource for DesktopInput {
             right_stick: analog.right_stick,
             triggers: analog.triggers,
             dropped,
+            connected: std::mem::take(&mut self.connected),
+            disconnected: std::mem::take(&mut self.disconnected),
+            touches,
+            touch_began,
         }
     }
 

@@ -10,20 +10,26 @@
 //! 3.3.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
+use jni::objects::JString;
+use jni::{jni_sig, jni_str};
 use slint::android::android_activity::AndroidApp;
 use slint::android::android_activity::input::{
-    Axis, InputEvent, KeyAction, KeyEvent, Keycode, MotionEvent,
+    Axis, InputEvent, KeyAction, KeyEvent, Keycode, MotionAction, MotionEvent,
 };
 use tessera_app::{InputFrame, InputSource};
+
+use crate::folders::with_activity;
 
 /// Android `InputDevice.SOURCE_*` values (they combine as bit masks, which
 /// android-activity's `Source` enum can't express).
 const SOURCE_JOYSTICK: u32 = 0x0100_0010;
 const SOURCE_GAMEPAD: u32 = 0x0000_0401;
 const SOURCE_DPAD: u32 = 0x0000_0201;
+const SOURCE_TOUCHSCREEN: u32 = 0x0000_1002;
 
 /// Stick deflection below this counts as centred.
 const DEADZONE: f32 = 0.15;
@@ -42,6 +48,10 @@ struct RawInput {
     triggers: (f32, f32),
     /// Axes already logged as in use.
     logged: BTreeSet<&'static str>,
+    /// Fingers on the screen, by pointer id, in physical pixels.
+    touches: BTreeMap<i32, (f32, f32)>,
+    /// A finger went down since the last poll.
+    touch_began: bool,
 }
 
 impl RawInput {
@@ -50,6 +60,12 @@ impl RawInput {
         match event {
             InputEvent::MotionEvent(m) => {
                 let source: u32 = m.source().into();
+                if source & SOURCE_TOUCHSCREEN == SOURCE_TOUCHSCREEN {
+                    // Noted for the on-screen gamepad, and left to Slint
+                    // too, for taps on the skin.
+                    self.on_touch(m);
+                    return false;
+                }
                 if source & SOURCE_JOYSTICK == SOURCE_JOYSTICK {
                     self.on_axes(m);
                     true
@@ -59,6 +75,29 @@ impl RawInput {
             }
             InputEvent::KeyEvent(k) => self.on_key(k),
             _ => false,
+        }
+    }
+
+    /// Keep the fingers on the screen up to date.
+    fn on_touch(&mut self, m: &MotionEvent<'_>) {
+        match m.action() {
+            MotionAction::Down | MotionAction::PointerDown | MotionAction::Move => {
+                if m.action() != MotionAction::Move {
+                    self.touch_began = true;
+                }
+                for p in m.pointers() {
+                    self.touches.insert(p.pointer_id(), (p.x(), p.y()));
+                }
+            }
+            MotionAction::Up | MotionAction::PointerUp => {
+                let lifted = m.pointer_at_index(m.pointer_index()).pointer_id();
+                self.touches.remove(&lifted);
+                if m.action() == MotionAction::Up {
+                    self.touches.clear();
+                }
+            }
+            MotionAction::Cancel => self.touches.clear(),
+            _ => {}
         }
     }
 
@@ -166,9 +205,19 @@ fn pad_code(key: Keycode, from_pad: bool) -> Option<&'static str> {
     })
 }
 
+/// How often the list of controllers is read.
+const GAMEPAD_CHECK: Duration = Duration::from_secs(1);
+
 /// Keys and controllers, read through the input filter.
 pub struct AndroidInput {
     raw: Rc<RefCell<RawInput>>,
+    app: AndroidApp,
+    /// Controllers by device id, as last read; `None` before the first
+    /// read, whose controllers were there at startup.
+    gamepads: Option<BTreeMap<i32, String>>,
+    next_check: Instant,
+    connected: Vec<String>,
+    disconnected: Vec<String>,
 }
 
 impl AndroidInput {
@@ -195,12 +244,66 @@ impl AndroidInput {
             r.try_borrow_mut().is_ok_and(|mut r| r.on_event(event))
         })))
         .map_err(|e| anyhow::anyhow!("set_input_filter: {e}"))?;
-        Ok(Self { raw })
+        Ok(Self {
+            raw,
+            app: app.clone(),
+            gamepads: None,
+            next_check: Instant::now(),
+            connected: Vec::new(),
+            disconnected: Vec::new(),
+        })
+    }
+
+    /// Read the controllers now and then, and note those that came or went.
+    fn check_gamepads(&mut self) {
+        let now = Instant::now();
+        if now < self.next_check {
+            return;
+        }
+        self.next_check = now + GAMEPAD_CHECK;
+        let Some(text) = with_activity(&self.app, "gamepads", |env, activity| {
+            let s = env
+                .call_method(
+                    activity,
+                    jni_str!("gamepads"),
+                    jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            env.cast_local::<JString>(s)?.try_to_string(env)
+        }) else {
+            return;
+        };
+        let now_there: BTreeMap<i32, String> = text
+            .lines()
+            .filter_map(|l| {
+                let (id, name) = l.split_once('\t')?;
+                Some((id.parse().ok()?, name.to_string()))
+            })
+            .collect();
+        if let Some(before) = &self.gamepads {
+            for (id, name) in &now_there {
+                if !before.contains_key(id) {
+                    log::info!("controller connected: {name}");
+                    self.connected.push(name.clone());
+                }
+            }
+            for (id, name) in before {
+                if !now_there.contains_key(id) {
+                    log::info!("controller disconnected: {name}");
+                    self.disconnected.push(name.clone());
+                }
+            }
+        } else {
+            log::info!("controllers: {:?}", now_there.values().collect::<Vec<_>>());
+        }
+        self.gamepads = Some(now_there);
     }
 }
 
 impl InputSource for AndroidInput {
     fn poll(&mut self) -> InputFrame {
+        self.check_gamepads();
         let mut raw = self.raw.borrow_mut();
         let codes: BTreeSet<&'static str> = raw
             .held
@@ -216,6 +319,10 @@ impl InputSource for AndroidInput {
             right_stick: raw.right_stick,
             triggers: raw.triggers,
             dropped: Vec::new(),
+            connected: std::mem::take(&mut self.connected),
+            disconnected: std::mem::take(&mut self.disconnected),
+            touches: raw.touches.values().copied().collect(),
+            touch_began: std::mem::take(&mut raw.touch_began),
         }
     }
 }

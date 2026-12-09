@@ -18,6 +18,7 @@
 mod audio;
 mod input;
 mod platform_input;
+mod window;
 
 use std::path::PathBuf;
 
@@ -67,6 +68,7 @@ fn main() -> Result<()> {
         ),
         audio,
         pick_file: Some(Box::new(pick_game_file)),
+        window: Some(Box::new(window::WinitWindow)),
     })
 }
 

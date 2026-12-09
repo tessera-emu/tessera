@@ -84,6 +84,7 @@ pub const CONTRACT: &[Item] = &[
     req("menu-item", NUMBER),
     opt("game-title", STRING),
     opt("toasts", MODEL),
+    opt("stats", STRING),
     opt("columns", NUMBER),
     opt("tile-clicked", Kind::Callback),
     opt("menu-clicked", Kind::Callback),
@@ -92,6 +93,16 @@ pub const CONTRACT: &[Item] = &[
     opt("add-folder-clicked", Kind::Callback),
     opt("can-open-files", BOOL),
     opt("open-file-clicked", Kind::Callback),
+    opt("slots", MODEL),
+    opt("slot-item", NUMBER),
+    opt("slot-action", STRING),
+    opt("slot-clicked", Kind::Callback),
+    opt("touch-controls", MODEL),
+    opt("touch-visible", BOOL),
+    opt("touch-arranging", BOOL),
+    opt("touch-speed-buttons", BOOL),
+    opt("borderless", BOOL),
+    opt("touch-arrange", Kind::Callback),
     opt("library-view", NUMBER),
     opt("view-clicked", Kind::Callback),
     opt("systems", MODEL),
@@ -160,7 +171,9 @@ pub fn check(def: &ComponentDefinition) -> Report {
     report
 }
 
-fn log_report(report: &Report) {
+/// Log the report. Returns a short note for the user if parts of the UI
+/// won't work.
+fn log_report(report: &Report) -> Option<String> {
     if !report.missing_required.is_empty() {
         log::warn!(
             "skin: missing contract names, the parts of the UI that need them won't work: {}",
@@ -185,24 +198,40 @@ fn log_report(report: &Report) {
             report.unknown.join(", ")
         );
     }
+    (!report.missing_required.is_empty() || !report.wrong_kind.is_empty()).then(|| {
+        "The skin doesn't match the skin contract: parts may not work (see the log)".into()
+    })
 }
 
-/// Check the version the skin says it was written for.
-fn check_version(ui: &ComponentInstance) {
-    match ui.get_property("skin-contract") {
-        Ok(Value::Number(v)) if v as i32 == CONTRACT_VERSION => {}
-        Ok(Value::Number(v)) if v as i32 > CONTRACT_VERSION => log::warn!(
+/// Check the version the skin says it was written for. Returns a short
+/// note for the user if it isn't this Tessera's.
+fn check_version(ui: &ComponentInstance) -> Option<String> {
+    let v = match ui.get_property("skin-contract") {
+        Ok(Value::Number(v)) => v as i32,
+        _ => {
+            log::warn!(
+                "skin: no `out property <int> skin-contract`; treating it as v{CONTRACT_VERSION}"
+            );
+            return None;
+        }
+    };
+    if v == CONTRACT_VERSION {
+        return None;
+    }
+    if v > CONTRACT_VERSION {
+        log::warn!(
             "skin: written for skin contract v{v}, this Tessera has v{CONTRACT_VERSION}; \
              parts of it may not work"
-        ),
-        Ok(Value::Number(v)) => log::warn!(
+        );
+    } else {
+        log::warn!(
             "skin: written for skin contract v{v}, which this Tessera (v{CONTRACT_VERSION}) \
              no longer supports; parts of it may not work"
-        ),
-        _ => log::warn!(
-            "skin: no `out property <int> skin-contract`; treating it as v{CONTRACT_VERSION}"
-        ),
+        );
     }
+    Some(format!(
+        "The skin was written for skin contract v{v}, not v{CONTRACT_VERSION}: parts may not work"
+    ))
 }
 
 /// A library entry as the skin's `Game` struct.
@@ -211,6 +240,31 @@ pub fn game(title: &str, system: &str, thumb: Image) -> Value {
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
         ("thumb".to_string(), Value::Image(thumb)),
+    ]))
+}
+
+/// A `TouchControl` for the skin's `touch-controls`.
+pub fn touch_control(c: &crate::touch::Control, p: &crate::touch::Pressed) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("kind".to_string(), Value::String(c.kind.name().into())),
+        ("label".to_string(), Value::String(c.label.as_str().into())),
+        ("x".to_string(), Value::Number(c.x.into())),
+        ("y".to_string(), Value::Number(c.y.into())),
+        ("width".to_string(), Value::Number(c.width.into())),
+        ("height".to_string(), Value::Number(c.height.into())),
+        ("pressed".to_string(), Value::Bool(p.on)),
+        ("dx".to_string(), Value::Number(p.dx.into())),
+        ("dy".to_string(), Value::Number(p.dy.into())),
+    ]))
+}
+
+/// A `SaveSlot` for the skin's `slots`.
+pub fn save_slot(title: &str, detail: &str, thumb: Image, used: bool) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("title".to_string(), Value::String(title.into())),
+        ("detail".to_string(), Value::String(detail.into())),
+        ("thumb".to_string(), Value::Image(thumb)),
+        ("used".to_string(), Value::Bool(used)),
     ]))
 }
 
@@ -231,18 +285,23 @@ fn game_struct_matches(ui: &ComponentInstance) -> bool {
     ui.get_property("games").is_err()
 }
 
-fn check_game_struct(ui: &ComponentInstance) {
-    if !game_struct_matches(ui) {
-        log::warn!(
-            "skin: `games` must be `[Game]` with `struct Game {{ title: string, \
+/// Returns a short note for the user if the skin's `Game` doesn't match.
+fn check_game_struct(ui: &ComponentInstance) -> Option<String> {
+    if game_struct_matches(ui) {
+        return None;
+    }
+    log::warn!(
+        "skin: `games` must be `[Game]` with `struct Game {{ title: string, \
              system: string, thumb: image }}` (exactly these fields); the library \
              will be empty"
-        );
-    }
+    );
+    Some("The skin's Game struct doesn't match the skin contract: the library will be empty".into())
 }
 
-/// Compile a skin and create its `App` component.
-pub fn load(source: &SkinSource) -> Result<ComponentInstance> {
+/// Compile a skin and create its `App` component. Also returns short notes
+/// for the user about problems that leave parts of the UI not working (the
+/// log has the details).
+pub fn load(source: &SkinSource) -> Result<(ComponentInstance, Vec<String>)> {
     let t = Instant::now();
     FAILED.with_borrow_mut(|f| f.clear());
     let mut compiler = slint_interpreter::Compiler::new();
@@ -264,15 +323,15 @@ pub fn load(source: &SkinSource) -> Result<ComponentInstance> {
     let def = result
         .component("App")
         .context("the skin has no exported `App` component")?;
-    log_report(&check(&def));
+    let mut problems: Vec<String> = log_report(&check(&def)).into_iter().collect();
     let ui = def.create()?;
-    check_version(&ui);
-    check_game_struct(&ui);
+    problems.extend(check_version(&ui));
+    problems.extend(check_game_struct(&ui));
     log::info!(
         "skin {source:?} compiled and created in {:.0} ms",
         t.elapsed().as_secs_f64() * 1000.0
     );
-    Ok(ui)
+    Ok((ui, problems))
 }
 
 thread_local! {
@@ -345,6 +404,19 @@ mod tests {
         assert_eq!(check(&compile(BUILT_IN)), Report::default());
     }
 
+    /// Warnings too: a binding loop, say, only warns, but can misbehave
+    /// (one once shrank the window).
+    #[test]
+    fn built_in_skin_compiles_cleanly() {
+        let mut compiler = slint_interpreter::Compiler::new();
+        compiler.set_edition((1, 19));
+        let result = spin_on::spin_on(
+            compiler.build_from_source(BUILT_IN.into(), "skins/default.slint".into()),
+        );
+        let diagnostics: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    }
+
     #[test]
     fn broken_skin_is_reported() {
         let def = compile(
@@ -376,6 +448,7 @@ mod tests {
             [
                 "game-title",
                 "toasts",
+                "stats",
                 "columns",
                 "menu-clicked",
                 "library-status",
@@ -383,6 +456,16 @@ mod tests {
                 "add-folder-clicked",
                 "can-open-files",
                 "open-file-clicked",
+                "slots",
+                "slot-item",
+                "slot-action",
+                "slot-clicked",
+                "touch-controls",
+                "touch-visible",
+                "touch-arranging",
+                "touch-speed-buttons",
+                "borderless",
+                "touch-arrange",
                 "library-view",
                 "view-clicked",
                 "systems",

@@ -87,6 +87,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         },
         // Games come from the picked folders.
         pick_file: None,
+        window: None,
     })
 }
 

@@ -16,5 +16,5 @@ pub mod timing;
 pub use config::{Config, LibraryView};
 pub use input::{Action, HotkeyEvent, InputMapper};
 pub use nav::{NavAction, NavInput};
-pub use session::{Notice, SLOT_COUNT, Session, Status};
+pub use session::{Notice, SLOT_COUNT, Session, SlotInfo, Status};
 pub use storage::{GameFiles, Paths, Slot};

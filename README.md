@@ -62,12 +62,33 @@ Default keys (remap them in `config.toml`):
 | Enter / Right Shift | Start / Select | Tab (hold) / `` ` `` | Fast-forward / toggle |
 | F5 / F7 | Save / load state | Backspace (hold) | Rewind |
 | F6 / F8 | Previous / next slot | F12 | Screenshot |
-| F2 | Reset | Esc | Quit |
+| F2 | Reset | Esc | Pause menu |
+| F3 | Frame-rate counter | F11 | Fullscreen |
 
-Gamepads are hot-pluggable; the left and right triggers rewind and
-fast-forward. Config lives in `%APPDATA%\tessera` on Windows
-(`~/.config/tessera` on Linux), and saves, states and screenshots go in the
-platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
+Gamepads are hot-pluggable, with a notice when one connects or
+disconnects; the left and right triggers rewind and fast-forward, and
+Select + Y (North) shows the frame-rate counter. A binding can be such a
+combo: `"Pad:Back+Pad:North"` acts while every part is held, and its
+buttons don't also act on their own meanwhile.
+
+On a touch screen, touching the game shows an on-screen gamepad laid out
+for the system (a d-pad, the face buttons, Select and Start, and rewind
+and fast-forward, held like the triggers), beside the picture in
+landscape and under it in portrait; pressing a key or a
+controller button hides it again. Several fingers work at once. Touch
+controls in the pause menu lets you drag its controls where you want them
+and make them bigger or smaller, kept per system and orientation, and
+turns the rewind and fast-forward buttons off if you'd rather not have
+them (the ◀◀ ▶▶ chip). On
+desktop, `TESSERA_MOUSE_TOUCH=1` makes the mouse a finger, for trying it.
+
+On desktop the pause menu also sets the window: Window size steps
+through whole multiples of the game's screen that fit the monitor (A,
+or Left and Right), and Fullscreen and Borderless switch those on and
+off. All three are remembered for the next start.
+
+Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on
+Linux), and saves, states and screenshots go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
 
 Firmware is found by file name in the data folder's `bios` folder and in
 any collections listed in `config.toml`, up to two folder levels deep, so
