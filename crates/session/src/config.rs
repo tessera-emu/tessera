@@ -135,6 +135,8 @@ pub struct Audio {
     pub volume: f32,
     /// Target amount of queued audio. Lower = less lag, higher = fewer dropouts.
     pub latency_ms: u32,
+    /// The output device by name; `None` follows the system's default.
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,7 +161,7 @@ impl Default for Emulation {
 
 impl Default for Audio {
     fn default() -> Self {
-        Self { volume: 1.0, latency_ms: 64 }
+        Self { volume: 1.0, latency_ms: 64, device: None }
     }
 }
 

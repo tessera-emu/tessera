@@ -12,15 +12,17 @@ use tessera_session::{Config, LibraryView, Scaling};
 pub enum Page {
     General,
     Video,
+    Audio,
 }
 
 impl Page {
-    pub const ALL: [Page; 2] = [Page::General, Page::Video];
+    pub const ALL: [Page; 3] = [Page::General, Page::Video, Page::Audio];
 
     pub fn title(self) -> &'static str {
         match self {
             Page::General => "General",
             Page::Video => "Video",
+            Page::Audio => "Audio",
         }
     }
 }
@@ -35,6 +37,9 @@ pub struct Entry {
     pub kind: SettingKind,
     /// Only on desktop, where there's a window to size.
     pub desktop_only: bool,
+    /// How far Left and Right move a range, and what its numbers are in.
+    pub step: i64,
+    pub unit: &'static str,
     /// The value, as `kind` spells it: `"true"`, a choice id, a number.
     pub get: fn(&Config) -> String,
     /// Store a value `kind` allows.
@@ -54,6 +59,8 @@ const GENERAL: &[Entry] = &[
         help: "Save the game's state when you quit, and carry on from it the next time you start the game.",
         kind: ON_OFF,
         desktop_only: false,
+        step: 1,
+        unit: "",
         get: |c| c.general.auto_resume.to_string(),
         set: |c, v| c.general.auto_resume = flag(v),
     },
@@ -63,6 +70,8 @@ const GENERAL: &[Entry] = &[
         help: "Show the library as a grid of pictures or as a list.",
         kind: SettingKind::Choice(&[("grid", "Grid"), ("list", "List")]),
         desktop_only: false,
+        step: 1,
+        unit: "",
         get: |c| match c.general.library_view {
             LibraryView::Grid => "grid".into(),
             LibraryView::List => "list".into(),
@@ -81,6 +90,8 @@ const GENERAL: &[Entry] = &[
         help: "Rewind and fast-forward buttons on the on-screen gamepad.",
         kind: ON_OFF,
         desktop_only: false,
+        step: 1,
+        unit: "",
         get: |c| c.general.touch_speed_buttons.to_string(),
         set: |c, v| c.general.touch_speed_buttons = flag(v),
     },
@@ -97,6 +108,8 @@ const VIDEO: &[Entry] = &[
             ("stretch", "Stretch"),
         ]),
         desktop_only: false,
+        step: 1,
+        unit: "",
         get: |c| match c.video.scaling {
             Scaling::Integer => "integer".into(),
             Scaling::Fit => "fit".into(),
@@ -116,6 +129,8 @@ const VIDEO: &[Entry] = &[
         help: "Show pixels at the shape the original display had, rather than square.",
         kind: ON_OFF,
         desktop_only: false,
+        step: 1,
+        unit: "",
         get: |c| c.video.aspect_correction.to_string(),
         set: |c, v| c.video.aspect_correction = flag(v),
     },
@@ -125,6 +140,8 @@ const VIDEO: &[Entry] = &[
         help: "Show frames per second and the speed while a game plays (F3, or Select + Y).",
         kind: ON_OFF,
         desktop_only: false,
+        step: 1,
+        unit: "",
         get: |c| c.general.show_fps.to_string(),
         set: |c, v| c.general.show_fps = flag(v),
     },
@@ -134,6 +151,8 @@ const VIDEO: &[Entry] = &[
         help: "Fill the screen (F11).",
         kind: ON_OFF,
         desktop_only: true,
+        step: 1,
+        unit: "",
         get: |c| c.window.fullscreen.to_string(),
         set: |c, v| c.window.fullscreen = flag(v),
     },
@@ -143,40 +162,108 @@ const VIDEO: &[Entry] = &[
         help: "A window without a title bar or border.",
         kind: ON_OFF,
         desktop_only: true,
+        step: 1,
+        unit: "",
         get: |c| c.window.borderless.to_string(),
         set: |c, v| c.window.borderless = flag(v),
     },
 ];
 
+const AUDIO: &[Entry] = &[
+    Entry {
+        key: "volume",
+        label: "Volume",
+        help: "How loud games play.",
+        kind: SettingKind::Range { min: 0, max: 100 },
+        desktop_only: false,
+        step: 5,
+        unit: "%",
+        get: |c| ((c.audio.volume.clamp(0.0, 1.0) * 100.0).round() as i64).to_string(),
+        set: |c, v| c.audio.volume = v.parse::<f32>().unwrap_or(100.0) / 100.0,
+    },
+    Entry {
+        key: "latency",
+        label: "Latency",
+        help: "How much sound is queued ahead. Lower answers sooner; raise it if the sound crackles.",
+        kind: SettingKind::Range { min: 16, max: 256 },
+        desktop_only: false,
+        step: 16,
+        unit: " ms",
+        get: |c| c.audio.latency_ms.to_string(),
+        set: |c, v| c.audio.latency_ms = v.parse().unwrap_or(64),
+    },
+    Entry {
+        key: "audio_device",
+        label: "Output",
+        help: "Where the sound plays. The system default follows the system as it changes.",
+        // The platform's devices; see [`choices`].
+        kind: SettingKind::Choice(&[]),
+        desktop_only: true,
+        step: 1,
+        unit: "",
+        get: |c| c.audio.device.clone().unwrap_or_default(),
+        set: |c, v| c.audio.device = (!v.is_empty()).then(|| v.to_string()),
+    },
+];
+
+/// What the settings depend on besides the config.
+pub struct Context<'a> {
+    /// There's a window to size (desktop).
+    pub desktop: bool,
+    /// The audio output devices to choose from, if the platform can.
+    pub devices: &'a [String],
+}
+
 /// The entries on `page`, leaving out those the platform doesn't have.
-pub fn entries(page: Page, desktop: bool) -> Vec<&'static Entry> {
+pub fn entries(page: Page, ctx: &Context) -> Vec<&'static Entry> {
     let all = match page {
         Page::General => GENERAL,
         Page::Video => VIDEO,
+        Page::Audio => AUDIO,
     };
-    all.iter().filter(|e| desktop || !e.desktop_only).collect()
+    all.iter()
+        .filter(|e| ctx.desktop || !e.desktop_only)
+        .filter(|e| e.key != "audio_device" || !ctx.devices.is_empty())
+        .collect()
+}
+
+/// A choice entry's choices, as (stored id, what the user reads).
+fn choices(entry: &Entry, ctx: &Context) -> Vec<(String, String)> {
+    if entry.key == "audio_device" {
+        let mut all = vec![(String::new(), "System default".to_string())];
+        all.extend(ctx.devices.iter().map(|d| (d.clone(), d.clone())));
+        return all;
+    }
+    match entry.kind {
+        SettingKind::Choice(c) => c
+            .iter()
+            .map(|(id, l)| (id.to_string(), l.to_string()))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The value as the user reads it: "On", "Integer", "64".
-pub fn shown(entry: &Entry, config: &Config) -> String {
+pub fn shown(entry: &Entry, config: &Config, ctx: &Context) -> String {
     let value = (entry.get)(config);
     match entry.kind {
         SettingKind::Toggle => if flag(&value) { "On" } else { "Off" }.into(),
-        SettingKind::Choice(choices) => choices
-            .iter()
+        SettingKind::Choice(_) => choices(entry, ctx)
+            .into_iter()
             .find(|(id, _)| *id == value)
-            .map_or(value, |(_, label)| label.to_string()),
-        SettingKind::Range { .. } => value,
+            .map_or(value, |(_, label)| label),
+        SettingKind::Range { .. } => format!("{value}{}", entry.unit),
     }
 }
 
 /// Move the value one step: toggle it, go to the next (or previous)
-/// choice, wrapping round, or add (or take) one within the range.
-pub fn step(entry: &Entry, config: &mut Config, forward: bool) {
+/// choice, wrapping round, or add (or take) a step within the range.
+pub fn step(entry: &Entry, config: &mut Config, forward: bool, ctx: &Context) {
     let value = (entry.get)(config);
     let next = match entry.kind {
         SettingKind::Toggle => (!flag(&value)).to_string(),
-        SettingKind::Choice(choices) => {
+        SettingKind::Choice(_) => {
+            let choices = choices(entry, ctx);
             let i = choices.iter().position(|(id, _)| *id == value).unwrap_or(0);
             let n = choices.len();
             let j = if forward {
@@ -184,13 +271,17 @@ pub fn step(entry: &Entry, config: &mut Config, forward: bool) {
             } else {
                 (i + n - 1) % n
             };
-            choices[j].0.to_string()
+            choices[j].0.clone()
         }
         SettingKind::Range { min, max } => {
             let v = value.parse::<i64>().unwrap_or(min);
-            (if forward { v + 1 } else { v - 1 })
-                .clamp(min, max)
-                .to_string()
+            (if forward {
+                v + entry.step
+            } else {
+                v - entry.step
+            })
+            .clamp(min, max)
+            .to_string()
         }
     };
     (entry.set)(config, &next);
@@ -200,8 +291,14 @@ pub fn step(entry: &Entry, config: &mut Config, forward: bool) {
 mod tests {
     use super::*;
 
+    const DEVICES: &[String] = &[];
+    const DESKTOP: Context = Context {
+        desktop: true,
+        devices: DEVICES,
+    };
+
     fn find(page: Page, key: &str) -> &'static Entry {
-        entries(page, true)
+        entries(page, &DESKTOP)
             .into_iter()
             .find(|e| e.key == key)
             .unwrap()
@@ -211,26 +308,77 @@ mod tests {
     fn choices_cycle_both_ways_and_toggles_flip() {
         let mut c = Config::default();
         let scaling = find(Page::Video, "scaling");
-        assert_eq!(shown(scaling, &c), "Integer");
-        step(scaling, &mut c, true);
+        assert_eq!(shown(scaling, &c, &DESKTOP), "Integer");
+        step(scaling, &mut c, true, &DESKTOP);
         assert_eq!(c.video.scaling, Scaling::Fit);
-        step(scaling, &mut c, false);
-        step(scaling, &mut c, false);
-        assert_eq!(shown(scaling, &c), "Stretch", "wraps round");
+        step(scaling, &mut c, false, &DESKTOP);
+        step(scaling, &mut c, false, &DESKTOP);
+        assert_eq!(shown(scaling, &c, &DESKTOP), "Stretch", "wraps round");
 
         let fps = find(Page::Video, "show_fps");
-        assert_eq!(shown(fps, &c), "Off");
-        step(fps, &mut c, false);
+        assert_eq!(shown(fps, &c, &DESKTOP), "Off");
+        step(fps, &mut c, false, &DESKTOP);
         assert!(c.general.show_fps);
+    }
+
+    #[test]
+    fn ranges_step_and_stop_at_their_ends() {
+        let mut c = Config::default();
+        let volume = find(Page::Audio, "volume");
+        assert_eq!(shown(volume, &c, &DESKTOP), "100%");
+        step(volume, &mut c, true, &DESKTOP);
+        assert_eq!(shown(volume, &c, &DESKTOP), "100%", "stops at the top");
+        step(volume, &mut c, false, &DESKTOP);
+        assert!((c.audio.volume - 0.95).abs() < 1e-6);
+        let latency = find(Page::Audio, "latency");
+        step(latency, &mut c, true, &DESKTOP);
+        assert_eq!(shown(latency, &c, &DESKTOP), "80 ms");
+    }
+
+    #[test]
+    fn devices_come_from_the_platform() {
+        let none = |desktop| Context {
+            desktop,
+            devices: DEVICES,
+        };
+        let has_device = |ctx: &Context| {
+            entries(Page::Audio, ctx)
+                .iter()
+                .any(|e| e.key == "audio_device")
+        };
+        assert!(!has_device(&none(true)), "no list, no entry");
+
+        let devices = ["Speakers".to_string(), "Headphones".to_string()];
+        let ctx = Context {
+            desktop: true,
+            devices: &devices,
+        };
+        assert!(has_device(&ctx));
+        let mut c = Config::default();
+        let device = entries(Page::Audio, &ctx)
+            .into_iter()
+            .find(|e| e.key == "audio_device")
+            .unwrap();
+        assert_eq!(shown(device, &c, &ctx), "System default");
+        step(device, &mut c, false, &ctx);
+        assert_eq!(c.audio.device.as_deref(), Some("Headphones"));
+        step(device, &mut c, true, &ctx);
+        assert_eq!(c.audio.device, None);
     }
 
     #[test]
     fn window_entries_only_on_desktop() {
         let keys = |desktop| -> Vec<&str> {
-            entries(Page::Video, desktop)
-                .iter()
-                .map(|e| e.key)
-                .collect()
+            entries(
+                Page::Video,
+                &Context {
+                    desktop,
+                    devices: DEVICES,
+                },
+            )
+            .iter()
+            .map(|e| e.key)
+            .collect()
         };
         assert!(keys(true).contains(&"fullscreen"));
         assert!(!keys(false).contains(&"fullscreen"));
@@ -241,7 +389,7 @@ mod tests {
     fn every_value_read_is_one_its_kind_allows() {
         let c = Config::default();
         for page in Page::ALL {
-            for e in entries(page, true) {
+            for e in entries(page, &DESKTOP) {
                 let def = tessera_core::SettingDef {
                     key: e.key,
                     label: e.label,

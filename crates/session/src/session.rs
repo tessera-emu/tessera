@@ -349,6 +349,11 @@ impl Session {
         self.notify(if self.paused { "Paused" } else { "Resumed" });
     }
 
+    /// Use changed audio settings (volume, latency) from the next frame.
+    pub fn set_audio(&mut self, audio: crate::config::Audio) {
+        self.config.audio = audio;
+    }
+
     /// Whether the game is running backwards.
     pub fn rewinding(&self) -> bool {
         self.rewinding

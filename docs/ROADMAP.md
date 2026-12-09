@@ -160,7 +160,7 @@ the new crates.
 
 - [x] Settings screen: pages switched with the shoulders, each setting changed a step with Left and Right, a line of help for the selected one; from the library (Back, or the Settings button) and the pause menu
 - [x] Video: integer / fit / stretch scaling, aspect correction, the frame-rate counter, and fullscreen and borderless on desktop (vsync stays on: Slint's wgpu renderer always presents with it, and frame pacing relies on it)
-- [ ] Audio: device (desktop), volume, latency
+- [x] Audio: volume (in 5% steps), latency (16 to 256 ms), and the output device on desktop (System default, or one by name; it changes at once, and a device that's gone falls back to the default)
 - [ ] Input: interactive rebinding ("press a button"), profiles, hotkeys, per-system bindings
 - [ ] Per-system pages generated from `SystemSettings`; per-game overrides
 - [ ] Skins: pick, preview and reload from settings; skins folder per platform

@@ -55,9 +55,9 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
 | `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
 | `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
-| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
+| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
 | `settings-page` | `int` | no | Index of the page shown. |
-| `settings-rows` | `[SettingRow]` | no | The page's settings, each with its value as the user reads it ("On", "Integer"). Up and Down pick one; Left and Right (or A) change it a step, wrapping round a list of choices. |
+| `settings-rows` | `[SettingRow]` | no | The page's settings, each with its value as the user reads it ("On", "Integer", "64 ms"). Up and Down pick one; Left and Right (or A) change it a step, wrapping round a list of choices. |
 | `settings-item` | `int` | no | Index of the selected row. |
 | `settings-help` | `string` | no | A sentence on what the selected setting does. |
 
@@ -131,6 +131,7 @@ export struct SettingRow { label: string, value: string }
 | `search-done()` | no | The search field lost the focus or the user pressed Enter in it: ends the search, keeping the text. |
 | `settings-clicked()` | no | The skin's settings control was tapped or clicked: opens the settings from the library, as the menu button (Guide, or Start + Select) does. |
 | `settings-page-clicked(int)` | no | A settings page was chosen. |
+| `settings-row-clicked(int)` | no | A setting was tapped or clicked: selects it. |
 | `settings-step(int, bool)` | no | Change row `int` of `settings-rows` a step forward (`true`) or back. |
 | `settings-back-clicked()` | no | Leave the settings, back to where they were opened from (as B does). |
 

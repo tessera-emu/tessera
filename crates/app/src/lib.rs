@@ -295,6 +295,8 @@ struct State {
     settings_from: Screen,
     /// Taps and clicks on the settings screen and the library's Settings.
     settings_events: Vec<SettingsEvent>,
+    /// The audio devices offered, listed when the settings open.
+    audio_devices: Vec<String>,
     /// The window size the menu's labels were made for.
     menu_window_size: (u32, u32),
     /// The user asked to open a file: the input timer asks for it once the
@@ -399,6 +401,11 @@ pub fn run(platform: Platform) -> Result<()> {
 
     let mut input = platform.input;
     input.attach(ui.window());
+    let mut audio = audio::Metered::new(platform.audio);
+    // The device the user chose, if not the system's default.
+    if let Some(name) = config.audio.device.as_deref() {
+        audio.use_device(Some(name));
+    }
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
         folders,
@@ -427,6 +434,7 @@ pub fn run(platform: Platform) -> Result<()> {
         settings_item: 0,
         settings_from: Screen::Library,
         settings_events: Vec::new(),
+        audio_devices: Vec::new(),
         hold_size_until: None,
         want_file: false,
         library_events: Vec::new(),
@@ -435,7 +443,7 @@ pub fn run(platform: Platform) -> Result<()> {
         config,
         config_ok,
         session: None,
-        audio: audio::Metered::new(platform.audio),
+        audio,
         audio_fill: audio::FillMonitor::new(),
         screen: Screen::Library,
         selected: 0,
@@ -498,6 +506,10 @@ pub fn run(platform: Platform) -> Result<()> {
             ("settings-back-clicked", |_| Some(SettingsEvent::Back)),
             ("settings-page-clicked", |args| match args.first() {
                 Some(Value::Number(i)) => Some(SettingsEvent::Page(*i as usize)),
+                _ => None,
+            }),
+            ("settings-row-clicked", |args| match args.first() {
+                Some(Value::Number(i)) => Some(SettingsEvent::Select(*i as usize)),
                 _ => None,
             }),
             ("settings-step", |args| match (args.first(), args.get(1)) {
@@ -1481,6 +1493,8 @@ enum SettingsEvent {
     Open,
     Back,
     Page(usize),
+    /// Select entry `.0`.
+    Select(usize),
     /// Change entry `.0` a step forward (or back).
     Step(usize, bool),
 }
@@ -1495,6 +1509,7 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_from = from;
     st.settings_item = 0;
     st.settings_events.clear();
+    st.audio_devices = st.audio.devices();
     st.screen = Screen::Settings;
     let pages: Vec<String> = settings::Page::ALL
         .iter()
@@ -1506,7 +1521,15 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
 
 /// The page's entries, for this platform.
 fn settings_entries(st: &State) -> Vec<&'static settings::Entry> {
-    settings::entries(settings::Page::ALL[st.settings_page], st.window.is_some())
+    settings::entries(settings::Page::ALL[st.settings_page], &settings_context(st))
+}
+
+/// What the settings depend on besides the config.
+fn settings_context(st: &State) -> settings::Context<'_> {
+    settings::Context {
+        desktop: st.window.is_some(),
+        devices: &st.audio_devices,
+    }
 }
 
 /// Put the page, its entries and the selected one's help in the skin.
@@ -1514,7 +1537,12 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     let entries = settings_entries(st);
     let rows: Vec<Value> = entries
         .iter()
-        .map(|e| skin::setting_row(e.label, &settings::shown(e, &st.config)))
+        .map(|e| {
+            skin::setting_row(
+                e.label,
+                &settings::shown(e, &st.config, &settings_context(st)),
+            )
+        })
         .collect();
     skin::set(ui, "settings-page", Value::Number(st.settings_page as f64));
     skin::set(
@@ -1559,6 +1587,9 @@ fn settings_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction])
                 st.settings_page = p.min(pages - 1);
                 st.settings_item = 0;
             }
+            SettingsEvent::Select(i) => {
+                st.settings_item = i.min(settings_entries(st).len().saturating_sub(1))
+            }
             SettingsEvent::Step(i, forward) => {
                 if let Some(entry) = settings_entries(st).get(i).copied() {
                     st.settings_item = i;
@@ -1579,13 +1610,27 @@ fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entr
         // These have more to do than store the value.
         "fullscreen" => return toggle_fullscreen(st, ui),
         "borderless" => return toggle_borderless(st, ui),
-        _ => settings::step(entry, &mut st.config, forward),
+        _ => {
+            let ctx = settings::Context {
+                desktop: st.window.is_some(),
+                devices: &st.audio_devices,
+            };
+            settings::step(entry, &mut st.config, forward, &ctx)
+        }
     }
     save_config(st);
     match entry.key {
         "library_view" => {
             let view = st.config.general.library_view as i32;
             skin::set(ui, "library-view", Value::Number(view as f64));
+        }
+        "volume" | "latency" | "audio_device" => {
+            if entry.key == "audio_device" {
+                st.audio.use_device(st.config.audio.device.as_deref());
+            }
+            if let Some(s) = st.session.as_mut() {
+                s.set_audio(st.config.audio.clone());
+            }
         }
         // Lay the gamepad out afresh, with or without them.
         "touch_speed_buttons" => st.touch_laid_out_for = None,

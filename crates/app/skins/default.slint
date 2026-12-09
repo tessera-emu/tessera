@@ -224,6 +224,7 @@ export component App inherits Window {
     in property <string> settings-help;         // what the selected setting does
     callback settings-clicked;                  // open the settings (from the library)
     callback settings-page-clicked(int);
+    callback settings-row-clicked(int);         // a setting was tapped or clicked: select it
     callback settings-step(int, bool);          // change a setting a step forward (true) or back
     callback settings-back-clicked;
     // --------------------------------------------------------------------
@@ -493,8 +494,8 @@ export component App inherits Window {
                 height: 48px;
                 border-radius: 10px;
                 background: i == settings-item ? #262c38 : transparent;
-                // The row steps forward; the arrows over it step either way.
-                TouchArea { clicked => { root.settings-step(i, true); } }
+                // The row selects; the value and its arrows change it.
+                TouchArea { clicked => { root.settings-row-clicked(i); } }
                 HorizontalLayout {
                     padding-left: 16px;
                     padding-right: 8px;
@@ -504,24 +505,33 @@ export component App inherits Window {
                         font-size: 17px;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
+                        overflow: elide;
                     }
                     Rectangle {
                         width: 40px;
-                        Text { text: "‹"; color: #9aa0ab; font-size: 24px; }
+                        horizontal-stretch: 0;
+                        Text { width: 100%; height: 100%; text: "‹"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea { clicked => { root.settings-step(i, false); } }
                     }
-                    Text {
-                        text: row.value;
-                        min-width: 120px;
+                    Rectangle {
+                        width: 260px;
                         horizontal-stretch: 0;
-                        color: i == settings-item ? #4f9dff : #dcdcdc;
-                        font-size: 17px;
-                        vertical-alignment: center;
-                        horizontal-alignment: center;
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: row.value;
+                            overflow: elide;
+                            color: i == settings-item ? #4f9dff : #dcdcdc;
+                            font-size: 17px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.settings-step(i, true); } }
                     }
                     Rectangle {
                         width: 40px;
-                        Text { text: "›"; color: #9aa0ab; font-size: 24px; }
+                        horizontal-stretch: 0;
+                        Text { width: 100%; height: 100%; text: "›"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea { clicked => { root.settings-step(i, true); } }
                     }
                 }
