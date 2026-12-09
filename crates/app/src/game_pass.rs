@@ -171,6 +171,12 @@ impl GamePass {
         })
     }
 
+    /// Make the next picture in a new texture, given to the skin again (a
+    /// new skin has never had it).
+    pub fn new_picture(&mut self) {
+        self.out = None;
+    }
+
     /// Upload `fb`, render it as `scaling` says into `window` (physical
     /// pixels), its pixels `aspect` times as wide as they are tall, and
     /// say where it goes.

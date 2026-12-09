@@ -4778,6 +4778,7 @@ dependencies = [
  "slint",
  "slint-interpreter",
  "spin_on",
+ "tempfile",
  "tessera-core",
  "tessera-gpu",
  "tessera-loader",

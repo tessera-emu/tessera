@@ -95,6 +95,18 @@ const GENERAL: &[Entry] = &[
         get: |c| c.general.touch_speed_buttons.to_string(),
         set: |c, v| c.general.touch_speed_buttons = flag(v),
     },
+    Entry {
+        key: "skin",
+        label: "Skin",
+        help: "How Tessera looks. It changes at once; add skins to the skins folder.",
+        // Built-in and the skins folder's; see [`choices`].
+        kind: SettingKind::Choice(&[]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| c.general.skin.clone().unwrap_or_default(),
+        set: |c, v| c.general.skin = (!v.is_empty()).then(|| v.to_string()),
+    },
 ];
 
 const VIDEO: &[Entry] = &[
@@ -212,6 +224,8 @@ pub struct Context<'a> {
     pub desktop: bool,
     /// The audio output devices to choose from, if the platform can.
     pub devices: &'a [String],
+    /// The skins in the skins folder, by name.
+    pub skins: &'a [String],
 }
 
 /// The entries on `page`, leaving out those the platform doesn't have.
@@ -229,6 +243,11 @@ pub fn entries(page: Page, ctx: &Context) -> Vec<&'static Entry> {
 
 /// A choice entry's choices, as (stored id, what the user reads).
 fn choices(entry: &Entry, ctx: &Context) -> Vec<(String, String)> {
+    if entry.key == "skin" {
+        let mut all = vec![(String::new(), "Built-in".to_string())];
+        all.extend(ctx.skins.iter().map(|s| (s.clone(), s.clone())));
+        return all;
+    }
     if entry.key == "audio_device" {
         let mut all = vec![(String::new(), "System default".to_string())];
         all.extend(ctx.devices.iter().map(|d| (d.clone(), d.clone())));
@@ -295,6 +314,7 @@ mod tests {
     const DESKTOP: Context = Context {
         desktop: true,
         devices: DEVICES,
+        skins: DEVICES,
     };
 
     fn find(page: Page, key: &str) -> &'static Entry {
@@ -336,10 +356,29 @@ mod tests {
     }
 
     #[test]
+    fn skins_are_built_in_then_the_folders() {
+        let skins = ["Mosaic".to_string(), "Night".to_string()];
+        let ctx = Context {
+            desktop: false,
+            devices: DEVICES,
+            skins: &skins,
+        };
+        let mut c = Config::default();
+        let skin = find(Page::General, "skin");
+        assert_eq!(shown(skin, &c, &ctx), "Built-in");
+        step(skin, &mut c, true, &ctx);
+        assert_eq!(c.general.skin.as_deref(), Some("Mosaic"));
+        step(skin, &mut c, false, &ctx);
+        step(skin, &mut c, false, &ctx);
+        assert_eq!(shown(skin, &c, &ctx), "Night", "wraps round");
+    }
+
+    #[test]
     fn devices_come_from_the_platform() {
         let none = |desktop| Context {
             desktop,
             devices: DEVICES,
+            skins: DEVICES,
         };
         let has_device = |ctx: &Context| {
             entries(Page::Audio, ctx)
@@ -352,6 +391,7 @@ mod tests {
         let ctx = Context {
             desktop: true,
             devices: &devices,
+            skins: DEVICES,
         };
         assert!(has_device(&ctx));
         let mut c = Config::default();
@@ -374,6 +414,7 @@ mod tests {
                 &Context {
                     desktop,
                     devices: DEVICES,
+                    skins: DEVICES,
                 },
             )
             .iter()
@@ -389,7 +430,11 @@ mod tests {
     fn every_value_read_is_one_its_kind_allows() {
         let c = Config::default();
         for page in Page::ALL {
-            for e in entries(page, &DESKTOP) {
+            // Choices from the platform (devices, skins) are tested apart.
+            for e in entries(page, &DESKTOP)
+                .into_iter()
+                .filter(|e| e.kind != SettingKind::Choice(&[]))
+            {
                 let def = tessera_core::SettingDef {
                     key: e.key,
                     label: e.label,

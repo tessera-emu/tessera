@@ -362,6 +362,21 @@ struct State {
     toasts: Vec<Notice>,
     /// A notice was added outside the session since the skin was told.
     toasts_added: bool,
+    /// The skin in use, when its file last changed, and when that was
+    /// last looked at: a skin is reloaded when its file changes.
+    skin: SkinSource,
+    skin_modified: Option<SystemTime>,
+    skin_checked: Instant,
+    /// A skin to change to (or reload), at the end of the input tick.
+    skin_wanted: Option<SkinSource>,
+    /// Counts the skins loaded: only the one in use runs the game.
+    skin_generation: u64,
+    /// The skin changed in the same window: the game pass gives it the
+    /// picture again.
+    skin_needs_picture: bool,
+    /// The skins folder's skins, and their names for the settings.
+    skins: Vec<(String, PathBuf)>,
+    skin_names: Vec<String>,
 }
 
 /// Run the app until its window closes. Slint's backend must already be set
@@ -389,10 +404,21 @@ pub fn run(platform: Platform) -> Result<()> {
     let entries = library::cached(&platform.paths).unwrap_or_default();
     let scan = library::Scan::start(folders.clone(), platform.paths.clone());
 
+    // The skin: one given at launch, or the one chosen in the settings.
+    let _ = std::fs::create_dir_all(&platform.paths.skins);
+    let skins = skin::find(&platform.paths.skins);
+    let mut skin_source = match (&platform.skin, &config.general.skin) {
+        (SkinSource::BuiltIn, Some(name)) => skin_named(&skins, Some(name)).unwrap_or_else(|| {
+            log::warn!("no skin {name:?} in {}", platform.paths.skins.display());
+            SkinSource::BuiltIn
+        }),
+        (given, _) => given.clone(),
+    };
     // Skin problems show as toasts too: the log isn't where people look.
-    let (ui, skin_problems) = match skin::load(&platform.skin) {
+    let (ui, skin_problems) = match skin::load(&skin_source) {
         Ok(loaded) => loaded,
-        Err(e) if !matches!(platform.skin, SkinSource::BuiltIn) => {
+        Err(e) if skin_source != SkinSource::BuiltIn => {
+            skin_source = SkinSource::BuiltIn;
             log::error!("{e:#}; using the built-in skin");
             let (ui, mut problems) = skin::load(&SkinSource::BuiltIn)?;
             problems.insert(
@@ -480,6 +506,14 @@ pub fn run(platform: Platform) -> Result<()> {
         crt: false,
         toasts: Vec::new(),
         toasts_added: false,
+        skin_modified: skin::modified(&skin_source),
+        skin: skin_source,
+        skin_checked: Instant::now(),
+        skin_wanted: None,
+        skin_generation: 0,
+        skin_needs_picture: false,
+        skin_names: skins.iter().map(|(n, _)| n.clone()).collect(),
+        skins,
     }));
     for p in skin_problems {
         toast_for(&mut state.borrow_mut(), p, Duration::from_secs(10));
@@ -499,111 +533,24 @@ pub fn run(platform: Platform) -> Result<()> {
         refresh_library(&mut st, &ui, keep);
     }
 
-    // Optional in the skin contract (touch and mouse); the load check has
-    // already reported a skin without them.
-    {
-        let st = state.clone();
-        let _ = ui.set_callback("tile-clicked", move |args| {
-            if let Some(Value::Number(i)) = args.first() {
-                st.borrow_mut().clicked = Some(*i as usize);
-            }
-            Value::Void
-        });
-        let st = state.clone();
-        let _ = ui.set_callback("menu-clicked", move |args| {
-            if let Some(Value::Number(i)) = args.first() {
-                st.borrow_mut().menu_clicked = Some(*i as usize);
-            }
-            Value::Void
-        });
-        for (name, to_event) in [
-            (
-                "settings-clicked",
-                (|_| Some(SettingsEvent::Open)) as fn(&[Value]) -> Option<SettingsEvent>,
-            ),
-            ("settings-back-clicked", |_| Some(SettingsEvent::Back)),
-            ("settings-page-clicked", |args| match args.first() {
-                Some(Value::Number(i)) => Some(SettingsEvent::Page(*i as usize)),
-                _ => None,
-            }),
-            ("settings-row-clicked", |args| match args.first() {
-                Some(Value::Number(i)) => Some(SettingsEvent::Select(*i as usize)),
-                _ => None,
-            }),
-            ("settings-step", |args| match (args.first(), args.get(1)) {
-                (Some(Value::Number(i)), Some(Value::Bool(forward))) => {
-                    Some(SettingsEvent::Step(*i as usize, *forward))
-                }
-                _ => None,
-            }),
-        ] {
-            let st = state.clone();
-            let _ = ui.set_callback(name, move |args| {
-                if let Some(e) = to_event(args) {
-                    st.borrow_mut().settings_events.push(e);
-                }
-                Value::Void
-            });
-        }
-        let st = state.clone();
-        let _ = ui.set_callback("touch-arrange", move |args| {
-            if let Some(Value::String(what)) = args.first() {
-                st.borrow_mut().arrange_clicked = Some(what.to_string());
-            }
-            Value::Void
-        });
-        let st = state.clone();
-        let _ = ui.set_callback("slot-clicked", move |args| {
-            if let Some(Value::Number(i)) = args.first() {
-                st.borrow_mut().slot_clicked = Some(*i as usize);
-            }
-            Value::Void
-        });
-        type ToEvent = fn(&[Value]) -> Option<LibraryEvent>;
-        fn index(args: &[Value]) -> Option<usize> {
-            match args.first() {
-                Some(Value::Number(i)) if *i >= 0.0 => Some(*i as usize),
-                _ => None,
-            }
-        }
-        let library: [(&str, ToEvent); 7] = [
-            ("add-folder-clicked", |_| Some(LibraryEvent::AddFolder)),
-            ("open-file-clicked", |_| Some(LibraryEvent::OpenFile)),
-            ("system-clicked", |a| index(a).map(LibraryEvent::System)),
-            ("view-clicked", |a| {
-                index(a).map(|i| {
-                    LibraryEvent::View(if i == 1 {
-                        LibraryView::List
-                    } else {
-                        LibraryView::Grid
-                    })
-                })
-            }),
-            ("search-clicked", |_| Some(LibraryEvent::Search)),
-            ("search-edited", |a| match a.first() {
-                Some(Value::String(s)) => Some(LibraryEvent::SearchEdited(s.to_string())),
-                _ => None,
-            }),
-            ("search-done", |_| Some(LibraryEvent::SearchDone)),
-        ];
-        for (name, to_event) in library {
-            let st = state.clone();
-            let _ = ui.set_callback(name, move |args| {
-                if let (Some(ev), Ok(mut st)) = (to_event(args), st.try_borrow_mut()) {
-                    st.library_events.push(ev);
-                }
-                Value::Void
-            });
-        }
-    }
-
+    // The skin can change while the app runs: the input tick and the
+    // rendering hook reach the one in use through `current`.
+    let current = Rc::new(RefCell::new(ui.clone_strong()));
+    wire(&state, &ui);
+    hook_rendering(&state, &current, 0)?;
     let input_timer = slint::Timer::default();
     {
         let st = state.clone();
-        let weak = ui.as_weak();
+        let current = current.clone();
         input_timer.start(slint::TimerMode::Repeated, INPUT_INTERVAL, move || {
-            if let Some(ui) = weak.upgrade() {
+            let ui = current.borrow().clone_strong();
+            {
                 input_tick(&mut st.borrow_mut(), &ui);
+                let wanted = st.borrow_mut().skin_wanted.take();
+                if let Some(source) = wanted {
+                    change_skin(&st, &current, source);
+                    return;
+                }
                 // The open dialog runs its own event loop, and Slint may
                 // draw meanwhile, which needs the state: ask with it free.
                 let pick = {
@@ -619,42 +566,10 @@ pub fn run(platform: Platform) -> Result<()> {
         });
     }
 
-    // Emulation and the game pass run in Slint's per-frame rendering hook,
-    // on the device Slint renders with.
-    {
-        let st = state.clone();
-        let weak = ui.as_weak();
-        let mut pass: Option<GamePass> = None;
-        ui.window()
-            .set_rendering_notifier(move |rs, api| match (rs, api) {
-                (
-                    slint::RenderingState::RenderingSetup,
-                    slint::GraphicsAPI::WGPU30 { device, queue, .. },
-                ) => {
-                    pass = Some(GamePass::new(device.clone(), queue.clone()));
-                }
-                (slint::RenderingState::RenderingSetup, other) => {
-                    log::error!("Slint is not rendering with wgpu: {other:?}");
-                }
-                (slint::RenderingState::BeforeRendering, _) => {
-                    if let (Some(pass), Some(ui)) = (pass.as_mut(), weak.upgrade()) {
-                        frame_hook(&mut st.borrow_mut(), &ui, pass);
-                    }
-                }
-                (slint::RenderingState::RenderingTeardown, _) => {
-                    pass = None;
-                    // On Android the window goes when the app leaves the
-                    // screen, and the process may be killed after.
-                    if let Ok(mut st) = st.try_borrow_mut() {
-                        suspend(&mut st);
-                    }
-                }
-                _ => {}
-            })
-            .map_err(|e| anyhow!("rendering notifier: {e:?}"))?;
-    }
-
-    ui.run()?;
+    ui.show()?;
+    drop(ui);
+    slint::run_event_loop()?;
+    let _ = current.borrow().hide();
     input_timer.stop();
     let mut st = state.borrow_mut();
     st.clock.stop();
@@ -670,12 +585,296 @@ pub fn run(platform: Platform) -> Result<()> {
     Ok(())
 }
 
+/// Connect a skin's callbacks to the state. Optional in the skin contract
+/// (touch and mouse); the load check has already reported a skin without
+/// them.
+fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
+    let st = state.clone();
+    let _ = ui.set_callback("tile-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("menu-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().menu_clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    for (name, to_event) in [
+        (
+            "settings-clicked",
+            (|_| Some(SettingsEvent::Open)) as fn(&[Value]) -> Option<SettingsEvent>,
+        ),
+        ("settings-back-clicked", |_| Some(SettingsEvent::Back)),
+        ("settings-page-clicked", |args| match args.first() {
+            Some(Value::Number(i)) => Some(SettingsEvent::Page(*i as usize)),
+            _ => None,
+        }),
+        ("settings-row-clicked", |args| match args.first() {
+            Some(Value::Number(i)) => Some(SettingsEvent::Select(*i as usize)),
+            _ => None,
+        }),
+        ("settings-step", |args| match (args.first(), args.get(1)) {
+            (Some(Value::Number(i)), Some(Value::Bool(forward))) => {
+                Some(SettingsEvent::Step(*i as usize, *forward))
+            }
+            _ => None,
+        }),
+    ] {
+        let st = state.clone();
+        let _ = ui.set_callback(name, move |args| {
+            if let Some(e) = to_event(args) {
+                st.borrow_mut().settings_events.push(e);
+            }
+            Value::Void
+        });
+    }
+    let st = state.clone();
+    let _ = ui.set_callback("touch-arrange", move |args| {
+        if let Some(Value::String(what)) = args.first() {
+            st.borrow_mut().arrange_clicked = Some(what.to_string());
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("slot-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().slot_clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    type ToEvent = fn(&[Value]) -> Option<LibraryEvent>;
+    fn index(args: &[Value]) -> Option<usize> {
+        match args.first() {
+            Some(Value::Number(i)) if *i >= 0.0 => Some(*i as usize),
+            _ => None,
+        }
+    }
+    let library: [(&str, ToEvent); 7] = [
+        ("add-folder-clicked", |_| Some(LibraryEvent::AddFolder)),
+        ("open-file-clicked", |_| Some(LibraryEvent::OpenFile)),
+        ("system-clicked", |a| index(a).map(LibraryEvent::System)),
+        ("view-clicked", |a| {
+            index(a).map(|i| {
+                LibraryEvent::View(if i == 1 {
+                    LibraryView::List
+                } else {
+                    LibraryView::Grid
+                })
+            })
+        }),
+        ("search-clicked", |_| Some(LibraryEvent::Search)),
+        ("search-edited", |a| match a.first() {
+            Some(Value::String(s)) => Some(LibraryEvent::SearchEdited(s.to_string())),
+            _ => None,
+        }),
+        ("search-done", |_| Some(LibraryEvent::SearchDone)),
+    ];
+    for (name, to_event) in library {
+        let st = state.clone();
+        let _ = ui.set_callback(name, move |args| {
+            if let (Some(ev), Ok(mut st)) = (to_event(args), st.try_borrow_mut()) {
+                st.library_events.push(ev);
+            }
+            Value::Void
+        });
+    }
+}
+
+/// Emulation and the game pass run in Slint's per-frame rendering hook, on
+/// the device Slint renders with. `generation` is the skin's number: only
+/// the skin in use runs the game. On Android every skin shares one window,
+/// and its hook stays as the skins change.
+fn hook_rendering(
+    state: &Rc<RefCell<State>>,
+    current: &Rc<RefCell<ComponentInstance>>,
+    generation: u64,
+) -> Result<()> {
+    let st = state.clone();
+    let ui = current.borrow().clone_strong();
+    let current = current.clone();
+    let mut pass: Option<GamePass> = None;
+    ui.window()
+        .set_rendering_notifier(move |rs, api| match (rs, api) {
+            (
+                slint::RenderingState::RenderingSetup,
+                slint::GraphicsAPI::WGPU30 { device, queue, .. },
+            ) => {
+                pass = Some(GamePass::new(device.clone(), queue.clone()));
+            }
+            (slint::RenderingState::RenderingSetup, other) => {
+                log::error!("Slint is not rendering with wgpu: {other:?}");
+            }
+            (slint::RenderingState::BeforeRendering, _) => {
+                // A skin on its way out draws nothing of the game.
+                let ui = current.try_borrow().ok().map(|c| c.clone_strong());
+                if let (Some(pass), Some(ui)) = (pass.as_mut(), ui)
+                    && st.borrow().skin_generation == generation
+                {
+                    frame_hook(&mut st.borrow_mut(), &ui, pass);
+                }
+            }
+            (slint::RenderingState::RenderingTeardown, _) => {
+                pass = None;
+                // On Android the window goes when the app leaves the
+                // screen, and the process may be killed after.
+                // Not when it's a skin being swapped out.
+                if let Ok(mut st) = st.try_borrow_mut()
+                    && st.skin_generation == generation
+                {
+                    suspend(&mut st);
+                }
+            }
+            _ => {}
+        })
+        .map_err(|e| anyhow!("rendering notifier: {e:?}"))?;
+    Ok(())
+}
+
+/// The skin with this name in the skins folder; None is the built-in one.
+fn skin_named(skins: &[(String, PathBuf)], name: Option<&str>) -> Option<SkinSource> {
+    match name {
+        None => Some(SkinSource::BuiltIn),
+        Some(name) => skins
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, path)| SkinSource::File(path.clone())),
+    }
+}
+
+/// Once a second, reload the skin if its file changed (someone is editing
+/// it).
+fn check_skin_file(st: &mut State, now: Instant) {
+    if now.duration_since(st.skin_checked) < FOLDER_CHECK_INTERVAL {
+        return;
+    }
+    st.skin_checked = now;
+    let modified = skin::modified(&st.skin);
+    if modified.is_some() && modified != st.skin_modified {
+        st.skin_modified = modified;
+        st.skin_wanted = Some(st.skin.clone());
+    }
+}
+
+/// Load a skin and put it in place of the one in use, carrying on where
+/// the app was: same screen, game and selection, window the same size. If
+/// it doesn't load, the one in use stays.
+fn change_skin(
+    state: &Rc<RefCell<State>>,
+    current: &Rc<RefCell<ComponentInstance>>,
+    source: SkinSource,
+) {
+    let reload = state.borrow().skin == source;
+    let (ui, problems) = match skin::load(&source) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            log::error!("{e:#}");
+            let what = if reload {
+                "The skin didn't reload"
+            } else {
+                "That skin didn't load"
+            };
+            toast_for(
+                &mut state.borrow_mut(),
+                format!("{what} (see the log): keeping the one in use"),
+                Duration::from_secs(10),
+            );
+            return;
+        }
+    };
+    let old = current.borrow().clone_strong();
+    // Desktop: each skin has its own window, which takes the old one's
+    // place. Android: there's one window, and the new skin is put in it.
+    let own_window = !std::ptr::eq(ui.window(), old.window());
+    wire(state, &ui);
+    if own_window {
+        let generation = {
+            let mut st = state.borrow_mut();
+            st.skin_generation += 1;
+            st.skin_generation
+        };
+        // The hook reads the skin from `current`: in place before it runs.
+        *current.borrow_mut() = ui.clone_strong();
+        if let Err(e) = hook_rendering(state, current, generation) {
+            log::error!("{e:#}");
+            state.borrow_mut().skin_generation -= 1;
+            *current.borrow_mut() = old;
+            return;
+        }
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.input.attach(ui.window());
+        if st.window.is_some() && own_window {
+            let window = old.window();
+            ui.window().set_size(window.size());
+            ui.window().set_position(window.position());
+            ui.window().set_fullscreen(st.config.window.fullscreen);
+            skin::set(&ui, "borderless", Value::Bool(st.config.window.borderless));
+        }
+        show_state(&mut st, &ui);
+        st.skin_modified = skin::modified(&source);
+        st.skin = source;
+        for p in problems {
+            toast_for(&mut st, p, Duration::from_secs(10));
+        }
+        if reload {
+            toast(&mut st, "Skin reloaded".into());
+        }
+    }
+    *current.borrow_mut() = ui.clone_strong();
+    if let Err(e) = ui.show() {
+        log::error!("showing the skin: {e}");
+    }
+    if own_window {
+        let _ = old.hide();
+    }
+    ui.window().request_redraw();
+}
+
+/// Put everything the app shows into a skin that has just been made.
+fn show_state(st: &mut State, ui: &ComponentInstance) {
+    // The save slots close: the pause menu shows again.
+    st.slot_action = None;
+    skin::set(ui, "slot-action", Value::String("".into()));
+    let view = st.config.general.library_view as i32;
+    skin::set(ui, "library-view", Value::Number(view as f64));
+    set_menu(st, ui);
+    let keep = selected_location(st);
+    refresh_library(st, ui, keep);
+    if let Some(s) = &st.session {
+        skin::set(ui, "game-title", Value::String(s.title().into()));
+    }
+    // The skin's own state starts again: send it all.
+    st.skin_needs_picture = true;
+    st.toasts_added = true;
+    st.touch_looks.clear();
+    st.touch_laid_out_for = None;
+    st.fps_since = None;
+    match st.screen {
+        Screen::Settings if has_settings(ui) => {
+            let pages: Vec<String> = settings_pages().into_iter().map(page_title).collect();
+            skin::set(ui, "settings-pages", skin::strings(&pages));
+            show_settings(st, ui);
+        }
+        Screen::Settings => st.screen = st.settings_from,
+        _ => {}
+    }
+    skin::set(ui, "screen", Value::Number(st.screen as i32 as f64));
+    skin::set(ui, "selected", Value::Number(st.selected as f64));
+    skin::set(ui, "menu-item", Value::Number(st.menu_item as f64));
+}
+
 /// Input, menus and screen changes. Runs every few milliseconds.
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
     apply_window_settings(st, ui);
     hold_window_size(st, ui);
     let was = st.screen;
     let now = Instant::now();
+    check_skin_file(st, now);
     let frame = st.input.poll();
     for name in &frame.connected {
         toast(st, format!("{name} connected"));
@@ -1747,6 +1946,8 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.capture = None;
     st.confirm_delete = false;
     st.audio_devices = st.audio.devices();
+    st.skins = skin::find(&st.paths.skins);
+    st.skin_names = st.skins.iter().map(|(n, _)| n.clone()).collect();
     st.screen = Screen::Settings;
     let pages: Vec<String> = settings_pages().into_iter().map(page_title).collect();
     skin::set(ui, "settings-pages", skin::strings(&pages));
@@ -1808,6 +2009,7 @@ fn settings_context(st: &State) -> settings::Context<'_> {
     settings::Context {
         desktop: st.window.is_some(),
         devices: &st.audio_devices,
+        skins: &st.skin_names,
     }
 }
 
@@ -2240,6 +2442,7 @@ fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entr
             let ctx = settings::Context {
                 desktop: st.window.is_some(),
                 devices: &st.audio_devices,
+                skins: &st.skin_names,
             };
             settings::step(entry, &mut st.config, forward, &ctx)
         }
@@ -2250,6 +2453,10 @@ fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entr
             let view = st.config.general.library_view as i32;
             skin::set(ui, "library-view", Value::Number(view as f64));
         }
+        "skin" => match skin_named(&st.skins, st.config.general.skin.as_deref()) {
+            Some(source) => st.skin_wanted = Some(source),
+            None => toast(st, "That skin isn't in the skins folder any more".into()),
+        },
         "volume" | "latency" | "audio_device" => {
             if entry.key == "audio_device" {
                 st.audio.use_device(st.config.audio.device.as_deref());
@@ -2559,6 +2766,9 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     let window = ui.window();
     let size = window.size();
     let sf = window.scale_factor();
+    if std::mem::take(&mut st.skin_needs_picture) {
+        pass.new_picture();
+    }
     if let Some(p) = pass.draw(
         session.framebuffer(),
         (size.width, size.height),

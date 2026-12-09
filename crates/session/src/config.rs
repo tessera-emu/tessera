@@ -45,6 +45,9 @@ pub struct General {
     pub show_fps: bool,
     /// Rewind and fast-forward buttons on the on-screen gamepad.
     pub touch_speed_buttons: bool,
+    /// The skin, by name: a `.slint` file or a folder with `skin.slint` in
+    /// the skins folder. None is the built-in one.
+    pub skin: Option<String>,
 }
 
 /// The desktop window.
@@ -172,7 +175,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None }
     }
 }
 

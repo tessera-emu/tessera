@@ -51,7 +51,12 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
     let data = app
         .internal_data_path()
         .ok_or_else(|| anyhow::anyhow!("no internal data path"))?;
-    let paths = tessera_app::Paths::new(&data.join("config"), &data.join("data"));
+    let mut paths = tessera_app::Paths::new(&data.join("config"), &data.join("data"));
+    // Skins go where a file manager or `adb push` can put them:
+    // /sdcard/Android/data/<package>/files/skins.
+    if let Some(external) = app.external_data_path() {
+        paths.skins = external.join("skins");
+    }
     // `files/autostart` under /sdcard/Android/data/<package>/, which `adb
     // push` can reach: part of a game's title to start at launch.
     let autostart = app

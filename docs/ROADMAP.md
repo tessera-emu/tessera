@@ -164,7 +164,7 @@ the new crates.
 - [x] Input: interactive rebinding ("press a button", or two together for a combo; X puts back the default), hotkeys (on controllers, Select with another button: Select + R1 saves, Select + L1 loads, Select + Left and Right pick the slot, Select + R2 turns fast-forward on or off, Select + X takes a screenshot; Android shows only controller bindings), per-system bindings (each system's Controls page binds its own buttons, by the names its controller prints; hotkeys are shared)
 - [x] Input profiles: named sets of control bindings, kept per system; each system chooses one (Profile, on its Controls page), and a profile tied to a controller ("Use with") takes over while that controller is connected. Hotkeys are shared by every profile. Renaming waits for a text field (the config file meanwhile)
 - [x] Per-system pages made from the options each system declares (the Game Boy's screen palette and startup animation); per-game overrides: while a game plays, "Applies to" switches its system's page between all its games and this game only (`[games."<name>"]`, over `[systems.<id>]`), changes reach the game at once, and X puts a setting back
-- [ ] Skins: pick, preview and reload from settings; skins folder per platform
+- [x] Skins: a skins folder per platform (Android: under `Android/data`, where a file manager reaches it); Settings → General → Skin switches at once, even during a game (stepping through previews them); a skin reloads when its file changes; one that fails to load leaves the one in use
 - [ ] Paths: ROM folders, saves, BIOS
 
 ### 3.5 Video filters and shaders
@@ -181,7 +181,21 @@ the new crates.
 
 ### 3.7 Polish and distribution
 
-- [ ] Visual identity: built-in skin design, app icon, logo
+Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design/HANDOFF.md)): dark purple with an orange accent, a light whole-library view, Chakra Petch and Inter
+
+- [ ] Tokens: one Slint globals file with the hand-off's colours, type, spacing, radii and selection style, and a scale per form factor (desktop 1×, 1080p handheld and TV about 2.4× type, 4:3 handhelds their own sizes); every screen reads it. Bundle Chakra Petch and Inter (both OFL)
+- [ ] Restyle what exists: library grid and list, pause menu (with the game's picture, name and system), save states (Save / Load on LB / RB, "Save here" on empty slots), settings rows with a help panel, button hints (only A in orange), toasts, the frame-rate counter as a pill (orange while fast-forwarding), the Android touch controls (pressed control lights orange)
+- [ ] Placeholders: games without art get a gradient in their system's hue with the title's initials; systems the same with their short code (GB, SNES)
+- [ ] Logo: the icon (`assets/icons/tessera.svg`) beside TESSERA in Chakra Petch; app icon already in `assets/icons`
+- [ ] Settings tabs: General, Video, Audio, Systems, Hotkeys. Systems lists every system grouped by maker (with what's changed); each opens a page with its Options and Controls side by side, replacing today's tab per system and Controls tab. Hotkeys shows combos as button chips; Volume becomes a slider; Scaling gets a preview
+- [ ] System picker: maker tabs on LB / RB, the selected system shown large (name, game count, recently played), a row of system cards; A opens one system's games (All / Recently played / Favourites), X all games
+- [ ] Whole library (light): a sidebar with All games, Recently played, Favourites and the systems with counts; list view rows with a picture, favourite star, system and last played
+- [ ] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in
+- [ ] New General settings: "Start in" (system picker or whole library) and "Theme" (Dark, Light, System); check the help text written during design against what each setting does
+- [ ] Undecided: where Open file goes on handhelds and TV; hiding Borderless window there. TV home and the 4:3 layouts are drawn too and go with 3.6
+
+Distribution
+
 - [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB)
 - [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
 - [ ] Retire the old SDL3 + ash frontend code

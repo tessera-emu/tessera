@@ -29,6 +29,9 @@ pub struct Paths {
     pub dats: PathBuf,
     /// When each game was last played, and favourites.
     pub played: PathBuf,
+    /// Skins to choose from: `name.slint`, or `name/skin.slint` with the
+    /// pictures it uses.
+    pub skins: PathBuf,
 }
 
 impl Paths {
@@ -42,6 +45,7 @@ impl Paths {
             bios: data_dir.join("bios"),
             library_cache: data_dir.join("library.tsv"),
             library_ids: data_dir.join("library-ids.tsv"),
+            skins: data_dir.join("skins"),
             dats: data_dir.join("dats"),
             played: data_dir.join("played.tsv"),
         }

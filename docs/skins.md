@@ -7,9 +7,31 @@ menus contain, where the game picture goes and how big it is. They talk
 only through the **skin contract** below.
 
 The built-in skin is [`crates/app/skins/default.slint`](../crates/app/skins/default.slint).
-Copy it to start your own. On desktop, try a skin with
-`TESSERA_SKIN=my-skin.slint`. Picking and reloading skins from the settings
-comes in milestone 3.3.
+Copy it to start your own.
+
+## Installing and choosing a skin
+
+Put a skin in the skins folder, either as one file (`Night.slint`) or as a
+folder with `skin.slint` in it and the pictures it uses (`Mosaic/skin.slint`).
+The file or folder name is the skin's name.
+
+| Platform | Skins folder |
+|---|---|
+| Windows | `%APPDATA%\tessera\skins` |
+| Linux | `~/.local/share/tessera/skins` |
+| macOS | `~/Library/Application Support/tessera/skins` |
+| Android | `Android/data/io.github.tessera_emu.tessera/files/skins` on the shared storage (a file manager or `adb push` reaches it) |
+| Portable (`TESSERA_HOME`) | `skins` in that folder |
+
+Settings → General → Skin picks one; the change shows at once, even during
+a game, so stepping through the skins previews them. The choice is saved as
+`skin = "Night"` under `[general]` in the config file. A skin that doesn't
+load leaves the one in use, with a note to see the log.
+
+While a skin is in use, Tessera reloads it whenever its file changes, so you
+can edit it and see the result in a second or so. On desktop,
+`TESSERA_SKIN=my-skin.slint` starts with a skin from anywhere.
+
 
 Skins use the [Slint language](https://slint.dev/docs), edition 1.19.
 
