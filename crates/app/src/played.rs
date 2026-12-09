@@ -81,9 +81,11 @@ impl Played {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
+        // Later than every game so far, even within the same millisecond, so
+        // the order of starts is kept.
+        let newest = self.games.values().map(|r| r.last).max().unwrap_or(0);
         let record = self.games.entry(stem.to_string()).or_default();
-        // Never the same time twice, so the order is kept.
-        record.last = now.max(record.last + 1);
+        record.last = now.max(newest + 1);
         self.save();
     }
 
