@@ -29,12 +29,12 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library, `1` playing, `2` paused (the menu over the game). |
+| `screen` | `int` | yes | What to show: `0` library, `1` playing, `2` paused (the menu over the game), `3` settings. |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
-| `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has worked out a whole-pixel scale, and any other size blurs it. |
-| `menu` | `[string]` | yes | The pause menu's items: Resume, Save state, Load state, Reset, Quit to library. A skin without `slots` gets no Save state or Load state. |
+| `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has sized it for the user's Scaling setting (a whole-pixel scale unless they chose Fit or Stretch), and any other size scales it twice. |
+| `menu` | `[string]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead. |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
 | `toasts` | `[string]` | no | Short notices, oldest first: "Saved slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
@@ -55,6 +55,11 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
 | `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
 | `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
+| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
+| `settings-page` | `int` | no | Index of the page shown. |
+| `settings-rows` | `[SettingRow]` | no | The page's settings, each with its value as the user reads it ("On", "Integer"). Up and Down pick one; Left and Right (or A) change it a step, wrapping round a list of choices. |
+| `settings-item` | `int` | no | Index of the selected row. |
+| `settings-help` | `string` | no | A sentence on what the selected setting does. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
 rejects a value with fields the skin's struct lacks, so adding a field
@@ -97,6 +102,12 @@ fast-forward. `pressed` says a finger is on it; for the d-pad, `dx` and `dy` say
 which way it's held, each -1, 0 or 1 (right and down are positive).
 While the gamepad is arranged, `pressed` marks the control being carried.
 
+And `SettingRow`:
+
+```slint
+export struct SettingRow { label: string, value: string }
+```
+
 ### Read by Tessera (`out` properties)
 
 | Name | Type | Required | Meaning |
@@ -118,6 +129,10 @@ While the gamepad is arranged, `pressed` marks the control being carried.
 | `search-clicked()` | no | The search field got the keyboard focus (tapped or clicked): starts a search. |
 | `search-edited(string)` | no | The search field's text changed. |
 | `search-done()` | no | The search field lost the focus or the user pressed Enter in it: ends the search, keeping the text. |
+| `settings-clicked()` | no | The skin's settings control was tapped or clicked: opens the settings from the library, as the menu button (Guide, or Start + Select) does. |
+| `settings-page-clicked(int)` | no | A settings page was chosen. |
+| `settings-step(int, bool)` | no | Change row `int` of `settings-rows` a step forward (`true`) or back. |
+| `settings-back-clicked()` | no | Leave the settings, back to where they were opened from (as B does). |
 
 Controllers and keys work without these; they add touch and mouse.
 

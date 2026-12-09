@@ -102,6 +102,15 @@ pub const CONTRACT: &[Item] = &[
     opt("touch-arranging", BOOL),
     opt("touch-speed-buttons", BOOL),
     opt("borderless", BOOL),
+    opt("settings-pages", MODEL),
+    opt("settings-page", NUMBER),
+    opt("settings-rows", MODEL),
+    opt("settings-item", NUMBER),
+    opt("settings-help", STRING),
+    opt("settings-clicked", Kind::Callback),
+    opt("settings-page-clicked", Kind::Callback),
+    opt("settings-step", Kind::Callback),
+    opt("settings-back-clicked", Kind::Callback),
     opt("touch-arrange", Kind::Callback),
     opt("library-view", NUMBER),
     opt("view-clicked", Kind::Callback),
@@ -240,6 +249,14 @@ pub fn game(title: &str, system: &str, thumb: Image) -> Value {
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
         ("thumb".to_string(), Value::Image(thumb)),
+    ]))
+}
+
+/// A `SettingRow` for the skin's `settings-rows`.
+pub fn setting_row(label: &str, value: &str) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("label".to_string(), Value::String(label.into())),
+        ("value".to_string(), Value::String(value.into())),
     ]))
 }
 
@@ -465,6 +482,15 @@ mod tests {
                 "touch-arranging",
                 "touch-speed-buttons",
                 "borderless",
+                "settings-pages",
+                "settings-page",
+                "settings-rows",
+                "settings-item",
+                "settings-help",
+                "settings-clicked",
+                "settings-page-clicked",
+                "settings-step",
+                "settings-back-clicked",
                 "touch-arrange",
                 "library-view",
                 "view-clicked",

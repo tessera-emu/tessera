@@ -34,6 +34,7 @@ pub mod input;
 pub mod library;
 mod pacing;
 mod played;
+mod settings;
 pub mod skin;
 mod touch;
 
@@ -108,6 +109,7 @@ enum Screen {
     Library = 0,
     Playing = 1,
     Paused = 2,
+    Settings = 3,
 }
 
 /// The pause menu's items. Settings come with milestone 3.4.
@@ -116,6 +118,7 @@ enum MenuItem {
     Resume,
     SaveState,
     LoadState,
+    Settings,
     TouchControls,
     WindowSize,
     Fullscreen,
@@ -130,6 +133,7 @@ impl MenuItem {
             MenuItem::Resume => "Resume",
             MenuItem::SaveState => "Save state",
             MenuItem::LoadState => "Load state",
+            MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
             MenuItem::Fullscreen => "Fullscreen",
@@ -142,18 +146,25 @@ impl MenuItem {
 
 /// The pause menu for a skin: the save-state items only if it can show the
 /// slots, arranging the on-screen gamepad once the screen's been touched,
-/// and the window's size and kind on desktop.
-fn menu_for(has_slots: bool, touch: bool, window: bool) -> Vec<MenuItem> {
+/// and the window's size and kind on desktop. With a settings screen,
+/// fullscreen and borderless are found there instead.
+fn menu_for(has_slots: bool, touch: bool, window: bool, settings: bool) -> Vec<MenuItem> {
     use MenuItem::*;
     let mut menu = vec![Resume];
     if has_slots {
         menu.extend([SaveState, LoadState]);
     }
+    if settings {
+        menu.push(Settings);
+    }
     if touch {
         menu.push(TouchControls);
     }
     if window {
-        menu.extend([WindowSize, Fullscreen, Borderless]);
+        menu.push(WindowSize);
+        if !settings {
+            menu.extend([Fullscreen, Borderless]);
+        }
     }
     menu.extend([Reset, Quit]);
     menu
@@ -165,6 +176,7 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         ui.get_property("slots").is_ok(),
         st.touch_used,
         st.window.is_some(),
+        has_settings(ui),
     );
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
@@ -276,6 +288,13 @@ struct State {
     /// adding the frame changes it a moment later, as Windows keeps the
     /// outer size.
     hold_size_until: Option<Instant>,
+    /// The settings screen: its page and selected entry, and the screen
+    /// to go back to.
+    settings_page: usize,
+    settings_item: usize,
+    settings_from: Screen,
+    /// Taps and clicks on the settings screen and the library's Settings.
+    settings_events: Vec<SettingsEvent>,
     /// The window size the menu's labels were made for.
     menu_window_size: (u32, u32),
     /// The user asked to open a file: the input timer asks for it once the
@@ -373,7 +392,7 @@ pub fn run(platform: Platform) -> Result<()> {
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     // Skins without the slots screen get the menu without save states.
-    let menu = menu_for(ui.get_property("slots").is_ok(), false, false);
+    let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false);
     let labels: Vec<String> = menu.iter().map(|m| m.label().to_string()).collect();
     skin::set(&ui, "menu", skin::strings(&labels));
     skin::set(&ui, "slot-action", Value::String("".into()));
@@ -404,6 +423,10 @@ pub fn run(platform: Platform) -> Result<()> {
         window: platform.window,
         window_applied: false,
         menu_window_size: (0, 0),
+        settings_page: 0,
+        settings_item: 0,
+        settings_from: Screen::Library,
+        settings_events: Vec::new(),
         hold_size_until: None,
         want_file: false,
         library_events: Vec::new(),
@@ -467,6 +490,31 @@ pub fn run(platform: Platform) -> Result<()> {
             }
             Value::Void
         });
+        for (name, to_event) in [
+            (
+                "settings-clicked",
+                (|_| Some(SettingsEvent::Open)) as fn(&[Value]) -> Option<SettingsEvent>,
+            ),
+            ("settings-back-clicked", |_| Some(SettingsEvent::Back)),
+            ("settings-page-clicked", |args| match args.first() {
+                Some(Value::Number(i)) => Some(SettingsEvent::Page(*i as usize)),
+                _ => None,
+            }),
+            ("settings-step", |args| match (args.first(), args.get(1)) {
+                (Some(Value::Number(i)), Some(Value::Bool(forward))) => {
+                    Some(SettingsEvent::Step(*i as usize, *forward))
+                }
+                _ => None,
+            }),
+        ] {
+            let st = state.clone();
+            let _ = ui.set_callback(name, move |args| {
+                if let Some(e) = to_event(args) {
+                    st.borrow_mut().settings_events.push(e);
+                }
+                Value::Void
+            });
+        }
         let st = state.clone();
         let _ = ui.set_callback("touch-arrange", move |args| {
             if let Some(Value::String(what)) = args.first() {
@@ -656,6 +704,9 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         actions.push(NavAction::Accept);
     }
 
+    if st.screen == Screen::Library && st.settings_events.contains(&SettingsEvent::Open) {
+        open_settings(st, ui, Screen::Library);
+    }
     match st.screen {
         Screen::Library => {
             if let Some(i) = library_input(st, ui, &actions, &frame, now) {
@@ -685,6 +736,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
             }
         }
         Screen::Paused => paused_input(st, ui, &mut actions),
+        Screen::Settings => settings_input(st, ui, &actions),
     }
 
     if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
@@ -804,6 +856,9 @@ fn library_input(
                     refresh = true;
                 }
             }
+            NavAction::Menu if has_settings(ui) => open_settings(st, ui, Screen::Library),
+            // The library's shoulders jump by letter (above).
+            NavAction::PrevPage | NavAction::NextPage => {}
             NavAction::Menu => {}
             dir => {
                 let columns = skin::get_number(ui, "columns").max(1.0) as usize;
@@ -1237,6 +1292,10 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                     open_slots(st, ui, SlotAction::Load);
                     return;
                 }
+                MenuItem::Settings => {
+                    open_settings(st, ui, Screen::Paused);
+                    return;
+                }
                 MenuItem::TouchControls => {
                     set_arranging(st, ui, true);
                     return;
@@ -1413,6 +1472,124 @@ fn apply_window_settings(st: &mut State, ui: &ComponentInstance) {
     }
     if settings.fullscreen {
         ui.window().set_fullscreen(true);
+    }
+}
+
+/// A tap or click on the settings screen, or the library's Settings.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SettingsEvent {
+    Open,
+    Back,
+    Page(usize),
+    /// Change entry `.0` a step forward (or back).
+    Step(usize, bool),
+}
+
+/// Whether the skin has a settings screen.
+fn has_settings(ui: &ComponentInstance) -> bool {
+    ui.get_property("settings-rows").is_ok()
+}
+
+/// Show the settings, coming back to `from` when they close.
+fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
+    st.settings_from = from;
+    st.settings_item = 0;
+    st.settings_events.clear();
+    st.screen = Screen::Settings;
+    let pages: Vec<String> = settings::Page::ALL
+        .iter()
+        .map(|p| p.title().to_string())
+        .collect();
+    skin::set(ui, "settings-pages", skin::strings(&pages));
+    show_settings(st, ui);
+}
+
+/// The page's entries, for this platform.
+fn settings_entries(st: &State) -> Vec<&'static settings::Entry> {
+    settings::entries(settings::Page::ALL[st.settings_page], st.window.is_some())
+}
+
+/// Put the page, its entries and the selected one's help in the skin.
+fn show_settings(st: &State, ui: &ComponentInstance) {
+    let entries = settings_entries(st);
+    let rows: Vec<Value> = entries
+        .iter()
+        .map(|e| skin::setting_row(e.label, &settings::shown(e, &st.config)))
+        .collect();
+    skin::set(ui, "settings-page", Value::Number(st.settings_page as f64));
+    skin::set(
+        ui,
+        "settings-rows",
+        Value::Model(ModelRc::new(VecModel::from(rows))),
+    );
+    skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
+    let help = entries.get(st.settings_item).map_or("", |e| e.help);
+    skin::set(ui, "settings-help", Value::String(help.into()));
+}
+
+/// The settings screen's input: Up and Down pick an entry, Left and Right
+/// (or A) change it, the shoulders switch pages, B goes back.
+fn settings_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction]) {
+    let pages = settings::Page::ALL.len();
+    let mut changed = false;
+    let mut events = std::mem::take(&mut st.settings_events);
+    for &a in actions {
+        events.push(match a {
+            NavAction::Up | NavAction::Down => {
+                let count = settings_entries(st).len();
+                st.settings_item = nav::list_move(st.settings_item, count, a);
+                changed = true;
+                continue;
+            }
+            NavAction::Left => SettingsEvent::Step(st.settings_item, false),
+            NavAction::Right | NavAction::Accept => SettingsEvent::Step(st.settings_item, true),
+            NavAction::PrevPage => SettingsEvent::Page((st.settings_page + pages - 1) % pages),
+            NavAction::NextPage => SettingsEvent::Page((st.settings_page + 1) % pages),
+            NavAction::Back | NavAction::Menu => SettingsEvent::Back,
+        });
+    }
+    for e in events {
+        match e {
+            SettingsEvent::Open => {}
+            SettingsEvent::Back => {
+                st.screen = st.settings_from;
+                return;
+            }
+            SettingsEvent::Page(p) => {
+                st.settings_page = p.min(pages - 1);
+                st.settings_item = 0;
+            }
+            SettingsEvent::Step(i, forward) => {
+                if let Some(entry) = settings_entries(st).get(i).copied() {
+                    st.settings_item = i;
+                    change_setting(st, ui, entry, forward);
+                }
+            }
+        }
+        changed = true;
+    }
+    if changed {
+        show_settings(st, ui);
+    }
+}
+
+/// Change a setting a step, save it, and put it into effect.
+fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entry, forward: bool) {
+    match entry.key {
+        // These have more to do than store the value.
+        "fullscreen" => return toggle_fullscreen(st, ui),
+        "borderless" => return toggle_borderless(st, ui),
+        _ => settings::step(entry, &mut st.config, forward),
+    }
+    save_config(st);
+    match entry.key {
+        "library_view" => {
+            let view = st.config.general.library_view as i32;
+            skin::set(ui, "library-view", Value::Number(view as f64));
+        }
+        // Lay the gamepad out afresh, with or without them.
+        "touch_speed_buttons" => st.touch_laid_out_for = None,
+        _ => {}
     }
 }
 
@@ -1710,7 +1887,17 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     let window = ui.window();
     let size = window.size();
     let sf = window.scale_factor();
-    if let Some(p) = pass.draw(session.framebuffer(), (size.width, size.height), st.crt) {
+    if let Some(p) = pass.draw(
+        session.framebuffer(),
+        (size.width, size.height),
+        st.crt,
+        st.config.video.scaling,
+        if st.config.video.aspect_correction {
+            session.info().pixel_aspect
+        } else {
+            1.0
+        },
+    ) {
         if let Some(img) = p.new_image {
             log::info!("game image {}x{} at ({}, {})", p.w, p.h, p.x, p.y);
             skin::set(ui, "frame", Value::Image(img));
@@ -1755,7 +1942,7 @@ mod tests {
     #[test]
     fn save_states_only_with_a_slots_screen() {
         assert_eq!(
-            menu_for(true, false, false),
+            menu_for(true, false, false, false),
             [
                 MenuItem::Resume,
                 MenuItem::SaveState,
@@ -1765,12 +1952,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            menu_for(false, false, false),
+            menu_for(false, false, false, false),
             [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
         );
         // Arranging the on-screen gamepad, once the screen's been touched.
         assert_eq!(
-            menu_for(false, true, false),
+            menu_for(false, true, false, false),
             [
                 MenuItem::Resume,
                 MenuItem::TouchControls,

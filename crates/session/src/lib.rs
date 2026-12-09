@@ -13,7 +13,7 @@ pub mod session;
 pub mod storage;
 pub mod timing;
 
-pub use config::{Config, LibraryView};
+pub use config::{Config, LibraryView, Scaling};
 pub use input::{Action, HotkeyEvent, InputMapper};
 pub use nav::{NavAction, NavInput};
 pub use session::{Notice, SLOT_COUNT, Session, SlotInfo, Status};

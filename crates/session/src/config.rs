@@ -15,6 +15,7 @@ use crate::input::{Action, default_bindings};
 pub struct Config {
     pub general: General,
     pub emulation: Emulation,
+    pub video: Video,
     pub audio: Audio,
     pub input: Input,
     pub paths: PathSettings,
@@ -102,6 +103,29 @@ pub struct Emulation {
     pub rewind_interval: u32,
     /// Fast-forward multiplier; 0 runs as fast as possible.
     pub fast_forward_speed: u32,
+}
+
+/// How the game picture is shown.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Video {
+    pub scaling: Scaling,
+    /// Show pixels at the original display's shape (`SystemInfo::pixel_aspect`)
+    /// rather than square.
+    pub aspect_correction: bool,
+}
+
+/// How the game picture fills the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scaling {
+    /// The largest whole multiple that fits: every pixel the same size.
+    #[default]
+    Integer,
+    /// As large as fits, keeping the shape.
+    Fit,
+    /// Fill the window.
+    Stretch,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

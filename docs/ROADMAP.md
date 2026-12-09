@@ -150,7 +150,7 @@ the new crates.
 
 ### 3.3 In-game experience
 
-- [x] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library (Save state and Load state show the 10 slots with their pictures and when they were saved; the Settings entry arrives with the settings themselves in 3.4)
+- [x] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library (Save state and Load state show the 10 slots with their pictures and when they were saved; Settings opens the settings screen)
 - [x] Toasts (state saved, controller connected, skin errors), optional FPS/speed counter (F3, or Select + Y on a controller: bindings can now be combos)
 - [x] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customisable position and size (Touch controls in the pause menu; kept per system and orientation)
 - [x] Rewind and fast-forward from controller hotkeys and touch (the triggers, and two held buttons on the on-screen gamepad; the counter says "Rewinding" meanwhile)
@@ -158,7 +158,8 @@ the new crates.
 
 ### 3.4 Settings
 
-- [ ] Video: integer / fit / stretch scaling, aspect correction, vsync
+- [x] Settings screen: pages switched with the shoulders, each setting changed a step with Left and Right, a line of help for the selected one; from the library (Back, or the Settings button) and the pause menu
+- [x] Video: integer / fit / stretch scaling, aspect correction, the frame-rate counter, and fullscreen and borderless on desktop (vsync stays on: Slint's wgpu renderer always presents with it, and frame pacing relies on it)
 - [ ] Audio: device (desktop), volume, latency
 - [ ] Input: interactive rebinding ("press a button"), profiles, hotkeys, per-system bindings
 - [ ] Per-system pages generated from `SystemSettings`; per-game overrides

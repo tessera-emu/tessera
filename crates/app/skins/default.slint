@@ -12,6 +12,7 @@ import { ListView } from "std-widgets.slint";
 export struct Game { title: string, system: string, thumb: image }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
+export struct SettingRow { label: string, value: string }
 
 component Hint inherits HorizontalLayout {
     in property <string> button;
@@ -178,7 +179,7 @@ export component App inherits Window {
     out property <int> skin-contract: 1;
     in property <[Game]> games;
     in property <int> selected;
-    in property <int> screen;              // 0 library, 1 playing, 2 paused
+    in property <int> screen;              // 0 library, 1 playing, 2 paused, 3 settings
     in property <image> frame;             // the game, already scaled and shaded
     in property <length> frame-x;
     in property <length> frame-y;
@@ -216,6 +217,15 @@ export component App inherits Window {
     callback search-clicked;
     callback search-edited(string);
     callback search-done;
+    in property <[string]> settings-pages;      // the settings screen's page titles
+    in property <int> settings-page;
+    in property <[SettingRow]> settings-rows;   // the page's settings and their values
+    in property <int> settings-item;
+    in property <string> settings-help;         // what the selected setting does
+    callback settings-clicked;                  // open the settings (from the library)
+    callback settings-page-clicked(int);
+    callback settings-step(int, bool);          // change a setting a step forward (true) or back
+    callback settings-back-clicked;
     // --------------------------------------------------------------------
 
     if screen == 0 : VerticalLayout {
@@ -236,6 +246,7 @@ export component App inherits Window {
                 label: "Open file";
                 clicked => { root.open-file-clicked(); }
             }
+            Chip { label: "Settings"; clicked => { root.settings-clicked(); } }
         }
         HorizontalLayout {
             spacing: 12px;
@@ -456,6 +467,80 @@ export component App inherits Window {
 
     if touch-visible : Rectangle {
         for c in touch-controls : TouchPad { control: c; }
+    }
+
+    if screen == 3 : Rectangle {
+        background: #101216;
+        VerticalLayout {
+            padding: 32px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                Text { text: "Settings"; font-size: 28px; color: white; horizontal-stretch: 0; }
+                Rectangle { horizontal-stretch: 1; }
+                Chip { label: "Back"; clicked => { root.settings-back-clicked(); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for page[i] in settings-pages : Chip {
+                    label: page;
+                    on: i == settings-page;
+                    clicked => { root.settings-page-clicked(i); }
+                }
+            }
+            for row[i] in settings-rows : Rectangle {
+                height: 48px;
+                border-radius: 10px;
+                background: i == settings-item ? #262c38 : transparent;
+                // The row steps forward; the arrows over it step either way.
+                TouchArea { clicked => { root.settings-step(i, true); } }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    Text {
+                        text: row.label;
+                        color: white;
+                        font-size: 17px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Rectangle {
+                        width: 40px;
+                        Text { text: "‹"; color: #9aa0ab; font-size: 24px; }
+                        TouchArea { clicked => { root.settings-step(i, false); } }
+                    }
+                    Text {
+                        text: row.value;
+                        min-width: 120px;
+                        horizontal-stretch: 0;
+                        color: i == settings-item ? #4f9dff : #dcdcdc;
+                        font-size: 17px;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        width: 40px;
+                        Text { text: "›"; color: #9aa0ab; font-size: 24px; }
+                        TouchArea { clicked => { root.settings-step(i, true); } }
+                    }
+                }
+            }
+            Text {
+                text: settings-help;
+                color: #9aa0ab;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 20px;
+                alignment: start;
+                Hint { button: "A"; label: "Change"; }
+                Hint { button: "LB / RB"; label: "Pages"; }
+                Hint { button: "B"; label: "Back"; }
+            }
+        }
     }
 
     if screen == 2 && touch-arranging : Rectangle {
