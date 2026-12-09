@@ -45,7 +45,7 @@ Requirements: Rust (stable), a C toolchain and CMake (SDL3 is built from
 source and linked statically), and a Vulkan driver.
 
 ```sh
-cargo run -- path/to/games  # lists the .gb/.gbc/.sgb/.zip files in the folder (playing them returns during Phase 3.1)
+cargo run -- path/to/games  # the library: games in the folder and two levels below it
 cargo test --workspace --exclude tessera-desktop
 ```
 
@@ -77,6 +77,20 @@ an existing collection works as it is:
 [paths]
 bios = ['L:\library\bios']
 ```
+
+Game folders go there too (`roms = ['L:\roms']`), alongside any given on
+the command line. The library follows changes to them while the app runs.
+In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
+V (Select) switches between grid and list, Page Up / Page Down (the
+shoulder buttons) jump to the previous or next letter, and Space (R2)
+marks a favourite. The library opens on the game played last.
+On desktop, O opens a game file outside the library, and a file dropped on
+the window starts at once, zipped or not.
+
+For proper titles, put No-Intro DAT files (Logiqx XML) in the data
+folder's `dats` folder or alongside the games: a game the DAT lists by
+its SHA-1 gets the DAT's name. Each game is read once, in the
+background, and what was found is kept until the file changes.
 
 The Game Boy boot ROM (`dmg_boot.bin` or `gb_bios.bin`) is optional and
 plays the startup logo.

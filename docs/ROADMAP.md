@@ -141,12 +141,12 @@ the new crates.
 
 ### 3.2 Library and launching
 
-- [ ] ROM folders: watched folders on desktop; on Android the Storage Access Framework (pick a folder once, keep the grant) instead of "All files access"
-- [ ] Library views: grid and list, search, filter by system; fast with thousands of entries (2,881 files listed in 0.11 s on the spike)
-- [ ] Metadata from ROM headers; content hashing (CRC32/SHA-1) for identification
-- [ ] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later
-- [ ] Recent games, favourites, resume where you left off
-- [ ] Desktop: open-file dialog, drag-and-drop (plain and zipped)
+- [x] ROM folders: watched folders on desktop; on Android the Storage Access Framework (pick a folder once, keep the grant) instead of "All files access"
+- [x] Library views: grid and list, search, filter by system; fast with thousands of entries (2,881 games on the Retroid: only the rows on screen exist, frames stay under 8 ms, and the last scan is cached so the library shows at once)
+- [x] Metadata from ROM headers; content hashing (CRC32/SHA-1) for identification (each game is read once in the background, on 4 threads: 2,881 games, 993 MB, in 28 s through SAF on the Retroid; then kept in `library-ids.tsv` until the file changes)
+- [x] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later (Logiqx XML DATs from the game folders or the data folder's `dats`, matched by SHA-1; a tile shows the game's newest state picture or screenshot. Box art isn't scheduled yet)
+- [x] Recent games, favourites, resume where you left off ("Recently played" and "Favourites" filters; R2 or Space marks a favourite; the library opens on the last game played, which carries on from its automatic state. Kept in `played.tsv` by the name saves use, so they follow a moved folder)
+- [x] Desktop: open-file dialog, drag-and-drop (plain and zipped) (O or the "Open file" button opens the system dialog, through rfd's portal backend on Linux, so no GTK; a file dropped on the window starts too. Either way the game starts in place of any running)
 
 ### 3.3 In-game experience
 

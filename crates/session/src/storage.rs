@@ -18,6 +18,17 @@ pub struct Paths {
     pub screenshots: PathBuf,
     /// Firmware, one folder per system: `bios/gb/dmg_boot.bin`.
     pub bios: PathBuf,
+    /// The last library listing, shown at start while the folders are
+    /// listed again.
+    pub library_cache: PathBuf,
+    /// What reading each game found (hashes, header, DAT match), so it is
+    /// read once.
+    pub library_ids: PathBuf,
+    /// No-Intro (Logiqx XML) DAT files, for proper titles. DATs in the game
+    /// folders are used too.
+    pub dats: PathBuf,
+    /// When each game was last played, and favourites.
+    pub played: PathBuf,
 }
 
 impl Paths {
@@ -29,6 +40,10 @@ impl Paths {
             states: data_dir.join("states"),
             screenshots: data_dir.join("screenshots"),
             bios: data_dir.join("bios"),
+            library_cache: data_dir.join("library.tsv"),
+            library_ids: data_dir.join("library-ids.tsv"),
+            dats: data_dir.join("dats"),
+            played: data_dir.join("played.tsv"),
         }
     }
 }
@@ -89,6 +104,20 @@ impl GameFiles {
             .find(|p| !p.exists())
             .unwrap()
     }
+}
+
+/// The stem of the game a picture is of, from the picture's file name: a
+/// save state's thumbnail (`<stem>.auto.png`, `<stem>.slot1.png`) or a
+/// screenshot (`<stem>-001.png`). `None` for other files.
+pub fn picture_stem(file_name: &str) -> Option<&str> {
+    let rest = file_name.strip_suffix(".png")?;
+    if let Some((stem, slot)) = rest.rsplit_once('.')
+        && (slot == "auto" || slot.strip_prefix("slot").is_some_and(|n| n.parse::<u8>().is_ok()))
+    {
+        return Some(stem);
+    }
+    let (stem, n) = rest.rsplit_once('-')?;
+    (n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit())).then_some(stem)
 }
 
 /// Write via a temporary file and rename, so a crash mid-write never leaves
@@ -178,5 +207,18 @@ mod tests {
         write_atomic(&first, b"x").unwrap();
         assert!(first.ends_with("Game-001.png"));
         assert!(g.next_screenshot(&paths).ends_with("Game-002.png"));
+    }
+
+    #[test]
+    fn pictures_name_their_game() {
+        let paths = Paths::new(Path::new("c"), Path::new("d"));
+        let files = GameFiles::new("Tetris (World) (Rev 1).gb");
+        for path in [files.thumbnail(&paths, Slot::Auto), files.thumbnail(&paths, Slot::Numbered(3)), files.next_screenshot(&paths)] {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert_eq!(picture_stem(name), Some("Tetris (World) (Rev 1)"), "{name}");
+        }
+        assert_eq!(picture_stem("Tetris (World) (Rev 1).png"), None);
+        assert_eq!(picture_stem("Tetris.auto.state"), None);
+        assert_eq!(picture_stem("Mega-Man.png"), None);
     }
 }

@@ -1,14 +1,34 @@
 // The app's activity: Android's NativeActivity, which runs the Rust library,
-// plus what has to happen on the UI thread in Java.
+// plus what has to happen on the UI thread or through Android's Java APIs.
 package io.github.tessera_emu.tessera;
 
 import android.app.NativeActivity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.UriPermission;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
+import java.util.HashSet;
+import java.util.Set;
+
 public class TesseraActivity extends NativeActivity {
+    private static final String TAG = "tessera";
+    private static final int PICK_FOLDER = 1;
+
+    /** Bumped whenever the game folders may have changed: a folder was
+     *  picked, or the app came back to the screen (files may have been
+     *  copied meanwhile). Read from Rust's threads. */
+    private volatile int foldersVersion;
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
@@ -17,6 +37,13 @@ public class TesseraActivity extends NativeActivity {
         if (hasFocus) {
             hideSystemBars();
         }
+    }
+
+    /** Back on screen after being away (not the first start). */
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        foldersVersion++;
     }
 
     /** Immersive full screen: no status or navigation bar. A swipe from the
@@ -37,6 +64,128 @@ public class TesseraActivity extends NativeActivity {
                             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        }
+    }
+
+    // --- Game folders (Storage Access Framework), called from Rust ---------
+    //
+    // The user picks each folder once in the system's picker; the read grant
+    // is kept across restarts (a persisted URI permission), and the list of
+    // grants is the list of folders. No storage permission is needed.
+
+    /** Show the system's folder picker. The answer arrives in
+     *  onActivityResult. */
+    public void pickFolder() {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try {
+                startActivityForResult(intent, PICK_FOLDER);
+            } catch (ActivityNotFoundException e) {
+                Log.w(TAG, "no folder picker: " + e);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_FOLDER) {
+            return;
+        }
+        Uri tree = data == null ? null : data.getData();
+        if (resultCode != RESULT_OK || tree == null) {
+            Log.i(TAG, "no folder picked");
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Log.i(TAG, "game folder added: " + tree);
+        } catch (SecurityException e) {
+            Log.w(TAG, "cannot keep access to " + tree + ": " + e);
+        }
+        foldersVersion++;
+    }
+
+    public int foldersVersion() {
+        return foldersVersion;
+    }
+
+    public int folderCount() {
+        int n = 0;
+        for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            if (p.isReadPermission() && DocumentsContract.isTreeUri(p.getUri())) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Every file in the game folders and in folders below them, down to
+     *  `depth` levels: one "name\tfolder\turi\tsize\tmodified\n" line each,
+     *  where folder is the name of the folder it's in (empty directly in a
+     *  game folder) and modified is in milliseconds since 1970 (0 if the
+     *  provider doesn't say; so is an unknown size). A
+     *  file reached through two picked folders (one inside the other) is
+     *  listed once. */
+    public String listFiles(int depth) {
+        StringBuilder out = new StringBuilder();
+        Set<String> seen = new HashSet<>();
+        for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            Uri tree = p.getUri();
+            if (p.isReadPermission() && DocumentsContract.isTreeUri(tree)) {
+                walk(tree, DocumentsContract.getTreeDocumentId(tree), "", depth, seen, out);
+            }
+        }
+        return out.toString();
+    }
+
+    private void walk(Uri tree, String dir, String dirName, int depth, Set<String> seen,
+            StringBuilder out) {
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir);
+        String[] columns = {
+            Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+            Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED,
+        };
+        try (Cursor c = getContentResolver().query(children, columns, null, null, null)) {
+            if (c == null) {
+                return;
+            }
+            while (c.moveToNext()) {
+                String id = c.getString(0);
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                if (id == null || name == null || name.startsWith(".")
+                        || name.indexOf('\t') >= 0 || name.indexOf('\n') >= 0
+                        || !seen.add(tree.getAuthority() + "/" + id)) {
+                    continue;
+                }
+                if (Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (depth > 0) {
+                        walk(tree, id, name, depth - 1, seen, out);
+                    }
+                } else {
+                    out.append(name).append('\t').append(dirName).append('\t')
+                            .append(DocumentsContract.buildDocumentUriUsingTree(tree, id))
+                            .append('\t').append(c.isNull(3) ? 0 : c.getLong(3))
+                            .append('\t').append(c.isNull(4) ? 0 : c.getLong(4)).append('\n');
+                }
+            }
+        } catch (Exception e) {
+            // A folder that's gone (SD card out) or whose grant was revoked.
+            Log.w(TAG, "cannot list " + children + ": " + e);
+        }
+    }
+
+    /** A file descriptor for reading the document at `uri`, which the caller
+     *  owns and closes; -1 if it can't be opened. */
+    public int openFile(String uri) {
+        try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(Uri.parse(uri), "r")) {
+            return pfd == null ? -1 : pfd.detachFd();
+        } catch (Exception e) {
+            Log.w(TAG, "cannot open " + uri + ": " + e);
+            return -1;
         }
     }
 }

@@ -1,63 +1,811 @@
-//! The game library: every recognised game file in a list of folders.
+//! The game library: every recognised game file in the game folders.
 //!
-//! A first cut: no thumbnails, no watching, no database. Those come with the
-//! library milestone.
+//! Where the folders are and how files are read is the platform's business
+//! ([`GameFolders`]): plain folders on desktop ([`DirFolders`]), folders the
+//! user picked through the Storage Access Framework on Android. Listing runs
+//! on a background thread ([`Scan`]): a big collection through Android's
+//! document API takes seconds. The scan then reads each game once, for its
+//! header and hashes ([`Id`]), and keeps what it found for the next run.
 
+use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// One game in the library.
-pub struct Entry {
-    pub path: PathBuf,
-    pub title: String,
-    pub system: &'static str,
+use tessera_session::storage::Paths;
+
+/// How many folder levels below a game folder are searched: enough for
+/// `roms/gb/Tetris.gb` and `roms/Nintendo/Game Boy/Tetris.gb`.
+pub const DEPTH: usize = 2;
+
+/// A file somewhere in the game folders.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundFile {
+    /// The file's name, e.g. `Tetris (World).gb`.
+    pub name: String,
+    /// The name of the folder it's in, or empty when it's directly in a
+    /// game folder.
+    pub folder: String,
+    /// Where it is, in the platform's terms (a path, a document URI). Only
+    /// ever handed back to [`GameFolders::read`].
+    pub location: String,
+    /// Its size in bytes and when it was last changed (milliseconds since
+    /// 1970; 0 if unknown). A file whose size or time changes is read
+    /// again.
+    pub size: u64,
+    pub modified: u64,
 }
 
-/// Every game file directly inside `dirs`, sorted by title. Missing folders
-/// are skipped; unreadable ones are logged.
-pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
-    let start = Instant::now();
-    let mut entries = Vec::new();
-    for dir in dirs {
-        let read = match std::fs::read_dir(dir) {
-            Ok(r) => r,
-            Err(e) => {
-                if dir.exists() {
-                    log::warn!("cannot read {}: {e}", dir.display());
-                }
-                continue;
+/// The folders games are listed from, and how their files are read. Shared
+/// with the thread that lists them.
+pub trait GameFolders: Send + Sync {
+    /// Every file in every folder, up to [`DEPTH`] levels down.
+    fn list(&self) -> Vec<FoundFile>;
+
+    /// A file's contents.
+    fn read(&self, location: &str) -> io::Result<Vec<u8>>;
+
+    /// Whether the folders may have changed since the last [`list`]
+    /// (files added, removed or renamed; a folder added). Polled about once
+    /// a second while the library is on screen, so it must be cheap.
+    ///
+    /// [`list`]: GameFolders::list
+    fn changed(&self) -> bool;
+
+    /// How many folders there are.
+    fn folder_count(&self) -> usize;
+
+    /// Whether [`add_folder`](GameFolders::add_folder) can ask the user
+    /// for a folder.
+    fn can_add(&self) -> bool {
+        false
+    }
+
+    /// Ask the user for another folder (Android: the system's folder
+    /// picker). The answer comes later, through
+    /// [`changed`](GameFolders::changed).
+    fn add_folder(&self) {}
+}
+
+/// Folders a listing visited, with their modification times then.
+type Seen = Vec<(PathBuf, Option<SystemTime>)>;
+
+/// Folders on the file system, watched by polling their modification
+/// times: adding, removing or renaming a file changes its folder's.
+pub struct DirFolders {
+    roots: Vec<PathBuf>,
+    /// Every folder the last listing visited (roots included, even missing
+    /// ones), with its modification time then. `None` before the first.
+    seen: Mutex<Option<Seen>>,
+}
+
+impl DirFolders {
+    pub fn new(roots: Vec<PathBuf>) -> Self {
+        let mut unique = Vec::new();
+        for r in roots {
+            if !unique.contains(&r) {
+                unique.push(r);
             }
+        }
+        Self {
+            roots: unique,
+            seen: Mutex::new(None),
+        }
+    }
+}
+
+fn modified(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir).and_then(|m| m.modified()).ok()
+}
+
+impl GameFolders for DirFolders {
+    fn list(&self) -> Vec<FoundFile> {
+        let mut files = Vec::new();
+        let mut seen = Vec::new();
+        for root in &self.roots {
+            walk(root, "", DEPTH, &mut files, &mut seen);
+        }
+        *self.seen.lock().unwrap() = Some(seen);
+        files
+    }
+
+    fn read(&self, location: &str) -> io::Result<Vec<u8>> {
+        std::fs::read(location)
+    }
+
+    fn changed(&self) -> bool {
+        match &*self.seen.lock().unwrap() {
+            None => true,
+            Some(seen) => seen.iter().any(|(dir, t)| modified(dir) != *t),
+        }
+    }
+
+    fn folder_count(&self) -> usize {
+        self.roots.len()
+    }
+}
+
+/// List `dir` (called `folder`; empty for a game folder itself) into
+/// `files`, and folders below it down to `depth` more levels. Hidden
+/// entries (`.git`, `.thumbnails`) are skipped.
+fn walk(dir: &Path, folder: &str, depth: usize, files: &mut Vec<FoundFile>, seen: &mut Seen) {
+    seen.push((dir.to_path_buf(), modified(dir)));
+    let read = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(e) => {
+            if dir.exists() {
+                log::warn!("cannot read {}: {e}", dir.display());
+            }
+            return;
+        }
+    };
+    for entry in read.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
         };
-        for path in read.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
-            if let Some(entry) = probe(&path) {
-                entries.push(entry);
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        // Follow links to folders, as a file manager would.
+        let is_dir = kind.is_dir() || (kind.is_symlink() && path.is_dir());
+        if is_dir {
+            if depth > 0 {
+                walk(&path, &name, depth - 1, files, seen);
+            }
+        } else {
+            let meta = std::fs::metadata(&path).ok();
+            let Ok(location) = path.into_os_string().into_string() else {
+                continue;
+            };
+            files.push(FoundFile {
+                name,
+                folder: folder.to_string(),
+                location,
+                size: meta.as_ref().map_or(0, std::fs::Metadata::len),
+                modified: meta
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as u64),
+            });
+        }
+    }
+}
+
+/// One game in the library.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    /// The file's name, which the loader uses to tell systems apart.
+    pub name: String,
+    /// Where it is; see [`FoundFile::location`].
+    pub location: String,
+    /// From the DAT entry the game matches, else from the file name; tags
+    /// such as `(World)` dropped either way.
+    pub title: String,
+    /// The system's name; empty while a zip hasn't been looked into yet.
+    pub system: &'static str,
+    /// The file's size and modification time, as listed.
+    pub size: u64,
+    pub modified: u64,
+    /// What reading the file found, once it has been read.
+    pub id: Option<Id>,
+}
+
+impl Entry {
+    /// The stem the game's saves, states and screenshots are named with.
+    pub fn files_stem(&self) -> String {
+        let name = self.id.as_ref().map_or(&self.name, |id| &id.file_name);
+        tessera_session::storage::GameFiles::new(name).stem
+    }
+}
+
+/// The newest picture of each game, by [`Entry::files_stem`]: the one saved
+/// with a save state (the automatic state's shows where the game was left)
+/// or a screenshot.
+pub fn pictures(paths: &Paths) -> HashMap<String, PathBuf> {
+    let mut newest: HashMap<String, (SystemTime, PathBuf)> = HashMap::new();
+    for dir in [&paths.states, &paths.screenshots] {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let name = entry.file_name();
+            let Some(stem) = name
+                .to_str()
+                .and_then(tessera_session::storage::picture_stem)
+            else {
+                continue;
+            };
+            let t = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            if newest.get(stem).is_none_or(|(old, _)| t > *old) {
+                newest.insert(stem.to_string(), (t, entry.path()));
             }
         }
     }
-    entries.sort_by_key(|e| e.title.to_lowercase());
+    newest.into_iter().map(|(s, (_, p))| (s, p)).collect()
+}
+
+/// What reading a game found: its hashes and header.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Id {
+    /// Of the game itself (inside its zip, if any).
+    pub crc32: u32,
+    pub sha1: [u8; 20],
+    /// The game's own file name, inside its zip if it's in one. Saves,
+    /// states and screenshots are named after it.
+    pub file_name: String,
+    /// The title in the ROM header; often short and upper case.
+    pub header_title: String,
+    /// The game's name in a DAT file that lists it, such as
+    /// `Tetris (World) (Rev 1)`.
+    pub dat_name: Option<String>,
+}
+
+/// What reading a file found, kept between runs in
+/// [`Paths::library_ids`].
+#[derive(Clone, Debug, PartialEq)]
+struct Known {
+    /// The file's size and modification time then: if either changes, it's
+    /// read again.
+    size: u64,
+    modified: u64,
+    /// `None`: not a game (a zip of something else).
+    game: Option<(&'static str, Id)>,
+}
+
+/// The system names [`Known`] can hold.
+const SYSTEMS: [&str; 2] = ["Game Boy", "Game Boy Color"];
+
+/// How many threads read games at once.
+const READERS: usize = 4;
+
+/// Every game in `folders`, sorted by title and read through. A file found
+/// twice (through overlapping folders) is listed once.
+pub fn scan(folders: &dyn GameFolders) -> Vec<Entry> {
+    let mut last = Vec::new();
+    run(folders, None, &mut |entries, _| {
+        last = entries;
+        true
+    });
+    last
+}
+
+/// List `folders`, then read every game not read before, handing the
+/// library to `send` along the way: first as listed, then about every two
+/// seconds while reading, then once more when done (`true`). Stops when
+/// `send` returns false. With `paths`, the listing and what reading found
+/// are kept for [`cached`] and the next run, and DATs in `paths.dats` are
+/// used along with those in the game folders.
+fn run(
+    folders: &dyn GameFolders,
+    paths: Option<&Paths>,
+    send: &mut dyn FnMut(Vec<Entry>, bool) -> bool,
+) {
+    let start = Instant::now();
+    let files = folders.list();
+    let found = files.len();
+    if let Some(p) = paths
+        && let Err(e) = save_list(&p.library_cache, &files)
+    {
+        log::warn!(
+            "cannot save the library to {}: {e}",
+            p.library_cache.display()
+        );
+    }
+    let dat_files: Vec<FoundFile> = files.iter().filter(|f| is_dat(&f.name)).cloned().collect();
+    let mut known = paths.map(|p| load_ids(&p.library_ids)).unwrap_or_default();
+    let mut entries = games(files);
+    let mut gone = vec![false; entries.len()];
+    let mut todo = Vec::new();
+    for (i, e) in entries.iter_mut().enumerate() {
+        match known.get(&e.location) {
+            Some(k) if k.size == e.size && k.modified == e.modified => gone[i] = !apply(e, k),
+            _ => todo.push(i),
+        }
+    }
     log::info!(
-        "library: {} games in {:.2}s",
+        "library: {} games ({found} files in {} folders) in {:.2}s; {} to read",
         entries.len(),
-        start.elapsed().as_secs_f64()
+        folders.folder_count(),
+        start.elapsed().as_secs_f64(),
+        todo.len()
     );
+    if !send(shown(&entries, &gone), false) {
+        return;
+    }
+
+    // Match what was read before against the DATs as they are now: one may
+    // have been added or updated.
+    let dats = load_dats(folders, &dat_files, paths.map(|p| p.dats.as_path()));
+    let mut changed = !todo.is_empty();
+    for e in &mut entries {
+        if let Some(k) = known.get_mut(&e.location)
+            && let Some((_, id)) = &mut k.game
+        {
+            let dat_name = dats.get(&id.sha1).cloned();
+            if id.dat_name != dat_name {
+                id.dat_name = dat_name;
+                changed = true;
+                if k.size == e.size && k.modified == e.modified {
+                    apply(e, k);
+                }
+            }
+        }
+    }
+
+    if !todo.is_empty() {
+        let reading = Instant::now();
+        let mut last_sent = Instant::now();
+        let mut read = 0;
+        // Several at once: through Android's document API, opening a file
+        // takes longer than reading it.
+        let jobs: Vec<(usize, String, String)> = todo
+            .iter()
+            .map(|&i| (i, entries[i].name.clone(), entries[i].location.clone()))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let finished = std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            for _ in 0..READERS {
+                let (tx, jobs, next, stop) = (tx.clone(), &jobs, &next, &stop);
+                s.spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let Some((i, name, location)) =
+                            jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                        else {
+                            break;
+                        };
+                        if tx.send((*i, read_one(folders, name, location))).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            for (i, result) in rx {
+                // Unreadable for now (gone since the listing?): next time.
+                let Some((mut game, bytes)) = result else {
+                    continue;
+                };
+                read += bytes;
+                if let Some((_, id)) = &mut game {
+                    id.dat_name = dats.get(&id.sha1).cloned();
+                }
+                let e = &mut entries[i];
+                let k = Known {
+                    size: e.size,
+                    modified: e.modified,
+                    game,
+                };
+                gone[i] = !apply(e, &k);
+                known.insert(e.location.clone(), k);
+                if last_sent.elapsed() >= Duration::from_secs(2) {
+                    last_sent = Instant::now();
+                    if let Some(p) = paths {
+                        save_ids(&p.library_ids, &known);
+                    }
+                    if !send(shown(&entries, &gone), false) {
+                        stop.store(true, Ordering::Relaxed);
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+        if !finished {
+            return;
+        }
+        log::info!(
+            "library: read {} files ({} MB) in {:.2}s",
+            todo.len(),
+            read / 1_000_000,
+            reading.elapsed().as_secs_f64()
+        );
+    }
+    if let Some(p) = paths {
+        // Forget files that are gone.
+        let listed: HashSet<&str> = entries.iter().map(|e| e.location.as_str()).collect();
+        let before = known.len();
+        known.retain(|loc, _| listed.contains(loc.as_str()));
+        if changed || known.len() != before {
+            save_ids(&p.library_ids, &known);
+        }
+    }
+    send(shown(&entries, &gone), true);
+}
+
+/// The entries not `gone`, sorted by title (a DAT may have renamed some).
+fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
+    let mut shown: Vec<Entry> = entries
+        .iter()
+        .zip(gone)
+        .filter(|(_, g)| !**g)
+        .map(|(e, _)| e.clone())
+        .collect();
+    shown.sort_by_cached_key(|e| e.title.to_lowercase());
+    shown
+}
+
+/// Read and identify one file: what it is (`None`: not a game) and its
+/// size. `None` if it can't be read.
+fn read_one(
+    folders: &dyn GameFolders,
+    name: &str,
+    location: &str,
+) -> Option<(Option<(&'static str, Id)>, usize)> {
+    let data = match folders.read(location) {
+        Ok(d) => d,
+        Err(err) => {
+            log::warn!("cannot read {location}: {err}");
+            return None;
+        }
+    };
+    let bytes = data.len();
+    let game = match tessera_loader::identify(name, data) {
+        Ok(id) => Some((
+            id.system,
+            Id {
+                crc32: id.crc32,
+                sha1: id.sha1,
+                file_name: id.file_name,
+                header_title: id.header_title,
+                dat_name: None,
+            },
+        )),
+        Err(err) => {
+            log::info!("not a game: {location} ({err})");
+            None
+        }
+    };
+    Some((game, bytes))
+}
+
+/// Fill in `e` from what reading it found. False if it isn't a game.
+fn apply(e: &mut Entry, k: &Known) -> bool {
+    match &k.game {
+        Some((system, id)) => {
+            e.system = system;
+            if let Some(title) = id
+                .dat_name
+                .as_deref()
+                .map(clean_title)
+                .or_else(|| file_title(&e.name))
+            {
+                e.title = title;
+            }
+            e.id = Some(id.clone());
+            true
+        }
+        None => false,
+    }
+}
+
+/// The games among `files`, sorted by title, each listed once.
+fn games(files: Vec<FoundFile>) -> Vec<Entry> {
+    let mut locations = HashSet::new();
+    let mut entries: Vec<Entry> = files
+        .into_iter()
+        .filter(|f| locations.insert(f.location.clone()))
+        .filter_map(probe)
+        .collect();
+    entries.sort_by_cached_key(|e| e.title.to_lowercase());
     entries
 }
 
-/// An entry for `path` if its name looks like a game. Zip files are listed
-/// as they are; what's inside is checked when the game is opened.
-fn probe(path: &Path) -> Option<Entry> {
-    let name = path.file_name()?.to_str()?;
-    let system = match tessera_loader::SystemKind::from_file_name(name) {
+fn is_dat(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".dat")
+}
+
+/// Every game the DATs list, by SHA-1: from the DAT files among the game
+/// folders' `files` and in `dir`.
+fn load_dats(
+    folders: &dyn GameFolders,
+    files: &[FoundFile],
+    dir: Option<&Path>,
+) -> HashMap<[u8; 20], String> {
+    let start = Instant::now();
+    let mut texts: Vec<(String, io::Result<Vec<u8>>)> = files
+        .iter()
+        .map(|f| (f.name.clone(), folders.read(&f.location)))
+        .collect();
+    if let Some(Ok(read)) = dir.map(std::fs::read_dir) {
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_dat(&name) {
+                texts.push((name, std::fs::read(entry.path())));
+            }
+        }
+    }
+    let mut games = HashMap::new();
+    for (name, data) in &texts {
+        let listed = match data {
+            Ok(data) => parse_dat(&String::from_utf8_lossy(data)),
+            Err(e) => {
+                log::warn!("cannot read the DAT {name}: {e}");
+                continue;
+            }
+        };
+        if listed.is_empty() {
+            log::warn!("{name}: no games found; only Logiqx XML DATs (No-Intro's) are read");
+        }
+        games.extend(listed);
+    }
+    if !texts.is_empty() {
+        log::info!(
+            "library: {} games in {} DATs, read in {:.2}s",
+            games.len(),
+            texts.len(),
+            start.elapsed().as_secs_f64()
+        );
+    }
+    games
+}
+
+/// The games a Logiqx XML DAT lists (No-Intro's, Redump's): each ROM's
+/// SHA-1 with its game's name.
+fn parse_dat(text: &str) -> Vec<([u8; 20], String)> {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else {
+        return Vec::new();
+    };
+    let mut games = Vec::new();
+    for game in doc
+        .descendants()
+        .filter(|n| n.has_tag_name("game") || n.has_tag_name("machine"))
+    {
+        let Some(name) = game.attribute("name") else {
+            continue;
+        };
+        for rom in game.children().filter(|n| n.has_tag_name("rom")) {
+            if let Some(sha1) = rom.attribute("sha1").and_then(parse_sha1) {
+                games.push((sha1, name.to_string()));
+            }
+        }
+    }
+    games
+}
+
+fn parse_sha1(hex: &str) -> Option<[u8; 20]> {
+    if hex.len() != 40 {
+        return None;
+    }
+    let mut digest = [0u8; 20];
+    for (i, b) in digest.iter_mut().enumerate() {
+        *b = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(digest)
+}
+
+/// The files the last scan found: one `name\tfolder\tlocation\tsize\tmodified`
+/// line each. Names with tabs or line breaks aren't listed by any platform.
+fn save_list(path: &Path, files: &[FoundFile]) -> io::Result<()> {
+    let mut text = String::new();
+    for f in files {
+        let (size, modified) = (f.size.to_string(), f.modified.to_string());
+        text.push_str(
+            &[&f.name, &f.folder, &f.location, &size, &modified]
+                .map(String::as_str)
+                .join("\t"),
+        );
+        text.push('\n');
+    }
+    write(path, &text)
+}
+
+fn write(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    tessera_session::storage::write_atomic(path, text.as_bytes())
+}
+
+/// The first line of [`Paths::library_ids`]. Change it when what's kept
+/// changes (a new field, a fix in identifying): every file is then read
+/// again.
+const IDS_VERSION: &str = "tessera library ids 1";
+
+/// A text field for a tab-separated line.
+fn field(s: &str) -> String {
+    s.replace(['\t', '\n', '\r'], "_")
+}
+
+/// [`IDS_VERSION`], then a line per file read:
+/// `location size modified system crc32 sha1 file-name header-title dat-name`,
+/// tab-separated. The system is `-` for a file that isn't a game, and the
+/// rest are empty; so is the DAT name when no DAT lists the game.
+fn save_ids(path: &Path, known: &HashMap<String, Known>) {
+    let mut text = format!("{IDS_VERSION}\n");
+    for (loc, k) in known {
+        let rest = match &k.game {
+            Some((system, id)) => {
+                let sha1: String = id.sha1.iter().map(|b| format!("{b:02x}")).collect();
+                format!(
+                    "{system}\t{:08x}\t{sha1}\t{}\t{}\t{}",
+                    id.crc32,
+                    field(&id.file_name),
+                    field(&id.header_title),
+                    field(id.dat_name.as_deref().unwrap_or(""))
+                )
+            }
+            None => "-\t\t\t\t\t".to_string(),
+        };
+        text.push_str(&format!("{loc}\t{}\t{}\t{rest}\n", k.size, k.modified));
+    }
+    if let Err(e) = write(path, &text) {
+        log::warn!("cannot save {}: {e}", path.display());
+    }
+}
+
+fn load_ids(path: &Path) -> HashMap<String, Known> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let mut lines = text.lines();
+    // Another version: read everything again.
+    if lines.next() != Some(IDS_VERSION) {
+        return HashMap::new();
+    }
+    lines
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            let [
+                loc,
+                size,
+                modified,
+                system,
+                crc32,
+                sha1,
+                file_name,
+                title,
+                dat_name,
+            ] = f[..]
+            else {
+                return None;
+            };
+            let game = if system == "-" {
+                None
+            } else {
+                let id = Id {
+                    crc32: u32::from_str_radix(crc32, 16).ok()?,
+                    sha1: parse_sha1(sha1)?,
+                    file_name: file_name.to_string(),
+                    header_title: title.to_string(),
+                    dat_name: (!dat_name.is_empty()).then(|| dat_name.to_string()),
+                };
+                Some((SYSTEMS.into_iter().find(|s| *s == system)?, id))
+            };
+            let k = Known {
+                size: size.parse().ok()?,
+                modified: modified.parse().ok()?,
+                game,
+            };
+            Some((loc.to_string(), k))
+        })
+        .collect()
+}
+
+/// The games the last scan found, as it left them; `None` if there's no
+/// record of one. Shown at start while the folders are listed again: on
+/// Android that takes seconds.
+pub fn cached(paths: &Paths) -> Option<Vec<Entry>> {
+    let text = std::fs::read_to_string(&paths.library_cache).ok()?;
+    let files = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            Some(FoundFile {
+                name: fields.next()?.to_string(),
+                folder: fields.next()?.to_string(),
+                location: fields.next()?.to_string(),
+                size: fields.next()?.parse().ok()?,
+                modified: fields.next()?.parse().ok()?,
+            })
+        })
+        .collect();
+    let known = load_ids(&paths.library_ids);
+    let mut entries = games(files);
+    entries.retain_mut(|e| match known.get(&e.location) {
+        Some(k) if k.size == e.size && k.modified == e.modified => apply(e, k),
+        _ => true,
+    });
+    entries.sort_by_cached_key(|e| e.title.to_lowercase());
+    Some(entries)
+}
+
+/// A [`scan`] running on its own thread.
+pub struct Scan(mpsc::Receiver<(Vec<Entry>, bool)>);
+
+impl Scan {
+    /// Scan `folders`, keeping what it finds in `paths`.
+    pub fn start(folders: Arc<dyn GameFolders>, paths: Paths) -> Self {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("library scan".into())
+            .spawn(move || {
+                run(folders.as_ref(), Some(&paths), &mut |entries, done| {
+                    tx.send((entries, done)).is_ok()
+                });
+            })
+            .expect("starting the library scan");
+        Self(rx)
+    }
+
+    /// The latest library the scan has sent since the last call, if any,
+    /// and whether the scan is done. A scan that died is done.
+    pub fn poll(&self) -> (Option<Vec<Entry>>, bool) {
+        let mut latest = None;
+        loop {
+            match self.0.try_recv() {
+                Ok((entries, done)) => {
+                    latest = Some(entries);
+                    if done {
+                        return (latest, true);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return (latest, false),
+                Err(mpsc::TryRecvError::Disconnected) => return (latest, true),
+            }
+        }
+    }
+}
+
+/// The system a folder is named for, among those Tessera runs: the names
+/// ES-DE, RetroArch playlists and No-Intro sets use.
+fn folder_system(folder: &str) -> Option<&'static str> {
+    let key: String = folder
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match key.as_str() {
+        "gb" | "gbc" | "gameboy" | "gameboycolor" | "nintendogameboy" | "nintendogameboycolor" => {
+            Some("Game Boy")
+        }
+        _ => None,
+    }
+}
+
+/// An entry for `file` if it looks like a game. A zip counts when it's
+/// directly in a game folder or in a folder named for a system Tessera runs
+/// (`gb`, `Game Boy`); elsewhere it's another system's (an ES-DE `ROMs`
+/// folder holds dozens). What's inside is checked when it's opened.
+fn probe(file: FoundFile) -> Option<Entry> {
+    let system = match tessera_loader::SystemKind::from_file_name(&file.name) {
         Some(tessera_loader::SystemKind::GameBoy) => "Game Boy",
-        None if name.to_lowercase().ends_with(".zip") => "",
+        None if file.name.to_lowercase().ends_with(".zip") => match folder_system(&file.folder) {
+            Some(system) => system,
+            None if file.folder.is_empty() => "",
+            None => return None,
+        },
         None => return None,
     };
-    let stem = Path::new(name).file_stem()?.to_str()?;
     Some(Entry {
-        path: path.to_path_buf(),
-        title: clean_title(stem),
+        title: file_title(&file.name)?,
         system,
+        name: file.name,
+        location: file.location,
+        size: file.size,
+        modified: file.modified,
+        id: None,
     })
+}
+
+/// A title from a file name: `Tetris (World).gb` → `Tetris`.
+fn file_title(name: &str) -> Option<String> {
+    Some(clean_title(Path::new(name).file_stem()?.to_str()?))
 }
 
 /// "Aladdin (U) [S][!]" → "Aladdin": drop No-Intro/GoodTools tags.
@@ -75,6 +823,42 @@ fn clean_title(stem: &str) -> String {
 mod tests {
     use super::*;
 
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tessera-app-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn make(dir: &Path, files: &[&str]) {
+        for f in files {
+            let path = dir.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            // Zips hold a game, as the scan looks inside them.
+            let data = if f.ends_with(".zip") {
+                zipped(&[("game.gb", &[])])
+            } else {
+                Vec::new()
+            };
+            std::fs::write(path, data).unwrap();
+        }
+    }
+
+    fn zipped(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn titles(folders: &dyn GameFolders) -> Vec<String> {
+        scan(folders).into_iter().map(|e| e.title).collect()
+    }
+
     #[test]
     fn titles_lose_tags() {
         assert_eq!(clean_title("Aladdin (U) [S][!]"), "Aladdin");
@@ -83,17 +867,282 @@ mod tests {
     }
 
     #[test]
-    fn only_games_are_listed() {
-        let dir = std::env::temp_dir().join(format!("tessera-app-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for f in ["b game (U).gb", "a game.zip", "notes.txt"] {
-            std::fs::write(dir.join(f), b"").unwrap();
+    fn only_games_are_listed_down_to_two_levels() {
+        let dir = temp_dir("list");
+        make(
+            &dir,
+            &[
+                "b game (U).gb",
+                "a game.zip",
+                "notes.txt",
+                "gb/c game.gb",
+                "gb/hacks/d game.gb",
+                "gb/hacks/deeper/too deep.gb",
+                ".hidden/hidden.gb",
+            ],
+        );
+        let found = titles(&DirFolders::new(vec![dir.clone()]));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, ["a game", "b game", "c game", "d game"]);
+    }
+
+    #[test]
+    fn zips_count_only_in_game_boy_or_top_folders() {
+        let dir = temp_dir("zips");
+        make(
+            &dir,
+            &[
+                "top.zip",
+                "gb/a.zip",
+                "Nintendo - Game Boy Color/b.zip",
+                "snes/not mine.zip",
+                "arcade/neogeo.zip",
+            ],
+        );
+        let entries = scan(&DirFolders::new(vec![dir.clone()]));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let found: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|e| (e.title.as_str(), e.system))
+            .collect();
+        assert_eq!(
+            found,
+            [("a", "Game Boy"), ("b", "Game Boy"), ("top", "Game Boy")]
+        );
+    }
+
+    #[test]
+    fn a_file_found_twice_is_listed_once() {
+        let dir = temp_dir("twice");
+        make(&dir, &["gb/game.gb"]);
+        // Same spelling of the path both ways: `dir/gb/game.gb`.
+        let found = titles(&DirFolders::new(vec![dir.clone(), dir.clone()]));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, ["game"]);
+    }
+
+    #[test]
+    fn scans_run_in_the_background_and_are_kept() {
+        let dir = temp_dir("thread");
+        make(
+            &dir,
+            &["roms/gb/game.gb", "roms/gb/other.zip", "roms/snes/no.zip"],
+        );
+        let cache = Paths::new(&dir.join("config"), &dir.join("data"));
+        assert!(cached(&cache).is_none());
+        let folders = Arc::new(DirFolders::new(vec![dir.join("roms")]));
+        let scan = Scan::start(folders, cache.clone());
+        let mut entries = Vec::new();
+        loop {
+            let (update, done) = scan.poll();
+            if let Some(update) = update {
+                entries = update;
+            }
+            if done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let titles: Vec<String> = scan(std::slice::from_ref(&dir))
+        let kept = cached(&cache).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let titles = |e: &[Entry]| e.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&entries), ["game", "other"]);
+        assert_eq!(titles(&kept), titles(&entries));
+        assert_eq!(kept[1].system, "Game Boy");
+    }
+
+    #[test]
+    fn changes_are_noticed() {
+        let dir = temp_dir("watch");
+        std::fs::create_dir_all(dir.join("gb")).unwrap();
+        let later = dir.join("later");
+        let folders = DirFolders::new(vec![dir.clone(), later.clone()]);
+        assert!(folders.changed(), "never listed");
+        folders.list();
+        assert!(!folders.changed());
+
+        // Modification times can be coarse: repeat the change until it shows.
+        let noticed = |change: &dyn Fn(u32)| {
+            for i in 0..40 {
+                change(i);
+                if folders.changed() {
+                    folders.list();
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            false
+        };
+        let add_game =
+            |i: u32| std::fs::write(dir.join("gb").join(format!("{i}.gb")), b"").unwrap();
+        assert!(noticed(&add_game), "a game added in a subfolder");
+        let make_later = |_| {
+            let _ = std::fs::create_dir(&later);
+        };
+        assert!(noticed(&make_later), "a missing folder appearing");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// [`DirFolders`], counting the files read.
+    struct Counting(DirFolders, std::sync::atomic::AtomicUsize);
+
+    impl GameFolders for Counting {
+        fn list(&self) -> Vec<FoundFile> {
+            self.0.list()
+        }
+        fn read(&self, location: &str) -> io::Result<Vec<u8>> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.0.read(location)
+        }
+        fn changed(&self) -> bool {
+            self.0.changed()
+        }
+        fn folder_count(&self) -> usize {
+            self.0.folder_count()
+        }
+    }
+
+    fn reads(folders: &Counting) -> usize {
+        folders.1.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn games_are_read_once_for_their_header_and_hashes() {
+        let dir = temp_dir("ids");
+        let mut colour = vec![0u8; 0x150];
+        colour[0x134..0x13A].copy_from_slice(b"COLOUR");
+        colour[0x143] = 0x80;
+        make(&dir, &["roms/grey.gb"]);
+        std::fs::write(dir.join("roms/colour.gbc"), &colour).unwrap();
+        std::fs::write(dir.join("roms/zipped.zip"), zipped(&[("in.gbc", &colour)])).unwrap();
+        std::fs::write(dir.join("roms/photos.zip"), zipped(&[("a.jpg", b"jpeg")])).unwrap();
+        let cache = Paths::new(&dir.join("config"), &dir.join("data"));
+        let folders = Counting(DirFolders::new(vec![dir.join("roms")]), Default::default());
+
+        let mut sent = Vec::new();
+        run(&folders, Some(&cache), &mut |entries, done| {
+            sent.push((entries, done));
+            true
+        });
+        assert_eq!(reads(&folders), 4);
+        // As listed (the photos are a zip at the top: maybe a game), then
+        // as read.
+        let names = |e: &[Entry]| {
+            e.iter()
+                .map(|e| (e.title.clone(), e.system))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sent.len(), 2);
+        assert_eq!(names(&sent[0].0).len(), 4);
+        let want = [
+            ("colour".to_string(), "Game Boy Color"),
+            ("grey".to_string(), "Game Boy"),
+            ("zipped".to_string(), "Game Boy Color"),
+        ];
+        assert_eq!((names(&sent[1].0), sent[1].1), (want.to_vec(), true));
+        let colour_id = sent[1].0[0].id.clone().unwrap();
+        assert_eq!(colour_id.header_title, "COLOUR");
+        assert_eq!(colour_id.sha1, tessera_loader::sha1(&colour));
+        // The zip's hashes are its game's, and so is the name saves use.
+        let zipped_id = sent[1].0[2].id.clone().unwrap();
+        assert_eq!(
+            (zipped_id.sha1, zipped_id.file_name.as_str()),
+            (colour_id.sha1, "in.gbc")
+        );
+        assert_eq!(sent[1].0[2].files_stem(), "in");
+
+        // Kept: the next start shows it all at once, and the next scan
+        // reads nothing.
+        assert_eq!(names(&cached(&cache).unwrap()), want);
+        sent.clear();
+        run(&folders, Some(&cache), &mut |entries, done| {
+            sent.push((entries, done));
+            true
+        });
+        assert_eq!(reads(&folders), 0);
+        assert_eq!(sent.len(), 2, "as listed, then after checking the DATs");
+        assert_eq!(names(&sent[1].0), want);
+
+        // A changed file is read again.
+        std::fs::write(dir.join("roms/grey.gb"), b"longer now").unwrap();
+        run(&folders, Some(&cache), &mut |_, _| true);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(reads(&folders), 1);
+    }
+
+    fn dat(games: &[(&str, &[u8])]) -> String {
+        let mut xml = String::from(
+            "<?xml version=\"1.0\"?>\n<!DOCTYPE datafile PUBLIC \"-//Logiqx//DTD ROM Management Datafile//EN\" \
+             \"http://www.logiqx.com/dats/datafile.dtd\">\n<datafile><header><name>Test</name></header>\n",
+        );
+        for (name, rom) in games {
+            let sha1: String = tessera_loader::sha1(rom)
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect();
+            xml += &format!(
+                "<game name=\"{name}\"><rom name=\"{name}.gb\" size=\"{}\" sha1=\"{sha1}\"/></game>\n",
+                rom.len()
+            );
+        }
+        xml + "</datafile>\n"
+    }
+
+    #[test]
+    fn dats_name_games() {
+        let dir = temp_dir("dats");
+        let paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        let (a, b) = (vec![1u8; 0x150], vec![2u8; 0x150]);
+        std::fs::create_dir_all(dir.join("roms")).unwrap();
+        std::fs::write(dir.join("roms/a1b2.gb"), &a).unwrap();
+        std::fs::write(dir.join("roms/zz.gb"), &b).unwrap();
+        // A DAT among the games, with an XML entity in a name.
+        std::fs::write(
+            dir.join("roms/Nintendo - Game Boy.dat"),
+            dat(&[("Mario &amp; Yoshi (Europe)", &a)]),
+        )
+        .unwrap();
+        let folders = DirFolders::new(vec![dir.join("roms")]);
+        let titles = |paths: &Paths| {
+            let mut last = Vec::new();
+            run(&folders, Some(paths), &mut |entries, _| {
+                last = entries.into_iter().map(|e| e.title).collect();
+                true
+            });
+            last
+        };
+        assert_eq!(titles(&paths), ["Mario & Yoshi", "zz"]);
+        // One added to the data folder's `dats` names a game read before.
+        std::fs::create_dir_all(&paths.dats).unwrap();
+        std::fs::write(paths.dats.join("more.dat"), dat(&[("Bubble (World)", &b)])).unwrap();
+        assert_eq!(titles(&paths), ["Bubble", "Mario & Yoshi"]);
+        let kept: Vec<String> = cached(&paths)
+            .unwrap()
             .into_iter()
             .map(|e| e.title)
             .collect();
+        assert_eq!(kept, ["Bubble", "Mario & Yoshi"]);
+        // And taking it away takes its names away.
+        std::fs::remove_file(paths.dats.join("more.dat")).unwrap();
+        assert_eq!(titles(&paths), ["Mario & Yoshi", "zz"]);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(titles, ["a game", "b game"]);
+    }
+
+    #[test]
+    fn pictures_are_the_newest_of_each_game() {
+        let dir = temp_dir("pictures");
+        let paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        std::fs::create_dir_all(&paths.states).unwrap();
+        std::fs::create_dir_all(&paths.screenshots).unwrap();
+        let files = tessera_session::storage::GameFiles::new("Tetris.gb");
+        std::fs::write(files.next_screenshot(&paths), b"old").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let state = files.thumbnail(&paths, tessera_session::storage::Slot::Auto);
+        std::fs::write(&state, b"new").unwrap();
+        std::fs::write(paths.states.join("Tetris.auto.state"), b"not a picture").unwrap();
+        let found = pictures(&paths);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["Tetris"], state);
     }
 }

@@ -38,6 +38,14 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
 | `toasts` | `[string]` | no | Short notices ("Paused", "Resumed where you left off"), oldest first. Each stays about 3 seconds. |
+| `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
+| `can-add-folders` | `bool` | no | The platform can ask the user for a game folder (Android). Show a way to do it: Start does it from the library, and so does A when the library is empty. |
+| `can-open-files` | `bool` | no | The platform can ask the user for a game file to open (desktop). Show a way to do it: O does it from the library. |
+| `library-view` | `int` | no | How to show the library: `0` grid, `1` list. The user switches with Select (V on a keyboard), and Tessera remembers it. In list view, set `columns` to 1. |
+| `systems` | `[string]` | no | The filter's choices: "All" first, then "Recently played" (last played first) and "Favourites" when they'd show anything, each system in the library, and "Other" for games whose system isn't known yet. |
+| `system-filter` | `int` | no | Index of the chosen filter in `systems`; `games` holds only what it lets through. X (F on a keyboard) moves to the next. |
+| `search` | `string` | no | The search text; `games` holds only titles containing all its words. |
+| `searching` | `bool` | no | The user is typing a search (Y, or / on a keyboard). Give your text field the keyboard focus while it's true and take it away when it turns false. A or Enter ends the search and keeps it; B or Escape clears it. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
 rejects a value with fields the skin's struct lacks, so adding a field
@@ -47,16 +55,21 @@ is a new contract version):
 export struct Game { title: string, system: string, thumb: image }
 ```
 
-`system` is the system's name, such as `Game Boy`, or empty when it isn't
-known yet (games inside a `.zip`). `thumb` is empty for now; box art comes
-in milestone 3.2. If the skin's `Game` doesn't match, the log says so and
-the library stays empty.
+`system` is the system's name as No-Intro uses it, such as `Game Boy` or
+`Game Boy Color` (from the game's header), or empty when it isn't known
+yet: Tessera reads each new game once in the background, and a zip's
+system shows once it has been looked into. `thumb` is the game's
+newest picture: the one saved with a save state (the automatic state's
+shows where the game was left) or a screenshot; empty for a game with
+neither. Its size is the game's screen, 160 × 144 for the Game Boy. If
+the skin's `Game` doesn't match, the log says so and the library stays
+empty.
 
 ### Read by Tessera (`out` properties)
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. |
+| `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
 
 ### Callbacks
 
@@ -64,6 +77,13 @@ the library stays empty.
 |---|---|---|
 | `tile-clicked(int)` | no | A game was tapped or clicked: starts it. |
 | `menu-clicked(int)` | no | A menu item was tapped or clicked. |
+| `add-folder-clicked()` | no | The skin's add-folder control was tapped or clicked: asks the user for a game folder, where `can-add-folders` is true. |
+| `open-file-clicked()` | no | The skin's open-file control was clicked: asks the user for a game file and starts it, where `can-open-files` is true. |
+| `view-clicked(int)` | no | The user chose a library view (`0` grid, `1` list). |
+| `system-clicked(int)` | no | The user chose an entry of `systems`. |
+| `search-clicked()` | no | The search field got the keyboard focus (tapped or clicked): starts a search. |
+| `search-edited(string)` | no | The search field's text changed. |
+| `search-done()` | no | The search field lost the focus or the user pressed Enter in it: ends the search, keeping the text. |
 
 Controllers and keys work without these; they add touch and mouse.
 

@@ -12,8 +12,10 @@
 //! [`Platform::audio`]).
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -22,35 +24,52 @@ use slint_interpreter::{ComponentInstance, Value};
 use tessera_core::InputState;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
-use tessera_session::{Config, InputMapper, Notice, Session, Status};
+use tessera_session::{Config, InputMapper, LibraryView, Notice, Session, Status};
 
 mod audio;
+mod browse;
 mod game_pass;
 pub mod gpu;
 pub mod input;
 pub mod library;
 mod pacing;
+mod played;
 pub mod skin;
 
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource};
+pub use library::{DirFolders, FoundFile, GameFolders};
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
 pub use tessera_platform::AudioOutput;
 pub use tessera_session::Paths;
 
+use browse::Browse;
 use game_pass::GamePass;
 use library::Entry;
 use pacing::FrameClock;
+use played::Played;
 
 /// How often input is read and menus updated. Input runs on its own timer
 /// so menus respond while nothing is being redrawn.
 const INPUT_INTERVAL: Duration = Duration::from_millis(4);
 
+/// How often the library screen checks its folders for changes.
+const FOLDER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Where the library's games come from.
+pub enum Folders {
+    /// Folders on the file system: these (say, from the command line) plus
+    /// `roms` under `[paths]` in the config file. Watched for changes.
+    Dirs(Vec<PathBuf>),
+    /// The platform's own (Android: folders the user picked).
+    Platform(Box<dyn GameFolders>),
+}
+
 /// What the platform shell tells the app.
 pub struct Platform {
-    /// Folders scanned for games.
-    pub library_dirs: Vec<PathBuf>,
+    /// Where games are found.
+    pub folders: Folders,
     /// Where the config file, saves, states and screenshots go.
     pub paths: Paths,
     /// The skin to start with; the built-in one is used if it fails.
@@ -67,6 +86,10 @@ pub struct Platform {
     /// session resamples each game's audio to its rate. [`NullAudio`] if
     /// the platform's output can't be opened.
     pub audio: Box<dyn AudioOutput>,
+    /// Ask the user for a game file to open (desktop: the system's open
+    /// dialog). Blocks until they choose; `None` if they cancel. Without
+    /// one, games come only from the library.
+    pub pick_file: Option<Box<dyn Fn() -> Option<PathBuf>>>,
 }
 
 /// The skin's `screen` property.
@@ -99,15 +122,60 @@ fn menu_labels() -> Vec<String> {
         .collect()
 }
 
+/// A library control the skin reported.
+enum LibraryEvent {
+    AddFolder,
+    /// A system filter choice, by index.
+    System(usize),
+    View(LibraryView),
+    /// The search field was tapped or clicked.
+    Search,
+    SearchEdited(String),
+    /// The search was confirmed (Enter, or the on-screen keyboard's Done).
+    SearchDone,
+    /// Mark or unmark the selected game as a favourite.
+    Favourite,
+    /// Ask for a game file to open.
+    OpenFile,
+}
+
 struct State {
+    folders: Arc<dyn GameFolders>,
     entries: Vec<Entry>,
+    /// The library being listed again, if it is.
+    scan: Option<library::Scan>,
+    /// When the library last checked its folders for changes.
+    folders_checked: Instant,
+    /// Part of a title to start once the first scan is done (lower case).
+    autostart: Option<String>,
+    /// What the library shows: filter, search, and which games pass.
+    browse: Browse,
+    /// The newest picture of each game that has one, by
+    /// [`Entry::files_stem`]; loaded again when a game ends.
+    pictures: Option<HashMap<String, slint::Image>>,
+    /// When each game was last played, and favourites.
+    played: Played,
+    /// See [`Platform::pick_file`].
+    pick_file: Option<Rc<dyn Fn() -> Option<PathBuf>>>,
+    /// The user asked to open a file: the input timer asks for it once the
+    /// tick is over.
+    want_file: bool,
+    /// Library controls used on the skin (touch, mouse) since the last
+    /// input tick.
+    library_events: Vec<LibraryEvent>,
+    /// Input codes held at the last input tick, to tell fresh presses.
+    held: HashSet<String>,
     paths: Paths,
     config: Config,
+    /// The config file loaded, so changes may be saved to it. A file that
+    /// didn't load is left alone.
+    config_ok: bool,
     session: Option<Session>,
     audio: audio::Metered,
     audio_fill: audio::FillMonitor,
     screen: Screen,
-    /// The selected library entry.
+    /// The selected game, as an index into the games shown
+    /// (`browse.shown`).
     selected: usize,
     /// The selected pause-menu item.
     menu_item: usize,
@@ -127,21 +195,36 @@ struct State {
     clock: FrameClock,
     /// The game pass's CRT effect (scanlines and an aperture grille).
     crt: bool,
-    /// Session notices on screen, newest last.
+    /// Notices on screen (the session's and the app's), newest last.
     toasts: Vec<Notice>,
+    /// A notice was added outside the session since the skin was told.
+    toasts_added: bool,
 }
 
 /// Run the app until its window closes. Slint's backend must already be set
 /// up by the shell.
 pub fn run(platform: Platform) -> Result<()> {
-    let config = Config::load_or_create(&platform.paths.config_file).unwrap_or_else(|e| {
-        log::error!(
-            "{}: {e}; using defaults (file left untouched)",
-            platform.paths.config_file.display()
-        );
-        Config::default()
-    });
-    let entries = library::scan(&platform.library_dirs);
+    let (config, config_ok) = match Config::load_or_create(&platform.paths.config_file) {
+        Ok(c) => (c, true),
+        Err(e) => {
+            log::error!(
+                "{}: {e}; using defaults (file left untouched)",
+                platform.paths.config_file.display()
+            );
+            (Config::default(), false)
+        }
+    };
+    let folders: Arc<dyn GameFolders> = match platform.folders {
+        Folders::Dirs(mut dirs) => {
+            dirs.extend(config.paths.roms.iter().cloned());
+            Arc::new(DirFolders::new(dirs))
+        }
+        Folders::Platform(f) => Arc::from(f),
+    };
+    // The last listing shows at once; the window comes up while the
+    // folders are listed again.
+    let entries = library::cached(&platform.paths).unwrap_or_default();
+    let scan = library::Scan::start(folders.clone(), platform.paths.clone());
 
     let ui = match skin::load(&platform.skin) {
         Ok(ui) => ui,
@@ -152,15 +235,6 @@ pub fn run(platform: Platform) -> Result<()> {
         Err(e) => return Err(e),
     };
 
-    let games: Vec<Value> = entries
-        .iter()
-        .map(|e| skin::game(&e.title, e.system))
-        .collect();
-    skin::set(
-        &ui,
-        "games",
-        Value::Model(ModelRc::new(VecModel::from(games))),
-    );
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     skin::set(&ui, "menu", skin::strings(&menu_labels()));
@@ -169,9 +243,21 @@ pub fn run(platform: Platform) -> Result<()> {
     input.attach(ui.window());
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
+        folders,
         entries,
+        scan: Some(scan),
+        folders_checked: Instant::now(),
+        autostart: platform.autostart.map(|s| s.to_lowercase()),
+        browse: Browse::default(),
+        pictures: None,
+        played: Played::load(&platform.paths.played),
+        pick_file: platform.pick_file.map(Rc::from),
+        want_file: false,
+        library_events: Vec::new(),
+        held: HashSet::new(),
         paths: platform.paths,
         config,
+        config_ok,
         session: None,
         audio: audio::Metered::new(platform.audio),
         audio_fill: audio::FillMonitor::new(),
@@ -187,9 +273,22 @@ pub fn run(platform: Platform) -> Result<()> {
         clock: FrameClock::new(platform.vsync),
         crt: false,
         toasts: Vec::new(),
+        toasts_added: false,
     }));
-    // Silent until a game plays.
-    state.borrow_mut().audio.pause();
+    {
+        let mut st = state.borrow_mut();
+        // Silent until a game plays.
+        st.audio.pause();
+        // Start on the game played last: A carries on with it.
+        let last = st.played.most_recent().map(str::to_string);
+        let keep = last.and_then(|stem| {
+            st.entries
+                .iter()
+                .find(|e| e.files_stem() == stem)
+                .map(|e| e.location.clone())
+        });
+        refresh_library(&mut st, &ui, keep);
+    }
 
     // Optional in the skin contract (touch and mouse); the load check has
     // already reported a skin without them.
@@ -208,6 +307,42 @@ pub fn run(platform: Platform) -> Result<()> {
             }
             Value::Void
         });
+        type ToEvent = fn(&[Value]) -> Option<LibraryEvent>;
+        fn index(args: &[Value]) -> Option<usize> {
+            match args.first() {
+                Some(Value::Number(i)) if *i >= 0.0 => Some(*i as usize),
+                _ => None,
+            }
+        }
+        let library: [(&str, ToEvent); 7] = [
+            ("add-folder-clicked", |_| Some(LibraryEvent::AddFolder)),
+            ("open-file-clicked", |_| Some(LibraryEvent::OpenFile)),
+            ("system-clicked", |a| index(a).map(LibraryEvent::System)),
+            ("view-clicked", |a| {
+                index(a).map(|i| {
+                    LibraryEvent::View(if i == 1 {
+                        LibraryView::List
+                    } else {
+                        LibraryView::Grid
+                    })
+                })
+            }),
+            ("search-clicked", |_| Some(LibraryEvent::Search)),
+            ("search-edited", |a| match a.first() {
+                Some(Value::String(s)) => Some(LibraryEvent::SearchEdited(s.to_string())),
+                _ => None,
+            }),
+            ("search-done", |_| Some(LibraryEvent::SearchDone)),
+        ];
+        for (name, to_event) in library {
+            let st = state.clone();
+            let _ = ui.set_callback(name, move |args| {
+                if let (Some(ev), Ok(mut st)) = (to_event(args), st.try_borrow_mut()) {
+                    st.library_events.push(ev);
+                }
+                Value::Void
+            });
+        }
     }
 
     let input_timer = slint::Timer::default();
@@ -217,6 +352,17 @@ pub fn run(platform: Platform) -> Result<()> {
         input_timer.start(slint::TimerMode::Repeated, INPUT_INTERVAL, move || {
             if let Some(ui) = weak.upgrade() {
                 input_tick(&mut st.borrow_mut(), &ui);
+                // The open dialog runs its own event loop, and Slint may
+                // draw meanwhile, which needs the state: ask with it free.
+                let pick = {
+                    let mut s = st.borrow_mut();
+                    s.pick_file
+                        .clone()
+                        .filter(|_| std::mem::take(&mut s.want_file))
+                };
+                if let Some(path) = pick.and_then(|pick| pick()) {
+                    open_file(&mut st.borrow_mut(), &ui, &path);
+                }
             }
         });
     }
@@ -256,19 +402,6 @@ pub fn run(platform: Platform) -> Result<()> {
             .map_err(|e| anyhow!("rendering notifier: {e:?}"))?;
     }
 
-    if let Some(want) = platform.autostart.map(|s| s.to_lowercase()) {
-        let found = state
-            .borrow()
-            .entries
-            .iter()
-            .position(|e| e.title.to_lowercase().contains(&want));
-        match found {
-            // Opened by the first input tick, once the window exists.
-            Some(i) => state.borrow_mut().clicked = Some(i),
-            None => log::warn!("autostart: no game title contains {want:?}"),
-        }
-    }
-
     ui.run()?;
     input_timer.stop();
     let mut st = state.borrow_mut();
@@ -290,9 +423,24 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let was = st.screen;
     let now = Instant::now();
     let frame = st.input.poll();
+    // A game file dropped on the window starts, in place of any running.
+    if let Some(path) = frame.dropped.first() {
+        open_file(st, ui, path);
+        st.nav.swallow(frame.codes.iter().map(String::as_str), now);
+    }
     let codes = || frame.codes.iter().map(String::as_str);
 
-    let mut actions = st.nav.update(codes(), frame.left_stick, now);
+    // While the search field has the keyboard, keys type into it: only Enter
+    // and Escape reach the menus. Controllers still move through the games.
+    let typing = st.screen == Screen::Library && st.browse.searching;
+    let nav_codes: Vec<&str> = codes()
+        .filter(|c| {
+            !typing
+                || !c.starts_with("Key:")
+                || matches!(*c, "Key:Return" | "Key:Keypad Enter" | "Key:Escape")
+        })
+        .collect();
+    let mut actions = st.nav.update(nav_codes, frame.left_stick, now);
     let (mut pad, hotkeys) = st.mapper.update(codes());
     pad.left_stick = frame.left_stick;
     pad.right_stick = frame.right_stick;
@@ -310,15 +458,8 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
 
     match st.screen {
         Screen::Library => {
-            let columns = skin::get_number(ui, "columns").max(1.0) as usize;
-            for a in &actions {
-                match a {
-                    NavAction::Accept => open = Some(st.selected),
-                    NavAction::Back | NavAction::Menu => {}
-                    dir => {
-                        st.selected = nav::grid_move(st.selected, st.entries.len(), columns, *dir)
-                    }
-                }
+            if let Some(i) = library_input(st, ui, &actions, &frame, now) {
+                open = Some(i);
             }
         }
         Screen::Playing => {
@@ -359,6 +500,10 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
             }
             if quit {
                 quit_to_library(st);
+                // It may have left a new picture.
+                st.pictures = None;
+                let keep = selected_location(st);
+                refresh_library(st, ui, keep);
             } else if resume {
                 if let Some(s) = st.session.as_mut()
                     && s.status() == Status::Paused
@@ -401,6 +546,157 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     skin::set_number_if_changed(ui, "selected", st.selected as f64);
     skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
     update_toasts(st, ui, now);
+    st.held = frame.codes.iter().cloned().collect();
+}
+
+/// The library screen's input: moving and opening, game folders, the view,
+/// the system filter and search. Returns the shown game to open, if any.
+fn library_input(
+    st: &mut State,
+    ui: &ComponentInstance,
+    actions: &[NavAction],
+    frame: &InputFrame,
+    now: Instant,
+) -> Option<usize> {
+    if let Some(scan) = &st.scan {
+        let (entries, done) = scan.poll();
+        if done {
+            st.scan = None;
+        }
+        match entries {
+            Some(entries) => show_entries(st, ui, entries),
+            // The status may say it's still looking.
+            None if done => refresh_library(st, ui, selected_location(st)),
+            None => {}
+        }
+    } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
+        st.folders_checked = now;
+        if st.folders.changed() {
+            st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+        }
+    }
+
+    // Buttons fire once per press. Keyboard letters don't while typing.
+    let typing = st.browse.searching;
+    let fresh = |code: &str| {
+        (!typing || !code.starts_with("Key:"))
+            && frame.codes.iter().any(|c| c == code)
+            && !st.held.contains(code)
+    };
+    let mut events = std::mem::take(&mut st.library_events);
+    let mut jump = None;
+    if fresh("Pad:Start") {
+        events.push(LibraryEvent::AddFolder);
+    }
+    if fresh("Pad:Back") || fresh("Key:V") {
+        events.push(LibraryEvent::View(match st.config.general.library_view {
+            LibraryView::Grid => LibraryView::List,
+            LibraryView::List => LibraryView::Grid,
+        }));
+    }
+    if fresh("Pad:West") || fresh("Key:F") {
+        let next = st.browse.next_filter();
+        events.push(LibraryEvent::System(next));
+    }
+    if fresh("Pad:North") || fresh("Key:/") {
+        events.push(LibraryEvent::Search);
+    }
+    if fresh("Key:O") {
+        events.push(LibraryEvent::OpenFile);
+    }
+    if fresh("Pad:LeftShoulder") || fresh("Key:PageUp") {
+        jump = Some(false);
+    }
+    if fresh("Pad:RightShoulder") || fresh("Key:PageDown") {
+        jump = Some(true);
+    }
+    if fresh("Pad:RightTrigger") || fresh("Key:Space") {
+        events.push(LibraryEvent::Favourite);
+    }
+
+    let keep = selected_location(st);
+    let mut refresh = false;
+    let mut open = None;
+    for a in actions {
+        match a {
+            NavAction::Accept if st.browse.searching => events.push(LibraryEvent::SearchDone),
+            // A in an empty library asks for a folder.
+            NavAction::Accept if st.entries.is_empty() && st.scan.is_none() => {
+                events.push(LibraryEvent::AddFolder)
+            }
+            NavAction::Accept if !st.browse.shown.is_empty() => open = Some(st.selected),
+            NavAction::Accept => {}
+            // B leaves the search and clears it.
+            NavAction::Back => {
+                if st.browse.searching || !st.browse.query.is_empty() {
+                    st.browse.query.clear();
+                    st.browse.searching = false;
+                    refresh = true;
+                }
+            }
+            NavAction::Menu => {}
+            dir => {
+                let columns = skin::get_number(ui, "columns").max(1.0) as usize;
+                st.selected = nav::grid_move(st.selected, st.browse.shown.len(), columns, *dir)
+            }
+        }
+    }
+    for ev in events {
+        match ev {
+            LibraryEvent::AddFolder => {
+                if st.folders.can_add() {
+                    log::info!("asking for a game folder");
+                    st.folders.add_folder();
+                }
+            }
+            LibraryEvent::System(i) if i < st.browse.systems.len() => {
+                st.browse.filter = i;
+                refresh = true;
+            }
+            LibraryEvent::System(_) => {}
+            LibraryEvent::View(view) => {
+                if st.config.general.library_view != view {
+                    st.config.general.library_view = view;
+                    skin::set(ui, "library-view", Value::Number(view as i32 as f64));
+                    if st.config_ok
+                        && let Err(e) = st.config.save(&st.paths.config_file)
+                    {
+                        log::warn!("cannot save {}: {e}", st.paths.config_file.display());
+                    }
+                }
+            }
+            LibraryEvent::Search => st.browse.searching = true,
+            LibraryEvent::SearchEdited(text) => {
+                st.browse.query = text;
+                refresh = true;
+            }
+            LibraryEvent::SearchDone => st.browse.searching = false,
+            LibraryEvent::OpenFile => st.want_file = true,
+            LibraryEvent::Favourite => {
+                if let Some(&i) = st.browse.shown.get(st.selected) {
+                    let (stem, title) = (st.entries[i].files_stem(), st.entries[i].title.clone());
+                    let now = st.played.toggle_favourite(&stem);
+                    let change = if now { "added to" } else { "removed from" };
+                    toast(st, format!("{title} {change} favourites"));
+                    refresh = true;
+                }
+            }
+        }
+    }
+    if refresh {
+        refresh_library(st, ui, keep);
+    }
+    skin::set_if_changed(ui, "searching", Value::Bool(st.browse.searching));
+    if let Some(forward) = jump {
+        st.selected = st.browse.jump(&st.entries, st.selected, forward);
+    }
+    open
+}
+
+/// Where the selected game is, to find it again after the list changes.
+fn selected_location(st: &State) -> Option<String> {
+    let &i = st.browse.shown.get(st.selected)?;
+    Some(st.entries[i].location.clone())
 }
 
 /// How long a notice stays on screen.
@@ -411,7 +707,7 @@ const TOAST_TIME: Duration = Duration::from_secs(3);
 fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
     let before = st.toasts.len();
     st.toasts.retain(|t| now.duration_since(t.at) < TOAST_TIME);
-    let mut changed = st.toasts.len() != before;
+    let mut changed = st.toasts.len() != before || std::mem::take(&mut st.toasts_added);
     if let Some(s) = st.session.as_mut() {
         let new = s.take_notices();
         changed |= !new.is_empty();
@@ -421,6 +717,15 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
         let texts: Vec<String> = st.toasts.iter().map(|t| t.text.clone()).collect();
         skin::set(ui, "toasts", skin::strings(&texts));
     }
+}
+
+/// Show a notice of the app's own for a few seconds.
+fn toast(st: &mut State, text: String) {
+    st.toasts.push(Notice {
+        text,
+        at: Instant::now(),
+    });
+    st.toasts_added = true;
 }
 
 /// Pause the game and show the menu.
@@ -469,18 +774,133 @@ fn suspend(st: &mut State) {
     }
 }
 
-/// Start library entry `i`.
+/// Work out what the library shows after the games, filter or search
+/// changed, and give it to the skin. The selection stays on the game at
+/// `keep` where it's still shown, else goes to the first.
+fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>) {
+    st.browse.refresh(&st.entries, &st.played);
+    st.selected = keep
+        .and_then(|loc| {
+            st.browse
+                .shown
+                .iter()
+                .position(|&i| st.entries[i].location == loc)
+        })
+        .unwrap_or(0);
+    let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
+    let games: Vec<Value> = st
+        .browse
+        .shown
+        .iter()
+        .map(|&i| {
+            let e = &st.entries[i];
+            let thumb = pictures.get(&e.files_stem()).cloned().unwrap_or_default();
+            skin::game(&e.title, e.system, thumb)
+        })
+        .collect();
+    skin::set(
+        ui,
+        "games",
+        Value::Model(ModelRc::new(VecModel::from(games))),
+    );
+    let folders = st.folders.as_ref();
+    let status = if !st.browse.shown.is_empty() {
+        ""
+    } else if !st.entries.is_empty() {
+        "No games match."
+    } else if st.scan.is_some() {
+        "Looking for games…"
+    } else if folders.folder_count() > 0 {
+        "No games in the game folders yet."
+    } else if folders.can_add() {
+        "Choose the folder your games are in."
+    } else {
+        "No game folders. List them under roms in config.toml, or pass them on the command line."
+    };
+    skin::set(ui, "library-status", Value::String(status.into()));
+    skin::set(ui, "can-add-folders", Value::Bool(folders.can_add()));
+    skin::set(ui, "can-open-files", Value::Bool(st.pick_file.is_some()));
+    skin::set(ui, "systems", skin::strings(&st.browse.systems));
+    skin::set(ui, "system-filter", Value::Number(st.browse.filter as f64));
+    skin::set(ui, "search", Value::String(st.browse.query.as_str().into()));
+    skin::set(
+        ui,
+        "library-view",
+        Value::Number(st.config.general.library_view as i32 as f64),
+    );
+    skin::set_number_if_changed(ui, "selected", st.selected as f64);
+}
+
+/// Show what a scan found, keeping the selection on the same game where it's
+/// still there. The first one also starts the autostart game.
+fn show_entries(st: &mut State, ui: &ComponentInstance, entries: Vec<Entry>) {
+    // Usually nothing changed (the scan after showing the last listing):
+    // leave the skin's grid alone then.
+    let same = !entries.is_empty()
+        && entries.len() == st.entries.len()
+        && entries
+            .iter()
+            .zip(&st.entries)
+            .all(|(a, b)| a.location == b.location && a.system == b.system && a.title == b.title);
+    if !same {
+        let keep = selected_location(st);
+        st.entries = entries;
+        refresh_library(st, ui, keep);
+    }
+    if let Some(want) = st.autostart.take() {
+        let found = st
+            .browse
+            .shown
+            .iter()
+            .position(|&i| st.entries[i].title.to_lowercase().contains(&want));
+        match found {
+            // Opened by the next input tick.
+            Some(i) => st.clicked = Some(i),
+            None => log::warn!("autostart: no game title contains {want:?}"),
+        }
+    }
+}
+
+/// Start shown game `i`.
 fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
-    let Some(entry) = st.entries.get(i) else {
+    let Some(entry) = st.browse.shown.get(i).map(|&e| st.entries[e].clone()) else {
         return;
     };
-    let session = match load(entry, &st.paths, &st.config) {
-        Ok(s) => s,
+    let read = st.folders.read(&entry.location).context("reading the file");
+    start_game(st, ui, &entry.name, &entry.title, read);
+}
+
+/// Start a game from a file outside the library: one dropped on the window.
+fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let read = std::fs::read(path).context("reading the file");
+    start_game(st, ui, &name, &name, read);
+}
+
+/// Start the game file `name` (`title` for messages), whose contents are
+/// `data`, in place of any game running.
+fn start_game(
+    st: &mut State,
+    ui: &ComponentInstance,
+    name: &str,
+    title: &str,
+    data: Result<Vec<u8>>,
+) {
+    let loaded = match data.and_then(|d| Ok(tessera_loader::load(name, d)?)) {
+        Ok(l) => l,
         Err(e) => {
-            log::error!("could not start {}: {e:#}", entry.path.display());
+            log::error!("could not start {name}: {e:#}");
+            toast(st, format!("Could not start {title}"));
             return;
         }
     };
+    // Named as its saves are: after the game inside its zip, if any.
+    st.played
+        .started(&tessera_session::storage::GameFiles::new(&loaded.file.name).stem);
+    let session = Session::new(loaded, st.paths.clone(), st.config.clone());
     log::info!(
         "playing {:?} on {} @ {:.4} fps",
         session.title(),
@@ -498,17 +918,6 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
     st.audio_fill.reset();
     // Start the render loop; the frame hook keeps it going.
     ui.window().request_redraw();
-}
-
-fn load(entry: &Entry, paths: &Paths, config: &Config) -> Result<Session> {
-    let name = entry
-        .path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let data = std::fs::read(&entry.path).context("reading the file")?;
-    let loaded = tessera_loader::load(name, data)?;
-    Ok(Session::new(loaded, paths.clone(), config.clone()))
 }
 
 /// Before Slint draws a frame: run the game up to now and draw its picture.
@@ -546,4 +955,25 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     if st.screen == Screen::Playing && st.clock.needs_redraw_requests() {
         window.request_redraw();
     }
+}
+
+/// Every game's newest picture (see [`library::pictures`]), decoded.
+fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
+    let start = Instant::now();
+    let pictures: HashMap<String, slint::Image> = library::pictures(paths)
+        .into_iter()
+        .filter_map(|(stem, path)| match slint::Image::load_from_path(&path) {
+            Ok(image) => Some((stem, image)),
+            Err(_) => {
+                log::warn!("cannot load the picture {}", path.display());
+                None
+            }
+        })
+        .collect();
+    log::info!(
+        "library: {} pictures loaded in {:.2}s",
+        pictures.len(),
+        start.elapsed().as_secs_f64()
+    );
+    pictures
 }

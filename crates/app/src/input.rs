@@ -12,6 +12,8 @@ pub struct InputFrame {
     pub left_stick: (f32, f32),
     pub right_stick: (f32, f32),
     pub triggers: (f32, f32),
+    /// Files dropped on the window since the last poll (desktop).
+    pub dropped: Vec<std::path::PathBuf>,
 }
 
 /// A platform's keyboards and controllers.

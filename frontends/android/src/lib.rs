@@ -1,9 +1,10 @@
 //! Tessera Android shell: sets up Slint's android-activity backend and runs
 //! the app from `crates/app`.
 //!
-//! Games are listed from `<volume>/ROMs/gb` and `<volume>/ROMs/gbc` on each
-//! storage volume (the layout ES-DE and most Android frontends use); reading
-//! them needs "All files access" (MANAGE_EXTERNAL_STORAGE).
+//! Games are listed from folders the user picks in the system's folder
+//! picker (Start in the library, or A when it's empty). The app keeps read
+//! access to each through the Storage Access Framework, so it needs no
+//! storage permission (`folders.rs`).
 //!
 //! Runs under `TesseraActivity` (`java/`), which keeps the app in immersive
 //! full screen. Build and install with `frontends/android/build-apk.ps1`;
@@ -20,6 +21,8 @@
 
 #[cfg(target_os = "android")]
 mod audio;
+#[cfg(target_os = "android")]
+mod folders;
 #[cfg(target_os = "android")]
 mod input;
 #[cfg(target_os = "android")]
@@ -67,7 +70,9 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("handing Slint the GPU device: {e}"))?;
     }
     tessera_app::run(tessera_app::Platform {
-        library_dirs: rom_dirs(),
+        folders: tessera_app::Folders::Platform(Box::new(folders::SafFolders::new(
+            app.clone(),
+        ))),
         paths,
         autostart,
         vsync: Some(vsync::Choreographer::get()),
@@ -80,17 +85,8 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
                 Box::new(tessera_app::NullAudio)
             }
         },
+        // Games come from the picked folders.
+        pick_file: None,
     })
 }
 
-/// `<volume>/ROMs/<system>` for every storage volume and supported system.
-#[cfg(target_os = "android")]
-fn rom_dirs() -> Vec<std::path::PathBuf> {
-    let volumes = std::fs::read_dir("/storage")
-        .map(|r| r.flatten().map(|e| e.path()).collect::<Vec<_>>())
-        .unwrap_or_default();
-    volumes
-        .iter()
-        .flat_map(|v| ["gb", "gbc"].map(|s| v.join("ROMs").join(s)))
-        .collect()
-}

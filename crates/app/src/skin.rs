@@ -67,6 +67,7 @@ const NUMBER: Kind = Kind::Property(ValueType::Number);
 const STRING: Kind = Kind::Property(ValueType::String);
 const MODEL: Kind = Kind::Property(ValueType::Model);
 const IMAGE: Kind = Kind::Property(ValueType::Image);
+const BOOL: Kind = Kind::Property(ValueType::Bool);
 
 /// Skin contract v1. `docs/skins.md` describes each name.
 pub const CONTRACT: &[Item] = &[
@@ -86,6 +87,21 @@ pub const CONTRACT: &[Item] = &[
     opt("columns", NUMBER),
     opt("tile-clicked", Kind::Callback),
     opt("menu-clicked", Kind::Callback),
+    opt("library-status", STRING),
+    opt("can-add-folders", BOOL),
+    opt("add-folder-clicked", Kind::Callback),
+    opt("can-open-files", BOOL),
+    opt("open-file-clicked", Kind::Callback),
+    opt("library-view", NUMBER),
+    opt("view-clicked", Kind::Callback),
+    opt("systems", MODEL),
+    opt("system-filter", NUMBER),
+    opt("system-clicked", Kind::Callback),
+    opt("search", STRING),
+    opt("searching", BOOL),
+    opt("search-clicked", Kind::Callback),
+    opt("search-edited", Kind::Callback),
+    opt("search-done", Kind::Callback),
 ];
 
 /// How a skin's `App` measures up against the contract.
@@ -190,11 +206,11 @@ fn check_version(ui: &ComponentInstance) {
 }
 
 /// A library entry as the skin's `Game` struct.
-pub fn game(title: &str, system: &str) -> Value {
+pub fn game(title: &str, system: &str, thumb: Image) -> Value {
     Value::Struct(Struct::from_iter([
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
-        ("thumb".to_string(), Value::Image(Image::default())),
+        ("thumb".to_string(), Value::Image(thumb)),
     ]))
 }
 
@@ -203,7 +219,11 @@ pub fn game(title: &str, system: &str) -> Value {
 /// reported clearly instead of as an empty library. False only when `games`
 /// exists but won't take the contract's `Game`.
 fn game_struct_matches(ui: &ComponentInstance) -> bool {
-    let sample = Value::Model(ModelRc::new(VecModel::from(vec![game("", "")])));
+    let sample = Value::Model(ModelRc::new(VecModel::from(vec![game(
+        "",
+        "",
+        Image::default(),
+    )])));
     if ui.set_property("games", sample).is_ok() {
         let _ = ui.set_property("games", Value::Model(ModelRc::default()));
         return true;
@@ -290,6 +310,13 @@ pub fn set_number_if_changed(ui: &ComponentInstance, name: &str, n: f64) {
     }
 }
 
+/// [`set`], unless the skin already has that value.
+pub fn set_if_changed(ui: &ComponentInstance, name: &str, value: Value) {
+    if ui.get_property(name).ok().as_ref() != Some(&value) {
+        set(ui, name, value);
+    }
+}
+
 /// A number property, or 0 if the skin lacks it.
 pub fn get_number(ui: &ComponentInstance, name: &str) -> f64 {
     match ui.get_property(name) {
@@ -346,7 +373,27 @@ mod tests {
         );
         assert_eq!(
             r.missing_optional,
-            ["game-title", "toasts", "columns", "menu-clicked"]
+            [
+                "game-title",
+                "toasts",
+                "columns",
+                "menu-clicked",
+                "library-status",
+                "can-add-folders",
+                "add-folder-clicked",
+                "can-open-files",
+                "open-file-clicked",
+                "library-view",
+                "view-clicked",
+                "systems",
+                "system-filter",
+                "system-clicked",
+                "search",
+                "searching",
+                "search-clicked",
+                "search-edited",
+                "search-done"
+            ]
         );
         assert_eq!(r.unknown, ["my-extra"]);
     }

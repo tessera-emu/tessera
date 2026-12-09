@@ -1,10 +1,11 @@
 //! Tessera desktop shell (Windows / Linux / macOS): sets up Slint's winit
 //! backend with wgpu and runs the app from `crates/app`.
 //!
-//! Usage: `tessera [folder...]`. Games are listed from the folders given,
-//! else from the current directory. `TESSERA_SKIN=file.slint` starts with
-//! that skin instead of the built-in one; `TESSERA_AUTOSTART=title` starts
-//! the first game whose title contains it.
+//! Usage: `tessera [folder...]`. Games are listed from the folders given and
+//! those under `roms` in the config file, and the list follows changes to
+//! them. `TESSERA_SKIN=file.slint` starts with that skin instead of the
+//! built-in one; `TESSERA_AUTOSTART=title` starts the first game whose title
+//! contains it.
 //!
 //! Config and saves: the platform's config and data folders (`%APPDATA%` on
 //! Windows), or one folder with `TESSERA_HOME`; the same places as the
@@ -21,15 +22,12 @@ mod platform_input;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use tessera_app::{AudioOutput, NullAudio, Paths, Platform, SkinSource};
+use tessera_app::{AudioOutput, Folders, NullAudio, Paths, Platform, SkinSource};
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    let mut library_dirs: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    if library_dirs.is_empty() {
-        library_dirs.push(PathBuf::from("."));
-    }
+    let game_dirs: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let skin = match std::env::var_os("TESSERA_SKIN") {
         Some(path) => SkinSource::File(path.into()),
         None => SkinSource::BuiltIn,
@@ -58,7 +56,7 @@ fn main() -> Result<()> {
     };
 
     tessera_app::run(Platform {
-        library_dirs,
+        folders: Folders::Dirs(game_dirs),
         paths: resolve_paths()?,
         skin,
         autostart: std::env::var("TESSERA_AUTOSTART").ok(),
@@ -68,7 +66,17 @@ fn main() -> Result<()> {
             platform_input::DesktopInput::new(&sdl).context("starting SDL for controllers")?,
         ),
         audio,
+        pick_file: Some(Box::new(pick_game_file)),
     })
+}
+
+/// The system's open dialog, for one game file.
+fn pick_game_file() -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Open a game")
+        .add_filter("Games", &["gb", "gbc", "zip"])
+        .add_filter("All files", &["*"])
+        .pick_file()
 }
 
 /// The output rate. SDL converts to whatever the device runs at.

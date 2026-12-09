@@ -15,6 +15,9 @@ use std::path::Path;
 
 use tessera_core::System;
 
+mod sha1;
+pub use sha1::sha1;
+
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
 pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
@@ -131,6 +134,46 @@ pub struct Loaded {
     pub file: GameFile,
 }
 
+/// What a game file is, found without starting it: for the library.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Identity {
+    pub kind: SystemKind,
+    /// The game's own file name: inside its zip, if it's in one. Saves and
+    /// states are named after it.
+    pub file_name: String,
+    /// The system's name as No-Intro uses it, such as `Game Boy Color` for
+    /// a game made for it that also plays on a Game Boy.
+    pub system: &'static str,
+    /// The title in the ROM header (short, often upper case); empty if
+    /// there is none.
+    pub header_title: String,
+    /// Hashes of the game itself (inside its zip, if any), as DAT files
+    /// list them.
+    pub crc32: u32,
+    pub sha1: [u8; 20],
+}
+
+/// Unpack and identify a game file, reading its header and hashing it.
+pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
+    let file = unpack(name, data)?;
+    let kind = SystemKind::from_file_name(&file.name).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
+    let (system, header_title) = match kind {
+        SystemKind::GameBoy => match tessera_gb::Header::parse(&file.data) {
+            Some(h) if h.is_color() => ("Game Boy Color", h.title),
+            Some(h) => ("Game Boy", h.title),
+            None => ("Game Boy", String::new()),
+        },
+    };
+    Ok(Identity {
+        kind,
+        file_name: file.name.clone(),
+        system,
+        header_title,
+        crc32: crc32fast::hash(&file.data),
+        sha1: sha1::sha1(&file.data),
+    })
+}
+
 /// Unpack, identify and build in one step.
 pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
     let file = unpack(name, data)?;
@@ -209,5 +252,27 @@ mod tests {
     #[test]
     fn extension_matching_is_case_insensitive() {
         assert_eq!(SystemKind::from_file_name("A.GBC"), Some(SystemKind::GameBoy));
+    }
+
+    #[test]
+    fn identify_reads_the_header_and_hashes_the_game() {
+        let mut rom = gb_rom(b"COLOURFUL");
+        rom[0x143] = 0x80;
+        rom[0x14D] = rom[0x134..=0x14C].iter().fold(0u8, |a, &b| a.wrapping_sub(b).wrapping_sub(1));
+        let plain = identify("Colourful.gbc", rom.clone()).unwrap();
+        assert_eq!(plain.system, "Game Boy Color");
+        assert_eq!(plain.header_title, "COLOURFUL");
+        assert_eq!(plain.crc32, crc32fast::hash(&rom));
+        assert_eq!(plain.sha1, sha1(&rom));
+        // Zipped, the hashes are the game's, not the zip's.
+        let zipped = identify("Colourful.zip", make_zip(&[("Inside.gbc", &rom)])).unwrap();
+        assert_eq!(zipped.file_name, "Inside.gbc");
+        assert_eq!(zipped, Identity { file_name: "Inside.gbc".into(), ..plain });
+
+        let grey = identify("Grey.gb", gb_rom(b"GREY")).unwrap();
+        assert_eq!((grey.system, grey.header_title.as_str()), ("Game Boy", "GREY"));
+        // A title ends at the first unprintable byte.
+        assert_eq!(identify("Odd.gb", gb_rom(b"ODD\tTITLE")).unwrap().header_title, "ODD");
+        assert!(matches!(identify("notes.zip", make_zip(&[("a.txt", b"hi")])), Err(LoadError::NoGameInArchive { .. })));
     }
 }
