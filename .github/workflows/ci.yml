@@ -19,7 +19,7 @@ jobs:
   # Docs-only changes (Markdown anywhere, or anything under docs/) skip the
   # builds. The jobs below still run and report success under their usual
   # names, because main's ruleset requires those checks by name; only their
-  # steps are skipped.
+  # steps are skipped, on an Ubuntu runner.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -53,7 +53,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # A docs-only run skips every step, so it takes a cheap Ubuntu runner
+    # instead of waiting for a macOS or Windows one; the check keeps its name.
+    runs-on: ${{ needs.changes.outputs.code == 'true' && matrix.os || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         if: needs.changes.outputs.code == 'true'
@@ -92,7 +94,7 @@ jobs:
     needs: changes
     # build-apk.ps1 drives the SDK's Windows tools (aapt2.exe, d8.bat, ...),
     # so CI builds the APK the same way a developer does.
-    runs-on: windows-latest
+    runs-on: ${{ needs.changes.outputs.code == 'true' && 'windows-latest' || 'ubuntu-latest' }}
     env:
       # The NDK used locally; r28+ links for 16 KB pages, which the script
       # checks. Pinned so the runner image's default NDK can't change it.
