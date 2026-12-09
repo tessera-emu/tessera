@@ -46,6 +46,7 @@ env_logger = "0.11"
 ash = "0.38"
 sdl3 = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+crc32fast = "1.5"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 png = "0.18"

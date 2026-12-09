@@ -12,8 +12,8 @@
 //! [`Platform::audio`]).
 
 use std::cell::RefCell;
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,6 +33,7 @@ pub mod gpu;
 pub mod input;
 pub mod library;
 mod pacing;
+mod played;
 pub mod skin;
 
 pub use audio::NullAudio;
@@ -47,6 +48,7 @@ use browse::Browse;
 use game_pass::GamePass;
 use library::Entry;
 use pacing::FrameClock;
+use played::Played;
 
 /// How often input is read and menus updated. Input runs on its own timer
 /// so menus respond while nothing is being redrawn.
@@ -84,6 +86,10 @@ pub struct Platform {
     /// session resamples each game's audio to its rate. [`NullAudio`] if
     /// the platform's output can't be opened.
     pub audio: Box<dyn AudioOutput>,
+    /// Ask the user for a game file to open (desktop: the system's open
+    /// dialog). Blocks until they choose; `None` if they cancel. Without
+    /// one, games come only from the library.
+    pub pick_file: Option<Box<dyn Fn() -> Option<PathBuf>>>,
 }
 
 /// The skin's `screen` property.
@@ -127,6 +133,10 @@ enum LibraryEvent {
     SearchEdited(String),
     /// The search was confirmed (Enter, or the on-screen keyboard's Done).
     SearchDone,
+    /// Mark or unmark the selected game as a favourite.
+    Favourite,
+    /// Ask for a game file to open.
+    OpenFile,
 }
 
 struct State {
@@ -140,6 +150,16 @@ struct State {
     autostart: Option<String>,
     /// What the library shows: filter, search, and which games pass.
     browse: Browse,
+    /// The newest picture of each game that has one, by
+    /// [`Entry::files_stem`]; loaded again when a game ends.
+    pictures: Option<HashMap<String, slint::Image>>,
+    /// When each game was last played, and favourites.
+    played: Played,
+    /// See [`Platform::pick_file`].
+    pick_file: Option<Rc<dyn Fn() -> Option<PathBuf>>>,
+    /// The user asked to open a file: the input timer asks for it once the
+    /// tick is over.
+    want_file: bool,
     /// Library controls used on the skin (touch, mouse) since the last
     /// input tick.
     library_events: Vec<LibraryEvent>,
@@ -203,8 +223,8 @@ pub fn run(platform: Platform) -> Result<()> {
     };
     // The last listing shows at once; the window comes up while the
     // folders are listed again.
-    let entries = library::cached(&platform.paths.library_cache).unwrap_or_default();
-    let scan = library::Scan::start(folders.clone(), platform.paths.library_cache.clone());
+    let entries = library::cached(&platform.paths).unwrap_or_default();
+    let scan = library::Scan::start(folders.clone(), platform.paths.clone());
 
     let ui = match skin::load(&platform.skin) {
         Ok(ui) => ui,
@@ -229,6 +249,10 @@ pub fn run(platform: Platform) -> Result<()> {
         folders_checked: Instant::now(),
         autostart: platform.autostart.map(|s| s.to_lowercase()),
         browse: Browse::default(),
+        pictures: None,
+        played: Played::load(&platform.paths.played),
+        pick_file: platform.pick_file.map(Rc::from),
+        want_file: false,
         library_events: Vec::new(),
         held: HashSet::new(),
         paths: platform.paths,
@@ -255,7 +279,15 @@ pub fn run(platform: Platform) -> Result<()> {
         let mut st = state.borrow_mut();
         // Silent until a game plays.
         st.audio.pause();
-        refresh_library(&mut st, &ui, None);
+        // Start on the game played last: A carries on with it.
+        let last = st.played.most_recent().map(str::to_string);
+        let keep = last.and_then(|stem| {
+            st.entries
+                .iter()
+                .find(|e| e.files_stem() == stem)
+                .map(|e| e.location.clone())
+        });
+        refresh_library(&mut st, &ui, keep);
     }
 
     // Optional in the skin contract (touch and mouse); the load check has
@@ -282,8 +314,9 @@ pub fn run(platform: Platform) -> Result<()> {
                 _ => None,
             }
         }
-        let library: [(&str, ToEvent); 6] = [
+        let library: [(&str, ToEvent); 7] = [
             ("add-folder-clicked", |_| Some(LibraryEvent::AddFolder)),
+            ("open-file-clicked", |_| Some(LibraryEvent::OpenFile)),
             ("system-clicked", |a| index(a).map(LibraryEvent::System)),
             ("view-clicked", |a| {
                 index(a).map(|i| {
@@ -319,6 +352,17 @@ pub fn run(platform: Platform) -> Result<()> {
         input_timer.start(slint::TimerMode::Repeated, INPUT_INTERVAL, move || {
             if let Some(ui) = weak.upgrade() {
                 input_tick(&mut st.borrow_mut(), &ui);
+                // The open dialog runs its own event loop, and Slint may
+                // draw meanwhile, which needs the state: ask with it free.
+                let pick = {
+                    let mut s = st.borrow_mut();
+                    s.pick_file
+                        .clone()
+                        .filter(|_| std::mem::take(&mut s.want_file))
+                };
+                if let Some(path) = pick.and_then(|pick| pick()) {
+                    open_file(&mut st.borrow_mut(), &ui, &path);
+                }
             }
         });
     }
@@ -379,6 +423,11 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let was = st.screen;
     let now = Instant::now();
     let frame = st.input.poll();
+    // A game file dropped on the window starts, in place of any running.
+    if let Some(path) = frame.dropped.first() {
+        open_file(st, ui, path);
+        st.nav.swallow(frame.codes.iter().map(String::as_str), now);
+    }
     let codes = || frame.codes.iter().map(String::as_str);
 
     // While the search field has the keyboard, keys type into it: only Enter
@@ -451,6 +500,10 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
             }
             if quit {
                 quit_to_library(st);
+                // It may have left a new picture.
+                st.pictures = None;
+                let keep = selected_location(st);
+                refresh_library(st, ui, keep);
             } else if resume {
                 if let Some(s) = st.session.as_mut()
                     && s.status() == Status::Paused
@@ -505,16 +558,21 @@ fn library_input(
     frame: &InputFrame,
     now: Instant,
 ) -> Option<usize> {
-    if let Some(entries) = st.scan.as_ref().and_then(|s| s.result()) {
-        st.scan = None;
-        show_entries(st, ui, entries);
-    } else if st.scan.is_none() && now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
+    if let Some(scan) = &st.scan {
+        let (entries, done) = scan.poll();
+        if done {
+            st.scan = None;
+        }
+        match entries {
+            Some(entries) => show_entries(st, ui, entries),
+            // The status may say it's still looking.
+            None if done => refresh_library(st, ui, selected_location(st)),
+            None => {}
+        }
+    } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
         st.folders_checked = now;
         if st.folders.changed() {
-            st.scan = Some(library::Scan::start(
-                st.folders.clone(),
-                st.paths.library_cache.clone(),
-            ));
+            st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
         }
     }
 
@@ -543,11 +601,17 @@ fn library_input(
     if fresh("Pad:North") || fresh("Key:/") {
         events.push(LibraryEvent::Search);
     }
+    if fresh("Key:O") {
+        events.push(LibraryEvent::OpenFile);
+    }
     if fresh("Pad:LeftShoulder") || fresh("Key:PageUp") {
         jump = Some(false);
     }
     if fresh("Pad:RightShoulder") || fresh("Key:PageDown") {
         jump = Some(true);
+    }
+    if fresh("Pad:RightTrigger") || fresh("Key:Space") {
+        events.push(LibraryEvent::Favourite);
     }
 
     let keep = selected_location(st);
@@ -607,6 +671,16 @@ fn library_input(
                 refresh = true;
             }
             LibraryEvent::SearchDone => st.browse.searching = false,
+            LibraryEvent::OpenFile => st.want_file = true,
+            LibraryEvent::Favourite => {
+                if let Some(&i) = st.browse.shown.get(st.selected) {
+                    let (stem, title) = (st.entries[i].files_stem(), st.entries[i].title.clone());
+                    let now = st.played.toggle_favourite(&stem);
+                    let change = if now { "added to" } else { "removed from" };
+                    toast(st, format!("{title} {change} favourites"));
+                    refresh = true;
+                }
+            }
         }
     }
     if refresh {
@@ -704,7 +778,7 @@ fn suspend(st: &mut State) {
 /// changed, and give it to the skin. The selection stays on the game at
 /// `keep` where it's still shown, else goes to the first.
 fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>) {
-    st.browse.refresh(&st.entries);
+    st.browse.refresh(&st.entries, &st.played);
     st.selected = keep
         .and_then(|loc| {
             st.browse
@@ -713,11 +787,16 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
                 .position(|&i| st.entries[i].location == loc)
         })
         .unwrap_or(0);
+    let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
     let games: Vec<Value> = st
         .browse
         .shown
         .iter()
-        .map(|&i| skin::game(&st.entries[i].title, st.entries[i].system))
+        .map(|&i| {
+            let e = &st.entries[i];
+            let thumb = pictures.get(&e.files_stem()).cloned().unwrap_or_default();
+            skin::game(&e.title, e.system, thumb)
+        })
         .collect();
     skin::set(
         ui,
@@ -740,6 +819,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
     };
     skin::set(ui, "library-status", Value::String(status.into()));
     skin::set(ui, "can-add-folders", Value::Bool(folders.can_add()));
+    skin::set(ui, "can-open-files", Value::Bool(st.pick_file.is_some()));
     skin::set(ui, "systems", skin::strings(&st.browse.systems));
     skin::set(ui, "system-filter", Value::Number(st.browse.filter as f64));
     skin::set(ui, "search", Value::String(st.browse.query.as_str().into()));
@@ -751,7 +831,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
     skin::set_number_if_changed(ui, "selected", st.selected as f64);
 }
 
-/// Show a finished scan, keeping the selection on the same game where it's
+/// Show what a scan found, keeping the selection on the same game where it's
 /// still there. The first one also starts the autostart game.
 fn show_entries(st: &mut State, ui: &ComponentInstance, entries: Vec<Entry>) {
     // Usually nothing changed (the scan after showing the last listing):
@@ -761,7 +841,7 @@ fn show_entries(st: &mut State, ui: &ComponentInstance, entries: Vec<Entry>) {
         && entries
             .iter()
             .zip(&st.entries)
-            .all(|(a, b)| a.location == b.location);
+            .all(|(a, b)| a.location == b.location && a.system == b.system && a.title == b.title);
     if !same {
         let keep = selected_location(st);
         st.entries = entries;
@@ -786,14 +866,41 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
     let Some(entry) = st.browse.shown.get(i).map(|&e| st.entries[e].clone()) else {
         return;
     };
-    let session = match load(st.folders.as_ref(), &entry, &st.paths, &st.config) {
-        Ok(s) => s,
+    let read = st.folders.read(&entry.location).context("reading the file");
+    start_game(st, ui, &entry.name, &entry.title, read);
+}
+
+/// Start a game from a file outside the library: one dropped on the window.
+fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let read = std::fs::read(path).context("reading the file");
+    start_game(st, ui, &name, &name, read);
+}
+
+/// Start the game file `name` (`title` for messages), whose contents are
+/// `data`, in place of any game running.
+fn start_game(
+    st: &mut State,
+    ui: &ComponentInstance,
+    name: &str,
+    title: &str,
+    data: Result<Vec<u8>>,
+) {
+    let loaded = match data.and_then(|d| Ok(tessera_loader::load(name, d)?)) {
+        Ok(l) => l,
         Err(e) => {
-            log::error!("could not start {}: {e:#}", entry.location);
-            toast(st, format!("Could not start {}", entry.title));
+            log::error!("could not start {name}: {e:#}");
+            toast(st, format!("Could not start {title}"));
             return;
         }
     };
+    // Named as its saves are: after the game inside its zip, if any.
+    st.played
+        .started(&tessera_session::storage::GameFiles::new(&loaded.file.name).stem);
+    let session = Session::new(loaded, st.paths.clone(), st.config.clone());
     log::info!(
         "playing {:?} on {} @ {:.4} fps",
         session.title(),
@@ -811,17 +918,6 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
     st.audio_fill.reset();
     // Start the render loop; the frame hook keeps it going.
     ui.window().request_redraw();
-}
-
-fn load(
-    folders: &dyn GameFolders,
-    entry: &Entry,
-    paths: &Paths,
-    config: &Config,
-) -> Result<Session> {
-    let data = folders.read(&entry.location).context("reading the file")?;
-    let loaded = tessera_loader::load(&entry.name, data)?;
-    Ok(Session::new(loaded, paths.clone(), config.clone()))
 }
 
 /// Before Slint draws a frame: run the game up to now and draw its picture.
@@ -859,4 +955,25 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     if st.screen == Screen::Playing && st.clock.needs_redraw_requests() {
         window.request_redraw();
     }
+}
+
+/// Every game's newest picture (see [`library::pictures`]), decoded.
+fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
+    let start = Instant::now();
+    let pictures: HashMap<String, slint::Image> = library::pictures(paths)
+        .into_iter()
+        .filter_map(|(stem, path)| match slint::Image::load_from_path(&path) {
+            Ok(image) => Some((stem, image)),
+            Err(_) => {
+                log::warn!("cannot load the picture {}", path.display());
+                None
+            }
+        })
+        .collect();
+    log::info!(
+        "library: {} pictures loaded in {:.2}s",
+        pictures.len(),
+        start.elapsed().as_secs_f64()
+    );
+    pictures
 }

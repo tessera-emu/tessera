@@ -85,6 +85,8 @@ impl GameFolders for SafFolders {
                     name: fields.next()?.to_string(),
                     folder: fields.next()?.to_string(),
                     location: fields.next()?.to_string(),
+                    size: fields.next()?.parse().ok()?,
+                    modified: fields.next()?.parse().ok()?,
                 })
             })
             .collect()

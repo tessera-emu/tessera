@@ -39,6 +39,38 @@ pub struct Header {
 }
 
 impl Header {
+    /// Read the header of `rom`, without checking its checksum: enough to
+    /// describe a file in a library. `None` if it's too short to have one.
+    pub fn parse(rom: &[u8]) -> Option<Self> {
+        if rom.len() < 0x150 {
+            return None;
+        }
+        // CGB titles are 15 bytes (0x143 is the CGB flag), older ones 16.
+        let title_bytes = &rom[0x134..0x144];
+        // Printable ASCII only: the title ends at the first other byte (0 pads
+        // it; on the Color the CGB flag follows it).
+        let end = title_bytes.iter().position(|b| !(0x20..0x7F).contains(b)).unwrap_or(title_bytes.len());
+        let title = String::from_utf8_lossy(&title_bytes[..end]).trim().to_string();
+
+        let cartridge_type = rom[0x147];
+        let ram_bytes = match (cartridge_type, rom[0x149]) {
+            // MBC2 has 512 half-bytes built in; the header says "no RAM".
+            (0x05 | 0x06, _) => 512,
+            (_, 0x02) => 8 * 1024,
+            (_, 0x03) => 32 * 1024,
+            (_, 0x04) => 128 * 1024,
+            (_, 0x05) => 64 * 1024,
+            _ => 0,
+        };
+        Some(Header { title, cartridge_type, rom_banks: 2u32 << rom[0x148].min(8), ram_bytes, cgb_flag: rom[0x143] })
+    }
+
+    /// Made for the Game Boy Color: only for it (`0xC0`), or for both
+    /// (`0x80`). No-Intro lists both kinds as Game Boy Color games.
+    pub fn is_color(&self) -> bool {
+        self.cgb_flag & 0x80 != 0
+    }
+
     pub fn mapper_name(&self) -> &'static str {
         match self.cartridge_type {
             0x00 => "ROM only",
@@ -227,23 +259,9 @@ impl Cartridge {
             return Err(CartridgeError::BadHeaderChecksum { expected: rom[0x14D], computed });
         }
 
-        let title_bytes = &rom[0x134..0x144];
-        let end = title_bytes.iter().position(|&b| b == 0 || b >= 0x80).unwrap_or(title_bytes.len());
-        let title = String::from_utf8_lossy(&title_bytes[..end]).trim().to_string();
-
-        let cartridge_type = rom[0x147];
-        let ram_bytes = match (cartridge_type, rom[0x149]) {
-            // MBC2 has 512 half-bytes built in; the header says "no RAM".
-            (0x05 | 0x06, _) => 512,
-            (_, 0x02) => 8 * 1024,
-            (_, 0x03) => 32 * 1024,
-            (_, 0x04) => 128 * 1024,
-            (_, 0x05) => 64 * 1024,
-            _ => 0,
-        };
-
-        let header =
-            Header { title, cartridge_type, rom_banks: 2u32 << rom[0x148].min(8), ram_bytes, cgb_flag: rom[0x143] };
+        let header = Header::parse(&rom).ok_or(CartridgeError::TooSmall(rom.len()))?;
+        let cartridge_type = header.cartridge_type;
+        let ram_bytes = header.ram_bytes;
         let mapper = match cartridge_type {
             0x01..=0x03 => {
                 Mapper::Mbc1 { rom_bank: 1, upper: 0, ram_enabled: false, mode: 0, multicart: Self::is_multicart(&rom) }

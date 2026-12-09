@@ -9,6 +9,7 @@ license.workspace = true
 tessera-core.workspace = true
 tessera-gb.workspace = true
 zip = { workspace = true }
+crc32fast.workspace = true
 
 
 [dev-dependencies]

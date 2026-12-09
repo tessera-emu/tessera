@@ -121,6 +121,8 @@ export component App inherits Window {
     in property <string> library-status;  // what to do when there are no games
     in property <bool> can-add-folders;
     callback add-folder-clicked;
+    in property <bool> can-open-files;
+    callback open-file-clicked;
     in property <int> library-view;       // 0 grid, 1 list
     callback view-clicked(int);
     in property <[string]> systems;       // the filter's choices, "All" first
@@ -146,6 +148,10 @@ export component App inherits Window {
             if can-add-folders : Chip {
                 label: "Add folder";
                 clicked => { root.add-folder-clicked(); }
+            }
+            if can-open-files : Chip {
+                label: "Open file";
+                clicked => { root.open-file-clicked(); }
             }
         }
         HorizontalLayout {
@@ -206,7 +212,9 @@ export component App inherits Window {
                 property <int> sel: root.selected;
                 property <length> row-h: library-view == 1 ? 52px : 256px;
                 property <int> rows: ceil(games.length / columns);
-                animate content-y { duration: 160ms; easing: ease-out; }
+                // No `animate content-y`: while it runs, Slint re-instantiates
+                // the rows ten times a frame (and logs "long callback/
+                // instantiation chain").
                 // Keep the selected row centred. Also on creation: the grid
                 // is rebuilt each time the library screen comes back.
                 function scroll-to-selected() {
@@ -254,7 +262,9 @@ export component App inherits Window {
             Hint { button: "X"; label: "System"; }
             Hint { button: "Select"; label: "Grid / list"; }
             Hint { button: "L / R"; label: "Letter"; }
+            if games.length > 0 : Hint { button: "R2"; label: "Favourite"; }
             if can-add-folders : Hint { button: "Start"; label: "Add folder"; }
+            if can-open-files : Hint { button: "O"; label: "Open file"; }
         }
     }
 

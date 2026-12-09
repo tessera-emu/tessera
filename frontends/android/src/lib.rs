@@ -85,6 +85,8 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
                 Box::new(tessera_app::NullAudio)
             }
         },
+        // Games come from the picked folders.
+        pick_file: None,
     })
 }
 

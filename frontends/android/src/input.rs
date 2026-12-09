@@ -215,6 +215,7 @@ impl InputSource for AndroidInput {
             left_stick: raw.left_stick,
             right_stick: raw.right_stick,
             triggers: raw.triggers,
+            dropped: Vec::new(),
         }
     }
 }

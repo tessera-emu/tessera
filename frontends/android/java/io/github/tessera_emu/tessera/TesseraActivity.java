@@ -123,8 +123,10 @@ public class TesseraActivity extends NativeActivity {
     }
 
     /** Every file in the game folders and in folders below them, down to
-     *  `depth` levels: one "name\tfolder\turi\n" line each, where folder is
-     *  the name of the folder it's in (empty directly in a game folder). A
+     *  `depth` levels: one "name\tfolder\turi\tsize\tmodified\n" line each,
+     *  where folder is the name of the folder it's in (empty directly in a
+     *  game folder) and modified is in milliseconds since 1970 (0 if the
+     *  provider doesn't say; so is an unknown size). A
      *  file reached through two picked folders (one inside the other) is
      *  listed once. */
     public String listFiles(int depth) {
@@ -144,6 +146,7 @@ public class TesseraActivity extends NativeActivity {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir);
         String[] columns = {
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+            Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED,
         };
         try (Cursor c = getContentResolver().query(children, columns, null, null, null)) {
             if (c == null) {
@@ -164,7 +167,9 @@ public class TesseraActivity extends NativeActivity {
                     }
                 } else {
                     out.append(name).append('\t').append(dirName).append('\t')
-                            .append(DocumentsContract.buildDocumentUriUsingTree(tree, id)).append('\n');
+                            .append(DocumentsContract.buildDocumentUriUsingTree(tree, id))
+                            .append('\t').append(c.isNull(3) ? 0 : c.getLong(3))
+                            .append('\t').append(c.isNull(4) ? 0 : c.getLong(4)).append('\n');
                 }
             }
         } catch (Exception e) {

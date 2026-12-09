@@ -1,6 +1,7 @@
 //! The desktop's input source: keys from the window (winit, through
 //! Slint's winit hook) and controllers from SDL3 (gamepad mappings, rumble).
-//! Both become the session's input codes.
+//! Both become the session's input codes; files dropped on the window come
+//! along with them.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -20,6 +21,8 @@ struct Keys {
     held: HashMap<KeyCode, String>,
     /// Keys pressed since the last poll, so a quick tap still counts.
     pressed: BTreeSet<String>,
+    /// Files dropped on the window since the last poll.
+    dropped: Vec<std::path::PathBuf>,
 }
 
 pub struct DesktopInput {
@@ -67,6 +70,7 @@ impl InputSource for DesktopInput {
                 // Keys released while the window is in the background never
                 // report their release.
                 WindowEvent::Focused(false) => keys.held.clear(),
+                WindowEvent::DroppedFile(path) => keys.dropped.push(path.clone()),
                 _ => {}
             }
             EventResult::Propagate
@@ -86,6 +90,7 @@ impl InputSource for DesktopInput {
         let (pad_codes, analog) = self.pads.poll(&self.events.keyboard_state());
         let mut keys = self.keys.borrow_mut();
         let pressed = std::mem::take(&mut keys.pressed);
+        let dropped = std::mem::take(&mut keys.dropped);
         let key_codes: BTreeSet<String> = keys.held.values().cloned().chain(pressed).collect();
         InputFrame {
             // SDL's keyboard state is empty without an SDL window; keys come
@@ -98,6 +103,7 @@ impl InputSource for DesktopInput {
             left_stick: analog.left_stick,
             right_stick: analog.right_stick,
             triggers: analog.triggers,
+            dropped,
         }
     }
 

@@ -66,7 +66,17 @@ fn main() -> Result<()> {
             platform_input::DesktopInput::new(&sdl).context("starting SDL for controllers")?,
         ),
         audio,
+        pick_file: Some(Box::new(pick_game_file)),
     })
+}
+
+/// The system's open dialog, for one game file.
+fn pick_game_file() -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Open a game")
+        .add_filter("Games", &["gb", "gbc", "zip"])
+        .add_filter("All files", &["*"])
+        .pick_file()
 }
 
 /// The output rate. SDL converts to whatever the device runs at.

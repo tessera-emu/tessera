@@ -90,6 +90,8 @@ pub const CONTRACT: &[Item] = &[
     opt("library-status", STRING),
     opt("can-add-folders", BOOL),
     opt("add-folder-clicked", Kind::Callback),
+    opt("can-open-files", BOOL),
+    opt("open-file-clicked", Kind::Callback),
     opt("library-view", NUMBER),
     opt("view-clicked", Kind::Callback),
     opt("systems", MODEL),
@@ -204,11 +206,11 @@ fn check_version(ui: &ComponentInstance) {
 }
 
 /// A library entry as the skin's `Game` struct.
-pub fn game(title: &str, system: &str) -> Value {
+pub fn game(title: &str, system: &str, thumb: Image) -> Value {
     Value::Struct(Struct::from_iter([
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
-        ("thumb".to_string(), Value::Image(Image::default())),
+        ("thumb".to_string(), Value::Image(thumb)),
     ]))
 }
 
@@ -217,7 +219,11 @@ pub fn game(title: &str, system: &str) -> Value {
 /// reported clearly instead of as an empty library. False only when `games`
 /// exists but won't take the contract's `Game`.
 fn game_struct_matches(ui: &ComponentInstance) -> bool {
-    let sample = Value::Model(ModelRc::new(VecModel::from(vec![game("", "")])));
+    let sample = Value::Model(ModelRc::new(VecModel::from(vec![game(
+        "",
+        "",
+        Image::default(),
+    )])));
     if ui.set_property("games", sample).is_ok() {
         let _ = ui.set_property("games", Value::Model(ModelRc::default()));
         return true;
@@ -375,6 +381,8 @@ mod tests {
                 "library-status",
                 "can-add-folders",
                 "add-folder-clicked",
+                "can-open-files",
+                "open-file-clicked",
                 "library-view",
                 "view-clicked",
                 "systems",

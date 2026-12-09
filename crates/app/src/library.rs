@@ -4,15 +4,18 @@
 //! ([`GameFolders`]): plain folders on desktop ([`DirFolders`]), folders the
 //! user picked through the Storage Access Framework on Android. Listing runs
 //! on a background thread ([`Scan`]): a big collection through Android's
-//! document API takes seconds. Thumbnails, metadata and a database come with
-//! the rest of the library milestone.
+//! document API takes seconds. The scan then reads each game once, for its
+//! header and hashes ([`Id`]), and keeps what it found for the next run.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use tessera_session::storage::Paths;
 
 /// How many folder levels below a game folder are searched: enough for
 /// `roms/gb/Tetris.gb` and `roms/Nintendo/Game Boy/Tetris.gb`.
@@ -29,6 +32,11 @@ pub struct FoundFile {
     /// Where it is, in the platform's terms (a path, a document URI). Only
     /// ever handed back to [`GameFolders::read`].
     pub location: String,
+    /// Its size in bytes and when it was last changed (milliseconds since
+    /// 1970; 0 if unknown). A file whose size or time changes is read
+    /// again.
+    pub size: u64,
+    pub modified: u64,
 }
 
 /// The folders games are listed from, and how their files are read. Shared
@@ -151,11 +159,20 @@ fn walk(dir: &Path, folder: &str, depth: usize, files: &mut Vec<FoundFile>, seen
             if depth > 0 {
                 walk(&path, &name, depth - 1, files, seen);
             }
-        } else if let Ok(location) = path.into_os_string().into_string() {
+        } else {
+            let meta = std::fs::metadata(&path).ok();
+            let Ok(location) = path.into_os_string().into_string() else {
+                continue;
+            };
             files.push(FoundFile {
                 name,
                 folder: folder.to_string(),
                 location,
+                size: meta.as_ref().map_or(0, std::fs::Metadata::len),
+                modified: meta
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as u64),
             });
         }
     }
@@ -168,34 +185,309 @@ pub struct Entry {
     pub name: String,
     /// Where it is; see [`FoundFile::location`].
     pub location: String,
+    /// From the DAT entry the game matches, else from the file name; tags
+    /// such as `(World)` dropped either way.
     pub title: String,
+    /// The system's name; empty while a zip hasn't been looked into yet.
     pub system: &'static str,
+    /// The file's size and modification time, as listed.
+    pub size: u64,
+    pub modified: u64,
+    /// What reading the file found, once it has been read.
+    pub id: Option<Id>,
 }
 
-/// Every game in `folders`, sorted by title. A file found twice (through
-/// overlapping folders) is listed once.
+impl Entry {
+    /// The stem the game's saves, states and screenshots are named with.
+    pub fn files_stem(&self) -> String {
+        let name = self.id.as_ref().map_or(&self.name, |id| &id.file_name);
+        tessera_session::storage::GameFiles::new(name).stem
+    }
+}
+
+/// The newest picture of each game, by [`Entry::files_stem`]: the one saved
+/// with a save state (the automatic state's shows where the game was left)
+/// or a screenshot.
+pub fn pictures(paths: &Paths) -> HashMap<String, PathBuf> {
+    let mut newest: HashMap<String, (SystemTime, PathBuf)> = HashMap::new();
+    for dir in [&paths.states, &paths.screenshots] {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let name = entry.file_name();
+            let Some(stem) = name
+                .to_str()
+                .and_then(tessera_session::storage::picture_stem)
+            else {
+                continue;
+            };
+            let t = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            if newest.get(stem).is_none_or(|(old, _)| t > *old) {
+                newest.insert(stem.to_string(), (t, entry.path()));
+            }
+        }
+    }
+    newest.into_iter().map(|(s, (_, p))| (s, p)).collect()
+}
+
+/// What reading a game found: its hashes and header.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Id {
+    /// Of the game itself (inside its zip, if any).
+    pub crc32: u32,
+    pub sha1: [u8; 20],
+    /// The game's own file name, inside its zip if it's in one. Saves,
+    /// states and screenshots are named after it.
+    pub file_name: String,
+    /// The title in the ROM header; often short and upper case.
+    pub header_title: String,
+    /// The game's name in a DAT file that lists it, such as
+    /// `Tetris (World) (Rev 1)`.
+    pub dat_name: Option<String>,
+}
+
+/// What reading a file found, kept between runs in
+/// [`Paths::library_ids`].
+#[derive(Clone, Debug, PartialEq)]
+struct Known {
+    /// The file's size and modification time then: if either changes, it's
+    /// read again.
+    size: u64,
+    modified: u64,
+    /// `None`: not a game (a zip of something else).
+    game: Option<(&'static str, Id)>,
+}
+
+/// The system names [`Known`] can hold.
+const SYSTEMS: [&str; 2] = ["Game Boy", "Game Boy Color"];
+
+/// How many threads read games at once.
+const READERS: usize = 4;
+
+/// Every game in `folders`, sorted by title and read through. A file found
+/// twice (through overlapping folders) is listed once.
 pub fn scan(folders: &dyn GameFolders) -> Vec<Entry> {
-    scan_and_keep(folders, None)
+    let mut last = Vec::new();
+    run(folders, None, &mut |entries, _| {
+        last = entries;
+        true
+    });
+    last
 }
 
-/// [`scan`], also saving what was found to `cache` for [`cached`].
-fn scan_and_keep(folders: &dyn GameFolders, cache: Option<&Path>) -> Vec<Entry> {
+/// List `folders`, then read every game not read before, handing the
+/// library to `send` along the way: first as listed, then about every two
+/// seconds while reading, then once more when done (`true`). Stops when
+/// `send` returns false. With `paths`, the listing and what reading found
+/// are kept for [`cached`] and the next run, and DATs in `paths.dats` are
+/// used along with those in the game folders.
+fn run(
+    folders: &dyn GameFolders,
+    paths: Option<&Paths>,
+    send: &mut dyn FnMut(Vec<Entry>, bool) -> bool,
+) {
     let start = Instant::now();
     let files = folders.list();
     let found = files.len();
-    if let Some(cache) = cache
-        && let Err(e) = save_cache(cache, &files)
+    if let Some(p) = paths
+        && let Err(e) = save_list(&p.library_cache, &files)
     {
-        log::warn!("cannot save the library to {}: {e}", cache.display());
+        log::warn!(
+            "cannot save the library to {}: {e}",
+            p.library_cache.display()
+        );
     }
-    let entries = games(files);
+    let dat_files: Vec<FoundFile> = files.iter().filter(|f| is_dat(&f.name)).cloned().collect();
+    let mut known = paths.map(|p| load_ids(&p.library_ids)).unwrap_or_default();
+    let mut entries = games(files);
+    let mut gone = vec![false; entries.len()];
+    let mut todo = Vec::new();
+    for (i, e) in entries.iter_mut().enumerate() {
+        match known.get(&e.location) {
+            Some(k) if k.size == e.size && k.modified == e.modified => gone[i] = !apply(e, k),
+            _ => todo.push(i),
+        }
+    }
     log::info!(
-        "library: {} games ({found} files in {} folders) in {:.2}s",
+        "library: {} games ({found} files in {} folders) in {:.2}s; {} to read",
         entries.len(),
         folders.folder_count(),
-        start.elapsed().as_secs_f64()
+        start.elapsed().as_secs_f64(),
+        todo.len()
     );
-    entries
+    if !send(shown(&entries, &gone), false) {
+        return;
+    }
+
+    // Match what was read before against the DATs as they are now: one may
+    // have been added or updated.
+    let dats = load_dats(folders, &dat_files, paths.map(|p| p.dats.as_path()));
+    let mut changed = !todo.is_empty();
+    for e in &mut entries {
+        if let Some(k) = known.get_mut(&e.location)
+            && let Some((_, id)) = &mut k.game
+        {
+            let dat_name = dats.get(&id.sha1).cloned();
+            if id.dat_name != dat_name {
+                id.dat_name = dat_name;
+                changed = true;
+                if k.size == e.size && k.modified == e.modified {
+                    apply(e, k);
+                }
+            }
+        }
+    }
+
+    if !todo.is_empty() {
+        let reading = Instant::now();
+        let mut last_sent = Instant::now();
+        let mut read = 0;
+        // Several at once: through Android's document API, opening a file
+        // takes longer than reading it.
+        let jobs: Vec<(usize, String, String)> = todo
+            .iter()
+            .map(|&i| (i, entries[i].name.clone(), entries[i].location.clone()))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let finished = std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            for _ in 0..READERS {
+                let (tx, jobs, next, stop) = (tx.clone(), &jobs, &next, &stop);
+                s.spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let Some((i, name, location)) =
+                            jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                        else {
+                            break;
+                        };
+                        if tx.send((*i, read_one(folders, name, location))).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            for (i, result) in rx {
+                // Unreadable for now (gone since the listing?): next time.
+                let Some((mut game, bytes)) = result else {
+                    continue;
+                };
+                read += bytes;
+                if let Some((_, id)) = &mut game {
+                    id.dat_name = dats.get(&id.sha1).cloned();
+                }
+                let e = &mut entries[i];
+                let k = Known {
+                    size: e.size,
+                    modified: e.modified,
+                    game,
+                };
+                gone[i] = !apply(e, &k);
+                known.insert(e.location.clone(), k);
+                if last_sent.elapsed() >= Duration::from_secs(2) {
+                    last_sent = Instant::now();
+                    if let Some(p) = paths {
+                        save_ids(&p.library_ids, &known);
+                    }
+                    if !send(shown(&entries, &gone), false) {
+                        stop.store(true, Ordering::Relaxed);
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+        if !finished {
+            return;
+        }
+        log::info!(
+            "library: read {} files ({} MB) in {:.2}s",
+            todo.len(),
+            read / 1_000_000,
+            reading.elapsed().as_secs_f64()
+        );
+    }
+    if let Some(p) = paths {
+        // Forget files that are gone.
+        let listed: HashSet<&str> = entries.iter().map(|e| e.location.as_str()).collect();
+        let before = known.len();
+        known.retain(|loc, _| listed.contains(loc.as_str()));
+        if changed || known.len() != before {
+            save_ids(&p.library_ids, &known);
+        }
+    }
+    send(shown(&entries, &gone), true);
+}
+
+/// The entries not `gone`, sorted by title (a DAT may have renamed some).
+fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
+    let mut shown: Vec<Entry> = entries
+        .iter()
+        .zip(gone)
+        .filter(|(_, g)| !**g)
+        .map(|(e, _)| e.clone())
+        .collect();
+    shown.sort_by_cached_key(|e| e.title.to_lowercase());
+    shown
+}
+
+/// Read and identify one file: what it is (`None`: not a game) and its
+/// size. `None` if it can't be read.
+fn read_one(
+    folders: &dyn GameFolders,
+    name: &str,
+    location: &str,
+) -> Option<(Option<(&'static str, Id)>, usize)> {
+    let data = match folders.read(location) {
+        Ok(d) => d,
+        Err(err) => {
+            log::warn!("cannot read {location}: {err}");
+            return None;
+        }
+    };
+    let bytes = data.len();
+    let game = match tessera_loader::identify(name, data) {
+        Ok(id) => Some((
+            id.system,
+            Id {
+                crc32: id.crc32,
+                sha1: id.sha1,
+                file_name: id.file_name,
+                header_title: id.header_title,
+                dat_name: None,
+            },
+        )),
+        Err(err) => {
+            log::info!("not a game: {location} ({err})");
+            None
+        }
+    };
+    Some((game, bytes))
+}
+
+/// Fill in `e` from what reading it found. False if it isn't a game.
+fn apply(e: &mut Entry, k: &Known) -> bool {
+    match &k.game {
+        Some((system, id)) => {
+            e.system = system;
+            if let Some(title) = id
+                .dat_name
+                .as_deref()
+                .map(clean_title)
+                .or_else(|| file_title(&e.name))
+            {
+                e.title = title;
+            }
+            e.id = Some(id.clone());
+            true
+        }
+        None => false,
+    }
 }
 
 /// The games among `files`, sorted by title, each listed once.
@@ -206,33 +498,210 @@ fn games(files: Vec<FoundFile>) -> Vec<Entry> {
         .filter(|f| locations.insert(f.location.clone()))
         .filter_map(probe)
         .collect();
-    entries.sort_by_key(|e| e.title.to_lowercase());
+    entries.sort_by_cached_key(|e| e.title.to_lowercase());
     entries
 }
 
-/// The files the last scan found: one `name\tfolder\tlocation` line each.
-/// Names with tabs or line breaks aren't listed by any platform.
-fn save_cache(path: &Path, files: &[FoundFile]) -> io::Result<()> {
+fn is_dat(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".dat")
+}
+
+/// Every game the DATs list, by SHA-1: from the DAT files among the game
+/// folders' `files` and in `dir`.
+fn load_dats(
+    folders: &dyn GameFolders,
+    files: &[FoundFile],
+    dir: Option<&Path>,
+) -> HashMap<[u8; 20], String> {
+    let start = Instant::now();
+    let mut texts: Vec<(String, io::Result<Vec<u8>>)> = files
+        .iter()
+        .map(|f| (f.name.clone(), folders.read(&f.location)))
+        .collect();
+    if let Some(Ok(read)) = dir.map(std::fs::read_dir) {
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_dat(&name) {
+                texts.push((name, std::fs::read(entry.path())));
+            }
+        }
+    }
+    let mut games = HashMap::new();
+    for (name, data) in &texts {
+        let listed = match data {
+            Ok(data) => parse_dat(&String::from_utf8_lossy(data)),
+            Err(e) => {
+                log::warn!("cannot read the DAT {name}: {e}");
+                continue;
+            }
+        };
+        if listed.is_empty() {
+            log::warn!("{name}: no games found; only Logiqx XML DATs (No-Intro's) are read");
+        }
+        games.extend(listed);
+    }
+    if !texts.is_empty() {
+        log::info!(
+            "library: {} games in {} DATs, read in {:.2}s",
+            games.len(),
+            texts.len(),
+            start.elapsed().as_secs_f64()
+        );
+    }
+    games
+}
+
+/// The games a Logiqx XML DAT lists (No-Intro's, Redump's): each ROM's
+/// SHA-1 with its game's name.
+fn parse_dat(text: &str) -> Vec<([u8; 20], String)> {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else {
+        return Vec::new();
+    };
+    let mut games = Vec::new();
+    for game in doc
+        .descendants()
+        .filter(|n| n.has_tag_name("game") || n.has_tag_name("machine"))
+    {
+        let Some(name) = game.attribute("name") else {
+            continue;
+        };
+        for rom in game.children().filter(|n| n.has_tag_name("rom")) {
+            if let Some(sha1) = rom.attribute("sha1").and_then(parse_sha1) {
+                games.push((sha1, name.to_string()));
+            }
+        }
+    }
+    games
+}
+
+fn parse_sha1(hex: &str) -> Option<[u8; 20]> {
+    if hex.len() != 40 {
+        return None;
+    }
+    let mut digest = [0u8; 20];
+    for (i, b) in digest.iter_mut().enumerate() {
+        *b = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(digest)
+}
+
+/// The files the last scan found: one `name\tfolder\tlocation\tsize\tmodified`
+/// line each. Names with tabs or line breaks aren't listed by any platform.
+fn save_list(path: &Path, files: &[FoundFile]) -> io::Result<()> {
     let mut text = String::new();
     for f in files {
-        for field in [&f.name, &f.folder, &f.location] {
-            text.push_str(field);
-            text.push('\t');
-        }
-        text.pop();
+        let (size, modified) = (f.size.to_string(), f.modified.to_string());
+        text.push_str(
+            &[&f.name, &f.folder, &f.location, &size, &modified]
+                .map(String::as_str)
+                .join("\t"),
+        );
         text.push('\n');
     }
+    write(path, &text)
+}
+
+fn write(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     tessera_session::storage::write_atomic(path, text.as_bytes())
 }
 
-/// The games the last scan found, from `cache`; `None` if there is none.
-/// Shown at start while the folders are listed again: on Android that takes
-/// seconds.
-pub fn cached(cache: &Path) -> Option<Vec<Entry>> {
-    let text = std::fs::read_to_string(cache).ok()?;
+/// The first line of [`Paths::library_ids`]. Change it when what's kept
+/// changes (a new field, a fix in identifying): every file is then read
+/// again.
+const IDS_VERSION: &str = "tessera library ids 1";
+
+/// A text field for a tab-separated line.
+fn field(s: &str) -> String {
+    s.replace(['\t', '\n', '\r'], "_")
+}
+
+/// [`IDS_VERSION`], then a line per file read:
+/// `location size modified system crc32 sha1 file-name header-title dat-name`,
+/// tab-separated. The system is `-` for a file that isn't a game, and the
+/// rest are empty; so is the DAT name when no DAT lists the game.
+fn save_ids(path: &Path, known: &HashMap<String, Known>) {
+    let mut text = format!("{IDS_VERSION}\n");
+    for (loc, k) in known {
+        let rest = match &k.game {
+            Some((system, id)) => {
+                let sha1: String = id.sha1.iter().map(|b| format!("{b:02x}")).collect();
+                format!(
+                    "{system}\t{:08x}\t{sha1}\t{}\t{}\t{}",
+                    id.crc32,
+                    field(&id.file_name),
+                    field(&id.header_title),
+                    field(id.dat_name.as_deref().unwrap_or(""))
+                )
+            }
+            None => "-\t\t\t\t\t".to_string(),
+        };
+        text.push_str(&format!("{loc}\t{}\t{}\t{rest}\n", k.size, k.modified));
+    }
+    if let Err(e) = write(path, &text) {
+        log::warn!("cannot save {}: {e}", path.display());
+    }
+}
+
+fn load_ids(path: &Path) -> HashMap<String, Known> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let mut lines = text.lines();
+    // Another version: read everything again.
+    if lines.next() != Some(IDS_VERSION) {
+        return HashMap::new();
+    }
+    lines
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            let [
+                loc,
+                size,
+                modified,
+                system,
+                crc32,
+                sha1,
+                file_name,
+                title,
+                dat_name,
+            ] = f[..]
+            else {
+                return None;
+            };
+            let game = if system == "-" {
+                None
+            } else {
+                let id = Id {
+                    crc32: u32::from_str_radix(crc32, 16).ok()?,
+                    sha1: parse_sha1(sha1)?,
+                    file_name: file_name.to_string(),
+                    header_title: title.to_string(),
+                    dat_name: (!dat_name.is_empty()).then(|| dat_name.to_string()),
+                };
+                Some((SYSTEMS.into_iter().find(|s| *s == system)?, id))
+            };
+            let k = Known {
+                size: size.parse().ok()?,
+                modified: modified.parse().ok()?,
+                game,
+            };
+            Some((loc.to_string(), k))
+        })
+        .collect()
+}
+
+/// The games the last scan found, as it left them; `None` if there's no
+/// record of one. Shown at start while the folders are listed again: on
+/// Android that takes seconds.
+pub fn cached(paths: &Paths) -> Option<Vec<Entry>> {
+    let text = std::fs::read_to_string(&paths.library_cache).ok()?;
     let files = text
         .lines()
         .filter_map(|line| {
@@ -241,35 +710,54 @@ pub fn cached(cache: &Path) -> Option<Vec<Entry>> {
                 name: fields.next()?.to_string(),
                 folder: fields.next()?.to_string(),
                 location: fields.next()?.to_string(),
+                size: fields.next()?.parse().ok()?,
+                modified: fields.next()?.parse().ok()?,
             })
         })
         .collect();
-    Some(games(files))
+    let known = load_ids(&paths.library_ids);
+    let mut entries = games(files);
+    entries.retain_mut(|e| match known.get(&e.location) {
+        Some(k) if k.size == e.size && k.modified == e.modified => apply(e, k),
+        _ => true,
+    });
+    entries.sort_by_cached_key(|e| e.title.to_lowercase());
+    Some(entries)
 }
 
 /// A [`scan`] running on its own thread.
-pub struct Scan(mpsc::Receiver<Vec<Entry>>);
+pub struct Scan(mpsc::Receiver<(Vec<Entry>, bool)>);
 
 impl Scan {
-    /// Scan `folders`, saving the result to `cache`.
-    pub fn start(folders: Arc<dyn GameFolders>, cache: PathBuf) -> Self {
+    /// Scan `folders`, keeping what it finds in `paths`.
+    pub fn start(folders: Arc<dyn GameFolders>, paths: Paths) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("library scan".into())
             .spawn(move || {
-                let _ = tx.send(scan_and_keep(folders.as_ref(), Some(&cache)));
+                run(folders.as_ref(), Some(&paths), &mut |entries, done| {
+                    tx.send((entries, done)).is_ok()
+                });
             })
             .expect("starting the library scan");
         Self(rx)
     }
 
-    /// The games, once the scan is done. A scan that died gives an empty
-    /// list.
-    pub fn result(&self) -> Option<Vec<Entry>> {
-        match self.0.try_recv() {
-            Ok(entries) => Some(entries),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Vec::new()),
+    /// The latest library the scan has sent since the last call, if any,
+    /// and whether the scan is done. A scan that died is done.
+    pub fn poll(&self) -> (Option<Vec<Entry>>, bool) {
+        let mut latest = None;
+        loop {
+            match self.0.try_recv() {
+                Ok((entries, done)) => {
+                    latest = Some(entries);
+                    if done {
+                        return (latest, true);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return (latest, false),
+                Err(mpsc::TryRecvError::Disconnected) => return (latest, true),
+            }
         }
     }
 }
@@ -304,13 +792,20 @@ fn probe(file: FoundFile) -> Option<Entry> {
         },
         None => return None,
     };
-    let stem = Path::new(&file.name).file_stem()?.to_str()?;
     Some(Entry {
-        title: clean_title(stem),
+        title: file_title(&file.name)?,
         system,
         name: file.name,
         location: file.location,
+        size: file.size,
+        modified: file.modified,
+        id: None,
     })
+}
+
+/// A title from a file name: `Tetris (World).gb` → `Tetris`.
+fn file_title(name: &str) -> Option<String> {
+    Some(clean_title(Path::new(name).file_stem()?.to_str()?))
 }
 
 /// "Aladdin (U) [S][!]" → "Aladdin": drop No-Intro/GoodTools tags.
@@ -339,8 +834,25 @@ mod tests {
         for f in files {
             let path = dir.join(f);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, b"").unwrap();
+            // Zips hold a game, as the scan looks inside them.
+            let data = if f.ends_with(".zip") {
+                zipped(&[("game.gb", &[])])
+            } else {
+                Vec::new()
+            };
+            std::fs::write(path, data).unwrap();
         }
+    }
+
+    fn zipped(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
     }
 
     fn titles(folders: &dyn GameFolders) -> Vec<String> {
@@ -393,7 +905,10 @@ mod tests {
             .iter()
             .map(|e| (e.title.as_str(), e.system))
             .collect();
-        assert_eq!(found, [("a", "Game Boy"), ("b", "Game Boy"), ("top", "")]);
+        assert_eq!(
+            found,
+            [("a", "Game Boy"), ("b", "Game Boy"), ("top", "Game Boy")]
+        );
     }
 
     #[test]
@@ -413,16 +928,21 @@ mod tests {
             &dir,
             &["roms/gb/game.gb", "roms/gb/other.zip", "roms/snes/no.zip"],
         );
-        let cache = dir.join("data/library.tsv");
+        let cache = Paths::new(&dir.join("config"), &dir.join("data"));
         assert!(cached(&cache).is_none());
         let folders = Arc::new(DirFolders::new(vec![dir.join("roms")]));
         let scan = Scan::start(folders, cache.clone());
-        let entries = loop {
-            if let Some(entries) = scan.result() {
-                break entries;
+        let mut entries = Vec::new();
+        loop {
+            let (update, done) = scan.poll();
+            if let Some(update) = update {
+                entries = update;
+            }
+            if done {
+                break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
-        };
+        }
         let kept = cached(&cache).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let titles = |e: &[Entry]| e.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
@@ -461,5 +981,168 @@ mod tests {
         };
         assert!(noticed(&make_later), "a missing folder appearing");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// [`DirFolders`], counting the files read.
+    struct Counting(DirFolders, std::sync::atomic::AtomicUsize);
+
+    impl GameFolders for Counting {
+        fn list(&self) -> Vec<FoundFile> {
+            self.0.list()
+        }
+        fn read(&self, location: &str) -> io::Result<Vec<u8>> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.0.read(location)
+        }
+        fn changed(&self) -> bool {
+            self.0.changed()
+        }
+        fn folder_count(&self) -> usize {
+            self.0.folder_count()
+        }
+    }
+
+    fn reads(folders: &Counting) -> usize {
+        folders.1.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn games_are_read_once_for_their_header_and_hashes() {
+        let dir = temp_dir("ids");
+        let mut colour = vec![0u8; 0x150];
+        colour[0x134..0x13A].copy_from_slice(b"COLOUR");
+        colour[0x143] = 0x80;
+        make(&dir, &["roms/grey.gb"]);
+        std::fs::write(dir.join("roms/colour.gbc"), &colour).unwrap();
+        std::fs::write(dir.join("roms/zipped.zip"), zipped(&[("in.gbc", &colour)])).unwrap();
+        std::fs::write(dir.join("roms/photos.zip"), zipped(&[("a.jpg", b"jpeg")])).unwrap();
+        let cache = Paths::new(&dir.join("config"), &dir.join("data"));
+        let folders = Counting(DirFolders::new(vec![dir.join("roms")]), Default::default());
+
+        let mut sent = Vec::new();
+        run(&folders, Some(&cache), &mut |entries, done| {
+            sent.push((entries, done));
+            true
+        });
+        assert_eq!(reads(&folders), 4);
+        // As listed (the photos are a zip at the top: maybe a game), then
+        // as read.
+        let names = |e: &[Entry]| {
+            e.iter()
+                .map(|e| (e.title.clone(), e.system))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sent.len(), 2);
+        assert_eq!(names(&sent[0].0).len(), 4);
+        let want = [
+            ("colour".to_string(), "Game Boy Color"),
+            ("grey".to_string(), "Game Boy"),
+            ("zipped".to_string(), "Game Boy Color"),
+        ];
+        assert_eq!((names(&sent[1].0), sent[1].1), (want.to_vec(), true));
+        let colour_id = sent[1].0[0].id.clone().unwrap();
+        assert_eq!(colour_id.header_title, "COLOUR");
+        assert_eq!(colour_id.sha1, tessera_loader::sha1(&colour));
+        // The zip's hashes are its game's, and so is the name saves use.
+        let zipped_id = sent[1].0[2].id.clone().unwrap();
+        assert_eq!(
+            (zipped_id.sha1, zipped_id.file_name.as_str()),
+            (colour_id.sha1, "in.gbc")
+        );
+        assert_eq!(sent[1].0[2].files_stem(), "in");
+
+        // Kept: the next start shows it all at once, and the next scan
+        // reads nothing.
+        assert_eq!(names(&cached(&cache).unwrap()), want);
+        sent.clear();
+        run(&folders, Some(&cache), &mut |entries, done| {
+            sent.push((entries, done));
+            true
+        });
+        assert_eq!(reads(&folders), 0);
+        assert_eq!(sent.len(), 2, "as listed, then after checking the DATs");
+        assert_eq!(names(&sent[1].0), want);
+
+        // A changed file is read again.
+        std::fs::write(dir.join("roms/grey.gb"), b"longer now").unwrap();
+        run(&folders, Some(&cache), &mut |_, _| true);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(reads(&folders), 1);
+    }
+
+    fn dat(games: &[(&str, &[u8])]) -> String {
+        let mut xml = String::from(
+            "<?xml version=\"1.0\"?>\n<!DOCTYPE datafile PUBLIC \"-//Logiqx//DTD ROM Management Datafile//EN\" \
+             \"http://www.logiqx.com/dats/datafile.dtd\">\n<datafile><header><name>Test</name></header>\n",
+        );
+        for (name, rom) in games {
+            let sha1: String = tessera_loader::sha1(rom)
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect();
+            xml += &format!(
+                "<game name=\"{name}\"><rom name=\"{name}.gb\" size=\"{}\" sha1=\"{sha1}\"/></game>\n",
+                rom.len()
+            );
+        }
+        xml + "</datafile>\n"
+    }
+
+    #[test]
+    fn dats_name_games() {
+        let dir = temp_dir("dats");
+        let paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        let (a, b) = (vec![1u8; 0x150], vec![2u8; 0x150]);
+        std::fs::create_dir_all(dir.join("roms")).unwrap();
+        std::fs::write(dir.join("roms/a1b2.gb"), &a).unwrap();
+        std::fs::write(dir.join("roms/zz.gb"), &b).unwrap();
+        // A DAT among the games, with an XML entity in a name.
+        std::fs::write(
+            dir.join("roms/Nintendo - Game Boy.dat"),
+            dat(&[("Mario &amp; Yoshi (Europe)", &a)]),
+        )
+        .unwrap();
+        let folders = DirFolders::new(vec![dir.join("roms")]);
+        let titles = |paths: &Paths| {
+            let mut last = Vec::new();
+            run(&folders, Some(paths), &mut |entries, _| {
+                last = entries.into_iter().map(|e| e.title).collect();
+                true
+            });
+            last
+        };
+        assert_eq!(titles(&paths), ["Mario & Yoshi", "zz"]);
+        // One added to the data folder's `dats` names a game read before.
+        std::fs::create_dir_all(&paths.dats).unwrap();
+        std::fs::write(paths.dats.join("more.dat"), dat(&[("Bubble (World)", &b)])).unwrap();
+        assert_eq!(titles(&paths), ["Bubble", "Mario & Yoshi"]);
+        let kept: Vec<String> = cached(&paths)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.title)
+            .collect();
+        assert_eq!(kept, ["Bubble", "Mario & Yoshi"]);
+        // And taking it away takes its names away.
+        std::fs::remove_file(paths.dats.join("more.dat")).unwrap();
+        assert_eq!(titles(&paths), ["Mario & Yoshi", "zz"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pictures_are_the_newest_of_each_game() {
+        let dir = temp_dir("pictures");
+        let paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        std::fs::create_dir_all(&paths.states).unwrap();
+        std::fs::create_dir_all(&paths.screenshots).unwrap();
+        let files = tessera_session::storage::GameFiles::new("Tetris.gb");
+        std::fs::write(files.next_screenshot(&paths), b"old").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let state = files.thumbnail(&paths, tessera_session::storage::Slot::Auto);
+        std::fs::write(&state, b"new").unwrap();
+        std::fs::write(paths.states.join("Tetris.auto.state"), b"not a picture").unwrap();
+        let found = pictures(&paths);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["Tetris"], state);
     }
 }
