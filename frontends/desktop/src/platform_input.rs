@@ -119,6 +119,8 @@ fn sdl_key_name(code: KeyCode) -> Option<String> {
         K::Escape => "Escape",
         K::Backspace => "Backspace",
         K::Tab => "Tab",
+        K::PageUp => "PageUp",
+        K::PageDown => "PageDown",
         K::Space => "Space",
         K::ShiftLeft => "Left Shift",
         K::ShiftRight => "Right Shift",

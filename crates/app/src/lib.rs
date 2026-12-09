@@ -12,6 +12,7 @@
 //! [`Platform::audio`]).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -23,9 +24,10 @@ use slint_interpreter::{ComponentInstance, Value};
 use tessera_core::InputState;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
-use tessera_session::{Config, InputMapper, Notice, Session, Status};
+use tessera_session::{Config, InputMapper, LibraryView, Notice, Session, Status};
 
 mod audio;
+mod browse;
 mod game_pass;
 pub mod gpu;
 pub mod input;
@@ -41,6 +43,7 @@ pub use skin::SkinSource;
 pub use tessera_platform::AudioOutput;
 pub use tessera_session::Paths;
 
+use browse::Browse;
 use game_pass::GamePass;
 use library::Entry;
 use pacing::FrameClock;
@@ -113,6 +116,19 @@ fn menu_labels() -> Vec<String> {
         .collect()
 }
 
+/// A library control the skin reported.
+enum LibraryEvent {
+    AddFolder,
+    /// A system filter choice, by index.
+    System(usize),
+    View(LibraryView),
+    /// The search field was tapped or clicked.
+    Search,
+    SearchEdited(String),
+    /// The search was confirmed (Enter, or the on-screen keyboard's Done).
+    SearchDone,
+}
+
 struct State {
     folders: Arc<dyn GameFolders>,
     entries: Vec<Entry>,
@@ -122,18 +138,24 @@ struct State {
     folders_checked: Instant,
     /// Part of a title to start once the first scan is done (lower case).
     autostart: Option<String>,
-    /// Start was held at the last input tick (it adds a folder on the
-    /// library screen).
-    start_held: bool,
-    /// The skin's add-folder button was tapped or clicked.
-    add_folder_clicked: bool,
+    /// What the library shows: filter, search, and which games pass.
+    browse: Browse,
+    /// Library controls used on the skin (touch, mouse) since the last
+    /// input tick.
+    library_events: Vec<LibraryEvent>,
+    /// Input codes held at the last input tick, to tell fresh presses.
+    held: HashSet<String>,
     paths: Paths,
     config: Config,
+    /// The config file loaded, so changes may be saved to it. A file that
+    /// didn't load is left alone.
+    config_ok: bool,
     session: Option<Session>,
     audio: audio::Metered,
     audio_fill: audio::FillMonitor,
     screen: Screen,
-    /// The selected library entry.
+    /// The selected game, as an index into the games shown
+    /// (`browse.shown`).
     selected: usize,
     /// The selected pause-menu item.
     menu_item: usize,
@@ -162,13 +184,16 @@ struct State {
 /// Run the app until its window closes. Slint's backend must already be set
 /// up by the shell.
 pub fn run(platform: Platform) -> Result<()> {
-    let config = Config::load_or_create(&platform.paths.config_file).unwrap_or_else(|e| {
-        log::error!(
-            "{}: {e}; using defaults (file left untouched)",
-            platform.paths.config_file.display()
-        );
-        Config::default()
-    });
+    let (config, config_ok) = match Config::load_or_create(&platform.paths.config_file) {
+        Ok(c) => (c, true),
+        Err(e) => {
+            log::error!(
+                "{}: {e}; using defaults (file left untouched)",
+                platform.paths.config_file.display()
+            );
+            (Config::default(), false)
+        }
+    };
     let folders: Arc<dyn GameFolders> = match platform.folders {
         Folders::Dirs(mut dirs) => {
             dirs.extend(config.paths.roms.iter().cloned());
@@ -176,8 +201,10 @@ pub fn run(platform: Platform) -> Result<()> {
         }
         Folders::Platform(f) => Arc::from(f),
     };
-    // The window comes up while the games are listed.
-    let scan = library::Scan::start(folders.clone());
+    // The last listing shows at once; the window comes up while the
+    // folders are listed again.
+    let entries = library::cached(&platform.paths.library_cache).unwrap_or_default();
+    let scan = library::Scan::start(folders.clone(), platform.paths.library_cache.clone());
 
     let ui = match skin::load(&platform.skin) {
         Ok(ui) => ui,
@@ -188,7 +215,6 @@ pub fn run(platform: Platform) -> Result<()> {
         Err(e) => return Err(e),
     };
 
-    show_library(&ui, &[], folders.as_ref(), true);
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     skin::set(&ui, "menu", skin::strings(&menu_labels()));
@@ -198,14 +224,16 @@ pub fn run(platform: Platform) -> Result<()> {
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
         folders,
-        entries: Vec::new(),
+        entries,
         scan: Some(scan),
         folders_checked: Instant::now(),
         autostart: platform.autostart.map(|s| s.to_lowercase()),
-        start_held: false,
-        add_folder_clicked: false,
+        browse: Browse::default(),
+        library_events: Vec::new(),
+        held: HashSet::new(),
         paths: platform.paths,
         config,
+        config_ok,
         session: None,
         audio: audio::Metered::new(platform.audio),
         audio_fill: audio::FillMonitor::new(),
@@ -223,8 +251,12 @@ pub fn run(platform: Platform) -> Result<()> {
         toasts: Vec::new(),
         toasts_added: false,
     }));
-    // Silent until a game plays.
-    state.borrow_mut().audio.pause();
+    {
+        let mut st = state.borrow_mut();
+        // Silent until a game plays.
+        st.audio.pause();
+        refresh_library(&mut st, &ui, None);
+    }
 
     // Optional in the skin contract (touch and mouse); the load check has
     // already reported a skin without them.
@@ -243,11 +275,41 @@ pub fn run(platform: Platform) -> Result<()> {
             }
             Value::Void
         });
-        let st = state.clone();
-        let _ = ui.set_callback("add-folder-clicked", move |_| {
-            st.borrow_mut().add_folder_clicked = true;
-            Value::Void
-        });
+        type ToEvent = fn(&[Value]) -> Option<LibraryEvent>;
+        fn index(args: &[Value]) -> Option<usize> {
+            match args.first() {
+                Some(Value::Number(i)) if *i >= 0.0 => Some(*i as usize),
+                _ => None,
+            }
+        }
+        let library: [(&str, ToEvent); 6] = [
+            ("add-folder-clicked", |_| Some(LibraryEvent::AddFolder)),
+            ("system-clicked", |a| index(a).map(LibraryEvent::System)),
+            ("view-clicked", |a| {
+                index(a).map(|i| {
+                    LibraryEvent::View(if i == 1 {
+                        LibraryView::List
+                    } else {
+                        LibraryView::Grid
+                    })
+                })
+            }),
+            ("search-clicked", |_| Some(LibraryEvent::Search)),
+            ("search-edited", |a| match a.first() {
+                Some(Value::String(s)) => Some(LibraryEvent::SearchEdited(s.to_string())),
+                _ => None,
+            }),
+            ("search-done", |_| Some(LibraryEvent::SearchDone)),
+        ];
+        for (name, to_event) in library {
+            let st = state.clone();
+            let _ = ui.set_callback(name, move |args| {
+                if let (Some(ev), Ok(mut st)) = (to_event(args), st.try_borrow_mut()) {
+                    st.library_events.push(ev);
+                }
+                Value::Void
+            });
+        }
     }
 
     let input_timer = slint::Timer::default();
@@ -319,7 +381,17 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let frame = st.input.poll();
     let codes = || frame.codes.iter().map(String::as_str);
 
-    let mut actions = st.nav.update(codes(), frame.left_stick, now);
+    // While the search field has the keyboard, keys type into it: only Enter
+    // and Escape reach the menus. Controllers still move through the games.
+    let typing = st.screen == Screen::Library && st.browse.searching;
+    let nav_codes: Vec<&str> = codes()
+        .filter(|c| {
+            !typing
+                || !c.starts_with("Key:")
+                || matches!(*c, "Key:Return" | "Key:Keypad Enter" | "Key:Escape")
+        })
+        .collect();
+    let mut actions = st.nav.update(nav_codes, frame.left_stick, now);
     let (mut pad, hotkeys) = st.mapper.update(codes());
     pad.left_stick = frame.left_stick;
     pad.right_stick = frame.right_stick;
@@ -337,38 +409,8 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
 
     match st.screen {
         Screen::Library => {
-            // Start adds a folder; so does A in an empty library.
-            let start = frame.codes.iter().any(|c| c == "Pad:Start");
-            let add_folder = std::mem::take(&mut st.add_folder_clicked)
-                || (start && !st.start_held)
-                || (st.entries.is_empty()
-                    && st.scan.is_none()
-                    && actions.contains(&NavAction::Accept));
-            st.start_held = start;
-            if add_folder && st.folders.can_add() {
-                log::info!("asking for a game folder");
-                st.folders.add_folder();
-            }
-            if let Some(entries) = st.scan.as_ref().and_then(|s| s.result()) {
-                st.scan = None;
-                show_entries(st, ui, entries);
-            } else if st.scan.is_none()
-                && now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL
-            {
-                st.folders_checked = now;
-                if st.folders.changed() {
-                    st.scan = Some(library::Scan::start(st.folders.clone()));
-                }
-            }
-            let columns = skin::get_number(ui, "columns").max(1.0) as usize;
-            for a in &actions {
-                match a {
-                    NavAction::Accept => open = Some(st.selected),
-                    NavAction::Back | NavAction::Menu => {}
-                    dir => {
-                        st.selected = nav::grid_move(st.selected, st.entries.len(), columns, *dir)
-                    }
-                }
+            if let Some(i) = library_input(st, ui, &actions, &frame, now) {
+                open = Some(i);
             }
         }
         Screen::Playing => {
@@ -451,6 +493,136 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     skin::set_number_if_changed(ui, "selected", st.selected as f64);
     skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
     update_toasts(st, ui, now);
+    st.held = frame.codes.iter().cloned().collect();
+}
+
+/// The library screen's input: moving and opening, game folders, the view,
+/// the system filter and search. Returns the shown game to open, if any.
+fn library_input(
+    st: &mut State,
+    ui: &ComponentInstance,
+    actions: &[NavAction],
+    frame: &InputFrame,
+    now: Instant,
+) -> Option<usize> {
+    if let Some(entries) = st.scan.as_ref().and_then(|s| s.result()) {
+        st.scan = None;
+        show_entries(st, ui, entries);
+    } else if st.scan.is_none() && now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
+        st.folders_checked = now;
+        if st.folders.changed() {
+            st.scan = Some(library::Scan::start(
+                st.folders.clone(),
+                st.paths.library_cache.clone(),
+            ));
+        }
+    }
+
+    // Buttons fire once per press. Keyboard letters don't while typing.
+    let typing = st.browse.searching;
+    let fresh = |code: &str| {
+        (!typing || !code.starts_with("Key:"))
+            && frame.codes.iter().any(|c| c == code)
+            && !st.held.contains(code)
+    };
+    let mut events = std::mem::take(&mut st.library_events);
+    let mut jump = None;
+    if fresh("Pad:Start") {
+        events.push(LibraryEvent::AddFolder);
+    }
+    if fresh("Pad:Back") || fresh("Key:V") {
+        events.push(LibraryEvent::View(match st.config.general.library_view {
+            LibraryView::Grid => LibraryView::List,
+            LibraryView::List => LibraryView::Grid,
+        }));
+    }
+    if fresh("Pad:West") || fresh("Key:F") {
+        let next = st.browse.next_filter();
+        events.push(LibraryEvent::System(next));
+    }
+    if fresh("Pad:North") || fresh("Key:/") {
+        events.push(LibraryEvent::Search);
+    }
+    if fresh("Pad:LeftShoulder") || fresh("Key:PageUp") {
+        jump = Some(false);
+    }
+    if fresh("Pad:RightShoulder") || fresh("Key:PageDown") {
+        jump = Some(true);
+    }
+
+    let keep = selected_location(st);
+    let mut refresh = false;
+    let mut open = None;
+    for a in actions {
+        match a {
+            NavAction::Accept if st.browse.searching => events.push(LibraryEvent::SearchDone),
+            // A in an empty library asks for a folder.
+            NavAction::Accept if st.entries.is_empty() && st.scan.is_none() => {
+                events.push(LibraryEvent::AddFolder)
+            }
+            NavAction::Accept if !st.browse.shown.is_empty() => open = Some(st.selected),
+            NavAction::Accept => {}
+            // B leaves the search and clears it.
+            NavAction::Back => {
+                if st.browse.searching || !st.browse.query.is_empty() {
+                    st.browse.query.clear();
+                    st.browse.searching = false;
+                    refresh = true;
+                }
+            }
+            NavAction::Menu => {}
+            dir => {
+                let columns = skin::get_number(ui, "columns").max(1.0) as usize;
+                st.selected = nav::grid_move(st.selected, st.browse.shown.len(), columns, *dir)
+            }
+        }
+    }
+    for ev in events {
+        match ev {
+            LibraryEvent::AddFolder => {
+                if st.folders.can_add() {
+                    log::info!("asking for a game folder");
+                    st.folders.add_folder();
+                }
+            }
+            LibraryEvent::System(i) if i < st.browse.systems.len() => {
+                st.browse.filter = i;
+                refresh = true;
+            }
+            LibraryEvent::System(_) => {}
+            LibraryEvent::View(view) => {
+                if st.config.general.library_view != view {
+                    st.config.general.library_view = view;
+                    skin::set(ui, "library-view", Value::Number(view as i32 as f64));
+                    if st.config_ok
+                        && let Err(e) = st.config.save(&st.paths.config_file)
+                    {
+                        log::warn!("cannot save {}: {e}", st.paths.config_file.display());
+                    }
+                }
+            }
+            LibraryEvent::Search => st.browse.searching = true,
+            LibraryEvent::SearchEdited(text) => {
+                st.browse.query = text;
+                refresh = true;
+            }
+            LibraryEvent::SearchDone => st.browse.searching = false,
+        }
+    }
+    if refresh {
+        refresh_library(st, ui, keep);
+    }
+    skin::set_if_changed(ui, "searching", Value::Bool(st.browse.searching));
+    if let Some(forward) = jump {
+        st.selected = st.browse.jump(&st.entries, st.selected, forward);
+    }
+    open
+}
+
+/// Where the selected game is, to find it again after the list changes.
+fn selected_location(st: &State) -> Option<String> {
+    let &i = st.browse.shown.get(st.selected)?;
+    Some(st.entries[i].location.clone())
 }
 
 /// How long a notice stays on screen.
@@ -528,26 +700,36 @@ fn suspend(st: &mut State) {
     }
 }
 
-/// Give the skin the library: its games, and a line on what to do when
-/// there are none.
-fn show_library(
-    ui: &ComponentInstance,
-    entries: &[Entry],
-    folders: &dyn GameFolders,
-    scanning: bool,
-) {
-    let games: Vec<Value> = entries
+/// Work out what the library shows after the games, filter or search
+/// changed, and give it to the skin. The selection stays on the game at
+/// `keep` where it's still shown, else goes to the first.
+fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>) {
+    st.browse.refresh(&st.entries);
+    st.selected = keep
+        .and_then(|loc| {
+            st.browse
+                .shown
+                .iter()
+                .position(|&i| st.entries[i].location == loc)
+        })
+        .unwrap_or(0);
+    let games: Vec<Value> = st
+        .browse
+        .shown
         .iter()
-        .map(|e| skin::game(&e.title, e.system))
+        .map(|&i| skin::game(&st.entries[i].title, st.entries[i].system))
         .collect();
     skin::set(
         ui,
         "games",
         Value::Model(ModelRc::new(VecModel::from(games))),
     );
-    let status = if !entries.is_empty() {
+    let folders = st.folders.as_ref();
+    let status = if !st.browse.shown.is_empty() {
         ""
-    } else if scanning {
+    } else if !st.entries.is_empty() {
+        "No games match."
+    } else if st.scan.is_some() {
         "Looking for games…"
     } else if folders.folder_count() > 0 {
         "No games in the game folders yet."
@@ -558,24 +740,40 @@ fn show_library(
     };
     skin::set(ui, "library-status", Value::String(status.into()));
     skin::set(ui, "can-add-folders", Value::Bool(folders.can_add()));
+    skin::set(ui, "systems", skin::strings(&st.browse.systems));
+    skin::set(ui, "system-filter", Value::Number(st.browse.filter as f64));
+    skin::set(ui, "search", Value::String(st.browse.query.as_str().into()));
+    skin::set(
+        ui,
+        "library-view",
+        Value::Number(st.config.general.library_view as i32 as f64),
+    );
+    skin::set_number_if_changed(ui, "selected", st.selected as f64);
 }
 
 /// Show a finished scan, keeping the selection on the same game where it's
 /// still there. The first one also starts the autostart game.
 fn show_entries(st: &mut State, ui: &ComponentInstance, entries: Vec<Entry>) {
-    let selected = st.entries.get(st.selected).map(|e| e.location.clone());
-    st.entries = entries;
-    st.selected = selected
-        .and_then(|loc| st.entries.iter().position(|e| e.location == loc))
-        .unwrap_or(st.selected)
-        .min(st.entries.len().saturating_sub(1));
-    show_library(ui, &st.entries, st.folders.as_ref(), false);
-    if let Some(want) = st.autostart.take() {
-        match st
-            .entries
+    // Usually nothing changed (the scan after showing the last listing):
+    // leave the skin's grid alone then.
+    let same = !entries.is_empty()
+        && entries.len() == st.entries.len()
+        && entries
             .iter()
-            .position(|e| e.title.to_lowercase().contains(&want))
-        {
+            .zip(&st.entries)
+            .all(|(a, b)| a.location == b.location);
+    if !same {
+        let keep = selected_location(st);
+        st.entries = entries;
+        refresh_library(st, ui, keep);
+    }
+    if let Some(want) = st.autostart.take() {
+        let found = st
+            .browse
+            .shown
+            .iter()
+            .position(|&i| st.entries[i].title.to_lowercase().contains(&want));
+        match found {
             // Opened by the next input tick.
             Some(i) => st.clicked = Some(i),
             None => log::warn!("autostart: no game title contains {want:?}"),
@@ -583,9 +781,9 @@ fn show_entries(st: &mut State, ui: &ComponentInstance, entries: Vec<Entry>) {
     }
 }
 
-/// Start library entry `i`.
+/// Start shown game `i`.
 fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
-    let Some(entry) = st.entries.get(i).cloned() else {
+    let Some(entry) = st.browse.shown.get(i).map(|&e| st.entries[e].clone()) else {
         return;
     };
     let session = match load(st.folders.as_ref(), &entry, &st.paths, &st.config) {

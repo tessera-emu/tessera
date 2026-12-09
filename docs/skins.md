@@ -40,6 +40,11 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `toasts` | `[string]` | no | Short notices ("Paused", "Resumed where you left off"), oldest first. Each stays about 3 seconds. |
 | `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
 | `can-add-folders` | `bool` | no | The platform can ask the user for a game folder (Android). Show a way to do it: Start does it from the library, and so does A when the library is empty. |
+| `library-view` | `int` | no | How to show the library: `0` grid, `1` list. The user switches with Select (V on a keyboard), and Tessera remembers it. In list view, set `columns` to 1. |
+| `systems` | `[string]` | no | The system filter's choices: "All" first, then each system in the library, then "Other" for games whose system isn't known yet. |
+| `system-filter` | `int` | no | Index of the chosen filter in `systems`; `games` holds only what it lets through. X (F on a keyboard) moves to the next. |
+| `search` | `string` | no | The search text; `games` holds only titles containing all its words. |
+| `searching` | `bool` | no | The user is typing a search (Y, or / on a keyboard). Give your text field the keyboard focus while it's true and take it away when it turns false. A or Enter ends the search and keeps it; B or Escape clears it. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
 rejects a value with fields the skin's struct lacks, so adding a field
@@ -58,7 +63,7 @@ the library stays empty.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. |
+| `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
 
 ### Callbacks
 
@@ -67,6 +72,11 @@ the library stays empty.
 | `tile-clicked(int)` | no | A game was tapped or clicked: starts it. |
 | `menu-clicked(int)` | no | A menu item was tapped or clicked. |
 | `add-folder-clicked()` | no | The skin's add-folder control was tapped or clicked: asks the user for a game folder, where `can-add-folders` is true. |
+| `view-clicked(int)` | no | The user chose a library view (`0` grid, `1` list). |
+| `system-clicked(int)` | no | The user chose an entry of `systems`. |
+| `search-clicked()` | no | The search field got the keyboard focus (tapped or clicked): starts a search. |
+| `search-edited(string)` | no | The search field's text changed. |
+| `search-done()` | no | The search field lost the focus or the user pressed Enter in it: ends the search, keeping the text. |
 
 Controllers and keys work without these; they add touch and mouse.
 

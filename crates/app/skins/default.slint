@@ -7,6 +7,8 @@
 // selected, what the menu contains, where the game image goes and how big
 // it is.
 
+import { ListView } from "std-widgets.slint";
+
 export struct Game { title: string, system: string, thumb: image }
 
 component Hint inherits HorizontalLayout {
@@ -22,6 +24,43 @@ component Hint inherits HorizontalLayout {
         }
     }
     Text { text: label; color: #9aa0ab; font-size: 15px; vertical-alignment: center; }
+}
+
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked;
+    border-radius: 8px;
+    background: on ? #4f9dff : ta.has-hover ? #3a4150 : #2c3039;
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 14px; padding-top: 6px; padding-bottom: 6px;
+        Text { text: label; color: white; font-size: 15px; vertical-alignment: center; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A game in list view.
+component Row inherits Rectangle {
+    in property <Game> game;
+    in property <bool> selected;
+    callback clicked;
+    border-radius: 8px;
+    background: selected ? #4f9dff : ta.has-hover ? #2c3039 : transparent;
+    Text {
+        x: 16px;
+        width: parent.width - 200px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: game.title; color: white; font-size: 18px; overflow: elide;
+    }
+    Text {
+        x: parent.width - 170px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: game.system; color: selected ? white : #9aa0ab; font-size: 15px;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 component Tile inherits Rectangle {
@@ -76,12 +115,22 @@ export component App inherits Window {
     in property <int> menu-item;
     in property <string> game-title;
     in property <[string]> toasts;
-    out property <int> columns: max(1, floor((self.width - 64px + 20px) / 240px));
+    out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 64px + 20px) / 240px));
     callback tile-clicked(int);
     callback menu-clicked(int);
     in property <string> library-status;  // what to do when there are no games
     in property <bool> can-add-folders;
     callback add-folder-clicked;
+    in property <int> library-view;       // 0 grid, 1 list
+    callback view-clicked(int);
+    in property <[string]> systems;       // the filter's choices, "All" first
+    in property <int> system-filter;
+    callback system-clicked(int);
+    in property <string> search;
+    in property <bool> searching;         // the search field should have the keyboard
+    callback search-clicked;
+    callback search-edited(string);
+    callback search-done;
     // --------------------------------------------------------------------
 
     if screen == 0 : VerticalLayout {
@@ -92,36 +141,103 @@ export component App inherits Window {
             Text { text: "Library"; font-size: 28px; color: white; horizontal-stretch: 0; }
             Text { text: games.length + " games"; font-size: 15px; color: #9aa0ab; vertical-alignment: center; horizontal-stretch: 0; }
             Rectangle { horizontal-stretch: 1; }
-            if can-add-folders : Rectangle {
-                border-radius: 8px;
-                background: add-ta.has-hover ? #3a4150 : #2c3039;
-                HorizontalLayout {
-                    padding-left: 14px; padding-right: 14px; padding-top: 6px; padding-bottom: 6px;
-                    Text { text: "Add folder"; color: white; font-size: 15px; vertical-alignment: center; }
-                }
-                add-ta := TouchArea { clicked => { root.add-folder-clicked(); } }
+            Chip { label: "Grid"; on: library-view == 0; clicked => { root.view-clicked(0); } }
+            Chip { label: "List"; on: library-view == 1; clicked => { root.view-clicked(1); } }
+            if can-add-folders : Chip {
+                label: "Add folder";
+                clicked => { root.add-folder-clicked(); }
             }
         }
-        Flickable {
-            property <int> sel: root.selected;
-            property <length> row-h: 256px;
-            content-width: self.width;
-            content-height: ceil(games.length / columns) * row-h + 16px;
-            animate content-y { duration: 160ms; easing: ease-out; }
-            // Keep the selected row centred. Also on creation: the grid is
-            // rebuilt each time the library screen comes back.
-            function scroll-to-selected() {
-                self.content-y = -clamp(floor(sel / columns) * row-h - (self.height - row-h) / 2,
-                                        0px, max(0px, self.content-height - self.height));
+        HorizontalLayout {
+            spacing: 12px;
+            // The search field. Tapping or clicking it starts a search; so
+            // does Y or "/". Tessera moves the keyboard in and out of it.
+            Rectangle {
+                width: 260px;
+                border-radius: 8px;
+                background: field.has-focus ? #2c3039 : #22252d;
+                border-width: field.has-focus ? 2px : 0px;
+                border-color: #4f9dff;
+                field := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    vertical-alignment: center;
+                    color: white;
+                    font-size: 15px;
+                    // Follow Tessera: take the keyboard when a search starts,
+                    // give it back when it ends, show the search's text.
+                    property <bool> wanted: root.searching;
+                    property <string> wanted-text: root.search;
+                    init => {
+                        self.text = root.search;
+                        if root.searching { self.focus(); }
+                    }
+                    changed wanted => {
+                        if self.wanted { self.focus(); } else { self.clear-focus(); }
+                    }
+                    changed wanted-text => {
+                        if self.text != self.wanted-text { self.text = self.wanted-text; }
+                    }
+                    edited => { root.search-edited(self.text); }
+                    accepted => { root.search-done(); }
+                    changed has-focus => {
+                        if self.has-focus { root.search-clicked(); } else { root.search-done(); }
+                    }
+                }
+                if field.text == "" && !field.has-focus : Text {
+                    x: 12px;
+                    vertical-alignment: center;
+                    text: "Search";
+                    color: #6c7280;
+                    font-size: 15px;
+                }
             }
-            init => { self.scroll-to-selected(); }
-            changed sel => { self.scroll-to-selected(); }
-            for g[i] in games : Tile {
-                x: mod(i, columns) * 240px + 8px;
-                y: floor(i / columns) * row-h + 8px;
-                game: g;
-                selected: i == root.selected;
-                clicked => { root.tile-clicked(i); }
+            for s[i] in systems : Chip {
+                label: s;
+                on: i == system-filter;
+                clicked => { root.system-clicked(i); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        // Only the rows on screen exist (ListView creates them as they
+        // scroll in), so libraries of thousands stay fast.
+        Rectangle {
+            lv := ListView {
+                property <int> sel: root.selected;
+                property <length> row-h: library-view == 1 ? 52px : 256px;
+                property <int> rows: ceil(games.length / columns);
+                animate content-y { duration: 160ms; easing: ease-out; }
+                // Keep the selected row centred. Also on creation: the grid
+                // is rebuilt each time the library screen comes back.
+                function scroll-to-selected() {
+                    self.content-y = -clamp(floor(sel / columns) * row-h - (self.visible-height - row-h) / 2,
+                                             0px, max(0px, rows * row-h - self.visible-height));
+                }
+                init => { self.scroll-to-selected(); }
+                changed sel => { self.scroll-to-selected(); }
+                changed row-h => { self.scroll-to-selected(); }
+                for r in rows : Rectangle {
+                    height: lv.row-h;
+                    if library-view == 1 : Row {
+                        x: 8px;
+                        width: parent.width - 32px;
+                        height: parent.height - 4px;
+                        game: games[r];
+                        selected: r == root.selected;
+                        clicked => { root.tile-clicked(r); }
+                    }
+                    if library-view != 1 : Rectangle {
+                        for c in columns : Tile {
+                            property <int> i: r * columns + c;
+                            x: c * 240px + 8px;
+                            y: 8px;
+                            visible: i < games.length;
+                            game: games[i];
+                            selected: i == root.selected;
+                            clicked => { root.tile-clicked(i); }
+                        }
+                    }
+                }
             }
             if games.length == 0 : Text {
                 x: 8px; y: 24px;
@@ -134,7 +250,10 @@ export component App inherits Window {
             spacing: 20px;
             alignment: start;
             if games.length > 0 : Hint { button: "A"; label: "Play"; }
-            Hint { button: "Arrows / D-pad"; label: "Move"; }
+            Hint { button: "Y"; label: "Search"; }
+            Hint { button: "X"; label: "System"; }
+            Hint { button: "Select"; label: "Grid / list"; }
+            Hint { button: "L / R"; label: "Letter"; }
             if can-add-folders : Hint { button: "Start"; label: "Add folder"; }
         }
     }

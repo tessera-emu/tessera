@@ -80,6 +80,9 @@ bios = ['L:\library\bios']
 
 Game folders go there too (`roms = ['L:\roms']`), alongside any given on
 the command line. The library follows changes to them while the app runs.
+In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
+V (Select) switches between grid and list, and Page Up / Page Down (the
+shoulder buttons) jump to the previous or next letter.
 
 The Game Boy boot ROM (`dmg_boot.bin` or `gb_bios.bin`) is optional and
 plays the startup logo.

@@ -28,6 +28,16 @@ pub struct Config {
 pub struct General {
     /// Save the game's state on exit and restore it on the next launch.
     pub auto_resume: bool,
+    /// How the library shows games: `"grid"` or `"list"`.
+    pub library_view: LibraryView,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryView {
+    #[default]
+    Grid,
+    List,
 }
 
 /// Extra folders. Saves, states and screenshots always use the data folder.
@@ -74,7 +84,7 @@ pub struct Input {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true }
+        Self { auto_resume: true, library_view: LibraryView::Grid }
     }
 }
 

@@ -90,6 +90,16 @@ pub const CONTRACT: &[Item] = &[
     opt("library-status", STRING),
     opt("can-add-folders", BOOL),
     opt("add-folder-clicked", Kind::Callback),
+    opt("library-view", NUMBER),
+    opt("view-clicked", Kind::Callback),
+    opt("systems", MODEL),
+    opt("system-filter", NUMBER),
+    opt("system-clicked", Kind::Callback),
+    opt("search", STRING),
+    opt("searching", BOOL),
+    opt("search-clicked", Kind::Callback),
+    opt("search-edited", Kind::Callback),
+    opt("search-done", Kind::Callback),
 ];
 
 /// How a skin's `App` measures up against the contract.
@@ -294,6 +304,13 @@ pub fn set_number_if_changed(ui: &ComponentInstance, name: &str, n: f64) {
     }
 }
 
+/// [`set`], unless the skin already has that value.
+pub fn set_if_changed(ui: &ComponentInstance, name: &str, value: Value) {
+    if ui.get_property(name).ok().as_ref() != Some(&value) {
+        set(ui, name, value);
+    }
+}
+
 /// A number property, or 0 if the skin lacks it.
 pub fn get_number(ui: &ComponentInstance, name: &str) -> f64 {
     match ui.get_property(name) {
@@ -357,7 +374,17 @@ mod tests {
                 "menu-clicked",
                 "library-status",
                 "can-add-folders",
-                "add-folder-clicked"
+                "add-folder-clicked",
+                "library-view",
+                "view-clicked",
+                "systems",
+                "system-filter",
+                "system-clicked",
+                "search",
+                "searching",
+                "search-clicked",
+                "search-edited",
+                "search-done"
             ]
         );
         assert_eq!(r.unknown, ["my-extra"]);

@@ -175,16 +175,20 @@ pub struct Entry {
 /// Every game in `folders`, sorted by title. A file found twice (through
 /// overlapping folders) is listed once.
 pub fn scan(folders: &dyn GameFolders) -> Vec<Entry> {
+    scan_and_keep(folders, None)
+}
+
+/// [`scan`], also saving what was found to `cache` for [`cached`].
+fn scan_and_keep(folders: &dyn GameFolders, cache: Option<&Path>) -> Vec<Entry> {
     let start = Instant::now();
     let files = folders.list();
     let found = files.len();
-    let mut locations = HashSet::new();
-    let mut entries: Vec<Entry> = files
-        .into_iter()
-        .filter(|f| locations.insert(f.location.clone()))
-        .filter_map(probe)
-        .collect();
-    entries.sort_by_key(|e| e.title.to_lowercase());
+    if let Some(cache) = cache
+        && let Err(e) = save_cache(cache, &files)
+    {
+        log::warn!("cannot save the library to {}: {e}", cache.display());
+    }
+    let entries = games(files);
     log::info!(
         "library: {} games ({found} files in {} folders) in {:.2}s",
         entries.len(),
@@ -194,16 +198,66 @@ pub fn scan(folders: &dyn GameFolders) -> Vec<Entry> {
     entries
 }
 
+/// The games among `files`, sorted by title, each listed once.
+fn games(files: Vec<FoundFile>) -> Vec<Entry> {
+    let mut locations = HashSet::new();
+    let mut entries: Vec<Entry> = files
+        .into_iter()
+        .filter(|f| locations.insert(f.location.clone()))
+        .filter_map(probe)
+        .collect();
+    entries.sort_by_key(|e| e.title.to_lowercase());
+    entries
+}
+
+/// The files the last scan found: one `name\tfolder\tlocation` line each.
+/// Names with tabs or line breaks aren't listed by any platform.
+fn save_cache(path: &Path, files: &[FoundFile]) -> io::Result<()> {
+    let mut text = String::new();
+    for f in files {
+        for field in [&f.name, &f.folder, &f.location] {
+            text.push_str(field);
+            text.push('\t');
+        }
+        text.pop();
+        text.push('\n');
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    tessera_session::storage::write_atomic(path, text.as_bytes())
+}
+
+/// The games the last scan found, from `cache`; `None` if there is none.
+/// Shown at start while the folders are listed again: on Android that takes
+/// seconds.
+pub fn cached(cache: &Path) -> Option<Vec<Entry>> {
+    let text = std::fs::read_to_string(cache).ok()?;
+    let files = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            Some(FoundFile {
+                name: fields.next()?.to_string(),
+                folder: fields.next()?.to_string(),
+                location: fields.next()?.to_string(),
+            })
+        })
+        .collect();
+    Some(games(files))
+}
+
 /// A [`scan`] running on its own thread.
 pub struct Scan(mpsc::Receiver<Vec<Entry>>);
 
 impl Scan {
-    pub fn start(folders: Arc<dyn GameFolders>) -> Self {
+    /// Scan `folders`, saving the result to `cache`.
+    pub fn start(folders: Arc<dyn GameFolders>, cache: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("library scan".into())
             .spawn(move || {
-                let _ = tx.send(scan(folders.as_ref()));
+                let _ = tx.send(scan_and_keep(folders.as_ref(), Some(&cache)));
             })
             .expect("starting the library scan");
         Self(rx)
@@ -353,18 +407,28 @@ mod tests {
     }
 
     #[test]
-    fn scans_run_in_the_background() {
+    fn scans_run_in_the_background_and_are_kept() {
         let dir = temp_dir("thread");
-        make(&dir, &["gb/game.gb"]);
-        let scan = Scan::start(Arc::new(DirFolders::new(vec![dir.clone()])));
+        make(
+            &dir,
+            &["roms/gb/game.gb", "roms/gb/other.zip", "roms/snes/no.zip"],
+        );
+        let cache = dir.join("data/library.tsv");
+        assert!(cached(&cache).is_none());
+        let folders = Arc::new(DirFolders::new(vec![dir.join("roms")]));
+        let scan = Scan::start(folders, cache.clone());
         let entries = loop {
             if let Some(entries) = scan.result() {
                 break entries;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
+        let kept = cached(&cache).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(entries.len(), 1);
+        let titles = |e: &[Entry]| e.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&entries), ["game", "other"]);
+        assert_eq!(titles(&kept), titles(&entries));
+        assert_eq!(kept[1].system, "Game Boy");
     }
 
     #[test]

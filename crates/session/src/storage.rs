@@ -18,6 +18,9 @@ pub struct Paths {
     pub screenshots: PathBuf,
     /// Firmware, one folder per system: `bios/gb/dmg_boot.bin`.
     pub bios: PathBuf,
+    /// The last library listing, shown at start while the folders are
+    /// listed again.
+    pub library_cache: PathBuf,
 }
 
 impl Paths {
@@ -29,6 +32,7 @@ impl Paths {
             states: data_dir.join("states"),
             screenshots: data_dir.join("screenshots"),
             bios: data_dir.join("bios"),
+            library_cache: data_dir.join("library.tsv"),
         }
     }
 }
