@@ -1134,6 +1134,15 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
     if st.screen == Screen::Systems && library_home(ui) {
         open_all_games(st, ui);
     }
+    // Nor goes back to them: a skin picked in the settings opened from the
+    // systems would otherwise come back to the last skin's systems screen.
+    if library_home(ui) {
+        for from in [&mut st.settings_from, &mut st.search_from] {
+            if *from == Screen::Systems {
+                *from = Screen::Library;
+            }
+        }
+    }
     if st.screen == Screen::Systems {
         show_systems(st, ui);
     }
