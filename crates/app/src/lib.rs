@@ -386,6 +386,10 @@ struct State {
     slot_item: usize,
     /// A slot tapped or clicked since the last input tick.
     slot_clicked: Option<usize>,
+    /// The skin's Save / Load switch on the slots screen: "save" or "load".
+    slot_mode_clicked: Option<String>,
+    /// The skin's back button.
+    back_clicked: bool,
     input: Box<dyn InputSource>,
     nav: NavInput,
     mapper: InputMapper,
@@ -582,6 +586,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         slot_action: None,
         slot_item: 0,
         slot_clicked: None,
+        slot_mode_clicked: None,
+        back_clicked: false,
         input,
         nav: NavInput::new(),
         hold_until_release: false,
@@ -741,6 +747,18 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
         if let Some(Value::String(what)) = args.first() {
             st.borrow_mut().arrange_clicked = Some(what.to_string());
         }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("slot-mode-clicked", move |args| {
+        if let Some(Value::String(mode)) = args.first() {
+            st.borrow_mut().slot_mode_clicked = Some(mode.to_string());
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("back-clicked", move |_| {
+        st.borrow_mut().back_clicked = true;
         Value::Void
     });
     let st = state.clone();
@@ -1644,12 +1662,27 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
     }
     if let Some(action) = st.slot_action {
         let mut moved = false;
+        // LB / RB, or the skin's switch, turn saving into loading and back.
+        let mut switch = match st.slot_mode_clicked.take().as_deref() {
+            Some("save") => Some(SlotAction::Save),
+            Some("load") => Some(SlotAction::Load),
+            _ => None,
+        };
+        if std::mem::take(&mut st.back_clicked) {
+            close_slots(st, ui);
+            return;
+        }
         for &a in actions.iter() {
             match a {
                 NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right => {
-                    st.slot_item =
-                        nav::grid_move(st.slot_item, SLOT_COUNT as usize, SLOT_COLUMNS, a);
+                    st.slot_item = slot_move(st, action, a);
                     moved = true;
+                }
+                NavAction::PrevPage | NavAction::NextPage => {
+                    switch = Some(match action {
+                        SlotAction::Save => SlotAction::Load,
+                        SlotAction::Load => SlotAction::Save,
+                    });
                 }
                 NavAction::Back => {
                     close_slots(st, ui);
@@ -1661,6 +1694,10 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                 }
                 _ => {}
             }
+        }
+        if let Some(to) = switch.filter(|&to| to != action) {
+            set_slot_action(st, ui, to);
+            return;
         }
         if moved {
             skin::set_number_if_changed(ui, "slot-item", st.slot_item as f64);
@@ -3387,14 +3424,50 @@ fn open_slots(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
         return;
     };
     st.slot_item = usize::from(s.slot().max(1) - 1);
-    st.slot_action = Some(action);
     show_slots(st, ui);
+    set_slot_action(st, ui, action);
+}
+
+/// Whether slot `i` (from 0) holds a state.
+fn slot_used(st: &State, i: usize) -> bool {
+    st.session
+        .as_ref()
+        .is_some_and(|s| s.slot_info(i as u8 + 1).saved.is_some())
+}
+
+/// Save to the slots or load from them. Loading starts on a used slot if
+/// the selected one is empty.
+fn set_slot_action(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
+    st.slot_action = Some(action);
+    if action == SlotAction::Load
+        && !slot_used(st, st.slot_item)
+        && let Some(i) = (0..SLOT_COUNT as usize).find(|&i| slot_used(st, i))
+    {
+        st.slot_item = i;
+    }
     let name = match action {
         SlotAction::Save => "save",
         SlotAction::Load => "load",
     };
     skin::set(ui, "slot-item", Value::Number(st.slot_item as f64));
     skin::set(ui, "slot-action", Value::String(name.into()));
+}
+
+/// The slot a direction moves to. Loading skips empty slots, and stays put
+/// if every slot that way is empty.
+fn slot_move(st: &State, action: SlotAction, a: NavAction) -> usize {
+    let mut i = st.slot_item;
+    for _ in 0..SLOT_COUNT {
+        let next = nav::grid_move(i, SLOT_COUNT as usize, SLOT_COLUMNS, a);
+        if next == i {
+            break;
+        }
+        i = next;
+        if action == SlotAction::Save || slot_used(st, i) {
+            return i;
+        }
+    }
+    st.slot_item
 }
 
 fn close_slots(st: &mut State, ui: &ComponentInstance) {
@@ -3431,8 +3504,8 @@ fn show_slots(st: &State, ui: &ComponentInstance) {
     );
 }
 
-/// Save to or load from the selected slot. Saving goes back to the menu;
-/// loading carries on with the game.
+/// Save to or load from the selected slot. Saving stays on the slots, with
+/// the new picture; loading carries on with the game.
 fn pick_slot(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
     let n = st.slot_item as u8 + 1;
     let Some(s) = st.session.as_mut() else {
@@ -3441,7 +3514,7 @@ fn pick_slot(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
     match action {
         SlotAction::Save => {
             s.save_slot(n);
-            close_slots(st, ui);
+            show_slots(st, ui);
         }
         SlotAction::Load if s.slot_info(n).saved.is_none() => {
             toast(st, format!("Slot {n} is empty"));

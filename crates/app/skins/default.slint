@@ -9,7 +9,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, HintBar, StatusPill, Card, Logo, Icon } from "design.slint";
+import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image }
@@ -64,40 +64,64 @@ component TouchPad inherits Rectangle {
     }
 }
 
-component SlotTile inherits Rectangle {
+// A save slot (SaveStates.dc.html): its picture, or "Empty" ("Save here"
+// with a plus while saving to it), its name and when it was saved. While
+// loading, empty slots are dimmed.
+component SlotCard inherits Card {
     in property <SaveSlot> slot;
-    in property <bool> selected;
+    in property <bool> saving;
     callback clicked;
-    width: 160px;
-    height: (self.width - 20px) * 0.9 + 66px;
-    border-radius: 10px;
-    background: ta.has-hover && !selected ? #2c3039 : #22252d;
-    border-width: selected ? 3px : 0px;
-    border-color: #4f9dff;
-    animate border-width { duration: 100ms; }
-    img := Rectangle {
-        x: 10px; y: 10px;
-        width: parent.width - 20px;
-        height: self.width * 0.9;
-        background: #181a20;
-        border-radius: 4px;
-        Image {
-            width: parent.width; height: parent.height;
-            source: slot.thumb;
-            image-rendering: pixelated;
+    radius: 16px;
+    opacity: saving || slot.used ? 1 : 0.45;
+    VerticalLayout {
+        padding: 8px;
+        padding-bottom: 12px;
+        Rectangle {
+            height: (self.width) * 0.9;
+            border-radius: 10px;
+            background: Theme.trough;
+            border-width: 1px;
+            border-color: Theme.line;
+            clip: true;
+            if slot.used : Image {
+                width: parent.width;
+                height: parent.height;
+                source: slot.thumb;
+                image-rendering: pixelated;
+            }
+            if !slot.used : VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                if root.selected && root.saving : Icon {
+                    name: "plus";
+                    size: 28px;
+                    colour: Theme.orange;
+                    x: (parent.width - self.width) / 2;
+                }
+                Text {
+                    text: root.selected && root.saving ? "Save here" : "Empty";
+                    color: Theme.dim;
+                    font-size: 14px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                }
+            }
         }
-        if !slot.used : Text { text: "Empty"; color: #5c626e; font-size: 14px; }
+        Text {
+            text: slot.title;
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: slot.used ? slot.detail : root.selected && root.saving ? "Press A to save here" : " ";
+            color: Theme.muted;
+            font-size: 13px;
+            overflow: elide;
+        }
     }
-    Text {
-        x: 10px; y: img.y + img.height + 8px;
-        text: slot.title; color: white; font-size: 15px;
-    }
-    Text {
-        x: 10px; y: img.y + img.height + 28px;
-        width: parent.width - 20px;
-        text: slot.used ? slot.detail : ""; color: #9aa0ab; font-size: 12px; overflow: elide;
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    TouchArea { clicked => { root.clicked(); } }
 }
 
 // --- The library (Main.dc.html, "Midnight Mosaic") ---------------------
@@ -354,6 +378,8 @@ export component App inherits Window {
     in property <int> slot-item;
     in property <string> slot-action;     // "save" or "load" while the slots show, else ""
     callback slot-clicked(int);
+    callback slot-mode-clicked(string);    // the Save / Load switch: "save" or "load"
+    callback back-clicked;                 // the back button (the slots' "Pause menu")
     in property <[TouchControl]> touch-controls;  // the on-screen gamepad, in logical pixels
     in property <bool> touch-visible;     // show it (a touch shows it; keys or a controller hide it)
     in property <bool> touch-arranging;   // the player is arranging it, from the pause menu
@@ -742,46 +768,81 @@ export component App inherits Window {
         }
     }
 
+    // The save slots (SaveStates.dc.html): Save and Load switch with LB / RB
+    // or the switch at the top; ten slots, five across; the hints, with the
+    // latest notice ("Saved to slot 2") at the end of the bar.
     if screen == 2 && slot-action != "" : Rectangle {
-        background: #000000aa;
-        Rectangle {
-            // Placed, not laid out: its size follows the window's, so it
-            // mustn't also feed the window's size.
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: slots-box.preferred-width;
-            height: slots-box.preferred-height;
-            background: #14161bf2;
-            border-radius: 16px;
-            border-width: 1px;
-            border-color: #ffffff14;
-            drop-shadow-blur: 40px;
-            drop-shadow-color: #00000099;
-            // Tiles shrink to fit small screens: five across, two down,
-            // inside the panel's padding, title and hints.
-            property <length> tile-width: min(160px, (root.width - 48px - 48px - 48px) / 5, ((root.height - 48px - 48px - 36px - 24px - 36px) / 2 - 66px) / 0.9 + 20px);
-            slots-box := VerticalLayout {
-                x: 0; y: 0;
-                padding: 24px;
-                spacing: 12px;
-                Text { text: slot-action == "save" ? "Save state" : "Load state"; font-size: 28px; color: white; }
-                // Five across, as the skin contract fixes.
-                for row in [0, 1] : HorizontalLayout {
-                    spacing: 12px;
-                    for col in [0, 1, 2, 3, 4] : SlotTile {
-                        width: tile-width;
-                        slot: slots[row * 5 + col];
-                        selected: row * 5 + col == slot-item;
-                        clicked => { root.slot-clicked(row * 5 + col); }
-                    }
+        background: @linear-gradient(180deg, #221846ee 0%, #140f29f2 55%, #110c22f7 100%);
+        property <bool> saving: slot-action == "save";
+        // Cards shrink to fit: five across, two down, between the top bar
+        // and the hints.
+        property <length> card-w: max(80px, min((self.width - 64px - 4 * 16px) / 5,
+            ((self.height - 24px - 44px - 22px - 16px - 100px) / 2 - 62px) / 0.9 + 16px));
+        VerticalLayout {
+            x: 32px;
+            y: 24px;
+            width: parent.width - 64px;
+            height: self.preferred-height;
+            spacing: 22px;
+            HorizontalLayout {
+                height: 44px;
+                spacing: 18px;
+                Button { label: "Pause menu"; icon: "chevron-left"; clicked => { root.back-clicked(); } }
+                Text {
+                    horizontal-stretch: 0;
+                    text: saving ? "Save state" : "Load state";
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: 32px;
+                    vertical-alignment: center;
                 }
-                HorizontalLayout {
-                    spacing: 20px;
-                    alignment: start;
-                    Hint { button: "A"; label: slot-action == "save" ? "Save here" : "Load"; }
-                    Hint { button: "B"; label: "Back"; }
+                Text {
+                    horizontal-stretch: 1;
+                    text: game-system == "" ? game-title : game-title + " · " + game-system;
+                    color: Theme.muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Hint { button: "LB"; spacing: 0; horizontal-stretch: 0; }
+                Segmented {
+                    options: ["Save", "Load"];
+                    selected: saving ? 0 : 1;
+                    picked(i) => { root.slot-mode-clicked(i == 0 ? "save" : "load"); }
+                }
+                Hint { button: "RB"; spacing: 0; horizontal-stretch: 0; }
+            }
+            // Five across, as the skin contract fixes.
+            for row in [0, 1] : HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+                for col in [0, 1, 2, 3, 4] : SlotCard {
+                    width: card-w;
+                    height: (card-w - 16px) * 0.9 + 62px;
+                    slot: slots[row * 5 + col];
+                    selected: row * 5 + col == slot-item;
+                    saving: saving;
+                    clicked => { root.slot-clicked(row * 5 + col); }
                 }
             }
+        }
+        HintBar {
+            x: 32px;
+            y: parent.height - self.height - 20px;
+            width: parent.width - 64px;
+            height: 52px;
+            Hint { button: "A"; label: saving ? "Save" : "Load"; }
+            Hint { button: "LB / RB"; label: "Save / load"; }
+            Hint { button: "B"; label: "Back"; }
+        }
+        if toasts.length > 0 : StatusPill {
+            x: parent.width - self.width - 32px;
+            y: parent.height - 20px - 44px + 8px;
+            width: self.preferred-width;
+            height: 36px;
+            text: toasts[toasts.length - 1];
+            icon: "check";
         }
     }
 
@@ -929,7 +990,7 @@ export component App inherits Window {
         stats-text := Text { x: 8px; y: 4px; text: stats; color: white; font-size: 14px; }
     }
 
-    VerticalLayout {
+    if !(screen == 2 && slot-action != "") : VerticalLayout {
         x: parent.width - self.width - 24px;
         y: 24px;
         width: 280px;

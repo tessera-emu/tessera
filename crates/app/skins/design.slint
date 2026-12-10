@@ -340,7 +340,8 @@ export component Button inherits Rectangle {
     background: primary ? Theme.violet : ta.has-hover ? Theme.selected : Theme.raised;
     border-width: Theme.light && !primary ? 1px : 0px;
     border-color: Theme.line;
-    HorizontalLayout {
+    preferred-width: button-row.preferred-width;
+    button-row := HorizontalLayout {
         padding-left: (square ? 0px : root.icon == "chevron-left" ? 10px : 16px) * Theme.scale;
         padding-right: (square ? 0px : 16px) * Theme.scale;
         spacing: 6px * Theme.scale;

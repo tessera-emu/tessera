@@ -38,7 +38,7 @@ pub enum Status {
     Rewinding,
 }
 
-/// A short message for the user ("Saved slot 3"). Frontends show these as
+/// A short message for the user ("Saved to slot 3"). Frontends show these as
 /// toasts; they're also logged.
 #[derive(Debug, Clone)]
 pub struct Notice {
@@ -399,7 +399,7 @@ impl Session {
     pub fn save_slot(&mut self, slot: u8) -> bool {
         self.slot = slot.clamp(1, SLOT_COUNT);
         match self.save_to(Slot::Numbered(self.slot)) {
-            Ok(()) => { self.notify(format!("Saved slot {}", self.slot)); true }
+            Ok(()) => { self.notify(format!("Saved to slot {}", self.slot)); true }
             Err(e) => { self.notify(format!("Save failed: {e}")); false }
         }
     }

@@ -59,7 +59,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `menu` | `[string]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead. |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
-| `toasts` | `[string]` | no | Short notices, oldest first: "Saved slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
+| `toasts` | `[string]` | no | Short notices, oldest first: "Saved to slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
 | `stats` | `string` | no | The frame-rate counter ("59.7 fps · 100%": frames emulated per second, and the speed as a share of the system's own) while the user has it on (F3, or Select + Y) and a game plays; empty otherwise. |
 | `borderless` | `bool` | no | The user wants the desktop window without a title bar or border. Bind the window's `no-frame` to it (`no-frame: borderless;`); Slint takes the frame from there. Without it the pause menu doesn't offer Borderless. |
 | `touch-controls` | `[TouchControl]` | no | The on-screen gamepad's controls, placed in logical pixels for the window and the game picture (and as the player arranged them), with what's pressed. Draw each at its `x`, `y`, `width` and `height`: Tessera does the hit testing, so the skin needs no touch areas for them. |
@@ -143,6 +143,8 @@ the skin can show arrows for them; a binding has none.
 | `menu-details` | `[string]` | no | Beside each `menu` item, the setting it shows: "Slot 1" (Save state), "5×" (Window size), "On" / "Off"; "" for none. |
 | `menu-icons` | `[string]` | no | Each `menu` item's icon, by `icons.slint` name: `play`, `floppy`, `load`, `settings`, `grid`, `expand`, `reset`, `exit`. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
+| `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
+| `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |
 
 ### Callbacks
 
