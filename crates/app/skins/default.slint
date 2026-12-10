@@ -12,7 +12,7 @@ import { Theme } from "tokens.slint";
 import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Slider, Placeholder, Tabs, Wordmark } from "design.slint";
 export { Theme }
 
-export struct Game { title: string, system: string, thumb: image, monogram: string }
+export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
 // One key or controller button of a binding (`pad` for a controller's), or
@@ -638,6 +638,9 @@ export component App inherits Window {
     callback system-opened(int);
     callback maker-clicked(int);
     callback all-games-clicked;
+    in property <[Game]> tv-games;            // the TV home: the games played last, `detail` "Played 2 days ago"
+    in property <int> tv-item;                // the one in focus
+    callback tv-clicked(int);                 // a game of the row tapped, or -1 for Systems
     in property <int> search-key;             // the search screen's on-screen key in focus
     in property <string> search-scope;        // what it searches: "All systems", or a system
     callback search-key-clicked(int);         // an on-screen key was tapped (40 Space, 41 Delete, 42 Clear, 43 Done)
@@ -918,6 +921,197 @@ export component App inherits Window {
         }
     }
 
+    // The TV's home (TvHome.dc.html), drawn at 1920 × 1080 and scaled to
+    // the screen: the game in focus large over its picture, the games played
+    // last in a row under it, and Home | Systems | All games at the top.
+    if screen == 6 : Rectangle {
+        property <float> u: self.width / 1920px;
+        property <Game> hero: tv-item < tv-games.length ? tv-games[tv-item]
+            : { title: "", system: "", monogram: "", detail: "" };
+        background: Theme.base;
+        Rectangle {
+            x: parent.width - self.width;
+            y: 0;
+            width: 820px * u;
+            height: 738px * u;
+            clip: true;
+            if hero.thumb.width > 0 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: hero.thumb;
+                image-fit: cover;
+                image-rendering: pixelated;
+                opacity: 0.85;
+            }
+            if hero.thumb.width == 0 : Placeholder {
+                hue: Theme.system-hue(hero.system == "Game Boy" ? "GB" : hero.system == "Game Boy Color" ? "GBC" : hero.system);
+                label: hero.monogram;
+                label-size: 280px * u;
+            }
+        }
+        Rectangle {
+            background: @linear-gradient(90deg, Theme.base 0%, Theme.base 42%, Theme.base.transparentize(0.2) 58%, Theme.base.transparentize(1) 80%);
+        }
+        Rectangle {
+            background: @linear-gradient(180deg, Theme.base.transparentize(0.4) 0%, Theme.base.transparentize(1) 30%, Theme.base.transparentize(1) 52%, Theme.base 70%);
+        }
+        VerticalLayout {
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
+            padding-left: 96px * u;
+            padding-top: 54px * u;
+            alignment: start;
+            HorizontalLayout {
+                height: 80px * u;
+                padding-right: 96px * u;
+                spacing: 48px * u;
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 18px * u;
+                    Logo { size: 56px * u; y: (parent.height - self.height) / 2; }
+                    Text {
+                        text: "TESSERA";
+                        color: Theme.text;
+                        font-family: Theme.display-font;
+                        font-weight: 700;
+                        font-size: 40px * u;
+                        letter-spacing: 1.6px * u;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 12px * u;
+                    for tab[i] in ["Home", "Systems", "All games"] : Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 64px * u;
+                        width: tv-tab-text.preferred-width + 56px * u;
+                        border-radius: self.height / 2;
+                        background: i == 0 ? Theme.text : transparent;
+                        tv-tab-text := Text {
+                            text: tab;
+                            color: i == 0 ? Theme.base : Theme.help;
+                            font-size: 34px * u;
+                            font-weight: i == 0 ? 700 : 600;
+                        }
+                        TouchArea {
+                            clicked => {
+                                if (i == 1) { root.tv-clicked(-1); }
+                                if (i == 2) { root.all-games-clicked(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                for b[i] in ["search", "sliders"] : Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 72px * u;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: Theme.raised.transparentize(0.4);
+                    Icon { name: b; size: 32px * u; colour: Theme.text; }
+                    TouchArea {
+                        clicked => {
+                            if (i == 0) { root.search-clicked(); } else { root.settings-clicked(); }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                height: 380px * u;
+                alignment: center;
+                spacing: 14px * u;
+                Text { text: hero.system; color: Theme.muted; font-size: 32px * u; font-weight: 600; }
+                Text {
+                    text: hero.title;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: 120px * u;
+                    overflow: elide;
+                    max-width: 1100px * u;
+                }
+                Text { text: hero.detail; color: Theme.orange; font-size: 34px * u; font-weight: 600; }
+                HorizontalLayout {
+                    padding-top: 18px * u;
+                    spacing: 40px * u;
+                    alignment: start;
+                    for h[i] in [{ b: "A · OK", l: "Play" }, { b: "Y", l: "Search" }, { b: "Menu", l: "Settings" }] : HorizontalLayout {
+                        spacing: 14px * u;
+                        Rectangle {
+                            height: 56px * u;
+                            width: max(self.height, glyph.preferred-width + 36px * u);
+                            border-radius: self.height / 2;
+                            background: i == 0 ? Theme.orange : Theme.glyph;
+                            glyph := Text {
+                                text: h.b;
+                                color: i == 0 ? Theme.on-orange : Theme.glyph-text;
+                                font-size: 26px * u;
+                                font-weight: 700;
+                            }
+                        }
+                        Text { text: h.l; color: Theme.muted; font-size: 30px * u; font-weight: 500; vertical-alignment: center; }
+                    }
+                }
+            }
+            Text {
+                text: "Continue playing";
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-weight: 600;
+                font-size: 40px * u;
+                height: 82px * u;
+                vertical-alignment: center;
+            }
+            // The row runs off the right edge, keeping the game in focus in view.
+            row := Flickable {
+                height: 400px * u;
+                interactive: false;
+                property <length> pitch: 332px * u;
+                content-width: tv-games.length * pitch + 96px * u;
+                content-x: min(0px, max(self.width - self.content-width, -(tv-item - 2) * pitch));
+                for g[i] in tv-games : Card {
+                    x: i * row.pitch;
+                    y: 14px * u;
+                    width: 300px * u;
+                    height: 280px * u * 0.9 + 70px * u;
+                    selected: i == tv-item;
+                    VerticalLayout {
+                        padding: 10px * u;
+                        Rectangle {
+                            height: 280px * u * 0.9;
+                            border-radius: 16px * u;
+                            clip: true;
+                            if g.thumb.width > 0 : Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: g.thumb;
+                                image-fit: cover;
+                                image-rendering: pixelated;
+                            }
+                            if g.thumb.width == 0 : Placeholder {
+                                hue: Theme.system-hue(g.system == "Game Boy" ? "GB" : g.system == "Game Boy Color" ? "GBC" : g.system);
+                                label: g.monogram;
+                                label-size: 80px * u;
+                            }
+                        }
+                        Text {
+                            text: g.title;
+                            color: i == tv-item ? Theme.selected-text : Theme.muted;
+                            font-size: 30px * u;
+                            font-weight: i == tv-item ? 700 : 500;
+                            overflow: elide;
+                            height: 50px * u;
+                            vertical-alignment: bottom;
+                        }
+                    }
+                    TouchArea { clicked => { root.tv-clicked(i); } }
+                }
+            }
+        }
+    }
+
     // The systems (Systems.dc.html): the home screen. The focused system
     // large, with its maker, name, games and what was played on it last;
     // the systems in a strip under it; maker tabs at the top.
@@ -1072,6 +1266,7 @@ export component App inherits Window {
             Hint { button: "Y"; label: "Search"; }
             if can-open-files && !root.lib-compact : Hint { button: "O"; label: "Open file"; }
             if !root.lib-compact : Hint { button: "Start"; label: "Settings"; }
+            if Theme.form-factor == 2 : Hint { button: "B"; label: "Home"; }
         }
     }
 
@@ -1307,7 +1502,7 @@ export component App inherits Window {
                 spacing: 22px;
                 alignment: start;
                 if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                Hint { button: "B"; label: "Systems"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 Hint { button: "Y"; label: "Search"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 Hint { button: "X"; label: "System"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 if !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
@@ -1319,7 +1514,7 @@ export component App inherits Window {
         }
     }
 
-    if screen != 0 && screen != 4 && screen != 5 : Rectangle {
+    if screen != 0 && screen != 4 && screen != 5 && screen != 6 : Rectangle {
         background: black;
         Image {
             x: frame-x;

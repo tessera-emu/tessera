@@ -51,7 +51,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard). |
+| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
@@ -91,7 +91,7 @@ rejects a value with fields the skin's struct lacks, so adding a field
 is a new contract version):
 
 ```slint
-export struct Game { title: string, system: string, thumb: image, monogram: string }
+export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string }
 ```
 
 `system` is the system's name as No-Intro uses it, such as `Game Boy` or
@@ -102,7 +102,9 @@ newest picture: the one saved with a save state (the automatic state's
 shows where the game was left) or a screenshot; empty for a game with
 neither. Its size is the game's screen, 160 × 144 for the Game Boy.
 `monogram` is its initials, the first letter or digit of the title's first
-two words ("Super Mario Land" → "SM"), for a placeholder without a picture. If
+two words ("Super Mario Land" → "SM"), for a placeholder without a picture.
+`detail` is a line about the game where a screen has one (the TV home's
+"Played 2 days ago"), else empty. If
 the skin's `Game` doesn't match, the log says so and the library stays
 empty.
 
@@ -176,6 +178,9 @@ to slot 2"), `pause` for "Paused", or empty.
 | `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
 | `theme` | `string` | no | General › Theme: `"dark"`, `"light"` or `"system"` (the OS's choice). The built-in skin sets `Theme.light` from it, using Slint's `Palette.color-scheme` for `"system"`. |
 | `system-counts` | `[int]` | no | How many games each of `systems` holds (ignoring the search), for a sidebar's counts. |
+| `tv-games` | `[Game]` | no | The TV home's row (`screen` 6): the games played last, the last first, each with `detail` "Played 2 days ago". Tessera opens on it when the layout is TV and something has been played; B on the systems or the library comes back to it. |
+| `tv-item` | `int` | no | The one in focus: Left and Right move, A plays it, LB goes to the systems, RB to every game, Y searches, Menu opens the settings. |
+| `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped, or `-1` for its Systems tab. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done. |
 | `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |

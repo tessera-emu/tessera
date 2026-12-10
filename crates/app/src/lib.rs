@@ -129,6 +129,8 @@ enum Screen {
     Systems = 4,
     /// Searching, with an on-screen keyboard.
     Search = 5,
+    /// The TV's home: the games played last, one large.
+    TvHome = 6,
 }
 
 /// The pause menu's items. Settings come with milestone 3.4.
@@ -398,11 +400,15 @@ struct State {
     system_opened: Option<usize>,
     maker_clicked: Option<usize>,
     all_games_clicked: bool,
+    /// The TV home: a game tapped (its place in the row), or -1 for Systems.
+    tv_clicked: Option<i32>,
     /// The search screen: the on-screen key in focus, a tapped key, and the
     /// screen to go back to.
     search_key: usize,
     search_key_clicked: Option<usize>,
     search_from: Screen,
+    /// The TV home: the game in focus in its row.
+    tv_item: usize,
     /// The pause menu, for this skin.
     menu: Vec<MenuItem>,
     /// The selected pause-menu item.
@@ -621,9 +627,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
         system_opened: None,
         maker_clicked: None,
         all_games_clicked: false,
+        tv_clicked: None,
         search_key: 0,
         search_key_clicked: None,
         search_from: Screen::Systems,
+        tv_item: 0,
         menu,
         menu_item: 0,
         slot_action: None,
@@ -688,7 +696,12 @@ pub fn run(mut platform: Platform) -> Result<()> {
                     .position(|c| c.name == system)
                     .unwrap_or(0);
             }
-            show_systems_screen(&mut st, &ui);
+            if st.config.general.layout == Layout::Tv {
+                st.form_factor = 2;
+                show_tv_home_screen(&mut st, &ui);
+            } else {
+                show_systems_screen(&mut st, &ui);
+            }
             skin::set(&ui, "screen", Value::Number(st.screen as i32 as f64));
         }
     }
@@ -868,6 +881,13 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
     let st = state.clone();
     let _ = ui.set_callback("all-games-clicked", move |_| {
         st.borrow_mut().all_games_clicked = true;
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("tv-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().tv_clicked = Some(*i as i32);
+        }
         Value::Void
     });
     let st = state.clone();
@@ -1117,6 +1137,9 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
     if st.screen == Screen::Systems {
         show_systems(st, ui);
     }
+    if st.screen == Screen::TvHome {
+        show_tv_home(st, ui);
+    }
     let system = st.browse.system.clone().unwrap_or_default();
     let detail = st.browse.system.as_deref().map_or(String::new(), |s| {
         let n = st.entries.iter().filter(|e| e.system == s).count();
@@ -1228,8 +1251,10 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     if st.screen == Screen::Library && st.settings_events.contains(&SettingsEvent::Open) {
         open_settings(st, ui, Screen::Library);
     }
-    if st.screen == Screen::Systems && st.settings_events.contains(&SettingsEvent::Open) {
-        open_settings(st, ui, Screen::Systems);
+    if matches!(st.screen, Screen::Systems | Screen::TvHome)
+        && st.settings_events.contains(&SettingsEvent::Open)
+    {
+        open_settings(st, ui, st.screen);
     }
     match st.screen {
         Screen::Library => {
@@ -1239,6 +1264,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         }
         Screen::Systems => systems_input(st, ui, &actions, &frame, now),
         Screen::Search => search_input(st, ui, &actions, &frame),
+        Screen::TvHome => tv_home_input(st, ui, &actions, &frame, now),
         Screen::Playing => {
             let mut open_menu = actions.contains(&NavAction::Menu);
             let mut show_fps = false;
@@ -1328,7 +1354,11 @@ fn library_input(
         && st.browse.query.is_empty()
         && !library_home(ui)
     {
-        show_systems_screen(st, ui);
+        if st.form_factor == 2 {
+            show_tv_home_screen(st, ui);
+        } else {
+            show_systems_screen(st, ui);
+        }
         return None;
     }
     if std::mem::take(&mut st.all_games_clicked) {
@@ -2089,10 +2119,10 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
                 st.browse.query.clear();
                 st.browse.searching = false;
                 st.screen = st.search_from;
-                if st.screen == Screen::Systems {
-                    show_systems(st, ui);
-                } else {
-                    refresh_library(st, ui, None);
+                match st.screen {
+                    Screen::Systems => show_systems(st, ui),
+                    Screen::TvHome => show_tv_home(st, ui),
+                    _ => refresh_library(st, ui, None),
                 }
                 return;
             }
@@ -2134,6 +2164,124 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     }
     if edited || moved {
         show_search(st, ui);
+    }
+}
+
+/// The games played last, the last first, as library indices: the TV home's
+/// row.
+fn recent_entries(st: &State) -> Vec<usize> {
+    let mut played: Vec<(u64, usize)> = st
+        .entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| st.played.last_played(&e.files_stem()).map(|t| (t, i)))
+        .collect();
+    played.sort_by_key(|&(t, _)| std::cmp::Reverse(t));
+    played.into_iter().take(12).map(|(_, i)| i).collect()
+}
+
+/// Put the TV home's state in the skin.
+fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
+    let recent = recent_entries(st);
+    st.tv_item = st.tv_item.min(recent.len().saturating_sub(1));
+    // Played times are in milliseconds.
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
+    let games: Vec<Value> = recent
+        .iter()
+        .map(|&i| {
+            let e = &st.entries[i];
+            let stem = e.files_stem();
+            let thumb = pictures.get(&stem).cloned().unwrap_or_default();
+            let when = st.played.last_played(&stem).unwrap_or(now);
+            let detail = format!(
+                "Played {}",
+                ago(now.saturating_sub(when) / 1000).to_lowercase()
+            );
+            skin::game(&e.title, e.system, thumb, &monogram(&e.title), &detail)
+        })
+        .collect();
+    skin::set(ui, "tv-games", skin::model(games));
+    skin::set(ui, "tv-item", Value::Number(st.tv_item as f64));
+}
+
+/// Go to the TV home, or the systems when nothing has been played yet.
+fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
+    if recent_entries(st).is_empty() {
+        show_systems_screen(st, ui);
+        return;
+    }
+    st.browse.searching = false;
+    st.screen = Screen::TvHome;
+    show_tv_home(st, ui);
+}
+
+/// The TV home's input: Left and Right pick a game, A plays it, LB / RB go
+/// to Systems and All games, Y searches, Menu opens the settings.
+fn tv_home_input(
+    st: &mut State,
+    ui: &ComponentInstance,
+    actions: &[NavAction],
+    frame: &InputFrame,
+    now: Instant,
+) {
+    poll_library(st, ui, now);
+    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    let searched = std::mem::take(&mut st.library_events)
+        .iter()
+        .any(|e| matches!(e, LibraryEvent::Search));
+    if searched || fresh("Pad:North") || fresh("Key:/") {
+        open_search(st, ui);
+        return;
+    }
+    if std::mem::take(&mut st.all_games_clicked) {
+        open_all_games(st, ui);
+        return;
+    }
+    let mut actions = actions.to_vec();
+    match st.tv_clicked.take() {
+        Some(-1) => actions.insert(0, NavAction::PrevPage),
+        Some(i) if i >= 0 => {
+            st.tv_item = i as usize;
+            actions.insert(0, NavAction::Accept);
+        }
+        _ => {}
+    }
+    let count = recent_entries(st).len();
+    let mut moved = false;
+    for a in actions {
+        match a {
+            NavAction::Left => st.tv_item = st.tv_item.saturating_sub(1),
+            NavAction::Right => st.tv_item = (st.tv_item + 1).min(count.saturating_sub(1)),
+            NavAction::Accept => {
+                if let Some(&i) = recent_entries(st).get(st.tv_item) {
+                    let entry = st.entries[i].clone();
+                    let read = st.folders.read(&entry.location).context("reading the file");
+                    start_game(st, ui, &entry.name, &entry.title, entry.system, read);
+                }
+                return;
+            }
+            NavAction::PrevPage => {
+                st.screen = Screen::Systems;
+                show_systems_screen(st, ui);
+                return;
+            }
+            NavAction::NextPage => {
+                open_all_games(st, ui);
+                return;
+            }
+            NavAction::Menu if has_settings(ui) => {
+                open_settings(st, ui, Screen::TvHome);
+                return;
+            }
+            _ => continue,
+        }
+        moved = true;
+    }
+    if moved {
+        skin::set(ui, "tv-item", Value::Number(st.tv_item as f64));
     }
 }
 
@@ -2192,6 +2340,11 @@ fn systems_input(
             }
             NavAction::Menu if has_settings(ui) => {
                 open_settings(st, ui, Screen::Systems);
+                return;
+            }
+            // On a TV, the systems are a step from its home.
+            NavAction::Back if st.form_factor == 2 => {
+                show_tv_home_screen(st, ui);
                 return;
             }
             _ => continue,
@@ -4796,7 +4949,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         .map(|&i| {
             let e = &st.entries[i];
             let thumb = pictures.get(&e.files_stem()).cloned().unwrap_or_default();
-            skin::game(&e.title, e.system, thumb, &monogram(&e.title))
+            skin::game(&e.title, e.system, thumb, &monogram(&e.title), "")
         })
         .collect();
     skin::set(
