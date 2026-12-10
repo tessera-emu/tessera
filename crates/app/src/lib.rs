@@ -5059,7 +5059,10 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         "Add the folder your games are in. Tessera looks in the folders inside it too."
     };
     skin::set(ui, "library-status", Value::String(status.into()));
-    skin::set(ui, "can-add-folders", Value::Bool(can_add_game_folder(st)));
+    // The desktop's dialog only shows on the empty library; Android's picker
+    // stays in the library's top bar and on Start.
+    let can_add = folders.can_add() || st.entries.is_empty() && can_add_game_folder(st);
+    skin::set(ui, "can-add-folders", Value::Bool(can_add));
     skin::set(ui, "can-open-files", Value::Bool(st.pick_file.is_some()));
     skin::set(ui, "systems", skin::strings(&st.browse.systems));
     skin::set(ui, "system-filter", Value::Number(st.browse.filter as f64));
