@@ -146,3 +146,9 @@ The shaders that come with Tessera are RetroArch presets by their
 authors, from [libretro/slang-shaders](https://github.com/libretro/slang-shaders);
 see [crates/app/shaders/CREDITS.md](crates/app/shaders/CREDITS.md) for who
 wrote each and under which licence.
+
+The app's fonts are [Chakra Petch](https://github.com/m4rc1e/Chakra-Petch),
+[Inter](https://github.com/rsms/inter) and
+[Space Grotesk](https://github.com/floriankarsten/space-grotesk), all under
+the SIL Open Font License 1.1; the licences are in
+[crates/app/fonts](crates/app/fonts).

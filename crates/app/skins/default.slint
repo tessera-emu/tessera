@@ -8,6 +8,8 @@
 // it is.
 
 import { ListView } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+export { Theme }
 
 export struct Game { title: string, system: string, thumb: image }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
@@ -174,6 +176,7 @@ export component App inherits Window {
     preferred-width: 1280px;
     preferred-height: 800px;
     background: #14161b;
+    default-font-family: Theme.body-font;
 
     // --- Skin contract v1 (docs/skins.md) ------------------------------
     out property <int> skin-contract: 1;
@@ -235,7 +238,7 @@ export component App inherits Window {
         spacing: 16px;
         HorizontalLayout {
             spacing: 12px;
-            Text { text: "Library"; font-size: 28px; color: white; horizontal-stretch: 0; }
+            Text { text: "Library"; font-family: Theme.display-font; font-weight: 700; font-size: 28px; color: white; horizontal-stretch: 0; }
             Text { text: games.length + " games"; font-size: 15px; color: #9aa0ab; vertical-alignment: center; horizontal-stretch: 0; }
             Rectangle { horizontal-stretch: 1; }
             Chip { label: "Grid"; on: library-view == 0; clicked => { root.view-clicked(0); } }

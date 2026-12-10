@@ -30,6 +30,7 @@ use tessera_session::{Config, InputMapper, LibraryView, Notice, SLOT_COUNT, Sess
 mod audio;
 mod bindings;
 mod browse;
+mod fonts;
 mod game_pass;
 pub mod gpu;
 pub mod input;
@@ -448,6 +449,9 @@ pub fn run(mut platform: Platform) -> Result<()> {
     // folders are listed again.
     let entries = library::cached(&platform.paths).unwrap_or_default();
     let scan = library::Scan::start(folders.clone(), platform.paths.clone());
+
+    // The design's fonts, before any skin draws text.
+    fonts::register();
 
     // The skin: one given at launch, or the one chosen in the settings.
     let _ = std::fs::create_dir_all(&platform.paths.skins);

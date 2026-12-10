@@ -1,0 +1,93 @@
+// Tessera design tokens (docs/design/HANDOFF.md, docs/design/3.6-checklist.md).
+//
+// A skin imports them with `import { Theme } from "tokens.slint";`. Tessera
+// serves this file to any skin that doesn't have its own tokens.slint, and
+// sets `light`, `form-factor` and `scale`.
+
+export global Theme {
+    // --- Set by Tessera -------------------------------------------------
+    in property <bool> light;            // the light theme (General > Theme)
+    in property <int> form-factor;       // 0 desktop, 1 handheld, 2 TV, 3 4:3
+    in property <float> scale: 1;        // type and layout scale for the form factor
+
+    // --- Fonts (built into Tessera, OFL) ----------------------------------
+    out property <string> display-font: "Chakra Petch";   // display, titles, sections, wordmark, codes
+    out property <string> body-font: "Inter";             // rows, body, labels, hints
+    out property <string> library-font: "Space Grotesk";  // the dark library's wordmark and title
+
+    // --- Colour, dark -----------------------------------------------------
+    out property <brush> background: light ? #F6F4FB
+        : @linear-gradient(180deg, #221846 0%, #140F29 55%, #110C22 100%);
+    out property <color> base: light ? #F6F4FB : #110C22;          // flat background (behind scrims)
+    out property <color> surface: light ? #FFFFFF : #1D1638;
+    out property <color> raised: light ? #FFFFFF : #2A2150;        // buttons, chips, keycaps
+    out property <color> selected: light ? #FFFFFF : #2F2560;
+    out property <color> line: light ? #E4E0F0 : #2C2452;          // unselected card and row edge
+    out property <color> rule: light ? #E4E0F0 : #2F2658;          // hint bar and tab rules
+    out property <color> ring: light ? #D9D4E8 : #3A2F6B;          // pills, panels' edge
+    out property <color> trough: light ? #EBE7F5 : #140F29;        // segmented controls, slot pictures
+    out property <color> text: light ? #17122B : #F1EEFC;
+    out property <color> muted: light ? #5F5878 : #B3AAD3;
+    out property <color> help: light ? #3D3657 : #D6CFF0;
+    out property <color> dim: #8D84B3;                              // empty slots, "+" and "or" in hotkeys
+    out property <color> menu-text: #E2DCF7;                       // pause menu rows
+    out property <color> violet: light ? #6A4CF0 : #7C5CFF;        // active segment, toggle on
+    out property <color> orange: #FF8A3D;                          // A glyph, tab underline, counts
+    out property <color> focus: light ? #E8620F : #FF8A3D;         // selection ring
+    out property <color> ok: #5EE0A0;                              // the fps pill's dot
+    out property <color> scrollbar: #6D5FA8;
+    out property <color> glyph: light ? #1D1638 : #3A2F6B;         // hint glyphs other than A
+    out property <color> glyph-text: light ? #FFFFFF : #F1EEFC;
+    out property <color> on-orange: light ? #17122B : #140F29;     // text on the A glyph and badges
+    out property <color> toggle-off: light ? #D9D4E8 : #3A2F6B;
+
+    // The light library's sidebar.
+    out property <color> sidebar: #1D1638;
+    out property <color> sidebar-text: #EFEAFC;
+    out property <color> sidebar-muted: #A99FCF;
+
+    // The dark library (Main.dc.html, "Midnight Mosaic" as drawn).
+    out property <color> library-base: #0B1020;
+    out property <color> library-surface: #141A2C;
+    out property <color> library-raised: #1C2440;
+    out property <color> library-line: #26304F;
+    out property <color> library-edge: #1F2843;
+    out property <color> library-text: #EEF1FB;
+    out property <color> library-muted: #9BA6C4;
+
+    // --- Type (Chakra Petch for display, Inter for the rest) -------------
+    out property <length> display-size: 60px * scale;
+    out property <length> title-size: 32px * scale;
+    out property <length> section-size: 20px * scale;
+    out property <length> row-size: 17px * scale;
+    out property <length> body-size: 15px * scale;
+    out property <length> label-size: 13px * scale;       // never smaller
+
+    // --- Spacing and radii ------------------------------------------------
+    out property <length> space-1: 4px * scale;    // tile gaps
+    out property <length> space-2: 8px * scale;    // inside cards
+    out property <length> space-3: 12px * scale;   // icon to text
+    out property <length> space-4: 16px * scale;   // between cards
+    out property <length> space-5: 24px * scale;   // between groups
+    out property <length> space-6: 32px * scale;   // screen edge
+    out property <length> radius-tile: 6px * scale;
+    out property <length> radius-picture: 10px * scale;
+    out property <length> radius-button: 12px * scale;
+    out property <length> radius-row: 14px * scale;
+    out property <length> radius-card: 16px * scale;
+    out property <length> radius-panel: 18px * scale;
+    out property <length> target: 44px * scale;    // touch and click targets, at least
+
+    // --- Selection and hints ------------------------------------------------
+    // The ring: 3 px on desktop, 4 px on light screens and 4:3, 6 px at 1080p.
+    out property <length> ring-width: form-factor == 1 || form-factor == 2 ? 6px
+        : light || form-factor == 3 ? 4px : 3px;
+    out property <length> lift: form-factor == 3 ? 3px : light ? 3px : 6px * scale;
+    out property <duration> ease: 150ms;
+    out property <length> hint-glyph: 28px * scale;
+    out property <length> hint-gap: 22px * scale;
+    out property <length> hint-bottom: 20px * scale;
+    // TV safe area.
+    out property <length> safe-x: form-factor == 2 ? 96px : 0px;
+    out property <length> safe-y: form-factor == 2 ? 54px : 0px;
+}

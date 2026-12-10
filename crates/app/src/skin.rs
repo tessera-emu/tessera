@@ -16,6 +16,10 @@ use slint_interpreter::{ComponentDefinition, ComponentInstance, Struct, Value, V
 /// The built-in skin, used when no other is chosen or the chosen one fails.
 const BUILT_IN: &str = include_str!("../skins/default.slint");
 
+/// The design tokens (`Theme`), for skins that import `tokens.slint` without
+/// having their own.
+const TOKENS: &str = include_str!("../skins/tokens.slint");
+
 /// Where a skin comes from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum SkinSource {
@@ -356,16 +360,26 @@ pub fn modified(source: &SkinSource) -> Option<std::time::SystemTime> {
     }
 }
 
+/// A compiler set up for skins: a fixed language edition, so newer Slint
+/// releases keep loading them the same way, and the built-in design tokens
+/// for any `tokens.slint` the skin imports but doesn't have.
+fn compiler() -> slint_interpreter::Compiler {
+    let mut compiler = slint_interpreter::Compiler::new();
+    compiler.set_edition((1, 19));
+    compiler.set_file_loader(|path| {
+        let built_in = path.file_name().is_some_and(|n| n == "tokens.slint") && !path.exists();
+        Box::pin(std::future::ready(built_in.then(|| Ok(TOKENS.to_owned()))))
+    });
+    compiler
+}
+
 /// Compile a skin and create its `App` component. Also returns short notes
 /// for the user about problems that leave parts of the UI not working (the
 /// log has the details).
 pub fn load(source: &SkinSource) -> Result<(ComponentInstance, Vec<String>)> {
     let t = Instant::now();
     FAILED.with_borrow_mut(|f| f.clear());
-    let mut compiler = slint_interpreter::Compiler::new();
-    // Skins are written against a fixed language edition, so newer Slint
-    // releases keep loading them the same way.
-    compiler.set_edition((1, 19));
+    let compiler = compiler();
     let result = match source {
         SkinSource::File(path) => spin_on::spin_on(compiler.build_from_path(path)),
         SkinSource::BuiltIn => spin_on::spin_on(
@@ -447,6 +461,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn skins_get_the_built_in_tokens_unless_they_have_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let skin = dir.path().join("skin.slint");
+        std::fs::write(
+            &skin,
+            "import { Theme } from \"tokens.slint\";\n\
+             export component App inherits Window { out property <color> c: Theme.orange; }",
+        )
+        .unwrap();
+        let built = |path: &std::path::Path| {
+            let result = spin_on::spin_on(compiler().build_from_path(path));
+            let errors: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
+            let ui = result.component("App").unwrap_or_else(|| panic!("{errors:?}"));
+            ui.create().unwrap().get_property("c").unwrap()
+        };
+        let orange = slint::Color::from_rgb_u8(0xFF, 0x8A, 0x3D);
+        assert_eq!(built(&skin), Value::Brush(orange.into()));
+
+        // A skin's own tokens win.
+        std::fs::write(
+            dir.path().join("tokens.slint"),
+            "export global Theme { out property <color> orange: #123456; }",
+        )
+        .unwrap();
+        let own = slint::Color::from_rgb_u8(0x12, 0x34, 0x56);
+        assert_eq!(built(&skin), Value::Brush(own.into()));
+    }
+
+    #[test]
     fn skins_are_files_or_folders() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("night.slint"), "").unwrap();
@@ -460,8 +503,7 @@ mod tests {
     }
 
     fn compile(source: &str) -> ComponentDefinition {
-        let mut compiler = slint_interpreter::Compiler::new();
-        compiler.set_edition((1, 19));
+        let compiler = compiler();
         let result =
             spin_on::spin_on(compiler.build_from_source(source.into(), "test.slint".into()));
         let errors: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
@@ -479,8 +521,7 @@ mod tests {
     /// (one once shrank the window).
     #[test]
     fn built_in_skin_compiles_cleanly() {
-        let mut compiler = slint_interpreter::Compiler::new();
-        compiler.set_edition((1, 19));
+        let compiler = compiler();
         let result = spin_on::spin_on(
             compiler.build_from_source(BUILT_IN.into(), "skins/default.slint".into()),
         );

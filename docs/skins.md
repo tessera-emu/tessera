@@ -163,6 +163,24 @@ the skin can show arrows for them; a binding has none.
 
 Controllers and keys work without these; they add touch and mouse.
 
+## Design tokens and fonts
+
+The colours, sizes and fonts of Tessera's design are in a global, `Theme`,
+which any skin can use:
+
+```slint
+import { Theme } from "tokens.slint";
+```
+
+A skin needs no `tokens.slint` of its own: Tessera supplies its built-in one
+(`crates/app/skins/tokens.slint`) whenever the file isn't next to the skin.
+A skin that ships its own `tokens.slint` gets that one instead.
+
+Tessera builds in three fonts, which every skin can name by family on every
+platform: `"Chakra Petch"` (600 and 700), `"Inter"` (all weights) and
+`"Space Grotesk"` (all weights). `Theme.display-font`, `Theme.body-font` and
+`Theme.library-font` name them too.
+
 ## When a skin loads
 
 Tessera compiles the skin and compares its `App` with the contract. Nothing
