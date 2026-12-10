@@ -186,7 +186,11 @@ Two more files work the same way:
   `right`;
 - `design.slint`: shared components: `Hint` (a button glyph and its label),
   `HintBar`, `StatusPill` (a toast or status, with an optional icon) and
-  `Placeholder` (a system-hue picture with a code or monogram on it).
+  `Placeholder` (a system-hue picture with a code or monogram on it), and the
+  settings controls: `Segmented`, `Toggle`, `Stepper`, `Slider`, `NewBadge`,
+  `Button` (a back, text or icon button), `Scrollbar` and `Fade`. The controls
+  draw the state they're given and report taps through callbacks; the skin
+  passes those on to Tessera, which decides what changes.
 
 Tessera builds in three fonts, which every skin can name by family on every
 platform: `"Chakra Petch"` (600 and 700), `"Inter"` (all weights) and
