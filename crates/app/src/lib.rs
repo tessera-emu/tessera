@@ -975,6 +975,7 @@ fn hook_rendering(
 fn skin_named(skins: &[(String, PathBuf)], name: Option<&str>) -> Option<SkinSource> {
     match name {
         None => Some(SkinSource::BuiltIn),
+        Some(skin::LIBRARY_SKIN) => Some(SkinSource::Library),
         Some(name) => skins
             .iter()
             .find(|(n, _)| n == name)
@@ -1091,6 +1092,10 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
     st.touch_looks.clear();
     st.touch_laid_out_for = None;
     st.fps_since = None;
+    // A skin whose home is the library never shows the systems.
+    if st.screen == Screen::Systems && library_home(ui) {
+        open_all_games(st, ui);
+    }
     if st.screen == Screen::Systems {
         show_systems(st, ui);
     }
@@ -1298,10 +1303,12 @@ fn library_input(
 ) -> Option<usize> {
     poll_library(st, ui, now);
     // B in a system's games goes back to the systems; so does the back button.
+    // A skin whose home is the library has nowhere further back.
     let back = std::mem::take(&mut st.back_clicked);
     if (back || actions.contains(&NavAction::Back))
         && !st.browse.searching
         && st.browse.query.is_empty()
+        && !library_home(ui)
     {
         show_systems_screen(st, ui);
         return None;
@@ -1726,6 +1733,33 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
     }
 }
 
+/// How many games each filter choice holds (`browse.systems`), ignoring the
+/// search: for a sidebar's counts.
+fn filter_counts(st: &State) -> Vec<usize> {
+    let in_view: Vec<&library::Entry> = st
+        .entries
+        .iter()
+        .filter(|e| st.browse.system.as_deref().is_none_or(|s| e.system == s))
+        .collect();
+    st.browse
+        .systems
+        .iter()
+        .map(|choice| match choice.as_str() {
+            browse::ALL => in_view.len(),
+            browse::RECENT => in_view
+                .iter()
+                .filter(|e| st.played.last_played(&e.files_stem()).is_some())
+                .count(),
+            browse::FAVOURITES => in_view
+                .iter()
+                .filter(|e| st.played.is_favourite(&e.files_stem()))
+                .count(),
+            browse::OTHER => in_view.iter().filter(|e| e.system.is_empty()).count(),
+            system => in_view.iter().filter(|e| e.system == system).count(),
+        })
+        .collect()
+}
+
 /// A system's short code and maker, by the name the library gives it.
 // ponytail: two systems; SystemInfo gets a code, maker and hue with the next one.
 fn system_code(name: &str) -> &str {
@@ -1862,10 +1896,19 @@ fn games_text(n: usize) -> String {
     }
 }
 
+/// Whether the skin's home is the library (every game) rather than the
+/// systems: the skin says so with `home: "library"`.
+fn library_home(ui: &ComponentInstance) -> bool {
+    matches!(ui.get_property("home"), Ok(Value::String(s)) if s.as_str() == "library")
+}
+
 /// Go to the systems screen, or straight to the library when it has no
-/// systems to pick from (empty, or still being read).
+/// systems to pick from (empty, or still being read) or the skin's home is
+/// the library.
 fn show_systems_screen(st: &mut State, ui: &ComponentInstance) {
-    if system_cards(st).is_empty() && st.entries.iter().all(|e| e.system.is_empty()) {
+    if library_home(ui)
+        || system_cards(st).is_empty() && st.entries.iter().all(|e| e.system.is_empty())
+    {
         open_all_games(st, ui);
         return;
     }
@@ -4715,6 +4758,11 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         "games",
         Value::Model(ModelRc::new(VecModel::from(games))),
     );
+    let counts: Vec<Value> = filter_counts(st)
+        .into_iter()
+        .map(|n| Value::Number(n as f64))
+        .collect();
+    skin::set(ui, "system-counts", skin::model(counts));
     let folders = st.folders.as_ref();
     let status = if !st.browse.shown.is_empty() {
         ""

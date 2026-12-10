@@ -167,6 +167,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | Name | Type | Required | Meaning |
 |---|---|---|---|
 | `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
+| `home` | `string` | no | Read: where Tessera opens and where B goes back to. `"systems"` (the default) opens on the systems; `"library"` opens on every game, and B in the library has nowhere further back. |
 | `system-cards` | `[SystemCard]` | no | The systems screen's systems under the chosen maker tab: `struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }` ("Game Boy", "GB", "Nintendo", "1038 games", and pictures of up to three games played on it last). Left and Right move through them, A opens one. |
 | `system-item` | `int` | no | The focused system, shown large above the strip. It starts on the system played last. |
 | `makers` | `[string]` | no | The systems screen's tabs: "All", each maker in the library, and "Recently played" once anything has been played. LB / RB switch. |
@@ -174,6 +175,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `library-system` | `string` | no | While `screen` is 0: the one system whose games show ("Game Boy"), or "" for every game. In one system's games, `systems` holds just All, Recently played and Favourites. B goes back to the systems. |
 | `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
 | `theme` | `string` | no | General › Theme: `"dark"`, `"light"` or `"system"` (the OS's choice). The built-in skin sets `Theme.light` from it, using Slint's `Palette.color-scheme` for `"system"`. |
+| `system-counts` | `[int]` | no | How many games each of `systems` holds (ignoring the search), for a sidebar's counts. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done. |
 | `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
@@ -225,8 +227,14 @@ only says which of the two to show; the skin gets it as `theme` and picks
 its colours. A skin that ships its own `tokens.slint` (below) sets its own
 palette for both; one that doesn't uses Tessera's.
 
-Tessera's built-in skins (planned: Default, which opens on the systems,
-and Library, which opens on every game with a sidebar) work the same way.
+Tessera has two built-in skins, chosen under General › Skin: **Default**,
+which opens on the systems (`crates/app/skins/default.slint`), and
+**Library**, which opens on every game with a sidebar. Library is the
+default skin with one part changed: `crates/app/skins/library.slint` holds
+its own components, the library screen it draws (the default skin's steps
+aside with `own-library: false`), and `// override` lines for the
+properties it sets differently (`home`, `columns`); Tessera puts the two
+together when it loads it.
 
 ## Design tokens and fonts
 

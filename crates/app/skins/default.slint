@@ -571,6 +571,12 @@ export component App inherits Window {
 
     // --- Skin contract v1 (docs/skins.md) ------------------------------
     out property <int> skin-contract: 2;
+    // Where Tessera opens and where B goes back to: the systems, or every
+    // game ("library", as the Library skin has it).
+    in-out property <string> home: "systems";
+    // A skin built on this one draws its own library (the Library skin's
+    // sidebar) instead of this one's.
+    in-out property <bool> own-library: true;
     in property <[Game]> games;
     in property <int> selected;
     in property <int> screen;              // 0 library, 1 playing, 2 paused, 3 settings
@@ -580,6 +586,7 @@ export component App inherits Window {
     in property <length> frame-width;
     in property <length> frame-height;
     in property <[MenuEntry]> menu;
+    in property <[int]> system-counts;        // how many games each of `systems` holds
     in property <[SystemCard]> system-cards;  // the systems screen's systems
     in property <int> system-item;            // the focused one
     in property <[string]> makers;            // its tabs: All, makers, Recently played
@@ -600,7 +607,7 @@ export component App inherits Window {
     in property <string> stats-fps;        // its parts: "60.0 fps" (or "Rewinding")
     in property <string> stats-speed;      // "100%"
     in property <bool> fast-forward;       // fast-forward is on
-    out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
+    in-out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
     callback tile-clicked(int);
     callback menu-clicked(int);
     in property <string> library-status;  // what to do when there are no games
@@ -1022,7 +1029,7 @@ export component App inherits Window {
 
     // One system's games (SystemGames.dc.html) are the library limited to
     // it, in the purple look with its own heading and filter tabs.
-    if screen == 0 : Rectangle {
+    if screen == 0 && own-library : Rectangle {
         property <bool> one-system: library-system != "";
         background: one-system ? Theme.background : Theme.library-base;
         VerticalLayout {
@@ -1887,6 +1894,8 @@ export component App inherits Window {
     }
 
     if !(screen == 2 && slot-action != "") : VerticalLayout {
+        // Over anything a skin built on this one adds.
+        z: 10;
         x: parent.width - self.width - 24px;
         y: 24px;
         width: 280px;
