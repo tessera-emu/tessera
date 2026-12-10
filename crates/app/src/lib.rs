@@ -349,6 +349,8 @@ struct State {
     settings_section_clicked: Option<bool>,
     /// A row of the other column of a system's page was tapped.
     settings_other_clicked: Option<usize>,
+    /// The game being played, as the library names it (the skin's `game-title`).
+    game_title: String,
     /// The skin's `Theme.form-factor`, as last set.
     form_factor: i32,
     /// A system's page changes the game being played, not all its games.
@@ -591,6 +593,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         settings_sub: Vec::new(),
         settings_section_clicked: None,
         settings_other_clicked: None,
+        game_title: String::new(),
         form_factor: 0,
         settings_for_game: false,
         settings_item: 0,
@@ -1082,9 +1085,20 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
     skin::set(ui, "library-view", Value::Number(view as f64));
     set_menu(st, ui);
     let keep = selected_location(st);
+    // A skin whose home is the library has no one-system page: leave one
+    // the last skin had open (its filter choices would be that page's tabs,
+    // and the sidebar would show no systems), wherever the player is now.
+    if st.browse.system.is_some() && library_home(ui) {
+        st.browse.system = None;
+        st.browse.filter = 0;
+    }
     refresh_library(st, ui, keep);
-    if let Some(s) = &st.session {
-        skin::set(ui, "game-title", Value::String(s.title().into()));
+    if st.session.is_some() {
+        skin::set(
+            ui,
+            "game-title",
+            Value::String(st.game_title.as_str().into()),
+        );
     }
     // The skin's own state starts again: send it all.
     st.skin_needs_picture = true;
@@ -1680,8 +1694,19 @@ fn save_config(st: &State) {
 const FPS_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A game's monogram for its placeholder: the first letter or digit of each
-/// of the title's first two words ("Super Mario Land" → "SM", "libbet" → "L").
+/// of the title's first two words ("Super Mario Land" → "SM", "libbet" → "L"),
+/// or, when the title starts with a number, that number ("10-Pin Bowling" →
+/// "10", "007 - The World is Not Enough" → "007"; at most four digits).
 fn monogram(title: &str) -> String {
+    let number: String = title
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .take(4)
+        .collect();
+    if !number.is_empty() {
+        return number;
+    }
     title
         .split_whitespace()
         .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
@@ -2182,6 +2207,16 @@ fn form_factor(layout: Layout, (w, h): (f32, f32), desktop: bool) -> i32 {
         Layout::Auto if desktop => 0,
         Layout::Auto => 1,
     }
+}
+
+/// The scale factor for an Android screen: the density's (`dpi / 160`), but
+/// no more than keeps the screen at least 1280×720 logical pixels, the size
+/// the design lays the screens out for (its handheld boards are 1920×1080 at
+/// 1.5×). A 1080p handheld at 360 dpi gets 1.5 rather than 2.25. Never
+/// below 1, so a small screen doesn't get smaller text than a desktop's.
+pub fn handheld_scale(density: f32, width: u32, height: u32) -> f32 {
+    let (long, short) = (width.max(height) as f32, width.min(height) as f32);
+    density.min(long / 1280.0).min(short / 720.0).max(1.0)
 }
 
 /// The frame-rate counter: frames emulated per second, and the speed as a
@@ -2749,7 +2784,7 @@ fn system_settings_page_for(st: &State, page: SettingsPage) -> Option<SystemPage
     let info = kind.info();
     let playing = st.session.as_ref().filter(|s| s.info().id == info.id);
     let game = playing.map(|s| s.game().to_string());
-    let title = playing.map(|s| s.title().to_string()).unwrap_or_default();
+    let title = playing.map(|_| st.game_title.clone()).unwrap_or_default();
     let for_game = game.as_deref().filter(|_| st.settings_for_game);
     let shader = shaders::preset(&st.config, info.id, for_game).0;
     let params = shader_params(st, &shader);
@@ -3842,7 +3877,7 @@ fn settings_header(st: &State) -> (String, String, String, i32) {
                 .session
                 .as_ref()
                 .filter(|s| s.info().id == kind.info().id)
-                .map(|s| format!("Settings · playing {}", s.title()))
+                .map(|_| format!("Settings · playing {}", st.game_title))
                 .unwrap_or_default();
             let section = if kind.settings().is_empty() {
                 -1
@@ -4869,7 +4904,19 @@ fn start_game(
         session.info().name,
         session.info().frame_rate
     );
-    skin::set(ui, "game-title", Value::String(session.title().into()));
+    // The library's name for the game; a file opened on its own has none,
+    // so the name inside the game.
+    st.game_title = if title.is_empty() {
+        session.title()
+    } else {
+        title
+    }
+    .to_string();
+    skin::set(
+        ui,
+        "game-title",
+        Value::String(st.game_title.as_str().into()),
+    );
     let system = if system.is_empty() {
         session.info().name
     } else {
@@ -5072,11 +5119,28 @@ mod tests {
     }
 
     #[test]
-    fn monograms_are_the_first_two_words_initials() {
+    fn monograms_are_initials_or_the_leading_number() {
         assert_eq!(monogram("Super Mario Land"), "SM");
         assert_eq!(monogram("libbet"), "L");
-        assert_eq!(monogram("007 - The World is Not Enough"), "0T");
+        assert_eq!(monogram("007 - The World is Not Enough"), "007");
+        assert_eq!(monogram("10-Pin Bowling"), "10");
+        assert_eq!(monogram("102 Dalmatians - Puppies to the Rescue"), "102");
+        assert_eq!(monogram("1942"), "1942");
+        assert_eq!(monogram("123456 Demo"), "1234");
         assert_eq!(monogram("  "), "");
+    }
+
+    #[test]
+    fn handheld_screens_keep_the_design_size() {
+        // The Retroid Pocket 5: 1080p at 360 dpi.
+        assert_eq!(handheld_scale(2.25, 1920, 1080), 1.5);
+        assert_eq!(handheld_scale(2.25, 1080, 1920), 1.5);
+        // A phone: 2400×1080 at 2.75.
+        assert_eq!(handheld_scale(2.75, 2400, 1080), 1.5);
+        // A low-density screen keeps its density.
+        assert_eq!(handheld_scale(1.0, 1920, 1080), 1.0);
+        // A small screen doesn't go below 1.
+        assert_eq!(handheld_scale(1.5, 960, 540), 1.0);
     }
 
     #[test]

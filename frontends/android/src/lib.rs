@@ -69,6 +69,10 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         .filter(|s| !s.is_empty());
     slint::android::init(app.clone()).map_err(|e| anyhow::anyhow!("slint::android::init: {e}"))?;
     let input = input::AndroidInput::install(&app)?;
+    // The screens are laid out for at least 1280×720 logical pixels: scale
+    // by less than the density where that would leave fewer.
+    i_slint_backend_android_activity::set_scale_policy(Some(tessera_app::handheld_scale))
+        .map_err(|e| anyhow::anyhow!("set_scale_policy: {e}"))?;
     // Slint renders on Tessera's GPU device; this must happen before the
     // event loop creates the window surface.
     if let Some(gpu) = tessera_app::gpu::slint_config() {

@@ -738,9 +738,16 @@ export component App inherits Window {
                                 color: Theme.text;
                                 font-size: 22px;
                                 font-weight: 600;
-                                // Follow Tessera's text; take the keyboard while shown.
+                                // Follow Tessera's text. On desktop (the one
+                                // with files to open), take the keyboard while
+                                // shown; on Android focus would open the
+                                // system's on-screen keyboard over the results,
+                                // so the field waits for a tap.
                                 property <string> wanted-text: root.search;
-                                init => { self.text = root.search; self.focus(); }
+                                init => {
+                                    self.text = root.search;
+                                    if root.can-open-files { self.focus(); }
+                                }
                                 changed wanted-text => {
                                     if self.text != self.wanted-text { self.text = self.wanted-text; }
                                 }
@@ -859,7 +866,7 @@ export component App inherits Window {
             Hint { button: "Y"; label: "Space"; }
             Hint { button: "Start"; label: "Go to results"; }
             Hint { button: "B"; label: "Back"; }
-            if !root.lib-compact : Text {
+            if !root.lib-compact && root.can-open-files : Text {
                 horizontal-stretch: 1;
                 text: "A keyboard types straight into the field.";
                 color: Theme.muted;
@@ -1211,6 +1218,11 @@ export component App inherits Window {
                     init => { self.scroll-to-selected(); }
                     changed sel => { self.scroll-to-selected(); }
                     changed row-h => { self.scroll-to-selected(); }
+                    // Switching grid and list changes the content's height
+                    // after row-h: scroll again once it has, or the list
+                    // clamps the scroll to the old height and loses the
+                    // selection.
+                    changed viewport-height => { self.scroll-to-selected(); }
                     for r in rows : Rectangle {
                         height: lv.row-h;
                         if library-view == 1 : GameRow {
@@ -1436,7 +1448,11 @@ export component App inherits Window {
     // or the switch at the top; ten slots, five across; the hints, with the
     // latest notice ("Saved to slot 2") at the end of the bar.
     if screen == 2 && slot-action != "" : Rectangle {
-        background: @linear-gradient(180deg, #221846ee 0%, #140f29f2 55%, #110c22f7 100%);
+        // Over the game, nearly opaque, in the theme's own background (its
+        // text and cards follow the theme).
+        background: Theme.light
+            ? @linear-gradient(180deg, #F6F4FBee 0%, #F1EEF8f2 55%, #ECE8F5f7 100%)
+            : @linear-gradient(180deg, #221846ee 0%, #140f29f2 55%, #110c22f7 100%);
         property <bool> saving: slot-action == "save";
         // Cards shrink to fit: five across, two down, between the top bar
         // and the hints.

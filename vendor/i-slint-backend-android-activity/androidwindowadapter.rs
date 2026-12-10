@@ -38,6 +38,8 @@ pub struct AndroidWindowAdapter {
     requested_graphics_api: RefCell<Option<i_slint_core::graphics::RequestedGraphicsAPI>>,
     /// TESSERA PATCH: see [`crate::set_input_filter`].
     pub(crate) input_filter: RefCell<Option<crate::InputFilter>>,
+    /// TESSERA PATCH: see [`crate::set_scale_policy`].
+    pub(crate) scale_policy: Cell<Option<crate::ScalePolicy>>,
     pub(crate) event_queue: EventQueue,
     pub(crate) pending_redraw: Cell<bool>,
     pub(super) java_helper: JavaHelper,
@@ -222,6 +224,7 @@ impl AndroidWindowAdapter {
             renderer: SkiaRenderer::default_wgpu_30(&SkiaSharedContext::default()),
             requested_graphics_api: RefCell::new(None),
             input_filter: RefCell::new(None),
+            scale_policy: Cell::new(None),
             event_queue: Default::default(),
             pending_redraw: Default::default(),
             java_helper,
@@ -252,7 +255,7 @@ impl AndroidWindowAdapter {
                     let size = PhysicalSize { width: w.width() as u32, height: w.height() as u32 };
 
                     let scale_factor =
-                        self.app.config().density().map(|dpi| dpi as f32 / 160.0).unwrap_or(1.0);
+                        self.wanted_scale_factor(size);
 
                     if (scale_factor - self.window.scale_factor()).abs() > f32::EPSILON {
                         self.window.dispatch_event_with_result(
@@ -299,8 +302,7 @@ impl AndroidWindowAdapter {
                 self.window.dispatch_event_with_result(WindowEvent::WindowActiveChanged(false))?;
             }
             PollEvent::Main(MainEvent::ConfigChanged { .. }) => {
-                let scale_factor =
-                    self.app.config().density().map(|dpi| dpi as f32 / 160.0).unwrap_or(1.0);
+                let scale_factor = self.wanted_scale_factor(self.size());
 
                 if (scale_factor - self.window.scale_factor()).abs() > f32::EPSILON {
                     self.window.dispatch_event_with_result(WindowEvent::ScaleFactorChanged {
@@ -647,10 +649,29 @@ impl AndroidWindowAdapter {
         }
     }
 
-    fn resize(&self) -> Result<(), PlatformError> {
+    /// TESSERA PATCH: the display's density scale, passed through the
+    /// application's [`crate::ScalePolicy`] if it set one.
+    pub(crate) fn wanted_scale_factor(&self, size: PhysicalSize) -> f32 {
+        let density = self.app.config().density().map(|dpi| dpi as f32 / 160.0).unwrap_or(1.0);
+        match self.scale_policy.get() {
+            Some(policy) if size.width > 0 && size.height > 0 => {
+                policy(density, size.width, size.height)
+            }
+            _ => density,
+        }
+    }
+
+    pub(crate) fn resize(&self) -> Result<(), PlatformError> {
         let Some(win) = self.app.native_window() else { return Ok(()) };
         let size = PhysicalSize { width: win.width() as u32, height: win.height() as u32 };
 
+        // TESSERA PATCH: a new size can call for a new scale (a policy may
+        // depend on it).
+        let wanted = self.wanted_scale_factor(size);
+        if (wanted - self.window.scale_factor()).abs() > f32::EPSILON {
+            self.window
+                .dispatch_event_with_result(WindowEvent::ScaleFactorChanged { scale_factor: wanted })?;
+        }
         let scale_factor = self.window.scale_factor();
         self.window.dispatch_event_with_result(WindowEvent::Resized {
             size: size.to_logical(scale_factor),

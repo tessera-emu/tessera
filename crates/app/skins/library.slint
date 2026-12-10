@@ -326,6 +326,9 @@ component SidebarEntry inherits Rectangle {
                     init => { self.scroll-to-selected(); }
                     changed sel => { self.scroll-to-selected(); }
                     changed row-h => { self.scroll-to-selected(); }
+                    // Grid and list: scroll again once the content's height
+                    // follows (see default.slint).
+                    changed viewport-height => { self.scroll-to-selected(); }
                     for r in rows : Rectangle {
                         height: side-lv.row-h;
                         if root.library-view == 1 : LibraryRow {
