@@ -682,8 +682,8 @@ export component App inherits Window {
             padding-left: root.lib-pad;
             padding-right: root.lib-pad;
             padding-top: root.lib-compact ? 16px : 24px;
-            padding-bottom: 84px;
-            spacing: root.lib-compact ? 14px : 22px;
+            padding-bottom: root.lib-compact ? 76px : 84px;
+            spacing: root.lib-compact ? 10px : 22px;
             HorizontalLayout {
                 height: 44px;
                 spacing: 24px;
@@ -700,11 +700,11 @@ export component App inherits Window {
                 Button { icon: "sliders"; clicked => { root.settings-clicked(); } }
             }
             HorizontalLayout {
-                height: root.lib-compact ? 150px : 260px;
-                spacing: 36px;
+                height: root.lib-compact ? 118px : 260px;
+                spacing: root.lib-compact ? 24px : 36px;
                 alignment: start;
                 Placeholder {
-                    width: root.lib-compact ? 166px : 288px;
+                    width: root.lib-compact ? 131px : 288px;
                     border-radius: 18px;
                     hue: Theme.system-hue(hero.code);
                     label: hero.code;
