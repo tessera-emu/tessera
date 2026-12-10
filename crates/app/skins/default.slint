@@ -694,10 +694,9 @@ export component App inherits Window {
     property <[string]> search-keys: ["1","2","3","4","5","6","7","8","9","0","q","w","e","r","t","y","u","i","o","p",
         "a","s","d","f","g","h","j","k","l","'","z","x","c","v","b","n","m","-",".","&"];
 
-    // The library's hint colours: the dark library's own, or the purple
-    // look's in one system's games.
-    property <color> lib-glyph: library-system != "" || Theme.light ? Theme.glyph : Theme.library-raised;
-    property <color> lib-label: library-system != "" ? Theme.muted : Theme.library-muted;
+    // The library's hint colours, as everywhere else.
+    property <color> lib-glyph: Theme.glyph;
+    property <color> lib-label: Theme.muted;
 
     // The library's spacing: tighter on 4:3 screens.
     property <bool> lib-compact: Theme.form-factor == 3;
@@ -1038,7 +1037,7 @@ export component App inherits Window {
     // it, in the purple look with its own heading and filter tabs.
     if screen == 0 && own-library : Rectangle {
         property <bool> one-system: library-system != "";
-        background: one-system ? Theme.background : Theme.library-base;
+        background: Theme.background;
         VerticalLayout {
             padding-left: root.lib-pad;
             padding-right: root.lib-pad;

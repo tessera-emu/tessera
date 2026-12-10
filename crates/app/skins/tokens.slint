@@ -47,15 +47,16 @@ export global Theme {
     out property <color> sidebar-text: #EFEAFC;
     out property <color> sidebar-muted: #A99FCF;
 
-    // The dark library (Main.dc.html, "Midnight Mosaic" as drawn).
-    // Light: the light library's colours (Library.dc.html).
-    out property <color> library-base: light ? #F6F4FB : #0B1020;
-    out property <color> library-surface: light ? #FFFFFF : #141A2C;
-    out property <color> library-raised: light ? #EBE7F5 : #1C2440;
-    out property <color> library-line: light ? #E4E0F0 : #26304F;
-    out property <color> library-edge: light ? #E4E0F0 : #1F2843;
-    out property <color> library-text: light ? #17122B : #EEF1FB;
-    out property <color> library-muted: light ? #5F5878 : #9BA6C4;
+    // The library's colours: the same purple as every other screen (Main's
+    // navy was dropped on 2026-12-10, for one palette throughout); light,
+    // Library.dc.html's.
+    out property <color> library-base: light ? #F6F4FB : #110C22;
+    out property <color> library-surface: light ? #FFFFFF : #1D1638;
+    out property <color> library-raised: light ? #EBE7F5 : #2A2150;
+    out property <color> library-line: light ? #E4E0F0 : #2C2452;
+    out property <color> library-edge: light ? #E4E0F0 : #2C2452;
+    out property <color> library-text: light ? #17122B : #F1EEFC;
+    out property <color> library-muted: light ? #5F5878 : #B3AAD3;
 
     // --- Type (Chakra Petch for display, Inter for the rest) -------------
     out property <length> display-size: 60px * scale;
