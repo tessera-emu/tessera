@@ -9,7 +9,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, StatusPill } from "design.slint";
+import { Hint, StatusPill, Card, Logo, Icon } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image }
@@ -27,29 +27,6 @@ component Chip inherits Rectangle {
     HorizontalLayout {
         padding-left: 14px; padding-right: 14px; padding-top: 6px; padding-bottom: 6px;
         Text { text: label; color: white; font-size: 15px; vertical-alignment: center; }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// A game in list view.
-component Row inherits Rectangle {
-    in property <Game> game;
-    in property <bool> selected;
-    callback clicked;
-    border-radius: 8px;
-    background: selected ? #4f9dff : ta.has-hover ? #2c3039 : transparent;
-    Text {
-        x: 16px;
-        width: parent.width - 200px;
-        height: parent.height;
-        vertical-alignment: center;
-        text: game.title; color: white; font-size: 18px; overflow: elide;
-    }
-    Text {
-        x: parent.width - 170px;
-        height: parent.height;
-        vertical-alignment: center;
-        text: game.system; color: selected ? white : #9aa0ab; font-size: 15px;
     }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
@@ -123,36 +100,202 @@ component SlotTile inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
-component Tile inherits Rectangle {
-    in property <Game> game;
-    in property <bool> selected;
+// --- The library (Main.dc.html, "Midnight Mosaic") ---------------------
+
+// A button in the library's top bar: "Open file", or a square icon button.
+component LibraryButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
     callback clicked;
-    width: 220px;
-    height: 236px;
+    height: 44px;
+    min-width: 44px;
+    horizontal-stretch: 0;
     border-radius: 12px;
-    background: ta.has-hover && !selected ? #2c3039 : #22252d;
-    border-width: selected ? 3px : 0px;
-    border-color: #4f9dff;
-    drop-shadow-blur: selected ? 24px : 0px;
-    drop-shadow-color: #4f9dff90;
-    animate drop-shadow-blur, border-width { duration: 120ms; }
-    img := Image {
-        x: 12px; y: 12px;
-        width: parent.width - 24px;
-        height: self.width * 0.9;
-        source: game.thumb;
-        image-rendering: pixelated;
-    }
-    Text {
-        x: 12px; y: img.y + img.height + 10px;
-        width: parent.width - 24px;
-        text: game.title; color: white; font-size: 17px; overflow: elide;
-    }
-    Text {
-        x: 12px; y: img.y + img.height + 34px;
-        text: game.system; color: #9aa0ab; font-size: 13px;
+    background: ta.has-hover ? Theme.library-raised : Theme.library-surface;
+    border-width: 1px;
+    border-color: Theme.library-line;
+    HorizontalLayout {
+        padding-left: label == "" ? 0px : 16px;
+        padding-right: label == "" ? 0px : 16px;
+        alignment: center;
+        if root.icon != "" : Icon { name: root.icon; size: 20px; colour: Theme.library-text; y: (parent.height - self.height) / 2; }
+        if root.label != "" : Text {
+            text: root.label;
+            color: Theme.library-text;
+            font-weight: 500;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A filter pill: All, Game Boy... The chosen one is white.
+component LibraryChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked;
+    height: 36px;
+    horizontal-stretch: 0;
+    border-radius: self.height / 2;
+    background: on ? Theme.library-text : ta.has-hover ? Theme.library-raised : Theme.library-surface;
+    border-width: on ? 0px : 1px;
+    border-color: Theme.library-line;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: root.label;
+            color: root.on ? Theme.library-base : Theme.library-text;
+            font-weight: root.on ? 600 : 400;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Grid | List.
+component ViewToggle inherits Rectangle {
+    in property <int> view;
+    callback picked(int);
+    height: 44px;
+    horizontal-stretch: 0;
+    border-radius: 12px;
+    background: Theme.library-surface;
+    border-width: 1px;
+    border-color: Theme.library-line;
+    HorizontalLayout {
+        padding: 4px;
+        for label[i] in ["Grid", "List"] : Rectangle {
+            border-radius: 8px;
+            background: i == root.view ? Theme.library-text : transparent;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                Text {
+                    text: label;
+                    color: i == root.view ? Theme.library-base : Theme.library-muted;
+                    font-weight: i == root.view ? 600 : 500;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea { clicked => { root.picked(i); } }
+        }
+    }
+}
+
+// A game without a picture: a 5 × 4 mosaic in one of five hues.
+// ponytail: the design puts the title's first letter on a dark tile in the middle; Slint can't cut strings,
+// so it waits for contract v2's `monogram` on Game.
+component Mosaic inherits Rectangle {
+    in property <int> index;            // the game's place in the list, for its hue and pattern
+    property <[{h: float, s: float}]> hues: [{h: 228, s: 70%}, {h: 172, s: 55%}, {h: 140, s: 45%}, {h: 262, s: 55%}, {h: 205, s: 60%}];
+    property <{h: float, s: float}> hue: hues[mod(index, 5)];
+    property <length> tile-w: (self.width - 6px - 4 * 3px) / 5;
+    property <length> tile-h: (self.height - 6px - 3 * 3px) / 4;
+    for k in 20 : Rectangle {
+        x: 3px + mod(k, 5) * (root.tile-w + 3px);
+        y: 3px + floor(k / 5) * (root.tile-h + 3px);
+        width: root.tile-w;
+        height: root.tile-h;
+        border-radius: 3px;
+        background: Theme.hsl(root.hue.h, root.hue.s, [22%, 30%, 38%, 46%][mod(k * 7 + root.index * 3 + floor(k / 4), 4)]);
+    }
+}
+
+// The system tag on a card: GB, GBC.
+component SystemTag inherits Rectangle {
+    in property <string> system;
+    property <string> code: system == "Game Boy" ? "GB" : system == "Game Boy Color" ? "GBC" : system;
+    horizontal-stretch: 0;
+    width: tag.preferred-width;
+    height: tag.preferred-height;
+    border-radius: 6px;
+    background: code == "GBC" ? #2a2350 : #1d2a3f;
+    tag := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        Text {
+            text: root.code;
+            color: root.code == "GBC" ? #c7bdff : #a9c6ee;
+            font-weight: 600;
+            font-size: 12px;
+        }
+    }
+}
+
+// A game in the grid: the picture (or a mosaic), the title and its system.
+// The selected card grows 4% with a ring and a glow.
+component GameCard inherits Card {
+    in property <Game> game;
+    in property <int> index;
+    callback clicked;
+    grow: true;
+    radius: 16px;
+    fill: root.selected ? Theme.library-raised : Theme.library-surface;
+    VerticalLayout {
+        padding: 8px;
+        padding-bottom: 10px;
+        Rectangle {
+            height: (self.width) * 0.9;
+            border-radius: 10px;
+            background: Theme.library-raised;
+            clip: true;
+            if game.thumb.width > 0 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: game.thumb;
+                image-fit: cover;
+                image-rendering: pixelated;
+            }
+            if game.thumb.width == 0 : Mosaic { index: root.index; }
+        }
+        HorizontalLayout {
+            padding-top: 10px;
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 8px;
+            Text {
+                text: game.title;
+                color: Theme.library-text;
+                font-weight: 600;
+                font-size: Theme.form-factor == 3 ? 14px : 16px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            // 4:3 screens leave the title the room.
+            if Theme.form-factor != 3 : SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// A game in the list: a row with the title and its system.
+component GameRow inherits Card {
+    in property <Game> game;
+    callback clicked;
+    lift: false;
+    radius: 12px;
+    fill: root.selected ? Theme.library-raised : Theme.library-surface;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        Text {
+            text: game.title;
+            color: Theme.library-text;
+            font-weight: 600;
+            font-size: 16px;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
+    }
+    TouchArea { clicked => { root.clicked(); } }
 }
 
 export component App inherits Window {
@@ -179,7 +322,7 @@ export component App inherits Window {
     in property <string> game-title;
     in property <[string]> toasts;
     in property <string> stats;            // the frame-rate counter while on, else ""
-    out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 64px + 20px) / 240px));
+    out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
     callback tile-clicked(int);
     callback menu-clicked(int);
     in property <string> library-status;  // what to do when there are no games
@@ -219,137 +362,200 @@ export component App inherits Window {
     callback settings-back-clicked;
     // --------------------------------------------------------------------
 
-    if screen == 0 : VerticalLayout {
-        padding: 32px;
-        spacing: 16px;
-        HorizontalLayout {
-            spacing: 12px;
-            Text { text: "Library"; font-family: Theme.display-font; font-weight: 700; font-size: 28px; color: white; horizontal-stretch: 0; }
-            Text { text: games.length + " games"; font-size: 15px; color: #9aa0ab; vertical-alignment: center; horizontal-stretch: 0; }
-            Rectangle { horizontal-stretch: 1; }
-            Chip { label: "Grid"; on: library-view == 0; clicked => { root.view-clicked(0); } }
-            Chip { label: "List"; on: library-view == 1; clicked => { root.view-clicked(1); } }
-            if can-add-folders : Chip {
-                label: "Add folder";
-                clicked => { root.add-folder-clicked(); }
-            }
-            if can-open-files : Chip {
-                label: "Open file";
-                clicked => { root.open-file-clicked(); }
-            }
-            Chip { label: "Settings"; clicked => { root.settings-clicked(); } }
-        }
-        HorizontalLayout {
-            spacing: 12px;
-            // The search field. Tapping or clicking it starts a search; so
-            // does Y or "/". Tessera moves the keyboard in and out of it.
-            Rectangle {
-                width: 260px;
-                border-radius: 8px;
-                background: field.has-focus ? #2c3039 : #22252d;
-                border-width: field.has-focus ? 2px : 0px;
-                border-color: #4f9dff;
-                field := TextInput {
-                    x: 12px;
-                    width: parent.width - 24px;
+    // The library's spacing: tighter on 4:3 screens.
+    property <bool> lib-compact: Theme.form-factor == 3;
+    property <length> lib-pad: lib-compact ? 20px : 32px;
+    property <length> lib-gap: lib-compact ? 12px : 20px;
+
+    // The library (Main.dc.html): a top bar, the filter pills, the games as
+    // a grid of cards or a list, and the hints.
+    if screen == 0 : Rectangle {
+        background: Theme.library-base;
+        VerticalLayout {
+            padding-left: root.lib-pad;
+            padding-right: root.lib-pad;
+            padding-top: root.lib-compact ? 16px : 24px;
+            padding-bottom: 20px;
+            spacing: 16px;
+            HorizontalLayout {
+                height: 44px;
+                spacing: root.lib-compact ? 12px : 20px;
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 10px;
+                    Logo { size: 32px; y: (parent.height - self.height) / 2; }
+                    if !root.lib-compact : Text {
+                        text: "tessera";
+                        color: Theme.library-text;
+                        font-family: Theme.library-font;
+                        font-weight: 700;
+                        font-size: 22px;
+                        letter-spacing: -0.44px;
+                        vertical-alignment: center;
+                    }
+                }
+                if !root.lib-compact : Rectangle {
+                    width: 1px;
+                    height: 24px;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.library-line;
+                }
+                Text {
+                    horizontal-stretch: 0;
+                    text: "Library";
+                    color: Theme.library-text;
+                    font-family: Theme.library-font;
+                    font-weight: 600;
+                    font-size: root.lib-compact ? 22px : 26px;
                     vertical-alignment: center;
-                    color: white;
-                    font-size: 15px;
-                    // Follow Tessera: take the keyboard when a search starts,
-                    // give it back when it ends, show the search's text.
-                    property <bool> wanted: root.searching;
-                    property <string> wanted-text: root.search;
-                    init => {
-                        self.text = root.search;
-                        if root.searching { self.focus(); }
-                    }
-                    changed wanted => {
-                        if self.wanted { self.focus(); } else { self.clear-focus(); }
-                    }
-                    changed wanted-text => {
-                        if self.text != self.wanted-text { self.text = self.wanted-text; }
-                    }
-                    edited => { root.search-edited(self.text); }
-                    accepted => { root.search-done(); }
-                    changed has-focus => {
-                        if self.has-focus { root.search-clicked(); } else { root.search-done(); }
-                    }
                 }
-                if field.text == "" && !field.has-focus : Text {
-                    x: 12px;
+                Text {
+                    horizontal-stretch: 0;
+                    text: games.length == 1 ? "1 game" : games.length + " games";
+                    color: Theme.library-muted;
+                    font-size: 15px;
                     vertical-alignment: center;
-                    text: "Search";
-                    color: #6c7280;
-                    font-size: 15px;
                 }
-            }
-            for s[i] in systems : Chip {
-                label: s;
-                on: i == system-filter;
-                clicked => { root.system-clicked(i); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        // Only the rows on screen exist (ListView creates them as they
-        // scroll in), so libraries of thousands stay fast.
-        Rectangle {
-            lv := ListView {
-                property <int> sel: root.selected;
-                property <length> row-h: library-view == 1 ? 52px : 256px;
-                property <int> rows: ceil(games.length / columns);
-                // No `animate content-y`: while it runs, Slint re-instantiates
-                // the rows ten times a frame (and logs "long callback/
-                // instantiation chain").
-                // Keep the selected row centred. Also on creation: the grid
-                // is rebuilt each time the library screen comes back.
-                function scroll-to-selected() {
-                    self.content-y = -clamp(floor(sel / columns) * row-h - (self.visible-height - row-h) / 2,
-                                             0px, max(0px, rows * row-h - self.visible-height));
-                }
-                init => { self.scroll-to-selected(); }
-                changed sel => { self.scroll-to-selected(); }
-                changed row-h => { self.scroll-to-selected(); }
-                for r in rows : Rectangle {
-                    height: lv.row-h;
-                    if library-view == 1 : Row {
-                        x: 8px;
-                        width: parent.width - 32px;
-                        height: parent.height - 4px;
-                        game: games[r];
-                        selected: r == root.selected;
-                        clicked => { root.tile-clicked(r); }
-                    }
-                    if library-view != 1 : Rectangle {
-                        for c in columns : Tile {
-                            property <int> i: r * columns + c;
-                            x: c * 240px + 8px;
-                            y: 8px;
-                            visible: i < games.length;
-                            game: games[i];
-                            selected: i == root.selected;
-                            clicked => { root.tile-clicked(i); }
+                Rectangle { horizontal-stretch: 1; }
+                // The search field. Tapping or clicking it starts a search; so
+                // does Y or "/". Tessera moves the keyboard in and out of it.
+                Rectangle {
+                    width: root.lib-compact ? 150px : 260px;
+                    border-radius: 12px;
+                    background: Theme.library-surface;
+                    border-width: field.has-focus ? 2px : 1px;
+                    border-color: field.has-focus ? Theme.focus : Theme.library-line;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        Icon { name: "search"; size: 18px; colour: Theme.library-muted; y: (parent.height - self.height) / 2; }
+                        Rectangle {
+                            field := TextInput {
+                                vertical-alignment: center;
+                                color: Theme.library-text;
+                                font-size: 15px;
+                                // Follow Tessera: take the keyboard when a search
+                                // starts, give it back when it ends, show the
+                                // search's text.
+                                property <bool> wanted: root.searching;
+                                property <string> wanted-text: root.search;
+                                init => {
+                                    self.text = root.search;
+                                    if root.searching { self.focus(); }
+                                }
+                                changed wanted => {
+                                    if self.wanted { self.focus(); } else { self.clear-focus(); }
+                                }
+                                changed wanted-text => {
+                                    if self.text != self.wanted-text { self.text = self.wanted-text; }
+                                }
+                                edited => { root.search-edited(self.text); }
+                                accepted => { root.search-done(); }
+                                changed has-focus => {
+                                    if self.has-focus { root.search-clicked(); } else { root.search-done(); }
+                                }
+                            }
+                            if field.text == "" && !field.has-focus : Text {
+                                x: 0;
+                                vertical-alignment: center;
+                                text: "Search";
+                                color: Theme.library-muted;
+                                font-size: 15px;
+                            }
                         }
                     }
                 }
+                ViewToggle { view: library-view; picked(i) => { root.view-clicked(i); } }
+                if can-add-folders : LibraryButton {
+                    label: "Add folder";
+                    clicked => { root.add-folder-clicked(); }
+                }
+                if can-open-files && !root.lib-compact : LibraryButton {
+                    label: "Open file";
+                    clicked => { root.open-file-clicked(); }
+                }
+                LibraryButton { icon: "gear"; clicked => { root.settings-clicked(); } }
             }
-            if games.length == 0 : Text {
-                x: 8px; y: 24px;
-                width: parent.width - 16px;
-                text: library-status;
-                color: #9aa0ab; font-size: 20px; wrap: word-wrap;
+            HorizontalLayout {
+                height: 36px;
+                spacing: 10px;
+                alignment: start;
+                for s[i] in systems : LibraryChip {
+                    label: s;
+                    on: i == system-filter;
+                    clicked => { root.system-clicked(i); }
+                }
             }
-        }
-        HorizontalLayout {
-            spacing: 20px;
-            alignment: start;
-            if games.length > 0 : Hint { button: "A"; label: "Play"; }
-            Hint { button: "Y"; label: "Search"; }
-            Hint { button: "X"; label: "System"; }
-            Hint { button: "Select"; label: "Grid / list"; }
-            Hint { button: "L / R"; label: "Letter"; }
-            if games.length > 0 : Hint { button: "R2"; label: "Favourite"; }
-            if can-add-folders : Hint { button: "Start"; label: "Add folder"; }
-            if can-open-files : Hint { button: "O"; label: "Open file"; }
+            // Only the rows on screen exist (ListView creates them as they
+            // scroll in), so libraries of thousands stay fast.
+            Rectangle {
+                lv := ListView {
+                    property <int> sel: root.selected;
+                    // Room at the sides for the selected card's growth and glow, and the scrollbar.
+                    property <length> inset: 10px;
+                    property <length> card-w: (self.visible-width - 2 * inset - (columns - 1) * root.lib-gap) / columns;
+                    property <length> row-h: library-view == 1 ? 66px : (card-w - 16px) * 0.9 + 50px + root.lib-gap;
+                    property <int> rows: ceil(games.length / columns);
+                    // No `animate content-y`: while it runs, Slint re-instantiates
+                    // the rows ten times a frame (and logs "long callback/
+                    // instantiation chain").
+                    // Keep the selected row centred. Also on creation: the grid
+                    // is rebuilt each time the library screen comes back.
+                    function scroll-to-selected() {
+                        self.content-y = -clamp(floor(sel / columns) * row-h - (self.visible-height - row-h) / 2,
+                                                 0px, max(0px, rows * row-h - self.visible-height));
+                    }
+                    init => { self.scroll-to-selected(); }
+                    changed sel => { self.scroll-to-selected(); }
+                    changed row-h => { self.scroll-to-selected(); }
+                    for r in rows : Rectangle {
+                        height: lv.row-h;
+                        if library-view == 1 : GameRow {
+                            x: lv.inset;
+                            y: 5px;
+                            width: parent.width - 2 * lv.inset;
+                            height: parent.height - 10px;
+                            game: games[r];
+                            selected: r == root.selected;
+                            clicked => { root.tile-clicked(r); }
+                        }
+                        if library-view != 1 : Rectangle {
+                            for c in columns : GameCard {
+                                property <int> i: r * columns + c;
+                                x: lv.inset + c * (lv.card-w + root.lib-gap);
+                                y: root.lib-gap / 2;
+                                width: lv.card-w;
+                                height: parent.height - root.lib-gap;
+                                visible: i < games.length;
+                                index: i;
+                                game: games[i];
+                                selected: i == root.selected;
+                                clicked => { root.tile-clicked(i); }
+                            }
+                        }
+                    }
+                }
+                if games.length == 0 : Text {
+                    x: 0; y: 24px;
+                    width: parent.width;
+                    text: library-status;
+                    color: Theme.library-muted; font-size: 20px; wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                height: 44px;
+                spacing: 22px;
+                alignment: start;
+                if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+                Hint { button: "Y"; label: "Search"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+                Hint { button: "X"; label: "System"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+                if !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+                if !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favourite"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+                if can-add-folders : Hint { button: "Start"; label: "Add folder"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+                if can-open-files : Hint { button: "O"; label: "Open file"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+            }
         }
     }
 

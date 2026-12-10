@@ -42,6 +42,8 @@ export component Hint inherits HorizontalLayout {
     in property <string> button;
     in property <string> label;
     in property <bool> primary: button == "A" || button == "A · OK";
+    in property <color> glyph-colour: Theme.glyph;   // the other glyphs (the dark library's are its raised colour)
+    in property <color> label-colour: Theme.muted;
     property <bool> round: button == "A" || button == "B" || button == "X" || button == "Y" || button == "O";
     property <length> glyph: Theme.hint-glyph;
     spacing: 8px * Theme.scale;
@@ -50,7 +52,7 @@ export component Hint inherits HorizontalLayout {
         height: glyph;
         y: (parent.height - self.height) / 2;
         border-radius: glyph / 2;
-        background: primary ? Theme.orange : Theme.glyph;
+        background: primary ? Theme.orange : root.glyph-colour;
         glyph-text := Text {
             text: root.button;
             color: primary ? Theme.on-orange : Theme.glyph-text;
@@ -63,7 +65,7 @@ export component Hint inherits HorizontalLayout {
     }
     Text {
         text: root.label;
-        color: Theme.muted;
+        color: root.label-colour;
         font-family: Theme.body-font;
         font-weight: 500;
         font-size: 14px * Theme.scale;
