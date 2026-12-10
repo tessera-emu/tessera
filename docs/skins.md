@@ -35,7 +35,7 @@ can edit it and see the result in a second or so. On desktop,
 
 Skins use the [Slint language](https://slint.dev/docs), edition 1.19.
 
-## Skin contract v1
+## Skin contract v2
 
 The skin must export a component named `App` (usually
 `export component App inherits Window`) that declares these properties and
@@ -45,7 +45,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Declaration | |
 |---|---|---|
-| `skin-contract` | `out property <int> skin-contract: 1;` | The contract version the skin was written for. |
+| `skin-contract` | `out property <int> skin-contract: 2;` | The contract version the skin was written for. Tessera doesn't load a skin written for an older one (it uses the built-in skin and says why). |
 
 ### Set by Tessera (`in` properties)
 
@@ -56,14 +56,13 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
 | `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has sized it for the user's Scaling setting (a whole-pixel scale unless they chose Fit or Stretch), and any other size scales it twice. |
-| `menu` | `[string]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead. |
+| `menu` | `[MenuEntry]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead. |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
-| `toasts` | `[string]` | no | Short notices, oldest first: "Saved to slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
+| `toasts` | `[Toast]` | no | Short notices, oldest first: "Saved to slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
 | `stats` | `string` | no | The frame-rate counter ("59.7 fps · 100%": frames emulated per second, and the speed as a share of the system's own) while the user has it on (F3, or Select + Y) and a game plays; empty otherwise. |
 | `stats-fps`, `stats-speed` | `string` | no | The counter's parts: "60.0 fps" (or "Rewinding") and "100%". |
 | `fast-forward` | `bool` | no | Fast-forward is on (held or toggled), while the counter shows. |
-| `toast-icons` | `[string]` | no | Each toast's icon, by `icons.slint` name: `check` for something done ("Saved to slot 2"), `pause` for "Paused", "" for the rest. |
 | `borderless` | `bool` | no | The user wants the desktop window without a title bar or border. Bind the window's `no-frame` to it (`no-frame: borderless;`); Slint takes the frame from there. Without it the pause menu doesn't offer Borderless. |
 | `touch-controls` | `[TouchControl]` | no | The on-screen gamepad's controls, placed in logical pixels for the window and the game picture (and as the player arranged them), with what's pressed. Draw each at its `x`, `y`, `width` and `height`: Tessera does the hit testing, so the skin needs no touch areas for them. |
 | `touch-visible` | `bool` | no | Show the on-screen gamepad: after the screen is touched in a game, until a key or controller button is pressed, and while it's being arranged. |
@@ -92,7 +91,7 @@ rejects a value with fields the skin's struct lacks, so adding a field
 is a new contract version):
 
 ```slint
-export struct Game { title: string, system: string, thumb: image }
+export struct Game { title: string, system: string, thumb: image, monogram: string }
 ```
 
 `system` is the system's name as No-Intro uses it, such as `Game Boy` or
@@ -101,7 +100,9 @@ yet: Tessera reads each new game once in the background, and a zip's
 system shows once it has been looked into. `thumb` is the game's
 newest picture: the one saved with a save state (the automatic state's
 shows where the game was left) or a screenshot; empty for a game with
-neither. Its size is the game's screen, 160 × 144 for the Game Boy. If
+neither. Its size is the game's screen, 160 × 144 for the Game Boy.
+`monogram` is its initials, the first letter or digit of the title's first
+two words ("Super Mario Land" → "SM"), for a placeholder without a picture. If
 the skin's `Game` doesn't match, the log says so and the library stays
 empty.
 
@@ -131,34 +132,50 @@ While the gamepad is arranged, `pressed` marks the control being carried.
 And `SettingRow`:
 
 ```slint
-export struct SettingRow { label: string, value: string, steps: bool }
+export struct BindChip { text: string, pad: bool, sep: bool }
+export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip] }
 ```
 
 `steps` is true for a setting whose value Left and Right step through, so
-the skin can show arrows for them; a binding has none.
+the skin can show arrows for them; a binding has none. `kind` says how to
+draw the value: `"toggle"` (On / Off), `"choice"` (two or three choices, in
+`choices`, spelled as `value` is when chosen), `"step"` (‹ value ›),
+`"binding"` (its keys and buttons in `chips`, the key first), `"button"`
+(an action such as New profile, which the built-in skin puts by the
+Controls heading) or `""` (a value to open or act on). A chip is a key
+(`pad` false) or a controller button (`pad` true); `sep` marks the words
+between chips: "+" in a combo, "or" between a hotkey's alternatives, and
+"Not set".
+
+And `MenuEntry` and `Toast`:
+
+```slint
+export struct MenuEntry { label: string, detail: string, icon: string }
+export struct Toast { text: string, icon: string }
+```
+
+A menu entry's `detail` is the setting it shows ("Slot 1" beside Save
+state, "5×" beside Window size, "On" / "Off"), and its `icon` an
+`icons.slint` name: `play`, `floppy`, `load`, `settings`, `grid`, `expand`,
+`reset` or `exit`. A toast's `icon` is `check` for something done ("Saved
+to slot 2"), `pause` for "Paused", or empty.
 
 ### Read by Tessera (`out` properties)
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
 | `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
-| `monograms` | `[string]` | no | Each game's initials, in the order of `games` ("Super Mario Land" → "SM"), for its placeholder (the built-in skin's mosaic) when the game has no picture. |
-| `menu-details` | `[string]` | no | Beside each `menu` item, the setting it shows: "Slot 1" (Save state), "5×" (Window size), "On" / "Off"; "" for none. |
-| `menu-icons` | `[string]` | no | Each `menu` item's icon, by `icons.slint` name: `play`, `floppy`, `load`, `settings`, `grid`, `expand`, `reset`, `exit`. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
 | `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |
-| `settings-kinds` | `[string]` | no | How to draw each `settings-rows` value: `"toggle"` (On / Off), `"choice"` (two or three choices, in `settings-choices`), `"step"` (‹ value ›) or `""` (a value to open or act on). |
-| `settings-choices` | `[[string]]` | no | A `"choice"` row's choices, spelled as its `value` is when chosen. |
 | `settings-choice(int, int)` | callback | no | Choice `.1` of row `.0` was tapped. |
 | `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Folders"); "" on the tabs' own pages. |
 | `settings-subtitle` | `string` | no | Under or beside the title: "Settings · playing Tetris" on a system's page while one of its games plays. |
 | `settings-back-label` | `string` | no | What Back goes back to: the parent page ("Systems", "General") or "Back". |
 | `settings-section` | `int` | no | On a system's page, `0` while its options show and `1` while its controls do; `-1` elsewhere. Y (Tab) switches. |
 | `settings-section-clicked(int)` | callback | no | The Options (0) / Controls (1) switch was tapped. |
-| `settings-chips` | `[[BindChip]]` | no | A `"binding"` row's keys and buttons, one chip each, the key first: `struct BindChip { text: string, pad: bool, sep: bool }` ("X", or "Pad East" with `pad` true; `sep` for the words between chips: "+" in a combo, "or" between a hotkey's alternatives, "Not set"), "Press…" while it waits for one, "Not set" when it has none. `settings-kinds` marks binding rows `"binding"`. The built-in skin draws keys as keycaps and controller buttons as blue pills. |
 | `settings-bind-start`, `settings-bind-count` | `int` | no | Where the page's bindings start (-1 if it has none) and how many there are, for drawing them as a grid. Tessera moves through them two to a row except on 4:3 screens. |
-| `settings-other-rows`, `settings-other-kinds`, `settings-other-chips`, `settings-other-bind-start`, `settings-other-bind-count` | as above | no | On a system's page, the column not in use (its controls while its options are, or the reverse), to draw beside it. Empty elsewhere. |
+| `settings-other-rows`, `settings-other-bind-start`, `settings-other-bind-count` | as above | no | On a system's page, the column not in use (its controls while its options are, or the reverse), to draw beside it. Empty elsewhere. |
 | `settings-other-row-clicked(int)` | callback | no | A row of that column was tapped: it becomes the column in use, with that row selected. |
 
 ### Callbacks
@@ -247,6 +264,10 @@ built-in skin, with the compiler's messages in the log.
 ## Versions
 
 Within a version, names are only ever **added**, and only as optional ones,
-so a skin written for v1 keeps working on every Tessera that implements v1.
+so a skin written for v2 keeps working on every Tessera that implements v2.
 Removing, renaming or retyping a name, or making one required, means a new
 version.
+
+**v2** (Phase 3.6, the new design): `Game` gains `monogram`; `SettingRow`
+gains `kind`, `choices` and `chips`; `menu` is `[MenuEntry]` and `toasts`
+`[Toast]`, with icons and details. v1 skins aren't loaded.

@@ -12,13 +12,20 @@ import { Theme } from "tokens.slint";
 import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Placeholder } from "design.slint";
 export { Theme }
 
-export struct Game { title: string, system: string, thumb: image }
+export struct Game { title: string, system: string, thumb: image, monogram: string }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
-export struct SettingRow { label: string, value: string, steps: bool }
 // One key or controller button of a binding (`pad` for a controller's), or
 // the words between them (`sep`: "+", "or", "Not set").
 export struct BindChip { text: string, pad: bool, sep: bool }
+// A setting: `kind` says how to draw its value ("toggle", "choice", "step",
+// "binding", "button" or ""), with a choice row's `choices` and a binding's
+// `chips`.
+export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip] }
+// A pause-menu item: its words, the setting it shows ("Slot 1"), its icon.
+export struct MenuEntry { label: string, detail: string, icon: string }
+// A notice and its icon ("check", "pause", "").
+export struct Toast { text: string, icon: string }
 
 component Chip inherits Rectangle {
     in property <string> label;
@@ -455,8 +462,6 @@ component SettingCard inherits Card {
 component SettingsColumn inherits Rectangle {
     in property <string> heading;
     in property <[SettingRow]> rows;
-    in property <[string]> kinds;
-    in property <[[BindChip]]> chips;
     in property <int> bind-start: -1;    // the first binding row, -1 if none
     in property <int> bind-count;
     in property <int> selected: -1;      // -1 in the column not in use
@@ -472,8 +477,8 @@ component SettingsColumn inherits Rectangle {
             : bind-start * pitch + ceil(bind-count / 2) * bind-pitch + (i - bind-start - bind-count) * pitch
     }
     // The buttons ("New profile") come last in the rows, and show by the heading.
-    property <int> buttons: root.rows.length > 0 && root.kinds[root.rows.length - 1] == "button"
-        ? (root.rows.length > 1 && root.kinds[root.rows.length - 2] == "button" ? 2 : 1) : 0;
+    property <int> buttons: root.rows.length > 0 && root.rows[root.rows.length - 1].kind == "button"
+        ? (root.rows.length > 1 && root.rows[root.rows.length - 2].kind == "button" ? 2 : 1) : 0;
     if root.heading != "" || root.buttons > 0 : HorizontalLayout {
         x: 4px;
         y: 0;
@@ -490,7 +495,7 @@ component SettingsColumn inherits Rectangle {
             vertical-alignment: center;
         }
         for row[i] in root.rows : Rectangle {
-            visible: i < root.kinds.length && root.kinds[i] == "button";
+            visible: row.kind == "button";
             horizontal-stretch: 0;
             width: self.visible ? b.preferred-width : 0px;
             b := Button {
@@ -519,16 +524,16 @@ component SettingsColumn inherits Rectangle {
             }
         }
         for row[i] in root.rows : SettingCard {
-            visible: !(i < root.kinds.length && root.kinds[i] == "button");
-            property <bool> bind: i < root.kinds.length && root.kinds[i] == "binding";
+            visible: row.kind != "button";
+            property <bool> bind: row.kind == "binding";
             property <int> bi: i - root.bind-start;
             x: 4px + (bind && mod(bi, 2) == 1 ? (list.width - 8px) / 2 + 4px : 0px);
             y: root.row-y(i) + 4px;
             width: bind ? (list.width - 8px) / 2 - 4px : list.width - 8px;
             height: bind ? 48px : 56px;
             setting: row;
-            kind: i < root.kinds.length ? root.kinds[i] : "";
-            chips: i < root.chips.length ? root.chips[i] : [];
+            kind: row.kind;
+            chips: row.chips;
             selected: i == root.selected;
             clicked => { root.row-clicked(i); }
             step(forward) => { root.step(i, forward); }
@@ -546,7 +551,7 @@ export component App inherits Window {
     default-font-family: Theme.body-font;
 
     // --- Skin contract v1 (docs/skins.md) ------------------------------
-    out property <int> skin-contract: 1;
+    out property <int> skin-contract: 2;
     in property <[Game]> games;
     in property <int> selected;
     in property <int> screen;              // 0 library, 1 playing, 2 paused, 3 settings
@@ -555,19 +560,15 @@ export component App inherits Window {
     in property <length> frame-y;
     in property <length> frame-width;
     in property <length> frame-height;
-    in property <[string]> menu;
+    in property <[MenuEntry]> menu;
     in property <int> menu-item;
     in property <string> game-title;
     in property <string> game-system;      // the game's system, as the library names it
-    in property <[string]> menu-details;   // beside each menu item: "Slot 1", "5×", "On"
-    in property <[string]> menu-icons;     // each menu item's icon (icons.slint names)
-    in property <[string]> toasts;
+    in property <[Toast]> toasts;
     in property <string> stats;            // the frame-rate counter while on, else ""
     in property <string> stats-fps;        // its parts: "60.0 fps" (or "Rewinding")
     in property <string> stats-speed;      // "100%"
     in property <bool> fast-forward;       // fast-forward is on
-    in property <[string]> toast-icons;    // each toast's icon: "check", "pause" or ""
-    in property <[string]> monograms;      // each game's initials, for its placeholder
     out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
     callback tile-clicked(int);
     callback menu-clicked(int);
@@ -607,21 +608,16 @@ export component App inherits Window {
     callback settings-page-clicked(int);
     callback settings-row-clicked(int);         // a setting was tapped or clicked: select it
     callback settings-step(int, bool);          // change a setting a step forward (true) or back
-    in property <[string]> settings-kinds;      // how to draw each row's value: "toggle", "choice", "step" or ""
-    in property <[[string]]> settings-choices;  // a "choice" row's choices
     callback settings-choice(int, int);         // a "choice" row's choice was tapped
     in property <string> settings-title;        // a page opened from a row: "Game Boy", "Folders"; "" on the tabs' pages
     in property <string> settings-subtitle;     // "Settings · playing Tetris"
     in property <string> settings-back-label;   // what Back goes back to: "Systems", "Back"
     in property <int> settings-section;         // a system's page: 0 options, 1 controls; -1 elsewhere
     callback settings-section-clicked(int);     // the Options | Controls switch
-    in property <[[BindChip]]> settings-chips;  // a "binding" row's keys and buttons
     in property <int> settings-bind-start;      // the first "binding" row, -1 if none
     in property <int> settings-bind-count;
     // A system's page: the column not in use (options or controls), to draw beside it.
     in property <[SettingRow]> settings-other-rows;
-    in property <[string]> settings-other-kinds;
-    in property <[[BindChip]]> settings-other-chips;
     in property <int> settings-other-bind-start;
     in property <int> settings-other-bind-count;
     callback settings-other-row-clicked(int);   // a row of that column was tapped
@@ -810,7 +806,7 @@ export component App inherits Window {
                                 height: parent.height - root.lib-gap;
                                 visible: i < games.length;
                                 game: games[i];
-                                monogram: i < monograms.length ? monograms[i] : "";
+                                monogram: games[i].monogram;
                                 index: i;
                                 selected: i == root.selected;
                                 clicked => { root.tile-clicked(i); }
@@ -969,13 +965,13 @@ export component App inherits Window {
                             padding-right: 16px;
                             spacing: 14px;
                             Icon {
-                                name: i < menu-icons.length ? menu-icons[i] : "";
+                                name: item.icon;
                                 size: 20px;
                                 colour: i == menu-item ? #FFFFFF : Theme.menu-text;
                                 y: (parent.height - self.height) / 2;
                             }
                             Text {
-                                text: item;
+                                text: item.label;
                                 color: i == menu-item ? #FFFFFF : Theme.menu-text;
                                 font-size: 17px;
                                 font-weight: i == menu-item ? 700 : 500;
@@ -983,7 +979,7 @@ export component App inherits Window {
                                 horizontal-stretch: 1;
                             }
                             Text {
-                                text: i < menu-details.length ? menu-details[i] : "";
+                                text: item.detail;
                                 color: Theme.muted;
                                 font-size: 13px;
                                 vertical-alignment: center;
@@ -1074,8 +1070,8 @@ export component App inherits Window {
             y: parent.height - 20px - 44px + 8px;
             width: self.preferred-width;
             height: 36px;
-            text: toasts[toasts.length - 1];
-            icon: toasts.length <= toast-icons.length ? toast-icons[toasts.length - 1] : "";
+            text: toasts[toasts.length - 1].text;
+            icon: toasts[toasts.length - 1].icon;
         }
     }
 
@@ -1183,8 +1179,6 @@ export component App inherits Window {
                         vertical-stretch: 1;
                         heading: "Options";
                         rows: settings-section == 0 ? settings-rows : settings-other-rows;
-                        kinds: settings-section == 0 ? settings-kinds : settings-other-kinds;
-                        chips: settings-section == 0 ? settings-chips : settings-other-chips;
                         selected: settings-section == 0 ? settings-item : -1;
                         row-clicked(i) => {
                             if settings-section == 0 { root.settings-row-clicked(i); } else { root.settings-other-row-clicked(i); }
@@ -1221,8 +1215,6 @@ export component App inherits Window {
                     horizontal-stretch: 1;
                     heading: "Controls";
                     rows: settings-section == 1 ? settings-rows : settings-other-rows;
-                    kinds: settings-section == 1 ? settings-kinds : settings-other-kinds;
-                    chips: settings-section == 1 ? settings-chips : settings-other-chips;
                     bind-start: settings-section == 1 ? settings-bind-start : settings-other-bind-start;
                     bind-count: settings-section == 1 ? settings-bind-count : settings-other-bind-count;
                     selected: settings-section == 1 ? settings-item : -1;
@@ -1241,8 +1233,6 @@ export component App inherits Window {
                 SettingsColumn {
                     vertical-stretch: 1;
                     rows: settings-rows;
-                    kinds: settings-kinds;
-                    chips: settings-chips;
                     bind-start: settings-bind-start;
                     bind-count: settings-bind-count;
                     selected: settings-item;
@@ -1293,9 +1283,9 @@ export component App inherits Window {
                         width: rows.width - 8px;
                         height: 60px;
                         setting: row;
-                        kind: i < settings-kinds.length ? settings-kinds[i] : (row.steps ? "step" : "");
-                        choices: i < settings-choices.length ? settings-choices[i] : [];
-                        chips: i < settings-chips.length ? settings-chips[i] : [];
+                        kind: row.kind;
+                        choices: row.choices;
+                        chips: row.chips;
                         badge: root.systems-list ? root.system-code(row.label) : "";
                         selected: i == settings-item;
                         clicked => { root.settings-row-clicked(i); }
@@ -1431,7 +1421,7 @@ export component App inherits Window {
         // Each with its icon: a check for something done, pause bars.
         for t[i] in toasts : HorizontalLayout {
             alignment: end;
-            StatusPill { text: t; icon: i < toast-icons.length ? toast-icons[i] : ""; }
+            StatusPill { text: t.text; icon: t.icon; }
         }
     }
 }

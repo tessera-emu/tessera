@@ -35,7 +35,7 @@ pub enum SkinSource {
 /// The skin contract version this build implements. Within a version, new
 /// names are only ever added as optional, so older skins keep working; a
 /// name removed, renamed, retyped or made required means a new version.
-pub const CONTRACT_VERSION: i32 = 1;
+pub const CONTRACT_VERSION: i32 = 2;
 
 /// What the skin's `App` declares for a contract name.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,8 +90,6 @@ pub const CONTRACT: &[Item] = &[
     req("frame-height", NUMBER),
     req("menu", MODEL),
     req("menu-item", NUMBER),
-    opt("menu-details", MODEL),
-    opt("menu-icons", MODEL),
     opt("game-title", STRING),
     opt("game-system", STRING),
     opt("toasts", MODEL),
@@ -99,9 +97,7 @@ pub const CONTRACT: &[Item] = &[
     opt("stats-fps", STRING),
     opt("stats-speed", STRING),
     opt("fast-forward", BOOL),
-    opt("toast-icons", MODEL),
     opt("columns", NUMBER),
-    opt("monograms", MODEL),
     opt("tile-clicked", Kind::Callback),
     opt("menu-clicked", Kind::Callback),
     opt("library-status", STRING),
@@ -130,20 +126,15 @@ pub const CONTRACT: &[Item] = &[
     opt("settings-page-clicked", Kind::Callback),
     opt("settings-row-clicked", Kind::Callback),
     opt("settings-step", Kind::Callback),
-    opt("settings-kinds", MODEL),
-    opt("settings-choices", MODEL),
     opt("settings-choice", Kind::Callback),
     opt("settings-title", STRING),
     opt("settings-subtitle", STRING),
     opt("settings-back-label", STRING),
     opt("settings-section", NUMBER),
     opt("settings-section-clicked", Kind::Callback),
-    opt("settings-chips", MODEL),
     opt("settings-bind-start", NUMBER),
     opt("settings-bind-count", NUMBER),
     opt("settings-other-rows", MODEL),
-    opt("settings-other-kinds", MODEL),
-    opt("settings-other-chips", MODEL),
     opt("settings-other-bind-start", NUMBER),
     opt("settings-other-bind-count", NUMBER),
     opt("settings-other-row-clicked", Kind::Callback),
@@ -280,13 +271,38 @@ fn check_version(ui: &ComponentInstance) -> Option<String> {
     ))
 }
 
-/// A library entry as the skin's `Game` struct.
-pub fn game(title: &str, system: &str, thumb: Image) -> Value {
+/// A library entry as the skin's `Game` struct: `monogram` is its initials,
+/// for a placeholder when it has no picture.
+pub fn game(title: &str, system: &str, thumb: Image, monogram: &str) -> Value {
     Value::Struct(Struct::from_iter([
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
         ("thumb".to_string(), Value::Image(thumb)),
+        ("monogram".to_string(), Value::String(monogram.into())),
     ]))
+}
+
+/// A pause-menu item as the skin's `MenuEntry`: its words, the setting it
+/// shows ("Slot 1", "5×"), and its icon (icons.slint names).
+pub fn menu_entry(label: &str, detail: &str, icon: &str) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("label".to_string(), Value::String(label.into())),
+        ("detail".to_string(), Value::String(detail.into())),
+        ("icon".to_string(), Value::String(icon.into())),
+    ]))
+}
+
+/// A notice as the skin's `Toast`: its words and icon ("check", "pause", "").
+pub fn toast(text: &str, icon: &str) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("text".to_string(), Value::String(text.into())),
+        ("icon".to_string(), Value::String(icon.into())),
+    ]))
+}
+
+/// A list of struct values as a skin model.
+pub fn model(items: Vec<Value>) -> Value {
+    Value::Model(ModelRc::new(VecModel::from(items)))
 }
 
 /// A `SettingRow` for the skin's `settings-rows`: `steps` when Left and
@@ -296,7 +312,22 @@ pub fn setting_row(label: &str, value: &str, steps: bool) -> Value {
         ("label".to_string(), Value::String(label.into())),
         ("value".to_string(), Value::String(value.into())),
         ("steps".to_string(), Value::Bool(steps)),
+        ("kind".to_string(), Value::String("".into())),
+        ("choices".to_string(), strings(&[])),
+        ("chips".to_string(), model(Vec::new())),
     ]))
+}
+
+/// `row` with how to draw it: `kind` ("toggle", "choice", "step",
+/// "binding", "button" or ""), a choice row's `choices`, a binding's `chips`.
+pub fn with_kind(row: Value, kind: &str, choices: &[String], chips: Vec<Value>) -> Value {
+    let Value::Struct(mut s) = row else {
+        return row;
+    };
+    s.set_field("kind".into(), Value::String(kind.into()));
+    s.set_field("choices".into(), strings(choices));
+    s.set_field("chips".into(), model(chips));
+    Value::Struct(s)
 }
 
 /// A `TouchControl` for the skin's `touch-controls`.
@@ -333,6 +364,7 @@ fn game_struct_matches(ui: &ComponentInstance) -> bool {
         "",
         "",
         Image::default(),
+        "",
     )])));
     if ui.set_property("games", sample).is_ok() {
         let _ = ui.set_property("games", Value::Model(ModelRc::default()));
@@ -348,7 +380,7 @@ fn check_game_struct(ui: &ComponentInstance) -> Option<String> {
     }
     log::warn!(
         "skin: `games` must be `[Game]` with `struct Game {{ title: string, \
-             system: string, thumb: image }}` (exactly these fields); the library \
+             system: string, thumb: image, monogram: string }}` (exactly these fields); the library \
              will be empty"
     );
     Some("The skin's Game struct doesn't match the skin contract: the library will be empty".into())
@@ -432,6 +464,16 @@ pub fn load(source: &SkinSource) -> Result<(ComponentInstance, Vec<String>)> {
         .context("the skin has no exported `App` component")?;
     let mut problems: Vec<String> = log_report(&check(&def)).into_iter().collect();
     let ui = def.create()?;
+    // Skins for an older contract aren't loaded: their structs don't fit.
+    if let Ok(Value::Number(v)) = ui.get_property("skin-contract")
+        && (v as i32) < CONTRACT_VERSION
+    {
+        anyhow::bail!(
+            "the skin was written for skin contract v{}; this Tessera needs v{CONTRACT_VERSION} \
+             (see docs/skins.md)",
+            v as i32
+        );
+    }
     problems.extend(check_version(&ui));
     problems.extend(check_game_struct(&ui));
     log::info!(
@@ -577,6 +619,22 @@ mod tests {
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     }
 
+    /// A skin for an older contract isn't loaded (Tessera falls back to the
+    /// built-in one), and says why.
+    #[test]
+    fn older_contract_skins_are_refused() {
+        i_slint_backend_testing::init_no_event_loop();
+        let dir = tempfile::tempdir().unwrap();
+        let skin = dir.path().join("old.slint");
+        std::fs::write(
+            &skin,
+            "export component App inherits Window { out property <int> skin-contract: 1; }",
+        )
+        .unwrap();
+        let err = load(&SkinSource::File(skin)).err().expect("refused");
+        assert!(err.to_string().contains("contract v1"), "{err}");
+    }
+
     /// Every shared component compiles without warnings, used or not by
     /// the built-in skin.
     #[test]
@@ -641,8 +699,6 @@ mod tests {
         assert_eq!(
             r.missing_optional,
             [
-                "menu-details",
-                "menu-icons",
                 "game-title",
                 "game-system",
                 "toasts",
@@ -650,9 +706,7 @@ mod tests {
                 "stats-fps",
                 "stats-speed",
                 "fast-forward",
-                "toast-icons",
                 "columns",
-                "monograms",
                 "menu-clicked",
                 "library-status",
                 "can-add-folders",
@@ -680,20 +734,15 @@ mod tests {
                 "settings-page-clicked",
                 "settings-row-clicked",
                 "settings-step",
-                "settings-kinds",
-                "settings-choices",
                 "settings-choice",
                 "settings-title",
                 "settings-subtitle",
                 "settings-back-label",
                 "settings-section",
                 "settings-section-clicked",
-                "settings-chips",
                 "settings-bind-start",
                 "settings-bind-count",
                 "settings-other-rows",
-                "settings-other-kinds",
-                "settings-other-chips",
                 "settings-other-bind-start",
                 "settings-other-bind-count",
                 "settings-other-row-clicked",

@@ -211,12 +211,12 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
     }
-    let labels: Vec<String> = st.menu.iter().map(|&m| m.label().to_string()).collect();
-    let details: Vec<String> = st.menu.iter().map(|&m| menu_detail(st, ui, m)).collect();
-    let icons: Vec<String> = st.menu.iter().map(|&m| m.icon().to_string()).collect();
-    skin::set(ui, "menu", skin::strings(&labels));
-    skin::set(ui, "menu-details", skin::strings(&details));
-    skin::set(ui, "menu-icons", skin::strings(&icons));
+    let entries: Vec<Value> = st
+        .menu
+        .iter()
+        .map(|&m| skin::menu_entry(m.label(), &menu_detail(st, ui, m), m.icon()))
+        .collect();
+    skin::set(ui, "menu", skin::model(entries));
 }
 
 /// The setting a menu item shows beside its label: "Slot 1", "5×", "On".
@@ -528,8 +528,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     // Skins without the slots screen get the menu without save states.
     let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false);
-    let labels: Vec<String> = menu.iter().map(|m| m.label().to_string()).collect();
-    skin::set(&ui, "menu", skin::strings(&labels));
+    let menu_entries: Vec<Value> = menu
+        .iter()
+        .map(|m| skin::menu_entry(m.label(), "", m.icon()))
+        .collect();
+    skin::set(&ui, "menu", skin::model(menu_entries));
     skin::set(&ui, "slot-action", Value::String("".into()));
 
     let mut input = platform.input;
@@ -1358,9 +1361,11 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
     }
     if changed {
         let texts: Vec<String> = st.toasts.iter().map(|t| t.text.clone()).collect();
-        skin::set(ui, "toasts", skin::strings(&texts));
-        let icons: Vec<String> = texts.iter().map(|t| toast_icon(t).to_string()).collect();
-        skin::set(ui, "toast-icons", skin::strings(&icons));
+        let toasts: Vec<Value> = texts
+            .iter()
+            .map(|t| skin::toast(t, toast_icon(t)))
+            .collect();
+        skin::set(ui, "toasts", skin::model(toasts));
     }
 }
 
@@ -3224,20 +3229,15 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     kinds.resize(rows.len(), String::new());
     let (chips, bind_start, bind_count) =
         bind_layout(st, binding_page(st).as_ref(), &rows, &mut kinds);
-    skin::set(ui, "settings-chips", chip_model(&chips));
+    let rows = fold_kinds(rows, &kinds, &choices, chips);
     skin::set(ui, "settings-bind-start", Value::Number(bind_start as f64));
     skin::set(ui, "settings-bind-count", Value::Number(bind_count as f64));
     // A system's page shows its options and controls side by side: the
     // column not being used comes as well, to draw.
     let (other, other_kinds, other_chips, other_start, other_count) =
         other_column(st).unwrap_or_default();
-    skin::set(
-        ui,
-        "settings-other-rows",
-        Value::Model(ModelRc::new(VecModel::from(other))),
-    );
-    skin::set(ui, "settings-other-kinds", skin::strings(&other_kinds));
-    skin::set(ui, "settings-other-chips", chip_model(&other_chips));
+    let other = fold_kinds(other, &other_kinds, &[], other_chips);
+    skin::set(ui, "settings-other-rows", skin::model(other));
     skin::set(
         ui,
         "settings-other-bind-start",
@@ -3258,13 +3258,6 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
         ui,
         "settings-rows",
         Value::Model(ModelRc::new(VecModel::from(rows))),
-    );
-    skin::set(ui, "settings-kinds", skin::strings(&kinds));
-    let choices: Vec<Value> = choices.iter().map(|c| skin::strings(c)).collect();
-    skin::set(
-        ui,
-        "settings-choices",
-        Value::Model(ModelRc::new(VecModel::from(choices))),
     );
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
     skin::set(ui, "settings-help", Value::String(help.into()));
@@ -3464,13 +3457,22 @@ fn bind_chips(st: &State, page: &BindPage, i: usize, row: &bindings::Row) -> Vec
     chips
 }
 
-/// Each row's chips as a skin model.
-fn chip_model(chips: &[Vec<Value>]) -> Value {
-    let rows: Vec<Value> = chips
-        .iter()
-        .map(|c| Value::Model(ModelRc::new(VecModel::from(c.clone()))))
-        .collect();
-    Value::Model(ModelRc::new(VecModel::from(rows)))
+/// Rows with how to draw each one: its kind, choices and chips.
+fn fold_kinds(
+    rows: Vec<Value>,
+    kinds: &[String],
+    choices: &[Vec<String>],
+    chips: Vec<Vec<Value>>,
+) -> Vec<Value> {
+    let mut chips = chips.into_iter();
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let kind = kinds.get(i).map_or("", String::as_str);
+            let choices = choices.get(i).map_or(&[][..], Vec::as_slice);
+            skin::with_kind(row, kind, choices, chips.next().unwrap_or_default())
+        })
+        .collect()
 }
 
 /// The column of a system's page that isn't being used, to draw beside the
@@ -4167,7 +4169,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         .map(|&i| {
             let e = &st.entries[i];
             let thumb = pictures.get(&e.files_stem()).cloned().unwrap_or_default();
-            skin::game(&e.title, e.system, thumb)
+            skin::game(&e.title, e.system, thumb, &monogram(&e.title))
         })
         .collect();
     skin::set(
@@ -4175,13 +4177,6 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         "games",
         Value::Model(ModelRc::new(VecModel::from(games))),
     );
-    let monograms: Vec<String> = st
-        .browse
-        .shown
-        .iter()
-        .map(|&i| monogram(&st.entries[i].title))
-        .collect();
-    skin::set(ui, "monograms", skin::strings(&monograms));
     let folders = st.folders.as_ref();
     let status = if !st.browse.shown.is_empty() {
         ""
