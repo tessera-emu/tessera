@@ -217,6 +217,17 @@ to slot 2"), `pause` for "Paused", or empty.
 
 Controllers and keys work without these; they add touch and mouse.
 
+## Skins, themes and colours
+
+A skin decides how Tessera looks: its layout, where it opens, and its
+colours, for dark and for light. General › Theme (Dark, Light or System)
+only says which of the two to show; the skin gets it as `theme` and picks
+its colours. A skin that ships its own `tokens.slint` (below) sets its own
+palette for both; one that doesn't uses Tessera's.
+
+Tessera's built-in skins (planned: Default, which opens on the systems,
+and Library, which opens on every game with a sidebar) work the same way.
+
 ## Design tokens and fonts
 
 The colours, sizes and fonts of Tessera's design are in a global, `Theme`,
