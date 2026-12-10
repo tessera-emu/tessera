@@ -2014,7 +2014,7 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
                 rows.push(skin::setting_row(
                     def.label,
                     &system_page::label(def, &value),
-                    true,
+                    !matches!(def.kind, tessera_core::SettingKind::Colours(_)),
                 ));
                 if selected {
                     help = def.description.to_string() + whose(own);
