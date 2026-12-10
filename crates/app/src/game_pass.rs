@@ -531,8 +531,11 @@ fn vulkan_frame(
     let (Some(input), Some(output)) = (image(src), image(mid)) else {
         return Err("the game textures aren't Vulkan ones".into());
     };
-    let viewport =
-        Viewport::new_render_target_sized_origin(output, None).map_err(|e| e.to_string())?;
+    // A Vulkan image's size can't fail to be read (the error is Infallible).
+    let viewport = match Viewport::new_render_target_sized_origin(output, None) {
+        Ok(v) => v,
+        Err(never) => match never {},
+    };
     let options = VkFrameOptions {
         frames_per_second: 60.0,
         ..Default::default()
