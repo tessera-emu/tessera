@@ -412,7 +412,7 @@ component SettingCard inherits Card {
                 }
             }
         }
-        if kind == "" : HorizontalLayout {
+        if kind == "" || kind == "button" : HorizontalLayout {
             horizontal-stretch: 0;
             spacing: 6px;
             Text {
@@ -456,19 +456,42 @@ component SettingsColumn inherits Rectangle {
             : i < bind-start + bind-count ? bind-start * pitch + floor((i - bind-start) / 2) * bind-pitch
             : bind-start * pitch + ceil(bind-count / 2) * bind-pitch + (i - bind-start - bind-count) * pitch
     }
-    Text {
+    // The buttons ("New profile") come last in the rows, and show by the heading.
+    property <int> buttons: root.rows.length > 0 && root.kinds[root.rows.length - 1] == "button"
+        ? (root.rows.length > 1 && root.kinds[root.rows.length - 2] == "button" ? 2 : 1) : 0;
+    HorizontalLayout {
         x: 4px;
         y: 0;
-        text: root.heading;
-        color: Theme.text;
-        font-family: Theme.display-font;
-        font-weight: 600;
-        font-size: 20px;
+        width: root.width - 8px;
+        height: 30px;
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.heading;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-weight: 600;
+            font-size: 20px;
+            vertical-alignment: center;
+        }
+        for row[i] in root.rows : Rectangle {
+            visible: i < root.kinds.length && root.kinds[i] == "button";
+            horizontal-stretch: 0;
+            width: self.visible ? b.preferred-width : 0px;
+            b := Button {
+                height: 34px;
+                y: (parent.height - self.height) / 2;
+                // "Press again to delete" while asking; else the button's name.
+                label: row.value == "Make" || row.value == "Delete" ? row.label : row.value;
+                selected: i == root.selected;
+                clicked => { root.step(i, true); }
+            }
+        }
     }
     list := Flickable {
         y: root.top;
         height: root.height - root.top;
-        content-height: root.row-y(root.rows.length) + root.pitch;
+        content-height: root.row-y(root.rows.length - root.buttons) + root.pitch;
         property <int> item: root.selected;
         changed item => {
             if self.item >= 0 {
@@ -481,6 +504,7 @@ component SettingsColumn inherits Rectangle {
             }
         }
         for row[i] in root.rows : SettingCard {
+            visible: !(i < root.kinds.length && root.kinds[i] == "button");
             property <bool> bind: i < root.kinds.length && root.kinds[i] == "binding";
             property <int> bi: i - root.bind-start;
             x: 4px + (bind && mod(bi, 2) == 1 ? (list.width - 8px) / 2 + 4px : 0px);

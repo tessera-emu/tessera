@@ -3278,6 +3278,22 @@ fn bind_grid_move(page: &BindPage, i: usize, a: NavAction) -> Option<usize> {
         .take_while(|r| matches!(r, BindRow::Bind(_)))
         .count();
     let end = start + count;
+    // The buttons by the heading sit above Profile.
+    let button = page
+        .rows
+        .iter()
+        .position(|r| matches!(r, BindRow::NewProfile | BindRow::DeleteProfile));
+    let profile = page.rows.iter().position(|r| matches!(r, BindRow::Profile));
+    match (page.rows.get(i), a) {
+        (Some(BindRow::Profile), NavAction::Up) => return button,
+        (Some(BindRow::NewProfile | BindRow::DeleteProfile), NavAction::Down) => return profile,
+        (Some(BindRow::NewProfile | BindRow::DeleteProfile), NavAction::Up) => return Some(i),
+        (Some(BindRow::NewProfile), NavAction::Right) if i + 1 < page.rows.len() => {
+            return Some(i + 1);
+        }
+        (Some(BindRow::DeleteProfile), NavAction::Left) => return Some(i - 1),
+        _ => {}
+    }
     if i == end && a == NavAction::Up {
         return Some(start + (count - 1) / 2 * 2);
     }
@@ -3322,6 +3338,10 @@ fn bind_layout(
     let mut chips = vec![Vec::new(); rows.len()];
     let (mut start, mut count) = (-1, 0);
     for (i, row) in page.map_or(&[][..], |p| &p.rows).iter().enumerate() {
+        // Making and deleting profiles are buttons by the Controls heading.
+        if matches!(row, BindRow::NewProfile | BindRow::DeleteProfile) && i < rows.len() {
+            kinds[i] = "button".into();
+        }
         if matches!(row, BindRow::Bind(_)) && i < rows.len() {
             kinds[i] = "binding".into();
             chips[i] = row_value(&rows[i])
@@ -3560,6 +3580,12 @@ fn settings_input(
                 st.confirm_delete = false;
             }
             SettingsEvent::Step(i, _) if let Some(page) = settings_sub_page(st, i) => {
+                st.settings_sub.push((page, i));
+                st.settings_item = 0;
+                st.confirm_delete = false;
+            }
+            // A tap on a row that opens a page opens it.
+            SettingsEvent::Select(i) if let Some(page) = settings_sub_page(st, i) => {
                 st.settings_sub.push((page, i));
                 st.settings_item = 0;
                 st.confirm_delete = false;
@@ -4302,13 +4328,14 @@ mod tests {
         assert_eq!(
             mv(4, NavAction::Down),
             Some(6),
-            "no binding under it: the row after"
+            "no binding under it: the button"
         );
         assert_eq!(
-            mv(6, NavAction::Up),
-            Some(5),
-            "back into the grid's last row"
+            mv(0, NavAction::Up),
+            Some(6),
+            "Profile up to the button by the heading"
         );
+        assert_eq!(mv(6, NavAction::Down), Some(0), "and back down to Profile");
         assert_eq!(
             mv(0, NavAction::Down),
             None,

@@ -331,6 +331,7 @@ export component Button inherits Rectangle {
     in property <string> label;
     in property <string> icon;        // an icons.slint name, or ""
     in property <bool> primary;       // violet, white text (the light library's "Open file")
+    in property <bool> selected;      // ringed in the focus colour (chosen with a controller)
     callback clicked;
     property <bool> square: label == "";
     property <bool> tv: Theme.form-factor == 2;
@@ -339,8 +340,8 @@ export component Button inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: tv && square ? self.height / 2 : 12px * Theme.scale;
     background: primary ? Theme.violet : ta.has-hover ? Theme.selected : Theme.raised;
-    border-width: Theme.light && !primary ? 1px : 0px;
-    border-color: Theme.line;
+    border-width: selected ? Theme.ring-width : Theme.light && !primary ? 1px : 0px;
+    border-color: selected ? Theme.focus : Theme.line;
     preferred-width: button-row.preferred-width;
     button-row := HorizontalLayout {
         padding-left: (square ? 0px : root.icon == "chevron-left" ? 10px : 16px) * Theme.scale;
