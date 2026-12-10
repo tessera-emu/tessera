@@ -2594,9 +2594,9 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
                 ));
                 if selected {
                     help = if st.shader_names.is_empty() {
-                        "A RetroArch shader preset (.slangp) to draw the picture with. Get presets on the Get shaders page, or put them in the shaders folder.".to_string()
+                        "A RetroArch shader preset (.slangp) to draw the picture with. Get presets with Get more shaders (below), or put them in the shaders folder.".to_string()
                     } else {
-                        "A RetroArch shader preset (.slangp) from the shaders folder to draw the picture with; it shows at once. The Get shaders page has more.".to_string()
+                        "A RetroArch shader preset (.slangp) from the shaders folder to draw the picture with; it shows at once. Get more shaders (below) has more.".to_string()
                     } + whose(own);
                 }
             }
