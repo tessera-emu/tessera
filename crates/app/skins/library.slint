@@ -57,8 +57,9 @@ component LibraryRow inherits Card {
         padding-left: 16px;
         padding-right: 16px;
         spacing: 12px;
-        Text { text: game.title; color: Theme.text; font-size: 16px; font-weight: 600; overflow: elide; vertical-alignment: center; }
-        Text { horizontal-stretch: 0; text: game.system; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        // The title takes the room; the system sits at the right edge.
+        Text { horizontal-stretch: 1; text: game.title; color: Theme.text; font-size: 16px; font-weight: 600; overflow: elide; vertical-alignment: center; }
+        Text { horizontal-stretch: 0; text: game.system; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; }
     }
     TouchArea { clicked => { root.clicked(); } }
 }
