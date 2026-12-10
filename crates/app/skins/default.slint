@@ -338,6 +338,165 @@ component GameRow inherits Card {
     TouchArea { clicked => { root.clicked(); } }
 }
 
+// --- Settings (Settings.dc.html, SettingsSystem.dc.html) ---------------
+
+// One setting: its name and its control, by kind: a toggle, a segmented
+// choice, a ‹ value › stepper, a binding's chips, or the value alone (a row
+// that opens or acts on something, with a chevron when it has no value).
+// A system row (the Systems list) leads with the system's badge.
+component SettingCard inherits Card {
+    in property <SettingRow> setting;
+    in property <string> kind;
+    in property <[string]> choices;
+    in property <[string]> chips;
+    in property <string> badge;          // a system's code, for the Systems list
+    callback clicked;                    // select the row
+    callback step(bool);                 // change it a step (or toggle, or act)
+    callback choose(int);                // a choice was tapped
+    radius: kind == "binding" ? 12px : 14px;
+    lift: false;
+    TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: root.badge != "" ? 14px : kind == "binding" ? 14px : 20px;
+        padding-right: 12px;
+        spacing: kind == "binding" ? 8px : 16px;
+        if root.badge != "" : Placeholder {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            hue: Theme.system-hue(root.badge);
+            label: root.badge;
+            label-size: 13px;
+            label-lightness: 66%;
+        }
+        Text {
+            text: setting.label;
+            color: Theme.text;
+            font-size: kind == "binding" ? 15px : 17px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if kind == "toggle" : Toggle {
+            on: setting.value == "On";
+            toggled => { root.step(true); }
+        }
+        if kind == "choice" : Segmented {
+            options: root.choices;
+            // The chosen one: the choice spelled as the value is.
+            selected: root.choices[0] == setting.value ? 0 : root.choices[1] == setting.value ? 1
+                : root.choices[2] == setting.value ? 2 : -1;
+            picked(c) => { root.choose(c); }
+        }
+        if kind == "step" : Stepper {
+            value: setting.value;
+            focused: root.selected;
+            step(forward) => { root.step(forward); }
+        }
+        if kind == "binding" : HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 6px;
+            for chip in root.chips : Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: chip-text.preferred-width + 16px;
+                height: 26px;
+                border-radius: 7px;
+                background: Theme.raised;
+                chip-text := Text {
+                    text: chip;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+            }
+        }
+        if kind == "" : HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 6px;
+            Text {
+                text: setting.value;
+                color: Theme.help;
+                font-size: 15px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                max-width: 320px;
+            }
+            if setting.value == "" || root.badge != "" : Icon {
+                name: "chevron-right";
+                size: 18px;
+                colour: Theme.muted;
+                y: (parent.height - self.height) / 2;
+            }
+            TouchArea { clicked => { root.step(true); } }
+        }
+    }
+}
+
+// A column of a system's page, Options or Controls: its heading and rows,
+// the bindings two to a row. Only the column in use shows a selection.
+component SettingsColumn inherits Rectangle {
+    in property <string> heading;
+    in property <[SettingRow]> rows;
+    in property <[string]> kinds;
+    in property <[[string]]> chips;
+    in property <int> bind-start: -1;    // the first binding row, -1 if none
+    in property <int> bind-count;
+    in property <int> selected: -1;      // -1 in the column not in use
+    callback row-clicked(int);
+    callback step(int, bool);
+    property <length> pitch: 64px;       // a row and the gap under it
+    property <length> bind-pitch: 56px;
+    property <length> top: 36px;         // under the heading
+    // Where row i goes: bindings in two columns, the rest full width.
+    pure function row-y(i: int) -> length {
+        bind-start < 0 || i < bind-start ? i * pitch
+            : i < bind-start + bind-count ? bind-start * pitch + floor((i - bind-start) / 2) * bind-pitch
+            : bind-start * pitch + ceil(bind-count / 2) * bind-pitch + (i - bind-start - bind-count) * pitch
+    }
+    Text {
+        x: 4px;
+        y: 0;
+        text: root.heading;
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-weight: 600;
+        font-size: 20px;
+    }
+    list := Flickable {
+        y: root.top;
+        height: root.height - root.top;
+        content-height: root.row-y(root.rows.length) + root.pitch;
+        property <int> item: root.selected;
+        changed item => {
+            if self.item >= 0 {
+                let y = root.row-y(self.item);
+                if (y < -self.content-y) {
+                    self.content-y = -y;
+                } else if (y + root.pitch > -self.content-y + self.height) {
+                    self.content-y = -(y + root.pitch - self.height);
+                }
+            }
+        }
+        for row[i] in root.rows : SettingCard {
+            property <bool> bind: i < root.kinds.length && root.kinds[i] == "binding";
+            property <int> bi: i - root.bind-start;
+            x: 4px + (bind && mod(bi, 2) == 1 ? (list.width - 8px) / 2 + 4px : 0px);
+            y: root.row-y(i) + 4px;
+            width: bind ? (list.width - 8px) / 2 - 4px : list.width - 8px;
+            height: bind ? 48px : 56px;
+            setting: row;
+            kind: i < root.kinds.length ? root.kinds[i] : "";
+            chips: i < root.chips.length ? root.chips[i] : [];
+            selected: i == root.selected;
+            clicked => { root.row-clicked(i); }
+            step(forward) => { root.step(i, forward); }
+        }
+    }
+}
+
 export component App inherits Window {
     title: "Tessera";
     in property <bool> borderless;        // no title bar or border (desktop)
@@ -413,9 +572,21 @@ export component App inherits Window {
     in property <string> settings-back-label;   // what Back goes back to: "Systems", "Back"
     in property <int> settings-section;         // a system's page: 0 options, 1 controls; -1 elsewhere
     callback settings-section-clicked(int);     // the Options | Controls switch
+    in property <[[string]]> settings-chips;    // a "binding" row's keys and buttons
+    in property <int> settings-bind-start;      // the first "binding" row, -1 if none
+    in property <int> settings-bind-count;
+    // A system's page: the column not in use (options or controls), to draw beside it.
+    in property <[SettingRow]> settings-other-rows;
+    in property <[string]> settings-other-kinds;
+    in property <[[string]]> settings-other-chips;
+    in property <int> settings-other-bind-start;
+    in property <int> settings-other-bind-count;
+    callback settings-other-row-clicked(int);   // a row of that column was tapped
     callback settings-back-clicked;
     // --------------------------------------------------------------------
 
+    // A system's page with its options and controls side by side (not on 4:3).
+    property <bool> two-columns: settings-section >= 0 && Theme.form-factor != 3;
     // The Systems tab's list of systems.
     property <bool> systems-list: settings-title == "" && settings-page < settings-pages.length
         && settings-pages[settings-page] == "Systems";
@@ -915,8 +1086,8 @@ export component App inherits Window {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                if settings-section >= 0 : Hint { button: "Y"; spacing: 0; horizontal-stretch: 0; }
-                if settings-section >= 0 : Segmented {
+                if settings-section >= 0 && !root.two-columns : Hint { button: "Y"; spacing: 0; horizontal-stretch: 0; }
+                if settings-section >= 0 && !root.two-columns : Segmented {
                     options: ["Options", "Controls"];
                     selected: settings-section;
                     picked(i) => { root.settings-section-clicked(i); }
@@ -951,7 +1122,70 @@ export component App inherits Window {
                     Hint { button: "RB"; spacing: 0; horizontal-stretch: 0; }
                 }
             }
-            HorizontalLayout {
+            // A system's page on a wide screen: Options and Controls side by
+            // side, with the help under Options.
+            if root.two-columns : HorizontalLayout {
+                spacing: 28px;
+                VerticalLayout {
+                    // Equal halves, whatever the rows hold.
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+                    SettingsColumn {
+                        vertical-stretch: 1;
+                        heading: "Options";
+                        rows: settings-section == 0 ? settings-rows : settings-other-rows;
+                        kinds: settings-section == 0 ? settings-kinds : settings-other-kinds;
+                        chips: settings-section == 0 ? settings-chips : settings-other-chips;
+                        selected: settings-section == 0 ? settings-item : -1;
+                        row-clicked(i) => {
+                            if settings-section == 0 { root.settings-row-clicked(i); } else { root.settings-other-row-clicked(i); }
+                        }
+                        step(i, forward) => {
+                            if settings-section == 0 { root.settings-step(i, forward); } else { root.settings-other-row-clicked(i); }
+                        }
+                    }
+                    Rectangle {
+                        height: help-col.preferred-height;
+                        border-radius: 16px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        help-col := VerticalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 6px;
+                            Text {
+                                text: settings-item < settings-rows.length ? settings-rows[settings-item].label : "";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+                            Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
+                        }
+                    }
+                }
+                SettingsColumn {
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    heading: "Controls";
+                    rows: settings-section == 1 ? settings-rows : settings-other-rows;
+                    kinds: settings-section == 1 ? settings-kinds : settings-other-kinds;
+                    chips: settings-section == 1 ? settings-chips : settings-other-chips;
+                    bind-start: settings-section == 1 ? settings-bind-start : settings-other-bind-start;
+                    bind-count: settings-section == 1 ? settings-bind-count : settings-other-bind-count;
+                    selected: settings-section == 1 ? settings-item : -1;
+                    row-clicked(i) => {
+                        if settings-section == 1 { root.settings-row-clicked(i); } else { root.settings-other-row-clicked(i); }
+                    }
+                    step(i, forward) => {
+                        if settings-section == 1 { root.settings-step(i, forward); } else { root.settings-other-row-clicked(i); }
+                    }
+                }
+            }
+            if !root.two-columns : HorizontalLayout {
                 spacing: 32px;
                 // The rows scroll, keeping the selected one in view.
                 rows := Flickable {
@@ -966,79 +1200,20 @@ export component App inherits Window {
                             self.content-y = -(top + row-pitch - self.height);
                         }
                     }
-                    for row[i] in settings-rows : Card {
+                    for row[i] in settings-rows : SettingCard {
                         x: 4px;
                         y: i * row-pitch + 4px;
                         width: rows.width - 8px;
                         height: 60px;
-                        radius: 14px;
-                        lift: false;
+                        setting: row;
+                        kind: i < settings-kinds.length ? settings-kinds[i] : (row.steps ? "step" : "");
+                        choices: i < settings-choices.length ? settings-choices[i] : [];
+                        chips: i < settings-chips.length ? settings-chips[i] : [];
+                        badge: root.systems-list ? root.system-code(row.label) : "";
                         selected: i == settings-item;
-                        property <string> kind: i < settings-kinds.length ? settings-kinds[i] : (row.steps ? "step" : "");
-                        property <bool> system-row: root.systems-list;
-                        // The row selects; its control changes it.
-                        TouchArea { clicked => { root.settings-row-clicked(i); } }
-                        HorizontalLayout {
-                            padding-left: system-row ? 14px : 20px;
-                            padding-right: 12px;
-                            spacing: 16px;
-                            if system-row : Placeholder {
-                                width: 36px;
-                                height: 36px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 8px;
-                                hue: Theme.system-hue(root.system-code(row.label));
-                                label: root.system-code(row.label);
-                                label-size: 13px;
-                                label-lightness: 66%;
-                            }
-                            Text {
-                                text: row.label;
-                                color: Theme.text;
-                                font-size: 17px;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                                overflow: elide;
-                            }
-                            if kind == "toggle" : Toggle {
-                                on: row.value == "On";
-                                toggled => { root.settings-step(i, true); }
-                            }
-                            if kind == "choice" : Segmented {
-                                options: settings-choices[i];
-                                // The chosen one: the choice spelled as the value is.
-                                selected: settings-choices[i][0] == row.value ? 0
-                                    : settings-choices[i][1] == row.value ? 1
-                                    : settings-choices[i][2] == row.value ? 2 : -1;
-                                picked(c) => { root.settings-choice(i, c); }
-                            }
-                            if kind == "step" : Stepper {
-                                value: row.value;
-                                focused: i == settings-item;
-                                step(forward) => { root.settings-step(i, forward); }
-                            }
-                            if kind == "" : HorizontalLayout {
-                                horizontal-stretch: 0;
-                                spacing: 6px;
-                                Text {
-                                    text: row.value;
-                                    color: Theme.help;
-                                    font-size: 15px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    max-width: 320px;
-                                }
-                                if row.value == "" || system-row : Icon {
-                                    name: "chevron-right";
-                                    size: 18px;
-                                    colour: Theme.muted;
-                                    y: (parent.height - self.height) / 2;
-                                }
-                                TouchArea { clicked => { root.settings-step(i, true); } }
-                            }
-                        }
+                        clicked => { root.settings-row-clicked(i); }
+                        step(forward) => { root.settings-step(i, forward); }
+                        choose(c) => { root.settings-choice(i, c); }
                     }
                 }
                 // What the selected setting does.

@@ -343,6 +343,10 @@ struct State {
     settings_sub: Vec<(SettingsPage, usize)>,
     /// The skin's Options | Controls switch: true for controls.
     settings_section_clicked: Option<bool>,
+    /// A row of the other column of a system's page was tapped.
+    settings_other_clicked: Option<usize>,
+    /// The skin's `Theme.form-factor`, as last set.
+    form_factor: i32,
     /// A system's page changes the game being played, not all its games.
     settings_for_game: bool,
     settings_item: usize,
@@ -567,6 +571,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         settings_page: 0,
         settings_sub: Vec::new(),
         settings_section_clicked: None,
+        settings_other_clicked: None,
+        form_factor: 0,
         settings_for_game: false,
         settings_item: 0,
         settings_from: Screen::Library,
@@ -775,6 +781,13 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
     let _ = ui.set_callback("settings-section-clicked", move |args| {
         if let Some(Value::Number(i)) = args.first() {
             st.borrow_mut().settings_section_clicked = Some(*i > 0.5);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("settings-other-row-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().settings_other_clicked = Some(*i as usize);
         }
         Value::Void
     });
@@ -1026,6 +1039,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.window.is_some(),
     );
     skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(ff as f64));
+    st.form_factor = ff;
     hold_window_size(st, ui);
     let was = st.screen;
     let now = Instant::now();
@@ -2126,7 +2140,12 @@ fn shader_params(st: &State, rel: &str) -> Vec<shaders::Param> {
 }
 
 fn system_settings_page(st: &State) -> Option<SystemPage> {
-    let SettingsPage::System(kind) = current_page(st) else {
+    system_settings_page_for(st, current_page(st))
+}
+
+/// [`system_settings_page`] for `page`, shown or not.
+fn system_settings_page_for(st: &State, page: SettingsPage) -> Option<SystemPage> {
+    let SettingsPage::System(kind) = page else {
         return None;
     };
     let info = kind.info();
@@ -2900,7 +2919,12 @@ fn settings_entries(st: &State) -> Vec<&'static settings::Entry> {
 /// The page's rows, if it's a bindings page: a system's controls, with its
 /// profile first, or the hotkeys.
 fn binding_page(st: &State) -> Option<BindPage> {
-    match current_page(st) {
+    binding_page_for(st, current_page(st))
+}
+
+/// [`binding_page`] for `page`, shown or not.
+fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
+    match page {
         SettingsPage::Controls(kind) => {
             let info = kind.info();
             let profile = st.config.chosen_profile(info.id).map(str::to_string);
@@ -3162,6 +3186,31 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     }
     let (mut kinds, choices) = settings_kinds(st, &rows);
     kinds.resize(rows.len(), String::new());
+    let (chips, bind_start, bind_count) = bind_layout(binding_page(st).as_ref(), &rows, &mut kinds);
+    skin::set(ui, "settings-chips", chip_model(&chips));
+    skin::set(ui, "settings-bind-start", Value::Number(bind_start as f64));
+    skin::set(ui, "settings-bind-count", Value::Number(bind_count as f64));
+    // A system's page shows its options and controls side by side: the
+    // column not being used comes as well, to draw.
+    let (other, other_kinds, other_chips, other_start, other_count) =
+        other_column(st).unwrap_or_default();
+    skin::set(
+        ui,
+        "settings-other-rows",
+        Value::Model(ModelRc::new(VecModel::from(other))),
+    );
+    skin::set(ui, "settings-other-kinds", skin::strings(&other_kinds));
+    skin::set(ui, "settings-other-chips", chip_model(&other_chips));
+    skin::set(
+        ui,
+        "settings-other-bind-start",
+        Value::Number(other_start as f64),
+    );
+    skin::set(
+        ui,
+        "settings-other-bind-count",
+        Value::Number(other_count as f64),
+    );
     let (title, subtitle, back, section) = settings_header(st);
     skin::set(ui, "settings-title", Value::String(title.into()));
     skin::set(ui, "settings-subtitle", Value::String(subtitle.into()));
@@ -3212,6 +3261,128 @@ fn settings_header(st: &State) -> (String, String, String, i32) {
             (kind.label().into(), playing, parent, section)
         }
         None => (page_title(current_page(st)), String::new(), parent, -1),
+    }
+}
+
+/// Moving from row `i` of a bindings page whose bindings are drawn two to a
+/// row: Up and Down by a row of two, Left and Right across. `None` where the
+/// grid doesn't change the usual move (rows above and below it move as a
+/// list; Left and Right off the grid's edge do nothing).
+fn bind_grid_move(page: &BindPage, i: usize, a: NavAction) -> Option<usize> {
+    let start = page
+        .rows
+        .iter()
+        .position(|r| matches!(r, BindRow::Bind(_)))?;
+    let count = page.rows[start..]
+        .iter()
+        .take_while(|r| matches!(r, BindRow::Bind(_)))
+        .count();
+    let end = start + count;
+    if i == end && a == NavAction::Up {
+        return Some(start + (count - 1) / 2 * 2);
+    }
+    if !(start..end).contains(&i) {
+        return None;
+    }
+    let b = i - start;
+    match a {
+        NavAction::Up if b >= 2 => Some(i - 2),
+        NavAction::Up => start.checked_sub(1),
+        NavAction::Down if b + 2 < count => Some(i + 2),
+        NavAction::Down => (end < page.rows.len()).then_some(end),
+        NavAction::Left => Some(if b % 2 == 1 { i - 1 } else { i }),
+        NavAction::Right => Some(if b.is_multiple_of(2) && b + 1 < count {
+            i + 1
+        } else {
+            i
+        }),
+        _ => None,
+    }
+}
+
+/// A row's value, as the skin shows it.
+fn row_value(row: &Value) -> String {
+    match row {
+        Value::Struct(s) => match s.get_field("value") {
+            Some(Value::String(v)) => v.to_string(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
+/// On a bindings page, mark its bindings as "binding" rows and split each
+/// one's value into chips ("X", "Pad East"). Also where the bindings start
+/// (-1 if none) and how many there are, for the skin's grid of them.
+fn bind_layout(
+    page: Option<&BindPage>,
+    rows: &[Value],
+    kinds: &mut [String],
+) -> (Vec<Vec<String>>, i32, i32) {
+    let mut chips = vec![Vec::new(); rows.len()];
+    let (mut start, mut count) = (-1, 0);
+    for (i, row) in page.map_or(&[][..], |p| &p.rows).iter().enumerate() {
+        if matches!(row, BindRow::Bind(_)) && i < rows.len() {
+            kinds[i] = "binding".into();
+            chips[i] = row_value(&rows[i])
+                .split(" · ")
+                .map(str::to_string)
+                .collect();
+            if start < 0 {
+                start = i as i32;
+            }
+            count += 1;
+        }
+    }
+    (chips, start, count)
+}
+
+/// Each row's chips as a skin model.
+fn chip_model(chips: &[Vec<String>]) -> Value {
+    let rows: Vec<Value> = chips.iter().map(|c| skin::strings(c)).collect();
+    Value::Model(ModelRc::new(VecModel::from(rows)))
+}
+
+/// The column of a system's page that isn't being used, to draw beside the
+/// one that is: its rows, kinds, chips, and where its bindings are.
+type Column = (Vec<Value>, Vec<String>, Vec<Vec<String>>, i32, i32);
+fn other_column(st: &State) -> Option<Column> {
+    let (kind, controls) = settings_system(st)?;
+    if kind.settings().is_empty() {
+        return None;
+    }
+    if controls {
+        let page = system_settings_page_for(st, SettingsPage::System(kind))?;
+        let (mut rows, _) = system_rows(st, &page);
+        rows.push(skin::setting_row("Get more shaders", "", false));
+        let kinds = rows
+            .iter()
+            .map(|r| {
+                let steps = matches!(r, Value::Struct(s) if s.get_field("steps") == Some(&Value::Bool(true)));
+                if steps { "step" } else { "" }.to_string()
+            })
+            .collect();
+        let chips = vec![Vec::new(); rows.len()];
+        Some((rows, kinds, chips, -1, 0))
+    } else {
+        let page = binding_page_for(st, SettingsPage::Controls(kind))?;
+        let now = Instant::now();
+        let rows: Vec<Value> = (0..page.rows.len())
+            .map(|i| {
+                let (value, steps, _) = bind_row_shown(st, &page, i, now);
+                skin::setting_row(&bind_row_label(&page.rows[i]), &value, steps)
+            })
+            .collect();
+        let mut kinds: Vec<String> = page
+            .rows
+            .iter()
+            .map(|r| match r {
+                BindRow::Profile | BindRow::Device => "step".to_string(),
+                _ => String::new(),
+            })
+            .collect();
+        let (chips, start, count) = bind_layout(Some(&page), &rows, &mut kinds);
+        Some((rows, kinds, chips, start, count))
     }
 }
 
@@ -3290,6 +3461,18 @@ fn settings_input(
                 ) && settings_sub_page(st, st.settings_item).is_none()
             }
         };
+        // A system's controls beside its options draw the bindings two to
+        // a row: move through them as a grid.
+        if let Some(page) = page
+            .as_ref()
+            .filter(|_| st.form_factor != 3 && settings_system(st).is_some())
+            && let Some(next) = bind_grid_move(page, st.settings_item, a)
+        {
+            st.settings_item = next;
+            st.confirm_delete = false;
+            changed = true;
+            continue;
+        }
         events.push(match a {
             NavAction::Up | NavAction::Down => {
                 let count = settings_rows_len(st);
@@ -3312,9 +3495,13 @@ fn settings_input(
     // Y (Tab on a keyboard) switches a system's page between its options
     // and its controls; so does the skin's switch.
     let section = std::mem::take(&mut st.settings_section_clicked);
+    let other = std::mem::take(&mut st.settings_other_clicked);
     if let Some((kind, controls)) = settings_system(st)
         && !kind.settings().is_empty()
-        && (fresh("Pad:North") || fresh("Key:Tab") || section.is_some_and(|s| s != controls))
+        && (fresh("Pad:North")
+            || fresh("Key:Tab")
+            || section.is_some_and(|s| s != controls)
+            || other.is_some())
         && let Some(top) = st.settings_sub.last_mut()
     {
         top.0 = if controls {
@@ -3322,7 +3509,7 @@ fn settings_input(
         } else {
             SettingsPage::Controls(kind)
         };
-        st.settings_item = 0;
+        st.settings_item = other.unwrap_or(0);
         st.confirm_delete = false;
         changed = true;
     }
@@ -4080,6 +4267,54 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bindings_two_to_a_row_move_as_a_grid() {
+        let bind = |a| {
+            BindRow::Bind(bindings::Row {
+                action: a,
+                label: String::new(),
+            })
+        };
+        use tessera_session::input::Action as A;
+        let page = BindPage {
+            rows: vec![
+                BindRow::Profile,
+                bind(A::Up),
+                bind(A::Down),
+                bind(A::Left),
+                bind(A::Right),
+                bind(A::Start),
+                BindRow::NewProfile,
+            ],
+            system: None,
+            profile: None,
+        };
+        let mv = |i, a| bind_grid_move(&page, i, a);
+        assert_eq!(
+            mv(1, NavAction::Down),
+            Some(3),
+            "Up to the binding under it"
+        );
+        assert_eq!(mv(1, NavAction::Right), Some(2));
+        assert_eq!(mv(2, NavAction::Right), Some(2), "the grid's edge");
+        assert_eq!(mv(2, NavAction::Up), Some(0), "out of the grid, up");
+        assert_eq!(
+            mv(4, NavAction::Down),
+            Some(6),
+            "no binding under it: the row after"
+        );
+        assert_eq!(
+            mv(6, NavAction::Up),
+            Some(5),
+            "back into the grid's last row"
+        );
+        assert_eq!(
+            mv(0, NavAction::Down),
+            None,
+            "outside the grid: the usual move"
+        );
+    }
 
     #[test]
     fn monograms_are_the_first_two_words_initials() {
