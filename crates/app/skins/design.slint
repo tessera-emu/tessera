@@ -393,11 +393,11 @@ export component Fade inherits Rectangle {
 
 // --- Selection, tabs and the logo -----------------------------------------
 
-// A card or row that shows when it's selected: the selected surface, a ring
-// in the focus colour and a glow, eased in 150 ms. Cards also lift (or, in the
-// dark library, grow 4%); rows only ring and glow. Put the content inside.
-// Slint has no CSS ring shadows, so the ring is a border and the glow a drop
-// shadow.
+// A card or row that shows when it's selected: the selected surface and a
+// ring in the focus colour, eased in 150 ms. Cards also lift (or, in the dark
+// library, grow 4%); rows only ring. Put the content inside. No glow: the
+// mock-ups' orange glow was dropped (2026-12-10) after a look on the systems
+// strip, where it also showed the strip's edge.
 export component Card inherits Rectangle {
     in property <bool> selected;
     in property <bool> lift: true;      // false for rows
@@ -416,11 +416,8 @@ export component Card inherits Rectangle {
         background: root.fill;
         border-width: root.selected ? Theme.ring-width : root.edge ? 1px : 0px;
         border-color: root.selected ? Theme.focus : Theme.line;
-        drop-shadow-offset-y: root.selected ? 14px * Theme.scale : 0px;
-        drop-shadow-blur: root.selected ? 30px * Theme.scale : 0px;
-        drop-shadow-color: Theme.focus.transparentize(Theme.light ? 70% : 40%);
         clip: true;
-        animate y, width, height, drop-shadow-blur, drop-shadow-offset-y { duration: Theme.ease; easing: ease; }
+        animate y, width, height { duration: Theme.ease; easing: ease; }
         @children
     }
 }

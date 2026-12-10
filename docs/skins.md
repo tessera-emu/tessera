@@ -245,7 +245,7 @@ Two more files work the same way:
   `Button` (a back, text or icon button), `Scrollbar` and `Fade`. The controls
   draw the state they're given and report taps through callbacks; the skin
   passes those on to Tessera, which decides what changes. Also `Card` (a card
-  or row that rings, glows and lifts when `selected`; `lift: false` for rows,
+  or row that rings and lifts when `selected`; `lift: false` for rows,
   `grow: true` for the dark library's 4% growth), `Tabs` (text tabs with an
   orange underline), `Logo` (Tessera's mark) and `Wordmark` (the mark and
   "TESSERA").
