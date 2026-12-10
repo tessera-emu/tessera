@@ -1076,7 +1076,6 @@ fn change_skin(
         if st.window.is_some() && own_window {
             let window = old.window();
             ui.window().set_size(window.size());
-            ui.window().set_position(window.position());
             ui.window().set_fullscreen(st.config.window.fullscreen);
             skin::set(&ui, "borderless", Value::Bool(st.config.window.borderless));
         }
@@ -1095,6 +1094,20 @@ fn change_skin(
         log::error!("showing the skin: {e}");
     }
     if own_window {
+        // In the old window's place. macOS moves the new one up a title bar
+        // once its size lands (Cocoa keeps the bottom edge), so set it again
+        // after that.
+        // ponytail: a 50 ms timer, not an event; raise it if the window still jumps.
+        if state.borrow().window.is_some() {
+            let want = old.window().position();
+            ui.window().set_position(want);
+            let weak = ui.as_weak();
+            slint::Timer::single_shot(Duration::from_millis(50), move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.window().set_position(want);
+                }
+            });
+        }
         let _ = old.hide();
     }
     ui.window().request_redraw();
