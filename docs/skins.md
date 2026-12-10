@@ -51,7 +51,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen). |
+| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
@@ -173,12 +173,15 @@ to slot 2"), `pause` for "Paused", or empty.
 | `maker` | `int` | no | The chosen tab. |
 | `library-system` | `string` | no | While `screen` is 0: the one system whose games show ("Game Boy"), or "" for every game. In one system's games, `systems` holds just All, Recently played and Favourites. B goes back to the systems. |
 | `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
+| `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done. |
+| `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
 | `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |
 | `system-opened(int)` | callback | no | A system on the systems screen was tapped: open its games. |
 | `maker-clicked(int)` | callback | no | A maker tab was tapped. |
 | `all-games-clicked` | callback | no | "All games" was tapped: every game, in the library. |
+| `search-key-clicked(int)` | callback | no | An on-screen key was tapped (numbered as `search-key`); also Enter in the field (43, Done). |
 | `settings-choice(int, int)` | callback | no | Choice `.1` of row `.0` was tapped. |
 | `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Folders"); "" on the tabs' own pages. |
 | `settings-subtitle` | `string` | no | Under or beside the title: "Settings · playing Tetris" on a system's page while one of its games plays. |

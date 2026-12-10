@@ -127,6 +127,8 @@ enum Screen {
     Settings = 3,
     /// The systems to pick from: the home screen.
     Systems = 4,
+    /// Searching, with an on-screen keyboard.
+    Search = 5,
 }
 
 /// The pause menu's items. Settings come with milestone 3.4.
@@ -394,6 +396,11 @@ struct State {
     system_opened: Option<usize>,
     maker_clicked: Option<usize>,
     all_games_clicked: bool,
+    /// The search screen: the on-screen key in focus, a tapped key, and the
+    /// screen to go back to.
+    search_key: usize,
+    search_key_clicked: Option<usize>,
+    search_from: Screen,
     /// The pause menu, for this skin.
     menu: Vec<MenuItem>,
     /// The selected pause-menu item.
@@ -611,6 +618,9 @@ pub fn run(mut platform: Platform) -> Result<()> {
         system_opened: None,
         maker_clicked: None,
         all_games_clicked: false,
+        search_key: 0,
+        search_key_clicked: None,
+        search_from: Screen::Systems,
         menu,
         menu_item: 0,
         slot_action: None,
@@ -842,6 +852,13 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
     let _ = ui.set_callback("maker-clicked", move |args| {
         if let Some(Value::Number(i)) = args.first() {
             st.borrow_mut().maker_clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("search-key-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().search_key_clicked = Some(*i as usize);
         }
         Value::Void
     });
@@ -1191,6 +1208,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
             }
         }
         Screen::Systems => systems_input(st, ui, &actions, &frame, now),
+        Screen::Search => search_input(st, ui, &actions, &frame),
         Screen::Playing => {
             let mut open_menu = actions.contains(&NavAction::Menu);
             let mut show_fps = false;
@@ -1372,7 +1390,10 @@ fn library_input(
                     save_config(st);
                 }
             }
-            LibraryEvent::Search => st.browse.searching = true,
+            LibraryEvent::Search => {
+                open_search(st, ui);
+                return None;
+            }
             LibraryEvent::SearchEdited(text) => {
                 st.browse.query = text;
                 refresh = true;
@@ -1876,6 +1897,160 @@ fn open_all_games(st: &mut State, ui: &ComponentInstance) {
     refresh_library(st, ui, selected_location(st));
 }
 
+/// The search screen's keys, in rows of ten, then Space, Delete, Clear and
+/// Done (keys 40-43).
+const SEARCH_KEYS: &str = "1234567890qwertyuiopasdfghjkl'zxcvbnm-.&";
+const KEY_SPACE: usize = 40;
+const KEY_DELETE: usize = 41;
+const KEY_CLEAR: usize = 42;
+const KEY_DONE: usize = 43;
+
+/// The on-screen key a direction moves to. The last row's keys span
+/// columns: Space 0-3, Delete 4-5, Clear 6-7, Done 8-9.
+fn search_key_move(key: usize, a: NavAction) -> usize {
+    let span = |k: usize| match k {
+        KEY_SPACE => (0, 3),
+        KEY_DELETE => (4, 5),
+        KEY_CLEAR => (6, 7),
+        _ => (8, 9),
+    };
+    let bottom = |col: usize| match col {
+        0..=3 => KEY_SPACE,
+        4..=5 => KEY_DELETE,
+        6..=7 => KEY_CLEAR,
+        _ => KEY_DONE,
+    };
+    if key >= KEY_SPACE {
+        return match a {
+            NavAction::Left => key.saturating_sub(1).max(KEY_SPACE),
+            NavAction::Right => (key + 1).min(KEY_DONE),
+            NavAction::Up => 30 + span(key).0,
+            _ => key,
+        };
+    }
+    let (row, col) = (key / 10, key % 10);
+    match a {
+        NavAction::Left => row * 10 + col.saturating_sub(1),
+        NavAction::Right => row * 10 + (col + 1).min(9),
+        NavAction::Up if row == 0 => key,
+        NavAction::Up => key - 10,
+        NavAction::Down if row == 3 => bottom(col),
+        NavAction::Down => key + 10,
+        _ => key,
+    }
+}
+
+/// Open the search screen: every game from the systems, or the games of
+/// the system shown.
+fn open_search(st: &mut State, ui: &ComponentInstance) {
+    st.search_from = st.screen;
+    if st.screen == Screen::Systems {
+        st.browse.system = None;
+        st.browse.filter = 0;
+        skin::set(ui, "library-system", Value::String("".into()));
+    }
+    st.search_key = 0;
+    st.selected = 0;
+    st.browse.searching = true;
+    st.screen = Screen::Search;
+    show_search(st, ui);
+}
+
+fn show_search(st: &mut State, ui: &ComponentInstance) {
+    refresh_library(st, ui, None);
+    let scope = st
+        .browse
+        .system
+        .clone()
+        .unwrap_or_else(|| "All systems".into());
+    skin::set(ui, "search-scope", Value::String(scope.into()));
+    skin::set(ui, "search-key", Value::Number(st.search_key as f64));
+    skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
+    skin::set_if_changed(ui, "searching", Value::Bool(true));
+}
+
+/// The search screen's input: the arrows move over the on-screen keyboard,
+/// A types the key, X deletes, Y adds a space, Start (or Done) goes to the
+/// results, B goes back. A keyboard types straight into the field: Enter
+/// goes to the results, and Backspace deletes rather than going back.
+fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], frame: &InputFrame) {
+    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    let mut typed: Option<usize> = st.search_key_clicked.take();
+    let mut edited = false;
+    for ev in std::mem::take(&mut st.library_events) {
+        if let LibraryEvent::SearchEdited(text) = ev {
+            st.browse.query = text;
+            edited = true;
+        }
+    }
+    let typing_key = frame.codes.iter().any(|c| c.starts_with("Key:"));
+    let back_tapped = std::mem::take(&mut st.back_clicked);
+    let mut moved = false;
+    let tapped = [NavAction::Back];
+    let actions = if back_tapped { &tapped[..] } else { actions };
+    for &a in actions {
+        match a {
+            NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right => {
+                st.search_key = search_key_move(st.search_key, a);
+                moved = true;
+            }
+            // Enter on a keyboard goes to the results; A types the key.
+            NavAction::Accept if typing_key => typed = Some(KEY_DONE),
+            NavAction::Accept => typed = Some(st.search_key),
+            // Backspace edits the field; Esc and B go back.
+            NavAction::Back if fresh("Key:Backspace") && !back_tapped => {}
+            NavAction::Back => {
+                st.browse.query.clear();
+                st.browse.searching = false;
+                st.screen = st.search_from;
+                if st.screen == Screen::Systems {
+                    show_systems(st, ui);
+                } else {
+                    refresh_library(st, ui, None);
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    if fresh("Pad:West") {
+        typed = Some(KEY_DELETE);
+    }
+    if fresh("Pad:North") {
+        typed = Some(KEY_SPACE);
+    }
+    if fresh("Pad:Start") {
+        typed = Some(KEY_DONE);
+    }
+    if let Some(k) = typed {
+        match k {
+            KEY_SPACE => st.browse.query.push(' '),
+            KEY_DELETE => {
+                st.browse.query.pop();
+            }
+            KEY_CLEAR => st.browse.query.clear(),
+            KEY_DONE => {
+                // The results, in the library; B there clears them.
+                st.browse.searching = false;
+                st.selected = 0;
+                st.screen = Screen::Library;
+                refresh_library(st, ui, None);
+                return;
+            }
+            _ => {
+                if let Some(c) = SEARCH_KEYS.chars().nth(k) {
+                    st.browse.query.push(c);
+                    st.search_key = k;
+                }
+            }
+        }
+        edited = true;
+    }
+    if edited || moved {
+        show_search(st, ui);
+    }
+}
+
 /// The systems screen's input: Left and Right pick a system, A opens it,
 /// LB / RB change the maker tab, X shows every game, Y searches them, O
 /// opens a file, Start the settings.
@@ -1904,8 +2079,7 @@ fn systems_input(
         return;
     }
     if fresh("Pad:North") || fresh("Key:/") {
-        open_all_games(st, ui);
-        st.browse.searching = true;
+        open_search(st, ui);
         return;
     }
     if fresh("Key:O") {
@@ -4774,6 +4948,24 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_keyboard_moves_as_drawn() {
+        use NavAction::*;
+        assert_eq!(search_key_move(0, Down), 10, "1 down to q");
+        assert_eq!(search_key_move(30, Down), KEY_SPACE, "z down to Space");
+        assert_eq!(search_key_move(38, Down), KEY_DONE, ". down to Done");
+        assert_eq!(
+            search_key_move(KEY_DELETE, Up),
+            34,
+            "Delete up to its first column"
+        );
+        assert_eq!(search_key_move(KEY_SPACE, Left), KEY_SPACE);
+        assert_eq!(search_key_move(KEY_CLEAR, Right), KEY_DONE);
+        assert_eq!(search_key_move(5, Up), 5, "the top row stays");
+        assert_eq!(search_key_move(9, Right), 9);
+        assert_eq!(SEARCH_KEYS.chars().count(), KEY_SPACE);
+    }
 
     #[test]
     fn bindings_two_to_a_row_move_as_a_grid() {

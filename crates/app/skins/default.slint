@@ -589,6 +589,9 @@ export component App inherits Window {
     callback system-opened(int);
     callback maker-clicked(int);
     callback all-games-clicked;
+    in property <int> search-key;             // the search screen's on-screen key in focus
+    in property <string> search-scope;        // what it searches: "All systems", or a system
+    callback search-key-clicked(int);         // an on-screen key was tapped (40 Space, 41 Delete, 42 Clear, 43 Done)
     in property <int> menu-item;
     in property <string> game-title;
     in property <string> game-system;      // the game's system, as the library names it
@@ -674,6 +677,10 @@ export component App inherits Window {
         name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name
     }
 
+    // The search screen's keys, as Tessera numbers them.
+    property <[string]> search-keys: ["1","2","3","4","5","6","7","8","9","0","q","w","e","r","t","y","u","i","o","p",
+        "a","s","d","f","g","h","j","k","l","'","z","x","c","v","b","n","m","-",".","&"];
+
     // The library's hint colours: the dark library's own, or the purple
     // look's in one system's games.
     property <color> lib-glyph: library-system != "" ? Theme.glyph : Theme.library-raised;
@@ -686,6 +693,170 @@ export component App inherits Window {
 
     // The library (Main.dc.html): a top bar, the filter pills, the games as
     // a grid of cards or a list, and the hints.
+    // Search (Search.dc.html): the field, the first results, and an
+    // on-screen keyboard for controllers. A keyboard types into the field.
+    if screen == 5 : Rectangle {
+        background: Theme.background;
+        VerticalLayout {
+            padding-left: root.lib-pad;
+            padding-right: root.lib-pad;
+            padding-top: root.lib-compact ? 16px : 24px;
+            padding-bottom: 84px;
+            spacing: 18px;
+            HorizontalLayout {
+                height: 56px;
+                spacing: 16px;
+                Button { label: root.lib-compact ? "" : "Back"; icon: "chevron-left"; y: (parent.height - self.height) / 2; clicked => { root.back-clicked(); } }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 16px;
+                    background: Theme.surface;
+                    border-width: 2px;
+                    border-color: Theme.violet;
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 12px;
+                        Icon { name: "search"; size: 22px; colour: Theme.muted; y: (parent.height - self.height) / 2; }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            query := TextInput {
+                                vertical-alignment: center;
+                                color: Theme.text;
+                                font-size: 22px;
+                                font-weight: 600;
+                                // Follow Tessera's text; take the keyboard while shown.
+                                property <string> wanted-text: root.search;
+                                init => { self.text = root.search; self.focus(); }
+                                changed wanted-text => {
+                                    if self.text != self.wanted-text { self.text = self.wanted-text; }
+                                }
+                                edited => { root.search-edited(self.text); }
+                                accepted => { root.search-key-clicked(43); }
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 0;
+                            text: games.length == 1 ? "1 game" : games.length + " games";
+                            color: Theme.muted;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if !root.lib-compact : Button { label: search-scope; icon: "chevron-down"; y: (parent.height - self.height) / 2; }
+            }
+            // The first results; Start or Done shows them all.
+            Rectangle {
+                height: root.lib-compact ? 130px : 178px;
+                if games.length == 0 : Text {
+                    x: 0;
+                    text: "No games match. Try fewer letters.";
+                    color: Theme.muted;
+                    font-size: 16px;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    // Only the cards shown exist: the library can hold thousands.
+                    for i in min(games.length, root.lib-compact ? 3 : 7) : Rectangle {
+                        property <Game> game: games[i];
+                        width: root.lib-compact ? 116px : 160px;
+                        border-radius: 16px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        VerticalLayout {
+                            padding: 8px;
+                            padding-bottom: 10px;
+                            Rectangle {
+                                height: (parent.width - 16px) * 0.9;
+                                border-radius: 10px;
+                                clip: true;
+                                if game.thumb.width > 0 : Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: game.thumb;
+                                    image-fit: cover;
+                                    image-rendering: pixelated;
+                                }
+                                if game.thumb.width == 0 : Placeholder {
+                                    hue: Theme.system-hue(root.system-code(game.system));
+                                    label: game.monogram;
+                                    label-size: root.lib-compact ? 28px : 40px;
+                                }
+                            }
+                            Text { text: game.title; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                            Text { text: game.system; color: Theme.muted; font-size: 13px; overflow: elide; }
+                        }
+                        TouchArea { clicked => { root.tile-clicked(i); } }
+                    }
+                }
+            }
+            // The on-screen keyboard: ten keys a row, then Space, Delete,
+            // Clear and Done.
+            VerticalLayout {
+                alignment: start;
+                spacing: 8px;
+                for row in 4 : HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for col in 10 : Rectangle {
+                        property <int> k: row * 10 + col;
+                        width: 52px;
+                        height: 48px;
+                        border-radius: 12px;
+                        background: k == search-key ? Theme.selected : Theme.surface;
+                        border-width: k == search-key ? Theme.ring-width : 1px;
+                        border-color: k == search-key ? Theme.focus : Theme.line;
+                        Text {
+                            text: root.search-keys[k];
+                            color: k == search-key ? #FFFFFF : Theme.text;
+                            font-size: 18px;
+                            font-weight: 700;
+                        }
+                        TouchArea { clicked => { root.search-key-clicked(k); } }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for key[j] in [{ label: "Space", w: 232px }, { label: "Delete", w: 104px }, { label: "Clear", w: 104px }, { label: "Done", w: 136px }] : Rectangle {
+                        property <int> k: 40 + j;
+                        width: key.w;
+                        height: 48px;
+                        border-radius: 12px;
+                        background: j == 3 ? Theme.violet : k == search-key ? Theme.selected : Theme.surface;
+                        border-width: k == search-key ? Theme.ring-width : j == 3 ? 0px : 1px;
+                        border-color: k == search-key ? Theme.focus : Theme.line;
+                        Text { text: key.label; color: #FFFFFF; font-size: 15px; font-weight: 700; }
+                        TouchArea { clicked => { root.search-key-clicked(parent.k); } }
+                    }
+                }
+            }
+        }
+        HintBar {
+            x: root.lib-pad;
+            y: parent.height - self.height - 20px;
+            width: parent.width - 2 * root.lib-pad;
+            height: 52px;
+            Hint { button: "A"; label: "Type"; }
+            Hint { button: "X"; label: "Delete"; }
+            Hint { button: "Y"; label: "Space"; }
+            Hint { button: "Start"; label: "Go to results"; }
+            Hint { button: "B"; label: "Back"; }
+            if !root.lib-compact : Text {
+                horizontal-stretch: 1;
+                text: "A keyboard types straight into the field.";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+
     // The systems (Systems.dc.html): the home screen. The focused system
     // large, with its maker, name, games and what was played on it last;
     // the systems in a strip under it; maker tabs at the top.
@@ -1081,7 +1252,7 @@ export component App inherits Window {
         }
     }
 
-    if screen != 0 && screen != 4 : Rectangle {
+    if screen != 0 && screen != 4 && screen != 5 : Rectangle {
         background: black;
         Image {
             x: frame-x;
