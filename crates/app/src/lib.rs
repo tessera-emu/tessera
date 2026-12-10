@@ -125,6 +125,8 @@ enum Screen {
     Playing = 1,
     Paused = 2,
     Settings = 3,
+    /// The systems to pick from: the home screen.
+    Systems = 4,
 }
 
 /// The pause menu's items. Settings come with milestone 3.4.
@@ -385,6 +387,13 @@ struct State {
     /// The selected game, as an index into the games shown
     /// (`browse.shown`).
     selected: usize,
+    /// The systems screen: the focused system and the maker tab.
+    system_item: usize,
+    maker: usize,
+    /// The skin's taps on the systems screen.
+    system_opened: Option<usize>,
+    maker_clicked: Option<usize>,
+    all_games_clicked: bool,
     /// The pause menu, for this skin.
     menu: Vec<MenuItem>,
     /// The selected pause-menu item.
@@ -597,6 +606,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
         audio_fill: audio::FillMonitor::new(),
         screen: Screen::Library,
         selected: 0,
+        system_item: 0,
+        maker: 0,
+        system_opened: None,
+        maker_clicked: None,
+        all_games_clicked: false,
         menu,
         menu_item: 0,
         slot_action: None,
@@ -647,6 +661,23 @@ pub fn run(mut platform: Platform) -> Result<()> {
                 .map(|e| e.location.clone())
         });
         refresh_library(&mut st, &ui, keep);
+        // Home is the systems, on the system played last. A hands-off test
+        // run (autostart) picks its game from the library instead.
+        if st.autostart.is_none() {
+            let last_system = st
+                .played
+                .most_recent()
+                .and_then(|stem| st.entries.iter().find(|e| e.files_stem() == stem))
+                .map(|e| e.system);
+            if let Some(system) = last_system {
+                st.system_item = system_cards(&st)
+                    .iter()
+                    .position(|c| c.name == system)
+                    .unwrap_or(0);
+            }
+            show_systems_screen(&mut st, &ui);
+            skin::set(&ui, "screen", Value::Number(st.screen as i32 as f64));
+        }
     }
 
     // The skin can change while the app runs: the input tick and the
@@ -792,6 +823,25 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
         if let Some(Value::Number(i)) = args.first() {
             st.borrow_mut().settings_other_clicked = Some(*i as usize);
         }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("system-opened", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().system_opened = Some(*i as usize);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("maker-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().maker_clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("all-games-clicked", move |_| {
+        st.borrow_mut().all_games_clicked = true;
         Value::Void
     });
     let st = state.clone();
@@ -1018,6 +1068,16 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
     st.touch_looks.clear();
     st.touch_laid_out_for = None;
     st.fps_since = None;
+    if st.screen == Screen::Systems {
+        show_systems(st, ui);
+    }
+    let system = st.browse.system.clone().unwrap_or_default();
+    let detail = st.browse.system.as_deref().map_or(String::new(), |s| {
+        let n = st.entries.iter().filter(|e| e.system == s).count();
+        format!("{} · {}", system_maker(s), games_text(n))
+    });
+    skin::set(ui, "library-system", Value::String(system.into()));
+    skin::set(ui, "library-system-detail", Value::String(detail.into()));
     match st.screen {
         Screen::Settings if has_settings(ui) => {
             let pages: Vec<String> = settings_pages().into_iter().map(page_title).collect();
@@ -1115,12 +1175,16 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     if st.screen == Screen::Library && st.settings_events.contains(&SettingsEvent::Open) {
         open_settings(st, ui, Screen::Library);
     }
+    if st.screen == Screen::Systems && st.settings_events.contains(&SettingsEvent::Open) {
+        open_settings(st, ui, Screen::Systems);
+    }
     match st.screen {
         Screen::Library => {
             if let Some(i) = library_input(st, ui, &actions, &frame, now) {
                 open = Some(i);
             }
         }
+        Screen::Systems => systems_input(st, ui, &actions, &frame, now),
         Screen::Playing => {
             let mut open_menu = actions.contains(&NavAction::Menu);
             let mut show_fps = false;
@@ -1201,25 +1265,19 @@ fn library_input(
     frame: &InputFrame,
     now: Instant,
 ) -> Option<usize> {
-    if let Some(scan) = &st.scan {
-        let (entries, done) = scan.poll();
-        if done {
-            st.scan = None;
-        }
-        match entries {
-            Some(entries) => show_entries(st, ui, entries),
-            // The status may say it's still looking.
-            None if done => refresh_library(st, ui, selected_location(st)),
-            None => {}
-        }
-    } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
-        st.folders_checked = now;
-        if st.folders.changed() {
-            st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
-            st.folder_names = st.folders.names();
-        }
+    poll_library(st, ui, now);
+    // B in a system's games goes back to the systems; so does the back button.
+    let back = std::mem::take(&mut st.back_clicked);
+    if (back || actions.contains(&NavAction::Back))
+        && !st.browse.searching
+        && st.browse.query.is_empty()
+    {
+        show_systems_screen(st, ui);
+        return None;
     }
-
+    if std::mem::take(&mut st.all_games_clicked) {
+        open_all_games(st, ui);
+    }
     // Buttons fire once per press. Keyboard letters don't while typing.
     let typing = st.browse.searching;
     let fresh = |code: &str| {
@@ -1605,6 +1663,277 @@ fn toast_icon(text: &str) -> &'static str {
         "pause"
     } else {
         ""
+    }
+}
+
+/// Follow the library's scan, and look for changed folders now and then.
+fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
+    if let Some(scan) = &st.scan {
+        let (entries, done) = scan.poll();
+        if done {
+            st.scan = None;
+        }
+        match entries {
+            Some(entries) => show_entries(st, ui, entries),
+            // The status may say it's still looking.
+            None if done => refresh_library(st, ui, selected_location(st)),
+            None => {}
+        }
+        // The systems and their counts follow the library.
+        if st.screen == Screen::Systems {
+            show_systems(st, ui);
+        }
+    } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
+        st.folders_checked = now;
+        if st.folders.changed() {
+            st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+            st.folder_names = st.folders.names();
+        }
+    }
+}
+
+/// A system's short code and maker, by the name the library gives it.
+// ponytail: two systems; SystemInfo gets a code, maker and hue with the next one.
+fn system_code(name: &str) -> &str {
+    match name {
+        "Game Boy" => "GB",
+        "Game Boy Color" => "GBC",
+        other => other,
+    }
+}
+fn system_maker(name: &str) -> &'static str {
+    if name.starts_with("Game Boy") {
+        "Nintendo"
+    } else {
+        ""
+    }
+}
+
+/// One system on the systems screen: its name, how many games, and the
+/// stems of up to three of them played most recently.
+struct SystemCard {
+    name: &'static str,
+    count: usize,
+    recent: Vec<String>,
+    last: u64,
+}
+
+/// The maker tabs: All, each maker in the library, and Recently played
+/// once anything has been played.
+fn maker_tabs(st: &State) -> Vec<String> {
+    let mut makers: Vec<String> = st
+        .entries
+        .iter()
+        .map(|e| system_maker(e.system))
+        .filter(|m| !m.is_empty())
+        .map(String::from)
+        .collect();
+    makers.sort();
+    makers.dedup();
+    makers.insert(0, browse::ALL.into());
+    if st.played.any_played() {
+        makers.push(browse::RECENT.into());
+    }
+    makers
+}
+
+/// The systems in the library under the chosen maker tab, by name, or the
+/// played ones, the last played first.
+fn system_cards(st: &State) -> Vec<SystemCard> {
+    let mut cards: Vec<SystemCard> = Vec::new();
+    for e in st.entries.iter().filter(|e| !e.system.is_empty()) {
+        let at = match cards.iter().position(|c| c.name == e.system) {
+            Some(at) => at,
+            None => {
+                cards.push(SystemCard {
+                    name: e.system,
+                    count: 0,
+                    recent: Vec::new(),
+                    last: 0,
+                });
+                cards.len() - 1
+            }
+        };
+        let card = &mut cards[at];
+        card.count += 1;
+        let stem = e.files_stem();
+        if let Some(t) = st.played.last_played(&stem) {
+            card.recent.push(stem);
+            card.last = card.last.max(t);
+        }
+    }
+    for card in &mut cards {
+        card.recent
+            .sort_by_key(|s| std::cmp::Reverse(st.played.last_played(s)));
+        card.recent.truncate(3);
+    }
+    let tabs = maker_tabs(st);
+    match tabs.get(st.maker).map(String::as_str) {
+        Some(browse::RECENT) => {
+            cards.retain(|c| c.last > 0);
+            cards.sort_by_key(|c| std::cmp::Reverse(c.last));
+        }
+        Some(browse::ALL) | None => cards.sort_by_key(|c| c.name),
+        Some(maker) => {
+            cards.retain(|c| system_maker(c.name) == maker);
+            cards.sort_by_key(|c| c.name);
+        }
+    }
+    cards
+}
+
+/// Put the systems screen's state in the skin.
+fn show_systems(st: &mut State, ui: &ComponentInstance) {
+    let cards = system_cards(st);
+    st.system_item = st.system_item.min(cards.len().saturating_sub(1));
+    let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
+    let values: Vec<Value> = cards
+        .iter()
+        .map(|c| {
+            let recent: Vec<Value> = c
+                .recent
+                .iter()
+                .map(|s| Value::Image(pictures.get(s).cloned().unwrap_or_default()))
+                .collect();
+            Value::Struct(slint_interpreter::Struct::from_iter([
+                ("name".to_string(), Value::String(c.name.into())),
+                (
+                    "code".to_string(),
+                    Value::String(system_code(c.name).into()),
+                ),
+                (
+                    "maker".to_string(),
+                    Value::String(system_maker(c.name).into()),
+                ),
+                (
+                    "count".to_string(),
+                    Value::String(games_text(c.count).into()),
+                ),
+                ("recent".to_string(), skin::model(recent)),
+            ]))
+        })
+        .collect();
+    skin::set(ui, "system-cards", skin::model(values));
+    skin::set(ui, "system-item", Value::Number(st.system_item as f64));
+    skin::set(ui, "makers", skin::strings(&maker_tabs(st)));
+    skin::set(ui, "maker", Value::Number(st.maker as f64));
+}
+
+/// "1 game", "6 games".
+fn games_text(n: usize) -> String {
+    if n == 1 {
+        "1 game".into()
+    } else {
+        format!("{n} games")
+    }
+}
+
+/// Go to the systems screen, or straight to the library when it has no
+/// systems to pick from (empty, or still being read).
+fn show_systems_screen(st: &mut State, ui: &ComponentInstance) {
+    if system_cards(st).is_empty() && st.entries.iter().all(|e| e.system.is_empty()) {
+        open_all_games(st, ui);
+        return;
+    }
+    st.browse.searching = false;
+    st.screen = Screen::Systems;
+    show_systems(st, ui);
+}
+
+/// Show one system's games.
+fn open_system(st: &mut State, ui: &ComponentInstance, i: usize) {
+    let Some(card) = system_cards(st).into_iter().nth(i) else {
+        return;
+    };
+    st.system_item = i;
+    st.browse.system = Some(card.name.to_string());
+    st.browse.filter = 0;
+    st.browse.query.clear();
+    st.selected = 0;
+    st.screen = Screen::Library;
+    skin::set(ui, "library-system", Value::String(card.name.into()));
+    skin::set(
+        ui,
+        "library-system-detail",
+        Value::String(format!("{} · {}", system_maker(card.name), games_text(card.count)).into()),
+    );
+    refresh_library(st, ui, None);
+}
+
+/// Show every game.
+fn open_all_games(st: &mut State, ui: &ComponentInstance) {
+    st.browse.system = None;
+    st.browse.filter = 0;
+    st.screen = Screen::Library;
+    skin::set(ui, "library-system", Value::String("".into()));
+    skin::set(ui, "library-system-detail", Value::String("".into()));
+    refresh_library(st, ui, selected_location(st));
+}
+
+/// The systems screen's input: Left and Right pick a system, A opens it,
+/// LB / RB change the maker tab, X shows every game, Y searches them, O
+/// opens a file, Start the settings.
+fn systems_input(
+    st: &mut State,
+    ui: &ComponentInstance,
+    actions: &[NavAction],
+    frame: &InputFrame,
+    now: Instant,
+) {
+    poll_library(st, ui, now);
+    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    let count = system_cards(st).len();
+    let mut changed = false;
+    if let Some(i) = st.system_opened.take() {
+        open_system(st, ui, i);
+        return;
+    }
+    if let Some(m) = st.maker_clicked.take() {
+        st.maker = m;
+        st.system_item = 0;
+        changed = true;
+    }
+    if std::mem::take(&mut st.all_games_clicked) || fresh("Pad:West") || fresh("Key:F") {
+        open_all_games(st, ui);
+        return;
+    }
+    if fresh("Pad:North") || fresh("Key:/") {
+        open_all_games(st, ui);
+        st.browse.searching = true;
+        return;
+    }
+    if fresh("Key:O") {
+        st.want_file = true;
+    }
+    let tabs = maker_tabs(st).len().max(1);
+    for &a in actions {
+        match a {
+            NavAction::Left | NavAction::Up => st.system_item = st.system_item.saturating_sub(1),
+            NavAction::Right | NavAction::Down => {
+                st.system_item = (st.system_item + 1).min(count.saturating_sub(1))
+            }
+            NavAction::Accept if count > 0 => {
+                open_system(st, ui, st.system_item);
+                return;
+            }
+            NavAction::PrevPage => {
+                st.maker = (st.maker + tabs - 1) % tabs;
+                st.system_item = 0;
+            }
+            NavAction::NextPage => {
+                st.maker = (st.maker + 1) % tabs;
+                st.system_item = 0;
+            }
+            NavAction::Menu if has_settings(ui) => {
+                open_settings(st, ui, Screen::Systems);
+                return;
+            }
+            _ => continue,
+        }
+        changed = true;
+    }
+    if changed {
+        show_systems(st, ui);
     }
 }
 

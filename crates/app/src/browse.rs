@@ -27,6 +27,10 @@ pub struct Browse {
     pub searching: bool,
     /// The entries shown, as indices into the library, in display order.
     pub shown: Vec<usize>,
+    /// One system's games only (picked from the systems), or every game.
+    /// Within a system the filter's choices are All, Recently played and
+    /// Favourites.
+    pub system: Option<String>,
 }
 
 impl Browse {
@@ -35,23 +39,43 @@ impl Browse {
     /// where it still exists.
     pub fn refresh(&mut self, entries: &[Entry], played: &Played) {
         let current = self.systems.get(self.filter).cloned();
-        let mut systems: Vec<String> = entries
-            .iter()
-            .map(|e| e.system)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect();
-        systems.sort();
-        systems.dedup();
-        if played.any_favourite() {
-            systems.insert(0, FAVOURITES.to_string());
-        }
-        if played.any_played() {
-            systems.insert(0, RECENT.to_string());
-        }
-        systems.insert(0, ALL.to_string());
-        if entries.iter().any(|e| e.system.is_empty()) {
-            systems.push(OTHER.to_string());
+        let in_view = |e: &Entry| self.system.as_deref().is_none_or(|s| e.system == s);
+        let mut systems: Vec<String> = Vec::new();
+        if let Some(system) = &self.system {
+            // Within one system: its played games and favourites, if any.
+            let mine = entries.iter().filter(|e| e.system == system.as_str());
+            let (mut recent, mut favourite) = (false, false);
+            for e in mine {
+                let stem = e.files_stem();
+                recent |= played.last_played(&stem).is_some();
+                favourite |= played.is_favourite(&stem);
+            }
+            systems.push(ALL.to_string());
+            if recent {
+                systems.push(RECENT.to_string());
+            }
+            if favourite {
+                systems.push(FAVOURITES.to_string());
+            }
+        } else {
+            systems = entries
+                .iter()
+                .map(|e| e.system)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            systems.sort();
+            systems.dedup();
+            if played.any_favourite() {
+                systems.insert(0, FAVOURITES.to_string());
+            }
+            if played.any_played() {
+                systems.insert(0, RECENT.to_string());
+            }
+            systems.insert(0, ALL.to_string());
+            if entries.iter().any(|e| e.system.is_empty()) {
+                systems.push(OTHER.to_string());
+            }
         }
         self.filter = current
             .and_then(|c| systems.iter().position(|s| *s == c))
@@ -73,6 +97,7 @@ impl Browse {
         self.shown = entries
             .iter()
             .enumerate()
+            .filter(|(_, e)| in_view(e))
             .filter(|(i, e)| match system {
                 ALL => true,
                 RECENT => played.last_played(&stems[*i]).is_some(),
@@ -152,6 +177,25 @@ mod tests {
 
     fn titles(b: &Browse, entries: &[Entry]) -> Vec<String> {
         b.shown.iter().map(|&i| entries[i].title.clone()).collect()
+    }
+
+    #[test]
+    fn one_systems_games() {
+        let entries = [
+            entry("Tetris", "Game Boy"),
+            entry("Pokemon Gold", "Game Boy Color"),
+            entry("Kirby", "Game Boy"),
+        ];
+        let mut b = Browse {
+            system: Some("Game Boy".into()),
+            ..Browse::default()
+        };
+        b.refresh(&entries, &Played::default());
+        assert_eq!(b.systems, ["All"], "nothing played: All only");
+        assert_eq!(titles(&b, &entries), ["Tetris", "Kirby"]);
+        b.query = "kir".into();
+        b.refresh(&entries, &Played::default());
+        assert_eq!(titles(&b, &entries), ["Kirby"], "search within the system");
     }
 
     #[test]

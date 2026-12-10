@@ -51,7 +51,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library, `1` playing, `2` paused (the menu over the game), `3` settings. |
+| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
@@ -165,9 +165,18 @@ to slot 2"), `pause` for "Paused", or empty.
 | Name | Type | Required | Meaning |
 |---|---|---|---|
 | `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
+| `system-cards` | `[SystemCard]` | no | The systems screen's systems under the chosen maker tab: `struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }` ("Game Boy", "GB", "Nintendo", "1038 games", and pictures of up to three games played on it last). Left and Right move through them, A opens one. |
+| `system-item` | `int` | no | The focused system, shown large above the strip. It starts on the system played last. |
+| `makers` | `[string]` | no | The systems screen's tabs: "All", each maker in the library, and "Recently played" once anything has been played. LB / RB switch. |
+| `maker` | `int` | no | The chosen tab. |
+| `library-system` | `string` | no | While `screen` is 0: the one system whose games show ("Game Boy"), or "" for every game. In one system's games, `systems` holds just All, Recently played and Favourites. B goes back to the systems. |
+| `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
 | `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |
+| `system-opened(int)` | callback | no | A system on the systems screen was tapped: open its games. |
+| `maker-clicked(int)` | callback | no | A maker tab was tapped. |
+| `all-games-clicked` | callback | no | "All games" was tapped: every game, in the library. |
 | `settings-choice(int, int)` | callback | no | Choice `.1` of row `.0` was tapped. |
 | `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Folders"); "" on the tabs' own pages. |
 | `settings-subtitle` | `string` | no | Under or beside the title: "Settings · playing Tetris" on a system's page while one of its games plays. |

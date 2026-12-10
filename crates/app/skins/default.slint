@@ -9,7 +9,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Placeholder } from "design.slint";
+import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Placeholder, Tabs, Wordmark } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image, monogram: string }
@@ -26,6 +26,9 @@ export struct SettingRow { label: string, value: string, steps: bool, kind: stri
 export struct MenuEntry { label: string, detail: string, icon: string }
 // A notice and its icon ("check", "pause", "").
 export struct Toast { text: string, icon: string }
+// A system on the systems screen: its name and short code, maker, "6 games",
+// and pictures of the games played on it last (up to three).
+export struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }
 
 component Chip inherits Rectangle {
     in property <string> label;
@@ -279,20 +282,22 @@ component SystemTag inherits Rectangle {
 // The selected card grows 4% with a ring and a glow.
 component GameCard inherits Card {
     in property <Game> game;
+    in property <bool> purple;         // one system's games (SystemGames.dc.html): the purple look
     in property <string> monogram;     // the initials on its mosaic
     in property <int> index;
     property <string> code: game.system == "Game Boy" ? "GB" : game.system == "Game Boy Color" ? "GBC" : game.system;
     callback clicked;
-    grow: true;
+    grow: !purple;
     radius: 16px;
-    fill: root.selected ? Theme.library-raised : Theme.library-surface;
+    fill: purple ? (root.selected ? Theme.selected : Theme.surface)
+        : root.selected ? Theme.library-raised : Theme.library-surface;
     VerticalLayout {
         padding: 8px;
         padding-bottom: 10px;
         Rectangle {
             height: (self.width) * 0.9;
             border-radius: 10px;
-            background: Theme.library-raised;
+            background: root.purple ? Theme.raised : Theme.library-raised;
             clip: true;
             if game.thumb.width > 0 : Image {
                 width: parent.width;
@@ -302,7 +307,13 @@ component GameCard inherits Card {
                 image-rendering: pixelated;
             }
             // No picture: the system's hue as a gradient, with the initials.
-            if game.thumb.width == 0 : Mosaic { index: root.index; monogram: root.monogram; }
+            if game.thumb.width == 0 && !root.purple : Mosaic { index: root.index; monogram: root.monogram; }
+            // One system's games: its hue, with the game's initials.
+            if game.thumb.width == 0 && root.purple : Placeholder {
+                hue: Theme.system-hue(root.code);
+                label: root.monogram;
+                label-size: Theme.form-factor == 3 ? 36px : 52px;
+            }
         }
         HorizontalLayout {
             padding-top: 10px;
@@ -311,14 +322,14 @@ component GameCard inherits Card {
             spacing: 8px;
             Text {
                 text: game.title;
-                color: Theme.library-text;
+                color: root.purple ? Theme.text : Theme.library-text;
                 font-weight: 600;
                 font-size: Theme.form-factor == 3 ? 14px : 16px;
                 overflow: elide;
                 vertical-alignment: center;
             }
-            // 4:3 screens leave the title the room.
-            if Theme.form-factor != 3 : SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
+            // 4:3 screens leave the title the room; one system's games need no tag.
+            if Theme.form-factor != 3 && !root.purple : SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
         }
     }
     TouchArea { clicked => { root.clicked(); } }
@@ -327,23 +338,25 @@ component GameCard inherits Card {
 // A game in the list: a row with the title and its system.
 component GameRow inherits Card {
     in property <Game> game;
+    in property <bool> purple;
     callback clicked;
     lift: false;
     radius: 12px;
-    fill: root.selected ? Theme.library-raised : Theme.library-surface;
+    fill: purple ? (root.selected ? Theme.selected : Theme.surface)
+        : root.selected ? Theme.library-raised : Theme.library-surface;
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
         spacing: 12px;
         Text {
             text: game.title;
-            color: Theme.library-text;
+            color: root.purple ? Theme.text : Theme.library-text;
             font-weight: 600;
             font-size: 16px;
             overflow: elide;
             vertical-alignment: center;
         }
-        SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
+        if !root.purple : SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
     }
     TouchArea { clicked => { root.clicked(); } }
 }
@@ -561,6 +574,15 @@ export component App inherits Window {
     in property <length> frame-width;
     in property <length> frame-height;
     in property <[MenuEntry]> menu;
+    in property <[SystemCard]> system-cards;  // the systems screen's systems
+    in property <int> system-item;            // the focused one
+    in property <[string]> makers;            // its tabs: All, makers, Recently played
+    in property <int> maker;
+    in property <string> library-system;      // one system's games: its name; "" for every game
+    in property <string> library-system-detail; // "Nintendo · 6 games"
+    callback system-opened(int);
+    callback maker-clicked(int);
+    callback all-games-clicked;
     in property <int> menu-item;
     in property <string> game-title;
     in property <string> game-system;      // the game's system, as the library names it
@@ -637,6 +659,11 @@ export component App inherits Window {
         name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name
     }
 
+    // The library's hint colours: the dark library's own, or the purple
+    // look's in one system's games.
+    property <color> lib-glyph: library-system != "" ? Theme.glyph : Theme.library-raised;
+    property <color> lib-label: library-system != "" ? Theme.muted : Theme.library-muted;
+
     // The library's spacing: tighter on 4:3 screens.
     property <bool> lib-compact: Theme.form-factor == 3;
     property <length> lib-pad: lib-compact ? 20px : 32px;
@@ -644,15 +671,214 @@ export component App inherits Window {
 
     // The library (Main.dc.html): a top bar, the filter pills, the games as
     // a grid of cards or a list, and the hints.
+    // The systems (Systems.dc.html): the home screen. The focused system
+    // large, with its maker, name, games and what was played on it last;
+    // the systems in a strip under it; maker tabs at the top.
+    if screen == 4 : Rectangle {
+        background: Theme.background;
+        property <SystemCard> hero: system-item < system-cards.length ? system-cards[system-item]
+            : { name: "", code: "", maker: "", count: "", recent: [] };
+        VerticalLayout {
+            padding-left: root.lib-pad;
+            padding-right: root.lib-pad;
+            padding-top: root.lib-compact ? 16px : 24px;
+            padding-bottom: 84px;
+            spacing: root.lib-compact ? 14px : 22px;
+            HorizontalLayout {
+                height: 44px;
+                spacing: 24px;
+                Wordmark { }
+                Tabs {
+                    horizontal-stretch: 1;
+                    options: makers;
+                    selected: maker;
+                    picked(i) => { root.maker-clicked(i); }
+                }
+                Button { label: root.lib-compact ? "" : "All games"; icon: "grid"; clicked => { root.all-games-clicked(); } }
+                if !root.lib-compact : Button { icon: "search"; clicked => { root.all-games-clicked(); root.search-clicked(); } }
+                if can-open-files && !root.lib-compact : Button { label: "Open file"; clicked => { root.open-file-clicked(); } }
+                Button { icon: "sliders"; clicked => { root.settings-clicked(); } }
+            }
+            HorizontalLayout {
+                height: root.lib-compact ? 150px : 260px;
+                spacing: 36px;
+                alignment: start;
+                Placeholder {
+                    width: root.lib-compact ? 166px : 288px;
+                    border-radius: 18px;
+                    hue: Theme.system-hue(hero.code);
+                    label: hero.code;
+                    label-size: root.lib-compact ? 40px : 72px;
+                    drop-shadow-offset-y: 24px;
+                    drop-shadow-blur: 48px;
+                    drop-shadow-color: #000000aa;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text { text: hero.maker; color: Theme.muted; font-size: 14px; font-weight: 600; }
+                    Text {
+                        text: hero.name;
+                        color: Theme.text;
+                        font-family: Theme.display-font;
+                        font-weight: 700;
+                        font-size: root.lib-compact ? 32px : 60px;
+                    }
+                    Text { text: hero.count; color: Theme.orange; font-size: 17px; font-weight: 600; }
+                    if !root.lib-compact : Rectangle { height: 10px; }
+                    if !root.lib-compact : Text {
+                        text: hero.recent.length > 0 ? "Recently played" : "Nothing played yet";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                    if !root.lib-compact : HorizontalLayout {
+                        height: 86px;
+                        spacing: 10px;
+                        alignment: start;
+                        for picture in hero.recent : Rectangle {
+                            width: 96px;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.ring;
+                            clip: true;
+                            background: Theme.raised;
+                            if picture.width > 0 : Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: picture;
+                                image-fit: cover;
+                                image-rendering: pixelated;
+                            }
+                            if picture.width == 0 : Placeholder { hue: Theme.system-hue(hero.code); }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 24px;
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: "Systems";
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 600;
+                    font-size: 20px;
+                    vertical-alignment: center;
+                }
+                Text { text: system-cards.length; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+            }
+            // The strip scrolls sideways, keeping the focused system in view,
+            // and runs off the right edge.
+            strip := Flickable {
+                vertical-stretch: 1;
+                property <length> card-w: root.lib-compact ? 120px : 184px;
+                property <length> pitch: card-w + 16px;
+                content-width: system-cards.length * pitch + 16px;
+                property <int> item: system-item;
+                changed item => {
+                    let x = 8px + self.item * pitch;
+                    if (x < -self.content-x) {
+                        self.content-x = -x + 8px;
+                    } else if (x + pitch > -self.content-x + self.width) {
+                        self.content-x = -(x + pitch - self.width);
+                    }
+                }
+                for card[i] in system-cards : Card {
+                    x: 8px + i * strip.pitch;
+                    y: 10px;
+                    width: strip.card-w;
+                    height: (strip.card-w - 16px) * 0.75 + 66px;
+                    selected: i == system-item;
+                    VerticalLayout {
+                        padding: 8px;
+                        padding-bottom: 10px;
+                        Placeholder {
+                            height: (strip.card-w - 16px) * 0.75;
+                            border-radius: 10px;
+                            hue: Theme.system-hue(card.code);
+                            label: card.code;
+                            label-size: root.lib-compact ? 20px : 30px;
+                        }
+                        Text {
+                            text: card.name;
+                            color: Theme.text;
+                            font-size: 15px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text { text: card.count; color: Theme.muted; font-size: 13px; }
+                    }
+                    TouchArea { clicked => { root.system-opened(i); } }
+                }
+            }
+        }
+        HintBar {
+            x: root.lib-pad;
+            y: parent.height - self.height - 20px;
+            width: parent.width - 2 * root.lib-pad;
+            height: 52px;
+            Hint { button: "A"; label: "Open"; }
+            Hint { button: "LB / RB"; label: "Maker"; }
+            Hint { button: "X"; label: "All games"; }
+            Hint { button: "Y"; label: "Search"; }
+            if can-open-files && !root.lib-compact : Hint { button: "O"; label: "Open file"; }
+            if !root.lib-compact : Hint { button: "Start"; label: "Settings"; }
+        }
+    }
+
+    // One system's games (SystemGames.dc.html) are the library limited to
+    // it, in the purple look with its own heading and filter tabs.
     if screen == 0 : Rectangle {
-        background: Theme.library-base;
+        property <bool> one-system: library-system != "";
+        background: one-system ? Theme.background : Theme.library-base;
         VerticalLayout {
             padding-left: root.lib-pad;
             padding-right: root.lib-pad;
             padding-top: root.lib-compact ? 16px : 24px;
             padding-bottom: 20px;
             spacing: 16px;
-            HorizontalLayout {
+            if parent.one-system : HorizontalLayout {
+                height: 44px;
+                spacing: 18px;
+                Button { label: root.lib-compact ? "" : "Systems"; icon: "chevron-left"; clicked => { root.back-clicked(); } }
+                Placeholder {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 10px;
+                    hue: Theme.system-hue(root.system-code(library-system));
+                    label: root.system-code(library-system);
+                    label-size: 15px;
+                    label-lightness: 66%;
+                }
+                Text {
+                    horizontal-stretch: 0;
+                    text: library-system;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: root.lib-compact ? 24px : 32px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: library-system-detail;
+                    color: Theme.muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button { icon: "search"; clicked => { root.search-clicked(); } }
+                Button { icon: library-view == 0 ? "list" : "grid"; clicked => { root.view-clicked(library-view == 0 ? 1 : 0); } }
+                if !root.lib-compact : Button { icon: "sliders"; clicked => { root.settings-clicked(); } }
+            }
+            if parent.one-system : Tabs {
+                options: systems;
+                selected: system-filter;
+                picked(i) => { root.system-clicked(i); }
+            }
+            if !parent.one-system : HorizontalLayout {
                 height: 44px;
                 spacing: root.lib-compact ? 12px : 20px;
                 HorizontalLayout {
@@ -752,7 +978,7 @@ export component App inherits Window {
                 }
                 LibraryButton { icon: "gear"; clicked => { root.settings-clicked(); } }
             }
-            HorizontalLayout {
+            if !parent.one-system : HorizontalLayout {
                 height: 36px;
                 spacing: 10px;
                 alignment: start;
@@ -794,6 +1020,7 @@ export component App inherits Window {
                             width: parent.width - 2 * lv.inset;
                             height: parent.height - 10px;
                             game: games[r];
+                            purple: library-system != "";
                             selected: r == root.selected;
                             clicked => { root.tile-clicked(r); }
                         }
@@ -806,6 +1033,7 @@ export component App inherits Window {
                                 height: parent.height - root.lib-gap;
                                 visible: i < games.length;
                                 game: games[i];
+                                purple: library-system != "";
                                 monogram: games[i].monogram;
                                 index: i;
                                 selected: i == root.selected;
@@ -825,19 +1053,20 @@ export component App inherits Window {
                 height: 44px;
                 spacing: 22px;
                 alignment: start;
-                if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
-                Hint { button: "Y"; label: "Search"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
-                Hint { button: "X"; label: "System"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
-                if !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
-                if !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
-                if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favourite"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
-                if can-add-folders : Hint { button: "Start"; label: "Add folder"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
-                if can-open-files : Hint { button: "O"; label: "Open file"; glyph-colour: Theme.library-raised; label-colour: Theme.library-muted; }
+                if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                Hint { button: "B"; label: "Systems"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                Hint { button: "Y"; label: "Search"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                Hint { button: "X"; label: "System"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favourite"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if can-add-folders : Hint { button: "Start"; label: "Add folder"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if can-open-files : Hint { button: "O"; label: "Open file"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
             }
         }
     }
 
-    if screen != 0 : Rectangle {
+    if screen != 0 && screen != 4 : Rectangle {
         background: black;
         Image {
             x: frame-x;
