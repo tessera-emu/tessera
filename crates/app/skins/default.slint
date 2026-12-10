@@ -562,6 +562,10 @@ export component App inherits Window {
     in property <[string]> menu-icons;     // each menu item's icon (icons.slint names)
     in property <[string]> toasts;
     in property <string> stats;            // the frame-rate counter while on, else ""
+    in property <string> stats-fps;        // its parts: "60.0 fps" (or "Rewinding")
+    in property <string> stats-speed;      // "100%"
+    in property <bool> fast-forward;       // fast-forward is on
+    in property <[string]> toast-icons;    // each toast's icon: "check", "pause" or ""
     in property <[string]> monograms;      // each game's initials, for its placeholder
     out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
     callback tile-clicked(int);
@@ -1067,7 +1071,7 @@ export component App inherits Window {
             width: self.preferred-width;
             height: 36px;
             text: toasts[toasts.length - 1];
-            icon: "check";
+            icon: toasts.length <= toast-icons.length ? toast-icons[toasts.length - 1] : "";
         }
     }
 
@@ -1327,14 +1331,53 @@ export component App inherits Window {
         }
     }
 
+    // The frame-rate counter (PlayingFps.dc.html): a pill in the corner, over
+    // the black bars: a dot, the frame rate and the speed, orange with a
+    // fast-forward mark while fast-forwarding.
     if screen == 1 && stats != "" : Rectangle {
-        x: 12px;
-        y: 12px;
-        width: stats-text.preferred-width + 16px;
-        height: stats-text.preferred-height + 8px;
-        background: #000000a0;
-        border-radius: 6px;
-        stats-text := Text { x: 8px; y: 4px; text: stats; color: white; font-size: 14px; }
+        x: 16px;
+        y: 16px;
+        width: fps-row.preferred-width;
+        height: 34px;
+        border-radius: 10px;
+        background: #110c22d9;
+        border-width: 1px;
+        border-color: Theme.ring;
+        fps-row := HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: fast-forward ? Theme.orange : Theme.ok;
+            }
+            Text {
+                // Steady width as the digits change.
+                min-width: 64px;
+                text: stats-fps != "" ? stats-fps : stats;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if stats-speed != "" : Text { text: "·"; color: Theme.dim; font-size: 14px; vertical-alignment: center; }
+            if stats-speed != "" : Text {
+                text: stats-speed;
+                color: fast-forward ? Theme.orange : Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if fast-forward : Icon {
+                name: "fast-forward";
+                size: 14px;
+                colour: Theme.orange;
+                y: (parent.height - self.height) / 2;
+            }
+        }
     }
 
     if !(screen == 2 && slot-action != "") : VerticalLayout {
@@ -1343,11 +1386,10 @@ export component App inherits Window {
         width: 280px;
         height: self.preferred-height;
         spacing: 8px;
-        // Until toasts say what kind they are (skin contract v2), they
-        // show without an icon.
-        for t in toasts : HorizontalLayout {
+        // Each with its icon: a check for something done, pause bars.
+        for t[i] in toasts : HorizontalLayout {
             alignment: end;
-            StatusPill { text: t; }
+            StatusPill { text: t; icon: i < toast-icons.length ? toast-icons[i] : ""; }
         }
     }
 }

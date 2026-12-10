@@ -204,7 +204,8 @@ impl Session {
         self.notices.push(Notice { text, at: Instant::now() });
     }
 
-    fn fast_forwarding(&self) -> bool {
+    /// Whether fast-forward is held or toggled on.
+    pub fn fast_forwarding(&self) -> bool {
         self.ff_held || self.ff_toggled
     }
 

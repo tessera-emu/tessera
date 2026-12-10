@@ -1359,6 +1359,8 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
     if changed {
         let texts: Vec<String> = st.toasts.iter().map(|t| t.text.clone()).collect();
         skin::set(ui, "toasts", skin::strings(&texts));
+        let icons: Vec<String> = texts.iter().map(|t| toast_icon(t).to_string()).collect();
+        skin::set(ui, "toast-icons", skin::strings(&icons));
     }
 }
 
@@ -1584,6 +1586,23 @@ fn monogram(title: &str) -> String {
         .collect()
 }
 
+/// A notice's icon: a check for something done, pause bars for "Paused",
+/// none for the rest (a controller connected, an error).
+// ponytail: by the notice's words; contract v2's toast kinds replace this.
+fn toast_icon(text: &str) -> &'static str {
+    if text.starts_with("Saved to slot")
+        || text.starts_with("Loaded slot")
+        || text.starts_with("Screenshot saved")
+        || text.starts_with("Deleted ")
+    {
+        "check"
+    } else if text == "Paused" {
+        "pause"
+    } else {
+        ""
+    }
+}
+
 /// The design's form factor for the skin's `Theme.form-factor`: 0 desktop,
 /// 1 handheld, 2 TV, 3 4:3. `auto` picks it from the window's logical size:
 /// a small landscape window near 4:3 is 4:3, otherwise a desktop window is
@@ -1614,8 +1633,10 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
     let Some(s) = st.session.as_ref().filter(|_| shown) else {
         st.fps_since = None;
         skin::set_if_changed(ui, "stats", Value::String("".into()));
+        skin::set_if_changed(ui, "stats-fps", Value::String("".into()));
         return;
     };
+    skin::set_if_changed(ui, "fast-forward", Value::Bool(s.fast_forwarding()));
     let frames = s.frames_run();
     match st.fps_since {
         Some((t0, f0)) if now.duration_since(t0) >= FPS_INTERVAL => {
@@ -1628,6 +1649,17 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
                 fps_text(fps, s.info().frame_rate)
             };
             skin::set_if_changed(ui, "stats", Value::String(text.into()));
+            // The counter's parts, for a skin that lays them out itself.
+            let (fps_part, speed) = if s.rewinding() {
+                ("Rewinding".to_string(), String::new())
+            } else {
+                (
+                    format!("{fps:.1} fps"),
+                    format!("{:.0}%", fps / s.info().frame_rate * 100.0),
+                )
+            };
+            skin::set_if_changed(ui, "stats-fps", Value::String(fps_part.into()));
+            skin::set_if_changed(ui, "stats-speed", Value::String(speed.into()));
             st.fps_since = Some((now, frames));
         }
         Some(_) => {}
