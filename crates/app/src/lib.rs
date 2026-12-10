@@ -37,6 +37,7 @@ pub mod library;
 mod pacing;
 mod played;
 mod settings;
+mod shaders;
 pub mod skin;
 mod system_page;
 mod touch;
@@ -395,6 +396,16 @@ struct State {
     /// The skins folder's skins, and their names for the settings.
     skins: Vec<(String, PathBuf)>,
     skin_names: Vec<String>,
+    /// The shaders folder's presets, for the settings.
+    shader_names: Vec<String>,
+    /// Presets' parameters, read once per visit to the settings.
+    shader_params: RefCell<HashMap<String, Vec<shaders::Param>>>,
+    /// The preset the game pass was given (its path in the shaders folder
+    /// and when its files last changed), whether it loaded or not, and the
+    /// parameter values it has.
+    shader_given: Option<(String, Option<std::time::SystemTime>)>,
+    shader_values: Vec<(String, f32)>,
+    shader_checked: Instant,
 }
 
 /// Run the app until its window closes. Slint's backend must already be set
@@ -435,6 +446,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     // The skin: one given at launch, or the one chosen in the settings.
     let _ = std::fs::create_dir_all(&platform.paths.skins);
     let skins = skin::find(&platform.paths.skins);
+    let shader_names = shaders::find(&platform.paths.shaders);
     let mut skin_source = match (&platform.skin, &config.general.skin) {
         (SkinSource::BuiltIn, Some(name)) => skin_named(&skins, Some(name)).unwrap_or_else(|| {
             log::warn!("no skin {name:?} in {}", platform.paths.skins.display());
@@ -546,6 +558,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
         skin_generation: 0,
         skin_needs_picture: false,
         skin_names: skins.iter().map(|(n, _)| n.clone()).collect(),
+        shader_names,
+        shader_params: RefCell::default(),
+        shader_given: None,
+        shader_values: Vec::new(),
+        shader_checked: Instant::now(),
         skins,
     }));
     for p in skin_problems {
@@ -747,6 +764,10 @@ fn hook_rendering(
                 slint::GraphicsAPI::WGPU30 { device, queue, .. },
             ) => {
                 pass = Some(GamePass::new(device.clone(), queue.clone()));
+                // A new pass has no shader yet.
+                if let Ok(mut st) = st.try_borrow_mut() {
+                    st.shader_given = None;
+                }
             }
             (slint::RenderingState::RenderingSetup, other) => {
                 log::error!("Slint is not rendering with wgpu: {other:?}");
@@ -1826,7 +1847,8 @@ fn current_page(st: &State) -> SettingsPage {
     pages[st.settings_page.min(pages.len() - 1)]
 }
 
-/// A system's own options, for all its games or for the one being played.
+/// A system's own options, for all its games or for the one being played,
+/// then its shader and the shader's parameters.
 struct SystemPage {
     id: &'static str,
     name: &'static str,
@@ -1835,6 +1857,19 @@ struct SystemPage {
     game: Option<String>,
     /// Its title, as the help names it.
     title: String,
+    /// The shader in effect for the scope shown, and its parameters.
+    shader: String,
+    params: Vec<shaders::Param>,
+}
+
+/// What a system page's row is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SystemRow {
+    /// "Applies to": every game of the system, or the one being played.
+    AppliesTo,
+    Option(&'static tessera_core::SettingDef),
+    Shader,
+    Param(usize),
 }
 
 impl SystemPage {
@@ -1845,11 +1880,21 @@ impl SystemPage {
     }
 
     fn len(&self) -> usize {
-        self.first() + self.defs.len()
+        self.first() + self.defs.len() + 1 + self.params.len()
     }
 
-    fn def(&self, row: usize) -> Option<&'static tessera_core::SettingDef> {
-        row.checked_sub(self.first()).and_then(|i| self.defs.get(i))
+    fn row(&self, row: usize) -> Option<SystemRow> {
+        let Some(i) = row.checked_sub(self.first()) else {
+            return Some(SystemRow::AppliesTo);
+        };
+        if let Some(def) = self.defs.get(i) {
+            return Some(SystemRow::Option(def));
+        }
+        match i - self.defs.len() {
+            0 => Some(SystemRow::Shader),
+            p if p - 1 < self.params.len() => Some(SystemRow::Param(p - 1)),
+            _ => None,
+        }
     }
 
     fn scope(&self, for_game: bool) -> system_page::Scope<'_> {
@@ -1861,6 +1906,29 @@ impl SystemPage {
             _ => system_page::Scope::System(self.id),
         }
     }
+
+    /// The game whose settings change, if only one's do.
+    fn game_scope(&self, for_game: bool) -> Option<&str> {
+        self.game.as_deref().filter(|_| for_game)
+    }
+}
+
+/// A preset's parameters, read once per visit to the settings ([] when it
+/// can't be read).
+fn shader_params(st: &State, rel: &str) -> Vec<shaders::Param> {
+    if rel.is_empty() {
+        return Vec::new();
+    }
+    let mut cache = st.shader_params.borrow_mut();
+    cache
+        .entry(rel.to_string())
+        .or_insert_with(|| {
+            shaders::params(&st.paths.shaders.join(rel)).unwrap_or_else(|e| {
+                log::warn!("shader {rel}: {e}");
+                Vec::new()
+            })
+        })
+        .clone()
 }
 
 fn system_settings_page(st: &State) -> Option<SystemPage> {
@@ -1871,48 +1939,104 @@ fn system_settings_page(st: &State) -> Option<SystemPage> {
     let playing = st.session.as_ref().filter(|s| s.info().id == info.id);
     let game = playing.map(|s| s.game().to_string());
     let title = playing.map(|s| s.title().to_string()).unwrap_or_default();
+    let for_game = game.as_deref().filter(|_| st.settings_for_game);
+    let shader = shaders::preset(&st.config, info.id, for_game).0;
+    let params = shader_params(st, &shader);
     Some(SystemPage {
         id: info.id,
         name: kind.label(),
         defs: kind.settings(),
         game,
         title,
+        shader,
+        params,
     })
 }
 
 /// A system page's rows and the selected one's help.
 fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
     let scope = page.scope(st.settings_for_game);
+    let for_game = page.game_scope(st.settings_for_game);
     let mut rows = Vec::new();
     let mut help = String::new();
-    if page.game.is_some() {
-        let applies = if st.settings_for_game {
-            "This game only".to_string()
+    // What the help adds for a value a game sets itself, or takes from the
+    // system.
+    let whose = |own: bool| {
+        if own {
+            " Set for this game; X goes back to the setting for all games."
+        } else if st.settings_for_game {
+            " As for all games until you change it."
         } else {
-            format!("All {} games", page.name)
-        };
-        rows.push(skin::setting_row("Applies to", &applies, true));
-        if st.settings_item == 0 {
-            help = format!(
-                "Whether the settings below change every {} game, or only {}.",
-                page.name, page.title
-            );
+            ""
         }
-    }
-    for (i, def) in page.defs.iter().enumerate() {
-        let (value, own) = system_page::value(&st.config, scope, def);
-        rows.push(skin::setting_row(
-            def.label,
-            &system_page::label(def, &value),
-            true,
-        ));
-        if st.settings_item == page.first() + i {
-            help = def.description.to_string();
-            if own {
-                help += " Set for this game; X goes back to the setting for all games.";
-            } else if st.settings_for_game {
-                help += " As for all games until you change it.";
+    };
+    for i in 0..page.len() {
+        let selected = st.settings_item == i;
+        match page.row(i) {
+            Some(SystemRow::AppliesTo) => {
+                let applies = if st.settings_for_game {
+                    "This game only".to_string()
+                } else {
+                    format!("All {} games", page.name)
+                };
+                rows.push(skin::setting_row("Applies to", &applies, true));
+                if selected {
+                    help = format!(
+                        "Whether the settings below change every {} game, or only {}.",
+                        page.name, page.title
+                    );
+                }
             }
+            Some(SystemRow::Option(def)) => {
+                let (value, own) = system_page::value(&st.config, scope, def);
+                rows.push(skin::setting_row(
+                    def.label,
+                    &system_page::label(def, &value),
+                    true,
+                ));
+                if selected {
+                    help = def.description.to_string() + whose(own);
+                }
+            }
+            Some(SystemRow::Shader) => {
+                let own = shaders::preset(&st.config, page.id, for_game).1;
+                rows.push(skin::setting_row(
+                    "Shader",
+                    &shaders::label(&page.shader),
+                    true,
+                ));
+                if selected {
+                    help = if st.shader_names.is_empty() {
+                        "A RetroArch shader preset (.slangp) to draw the picture with. Put presets in the shaders folder to choose one.".to_string()
+                    } else {
+                        "A RetroArch shader preset (.slangp) from the shaders folder to draw the picture with; it shows at once.".to_string()
+                    } + whose(own);
+                }
+            }
+            Some(SystemRow::Param(p)) => {
+                let param = &page.params[p];
+                let (stored, own) = shaders::param_value(&st.config, page.id, for_game, &param.id);
+                let value = stored.unwrap_or(param.default);
+                let label = if param.label.is_empty() {
+                    &param.id
+                } else {
+                    &param.label
+                };
+                rows.push(skin::setting_row(
+                    label,
+                    &shaders::shown(value, param.step),
+                    true,
+                ));
+                if selected {
+                    help = format!(
+                        "A setting of the shader, from {} to {} (it starts at {}).",
+                        shaders::shown(param.min, param.step),
+                        shaders::shown(param.max, param.step),
+                        shaders::shown(param.default, param.step)
+                    ) + whose(own);
+                }
+            }
+            None => {}
         }
     }
     (rows, help)
@@ -1920,8 +2044,9 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
 
 /// Left, Right or A on a system page's row.
 fn change_system_row(st: &mut State, page: &SystemPage, row: usize, forward: bool) {
-    match page.def(row) {
-        Some(def) => {
+    let for_game = page.game_scope(st.settings_for_game);
+    match page.row(row) {
+        Some(SystemRow::Option(def)) => {
             system_page::step(
                 &mut st.config,
                 page.scope(st.settings_for_game),
@@ -1930,7 +2055,43 @@ fn change_system_row(st: &mut State, page: &SystemPage, row: usize, forward: boo
             );
             system_setting_changed(st, page, def);
         }
-        None => st.settings_for_game = !st.settings_for_game,
+        Some(SystemRow::AppliesTo) => st.settings_for_game = !st.settings_for_game,
+        Some(SystemRow::Shader) => {
+            let names = st.shader_names.clone();
+            shaders::step_preset(&mut st.config, page.id, for_game, &names, forward);
+            save_config(st);
+        }
+        Some(SystemRow::Param(p)) => {
+            let param = &page.params[p];
+            let current = shaders::param_value(&st.config, page.id, for_game, &param.id)
+                .0
+                .unwrap_or(param.default);
+            let next = param.step(current, forward);
+            shaders::set_param(&mut st.config, page.id, for_game, &param.id, next);
+            save_config(st);
+        }
+        None => {}
+    }
+}
+
+/// X on a system page's row: put it back to the system's value (for a
+/// game) or the default.
+fn reset_system_row(st: &mut State, page: &SystemPage, row: usize) {
+    let for_game = page.game_scope(st.settings_for_game);
+    match page.row(row) {
+        Some(SystemRow::Option(def)) => {
+            system_page::reset(&mut st.config, page.scope(st.settings_for_game), def);
+            system_setting_changed(st, page, def);
+        }
+        Some(SystemRow::Shader) => {
+            shaders::reset_preset(&mut st.config, page.id, for_game);
+            save_config(st);
+        }
+        Some(SystemRow::Param(p)) => {
+            shaders::reset_param(&mut st.config, page.id, for_game, &page.params[p].id);
+            save_config(st);
+        }
+        Some(SystemRow::AppliesTo) | None => {}
     }
 }
 
@@ -2371,6 +2532,8 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.skins = skin::find(&st.paths.skins);
     st.folder_names = st.folders.names();
     st.skin_names = st.skins.iter().map(|(n, _)| n.clone()).collect();
+    st.shader_names = shaders::find(&st.paths.shaders);
+    st.shader_params.borrow_mut().clear();
     st.screen = Screen::Settings;
     let pages: Vec<String> = settings_pages().into_iter().map(page_title).collect();
     skin::set(ui, "settings-pages", skin::strings(&pages));
@@ -2600,6 +2763,16 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     );
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
     skin::set(ui, "settings-help", Value::String(help.into()));
+    skin::set(ui, "settings-preview", Value::Bool(previewing_shader(st)));
+}
+
+/// The selected setting is a shader one for the game being played: the
+/// skin shows the game with just that setting over it.
+fn previewing_shader(st: &State) -> bool {
+    system_settings_page(st)
+        .filter(|p| p.game.is_some())
+        .and_then(|p| p.row(st.settings_item))
+        .is_some_and(|r| matches!(r, SystemRow::Shader | SystemRow::Param(_)))
 }
 
 /// The settings screen's input: Up and Down pick an entry, Left and Right
@@ -2657,12 +2830,8 @@ fn settings_input(
         reset_folder_row(st, ui, row);
         changed = true;
     }
-    if reset
-        && let Some(page) = system_settings_page(st)
-        && let Some(def) = page.def(st.settings_item)
-    {
-        system_page::reset(&mut st.config, page.scope(st.settings_for_game), def);
-        system_setting_changed(st, &page, def);
+    if reset && let Some(page) = system_settings_page(st) {
+        reset_system_row(st, &page, st.settings_item);
         changed = true;
     }
     if reset
@@ -3203,6 +3372,7 @@ fn start_game(
 
 /// Before Slint draws a frame: run the game up to now and draw its picture.
 fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
+    sync_shader(st, pass);
     let Some(session) = st.session.as_mut() else {
         return;
     };
@@ -3248,6 +3418,45 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     }
     if st.screen == Screen::Playing && st.clock.needs_redraw_requests() {
         window.request_redraw();
+    }
+}
+
+/// Give the game pass the shader the config sets for the game being played
+/// (loading it when it changes, or its files do) and the parameter values.
+fn sync_shader(st: &mut State, pass: &mut GamePass) {
+    let Some(session) = st.session.as_ref() else {
+        return;
+    };
+    let system = session.info().id;
+    let game = session.game().to_string();
+    let rel = shaders::preset(&st.config, system, Some(&game)).0;
+    let now = Instant::now();
+    let same = st.shader_given.as_ref().is_some_and(|(r, _)| *r == rel);
+    // Someone editing the preset: look for changes once a second.
+    let edited = same && now.duration_since(st.shader_checked) >= FOLDER_CHECK_INTERVAL && {
+        st.shader_checked = now;
+        let given = st.shader_given.as_ref().and_then(|(_, m)| *m);
+        shaders::path(&st.paths.shaders, &rel).and_then(|p| shaders::modified(&p)) != given
+    };
+    if !same || edited {
+        let path = shaders::path(&st.paths.shaders, &rel);
+        let modified = path.as_deref().and_then(shaders::modified);
+        if let Err(e) = pass.load_preset(path.as_deref()) {
+            log::error!("shader: {e}");
+        }
+        if edited {
+            st.shader_params.borrow_mut().remove(&rel);
+        }
+        st.shader_given = Some((rel.clone(), modified));
+        st.shader_values.clear();
+    }
+    if pass.has_preset() {
+        let params = shader_params(st, &rel);
+        let values = shaders::values(&st.config, system, Some(&game), &params);
+        if values != st.shader_values {
+            pass.set_parameters(&values);
+            st.shader_values = values;
+        }
     }
 }
 

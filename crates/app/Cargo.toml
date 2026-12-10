@@ -21,6 +21,10 @@ slint-interpreter = "~1.19"
 spin_on = "0.1"
 # No-Intro DATs, for proper titles.
 roxmltree = "0.21"
+# RetroArch slang shaders (presets of passes) on Slint's wgpu device.
+librashader = { version = "0.12.1", default-features = false, features = ["runtime-wgpu", "runtime-vk", "presets", "preprocess"] }
+# Vulkan handles, to run presets through librashader's Vulkan runtime.
+ash.workspace = true
 
 [dev-dependencies]
 # A windowless Slint backend, so tests can create skins on headless CI.

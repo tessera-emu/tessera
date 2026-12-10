@@ -82,6 +82,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `settings-rows` | `[SettingRow]` | no | The page's rows: settings, each with its value as the user reads it ("On", "Integer", "64 ms"), or bindings ("Z · Pad South") on the Controls and Hotkeys pages. Up and Down pick one. Left and Right (or A) change a setting a step, wrapping round a list of choices; A on a binding waits for the new key or button (the row's value says "Press…" meanwhile), and X puts it back to its default. Show the rows in a list that scrolls to keep `settings-item` in view: pages can be longer than a handheld's screen. |
 | `settings-item` | `int` | no | Index of the selected row. |
 | `settings-help` | `string` | no | A sentence on what the selected setting does. |
+| `settings-preview` | `bool` | no | The selected setting changes how the game looks (a shader or one of its parameters) and a game is being played: show the game (`frame`), with just the selected row and its help over it, so the change can be seen as it's made. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
 rejects a value with fields the skin's struct lacks, so adding a field

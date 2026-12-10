@@ -32,6 +32,8 @@ pub struct Paths {
     /// Skins to choose from: `name.slint`, or `name/skin.slint` with the
     /// pictures it uses.
     pub skins: PathBuf,
+    /// RetroArch slang shader presets (`.slangp`), in folders as they come.
+    pub shaders: PathBuf,
 }
 
 impl Paths {
@@ -46,6 +48,7 @@ impl Paths {
             library_cache: data_dir.join("library.tsv"),
             library_ids: data_dir.join("library-ids.tsv"),
             skins: data_dir.join("skins"),
+            shaders: data_dir.join("shaders"),
             dats: data_dir.join("dats"),
             played: data_dir.join("played.tsv"),
         }

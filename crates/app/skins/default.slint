@@ -222,6 +222,7 @@ export component App inherits Window {
     in property <[SettingRow]> settings-rows;   // the page's settings and their values
     in property <int> settings-item;
     in property <string> settings-help;         // what the selected setting does
+    in property <bool> settings-preview;        // the selected setting changes the game's picture (a shader): show the game, with just that setting over it
     callback settings-clicked;                  // open the settings (from the library)
     callback settings-page-clicked(int);
     callback settings-row-clicked(int);         // a setting was tapped or clicked: select it
@@ -375,6 +376,45 @@ export component App inherits Window {
         }
     }
 
+    // Previewing a shader: the game, and the selected setting in a bar
+    // along the bottom.
+    if screen == 3 && settings-preview && settings-item < settings-rows.length : Rectangle {
+        property <SettingRow> current: settings-rows[settings-item];
+        x: 24px;
+        width: parent.width - 48px;
+        height: bar.preferred-height;
+        y: parent.height - self.height - 24px;
+        background: #101216e8;
+        border-radius: 14px;
+        bar := VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: current.label; color: white; font-size: 17px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Rectangle {
+                    width: 40px;
+                    Text { width: 100%; height: 100%; text: "‹"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.settings-step(settings-item, false); } }
+                }
+                Text { width: 260px; text: current.value; color: #4f9dff; font-size: 17px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                Rectangle {
+                    width: 40px;
+                    Text { width: 100%; height: 100%; text: "›"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.settings-step(settings-item, true); } }
+                }
+            }
+            Text { text: settings-help; color: #9aa0ab; font-size: 15px; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 24px;
+                alignment: start;
+                Hint { button: "‹ ›"; label: "Change"; }
+                Hint { button: "Up / Down"; label: "Other settings"; }
+                Hint { button: "B"; label: "Back"; }
+            }
+        }
+    }
+
     if screen == 2 && slot-action == "" && !touch-arranging : Rectangle {
         background: #000000aa;
         Rectangle {
@@ -471,6 +511,9 @@ export component App inherits Window {
     }
 
     if screen == 3 : Rectangle {
+        // Hidden rather than removed while previewing, so the list keeps
+        // its place.
+        visible: !settings-preview;
         background: #101216;
         VerticalLayout {
             padding: 32px;
