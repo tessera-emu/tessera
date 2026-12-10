@@ -25,6 +25,8 @@ roxmltree = "0.21"
 librashader = { version = "0.12.1", default-features = false, features = ["runtime-wgpu", "runtime-vk", "presets", "preprocess"] }
 # Vulkan handles, to run presets through librashader's Vulkan runtime.
 ash.workspace = true
+# Downloads presets from libretro/slang-shaders (rustls, so no system TLS).
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
 # A windowless Slint backend, so tests can create skins on headless CI.

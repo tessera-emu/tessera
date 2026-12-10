@@ -37,6 +37,7 @@ pub mod library;
 mod pacing;
 mod played;
 mod settings;
+pub mod shader_get;
 mod shaders;
 pub mod skin;
 mod system_page;
@@ -406,6 +407,11 @@ struct State {
     shader_given: Option<(String, Option<std::time::SystemTime>)>,
     shader_values: Vec<(String, f32)>,
     shader_checked: Instant,
+    /// Presets that can be downloaded, the downloads under way, and the
+    /// folder the Get shaders page shows (`""` for the top).
+    shader_catalogue: shader_get::Catalogue,
+    shader_downloads: shader_get::Downloads,
+    shader_folder: String,
 }
 
 /// Run the app until its window closes. Slint's backend must already be set
@@ -571,6 +577,9 @@ pub fn run(mut platform: Platform) -> Result<()> {
         shader_given: None,
         shader_values: Vec::new(),
         shader_checked: Instant::now(),
+        shader_catalogue: shader_get::Catalogue::load(),
+        shader_downloads: shader_get::Downloads::default(),
+        shader_folder: String::new(),
         skins,
     }));
     for p in skin_problems {
@@ -947,6 +956,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let was = st.screen;
     let now = Instant::now();
     check_skin_file(st, now);
+    shader_downloads_finished(st, ui);
     let frame = st.input.poll();
     for name in &frame.connected {
         toast(st, format!("{name} connected"));
@@ -1819,6 +1829,8 @@ enum SettingsPage {
     Hotkeys,
     /// Game, BIOS and game data folders.
     Folders,
+    /// Presets from libretro/slang-shaders to download.
+    GetShaders,
 }
 
 fn settings_pages() -> Vec<SettingsPage> {
@@ -1835,6 +1847,7 @@ fn settings_pages() -> Vec<SettingsPage> {
     pages.extend(SystemKind::ALL.iter().map(|k| SettingsPage::Controls(*k)));
     pages.push(SettingsPage::Hotkeys);
     pages.push(SettingsPage::Folders);
+    pages.push(SettingsPage::GetShaders);
     pages
 }
 
@@ -1847,6 +1860,7 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::Controls(k) => format!("{} controls", k.label()),
         SettingsPage::Hotkeys => "Hotkeys".into(),
         SettingsPage::Folders => "Folders".into(),
+        SettingsPage::GetShaders => "Get shaders".into(),
     }
 }
 
@@ -2015,9 +2029,9 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
                 ));
                 if selected {
                     help = if st.shader_names.is_empty() {
-                        "A RetroArch shader preset (.slangp) to draw the picture with. Put presets in the shaders folder to choose one.".to_string()
+                        "A RetroArch shader preset (.slangp) to draw the picture with. Get presets on the Get shaders page, or put them in the shaders folder.".to_string()
                     } else {
-                        "A RetroArch shader preset (.slangp) from the shaders folder to draw the picture with; it shows at once.".to_string()
+                        "A RetroArch shader preset (.slangp) from the shaders folder to draw the picture with; it shows at once. The Get shaders page has more.".to_string()
                     } + whose(own);
                 }
             }
@@ -2194,6 +2208,160 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
     }
     rows.push(FolderRow::GameData);
     rows
+}
+
+/// A row of the Get shaders page, which shows a folder of the catalogue:
+/// the way back up, its folders (with how many presets are in each), and
+/// its presets.
+#[derive(Clone, PartialEq, Debug)]
+enum ShaderGetRow {
+    Up,
+    Folder(String, usize),
+    Preset(usize),
+}
+
+fn shader_get_rows(st: &State) -> Vec<ShaderGetRow> {
+    let listing = st.shader_catalogue.listing(&st.shader_folder);
+    let mut rows = Vec::new();
+    if !st.shader_folder.is_empty() {
+        rows.push(ShaderGetRow::Up);
+    }
+    rows.extend(
+        listing
+            .folders
+            .into_iter()
+            .map(|(dir, n)| ShaderGetRow::Folder(dir, n)),
+    );
+    rows.extend(listing.presets.into_iter().map(ShaderGetRow::Preset));
+    rows
+}
+
+/// A Get shaders row's label, value and help.
+fn shader_get_row_shown(st: &State, row: &ShaderGetRow) -> (String, String, String) {
+    use shader_get::State as Get;
+    match *row {
+        ShaderGetRow::Up => {
+            let parent = st.shader_folder.rsplit_once('/').map_or("", |(p, _)| p);
+            let to = if parent.is_empty() {
+                "the top".to_string()
+            } else {
+                parent.to_string()
+            };
+            (
+                "‹ Up".to_string(),
+                String::new(),
+                format!("In {}. A (or B) goes back to {to}.", st.shader_folder),
+            )
+        }
+        ShaderGetRow::Folder(ref dir, n) => {
+            let presets = if n == 1 {
+                "1 preset".to_string()
+            } else {
+                format!("{n} presets")
+            };
+            let name = dir.rsplit('/').next().unwrap_or(dir);
+            let help = if st.shader_folder.is_empty() {
+                format!(
+                    "RetroArch shader presets from libretro/slang-shaders that Tessera can run, by folder. A opens {name}."
+                )
+            } else {
+                format!("In {}. A opens {name}.", st.shader_folder)
+            };
+            (format!("{name}/"), presets, help)
+        }
+        ShaderGetRow::Preset(e) => {
+            let entry = &st.shader_catalogue.entries[e];
+            let installed = st.shader_names.iter().any(|n| n == entry.path);
+            let passes = if entry.passes == 1 {
+                "1 pass".to_string()
+            } else {
+                format!("{} passes", entry.passes)
+            };
+            let mut details = format!("{passes} · {}.", shader_get::size(entry.bytes));
+            if entry.heavy() {
+                details += " Heavy: this many passes may run slowly on handhelds.";
+            }
+            let (value, help) = match st.shader_downloads.state(entry.path) {
+                Some(Get::Getting) => (
+                    "Getting…".to_string(),
+                    format!("{details} Downloading it and the files it needs…"),
+                ),
+                Some(Get::Failed(e)) if !installed => (
+                    "Failed".to_string(),
+                    format!("Couldn't get it: {e}. A tries again."),
+                ),
+                _ if installed => (
+                    "Installed".to_string(),
+                    format!(
+                        "{details} It's in the shaders folder: choose it in a system's Shader setting. A gets it again."
+                    ),
+                ),
+                _ => (
+                    if entry.heavy() { "Get · heavy" } else { "Get" }.to_string(),
+                    format!(
+                        "{details} A downloads it and the files it needs into the shaders folder, to choose in a system's Shader setting."
+                    ),
+                ),
+            };
+            (entry.name().to_string(), value, help)
+        }
+    }
+}
+
+/// A on a Get shaders row: go up, open a folder, or download a preset.
+fn change_shader_get_row(st: &mut State, row: ShaderGetRow) {
+    match row {
+        ShaderGetRow::Up => shader_get_up(st),
+        ShaderGetRow::Folder(dir, _) => {
+            st.shader_folder = dir;
+            // On the first thing in it, past Up.
+            st.settings_item = 1;
+        }
+        ShaderGetRow::Preset(e) => {
+            let path = st.shader_catalogue.entries[e].path;
+            st.shader_downloads.start(path, st.paths.shaders.clone());
+        }
+    }
+}
+
+/// Back from a folder of the Get shaders page to the one it's in, on the
+/// folder just left.
+fn shader_get_up(st: &mut State) {
+    let left = std::mem::take(&mut st.shader_folder);
+    st.shader_folder = left.rsplit_once('/').map_or("", |(p, _)| p).to_string();
+    st.settings_item = shader_get_rows(st)
+        .iter()
+        .position(|r| matches!(r, ShaderGetRow::Folder(d, _) if *d == left))
+        .unwrap_or(0);
+}
+
+/// Downloads that finished: say so, and add their presets to the list.
+fn shader_downloads_finished(st: &mut State, ui: &ComponentInstance) {
+    let finished = st.shader_downloads.finished();
+    if finished.is_empty() {
+        return;
+    }
+    for (preset, result) in finished {
+        let name = preset
+            .rsplit('/')
+            .next()
+            .unwrap_or(&preset)
+            .trim_end_matches(".slangp");
+        match result {
+            Ok(bytes) => {
+                log::info!("shaders: got {preset} ({})", shader_get::size(bytes));
+                toast(st, format!("Got {name}"));
+            }
+            Err(e) => {
+                log::warn!("shaders: cannot get {preset}: {e}");
+                toast(st, format!("Couldn't get {name}"));
+            }
+        }
+    }
+    st.shader_names = shaders::find(&st.paths.shaders);
+    if st.screen == Screen::Settings {
+        show_settings(st, ui);
+    }
 }
 
 /// A path to show in `max` characters: its end, which says the most.
@@ -2586,13 +2754,19 @@ fn binding_page(st: &State) -> Option<BindPage> {
             system: None,
             profile: None,
         }),
-        SettingsPage::Options(_) | SettingsPage::System(_) | SettingsPage::Folders => None,
+        SettingsPage::Options(_)
+        | SettingsPage::System(_)
+        | SettingsPage::Folders
+        | SettingsPage::GetShaders => None,
     }
 }
 
 fn settings_rows_len(st: &State) -> usize {
     if current_page(st) == SettingsPage::Folders {
         return folder_rows(st).len();
+    }
+    if current_page(st) == SettingsPage::GetShaders {
+        return shader_get_rows(st).len();
     }
     match (binding_page(st), system_settings_page(st)) {
         (Some(p), _) => p.rows.len(),
@@ -2746,6 +2920,21 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
                 .collect();
             (rows, help)
         }
+        None if current_page(st) == SettingsPage::GetShaders => {
+            let mut help = String::new();
+            let rows = shader_get_rows(st)
+                .into_iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let (label, value, row_help) = shader_get_row_shown(st, &row);
+                    if i == st.settings_item {
+                        help = row_help;
+                    }
+                    skin::setting_row(&label, &value, false)
+                })
+                .collect();
+            (rows, help)
+        }
         None if let Some(page) = system_settings_page(st) => system_rows(st, &page),
         None => {
             let entries = settings_entries(st);
@@ -2809,7 +2998,10 @@ fn settings_input(
                 p.rows.get(st.settings_item),
                 Some(BindRow::Profile | BindRow::Device)
             ),
-            None => current_page(st) != SettingsPage::Folders,
+            None => !matches!(
+                current_page(st),
+                SettingsPage::Folders | SettingsPage::GetShaders
+            ),
         };
         events.push(match a {
             NavAction::Up | NavAction::Down => {
@@ -2853,6 +3045,12 @@ fn settings_input(
     for e in events {
         match e {
             SettingsEvent::Open => {}
+            // B in a folder of the Get shaders page goes up a folder.
+            SettingsEvent::Back
+                if current_page(st) == SettingsPage::GetShaders && !st.shader_folder.is_empty() =>
+            {
+                shader_get_up(st);
+            }
             SettingsEvent::Back => {
                 st.screen = st.settings_from;
                 return;
@@ -2877,6 +3075,12 @@ fn settings_input(
                     if let Some(row) = folder_rows(st).get(i).copied() {
                         st.settings_item = i;
                         change_folder_row(st, row);
+                    }
+                }
+                None if current_page(st) == SettingsPage::GetShaders => {
+                    if let Some(row) = shader_get_rows(st).get(i).cloned() {
+                        st.settings_item = i;
+                        change_shader_get_row(st, row);
                     }
                 }
                 None if let Some(page) = system_settings_page(st) => {
