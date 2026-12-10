@@ -788,6 +788,12 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
                 _ => None,
             }
         }),
+        ("settings-set", |args| match (args.first(), args.get(1)) {
+            (Some(Value::Number(i)), Some(Value::Number(v))) => {
+                Some(SettingsEvent::Set(*i as usize, *v))
+            }
+            _ => None,
+        }),
     ] {
         let st = state.clone();
         let _ = ui.set_callback(name, move |args| {
@@ -2322,6 +2328,8 @@ enum SettingsEvent {
     Step(usize, bool),
     /// Set entry `.0` to its choice `.1` (a segmented control's tap).
     Choose(usize, usize),
+    /// Set range entry `.0` to `.1` (a slider's track).
+    Set(usize, f64),
 }
 
 /// A page of the settings screen: settings to step through, or bindings.
@@ -3862,6 +3870,10 @@ fn settings_kinds(st: &State, rows: &[Value]) -> (Vec<String>, Vec<Vec<String>>)
             .iter()
             .map(|e| match e.kind {
                 tessera_core::SettingKind::Toggle => ("toggle".to_string(), Vec::new()),
+                // A share (Volume) slides; other ranges step.
+                tessera_core::SettingKind::Range { .. } if e.unit == "%" => {
+                    ("slider".to_string(), Vec::new())
+                }
                 // Choices known only at run time (skins, audio devices) list none here.
                 tessera_core::SettingKind::Choice(c) if (2..=3).contains(&c.len()) => (
                     "choice".to_string(),
@@ -4086,6 +4098,17 @@ fn settings_input(
                     }
                 }
             },
+            SettingsEvent::Set(i, v) => {
+                if let Some(entry) = settings_entries(st).get(i).copied()
+                    && let tessera_core::SettingKind::Range { min, max } = entry.kind
+                {
+                    st.settings_item = i;
+                    let step = entry.step.max(1);
+                    let value = ((v.round() as i64 + step / 2) / step * step).clamp(min, max);
+                    (entry.set)(&mut st.config, &value.to_string());
+                    setting_changed(st, ui, entry);
+                }
+            }
             // Only the General, Video and Audio pages offer choices to tap.
             SettingsEvent::Choose(i, c) => {
                 if let Some(entry) = settings_entries(st).get(i).copied()
@@ -4289,6 +4312,11 @@ fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entr
             settings::step(entry, &mut st.config, forward, &ctx)
         }
     }
+    setting_changed(st, ui, entry);
+}
+
+/// What changing `entry` sets off, once its value is stored.
+fn setting_changed(st: &mut State, ui: &ComponentInstance, entry: &settings::Entry) {
     save_config(st);
     match entry.key {
         "library_view" => {

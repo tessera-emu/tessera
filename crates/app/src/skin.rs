@@ -136,6 +136,7 @@ pub const CONTRACT: &[Item] = &[
     opt("settings-row-clicked", Kind::Callback),
     opt("settings-step", Kind::Callback),
     opt("settings-choice", Kind::Callback),
+    opt("settings-set", Kind::Callback),
     opt("settings-title", STRING),
     opt("settings-subtitle", STRING),
     opt("settings-back-label", STRING),
@@ -324,6 +325,7 @@ pub fn setting_row(label: &str, value: &str, steps: bool) -> Value {
         ("kind".to_string(), Value::String("".into())),
         ("choices".to_string(), strings(&[])),
         ("chips".to_string(), model(Vec::new())),
+        ("amount".to_string(), Value::Number(0.0)),
     ]))
 }
 
@@ -336,6 +338,13 @@ pub fn with_kind(row: Value, kind: &str, choices: &[String], chips: Vec<Value>) 
     s.set_field("kind".into(), Value::String(kind.into()));
     s.set_field("choices".into(), strings(choices));
     s.set_field("chips".into(), model(chips));
+    // A slider's position, 0-100, from its value ("35%").
+    if kind == "slider"
+        && let Some(Value::String(v)) = s.get_field("value")
+    {
+        let amount = v.trim_end_matches('%').parse::<f64>().unwrap_or(0.0);
+        s.set_field("amount".into(), Value::Number(amount));
+    }
     Value::Struct(s)
 }
 
@@ -753,6 +762,7 @@ mod tests {
                 "settings-row-clicked",
                 "settings-step",
                 "settings-choice",
+                "settings-set",
                 "settings-title",
                 "settings-subtitle",
                 "settings-back-label",

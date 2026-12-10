@@ -133,14 +133,16 @@ And `SettingRow`:
 
 ```slint
 export struct BindChip { text: string, pad: bool, sep: bool }
-export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip] }
+export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip], amount: float }
 ```
 
 `steps` is true for a setting whose value Left and Right step through, so
 the skin can show arrows for them; a binding has none. `kind` says how to
 draw the value: `"toggle"` (On / Off), `"choice"` (two or three choices, in
 `choices`, spelled as `value` is when chosen), `"step"` (‹ value ›),
-`"binding"` (its keys and buttons in `chips`, the key first), `"button"`
+`"binding"` (its keys and buttons in `chips`, the key first), `"slider"`
+(a share such as Volume, at `amount`, 0-100; − and + step it, and
+`settings-set` takes a tap or drag on its track), `"button"`
 (an action such as New profile, which the built-in skin puts by the
 Controls heading) or `""` (a value to open or act on). A chip is a key
 (`pad` false) or a controller button (`pad` true); `sep` marks the words
@@ -183,6 +185,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `settings-back-label` | `string` | no | What Back goes back to: the parent page ("Systems", "General") or "Back". |
 | `settings-section` | `int` | no | On a system's page, `0` while its options show and `1` while its controls do; `-1` elsewhere. Y (Tab) switches. |
 | `settings-section-clicked(int)` | callback | no | The Options (0) / Controls (1) switch was tapped. |
+| `settings-set(int, float)` | callback | no | A `"slider"` row's track was tapped or dragged: set it near that value (0-100); Tessera rounds it to the setting's step. |
 | `settings-bind-start`, `settings-bind-count` | `int` | no | Where the page's bindings start (-1 if it has none) and how many there are, for drawing them as a grid. Tessera moves through them two to a row except on 4:3 screens. |
 | `settings-other-rows`, `settings-other-bind-start`, `settings-other-bind-count` | as above | no | On a system's page, the column not in use (its controls while its options are, or the reverse), to draw beside it. Empty elsewhere. |
 | `settings-other-row-clicked(int)` | callback | no | A row of that column was tapped: it becomes the column in use, with that row selected. |

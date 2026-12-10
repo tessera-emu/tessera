@@ -9,7 +9,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Placeholder, Tabs, Wordmark } from "design.slint";
+import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Slider, Placeholder, Tabs, Wordmark } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image, monogram: string }
@@ -19,9 +19,9 @@ export struct TouchControl { kind: string, label: string, x: float, y: float, wi
 // the words between them (`sep`: "+", "or", "Not set").
 export struct BindChip { text: string, pad: bool, sep: bool }
 // A setting: `kind` says how to draw its value ("toggle", "choice", "step",
-// "binding", "button" or ""), with a choice row's `choices` and a binding's
-// `chips`.
-export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip] }
+// "binding", "button", "slider" or ""), with a choice row's `choices`, a
+// binding's `chips` and a slider's `amount` (0-100).
+export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip], amount: float }
 // A pause-menu item: its words, the setting it shows ("Slot 1"), its icon.
 export struct MenuEntry { label: string, detail: string, icon: string }
 // A notice and its icon ("check", "pause", "").
@@ -376,6 +376,7 @@ component SettingCard inherits Card {
     callback clicked;                    // select the row
     callback step(bool);                 // change it a step (or toggle, or act)
     callback choose(int);                // a choice was tapped
+    callback set(float);                 // a slider's track was tapped or dragged (0-100)
     radius: kind == "binding" ? 12px : 14px;
     lift: false;
     TouchArea { clicked => { root.clicked(); } }
@@ -417,6 +418,11 @@ component SettingCard inherits Card {
             value: setting.value;
             focused: root.selected;
             step(forward) => { root.step(forward); }
+        }
+        if kind == "slider" : Slider {
+            value: setting.amount;
+            step(up) => { root.step(up); }
+            set(v) => { root.set(v); }
         }
         if kind == "binding" : HorizontalLayout {
             horizontal-stretch: 0;
@@ -631,6 +637,7 @@ export component App inherits Window {
     callback settings-row-clicked(int);         // a setting was tapped or clicked: select it
     callback settings-step(int, bool);          // change a setting a step forward (true) or back
     callback settings-choice(int, int);         // a "choice" row's choice was tapped
+    callback settings-set(int, float);          // a "slider" row's track was tapped or dragged (0-100)
     in property <string> settings-title;        // a page opened from a row: "Game Boy", "Folders"; "" on the tabs' pages
     in property <string> settings-subtitle;     // "Settings · playing Tetris"
     in property <string> settings-back-label;   // what Back goes back to: "Systems", "Back"
@@ -1520,6 +1527,7 @@ export component App inherits Window {
                         clicked => { root.settings-row-clicked(i); }
                         step(forward) => { root.settings-step(i, forward); }
                         choose(c) => { root.settings-choice(i, c); }
+                        set(v) => { root.settings-set(i, v); }
                     }
                 }
                 // What the selected setting does.
