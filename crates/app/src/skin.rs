@@ -90,7 +90,10 @@ pub const CONTRACT: &[Item] = &[
     req("frame-height", NUMBER),
     req("menu", MODEL),
     req("menu-item", NUMBER),
+    opt("menu-details", MODEL),
+    opt("menu-icons", MODEL),
     opt("game-title", STRING),
+    opt("game-system", STRING),
     opt("toasts", MODEL),
     opt("stats", STRING),
     opt("columns", NUMBER),
@@ -615,7 +618,10 @@ mod tests {
         assert_eq!(
             r.missing_optional,
             [
+                "menu-details",
+                "menu-icons",
                 "game-title",
+                "game-system",
                 "toasts",
                 "stats",
                 "columns",

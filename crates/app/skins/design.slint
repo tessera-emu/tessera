@@ -102,7 +102,8 @@ export component StatusPill inherits Rectangle {
     border-width: 1px;
     border-color: Theme.ring;
     min-height: 40px * Theme.scale;
-    HorizontalLayout {
+    preferred-width: pill-row.preferred-width;
+    pill-row := HorizontalLayout {
         padding-left: (root.icon == "" ? 16px : 12px) * Theme.scale;
         padding-right: 16px * Theme.scale;
         spacing: 8px * Theme.scale;
@@ -400,6 +401,7 @@ export component Card inherits Rectangle {
     in property <bool> grow;            // the dark library: scale 1.04 instead of lifting
     in property <brush> fill: selected ? Theme.selected : Theme.surface;
     in property <length> radius: Theme.radius-card;
+    in property <bool> edge: true;      // a 1 px edge while not selected
     property <length> up: selected && lift && !grow ? Theme.lift : 0px;
     property <float> big: selected && grow ? 1.04 : 1;
     face := Rectangle {
@@ -409,7 +411,7 @@ export component Card inherits Rectangle {
         y: (root.height - self.height) / 2 - up;
         border-radius: root.radius;
         background: root.fill;
-        border-width: root.selected ? Theme.ring-width : 1px;
+        border-width: root.selected ? Theme.ring-width : root.edge ? 1px : 0px;
         border-color: root.selected ? Theme.focus : Theme.line;
         drop-shadow-offset-y: root.selected ? 14px * Theme.scale : 0px;
         drop-shadow-blur: root.selected ? 30px * Theme.scale : 0px;

@@ -9,7 +9,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, StatusPill, Card, Logo, Icon } from "design.slint";
+import { Hint, HintBar, StatusPill, Card, Logo, Icon } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image }
@@ -336,6 +336,9 @@ export component App inherits Window {
     in property <[string]> menu;
     in property <int> menu-item;
     in property <string> game-title;
+    in property <string> game-system;      // the game's system, as the library names it
+    in property <[string]> menu-details;   // beside each menu item: "Slot 1", "5×", "On"
+    in property <[string]> menu-icons;     // each menu item's icon (icons.slint names)
     in property <[string]> toasts;
     in property <string> stats;            // the frame-rate counter while on, else ""
     in property <[string]> monograms;      // each game's initials, for its placeholder
@@ -630,47 +633,108 @@ export component App inherits Window {
         }
     }
 
+    // The pause menu (Pause.dc.html): a panel on the left with the game's
+    // picture, title and system, the menu and its hints, over the game
+    // darkened towards the panel, and a "Paused" pill.
     if screen == 2 && slot-action == "" && !touch-arranging : Rectangle {
-        background: #000000aa;
+        background: @linear-gradient(90deg, #110c22f2 0%, #110c22cc 35%, #110c2299 100%);
+        paused := StatusPill {
+            x: parent.width - self.width - 24px;
+            y: 24px;
+            width: self.preferred-width;
+            height: 40px;
+            text: "Paused";
+            icon: "pause";
+        }
         Rectangle {
             // Placed, not laid out: its rows size themselves from the
             // window, so the window mustn't size itself from it.
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: 408px;
-            height: menu-box.preferred-height;
-            background: #14161bf2;
-            border-radius: 16px;
-            border-width: 1px;
-            border-color: #ffffff14;
-            drop-shadow-blur: 40px;
+            x: 0;
+            y: 0;
+            width: min(420px, parent.width - 120px);
+            height: parent.height;
+            background: Theme.surface;
+            drop-shadow-offset-x: 24px;
+            drop-shadow-blur: 48px;
             drop-shadow-color: #00000099;
-            menu-box := VerticalLayout {
-                padding: 24px;
-                spacing: 4px;
-                Text { text: game-title; font-size: 28px; color: white; }
-                Text { text: "Paused"; font-size: 15px; color: #9aa0ab; }
-                Rectangle { height: 12px; }
-                for item[i] in menu : Rectangle {
-                    // Shorter rows in a short window, so the whole menu fits.
-                    height: clamp((root.height - 200px) / max(1, menu.length) - 4px, 26px, 44px);
-                    border-radius: 10px;
-                    background: i == menu-item ? #4f9dff : transparent;
-                    animate background { duration: 100ms; }
-                    Text {
-                        x: 16px;
-                        height: parent.height;
-                        vertical-alignment: center;
-                        text: item;
-                        color: i == menu-item ? white : #dcdcdc;
-                        font-size: min(18px, max(15px, self.height * 0.5));
-                    }
-                    TouchArea { clicked => { root.menu-clicked(i); } }
-                }
-                Rectangle { height: 8px; }
+            VerticalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                padding-top: 32px;
+                padding-bottom: 28px;
+                spacing: 26px;
                 HorizontalLayout {
-                    spacing: 20px;
-                    alignment: start;
+                    spacing: 16px;
+                    Rectangle {
+                        width: 96px;
+                        height: 86px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.ring;
+                        clip: true;
+                        background: black;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: frame;
+                            image-fit: cover;
+                            image-rendering: pixelated;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text {
+                            text: game-title;
+                            color: Theme.text;
+                            font-family: Theme.display-font;
+                            font-weight: 700;
+                            font-size: 30px;
+                            overflow: elide;
+                        }
+                        Text { text: game-system; color: Theme.muted; font-size: 14px; overflow: elide; }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    for item[i] in menu : Card {
+                        // Shorter rows in a short window, so the whole menu fits.
+                        height: clamp((root.height - 280px) / max(1, menu.length) - 6px, 30px, 52px);
+                        selected: i == menu-item;
+                        lift: false;
+                        edge: false;
+                        radius: 12px;
+                        fill: self.selected ? Theme.selected : transparent;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 14px;
+                            Icon {
+                                name: i < menu-icons.length ? menu-icons[i] : "";
+                                size: 20px;
+                                colour: i == menu-item ? #FFFFFF : Theme.menu-text;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: item;
+                                color: i == menu-item ? #FFFFFF : Theme.menu-text;
+                                font-size: 17px;
+                                font-weight: i == menu-item ? 700 : 500;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: i < menu-details.length ? menu-details[i] : "";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        TouchArea { clicked => { root.menu-clicked(i); } }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                HintBar {
                     Hint { button: "A"; label: "Select"; }
                     Hint { button: "B"; label: "Resume"; }
                 }

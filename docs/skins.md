@@ -140,6 +140,9 @@ the skin can show arrows for them; a binding has none.
 |---|---|---|---|
 | `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
 | `monograms` | `[string]` | no | Each game's initials, in the order of `games` ("Super Mario Land" → "SM"), for its placeholder (the built-in skin's mosaic) when the game has no picture. |
+| `menu-details` | `[string]` | no | Beside each `menu` item, the setting it shows: "Slot 1" (Save state), "5×" (Window size), "On" / "Off"; "" for none. |
+| `menu-icons` | `[string]` | no | Each `menu` item's icon, by `icons.slint` name: `play`, `floppy`, `load`, `settings`, `grid`, `expand`, `reset`, `exit`. |
+| `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 
 ### Callbacks
 

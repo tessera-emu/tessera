@@ -157,6 +157,20 @@ impl MenuItem {
             MenuItem::Quit => "Quit to library",
         }
     }
+
+    /// Its icon, by icons.slint's names.
+    fn icon(self) -> &'static str {
+        match self {
+            MenuItem::Resume => "play",
+            MenuItem::SaveState => "floppy",
+            MenuItem::LoadState => "load",
+            MenuItem::Settings => "settings",
+            MenuItem::TouchControls => "grid",
+            MenuItem::WindowSize | MenuItem::Fullscreen | MenuItem::Borderless => "expand",
+            MenuItem::Reset => "reset",
+            MenuItem::Quit => "exit",
+        }
+    }
 }
 
 /// The pause menu for a skin: the save-state items only if it can show the
@@ -197,21 +211,28 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
     }
-    let labels: Vec<String> = st.menu.iter().map(|&m| menu_label(st, ui, m)).collect();
+    let labels: Vec<String> = st.menu.iter().map(|&m| m.label().to_string()).collect();
+    let details: Vec<String> = st.menu.iter().map(|&m| menu_detail(st, ui, m)).collect();
+    let icons: Vec<String> = st.menu.iter().map(|&m| m.icon().to_string()).collect();
     skin::set(ui, "menu", skin::strings(&labels));
+    skin::set(ui, "menu-details", skin::strings(&details));
+    skin::set(ui, "menu-icons", skin::strings(&icons));
 }
 
-/// A menu item's words, with the setting it shows.
-fn menu_label(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
-    let on_off = |on: bool| if on { "On" } else { "Off" };
+/// The setting a menu item shows beside its label: "Slot 1", "5×", "On".
+fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
+    let on_off = |on: bool| if on { "On" } else { "Off" }.to_string();
     match item {
-        MenuItem::Fullscreen => format!("Fullscreen: {}", on_off(st.config.window.fullscreen)),
-        MenuItem::Borderless => format!("Borderless: {}", on_off(st.config.window.borderless)),
-        MenuItem::WindowSize => match window_scale(st, ui) {
-            Some(n) => format!("Window size: {n}\u{00D7}"),
-            None => "Window size".into(),
-        },
-        _ => item.label().into(),
+        MenuItem::SaveState => st
+            .session
+            .as_ref()
+            .map_or_else(String::new, |s| format!("Slot {}", s.slot().max(1))),
+        MenuItem::Fullscreen => on_off(st.config.window.fullscreen),
+        MenuItem::Borderless => on_off(st.config.window.borderless),
+        MenuItem::WindowSize => {
+            window_scale(st, ui).map_or_else(String::new, |n| format!("{n}\u{00D7}"))
+        }
+        _ => String::new(),
     }
 }
 
@@ -1273,10 +1294,13 @@ fn update_toasts(st: &mut State, ui: &ComponentInstance, now: Instant) {
     let before = st.toasts.len();
     st.toasts.retain(|t| now.duration_since(t.at) < TOAST_TIME);
     let mut changed = st.toasts.len() != before || std::mem::take(&mut st.toasts_added);
+    // The pause menu shows "Paused" itself.
+    let menu_up = st.screen == Screen::Paused;
     if let Some(s) = st.session.as_mut() {
         let new = s.take_notices();
         changed |= !new.is_empty();
-        st.toasts.extend(new);
+        st.toasts
+            .extend(new.into_iter().filter(|n| !(menu_up && n.text == "Paused")));
     }
     if changed {
         let texts: Vec<String> = st.toasts.iter().map(|t| t.text.clone()).collect();
@@ -3576,7 +3600,7 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
         return;
     };
     let read = st.folders.read(&entry.location).context("reading the file");
-    start_game(st, ui, &entry.name, &entry.title, read);
+    start_game(st, ui, &entry.name, &entry.title, entry.system, read);
 }
 
 /// Start a game from a file outside the library: one dropped on the window.
@@ -3586,16 +3610,18 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
         |n| n.to_string_lossy().into_owned(),
     );
     let read = std::fs::read(path).context("reading the file");
-    start_game(st, ui, &name, &name, read);
+    start_game(st, ui, &name, &name, "", read);
 }
 
-/// Start the game file `name` (`title` for messages), whose contents are
-/// `data`, in place of any game running.
+/// Start the game file `name` (`title` for messages, `system` as the
+/// library names it, or "" if unknown), whose contents are `data`, in place
+/// of any game running.
 fn start_game(
     st: &mut State,
     ui: &ComponentInstance,
     name: &str,
     title: &str,
+    system: &str,
     data: Result<Vec<u8>>,
 ) {
     let loaded = match data.and_then(|d| Ok(tessera_loader::load(name, d)?)) {
@@ -3617,6 +3643,12 @@ fn start_game(
         session.info().frame_rate
     );
     skin::set(ui, "game-title", Value::String(session.title().into()));
+    let system = if system.is_empty() {
+        session.info().name
+    } else {
+        system
+    };
+    skin::set(ui, "game-system", Value::String(system.into()));
     if let Some(mut old) = st.session.replace(session) {
         old.shutdown();
     }
