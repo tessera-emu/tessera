@@ -50,8 +50,25 @@ const SETTINGS: &[SettingDef] = &[
     key: "palette",
     label: "Screen palette",
     description: "Colours used for the four shades of the monochrome screen.",
-    kind: SettingKind::Choice(&[("dmg", "Original (green)"), ("pocket", "Pocket (grey)"), ("grey", "Greyscale")]),
+    kind: SettingKind::Choice(&[
+        ("dmg", "Original (green)"),
+        ("pocket", "Pocket (grey)"),
+        ("grey", "Greyscale"),
+        ("backlit", "Backlit (teal)"),
+        ("sgb", "Super Game Boy"),
+        ("amber", "Amber"),
+        ("blue", "Blue"),
+        ("inverted", "Inverted (dark)"),
+        ("custom", "Custom"),
+    ]),
     default: "dmg",
+    },
+    SettingDef {
+        key: "palette_colours",
+        label: "Custom palette",
+        description: "The Custom palette's four colours, lightest first, as #RRGGBB: set palette_colours in config.toml.",
+        kind: SettingKind::Colours(4),
+        default: "#E0F8D0 #88C070 #346856 #081820",
     },
     SettingDef {
         key: "boot_rom",
@@ -74,8 +91,10 @@ pub struct GameBoy {
     cpu: Cpu,
     mem: Memory,
     frame_count: u64,
-    /// Index into [`PALETTES`]; kept across resets.
+    /// Index into [`PALETTES`], or its length for the custom palette; kept
+    /// across resets, as is the custom palette.
     palette: usize,
+    custom: [[u8; 4]; 4],
     boot_rom: Option<Box<[u8; 256]>>,
     use_boot_rom: bool,
     /// Rumble motor duty over the last frame.
@@ -83,12 +102,18 @@ pub struct GameBoy {
 }
 
 impl GameBoy {
+    /// The chosen palette's shades.
+    fn shades(&self) -> [[u8; 4]; 4] {
+        PALETTES.get(self.palette).map_or(self.custom, |p| p.2)
+    }
+
     pub fn new(cart: Option<Cartridge>) -> Self {
         Self {
             cpu: Cpu::new(),
             mem: Memory::new(cart),
             frame_count: 0,
             palette: 0,
+            custom: DMG_SHADES,
             boot_rom: None,
             use_boot_rom: true,
             rumble: 0.0,
@@ -227,6 +252,7 @@ impl System for GameBoy {
         let fresh = Self::new(None);
         let old = std::mem::replace(self, fresh);
         self.palette = old.palette;
+        self.custom = old.custom;
         self.use_boot_rom = old.use_boot_rom;
         self.boot_rom = old.boot_rom;
         match &self.boot_rom {
@@ -237,7 +263,7 @@ impl System for GameBoy {
             }
             _ => self.mem = Memory::new(cart),
         }
-        self.mem.ppu.set_shades(PALETTES[self.palette].2);
+        self.mem.ppu.set_shades(self.shades());
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
@@ -315,9 +341,19 @@ impl System for GameBoy {
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
             "palette" => {
-                let i = PALETTES.iter().position(|(id, _, _)| *id == value).ok_or_else(|| format!("unknown palette {value:?}"))?;
-                self.palette = i;
-                self.mem.ppu.set_shades(PALETTES[i].2);
+                self.palette = match value {
+                    "custom" => PALETTES.len(),
+                    _ => PALETTES.iter().position(|(id, _, _)| *id == value).ok_or_else(|| format!("unknown palette {value:?}"))?,
+                };
+                self.mem.ppu.set_shades(self.shades());
+                Ok(())
+            }
+            "palette_colours" => {
+                let colours = tessera_core::settings::parse_colours(value).filter(|c| c.len() == 4).ok_or_else(|| format!("palette_colours needs four #RRGGBB colours, not {value:?}"))?;
+                for (shade, [r, g, b]) in self.custom.iter_mut().zip(colours) {
+                    *shade = [r, g, b, 0xFF];
+                }
+                self.mem.ppu.set_shades(self.shades());
                 Ok(())
             }
             "boot_rom" => {
@@ -406,6 +442,33 @@ mod tests {
         gb.reset();
         gb.run_frame(&InputState::default());
         assert_eq!(&gb.framebuffer().pixels[..4], &[0xFF, 0xFF, 0xFF, 0xFF]);
+    }
+
+    #[test]
+    fn the_custom_palette_takes_its_colours_in_either_order() {
+        let mut gb = GameBoy::new(None);
+        gb.apply_setting("palette", "custom").unwrap();
+        assert!(gb.apply_setting("palette_colours", "#112233").is_err());
+        gb.apply_setting("palette_colours", "#102030 #000000 #000000 #000000").unwrap();
+        gb.reset();
+        gb.run_frame(&InputState::default());
+        assert_eq!(&gb.framebuffer().pixels[..4], &[0x10, 0x20, 0x30, 0xFF]);
+
+        let mut gb = GameBoy::new(None);
+        gb.apply_setting("palette_colours", "#405060 #000000 #000000 #000000").unwrap();
+        gb.apply_setting("palette", "custom").unwrap();
+        gb.run_frame(&InputState::default());
+        assert_eq!(&gb.framebuffer().pixels[..4], &[0x40, 0x50, 0x60, 0xFF]);
+    }
+
+    #[test]
+    fn every_palette_choice_has_shades() {
+        let SettingKind::Choice(choices) = SETTINGS[0].kind else { panic!() };
+        let ids: Vec<&str> = PALETTES.iter().map(|p| p.0).chain(["custom"]).collect();
+        assert_eq!(choices.iter().map(|c| c.0).collect::<Vec<_>>(), ids);
+        for (id, label) in choices.iter().filter(|c| c.0 != "custom") {
+            assert_eq!(PALETTES.iter().find(|p| p.0 == *id).unwrap().1, *label);
+        }
     }
 
     #[test]

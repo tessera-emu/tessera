@@ -96,6 +96,13 @@ if ($LASTEXITCODE) { throw "aapt2 link failed" }
 # "NoCompression" entries, so use the JDK's jar tool with -0.)
 New-Item -ItemType Directory -Force "$out\stage\lib\arm64-v8a" | Out-Null
 Copy-Item $so "$out\stage\lib\arm64-v8a\$lib"
+# The shader compilers (glslang, SPIRV-Cross) are C++ and need the NDK's
+# shared C++ runtime beside the library.
+$cxx = "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\aarch64-linux-android\libc++_shared.so"
+if (& $readelf -dW $so | Select-String 'libc\+\+_shared\.so') {
+    if (-not (Test-Path $cxx)) { throw "the library needs libc++_shared.so, and it isn't at $cxx" }
+    Copy-Item $cxx "$out\stage\lib\arm64-v8a\libc++_shared.so"
+}
 & "$env:JAVA_HOME\bin\jar.exe" --update --no-compress --file "$out\base.apk" -C "$out\stage" lib
 if ($LASTEXITCODE) { throw "adding the native library failed" }
 & "$env:JAVA_HOME\bin\jar.exe" --update --file "$out\base.apk" -C "$out\dex" classes.dex

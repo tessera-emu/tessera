@@ -272,6 +272,7 @@ pub fn shown(entry: &Entry, config: &Config, ctx: &Context) -> String {
             .find(|(id, _)| *id == value)
             .map_or(value, |(_, label)| label),
         SettingKind::Range { .. } => format!("{value}{}", entry.unit),
+        SettingKind::Colours(_) => value,
     }
 }
 
@@ -302,6 +303,7 @@ pub fn step(entry: &Entry, config: &mut Config, forward: bool, ctx: &Context) {
             .clamp(min, max)
             .to_string()
         }
+        SettingKind::Colours(_) => return,
     };
     (entry.set)(config, &next);
 }

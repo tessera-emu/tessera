@@ -169,8 +169,11 @@ the new crates.
 
 ### 3.5 Video filters and shaders
 
-- [ ] DMG palettes (classic green, greyscale, custom), LCD grid / pixel ghosting
-- [ ] Shader pipeline on wgpu (scanlines, CRT-style; the spike's CRT pass as the first), reused by later systems
+- [x] DMG palettes: Original (green), Pocket, Greyscale, Backlit (teal), Super Game Boy, Amber, Blue, Inverted (dark), and Custom, whose four colours come from `palette_colours` in the config (shown on the Game Boy page, not stepped)
+- [x] Shaders: RetroArch slang presets through librashader, on its Vulkan runtime where the device is Vulkan (93% of libretro/slang-shaders loads; the wgpu runtime, 46%, is the fallback), for every system. A Shader row on each system's page (all games or just one), the preset's parameters as rows below it, and a shaders folder next to skins that reloads presets when their files change. The built-in skin shows the game behind just the selected row while a shader row is chosen (`settings-preview`)
+- [x] Bundled shaders: 12 light presets (Game Boy screens, LCD grids, CRTs, sharp scaling), written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
+- [x] Get shaders: a settings page that browses the 2,481 slang-shaders presets that load, folder by folder, marks the heavy ones (more than 8 passes), and downloads a preset with just the files it needs
+- [ ] LCD ghosting (blending with the previous frame), unless a preset covers it well enough
 
 ### 3.6 Polish and distribution
 

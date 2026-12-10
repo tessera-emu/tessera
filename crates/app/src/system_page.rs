@@ -45,12 +45,12 @@ pub fn label(def: &SettingDef, value: &str) -> String {
             .find(|(id, _)| *id == value)
             .map_or(value, |(_, label)| label)
             .to_string(),
-        SettingKind::Range { .. } => value.to_string(),
+        SettingKind::Range { .. } | SettingKind::Colours(_) => value.to_string(),
     }
 }
 
 /// Move the setting one step (wrapping round choices) and store it in the
-/// scope. Returns the new value.
+/// scope. Returns the new value. Colours aren't stepped: they stay as they are.
 pub fn step(config: &mut Config, scope: Scope, def: &SettingDef, forward: bool) -> String {
     let (current, _) = value(config, scope, def);
     let next = match def.kind {
@@ -75,6 +75,7 @@ pub fn step(config: &mut Config, scope: Scope, def: &SettingDef, forward: bool) 
                 .clamp(min, max)
                 .to_string()
         }
+        SettingKind::Colours(_) => return current,
     };
     let (map, key) = match scope {
         Scope::System(id) => (config.systems.entry(id.to_string()).or_default(), def.key),

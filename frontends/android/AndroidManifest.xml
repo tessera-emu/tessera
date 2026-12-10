@@ -8,6 +8,8 @@
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="33" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
+    <!-- Settings › Get shaders downloads presets from libretro/slang-shaders. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:label="Tessera"
