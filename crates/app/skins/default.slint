@@ -9,7 +9,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, StatusPill, Card, Logo, Icon } from "design.slint";
+import { Hint, StatusPill, Card, Logo, Icon, Placeholder } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image }
@@ -186,25 +186,6 @@ component ViewToggle inherits Rectangle {
     }
 }
 
-// A game without a picture: a 5 × 4 mosaic in one of five hues.
-// ponytail: the design puts the title's first letter on a dark tile in the middle; Slint can't cut strings,
-// so it waits for contract v2's `monogram` on Game.
-component Mosaic inherits Rectangle {
-    in property <int> index;            // the game's place in the list, for its hue and pattern
-    property <[{h: float, s: float}]> hues: [{h: 228, s: 70%}, {h: 172, s: 55%}, {h: 140, s: 45%}, {h: 262, s: 55%}, {h: 205, s: 60%}];
-    property <{h: float, s: float}> hue: hues[mod(index, 5)];
-    property <length> tile-w: (self.width - 6px - 4 * 3px) / 5;
-    property <length> tile-h: (self.height - 6px - 3 * 3px) / 4;
-    for k in 20 : Rectangle {
-        x: 3px + mod(k, 5) * (root.tile-w + 3px);
-        y: 3px + floor(k / 5) * (root.tile-h + 3px);
-        width: root.tile-w;
-        height: root.tile-h;
-        border-radius: 3px;
-        background: Theme.hsl(root.hue.h, root.hue.s, [22%, 30%, 38%, 46%][mod(k * 7 + root.index * 3 + floor(k / 4), 4)]);
-    }
-}
-
 // The system tag on a card: GB, GBC.
 component SystemTag inherits Rectangle {
     in property <string> system;
@@ -232,7 +213,8 @@ component SystemTag inherits Rectangle {
 // The selected card grows 4% with a ring and a glow.
 component GameCard inherits Card {
     in property <Game> game;
-    in property <int> index;
+    in property <string> monogram;     // the initials on its placeholder
+    property <string> code: game.system == "Game Boy" ? "GB" : game.system == "Game Boy Color" ? "GBC" : game.system;
     callback clicked;
     grow: true;
     radius: 16px;
@@ -252,7 +234,12 @@ component GameCard inherits Card {
                 image-fit: cover;
                 image-rendering: pixelated;
             }
-            if game.thumb.width == 0 : Mosaic { index: root.index; }
+            // No picture: the system's hue as a gradient, with the initials.
+            if game.thumb.width == 0 : Placeholder {
+                hue: Theme.system-hue(root.code);
+                label: root.monogram;
+                label-size: Theme.form-factor == 3 ? 36px : 52px;
+            }
         }
         HorizontalLayout {
             padding-top: 10px;
@@ -322,6 +309,7 @@ export component App inherits Window {
     in property <string> game-title;
     in property <[string]> toasts;
     in property <string> stats;            // the frame-rate counter while on, else ""
+    in property <[string]> monograms;      // each game's initials, for its placeholder
     out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
     callback tile-clicked(int);
     callback menu-clicked(int);
@@ -528,8 +516,8 @@ export component App inherits Window {
                                 width: lv.card-w;
                                 height: parent.height - root.lib-gap;
                                 visible: i < games.length;
-                                index: i;
                                 game: games[i];
+                                monogram: i < monograms.length ? monograms[i] : "";
                                 selected: i == root.selected;
                                 clicked => { root.tile-clicked(i); }
                             }

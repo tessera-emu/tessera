@@ -139,6 +139,7 @@ the skin can show arrows for them; a binding has none.
 | Name | Type | Required | Meaning |
 |---|---|---|---|
 | `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
+| `monograms` | `[string]` | no | Each game's initials, in the order of `games` ("Super Mario Land" → "SM"), for a placeholder when the game has no picture. |
 
 ### Callbacks
 

@@ -1495,6 +1495,17 @@ fn save_config(st: &State) {
 /// How often the frame-rate counter is worked out again.
 const FPS_INTERVAL: Duration = Duration::from_millis(500);
 
+/// A game's monogram for its placeholder: the first letter or digit of each
+/// of the title's first two words ("Super Mario Land" → "SM", "libbet" → "L").
+fn monogram(title: &str) -> String {
+    title
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
 /// The design's form factor for the skin's `Theme.form-factor`: 0 desktop,
 /// 1 handheld, 2 TV, 3 4:3. `auto` picks it from the window's logical size:
 /// a small landscape window near 4:3 is 4:3, otherwise a desktop window is
@@ -3494,6 +3505,13 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         "games",
         Value::Model(ModelRc::new(VecModel::from(games))),
     );
+    let monograms: Vec<String> = st
+        .browse
+        .shown
+        .iter()
+        .map(|&i| monogram(&st.entries[i].title))
+        .collect();
+    skin::set(ui, "monograms", skin::strings(&monograms));
     let folders = st.folders.as_ref();
     let status = if !st.browse.shown.is_empty() {
         ""
@@ -3726,6 +3744,14 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monograms_are_the_first_two_words_initials() {
+        assert_eq!(monogram("Super Mario Land"), "SM");
+        assert_eq!(monogram("libbet"), "L");
+        assert_eq!(monogram("007 - The World is Not Enough"), "0T");
+        assert_eq!(monogram("  "), "");
+    }
 
     #[test]
     fn form_factor_follows_the_window_unless_the_config_says() {
