@@ -19,7 +19,7 @@ component LibraryCard inherits Card {
     in property <Game> game;
     callback clicked;
     radius: 16px;
-    property <string> code: game.system == "Game Boy" ? "GB" : game.system == "Game Boy Color" ? "GBC" : game.system;
+    property <string> code: Theme.system-code(game.system);
     VerticalLayout {
         padding: 7px;
         padding-bottom: 10px;
@@ -134,9 +134,6 @@ component SidebarEntry inherits Rectangle {
     pure function special(s: string) -> bool {
         s == "All" || s == "Recently played" || s == "Favourites"
     }
-    pure function code-of(s: string) -> string {
-        s == "Game Boy" ? "GB" : s == "Game Boy Color" ? "GBC" : s == "Game Boy Advance" ? "GBA" : s
-    }
     property <int> system-count: root.systems.length - (root.systems.length > 0 ? 1 : 0)
         - (root.systems.length > 1 && root.systems[1] == "Recently played" ? 1 : 0)
         - ((root.systems.length > 1 && root.systems[1] == "Favourites") || (systems.length > 2 && systems[2] == "Favourites") ? 1 : 0);
@@ -196,7 +193,7 @@ component SidebarEntry inherits Rectangle {
                         width: parent.width;
                         label: s;
                         count: i < root.system-counts.length ? root.system-counts[i] : "";
-                        dot: Theme.hsl(Theme.system-hue(root.code-of(s)), 70%, 62%);
+                        dot: Theme.hsl(Theme.system-hue(Theme.system-code(s)), 70%, 62%);
                         on: i == root.system-filter;
                         clicked => { root.system-clicked(i); }
                     }
@@ -300,7 +297,7 @@ component SidebarEntry inherits Rectangle {
                     border-width: i == root.system-filter ? 0px : 1px;
                     border-color: Theme.line;
                     chip-text := Text {
-                        text: s == "All" ? "All games" : root.code-of(s);
+                        text: s == "All" ? "All games" : Theme.system-code(s);
                         color: i == root.system-filter ? #FFFFFF : Theme.text;
                         font-size: 13px;
                         font-weight: 600;
@@ -383,9 +380,10 @@ component SidebarEntry inherits Rectangle {
                 alignment: start;
                 if root.games.length > 0 : Hint { button: "A"; label: "Play"; }
                 Hint { button: "Y"; label: "Search"; }
-                Hint { button: "X"; label: "System"; }
-                if !root.compact : Hint { button: "Select"; label: "Grid / list"; }
-                if !root.compact : Hint { button: "L / R"; label: "Letter"; }
+                // Only what does something: no filter choices or games, no hint.
+                if root.systems.length > 1 : Hint { button: "X"; label: "System"; }
+                if root.games.length > 0 && !root.compact : Hint { button: "Select"; label: "Grid / list"; }
+                if root.games.length > 0 && !root.compact : Hint { button: "L / R"; label: "Letter"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "R2"; label: "Favourite"; }
                 if root.can-open-files : Hint { button: "O"; label: "Open file"; }
             }

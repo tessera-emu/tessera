@@ -56,7 +56,7 @@ pub use tessera_session::Paths;
 
 use browse::Browse;
 use game_pass::GamePass;
-use library::Entry;
+use library::{Entry, system_code, system_maker};
 use pacing::FrameClock;
 use played::Played;
 
@@ -402,6 +402,8 @@ struct State {
     all_games_clicked: bool,
     /// The TV home: a game tapped (its place in the row), or -1 for Systems.
     tv_clicked: Option<i32>,
+    /// The search screen's scope button was tapped.
+    search_scope_clicked: bool,
     /// The search screen: the on-screen key in focus, a tapped key, and the
     /// screen to go back to.
     search_key: usize,
@@ -628,6 +630,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         maker_clicked: None,
         all_games_clicked: false,
         tv_clicked: None,
+        search_scope_clicked: false,
         search_key: 0,
         search_key_clicked: None,
         search_from: Screen::Systems,
@@ -881,6 +884,11 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
     let st = state.clone();
     let _ = ui.set_callback("all-games-clicked", move |_| {
         st.borrow_mut().all_games_clicked = true;
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("search-scope-clicked", move |_| {
+        st.borrow_mut().search_scope_clicked = true;
         Value::Void
     });
     let st = state.clone();
@@ -1848,23 +1856,6 @@ fn filter_counts(st: &State) -> Vec<usize> {
         .collect()
 }
 
-/// A system's short code and maker, by the name the library gives it.
-// ponytail: two systems; SystemInfo gets a code, maker and hue with the next one.
-fn system_code(name: &str) -> &str {
-    match name {
-        "Game Boy" => "GB",
-        "Game Boy Color" => "GBC",
-        other => other,
-    }
-}
-fn system_maker(name: &str) -> &'static str {
-    if name.starts_with("Game Boy") {
-        "Nintendo"
-    } else {
-        ""
-    }
-}
-
 /// One system on the systems screen: its name, how many games, and the
 /// stems of up to three of them played most recently.
 struct SystemCard {
@@ -2112,6 +2103,39 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
 /// results, B goes back. A keyboard types straight into the field: Enter
 /// goes to the results, and Backspace deletes rather than going back.
 fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], frame: &InputFrame) {
+    // The scope: the button, or LB / RB, steps through All systems and each
+    // system the library holds.
+    let step =
+        if std::mem::take(&mut st.search_scope_clicked) || actions.contains(&NavAction::NextPage) {
+            1
+        } else if actions.contains(&NavAction::PrevPage) {
+            -1
+        } else {
+            0
+        };
+    if step != 0 {
+        let mut scopes: Vec<Option<String>> = vec![None];
+        scopes.extend(
+            library::SYSTEMS
+                .iter()
+                .filter(|s| st.entries.iter().any(|e| e.system == s.0))
+                .map(|s| Some(s.0.to_string())),
+        );
+        let at = scopes
+            .iter()
+            .position(|s| *s == st.browse.system)
+            .unwrap_or(0) as isize;
+        let next = (at + step).rem_euclid(scopes.len() as isize) as usize;
+        st.browse.system = scopes[next].clone();
+        st.browse.filter = 0;
+        st.selected = 0;
+        skin::set(
+            ui,
+            "library-system",
+            Value::String(st.browse.system.clone().unwrap_or_default().into()),
+        );
+        show_search(st, ui);
+    }
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
     let mut typed: Option<usize> = st.search_key_clicked.take();
     let mut edited = false;
@@ -4468,6 +4492,15 @@ fn settings_input(
         reset_system_row(st, &page, st.settings_item);
         changed = true;
     }
+    // The General, Video and Audio rows go back to config.toml's defaults.
+    if reset
+        && matches!(current_page(st), SettingsPage::Options(_))
+        && settings_sub_page(st, st.settings_item).is_none()
+        && let Some(entry) = settings_entries(st).get(st.settings_item).copied()
+    {
+        reset_setting(st, ui, entry);
+        changed = true;
+    }
     if reset
         && let Some(page) = &page
         && let Some(BindRow::Bind(row)) = page.rows.get(st.settings_item)
@@ -4749,6 +4782,29 @@ fn rebuild_mapper(st: &mut State) {
 }
 
 /// Change a setting a step, save it, and put it into effect.
+/// Put a General, Video or Audio setting back to its default. A choice is
+/// stepped to it, so whatever a change sets off (a skin, the window) happens.
+fn reset_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entry) {
+    let want = (entry.get)(&Config::default());
+    let start = (entry.get)(&st.config);
+    if start == want {
+        return;
+    }
+    if matches!(entry.kind, tessera_core::SettingKind::Choice(_)) {
+        // ponytail: steps at most 64 choices; enough for every list today.
+        for _ in 0..64 {
+            change_setting(st, ui, entry, true);
+            let now = (entry.get)(&st.config);
+            if now == want || now == start {
+                break;
+            }
+        }
+    } else {
+        (entry.set)(&mut st.config, &want);
+        setting_changed(st, ui, entry);
+    }
+}
+
 fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entry, forward: bool) {
     match entry.key {
         // These have more to do than store the value.

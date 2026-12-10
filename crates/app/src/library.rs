@@ -271,8 +271,24 @@ struct Known {
     game: Option<(&'static str, Id)>,
 }
 
-/// The system names [`Known`] can hold.
-const SYSTEMS: [&str; 2] = ["Game Boy", "Game Boy Color"];
+/// The systems the library knows: the name it shows (No-Intro's), the short
+/// code on badges, and the maker. The skins' `Theme.system-code` and
+/// `Theme.system-maker` (tokens.slint) hold the same table for the skin.
+pub const SYSTEMS: [(&str, &str, &str); 2] = [
+    ("Game Boy", "GB", "Nintendo"),
+    ("Game Boy Color", "GBC", "Nintendo"),
+];
+
+/// A system's short code, by the name the library gives it: the name itself
+/// for one not in [`SYSTEMS`].
+pub fn system_code(name: &str) -> &str {
+    SYSTEMS.iter().find(|s| s.0 == name).map_or(name, |s| s.1)
+}
+
+/// A system's maker, by the name the library gives it; "" if unknown.
+pub fn system_maker(name: &str) -> &'static str {
+    SYSTEMS.iter().find(|s| s.0 == name).map_or("", |s| s.2)
+}
 
 /// How many threads read games at once.
 const READERS: usize = 4;
@@ -694,7 +710,7 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
                     header_title: title.to_string(),
                     dat_name: (!dat_name.is_empty()).then(|| dat_name.to_string()),
                 };
-                Some((SYSTEMS.into_iter().find(|s| *s == system)?, id))
+                Some((SYSTEMS.iter().find(|s| s.0 == system)?.0, id))
             };
             let k = Known {
                 size: size.parse().ok()?,

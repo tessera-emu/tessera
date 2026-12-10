@@ -182,7 +182,8 @@ to slot 2"), `pause` for "Paused", or empty.
 | `tv-item` | `int` | no | The one in focus: Left and Right move, A plays it, LB goes to the systems, RB to every game, Y searches, Menu opens the settings. |
 | `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped, or `-1` for its Systems tab. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done. |
-| `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. |
+| `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. LB / RB step through All systems and each system the library holds. |
+| `search-scope-clicked` | callback | no | The scope control was tapped: the next scope. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
 | `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |

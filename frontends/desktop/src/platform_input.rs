@@ -132,6 +132,11 @@ impl InputSource for DesktopInput {
                 sdl3::event::Event::GamepadRemoved { which, .. } => {
                     self.disconnected.extend(self.pads.gamepad_removed(which));
                 }
+                // SDL turns SIGTERM and SIGINT into this: quit as the window's
+                // close button does, so the game's state is saved.
+                sdl3::event::Event::Quit { .. } => {
+                    let _ = slint::quit_event_loop();
+                }
                 _ => {}
             }
         }

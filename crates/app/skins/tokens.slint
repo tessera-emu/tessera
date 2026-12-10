@@ -101,6 +101,15 @@ export global Theme {
         hsv(h, v == 0 ? 0 : 2 * (1 - l / v), v)
     }
 
+    // A system's short code and maker, by the name the library gives it (the
+    // same table as SYSTEMS in library.rs); an unknown system keeps its name.
+    public pure function system-code(name: string) -> string {
+        name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name
+    }
+    public pure function system-maker(name: string) -> string {
+        name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" ? "Nintendo" : ""
+    }
+
     // The hue of each system (HANDOFF.md), by the short code.
     public pure function system-hue(code: string) -> float {
         code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0

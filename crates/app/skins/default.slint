@@ -299,7 +299,7 @@ component Mosaic inherits Rectangle {
 // The system tag on a card: GB, GBC.
 component SystemTag inherits Rectangle {
     in property <string> system;
-    property <string> code: system == "Game Boy" ? "GB" : system == "Game Boy Color" ? "GBC" : system;
+    property <string> code: Theme.system-code(system);
     horizontal-stretch: 0;
     width: tag.preferred-width;
     height: tag.preferred-height;
@@ -326,7 +326,7 @@ component GameCard inherits Card {
     in property <bool> purple;         // one system's games (SystemGames.dc.html): the purple look
     in property <string> monogram;     // the initials on its mosaic
     in property <int> index;
-    property <string> code: game.system == "Game Boy" ? "GB" : game.system == "Game Boy Color" ? "GBC" : game.system;
+    property <string> code: Theme.system-code(game.system);
     callback clicked;
     grow: !purple;
     radius: 16px;
@@ -644,6 +644,7 @@ export component App inherits Window {
     in property <int> search-key;             // the search screen's on-screen key in focus
     in property <string> search-scope;        // what it searches: "All systems", or a system
     callback search-key-clicked(int);         // an on-screen key was tapped (40 Space, 41 Delete, 42 Clear, 43 Done)
+    callback search-scope-clicked;            // the scope button: the next scope
     in property <int> menu-item;
     in property <string> game-title;
     in property <string> game-system;      // the game's system, as the library names it
@@ -717,17 +718,13 @@ export component App inherits Window {
     // The Hotkeys tab.
     property <bool> hotkeys-page: settings-title == "" && settings-page < settings-pages.length
         && settings-pages[settings-page] == "Hotkeys";
+    // The General, Video and Audio tabs: X puts a row back to its default.
+    property <bool> options-page: settings-title == "" && settings-page < settings-pages.length
+        && (settings-pages[settings-page] == "General" || settings-pages[settings-page] == "Video"
+            || settings-pages[settings-page] == "Audio");
     // The Systems tab's list of systems.
     property <bool> systems-tab: settings-title == "" && settings-page < settings-pages.length
         && settings-pages[settings-page] == "Systems";
-    // A system's maker from its name.
-    pure function system-maker(name: string) -> string {
-        name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" ? "Nintendo" : ""
-    }
-    // A system's short code from its name, for its badge.
-    pure function system-code(name: string) -> string {
-        name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name
-    }
 
     // General > Theme: dark, light, or the system's ("system").
     in property <string> theme;
@@ -808,7 +805,12 @@ export component App inherits Window {
                         }
                     }
                 }
-                if !root.lib-compact : Button { label: search-scope; icon: "chevron-down"; y: (parent.height - self.height) / 2; }
+                if !root.lib-compact : Button {
+                    label: search-scope;
+                    icon: "chevron-down";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.search-scope-clicked(); }
+                }
             }
             // The first results; Start or Done shows them all.
             Rectangle {
@@ -846,7 +848,7 @@ export component App inherits Window {
                                     image-rendering: pixelated;
                                 }
                                 if game.thumb.width == 0 : Placeholder {
-                                    hue: Theme.system-hue(root.system-code(game.system));
+                                    hue: Theme.system-hue(Theme.system-code(game.system));
                                     label: game.monogram;
                                     label-size: root.lib-compact ? 28px : 40px;
                                 }
@@ -909,6 +911,7 @@ export component App inherits Window {
             Hint { button: "X"; label: "Delete"; }
             Hint { button: "Y"; label: "Space"; }
             Hint { button: "Start"; label: "Go to results"; }
+            if !root.lib-compact : Hint { button: "LB / RB"; label: "Scope"; }
             Hint { button: "B"; label: "Back"; }
             if !root.lib-compact && root.can-open-files : Text {
                 horizontal-stretch: 1;
@@ -944,7 +947,7 @@ export component App inherits Window {
                 opacity: 0.85;
             }
             if hero.thumb.width == 0 : Placeholder {
-                hue: Theme.system-hue(hero.system == "Game Boy" ? "GB" : hero.system == "Game Boy Color" ? "GBC" : hero.system);
+                hue: Theme.system-hue(Theme.system-code(hero.system));
                 label: hero.monogram;
                 label-size: 280px * u;
             }
@@ -1091,7 +1094,7 @@ export component App inherits Window {
                                 image-rendering: pixelated;
                             }
                             if g.thumb.width == 0 : Placeholder {
-                                hue: Theme.system-hue(g.system == "Game Boy" ? "GB" : g.system == "Game Boy Color" ? "GBC" : g.system);
+                                hue: Theme.system-hue(Theme.system-code(g.system));
                                 label: g.monogram;
                                 label-size: 80px * u;
                             }
@@ -1289,8 +1292,8 @@ export component App inherits Window {
                     width: 44px;
                     height: 44px;
                     border-radius: 10px;
-                    hue: Theme.system-hue(root.system-code(library-system));
-                    label: root.system-code(library-system);
+                    hue: Theme.system-hue(Theme.system-code(library-system));
+                    label: Theme.system-code(library-system);
                     label-size: 15px;
                     label-lightness: 66%;
                 }
@@ -1504,9 +1507,10 @@ export component App inherits Window {
                 if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 Hint { button: "Y"; label: "Search"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                Hint { button: "X"; label: "System"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                // Only what does something: no filter choices or games, no hint.
+                if systems.length > 1 : Hint { button: "X"; label: "System"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favourite"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 if can-add-folders : Hint { button: "Start"; label: "Add folder"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 if can-open-files : Hint { button: "O"; label: "Open file"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
@@ -1794,8 +1798,8 @@ export component App inherits Window {
                     width: 44px;
                     height: 44px;
                     border-radius: 10px;
-                    hue: Theme.system-hue(root.system-code(settings-title));
-                    label: root.system-code(settings-title);
+                    hue: Theme.system-hue(Theme.system-code(settings-title));
+                    label: Theme.system-code(settings-title);
                     label-size: 15px;
                     label-lightness: 66%;
                 }
@@ -1974,7 +1978,7 @@ export component App inherits Window {
                         kind: row.kind;
                         choices: row.choices;
                         chips: row.chips;
-                        badge: root.systems-tab ? root.system-code(row.label) : "";
+                        badge: root.systems-tab ? Theme.system-code(row.label) : "";
                         selected: i == settings-item;
                         clicked => { root.settings-row-clicked(i); }
                         step(forward) => { root.settings-step(i, forward); }
@@ -2023,7 +2027,7 @@ export component App inherits Window {
                         // The Systems list: the system's maker over its name,
                         // and its state under the help.
                         if root.systems-tab : Text {
-                            text: root.system-maker(settings-item < settings-rows.length ? settings-rows[settings-item].label : "");
+                            text: Theme.system-maker(settings-item < settings-rows.length ? settings-rows[settings-item].label : "");
                             color: Theme.muted;
                             font-size: 13px;
                             font-weight: 600;
@@ -2062,7 +2066,7 @@ export component App inherits Window {
             width: parent.width - 64px;
             height: 52px;
             Hint { button: "A"; label: root.systems-tab ? "Open" : "Change"; }
-            if settings-section >= 0 || root.hotkeys-page : Hint { button: "X"; label: "Default"; }
+            if settings-section >= 0 || root.hotkeys-page || root.options-page : Hint { button: "X"; label: "Default"; }
             if settings-section >= 0 : Hint { button: "Y"; label: settings-section == 0 ? "Controls" : "Options"; }
             Hint { button: "LB / RB"; label: "Pages"; }
             Hint { button: "B"; label: settings-back-label == "" ? "Back" : settings-back-label; }
