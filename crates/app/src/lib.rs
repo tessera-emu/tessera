@@ -951,10 +951,14 @@ fn hook_rendering(
             (slint::RenderingState::BeforeRendering, _) => {
                 // A skin on its way out draws nothing of the game.
                 let ui = current.try_borrow().ok().map(|c| c.clone_strong());
+                // macOS can draw synchronously while the state is in use (a
+                // window resize inside the input tick): skip this frame's
+                // hook then rather than panic; the next frame runs it.
                 if let (Some(pass), Some(ui)) = (pass.as_mut(), ui)
-                    && st.borrow().skin_generation == generation
+                    && let Ok(mut st) = st.try_borrow_mut()
+                    && st.skin_generation == generation
                 {
-                    frame_hook(&mut st.borrow_mut(), &ui, pass);
+                    frame_hook(&mut st, &ui, pass);
                 }
             }
             (slint::RenderingState::RenderingTeardown, _) => {
