@@ -328,6 +328,10 @@ Each new system should only need its emulation code plus its descriptor,
 settings schema, memory map and (optionally) debugger panels. The app,
 skins and on-screen gamepad pick it up from those.
 
+What the GPU-heavy systems (Xbox 360, PS3, Wii U, PS2, GameCube/Wii,
+Switch, Vita) will take, and the architecture changes Tessera needs first:
+[heavy-systems-research.md](heavy-systems-research.md) (2026-12-10).
+
 First, with the Game Boy finished: delete `prototypes/` and drop CI's
 `--exclude` lists for them.
 
