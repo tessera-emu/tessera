@@ -1395,7 +1395,8 @@ fn library_input(
     };
     let mut events = std::mem::take(&mut st.library_events);
     let mut jump = None;
-    if fresh("Pad:Start") {
+    // Start adds a folder on Android, and anywhere while there are no games.
+    if fresh("Pad:Start") && (st.folders.can_add() || st.entries.is_empty()) {
         events.push(LibraryEvent::AddFolder);
     }
     if fresh("Pad:Back") || fresh("Key:V") {
@@ -1457,9 +1458,8 @@ fn library_input(
     for ev in events {
         match ev {
             LibraryEvent::AddFolder => {
-                if st.folders.can_add() {
-                    log::info!("asking for a game folder");
-                    st.folders.add_folder();
+                if can_add_game_folder(st) {
+                    change_folder_row(st, FolderRow::AddGames);
                 }
             }
             LibraryEvent::System(i) if i < st.browse.systems.len() => {
@@ -3500,6 +3500,12 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
     }
 }
 
+/// Whether the player can add a game folder from inside Tessera: Android's
+/// folder picker, or the desktop's open dialog.
+fn can_add_game_folder(st: &State) -> bool {
+    st.folders.can_add() || st.cli_dirs.is_some() && st.pick_folder.is_some()
+}
+
 /// A or a click on a Folders row.
 fn change_folder_row(st: &mut State, row: FolderRow) {
     st.confirm_delete = false;
@@ -4992,14 +4998,12 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
     } else if st.scan.is_some() {
         "Looking for games…"
     } else if folders.folder_count() > 0 {
-        "No games in the game folders yet."
-    } else if folders.can_add() {
-        "Choose the folder your games are in."
+        "There are no games in your game folders yet. Add games to them, or add another folder."
     } else {
-        "No game folders. List them under roms in config.toml, or pass them on the command line."
+        "Add the folder your games are in. Tessera looks in the folders inside it too."
     };
     skin::set(ui, "library-status", Value::String(status.into()));
-    skin::set(ui, "can-add-folders", Value::Bool(folders.can_add()));
+    skin::set(ui, "can-add-folders", Value::Bool(can_add_game_folder(st)));
     skin::set(ui, "can-open-files", Value::Bool(st.pick_file.is_some()));
     skin::set(ui, "systems", skin::strings(&st.browse.systems));
     skin::set(ui, "system-filter", Value::Number(st.browse.filter as f64));

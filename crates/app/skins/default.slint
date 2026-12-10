@@ -173,7 +173,7 @@ component EmptyLibrary inherits VerticalLayout {
         alignment: center;
         spacing: 12px;
         padding-top: 6px;
-        if root.can-add : Button { label: "Add folder"; primary: true; clicked => { root.add-folder(); } }
+        if root.can-add : Button { label: "Add game folder"; primary: true; clicked => { root.add-folder(); } }
         if root.can-open : Button { label: "Open file"; clicked => { root.open-file(); } }
     }
 }
