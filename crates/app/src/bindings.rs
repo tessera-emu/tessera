@@ -321,6 +321,11 @@ impl Capture {
             .filter(|c| c.starts_with("Key:") || c.starts_with("Pad:"))
         {
             if !self.ignore.contains(*code) && !self.pressed.iter().any(|p| p == code) {
+                // Esc gives up instead: pressed to back out, it would
+                // otherwise become the binding.
+                if *code == "Key:Escape" {
+                    return Some(Captured::Cancelled);
+                }
                 self.pressed.push(code.to_string());
             }
         }
@@ -453,5 +458,12 @@ mod tests {
         let mut cap = Capture::new(0, [], t0);
         assert_eq!(cap.seconds_left(at(1500)), 4);
         assert_eq!(cap.update([], at(5000)), Some(Captured::Cancelled));
+
+        // Esc backs out rather than being bound.
+        let mut cap = Capture::new(0, [], t0);
+        assert_eq!(
+            cap.update(["Key:Escape"], at(100)),
+            Some(Captured::Cancelled)
+        );
     }
 }

@@ -3066,7 +3066,7 @@ fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (Strin
                 Some(cap) => format!(
                     "Press a key to change {}'s keyboard binding, or a controller button to \
                      change the controller's; the other one stays. Two together make a combo. \
-                     Stops in {} s if nothing is pressed.",
+                     Esc cancels; so does pressing nothing for {} s.",
                     row.label,
                     cap.seconds_left(now)
                 ),
