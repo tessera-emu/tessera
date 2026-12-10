@@ -482,7 +482,9 @@ export component App inherits Window {
                     property <int> sel: root.selected;
                     // Room at the sides for the selected card's growth and glow, and the scrollbar.
                     property <length> inset: 10px;
-                    property <length> card-w: (self.visible-width - 2 * inset - (columns - 1) * root.lib-gap) / columns;
+                    // From the window's width, not the list's: the list has none in
+                    // its first layout, and tiny rows then make it create them all.
+                    property <length> card-w: max(100px, (root.width - 2 * root.lib-pad - 2 * inset - (columns - 1) * root.lib-gap) / columns);
                     property <length> row-h: library-view == 1 ? 66px : (card-w - 16px) * 0.9 + 50px + root.lib-gap;
                     property <int> rows: ceil(games.length / columns);
                     // No `animate content-y`: while it runs, Slint re-instantiates
