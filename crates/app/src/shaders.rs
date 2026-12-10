@@ -15,6 +15,45 @@ use librashader::preprocess::ShaderSource;
 use librashader::presets::{ShaderFeatures, ShaderPreset};
 use tessera_session::Config;
 
+mod bundled {
+    include!(concat!(env!("OUT_DIR"), "/bundled_shaders.rs"));
+}
+
+/// What the bundled shaders' marker file is called: the set's version,
+/// then the files written, one a line.
+const MARKER: &str = ".bundled";
+
+/// Write the shaders that come with Tessera into `dir`, unless this set is
+/// there already. Files of an earlier set that this one hasn't are removed;
+/// nothing else in the folder is touched.
+pub fn install_bundled(dir: &Path) -> std::io::Result<bool> {
+    install(dir, bundled::FILES, bundled::VERSION)
+}
+
+fn install(dir: &Path, files: &[(&str, &[u8])], version: &str) -> std::io::Result<bool> {
+    let marker = dir.join(MARKER);
+    let old = std::fs::read_to_string(&marker).unwrap_or_default();
+    let mut lines = old.lines();
+    if lines.next() == Some(version) {
+        return Ok(false);
+    }
+    for gone in lines.filter(|l| !files.iter().any(|(p, _)| p == l)) {
+        let _ = std::fs::remove_file(dir.join(gone));
+    }
+    let mut list = format!("{version}\n");
+    for (rel, bytes) in files {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, bytes)?;
+        list += rel;
+        list.push('\n');
+    }
+    std::fs::write(marker, list)?;
+    Ok(true)
+}
+
 /// The setting's key; parameters are `shader.<id>`.
 pub const KEY: &str = "shader";
 const PARAM_PREFIX: &str = "shader.";
@@ -148,7 +187,10 @@ fn declared(path: &Path, out: &mut Vec<String>, depth: u32) {
             }
         } else if let Some(rest) = line.strip_prefix("#include ")
             && depth < 16
-            && let Some(name) = rest.trim().strip_prefix('"').and_then(|r| r.split('"').next())
+            && let Some(name) = rest
+                .trim()
+                .strip_prefix('"')
+                .and_then(|r| r.split('"').next())
             && let Some(dir) = path.parent()
         {
             declared(&dir.join(name), out, depth + 1);
@@ -430,17 +472,50 @@ void main() {}
 ",
         )
         .unwrap();
-        std::fs::write(d.join("p.slangp"), "shaders = 1
+        std::fs::write(
+            d.join("p.slangp"),
+            "shaders = 1
 shader0 = a.slang
 parameters = \"ALPHA\"
 ALPHA = 0.5
-").unwrap();
+",
+        )
+        .unwrap();
         let p = params(&d.join("p.slangp")).unwrap();
         let ids: Vec<_> = p.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["ZED", "ALPHA"]);
         assert_eq!(p[0].label, "Zed");
         assert_eq!(p[1].default, 0.5, "the preset's value");
         assert_eq!((p[0].min, p[0].max, p[0].step), (0.0, 2.0, 0.5));
+    }
+
+    #[test]
+    fn bundled_shaders_install_once_and_replace_their_old_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::write(d.join("mine.slangp"), "").unwrap();
+        let v1: &[(&str, &[u8])] = &[("crt/a.slangp", b"1"), ("crt/old.slang", b"x")];
+        assert!(install(d, v1, "v1").unwrap());
+        assert!(!install(d, v1, "v1").unwrap(), "already there");
+        let v2: &[(&str, &[u8])] = &[("crt/a.slangp", b"2")];
+        assert!(install(d, v2, "v2").unwrap());
+        assert_eq!(std::fs::read(d.join("crt/a.slangp")).unwrap(), b"2");
+        assert!(!d.join("crt/old.slang").exists(), "the old set's file goes");
+        assert!(d.join("mine.slangp").exists(), "the user's stay");
+    }
+
+    #[test]
+    fn the_bundled_set_loads_as_presets() {
+        let dir = tempfile::tempdir().unwrap();
+        install_bundled(dir.path()).unwrap();
+        let found = find(dir.path());
+        assert!(
+            found.contains(&"crt/zfast-crt.slangp".to_string()),
+            "{found:?}"
+        );
+        for rel in &found {
+            params(&dir.path().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        }
     }
 
     #[test]

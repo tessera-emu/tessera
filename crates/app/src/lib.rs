@@ -446,6 +446,14 @@ pub fn run(mut platform: Platform) -> Result<()> {
     // The skin: one given at launch, or the one chosen in the settings.
     let _ = std::fs::create_dir_all(&platform.paths.skins);
     let skins = skin::find(&platform.paths.skins);
+    match shaders::install_bundled(&platform.paths.shaders) {
+        Ok(true) => log::info!(
+            "shaders: bundled set written to {}",
+            platform.paths.shaders.display()
+        ),
+        Ok(false) => {}
+        Err(e) => log::warn!("shaders: cannot write the bundled set: {e}"),
+    }
     let shader_names = shaders::find(&platform.paths.shaders);
     let mut skin_source = match (&platform.skin, &config.general.skin) {
         (SkinSource::BuiltIn, Some(name)) => skin_named(&skins, Some(name)).unwrap_or_else(|| {

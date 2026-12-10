@@ -141,3 +141,8 @@ If you'd like to support Tessera's development, you can do so on
 
 Tessera ships no BIOS, firmware, keys or games. Users supply dumps of
 hardware and software they own.
+
+The shaders that come with Tessera are RetroArch presets by their
+authors, from [libretro/slang-shaders](https://github.com/libretro/slang-shaders);
+see [crates/app/shaders/CREDITS.md](crates/app/shaders/CREDITS.md) for who
+wrote each and under which licence.
