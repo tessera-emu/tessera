@@ -1719,8 +1719,9 @@ fn monogram(title: &str) -> String {
         .collect()
 }
 
-/// A notice's icon: a check for something done, pause bars for "Paused",
-/// none for the rest (a controller connected, an error).
+/// A notice's icon: a check for something done, pause bars for "Paused", an
+/// alert for something that went wrong ("Could not start…", "Save
+/// failed"), none for the rest (a controller connected).
 // ponytail: by the notice's words; contract v2's toast kinds replace this.
 fn toast_icon(text: &str) -> &'static str {
     if text.starts_with("Saved to slot")
@@ -1731,6 +1732,11 @@ fn toast_icon(text: &str) -> &'static str {
         "check"
     } else if text == "Paused" {
         "pause"
+    } else if text.starts_with("Could not")
+        || text.contains(" failed")
+        || text.ends_with("isn't in the skins folder any more")
+    {
+        "alert"
     } else {
         ""
     }
@@ -1749,9 +1755,10 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
             None if done => refresh_library(st, ui, selected_location(st)),
             None => {}
         }
-        // The systems and their counts follow the library.
+        // The systems and their counts follow the library; with none left
+        // (the folders hold no games) the library says what to do.
         if st.screen == Screen::Systems {
-            show_systems(st, ui);
+            show_systems_screen(st, ui);
         }
     } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
         st.folders_checked = now;
@@ -5054,6 +5061,15 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_get_their_icons() {
+        assert_eq!(toast_icon("Saved to slot 2"), "check");
+        assert_eq!(toast_icon("Paused"), "pause");
+        assert_eq!(toast_icon("Could not start Tetris"), "alert");
+        assert_eq!(toast_icon("Save failed: disk full"), "alert");
+        assert_eq!(toast_icon("Xbox Controller connected"), "");
+    }
 
     #[test]
     fn the_search_keyboard_moves_as_drawn() {

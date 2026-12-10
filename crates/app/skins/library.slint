@@ -355,11 +355,12 @@ component SidebarEntry inherits Rectangle {
                         }
                     }
                 }
-                if root.games.length == 0 : Text {
-                    x: 0; y: 24px;
-                    width: parent.width;
-                    text: root.library-status;
-                    color: Theme.muted; font-size: 20px; wrap: word-wrap;
+                if root.games.length == 0 : EmptyLibrary {
+                    status: root.library-status;
+                    can-add: root.can-add-folders;
+                    can-open: root.can-open-files;
+                    add-folder => { root.add-folder-clicked(); }
+                    open-file => { root.open-file-clicked(); }
                 }
             }
         }

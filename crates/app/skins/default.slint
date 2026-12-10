@@ -137,6 +137,47 @@ component SlotCard inherits Card {
     TouchArea { clicked => { root.clicked(); } }
 }
 
+// The library with nothing to show: the first run (no folders yet), a
+// scan still looking, folders with no games, or a filter or search that
+// lets nothing through. What to do next, and the buttons to do it.
+component EmptyLibrary inherits VerticalLayout {
+    in property <string> status;          // Tessera's `library-status`
+    in property <bool> can-add;
+    in property <bool> can-open;
+    callback add-folder;
+    callback open-file;
+    property <bool> filtered: status == "No games match.";
+    property <bool> looking: status == "Looking for games…";
+    alignment: center;
+    spacing: 14px;
+    if !root.filtered : HorizontalLayout {
+        alignment: center;
+        Logo { size: 72px; }
+    }
+    Text {
+        text: root.looking ? "Looking for games" : root.filtered ? "No games match" : "No games yet";
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-weight: 700;
+        font-size: 28px;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: root.filtered ? "Try another filter, or fewer letters in the search." : root.status;
+        color: Theme.muted;
+        font-size: 15px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if !root.filtered && !root.looking && (root.can-add || root.can-open) : HorizontalLayout {
+        alignment: center;
+        spacing: 12px;
+        padding-top: 6px;
+        if root.can-add : Button { label: "Add folder"; primary: true; clicked => { root.add-folder(); } }
+        if root.can-open : Button { label: "Open file"; clicked => { root.open-file(); } }
+    }
+}
+
 // --- The library (Main.dc.html, "Midnight Mosaic") ---------------------
 
 // A button in the library's top bar: "Open file", or a square icon button.
@@ -561,7 +602,8 @@ component SettingsColumn inherits Rectangle {
 }
 
 export component App inherits Window {
-    title: "Tessera";
+    // The window's title: the game being played, then Tessera.
+    title: (screen == 1 || screen == 2) && game-title != "" ? game-title + " · Tessera" : "Tessera";
     in property <bool> borderless;        // no title bar or border (desktop)
     no-frame: borderless;
     preferred-width: 1280px;
@@ -1252,11 +1294,12 @@ export component App inherits Window {
                         }
                     }
                 }
-                if games.length == 0 : Text {
-                    x: 0; y: 24px;
-                    width: parent.width;
-                    text: library-status;
-                    color: Theme.library-muted; font-size: 20px; wrap: word-wrap;
+                if games.length == 0 : EmptyLibrary {
+                    status: library-status;
+                    can-add: can-add-folders;
+                    can-open: can-open-files;
+                    add-folder => { root.add-folder-clicked(); }
+                    open-file => { root.open-file-clicked(); }
                 }
             }
             HorizontalLayout {
