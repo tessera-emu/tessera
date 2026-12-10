@@ -733,6 +733,14 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
             }
             _ => None,
         }),
+        ("settings-choice", |args| {
+            match (args.first(), args.get(1)) {
+                (Some(Value::Number(i)), Some(Value::Number(c))) => {
+                    Some(SettingsEvent::Choose(*i as usize, *c as usize))
+                }
+                _ => None,
+            }
+        }),
     ] {
         let st = state.clone();
         let _ = ui.set_callback(name, move |args| {
@@ -1918,6 +1926,8 @@ enum SettingsEvent {
     Select(usize),
     /// Change entry `.0` a step forward (or back).
     Step(usize, bool),
+    /// Set entry `.0` to its choice `.1` (a segmented control's tap).
+    Choose(usize, usize),
 }
 
 /// A page of the settings screen: settings to step through, or bindings.
@@ -3054,15 +3064,56 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
             (values, help.to_string())
         }
     };
+    let (kinds, choices) = settings_kinds(st, &rows);
     skin::set(ui, "settings-page", Value::Number(st.settings_page as f64));
     skin::set(
         ui,
         "settings-rows",
         Value::Model(ModelRc::new(VecModel::from(rows))),
     );
+    skin::set(ui, "settings-kinds", skin::strings(&kinds));
+    let choices: Vec<Value> = choices.iter().map(|c| skin::strings(c)).collect();
+    skin::set(
+        ui,
+        "settings-choices",
+        Value::Model(ModelRc::new(VecModel::from(choices))),
+    );
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
     skin::set(ui, "settings-help", Value::String(help.into()));
     skin::set(ui, "settings-preview", Value::Bool(previewing_shader(st)));
+}
+
+/// How the skin should draw each row's value, and the choices of those it
+/// draws as a segmented control: "toggle", "choice" (up to three choices),
+/// "step" (‹ value ›) or "" (a value to open or act on).
+fn settings_kinds(st: &State, rows: &[Value]) -> (Vec<String>, Vec<Vec<String>>) {
+    let general = binding_page(st).is_none()
+        && !matches!(
+            current_page(st),
+            SettingsPage::Folders | SettingsPage::GetShaders
+        )
+        && system_settings_page(st).is_none();
+    if general {
+        return settings_entries(st)
+            .iter()
+            .map(|e| match e.kind {
+                tessera_core::SettingKind::Toggle => ("toggle".to_string(), Vec::new()),
+                // Choices known only at run time (skins, audio devices) list none here.
+                tessera_core::SettingKind::Choice(c) if (2..=3).contains(&c.len()) => (
+                    "choice".to_string(),
+                    c.iter().map(|&(_, label)| label.to_string()).collect(),
+                ),
+                _ => ("step".to_string(), Vec::new()),
+            })
+            .unzip();
+    }
+    rows.iter()
+        .map(|r| {
+            let steps =
+                matches!(r, Value::Struct(s) if s.get_field("steps") == Some(&Value::Bool(true)));
+            (if steps { "step" } else { "" }.to_string(), Vec::new())
+        })
+        .unzip()
 }
 
 /// The selected setting is a shader one for the game being played: the
@@ -3198,6 +3249,22 @@ fn settings_input(
                     }
                 }
             },
+            // Only the General, Video and Audio pages offer choices to tap.
+            SettingsEvent::Choose(i, c) => {
+                if let Some(entry) = settings_entries(st).get(i).copied()
+                    && let tessera_core::SettingKind::Choice(choices) = entry.kind
+                    && let Some(&(id, _)) = choices.get(c)
+                {
+                    st.settings_item = i;
+                    // Step to it, so whatever a change sets off happens.
+                    for _ in 0..choices.len() {
+                        if (entry.get)(&st.config) == id {
+                            break;
+                        }
+                        change_setting(st, ui, entry, true);
+                    }
+                }
+            }
         }
         changed = true;
     }

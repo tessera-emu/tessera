@@ -135,7 +135,8 @@ export component Segmented inherits Rectangle {
     in property <int> selected;
     callback picked(int);
     horizontal-stretch: 0;
-    width: options-row.preferred-width;
+    min-width: options-row.preferred-width;
+    preferred-width: options-row.preferred-width;
     trough := Rectangle {
         y: (root.height - self.height) / 2;
         height: 44px * Theme.scale;

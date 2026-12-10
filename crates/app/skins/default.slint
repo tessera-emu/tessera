@@ -9,7 +9,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented } from "design.slint";
+import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image }
@@ -405,6 +405,9 @@ export component App inherits Window {
     callback settings-page-clicked(int);
     callback settings-row-clicked(int);         // a setting was tapped or clicked: select it
     callback settings-step(int, bool);          // change a setting a step forward (true) or back
+    in property <[string]> settings-kinds;      // how to draw each row's value: "toggle", "choice", "step" or ""
+    in property <[[string]]> settings-choices;  // a "choice" row's choices
+    callback settings-choice(int, int);         // a "choice" row's choice was tapped
     callback settings-back-clicked;
     // --------------------------------------------------------------------
 
@@ -850,105 +853,174 @@ export component App inherits Window {
         for c in touch-controls : TouchPad { control: c; }
     }
 
+    // Settings (Settings.dc.html): Back and the title, the pages as tabs
+    // between LB and RB, the rows as cards with their controls, and the
+    // selected row's help beside them.
     if screen == 3 : Rectangle {
         // Hidden rather than removed while previewing, so the list keeps
         // its place.
         visible: !settings-preview;
-        background: #101216;
+        background: Theme.background;
+        property <length> row-pitch: 68px;
         VerticalLayout {
-            padding: 32px;
-            spacing: 12px;
+            padding-left: 32px;
+            padding-right: 32px;
+            padding-top: 24px;
+            padding-bottom: 84px;
+            spacing: 18px;
             HorizontalLayout {
-                spacing: 12px;
-                Text { text: "Settings"; font-size: 28px; color: white; horizontal-stretch: 0; }
-                Rectangle { horizontal-stretch: 1; }
-                Chip { label: "Back"; clicked => { root.settings-back-clicked(); } }
-            }
-            HorizontalLayout {
-                spacing: 8px;
+                height: 44px;
+                spacing: 18px;
                 alignment: start;
-                for page[i] in settings-pages : Chip {
-                    label: page;
-                    on: i == settings-page;
-                    clicked => { root.settings-page-clicked(i); }
+                Button { label: "Back"; icon: "chevron-left"; clicked => { root.settings-back-clicked(); } }
+                Text {
+                    text: "Settings";
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: 32px;
+                    vertical-alignment: center;
                 }
             }
-            // The rows scroll, keeping the selected one in view.
-            rows := Flickable {
-                vertical-stretch: 1;
-                content-height: settings-rows.length * 52px;
-                property <int> item: settings-item;
-                changed item => {
-                    let top = self.item * 52px;
-                    if (top < -self.content-y) {
-                        self.content-y = -top;
-                    } else if (top + 48px > -self.content-y + self.height) {
-                        self.content-y = -(top + 48px - self.height);
-                    }
-                }
-                for row[i] in settings-rows : Rectangle {
-                    x: 0;
-                    y: i * 52px;
-                    width: rows.width;
-                    height: 48px;
-                    border-radius: 10px;
-                    background: i == settings-item ? #262c38 : transparent;
-                    // The row selects; the value and its arrows change it.
-                    TouchArea { clicked => { root.settings-row-clicked(i); } }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 8px;
-                        Text {
-                            text: row.label;
-                            color: white;
-                            font-size: 17px;
+            Rectangle {
+                height: 44px;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.rule; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    Hint { button: "LB"; spacing: 0; horizontal-stretch: 0; }
+                    Rectangle { width: 4px; }
+                    for page[i] in settings-pages : Rectangle {
+                        horizontal-stretch: 0;
+                        width: tab-text.preferred-width + 28px;
+                        tab-text := Text {
+                            text: page;
+                            color: i == settings-page ? Theme.text : Theme.muted;
+                            font-size: 15px;
+                            font-weight: i == settings-page ? 600 : 500;
                             vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
                         }
                         Rectangle {
-                            width: 40px;
-                            horizontal-stretch: 0;
-                            if row.steps : Text { width: 100%; height: 100%; text: "‹"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
-                            if row.steps : TouchArea { clicked => { root.settings-step(i, false); } }
+                            y: parent.height - 3px;
+                            height: 3px;
+                            background: i == settings-page ? Theme.orange : transparent;
                         }
-                        Rectangle {
-                            width: 260px;
-                            horizontal-stretch: 0;
+                        TouchArea { clicked => { root.settings-page-clicked(i); } }
+                    }
+                    Rectangle { width: 4px; }
+                    Hint { button: "RB"; spacing: 0; horizontal-stretch: 0; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 32px;
+                // The rows scroll, keeping the selected one in view.
+                rows := Flickable {
+                    horizontal-stretch: 1;
+                    content-height: settings-rows.length * row-pitch;
+                    property <int> item: settings-item;
+                    changed item => {
+                        let top = self.item * row-pitch;
+                        if (top < -self.content-y) {
+                            self.content-y = -top;
+                        } else if (top + row-pitch > -self.content-y + self.height) {
+                            self.content-y = -(top + row-pitch - self.height);
+                        }
+                    }
+                    for row[i] in settings-rows : Card {
+                        x: 4px;
+                        y: i * row-pitch + 4px;
+                        width: rows.width - 8px;
+                        height: 60px;
+                        radius: 14px;
+                        lift: false;
+                        selected: i == settings-item;
+                        property <string> kind: i < settings-kinds.length ? settings-kinds[i] : (row.steps ? "step" : "");
+                        // The row selects; its control changes it.
+                        TouchArea { clicked => { root.settings-row-clicked(i); } }
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 12px;
+                            spacing: 16px;
                             Text {
-                                width: 100%;
-                                height: 100%;
-                                text: row.value;
-                                overflow: elide;
-                                color: i == settings-item ? #4f9dff : #dcdcdc;
+                                text: row.label;
+                                color: Theme.text;
                                 font-size: 17px;
+                                font-weight: 600;
                                 vertical-alignment: center;
-                                horizontal-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
                             }
-                            TouchArea { clicked => { root.settings-step(i, true); } }
+                            if kind == "toggle" : Toggle {
+                                on: row.value == "On";
+                                toggled => { root.settings-step(i, true); }
+                            }
+                            if kind == "choice" : Segmented {
+                                options: settings-choices[i];
+                                // The chosen one: the choice spelled as the value is.
+                                selected: settings-choices[i][0] == row.value ? 0
+                                    : settings-choices[i][1] == row.value ? 1
+                                    : settings-choices[i][2] == row.value ? 2 : -1;
+                                picked(c) => { root.settings-choice(i, c); }
+                            }
+                            if kind == "step" : Stepper {
+                                value: row.value;
+                                focused: i == settings-item;
+                                step(forward) => { root.settings-step(i, forward); }
+                            }
+                            if kind == "" : HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 6px;
+                                Text {
+                                    text: row.value;
+                                    color: Theme.help;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    max-width: 320px;
+                                }
+                                TouchArea { clicked => { root.settings-step(i, true); } }
+                            }
                         }
-                        Rectangle {
-                            width: 40px;
-                            horizontal-stretch: 0;
-                            if row.steps : Text { width: 100%; height: 100%; text: "›"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
-                            if row.steps : TouchArea { clicked => { root.settings-step(i, true); } }
+                    }
+                }
+                // What the selected setting does.
+                Rectangle {
+                    width: 380px;
+                    border-radius: 18px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: settings-item < settings-rows.length ? settings-rows[settings-item].label : "";
+                            color: Theme.text;
+                            font-family: Theme.display-font;
+                            font-weight: 600;
+                            font-size: 20px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: settings-help;
+                            color: Theme.help;
+                            font-size: 15px;
+                            wrap: word-wrap;
                         }
                     }
                 }
             }
-            Text {
-                text: settings-help;
-                color: #9aa0ab;
-                font-size: 15px;
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
-                spacing: 20px;
-                alignment: start;
-                Hint { button: "A"; label: "Change"; }
-                Hint { button: "LB / RB"; label: "Pages"; }
-                Hint { button: "B"; label: "Back"; }
-            }
+        }
+        HintBar {
+            x: 32px;
+            y: parent.height - self.height - 20px;
+            width: parent.width - 64px;
+            height: 52px;
+            Hint { button: "A"; label: "Change"; }
+            Hint { button: "LB / RB"; label: "Pages"; }
+            Hint { button: "B"; label: "Back"; }
         }
     }
 

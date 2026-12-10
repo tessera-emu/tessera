@@ -145,6 +145,9 @@ the skin can show arrows for them; a binding has none.
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
 | `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |
+| `settings-kinds` | `[string]` | no | How to draw each `settings-rows` value: `"toggle"` (On / Off), `"choice"` (two or three choices, in `settings-choices`), `"step"` (‹ value ›) or `""` (a value to open or act on). |
+| `settings-choices` | `[[string]]` | no | A `"choice"` row's choices, spelled as its `value` is when chosen. |
+| `settings-choice(int, int)` | callback | no | Choice `.1` of row `.0` was tapped. |
 
 ### Callbacks
 
