@@ -300,6 +300,26 @@ cores above.
 
 ---
 
+## ES-DE folder layout (before Phase 6)
+
+Many handheld users already keep their games in ES-DE's folders, one per
+system ([the list](https://github.com/retrogamecorps/ES-DE-Directories/tree/main/ROMs):
+`gb`, `gbc`, `nes`, `snes`, `megadrive`, `psx`, `xbox360`…, with `bios`
+beside them). Tessera follows those names, ES-DE's own spellings only (no
+personal variants such as `x360`): people with their own names rename to
+ES-DE's.
+
+- [ ] Each system in `SYSTEMS` (library.rs) carries its ES-DE folder names (Game Boy `gb`, Game Boy Color `gbc`; Mega Drive `megadrive`, `genesis`, `megadrivejp`), added as each system lands
+- [ ] A game's folder name settles its system when its header doesn't (disc images, `.bin`, ambiguous dumps); the header wins where it's reliable, as for the Game Boy, and any layout still works
+- [ ] A picked folder holding ES-DE system folders is one library with known systems, at first run and in Settings › Folders
+- [ ] A `bios` folder beside the system folders is a BIOS folder without being added
+
+**Exit criteria:** an ES-DE ROMs folder (the Retroid's, after renaming to
+ES-DE's names) opens as a library with every game on the right system and
+its BIOS found.
+
+---
+
 ## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
@@ -318,6 +338,7 @@ First, with the Game Boy finished: delete `prototypes/` and drop CI's
 **Per-system definition of done**
 - [ ] Within the performance budgets (above) on desktop and the Retroid
 - [ ] Its saves import from and export to RetroArch's cores for that system (the save tool above)
+- [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
 - [ ] Core traits implemented (`System`, `SystemDescriptor`, `MemoryMap`, `SystemSettings`, battery saves)
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI
