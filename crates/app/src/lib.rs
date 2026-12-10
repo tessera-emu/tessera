@@ -3268,6 +3268,37 @@ fn settings_header(st: &State) -> (String, String, String, i32) {
     }
 }
 
+/// Whether arrow `a` leaves the column in use for the other one, on a
+/// system's page with options and controls side by side. From the options:
+/// Down off the last row, or Right on a row with nothing to step. From the
+/// controls: Left off the bindings' left column, or Left or Up from New
+/// profile.
+fn column_cross(
+    st: &State,
+    page: Option<&BindPage>,
+    controls: bool,
+    steps: bool,
+    a: NavAction,
+) -> bool {
+    if !controls {
+        let last = settings_rows_len(st).saturating_sub(1);
+        return (a == NavAction::Down && st.settings_item == last)
+            || (a == NavAction::Right && !steps);
+    }
+    let Some(page) = page else {
+        return false;
+    };
+    let start = page.rows.iter().position(|r| matches!(r, BindRow::Bind(_)));
+    match (page.rows.get(st.settings_item), start) {
+        (Some(BindRow::Bind(_)), Some(start)) => {
+            a == NavAction::Left && (st.settings_item - start).is_multiple_of(2)
+        }
+        (Some(BindRow::NewProfile), _) => matches!(a, NavAction::Left | NavAction::Up),
+        (Some(BindRow::DeleteProfile), _) => a == NavAction::Up,
+        _ => false,
+    }
+}
+
 /// Moving from row `i` of a bindings page whose bindings are drawn two to a
 /// row: Up and Down by a row of two, Left and Right across. `None` where the
 /// grid doesn't change the usual move (rows above and below it move as a
@@ -3515,6 +3546,25 @@ fn settings_input(
                 ) && settings_sub_page(st, st.settings_item).is_none()
             }
         };
+        // Side by side, arrows cross between a system's options and its
+        // controls where they don't change a value.
+        if st.form_factor != 3
+            && let Some((kind, controls)) = settings_system(st)
+            && !kind.settings().is_empty()
+            && column_cross(st, page.as_ref(), controls, steps, a)
+            && let Some(top) = st.settings_sub.last_mut()
+        {
+            top.0 = if controls {
+                SettingsPage::System(kind)
+            } else {
+                SettingsPage::Controls(kind)
+            };
+            st.settings_item = 0;
+            st.confirm_delete = false;
+            changed = true;
+            // The rest of this frame's moves were meant for the other column.
+            break;
+        }
         // A system's controls beside its options draw the bindings two to
         // a row: move through them as a grid.
         if let Some(page) = page
