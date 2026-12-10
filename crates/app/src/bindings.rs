@@ -49,10 +49,10 @@ pub fn hotkey_rows(desktop: bool) -> Vec<Row> {
         (Action::Rewind, "Rewind (hold)"),
         (Action::FastForward, "Fast-forward (hold)"),
         (Action::FastForwardToggle, "Fast-forward on or off"),
+        (Action::Screenshot, "Screenshot"),
         (Action::Pause, "Pause"),
         (Action::FrameAdvance, "Next frame (while paused)"),
         (Action::Reset, "Reset"),
-        (Action::Screenshot, "Screenshot"),
         (Action::ShowFps, "Frame-rate counter"),
         (Action::Fullscreen, "Fullscreen"),
     ];
@@ -63,6 +63,27 @@ pub fn hotkey_rows(desktop: bool) -> Vec<Row> {
             label: label.to_string(),
         })
         .collect()
+}
+
+/// What a hotkey does, for its help.
+pub fn hotkey_help(action: Action) -> &'static str {
+    match action {
+        Action::Quit => "Opens the pause menu.",
+        Action::SaveState => "Saves to the current slot.",
+        Action::LoadState => "Loads the current slot.",
+        Action::NextSlot => "Picks the next save slot.",
+        Action::PrevSlot => "Picks the previous save slot.",
+        Action::Rewind => "Runs the game backwards while held.",
+        Action::FastForward => "Runs the game faster while held.",
+        Action::FastForwardToggle => "Turns fast-forward on until you press it again.",
+        Action::Screenshot => "Saves a picture of the game.",
+        Action::Pause => "Pauses without opening the menu.",
+        Action::FrameAdvance => "Runs one frame while the game is paused.",
+        Action::Reset => "Starts the game again.",
+        Action::ShowFps => "Shows or hides the frame-rate counter.",
+        Action::Fullscreen => "Switches the window to fullscreen and back.",
+        _ => "",
+    }
 }
 
 /// Bindings as the user reads them: "Z · Pad South", or "None".
@@ -79,7 +100,8 @@ pub fn describe(codes: &[String]) -> String {
     codes.iter().map(|c| one(c)).collect::<Vec<_>>().join(" · ")
 }
 
-fn describe_code(code: &str) -> String {
+/// One key or button as the user reads it: "Z", "Pad South".
+pub fn describe_code(code: &str) -> String {
     let code = code.trim();
     if let Some(key) = code.strip_prefix("Key:") {
         return key.to_string();

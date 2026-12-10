@@ -3107,10 +3107,11 @@ fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (Strin
                      button the controller's, and the other stays. X or Delete puts back the \
                      default. For {system} games, in the {profile} profile."
                 ),
-                None => "A, Enter or a click to change it: a key changes the keyboard binding, a \
-                         button the controller's, and the other stays. X or Delete puts back the \
-                         default."
-                    .into(),
+                None => format!(
+                    "{} Press A, then the buttons to use, or two together for a combo. X puts \
+                     back the default.",
+                    bindings::hotkey_help(row.action)
+                ),
             };
             (value, false, help)
         }
@@ -3417,12 +3418,15 @@ fn bind_layout(
 /// `BindChip { text, pad }` (`pad` for a controller's), or "Press…" while
 /// it waits for one.
 fn bind_chips(st: &State, page: &BindPage, i: usize, row: &bindings::Row) -> Vec<Value> {
-    let chip = |text: String, pad: bool| {
+    // `sep`: words between chips ("+", "or", "Not set") rather than a chip.
+    let item = |text: String, pad: bool, sep: bool| {
         Value::Struct(slint_interpreter::Struct::from_iter([
             ("text".to_string(), Value::String(text.into())),
             ("pad".to_string(), Value::Bool(pad)),
+            ("sep".to_string(), Value::Bool(sep)),
         ]))
     };
+    let chip = |text: String, pad: bool| item(text, pad, false);
     if st.capture.as_ref().is_some_and(|c| c.row == i) {
         return vec![chip("Press…".into(), false)];
     }
@@ -3433,22 +3437,31 @@ fn bind_chips(st: &State, page: &BindPage, i: usize, row: &bindings::Row) -> Vec
         codes.retain(|c| c.starts_with("Pad:"));
     }
     if codes.is_empty() {
-        return vec![chip("Not set".into(), false)];
+        return vec![item("Not set".into(), false, true)];
     }
     // The key first, then the controller's, whatever order they were bound in.
     codes.sort_by_key(|c| c.starts_with("Pad:"));
-    codes
-        .iter()
-        .map(|c| {
-            let text = bindings::describe(std::slice::from_ref(c));
+    // A combo is its buttons joined by "+"; hotkeys, which often have both a
+    // key and a combo, say "or" between them.
+    let mut chips = Vec::new();
+    for (n, code) in codes.iter().enumerate() {
+        if n > 0 && page.system.is_none() {
+            chips.push(item("or".into(), false, true));
+        }
+        for (k, part) in code.split('+').enumerate() {
+            if k > 0 {
+                chips.push(item("+".into(), false, true));
+            }
+            let text = bindings::describe_code(part);
             let text = if pads_only {
                 text.replace("Pad ", "")
             } else {
                 text
             };
-            chip(text, c.starts_with("Pad:"))
-        })
-        .collect()
+            chips.push(chip(text, part.trim().starts_with("Pad:")));
+        }
+    }
+    chips
 }
 
 /// Each row's chips as a skin model.
@@ -3599,10 +3612,10 @@ fn settings_input(
         }
         // A system's controls beside its options draw the bindings two to
         // a row: move through them as a grid.
-        if let Some(page) = page
-            .as_ref()
-            .filter(|_| st.form_factor != 3 && settings_system(st).is_some())
-            && let Some(next) = bind_grid_move(page, st.settings_item, a)
+        if let Some(page) = page.as_ref().filter(|_| {
+            st.form_factor != 3
+                && (settings_system(st).is_some() || current_page(st) == SettingsPage::Hotkeys)
+        }) && let Some(next) = bind_grid_move(page, st.settings_item, a)
         {
             st.settings_item = next;
             st.confirm_delete = false;
