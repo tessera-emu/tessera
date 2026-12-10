@@ -247,6 +247,37 @@ disassembly). Decide before building the debugger.
 
 ---
 
+## Performance pass (before Phase 6)
+
+Tessera should stay light on a handheld as it grows. Before the next
+system, measure where the app stands, set budgets, and add checks that
+catch regressions, so every later system starts from known numbers and
+has to fit within them.
+
+**Measure**
+- [ ] One repeatable run that prints frame times (library, menus, playing) and memory (macOS phys_footprint, Linux and Android PSS, Windows private bytes) for a library of 20 and of 3,000 games, kept with the results per release in `docs/performance.md`
+- [ ] The same on the Retroid (Snapdragon 865), a Mali device and a low-end phone
+
+**Budgets** (proposed; confirm with the first measurements)
+- [ ] Frame time: library and menus under 8 ms on the Retroid with the new design's glows and animation; emulation plus the game pass under 5 ms per frame there
+- [ ] Memory: the library's memory doesn't grow with the number of games beyond their entries (a bug broke this once: 395 MB against 124 MB with 2,881 games, fixed in cc62ac2); the idle library within 10% of the pre-redesign skin
+- [ ] Startup: the cached library on screen at once; a first scan of the 2,881-game SD card (993 MB, 12.6 s on macOS) reads only what identifying a game needs
+- [ ] Binary size: see 3.6
+
+**Guard**
+- [ ] A test that the built-in skin creates only the rows on screen with 3,000 games
+- [ ] A headless emulation-speed check per system in CI (frames per second over a fixed run of a test ROM), failing on a large drop
+- [ ] The frame-rate counter shows frame time as well as fps, for checks by hand
+
+**Known now**
+- [ ] The redesigned library takes about 60 MB more than the old skin whatever the library's size (190 MB against 125 MB on macOS); find where it goes
+- [ ] The mosaic and gradient placeholders cost the same (192 MB and 190 MB)
+
+**Exit criteria:** the budgets are written down, the Game Boy meets them
+on desktop and the Retroid, and CI fails when one regresses.
+
+---
+
 ## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
@@ -263,6 +294,7 @@ First, with the Game Boy finished: delete `prototypes/` and drop CI's
 5. Onward toward Gen 6 and Gen 7 (see README). The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
 
 **Per-system definition of done**
+- [ ] Within the performance budgets (above) on desktop and the Retroid
 - [ ] Core traits implemented (`System`, `SystemDescriptor`, `MemoryMap`, `SystemSettings`, battery saves)
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI
