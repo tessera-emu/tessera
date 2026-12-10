@@ -176,6 +176,18 @@ A skin needs no `tokens.slint` of its own: Tessera supplies its built-in one
 (`crates/app/skins/tokens.slint`) whenever the file isn't next to the skin.
 A skin that ships its own `tokens.slint` gets that one instead.
 
+Two more files work the same way:
+
+- `icons.slint`: `Icon { name: "search"; size: 18px; colour: Theme.text; }`
+  draws one of the design's icons: `chevron-left`, `chevron-right`,
+  `chevron-down`, `check`, `plus`, `search`, `sliders`, `gear`, `grid`,
+  `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `exit`,
+  `star`, `pause`, `fast-forward`, `rewind`, `up`, `down`, `left` and
+  `right`;
+- `design.slint`: shared components: `Hint` (a button glyph and its label),
+  `HintBar`, `StatusPill` (a toast or status, with an optional icon) and
+  `Placeholder` (a system-hue picture with a code or monogram on it).
+
 Tessera builds in three fonts, which every skin can name by family on every
 platform: `"Chakra Petch"` (600 and 700), `"Inter"` (all weights) and
 `"Space Grotesk"` (all weights). `Theme.display-font`, `Theme.body-font` and

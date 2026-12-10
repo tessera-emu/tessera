@@ -90,4 +90,19 @@ export global Theme {
     // TV safe area.
     out property <length> safe-x: form-factor == 2 ? 96px : 0px;
     out property <length> safe-y: form-factor == 2 ? 54px : 0px;
+
+    // A colour from hue (degrees), saturation and lightness (0-1, or %),
+    // as the design's placeholders give them.
+    public pure function hsl(h: float, s: float, l: float) -> color {
+        let v = l + s * min(l, 1 - l);
+        hsv(h, v == 0 ? 0 : 2 * (1 - l / v), v)
+    }
+
+    // The hue of each system (HANDOFF.md), by the short code.
+    public pure function system-hue(code: string) -> float {
+        code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0
+            : code == "SNES" ? 275 : code == "N64" ? 140 : code == "SMS" ? 210
+            : code == "GEN" ? 225 : code == "SAT" ? 190 : code == "DC" ? 25
+            : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
+    }
 }

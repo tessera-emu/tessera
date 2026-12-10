@@ -16,9 +16,13 @@ use slint_interpreter::{ComponentDefinition, ComponentInstance, Struct, Value, V
 /// The built-in skin, used when no other is chosen or the chosen one fails.
 const BUILT_IN: &str = include_str!("../skins/default.slint");
 
-/// The design tokens (`Theme`), for skins that import `tokens.slint` without
-/// having their own.
-const TOKENS: &str = include_str!("../skins/tokens.slint");
+/// The design tokens (`Theme`), icons and shared components, for skins that
+/// import these files without having their own.
+const LIBRARY: &[(&str, &str)] = &[
+    ("tokens.slint", include_str!("../skins/tokens.slint")),
+    ("icons.slint", include_str!("../skins/icons.slint")),
+    ("design.slint", include_str!("../skins/design.slint")),
+];
 
 /// Where a skin comes from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -361,14 +365,18 @@ pub fn modified(source: &SkinSource) -> Option<std::time::SystemTime> {
 }
 
 /// A compiler set up for skins: a fixed language edition, so newer Slint
-/// releases keep loading them the same way, and the built-in design tokens
-/// for any `tokens.slint` the skin imports but doesn't have.
+/// releases keep loading them the same way, and the built-in tokens, icons and
+/// components for any of [`LIBRARY`] the skin imports but doesn't have.
 fn compiler() -> slint_interpreter::Compiler {
     let mut compiler = slint_interpreter::Compiler::new();
     compiler.set_edition((1, 19));
     compiler.set_file_loader(|path| {
-        let built_in = path.file_name().is_some_and(|n| n == "tokens.slint") && !path.exists();
-        Box::pin(std::future::ready(built_in.then(|| Ok(TOKENS.to_owned()))))
+        let built_in = LIBRARY
+            .iter()
+            .find(|(name, _)| path.file_name().is_some_and(|n| n == *name))
+            .filter(|_| !path.exists())
+            .map(|(_, source)| Ok((*source).to_owned()));
+        Box::pin(std::future::ready(built_in))
     });
     compiler
 }
@@ -473,7 +481,9 @@ mod tests {
         let built = |path: &std::path::Path| {
             let result = spin_on::spin_on(compiler().build_from_path(path));
             let errors: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
-            let ui = result.component("App").unwrap_or_else(|| panic!("{errors:?}"));
+            let ui = result
+                .component("App")
+                .unwrap_or_else(|| panic!("{errors:?}"));
             ui.create().unwrap().get_property("c").unwrap()
         };
         let orange = slint::Color::from_rgb_u8(0xFF, 0x8A, 0x3D);

@@ -9,27 +9,13 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
+import { Hint, StatusPill } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
 export struct SettingRow { label: string, value: string, steps: bool }
-
-component Hint inherits HorizontalLayout {
-    in property <string> button;
-    in property <string> label;
-    spacing: 8px;
-    Rectangle {
-        background: #3c3c3c;
-        border-radius: 6px;
-        HorizontalLayout {
-            padding-left: 8px; padding-right: 8px; padding-top: 2px; padding-bottom: 2px;
-            Text { text: button; color: white; font-weight: 700; font-size: 15px; }
-        }
-    }
-    Text { text: label; color: #9aa0ab; font-size: 15px; vertical-alignment: center; }
-}
 
 component Chip inherits Rectangle {
     in property <string> label;
@@ -659,13 +645,11 @@ export component App inherits Window {
         width: 280px;
         height: self.preferred-height;
         spacing: 8px;
-        for t in toasts : Rectangle {
-            background: #000000c8;
-            border-radius: 8px;
-            HorizontalLayout {
-                padding: 12px;
-                Text { text: t; color: white; font-size: 15px; wrap: word-wrap; }
-            }
+        // Until toasts say what kind they are (skin contract v2), they
+        // show without an icon.
+        for t in toasts : HorizontalLayout {
+            alignment: end;
+            StatusPill { text: t; }
         }
     }
 }

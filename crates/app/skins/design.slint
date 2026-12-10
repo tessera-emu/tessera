@@ -1,0 +1,123 @@
+// Tessera's shared design components (docs/design/3.6-checklist.md, part 1).
+//
+// A skin imports what it needs, e.g.
+//     import { Hint, HintBar, StatusPill, Placeholder } from "design.slint";
+// Tessera serves this file, like tokens.slint and icons.slint, to any skin
+// that doesn't have its own.
+
+import { Theme } from "tokens.slint";
+import { Icon } from "icons.slint";
+
+export { Icon }
+
+// A system-hue placeholder: the gradient the design uses for pictures it
+// doesn't have, with a system code ("GB") or a game's monogram ("AQ") on it.
+export component Placeholder inherits Rectangle {
+    in property <float> hue;                 // the system's hue, 0-360
+    in property <string> label;              // the code or monogram
+    in property <length> label-size: 30px;
+    in property <bool> light: Theme.light;
+    // The settings badges draw their text a touch lighter.
+    in property <float> label-lightness: light ? 52% : 64%;
+    clip: true;
+    background: light
+        ? @linear-gradient(145deg, Theme.hsl(hue, 50%, 95%) 0%, Theme.hsl(hue, 38%, 87%) 100%)
+        : @linear-gradient(145deg, Theme.hsl(hue, 30%, 30%) 0%, Theme.hsl(hue, 28%, 21%) 100%);
+    Text {
+        text: root.label;
+        color: Theme.hsl(root.hue, light ? 28% : 32%, root.label-lightness);
+        font-family: Theme.display-font;
+        font-weight: 700;
+        font-size: root.label-size;
+        letter-spacing: root.label-size * 0.02;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// One button hint: a glyph and what the button does. Single-letter buttons
+// (A, B, X, Y, O) get a round glyph, the others (Select, LB / RB...) a pill.
+// Only A, the confirm button, is orange.
+export component Hint inherits HorizontalLayout {
+    in property <string> button;
+    in property <string> label;
+    in property <bool> primary: button == "A" || button == "A · OK";
+    property <bool> round: button == "A" || button == "B" || button == "X" || button == "Y" || button == "O";
+    property <length> glyph: Theme.hint-glyph;
+    spacing: 8px * Theme.scale;
+    Rectangle {
+        width: round ? glyph : glyph-text.preferred-width + 20px * Theme.scale;
+        height: glyph;
+        y: (parent.height - self.height) / 2;
+        border-radius: glyph / 2;
+        background: primary ? Theme.orange : Theme.glyph;
+        glyph-text := Text {
+            text: root.button;
+            color: primary ? Theme.on-orange : Theme.glyph-text;
+            font-family: Theme.body-font;
+            font-weight: 700;
+            font-size: (round ? 13px : 12px) * Theme.scale;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        text: root.label;
+        color: Theme.muted;
+        font-family: Theme.body-font;
+        font-weight: 500;
+        font-size: 14px * Theme.scale;
+        vertical-alignment: center;
+    }
+}
+
+// The bar of hints along the bottom: a 1 px rule above, 22 px between
+// hints. Put Hints (and a StatusPill, at the end) inside it. The screen
+// places it 20 px (Theme.hint-bottom) above the bottom edge.
+export component HintBar inherits Rectangle {
+    in property <bool> rule: true;
+    min-height: 44px * Theme.scale;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: root.rule ? Theme.rule : transparent;
+    }
+    HorizontalLayout {
+        padding-top: 8px * Theme.scale;
+        spacing: Theme.hint-gap;
+        alignment: start;
+        @children
+    }
+}
+
+// A status or toast pill: "Paused", "Saved to slot 2". An icon in orange
+// (check, pause) and the text.
+export component StatusPill inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;               // an icons.slint name, or "" for none
+    border-radius: self.height / 2;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.ring;
+    min-height: 40px * Theme.scale;
+    HorizontalLayout {
+        padding-left: (root.icon == "" ? 16px : 12px) * Theme.scale;
+        padding-right: 16px * Theme.scale;
+        spacing: 8px * Theme.scale;
+        if root.icon != "" : Icon {
+            name: root.icon;
+            size: 16px * Theme.scale;
+            colour: Theme.orange;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-family: Theme.body-font;
+            font-weight: 600;
+            font-size: 14px * Theme.scale;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
