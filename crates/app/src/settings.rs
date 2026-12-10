@@ -5,7 +5,7 @@
 //! own settings, so a system's page can be shown the same way later.
 
 use tessera_core::SettingKind;
-use tessera_session::{Config, LibraryView, Scaling};
+use tessera_session::{Config, LibraryView, Scaling, ThemeChoice};
 
 /// A page of the settings screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,6 +63,27 @@ const GENERAL: &[Entry] = &[
         unit: "",
         get: |c| c.general.auto_resume.to_string(),
         set: |c, v| c.general.auto_resume = flag(v),
+    },
+    Entry {
+        key: "theme",
+        label: "Theme",
+        help: "Dark or light screens, or whichever the system uses.",
+        kind: SettingKind::Choice(&[("dark", "Dark"), ("light", "Light"), ("system", "System")]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| match c.general.theme {
+            ThemeChoice::Dark => "dark".into(),
+            ThemeChoice::Light => "light".into(),
+            ThemeChoice::System => "system".into(),
+        },
+        set: |c, v| {
+            c.general.theme = match v {
+                "light" => ThemeChoice::Light,
+                "system" => ThemeChoice::System,
+                _ => ThemeChoice::Dark,
+            }
+        },
     },
     Entry {
         key: "library_view",

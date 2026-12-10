@@ -1125,6 +1125,13 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.window.is_some(),
     );
     skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(ff as f64));
+    // General > Theme; the skin works out "system" from the OS.
+    let theme = match st.config.general.theme {
+        tessera_session::ThemeChoice::Dark => "dark",
+        tessera_session::ThemeChoice::Light => "light",
+        tessera_session::ThemeChoice::System => "system",
+    };
+    skin::set_if_changed(ui, "theme", Value::String(theme.into()));
     st.form_factor = ff;
     hold_window_size(st, ui);
     let was = st.screen;

@@ -233,7 +233,7 @@ export component Stepper inherits HorizontalLayout {
     Text {
         width: 170px * Theme.scale;
         text: root.value;
-        color: root.focused ? #FFFFFF : Theme.help;
+        color: root.focused ? Theme.selected-text : Theme.help;
         font-family: Theme.body-font;
         font-weight: 600;
         font-size: 15px * Theme.scale;

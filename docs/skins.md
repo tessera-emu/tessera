@@ -173,6 +173,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `maker` | `int` | no | The chosen tab. |
 | `library-system` | `string` | no | While `screen` is 0: the one system whose games show ("Game Boy"), or "" for every game. In one system's games, `systems` holds just All, Recently played and Favourites. B goes back to the systems. |
 | `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
+| `theme` | `string` | no | General › Theme: `"dark"`, `"light"` or `"system"` (the OS's choice). The built-in skin sets `Theme.light` from it, using Slint's `Palette.color-scheme` for `"system"`. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done. |
 | `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |

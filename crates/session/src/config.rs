@@ -48,9 +48,21 @@ pub struct General {
     /// The skin, by name: a `.slint` file or a folder with `skin.slint` in
     /// the skins folder. None is the built-in one.
     pub skin: Option<String>,
+    /// Dark or light screens, or the system's choice (General > Theme).
+    pub theme: ThemeChoice,
     /// The screen layout skins draw for. Not in Settings: `auto` picks it
     /// from the window, and this overrides it.
     pub layout: Layout,
+}
+
+/// General > Theme.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    #[default]
+    Dark,
+    Light,
+    System,
 }
 
 /// The design's form factors (`Theme.form-factor` in a skin).
@@ -194,7 +206,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, layout: Layout::Auto }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto }
     }
 }
 

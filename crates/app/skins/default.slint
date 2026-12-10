@@ -7,7 +7,7 @@
 // selected, what the menu contains, where the game image goes and how big
 // it is.
 
-import { ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
 import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Slider, Placeholder, Tabs, Wordmark } from "design.slint";
 export { Theme }
@@ -677,13 +677,19 @@ export component App inherits Window {
         name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name
     }
 
+    // General > Theme: dark, light, or the system's ("system").
+    in property <string> theme;
+    property <bool> want-light: theme == "light" || (theme == "system" && Palette.color-scheme == ColorScheme.light);
+    init => { Theme.light = want-light; }
+    changed want-light => { Theme.light = want-light; }
+
     // The search screen's keys, as Tessera numbers them.
     property <[string]> search-keys: ["1","2","3","4","5","6","7","8","9","0","q","w","e","r","t","y","u","i","o","p",
         "a","s","d","f","g","h","j","k","l","'","z","x","c","v","b","n","m","-",".","&"];
 
     // The library's hint colours: the dark library's own, or the purple
     // look's in one system's games.
-    property <color> lib-glyph: library-system != "" ? Theme.glyph : Theme.library-raised;
+    property <color> lib-glyph: library-system != "" || Theme.light ? Theme.glyph : Theme.library-raised;
     property <color> lib-label: library-system != "" ? Theme.muted : Theme.library-muted;
 
     // The library's spacing: tighter on 4:3 screens.
@@ -812,7 +818,7 @@ export component App inherits Window {
                         border-color: k == search-key ? Theme.focus : Theme.line;
                         Text {
                             text: root.search-keys[k];
-                            color: k == search-key ? #FFFFFF : Theme.text;
+                            color: k == search-key ? Theme.selected-text : Theme.text;
                             font-size: 18px;
                             font-weight: 700;
                         }
@@ -830,7 +836,7 @@ export component App inherits Window {
                         background: j == 3 ? Theme.violet : k == search-key ? Theme.selected : Theme.surface;
                         border-width: k == search-key ? Theme.ring-width : j == 3 ? 0px : 1px;
                         border-color: k == search-key ? Theme.focus : Theme.line;
-                        Text { text: key.label; color: #FFFFFF; font-size: 15px; font-weight: 700; }
+                        Text { text: key.label; color: j == 3 ? #FFFFFF : k == search-key ? Theme.selected-text : Theme.text; font-size: 15px; font-weight: 700; }
                         TouchArea { clicked => { root.search-key-clicked(parent.k); } }
                     }
                 }
@@ -1389,12 +1395,12 @@ export component App inherits Window {
                             Icon {
                                 name: item.icon;
                                 size: 20px;
-                                colour: i == menu-item ? #FFFFFF : Theme.menu-text;
+                                colour: i == menu-item ? Theme.selected-text : Theme.menu-text;
                                 y: (parent.height - self.height) / 2;
                             }
                             Text {
                                 text: item.label;
-                                color: i == menu-item ? #FFFFFF : Theme.menu-text;
+                                color: i == menu-item ? Theme.selected-text : Theme.menu-text;
                                 font-size: 17px;
                                 font-weight: i == menu-item ? 700 : 500;
                                 vertical-alignment: center;

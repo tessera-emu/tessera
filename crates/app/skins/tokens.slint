@@ -6,7 +6,7 @@
 
 export global Theme {
     // --- Set by Tessera -------------------------------------------------
-    in property <bool> light;            // the light theme (General > Theme)
+    in-out property <bool> light;        // the light theme (General > Theme; the skin sets it)
     in property <int> form-factor;       // 0 desktop, 1 handheld, 2 TV, 3 4:3
     in property <float> scale: 1;        // type and layout scale for the form factor
 
@@ -30,7 +30,8 @@ export global Theme {
     out property <color> muted: light ? #5F5878 : #B3AAD3;
     out property <color> help: light ? #3D3657 : #D6CFF0;
     out property <color> dim: #8D84B3;                              // empty slots, "+" and "or" in hotkeys
-    out property <color> menu-text: #E2DCF7;                       // pause menu rows
+    out property <color> menu-text: light ? #3D3657 : #E2DCF7;     // pause menu rows
+    out property <color> selected-text: light ? #17122B : #FFFFFF; // text on the selected surface
     out property <color> violet: light ? #6A4CF0 : #7C5CFF;        // active segment, toggle on
     out property <color> orange: #FF8A3D;                          // A glyph, tab underline, counts
     out property <color> focus: light ? #E8620F : #FF8A3D;         // selection ring
@@ -47,13 +48,14 @@ export global Theme {
     out property <color> sidebar-muted: #A99FCF;
 
     // The dark library (Main.dc.html, "Midnight Mosaic" as drawn).
-    out property <color> library-base: #0B1020;
-    out property <color> library-surface: #141A2C;
-    out property <color> library-raised: #1C2440;
-    out property <color> library-line: #26304F;
-    out property <color> library-edge: #1F2843;
-    out property <color> library-text: #EEF1FB;
-    out property <color> library-muted: #9BA6C4;
+    // Light: the light library's colours (Library.dc.html).
+    out property <color> library-base: light ? #F6F4FB : #0B1020;
+    out property <color> library-surface: light ? #FFFFFF : #141A2C;
+    out property <color> library-raised: light ? #EBE7F5 : #1C2440;
+    out property <color> library-line: light ? #E4E0F0 : #26304F;
+    out property <color> library-edge: light ? #E4E0F0 : #1F2843;
+    out property <color> library-text: light ? #17122B : #EEF1FB;
+    out property <color> library-muted: light ? #5F5878 : #9BA6C4;
 
     // --- Type (Chakra Petch for display, Inter for the rest) -------------
     out property <length> display-size: 60px * scale;
