@@ -653,6 +653,10 @@ export component App inherits Window {
     callback settings-back-clicked;
     // --------------------------------------------------------------------
 
+    // The Video page, with a game to show at the chosen scaling.
+    property <bool> video-preview: settings-title == "" && settings-page < settings-pages.length
+        && settings-pages[settings-page] == "Video" && frame.width > 0
+        && settings-rows.length > 0 && settings-rows[0].label == "Scaling";
     // A system's page with its options and controls side by side (not on 4:3).
     property <bool> two-columns: settings-section >= 0 && Theme.form-factor != 3;
     // The Hotkeys tab.
@@ -1530,7 +1534,8 @@ export component App inherits Window {
                         set(v) => { root.settings-set(i, v); }
                     }
                 }
-                // What the selected setting does.
+                // What the selected setting does; on the Video page, the game
+                // at the chosen scaling first.
                 Rectangle {
                     width: 380px;
                     border-radius: 18px;
@@ -1541,6 +1546,32 @@ export component App inherits Window {
                         padding: 20px;
                         spacing: 10px;
                         alignment: start;
+                        if root.video-preview : Text { text: "Preview"; color: Theme.muted; font-size: 13px; font-weight: 600; }
+                        if root.video-preview : Rectangle {
+                            height: 190px;
+                            border-radius: 10px;
+                            background: black;
+                            clip: true;
+                            property <string> scaling: settings-rows[0].value;
+                            // The game's shape, and the box's.
+                            property <float> ratio: frame.width / max(1, frame.height);
+                            property <length> fit-w: min(self.width, self.height * ratio);
+                            // Integer: the largest whole multiple of the game's
+                            // pixels that fits.
+                            // ponytail: the Game Boy's 144 lines (1× in 190 px); needs the native size once other systems come.
+                            property <length> integer-h: floor(self.height / 144px) * 144px;
+                            Image {
+                                source: frame;
+                                image-fit: fill;
+                                image-rendering: pixelated;
+                                width: parent.scaling == "Stretch" ? parent.width
+                                    : parent.scaling == "Fit" ? parent.fit-w
+                                    : parent.integer-h * parent.ratio;
+                                height: parent.scaling == "Stretch" ? parent.height : self.width / parent.ratio;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
                         Text {
                             text: settings-item < settings-rows.length ? settings-rows[settings-item].label : "";
                             color: Theme.text;
