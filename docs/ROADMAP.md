@@ -179,16 +179,18 @@ the new crates.
 
 Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design/HANDOFF.md)): dark purple with an orange accent, a light whole-library view, Chakra Petch and Inter
 
-- [ ] Tokens: one Slint globals file with the hand-off's colours, type, spacing, radii and selection style, and a scale per form factor (desktop 1×, 1080p handheld and TV about 2.4× type, 4:3 handhelds their own sizes); every screen reads it. Bundle Chakra Petch and Inter (both OFL)
-- [ ] Restyle what exists: library grid and list, pause menu (with the game's picture, name and system), save states (Save / Load on LB / RB, "Save here" on empty slots), settings rows with a help panel, button hints (only A in orange), toasts, the frame-rate counter as a pill (orange while fast-forwarding), the Android touch controls (pressed control lights orange)
-- [ ] Placeholders: games without art get a gradient in their system's hue with the title's initials; systems the same with their short code (GB, SNES)
-- [ ] Logo: the icon (`assets/icons/tessera.svg`) beside TESSERA in Chakra Petch; app icon already in `assets/icons`
-- [ ] Settings tabs: General, Video, Audio, Systems, Hotkeys. Systems lists every system grouped by maker (with what's changed); each opens a page with its Options and Controls side by side, replacing today's tab per system and Controls tab. Hotkeys shows combos as button chips; Volume becomes a slider; Scaling gets a preview
-- [ ] System picker: maker tabs on LB / RB, the selected system shown large (name, game count, recently played), a row of system cards; A opens one system's games (All / Recently played / Favourites), X all games
-- [ ] Whole library (light): a sidebar with All games, Recently played, Favourites and the systems with counts; list view rows with a picture, favourite star, system and last played
-- [ ] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in
-- [ ] New General settings: "Start in" (system picker or whole library) and "Theme" (Dark, Light, System); check the help text written during design against what each setting does
-- [ ] Undecided: where Open file goes on handhelds and TV; hiding Borderless window there. TV home and the 4:3 layouts are drawn too and go with 3.7
+- [x] Tokens: one Slint globals file with the hand-off's colours, type, spacing, radii and selection style, and a scale per form factor (desktop 1×, 1080p handheld and TV about 2.4× type, 4:3 handhelds their own sizes); every screen reads it. Bundle Chakra Petch and Inter (both OFL). (`tokens.slint`; `Theme.form-factor` picks the layouts, dark and light both)
+- [x] Restyle what exists: library grid and list, pause menu (with the game's picture, name and system), save states (Save / Load on LB / RB, "Save here" on empty slots), settings rows with a help panel, button hints (only A in orange), toasts, the frame-rate counter as a pill (orange while fast-forwarding)
+- [x] Placeholders: games without art get a gradient in their system's hue with the title's initials; systems the same with their short code (GB, SNES)
+- [x] Logo: the icon (`assets/icons/tessera.svg`) beside TESSERA in Chakra Petch; app icon already in `assets/icons`
+- [x] Settings tabs: General, Video, Audio, Systems, Hotkeys. Systems lists every system grouped by maker (with what's changed); each opens a page with its Options and Controls side by side, replacing today's tab per system and Controls tab. Hotkeys shows combos as button chips; Volume becomes a slider; Scaling gets a preview
+- [x] System picker: maker tabs on LB / RB, the selected system shown large (name, game count, recently played), a row of system cards; A opens one system's games (All / Recently played / Favourites), X all games
+- [x] Whole library (light): a sidebar with All games, Recently played, Favourites and the systems with counts; list view rows with a picture, favourite star, system and last played (the Library skin, dark or light)
+- [x] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in; LB / RB or the scope button pick the system
+- [x] New General settings: "Theme" (Dark, Light, System). "Start in" became the skin: Default opens on the systems, Library on every game (2026-12-10, docs/design/3.6-checklist.md); the empty library, error notices and window title restyled too
+- [ ] Scale per form factor: type and spacing tuned on the Retroid and a TV (`Theme.scale` is still 1; the layouts already change per form factor)
+- [ ] The Android touch controls restyled: the pressed control lights orange
+- [ ] Undecided: where Open file goes on handhelds and TV (hidden there for now, as is Borderless window). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
 
 Distribution
 
