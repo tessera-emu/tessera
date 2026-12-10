@@ -25,7 +25,9 @@ use tessera_core::InputState;
 use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
-use tessera_session::{Config, InputMapper, LibraryView, Notice, SLOT_COUNT, Session, Status};
+use tessera_session::{
+    Config, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, Session, Status,
+};
 
 mod audio;
 mod bindings;
@@ -956,6 +958,13 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
 /// Input, menus and screen changes. Runs every few milliseconds.
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
     apply_window_settings(st, ui);
+    let size = ui.window().size().to_logical(ui.window().scale_factor());
+    let ff = form_factor(
+        st.config.general.layout,
+        (size.width, size.height),
+        st.window.is_some(),
+    );
+    skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(ff as f64));
     hold_window_size(st, ui);
     let was = st.screen;
     let now = Instant::now();
@@ -1485,6 +1494,23 @@ fn save_config(st: &State) {
 
 /// How often the frame-rate counter is worked out again.
 const FPS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// The design's form factor for the skin's `Theme.form-factor`: 0 desktop,
+/// 1 handheld, 2 TV, 3 4:3. `auto` picks it from the window's logical size:
+/// a small landscape window near 4:3 is 4:3, otherwise a desktop window is
+/// desktop and anything else (Android) handheld.
+// ponytail: TV only by the config key; Android's television UI mode picks it once the shell reports it.
+fn form_factor(layout: Layout, (w, h): (f32, f32), desktop: bool) -> i32 {
+    match layout {
+        Layout::Desktop => 0,
+        Layout::Handheld => 1,
+        Layout::Tv => 2,
+        Layout::FourThree => 3,
+        Layout::Auto if w >= h && w <= 800.0 && w < h * 1.45 => 3,
+        Layout::Auto if desktop => 0,
+        Layout::Auto => 1,
+    }
+}
 
 /// The frame-rate counter: frames emulated per second, and the speed as a
 /// share of the system's own rate (fast-forward shows over 100%).
@@ -3700,6 +3726,19 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn form_factor_follows_the_window_unless_the_config_says() {
+        let auto = |w, h, desktop| form_factor(Layout::Auto, (w, h), desktop);
+        assert_eq!(auto(1280.0, 720.0, true), 0);
+        assert_eq!(auto(640.0, 480.0, true), 3);
+        assert_eq!(auto(640.0, 480.0, false), 3);
+        assert_eq!(auto(1024.0, 768.0, true), 0, "4:3 but big: desktop");
+        assert_eq!(auto(800.0, 450.0, false), 1, "a 16:9 handheld");
+        assert_eq!(auto(412.0, 915.0, false), 1, "a phone held upright");
+        assert_eq!(form_factor(Layout::Tv, (1280.0, 720.0), true), 2);
+        assert_eq!(form_factor(Layout::Desktop, (640.0, 480.0), false), 0);
+    }
 
     #[test]
     fn save_states_only_with_a_slots_screen() {

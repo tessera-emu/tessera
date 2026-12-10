@@ -48,6 +48,22 @@ pub struct General {
     /// The skin, by name: a `.slint` file or a folder with `skin.slint` in
     /// the skins folder. None is the built-in one.
     pub skin: Option<String>,
+    /// The screen layout skins draw for. Not in Settings: `auto` picks it
+    /// from the window, and this overrides it.
+    pub layout: Layout,
+}
+
+/// The design's form factors (`Theme.form-factor` in a skin).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    #[default]
+    Auto,
+    Desktop,
+    Handheld,
+    Tv,
+    #[serde(rename = "4:3")]
+    FourThree,
 }
 
 /// The desktop window.
@@ -178,7 +194,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, layout: Layout::Auto }
     }
 }
 

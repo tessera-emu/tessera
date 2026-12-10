@@ -190,7 +190,17 @@ Two more files work the same way:
   settings controls: `Segmented`, `Toggle`, `Stepper`, `Slider`, `NewBadge`,
   `Button` (a back, text or icon button), `Scrollbar` and `Fade`. The controls
   draw the state they're given and report taps through callbacks; the skin
-  passes those on to Tessera, which decides what changes.
+  passes those on to Tessera, which decides what changes. Also `Card` (a card
+  or row that rings, glows and lifts when `selected`; `lift: false` for rows,
+  `grow: true` for the dark library's 4% growth), `Tabs` (text tabs with an
+  orange underline), `Logo` (Tessera's mark) and `Wordmark` (the mark and
+  "TESSERA").
+
+Tessera sets `Theme.form-factor` while the skin runs: 0 desktop, 1 handheld,
+2 TV, 3 4:3. It follows the window (a small landscape window near 4:3 is 4:3;
+Android is handheld) unless `layout = "desktop"`, `"handheld"`, `"tv"` or
+`"4:3"` under `[general]` in `config.toml` says otherwise. The ring width,
+lift, underline, TV safe area and `Button`'s round TV icons follow it.
 
 Tessera builds in three fonts, which every skin can name by family on every
 platform: `"Chakra Petch"` (600 and 700), `"Inter"` (all weights) and

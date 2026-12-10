@@ -432,6 +432,14 @@ pub fn set(ui: &ComponentInstance, name: &str, value: Value) {
     }
 }
 
+/// Set a property of one of the skin's globals (`Theme`), unless it already
+/// has that value. Skins without the global are left alone.
+pub fn set_global_if_changed(ui: &ComponentInstance, global: &str, name: &str, value: Value) {
+    if ui.get_global_property(global, name).ok().as_ref() != Some(&value) {
+        let _ = ui.set_global_property(global, name, value);
+    }
+}
+
 /// A list of strings as a skin model.
 pub fn strings(items: &[String]) -> Value {
     let v: Vec<Value> = items
@@ -470,6 +478,9 @@ mod tests {
 
     #[test]
     fn skins_get_the_built_in_tokens_unless_they_have_their_own() {
+        // Creating the component needs a platform; the default one (winit)
+        // panics off the main thread on macOS.
+        i_slint_backend_testing::init_no_event_loop();
         let dir = tempfile::tempdir().unwrap();
         let skin = dir.path().join("skin.slint");
         std::fs::write(
@@ -537,6 +548,41 @@ mod tests {
         );
         let diagnostics: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    }
+
+    /// Every shared component compiles without warnings, used or not by
+    /// the built-in skin.
+    #[test]
+    fn design_components_compile_cleanly() {
+        let source = r#"
+            import { Card, Tabs, Logo, Wordmark, Segmented, Toggle, Stepper, Slider, NewBadge,
+                Button, Scrollbar, Fade, Placeholder, Hint, HintBar, StatusPill } from "design.slint";
+            export component App inherits Window {
+                VerticalLayout {
+                    Card { selected: true; height: 100px; }
+                    Card { grow: true; selected: true; height: 100px; }
+                    Tabs { options: ["All", "Favourites"]; }
+                    Logo {}
+                    Wordmark {}
+                    Segmented { options: ["Fit"]; }
+                    Toggle {}
+                    Stepper { value: "80 ms"; }
+                    Slider { value: 35; }
+                    NewBadge {}
+                    Button { label: "Systems"; icon: "chevron-left"; }
+                    Scrollbar {}
+                    Fade {}
+                    Placeholder { hue: 100; label: "GB"; }
+                    HintBar { Hint { button: "A"; label: "Play"; } StatusPill { text: "Saved"; icon: "check"; } }
+                }
+            }"#;
+        let result = spin_on::spin_on(
+            compiler().build_from_source(source.into(), "skins/test.slint".into()),
+        );
+        let diagnostics: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        i_slint_backend_testing::init_no_event_loop();
+        result.component("App").unwrap().create().unwrap();
     }
 
     #[test]
