@@ -3064,18 +3064,21 @@ fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (Strin
             };
             let help = match &st.capture {
                 Some(cap) => format!(
-                    "Press a key or button for {}, or two together for a combo. \
+                    "Press a key to change {}'s keyboard binding, or a controller button to \
+                     change the controller's; the other one stays. Two together make a combo. \
                      Stops in {} s if nothing is pressed.",
                     row.label,
                     cap.seconds_left(now)
                 ),
                 None if page.system.is_some() => format!(
-                    "A, Enter or a click to change it; X or Delete puts back the default. \
-                     For {system} games, in the {profile} profile."
+                    "A, Enter or a click to change it: a key changes the keyboard binding, a \
+                     button the controller's, and the other stays. X or Delete puts back the \
+                     default. For {system} games, in the {profile} profile."
                 ),
-                None => {
-                    "A, Enter or a click to change it; X or Delete puts back the default.".into()
-                }
+                None => "A, Enter or a click to change it: a key changes the keyboard binding, a \
+                         button the controller's, and the other stays. X or Delete puts back the \
+                         default."
+                    .into(),
             };
             (value, false, help)
         }
@@ -3186,7 +3189,8 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     }
     let (mut kinds, choices) = settings_kinds(st, &rows);
     kinds.resize(rows.len(), String::new());
-    let (chips, bind_start, bind_count) = bind_layout(binding_page(st).as_ref(), &rows, &mut kinds);
+    let (chips, bind_start, bind_count) =
+        bind_layout(st, binding_page(st).as_ref(), &rows, &mut kinds);
     skin::set(ui, "settings-chips", chip_model(&chips));
     skin::set(ui, "settings-bind-start", Value::Number(bind_start as f64));
     skin::set(ui, "settings-bind-count", Value::Number(bind_count as f64));
@@ -3316,25 +3320,15 @@ fn bind_grid_move(page: &BindPage, i: usize, a: NavAction) -> Option<usize> {
     }
 }
 
-/// A row's value, as the skin shows it.
-fn row_value(row: &Value) -> String {
-    match row {
-        Value::Struct(s) => match s.get_field("value") {
-            Some(Value::String(v)) => v.to_string(),
-            _ => String::new(),
-        },
-        _ => String::new(),
-    }
-}
-
 /// On a bindings page, mark its bindings as "binding" rows and split each
 /// one's value into chips ("X", "Pad East"). Also where the bindings start
 /// (-1 if none) and how many there are, for the skin's grid of them.
 fn bind_layout(
+    st: &State,
     page: Option<&BindPage>,
     rows: &[Value],
     kinds: &mut [String],
-) -> (Vec<Vec<String>>, i32, i32) {
+) -> (Vec<Vec<Value>>, i32, i32) {
     let mut chips = vec![Vec::new(); rows.len()];
     let (mut start, mut count) = (-1, 0);
     for (i, row) in page.map_or(&[][..], |p| &p.rows).iter().enumerate() {
@@ -3344,10 +3338,9 @@ fn bind_layout(
         }
         if matches!(row, BindRow::Bind(_)) && i < rows.len() {
             kinds[i] = "binding".into();
-            chips[i] = row_value(&rows[i])
-                .split(" · ")
-                .map(str::to_string)
-                .collect();
+            if let (Some(page), BindRow::Bind(b)) = (page, row) {
+                chips[i] = bind_chips(st, page, i, b);
+            }
             if start < 0 {
                 start = i as i32;
             }
@@ -3357,15 +3350,56 @@ fn bind_layout(
     (chips, start, count)
 }
 
+/// A binding's chips: each key or controller button it has, as a skin
+/// `BindChip { text, pad }` (`pad` for a controller's), or "Press…" while
+/// it waits for one.
+fn bind_chips(st: &State, page: &BindPage, i: usize, row: &bindings::Row) -> Vec<Value> {
+    let chip = |text: String, pad: bool| {
+        Value::Struct(slint_interpreter::Struct::from_iter([
+            ("text".to_string(), Value::String(text.into())),
+            ("pad".to_string(), Value::Bool(pad)),
+        ]))
+    };
+    if st.capture.as_ref().is_some_and(|c| c.row == i) {
+        return vec![chip("Press…".into(), false)];
+    }
+    let mut codes = bindings::bound(&st.config, page.scope(), row.action);
+    // Without a desktop only controller bindings show, without "Pad".
+    let pads_only = st.window.is_none();
+    if pads_only {
+        codes.retain(|c| c.starts_with("Pad:"));
+    }
+    if codes.is_empty() {
+        return vec![chip("Not set".into(), false)];
+    }
+    // The key first, then the controller's, whatever order they were bound in.
+    codes.sort_by_key(|c| c.starts_with("Pad:"));
+    codes
+        .iter()
+        .map(|c| {
+            let text = bindings::describe(std::slice::from_ref(c));
+            let text = if pads_only {
+                text.replace("Pad ", "")
+            } else {
+                text
+            };
+            chip(text, c.starts_with("Pad:"))
+        })
+        .collect()
+}
+
 /// Each row's chips as a skin model.
-fn chip_model(chips: &[Vec<String>]) -> Value {
-    let rows: Vec<Value> = chips.iter().map(|c| skin::strings(c)).collect();
+fn chip_model(chips: &[Vec<Value>]) -> Value {
+    let rows: Vec<Value> = chips
+        .iter()
+        .map(|c| Value::Model(ModelRc::new(VecModel::from(c.clone()))))
+        .collect();
     Value::Model(ModelRc::new(VecModel::from(rows)))
 }
 
 /// The column of a system's page that isn't being used, to draw beside the
 /// one that is: its rows, kinds, chips, and where its bindings are.
-type Column = (Vec<Value>, Vec<String>, Vec<Vec<String>>, i32, i32);
+type Column = (Vec<Value>, Vec<String>, Vec<Vec<Value>>, i32, i32);
 fn other_column(st: &State) -> Option<Column> {
     let (kind, controls) = settings_system(st)?;
     if kind.settings().is_empty() {
@@ -3401,7 +3435,7 @@ fn other_column(st: &State) -> Option<Column> {
                 _ => String::new(),
             })
             .collect();
-        let (chips, start, count) = bind_layout(Some(&page), &rows, &mut kinds);
+        let (chips, start, count) = bind_layout(st, Some(&page), &rows, &mut kinds);
         Some((rows, kinds, chips, start, count))
     }
 }

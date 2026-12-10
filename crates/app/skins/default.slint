@@ -16,6 +16,8 @@ export struct Game { title: string, system: string, thumb: image }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
 export struct SettingRow { label: string, value: string, steps: bool }
+// One key or controller button of a binding (`pad` for a controller's).
+export struct BindChip { text: string, pad: bool }
 
 component Chip inherits Rectangle {
     in property <string> label;
@@ -348,7 +350,7 @@ component SettingCard inherits Card {
     in property <SettingRow> setting;
     in property <string> kind;
     in property <[string]> choices;
-    in property <[string]> chips;
+    in property <[BindChip]> chips;
     in property <string> badge;          // a system's code, for the Systems list
     callback clicked;                    // select the row
     callback step(bool);                 // change it a step (or toggle, or act)
@@ -398,15 +400,27 @@ component SettingCard inherits Card {
         if kind == "binding" : HorizontalLayout {
             horizontal-stretch: 0;
             spacing: 6px;
+            // Keys as keycaps (purple, a darker bottom edge), controller
+            // buttons as pills (blue): told apart by shape as well as colour.
             for chip in root.chips : Rectangle {
                 y: (parent.height - self.height) / 2;
-                width: chip-text.preferred-width + 16px;
+                width: chip-text.preferred-width + (chip.pad ? 20px : 16px);
                 height: 26px;
-                border-radius: 7px;
-                background: Theme.raised;
+                border-radius: chip.pad ? self.height / 2 : 7px;
+                background: chip.pad ? #1F3350 : #140F29;
+                Rectangle {
+                    y: 0;
+                    height: chip.pad ? parent.height : parent.height - 2px;
+                    border-radius: parent.border-radius;
+                    background: chip.pad ? #1F3350 : Theme.raised;
+                }
                 chip-text := Text {
-                    text: chip;
-                    color: Theme.text;
+                    y: 0;
+                    // Centred on the keycap's face, above its edge.
+                    height: chip.pad ? parent.height : parent.height - 2px;
+                    vertical-alignment: center;
+                    text: chip.text;
+                    color: chip.pad ? #A9C6EE : Theme.text;
                     font-size: 13px;
                     font-weight: 600;
                 }
@@ -441,7 +455,7 @@ component SettingsColumn inherits Rectangle {
     in property <string> heading;
     in property <[SettingRow]> rows;
     in property <[string]> kinds;
-    in property <[[string]]> chips;
+    in property <[[BindChip]]> chips;
     in property <int> bind-start: -1;    // the first binding row, -1 if none
     in property <int> bind-count;
     in property <int> selected: -1;      // -1 in the column not in use
@@ -596,13 +610,13 @@ export component App inherits Window {
     in property <string> settings-back-label;   // what Back goes back to: "Systems", "Back"
     in property <int> settings-section;         // a system's page: 0 options, 1 controls; -1 elsewhere
     callback settings-section-clicked(int);     // the Options | Controls switch
-    in property <[[string]]> settings-chips;    // a "binding" row's keys and buttons
+    in property <[[BindChip]]> settings-chips;  // a "binding" row's keys and buttons
     in property <int> settings-bind-start;      // the first "binding" row, -1 if none
     in property <int> settings-bind-count;
     // A system's page: the column not in use (options or controls), to draw beside it.
     in property <[SettingRow]> settings-other-rows;
     in property <[string]> settings-other-kinds;
-    in property <[[string]]> settings-other-chips;
+    in property <[[BindChip]]> settings-other-chips;
     in property <int> settings-other-bind-start;
     in property <int> settings-other-bind-count;
     callback settings-other-row-clicked(int);   // a row of that column was tapped
