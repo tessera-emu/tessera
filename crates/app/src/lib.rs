@@ -338,6 +338,11 @@ struct State {
     /// The settings screen: its page and selected entry, and the screen
     /// to go back to.
     settings_page: usize,
+    /// Pages opened inside the current tab (a system's page from Systems,
+    /// Folders from General), each with the row to come back to.
+    settings_sub: Vec<(SettingsPage, usize)>,
+    /// The skin's Options | Controls switch: true for controls.
+    settings_section_clicked: Option<bool>,
     /// A system's page changes the game being played, not all its games.
     settings_for_game: bool,
     settings_item: usize,
@@ -560,6 +565,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         window_applied: false,
         menu_window_size: (0, 0),
         settings_page: 0,
+        settings_sub: Vec::new(),
+        settings_section_clicked: None,
         settings_for_game: false,
         settings_item: 0,
         settings_from: Screen::Library,
@@ -761,6 +768,13 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
     let _ = ui.set_callback("slot-mode-clicked", move |args| {
         if let Some(Value::String(mode)) = args.first() {
             st.borrow_mut().slot_mode_clicked = Some(mode.to_string());
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("settings-section-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().settings_section_clicked = Some(*i > 0.5);
         }
         Value::Void
     });
@@ -1939,6 +1953,8 @@ enum SettingsPage {
     /// A system's controls.
     Controls(SystemKind),
     Hotkeys,
+    /// Every system, each opening its own page.
+    Systems,
     /// Game, BIOS and game data folders.
     Folders,
     /// Presets from libretro/slang-shaders to download.
@@ -1950,17 +1966,57 @@ fn settings_pages() -> Vec<SettingsPage> {
         .iter()
         .map(|p| SettingsPage::Options(*p))
         .collect();
-    pages.extend(
-        SystemKind::ALL
-            .iter()
-            .filter(|k| !k.settings().is_empty())
-            .map(|k| SettingsPage::System(*k)),
-    );
-    pages.extend(SystemKind::ALL.iter().map(|k| SettingsPage::Controls(*k)));
-    pages.push(SettingsPage::Hotkeys);
-    pages.push(SettingsPage::Folders);
-    pages.push(SettingsPage::GetShaders);
+    pages.extend([SettingsPage::Systems, SettingsPage::Hotkeys]);
     pages
+}
+
+/// What opening row `i` of the current page leads to, if it opens a page:
+/// a system from Systems (its options, or its controls if it has none),
+/// Folders at the end of General, Get shaders at the end of a system's
+/// options.
+fn settings_sub_page(st: &State, i: usize) -> Option<SettingsPage> {
+    match current_page(st) {
+        SettingsPage::Systems => SystemKind::ALL.get(i).map(|&k| {
+            if k.settings().is_empty() {
+                SettingsPage::Controls(k)
+            } else {
+                SettingsPage::System(k)
+            }
+        }),
+        SettingsPage::Options(settings::Page::General) if i == settings_entries(st).len() => {
+            Some(SettingsPage::Folders)
+        }
+        SettingsPage::System(_) if system_settings_page(st).is_some_and(|p| i == p.len()) => {
+            Some(SettingsPage::GetShaders)
+        }
+        _ => None,
+    }
+}
+
+/// The system whose page is shown, and whether it's its controls.
+fn settings_system(st: &State) -> Option<(SystemKind, bool)> {
+    match current_page(st) {
+        SettingsPage::System(k) => Some((k, false)),
+        SettingsPage::Controls(k) => Some((k, true)),
+        _ => None,
+    }
+}
+
+/// A system's state in the Systems list: what's changed from the defaults.
+fn system_status(st: &State, kind: SystemKind) -> String {
+    let id = kind.info().id;
+    let mut parts = Vec::new();
+    if st.config.systems.get(id).is_some_and(|s| !s.is_empty()) {
+        parts.push("Options changed".to_string());
+    }
+    if let Some(profile) = st.config.chosen_profile(id) {
+        parts.push(profile.to_string());
+    }
+    if parts.is_empty() {
+        "Defaults".into()
+    } else {
+        parts.join(" · ")
+    }
 }
 
 fn page_title(page: SettingsPage) -> String {
@@ -1971,12 +2027,16 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::Controls(_) if SystemKind::ALL.len() == 1 => "Controls".into(),
         SettingsPage::Controls(k) => format!("{} controls", k.label()),
         SettingsPage::Hotkeys => "Hotkeys".into(),
+        SettingsPage::Systems => "Systems".into(),
         SettingsPage::Folders => "Folders".into(),
         SettingsPage::GetShaders => "Get shaders".into(),
     }
 }
 
 fn current_page(st: &State) -> SettingsPage {
+    if let Some(&(page, _)) = st.settings_sub.last() {
+        return page;
+    }
     let pages = settings_pages();
     pages[st.settings_page.min(pages.len() - 1)]
 }
@@ -2812,6 +2872,7 @@ fn has_settings(ui: &ComponentInstance) -> bool {
 fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_from = from;
     st.settings_item = 0;
+    st.settings_sub.clear();
     st.settings_for_game = false;
     st.settings_events.clear();
     st.capture = None;
@@ -2868,12 +2929,20 @@ fn binding_page(st: &State) -> Option<BindPage> {
         }),
         SettingsPage::Options(_)
         | SettingsPage::System(_)
+        | SettingsPage::Systems
         | SettingsPage::Folders
         | SettingsPage::GetShaders => None,
     }
 }
 
 fn settings_rows_len(st: &State) -> usize {
+    if current_page(st) == SettingsPage::Systems {
+        return SystemKind::ALL.len();
+    }
+    // General ends with Folders, a system's options with Get shaders.
+    if current_page(st) == SettingsPage::Options(settings::Page::General) {
+        return settings_entries(st).len() + 1;
+    }
     if current_page(st) == SettingsPage::Folders {
         return folder_rows(st).len();
     }
@@ -2882,7 +2951,7 @@ fn settings_rows_len(st: &State) -> usize {
     }
     match (binding_page(st), system_settings_page(st)) {
         (Some(p), _) => p.rows.len(),
-        (None, Some(p)) => p.len(),
+        (None, Some(p)) => p.len() + 1,
         (None, None) => settings_entries(st).len(),
     }
 }
@@ -3001,7 +3070,7 @@ fn bind_row_label(row: &BindRow) -> String {
 
 /// Put the page, its rows and the selected one's help in the skin.
 fn show_settings(st: &State, ui: &ComponentInstance) {
-    let (rows, help): (Vec<Value>, String) = match binding_page(st) {
+    let (mut rows, mut help): (Vec<Value>, String) = match binding_page(st) {
         Some(page) => {
             let now = Instant::now();
             let mut help = String::new();
@@ -3047,6 +3116,15 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
                 .collect();
             (rows, help)
         }
+        None if current_page(st) == SettingsPage::Systems => {
+            let rows = SystemKind::ALL
+                .iter()
+                .map(|&k| skin::setting_row(k.label(), &system_status(st, k), false))
+                .collect();
+            let help = "The system's own options and controls. They apply to all its games; \
+                        while one of them is playing, you can set them for that game only.";
+            (rows, help.to_string())
+        }
         None if let Some(page) = system_settings_page(st) => system_rows(st, &page),
         None => {
             let entries = settings_entries(st);
@@ -3064,7 +3142,31 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
             (values, help.to_string())
         }
     };
-    let (kinds, choices) = settings_kinds(st, &rows);
+    // The rows that open pages: Folders at the end of General, Get shaders
+    // at the end of a system's options.
+    let last = rows.len();
+    match settings_sub_page(st, last) {
+        Some(SettingsPage::Folders) => {
+            rows.push(skin::setting_row("Folders", "", false));
+            if st.settings_item == last {
+                help = "Where your games, BIOS files, saves and save states are.".into();
+            }
+        }
+        Some(SettingsPage::GetShaders) => {
+            rows.push(skin::setting_row("Get more shaders", "", false));
+            if st.settings_item == last {
+                help = "Download shader presets from libretro's collection.".into();
+            }
+        }
+        _ => {}
+    }
+    let (mut kinds, choices) = settings_kinds(st, &rows);
+    kinds.resize(rows.len(), String::new());
+    let (title, subtitle, back, section) = settings_header(st);
+    skin::set(ui, "settings-title", Value::String(title.into()));
+    skin::set(ui, "settings-subtitle", Value::String(subtitle.into()));
+    skin::set(ui, "settings-back-label", Value::String(back.into()));
+    skin::set(ui, "settings-section", Value::Number(section as f64));
     skin::set(ui, "settings-page", Value::Number(st.settings_page as f64));
     skin::set(
         ui,
@@ -3081,6 +3183,36 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
     skin::set(ui, "settings-help", Value::String(help.into()));
     skin::set(ui, "settings-preview", Value::Bool(previewing_shader(st)));
+}
+
+/// The settings screen's heading for a page opened from a row: its title
+/// ("Game Boy", "Folders"), a subtitle ("Settings · playing Tetris"), what
+/// the back button goes back to, and, on a system's page, whether its
+/// options (0) or controls (1) show (-1 elsewhere). The tabs' own pages
+/// have no title: the screen is just "Settings".
+fn settings_header(st: &State) -> (String, String, String, i32) {
+    let parent = match st.settings_sub.len() {
+        0 => return (String::new(), String::new(), "Back".into(), -1),
+        1 => page_title(settings_pages()[st.settings_page.min(settings_pages().len() - 1)]),
+        n => page_title(st.settings_sub[n - 2].0),
+    };
+    match settings_system(st) {
+        Some((kind, controls)) => {
+            let playing = st
+                .session
+                .as_ref()
+                .filter(|s| s.info().id == kind.info().id)
+                .map(|s| format!("Settings · playing {}", s.title()))
+                .unwrap_or_default();
+            let section = if kind.settings().is_empty() {
+                -1
+            } else {
+                i32::from(controls)
+            };
+            (kind.label().into(), playing, parent, section)
+        }
+        None => (page_title(current_page(st)), String::new(), parent, -1),
+    }
 }
 
 /// How the skin should draw each row's value, and the choices of those it
@@ -3151,10 +3283,12 @@ fn settings_input(
                 p.rows.get(st.settings_item),
                 Some(BindRow::Profile | BindRow::Device)
             ),
-            None => !matches!(
-                current_page(st),
-                SettingsPage::Folders | SettingsPage::GetShaders
-            ),
+            None => {
+                !matches!(
+                    current_page(st),
+                    SettingsPage::Folders | SettingsPage::GetShaders | SettingsPage::Systems
+                ) && settings_sub_page(st, st.settings_item).is_none()
+            }
         };
         events.push(match a {
             NavAction::Up | NavAction::Down => {
@@ -3175,6 +3309,23 @@ fn settings_input(
     // X (Delete on a keyboard) puts a binding or an option back to its
     // default.
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    // Y (Tab on a keyboard) switches a system's page between its options
+    // and its controls; so does the skin's switch.
+    let section = std::mem::take(&mut st.settings_section_clicked);
+    if let Some((kind, controls)) = settings_system(st)
+        && !kind.settings().is_empty()
+        && (fresh("Pad:North") || fresh("Key:Tab") || section.is_some_and(|s| s != controls))
+        && let Some(top) = st.settings_sub.last_mut()
+    {
+        top.0 = if controls {
+            SettingsPage::System(kind)
+        } else {
+            SettingsPage::Controls(kind)
+        };
+        st.settings_item = 0;
+        st.confirm_delete = false;
+        changed = true;
+    }
     let reset = fresh("Pad:West") || fresh("Key:Delete");
     if reset
         && current_page(st) == SettingsPage::Folders
@@ -3204,12 +3355,25 @@ fn settings_input(
             {
                 shader_get_up(st);
             }
+            // B in a page opened from a row goes back to that row.
+            SettingsEvent::Back if !st.settings_sub.is_empty() => {
+                if let Some((_, item)) = st.settings_sub.pop() {
+                    st.settings_item = item;
+                }
+                st.confirm_delete = false;
+            }
             SettingsEvent::Back => {
                 st.screen = st.settings_from;
                 return;
             }
             SettingsEvent::Page(p) => {
                 st.settings_page = p.min(pages - 1);
+                st.settings_sub.clear();
+                st.settings_item = 0;
+                st.confirm_delete = false;
+            }
+            SettingsEvent::Step(i, _) if let Some(page) = settings_sub_page(st, i) => {
+                st.settings_sub.push((page, i));
                 st.settings_item = 0;
                 st.confirm_delete = false;
             }

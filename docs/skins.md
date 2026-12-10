@@ -148,6 +148,11 @@ the skin can show arrows for them; a binding has none.
 | `settings-kinds` | `[string]` | no | How to draw each `settings-rows` value: `"toggle"` (On / Off), `"choice"` (two or three choices, in `settings-choices`), `"step"` (‹ value ›) or `""` (a value to open or act on). |
 | `settings-choices` | `[[string]]` | no | A `"choice"` row's choices, spelled as its `value` is when chosen. |
 | `settings-choice(int, int)` | callback | no | Choice `.1` of row `.0` was tapped. |
+| `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Folders"); "" on the tabs' own pages. |
+| `settings-subtitle` | `string` | no | Under or beside the title: "Settings · playing Tetris" on a system's page while one of its games plays. |
+| `settings-back-label` | `string` | no | What Back goes back to: the parent page ("Systems", "General") or "Back". |
+| `settings-section` | `int` | no | On a system's page, `0` while its options show and `1` while its controls do; `-1` elsewhere. Y (Tab) switches. |
+| `settings-section-clicked(int)` | callback | no | The Options (0) / Controls (1) switch was tapped. |
 
 ### Callbacks
 

@@ -9,7 +9,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper } from "design.slint";
+import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Placeholder } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image }
@@ -408,8 +408,21 @@ export component App inherits Window {
     in property <[string]> settings-kinds;      // how to draw each row's value: "toggle", "choice", "step" or ""
     in property <[[string]]> settings-choices;  // a "choice" row's choices
     callback settings-choice(int, int);         // a "choice" row's choice was tapped
+    in property <string> settings-title;        // a page opened from a row: "Game Boy", "Folders"; "" on the tabs' pages
+    in property <string> settings-subtitle;     // "Settings · playing Tetris"
+    in property <string> settings-back-label;   // what Back goes back to: "Systems", "Back"
+    in property <int> settings-section;         // a system's page: 0 options, 1 controls; -1 elsewhere
+    callback settings-section-clicked(int);     // the Options | Controls switch
     callback settings-back-clicked;
     // --------------------------------------------------------------------
+
+    // The Systems tab's list of systems.
+    property <bool> systems-list: settings-title == "" && settings-page < settings-pages.length
+        && settings-pages[settings-page] == "Systems";
+    // A system's short code from its name, for its badge.
+    pure function system-code(name: string) -> string {
+        name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name
+    }
 
     // The library's spacing: tighter on 4:3 screens.
     property <bool> lib-compact: Theme.form-factor == 3;
@@ -870,16 +883,43 @@ export component App inherits Window {
             spacing: 18px;
             HorizontalLayout {
                 height: 44px;
-                spacing: 18px;
-                alignment: start;
-                Button { label: "Back"; icon: "chevron-left"; clicked => { root.settings-back-clicked(); } }
+                spacing: 16px;
+                Button {
+                    label: settings-back-label == "" ? "Back" : settings-back-label;
+                    icon: "chevron-left";
+                    clicked => { root.settings-back-clicked(); }
+                }
+                if settings-section >= 0 : Placeholder {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 10px;
+                    hue: Theme.system-hue(root.system-code(settings-title));
+                    label: root.system-code(settings-title);
+                    label-size: 15px;
+                    label-lightness: 66%;
+                }
                 Text {
-                    text: "Settings";
+                    horizontal-stretch: 0;
+                    text: settings-title == "" ? "Settings" : settings-title;
                     color: Theme.text;
                     font-family: Theme.display-font;
                     font-weight: 700;
                     font-size: 32px;
                     vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: settings-subtitle;
+                    color: Theme.muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if settings-section >= 0 : Hint { button: "Y"; spacing: 0; horizontal-stretch: 0; }
+                if settings-section >= 0 : Segmented {
+                    options: ["Options", "Controls"];
+                    selected: settings-section;
+                    picked(i) => { root.settings-section-clicked(i); }
                 }
             }
             Rectangle {
@@ -935,12 +975,23 @@ export component App inherits Window {
                         lift: false;
                         selected: i == settings-item;
                         property <string> kind: i < settings-kinds.length ? settings-kinds[i] : (row.steps ? "step" : "");
+                        property <bool> system-row: root.systems-list;
                         // The row selects; its control changes it.
                         TouchArea { clicked => { root.settings-row-clicked(i); } }
                         HorizontalLayout {
-                            padding-left: 20px;
+                            padding-left: system-row ? 14px : 20px;
                             padding-right: 12px;
                             spacing: 16px;
+                            if system-row : Placeholder {
+                                width: 36px;
+                                height: 36px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 8px;
+                                hue: Theme.system-hue(root.system-code(row.label));
+                                label: root.system-code(row.label);
+                                label-size: 13px;
+                                label-lightness: 66%;
+                            }
                             Text {
                                 text: row.label;
                                 color: Theme.text;
@@ -978,6 +1029,12 @@ export component App inherits Window {
                                     vertical-alignment: center;
                                     overflow: elide;
                                     max-width: 320px;
+                                }
+                                if row.value == "" || system-row : Icon {
+                                    name: "chevron-right";
+                                    size: 18px;
+                                    colour: Theme.muted;
+                                    y: (parent.height - self.height) / 2;
                                 }
                                 TouchArea { clicked => { root.settings-step(i, true); } }
                             }
@@ -1018,9 +1075,11 @@ export component App inherits Window {
             y: parent.height - self.height - 20px;
             width: parent.width - 64px;
             height: 52px;
-            Hint { button: "A"; label: "Change"; }
+            Hint { button: "A"; label: root.systems-list ? "Open" : "Change"; }
+            if settings-section >= 0 : Hint { button: "X"; label: "Default"; }
+            if settings-section >= 0 : Hint { button: "Y"; label: settings-section == 0 ? "Controls" : "Options"; }
             Hint { button: "LB / RB"; label: "Pages"; }
-            Hint { button: "B"; label: "Back"; }
+            Hint { button: "B"; label: settings-back-label == "" ? "Back" : settings-back-label; }
         }
     }
 
