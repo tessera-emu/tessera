@@ -1151,7 +1151,9 @@ export component App inherits Window {
             if root.two-columns : HorizontalLayout {
                 spacing: 28px;
                 VerticalLayout {
-                    // Equal halves, whatever the rows hold.
+                    // Equal halves, whatever the rows hold: no minimum from
+                    // their contents, which change as the selection moves.
+                    min-width: 0px;
                     preferred-width: 0px;
                     horizontal-stretch: 1;
                     spacing: 10px;
@@ -1192,6 +1194,7 @@ export component App inherits Window {
                     }
                 }
                 SettingsColumn {
+                    min-width: 0px;
                     preferred-width: 0px;
                     horizontal-stretch: 1;
                     heading: "Controls";
