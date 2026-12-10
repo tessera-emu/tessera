@@ -278,6 +278,28 @@ on desktop and the Retroid, and CI fails when one regresses.
 
 ---
 
+## Moving saves in and out (before Phase 6)
+
+People come to Tessera with years of saves from RetroArch and other
+emulators, and may want to take them back. Make that easy before more
+systems multiply the formats.
+
+**Know where we stand**
+- [ ] Battery saves: Tessera's `.sav` is the cartridge's RAM plus, for clock carts, the 48-byte RTC block VBA-M, BGB and mGBA write. Check it round-trips with RetroArch's `.srm` from the Gambatte, SameBoy, mGBA and Gearboy cores, clock games (Pokémon Gold / Silver / Crystal) included, and write down what each core does with the clock
+- [ ] Save states: Tessera's own format (`TSST` header, then its own snapshot). States don't move between emulators (RetroArch's don't between its own cores either), so say so plainly in the docs rather than promise it
+
+**A conversion tool**
+- [ ] Import: point Tessera at a RetroArch `saves` folder (or another emulator's) and copy each game's save next to its ROM's name, converting the clock data where the formats differ; never overwrite a newer Tessera save without asking
+- [ ] Export: the reverse, writing `.srm` (or what the chosen core expects) for each Tessera save
+- [ ] A Settings › Folders row for each, and a command-line form for scripting (`tessera import-saves <folder>`)
+- [ ] Match saves to games by ROM file name first, then by the No-Intro checksum the library already reads, so renamed ROMs still pair up
+
+**Exit criteria:** a RetroArch user's Game Boy saves come into Tessera
+and go back out without losing progress or clock time, checked with the
+cores above.
+
+---
+
 ## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
@@ -295,6 +317,7 @@ First, with the Game Boy finished: delete `prototypes/` and drop CI's
 
 **Per-system definition of done**
 - [ ] Within the performance budgets (above) on desktop and the Retroid
+- [ ] Its saves import from and export to RetroArch's cores for that system (the save tool above)
 - [ ] Core traits implemented (`System`, `SystemDescriptor`, `MemoryMap`, `SystemSettings`, battery saves)
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI
