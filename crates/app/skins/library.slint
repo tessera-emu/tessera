@@ -38,7 +38,7 @@ component LibraryCard inherits Card {
             if game.thumb.width == 0 : Placeholder {
                 hue: Theme.system-hue(root.code);
                 label: game.monogram;
-                label-size: Theme.form-factor == 3 ? 32px : 44px;
+                label-size: Theme.form-factor == 3 ? 36px : 52px;
             }
         }
         Text { text: game.title; color: Theme.text; font-size: 15px; font-weight: 700; overflow: elide; }
