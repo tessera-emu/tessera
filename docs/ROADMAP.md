@@ -191,12 +191,9 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [ ] Scale per form factor: type and spacing tuned on the Retroid and a TV (`Theme.scale` is still 1; the layouts already change per form factor)
 - [ ] The Android touch controls restyled: the pressed control lights orange
 - [ ] Undecided: where Open file goes on handhelds and TV (hidden there for now, as is Borderless window). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
+- [ ] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
 
-Distribution
-
-- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB)
-- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
-- [ ] Retire the old SDL3 + ash frontend code
+Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes with `prototypes/` at the start of Phase 6.
 
 ### 3.7 Couch mode and TV
 
@@ -204,6 +201,13 @@ Distribution
 - [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
 - [ ] Android TV: leanback launcher entry, D-pad remote navigation
 - [ ] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (needs a small Java activity)
+- [ ] The TV home's shelf per system (moved from 3.6)
+
+Distribution (moved from 3.6, 2026-12-10)
+
+- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB); keep only the font weights used
+- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
+- [ ] Android TV banner (320×180) with the launcher entry
 
 **Exit criteria:** a new user can install from GitHub Releases on desktop
 or Android, point the app at a ROM folder, pick a game with a controller
@@ -332,8 +336,8 @@ What the GPU-heavy systems (Xbox 360, PS3, Wii U, PS2, GameCube/Wii,
 Switch, Vita) will take, and the architecture changes Tessera needs first:
 [heavy-systems-research.md](heavy-systems-research.md) (2026-12-10).
 
-First, with the Game Boy finished: delete `prototypes/` and drop CI's
-`--exclude` lists for them.
+First, with the Game Boy finished: delete `prototypes/` and the old SDL3 +
+ash frontend code, and drop CI's `--exclude` lists for them.
 
 1. **NES** (6502): proves the multi-system library and settings UX
 2. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
