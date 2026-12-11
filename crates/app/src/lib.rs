@@ -2411,10 +2411,10 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
             let stem = e.files_stem();
             let thumb = pictures.get(&stem).cloned().unwrap_or_default();
             let when = st.played.last_played(&stem).unwrap_or(now);
-            let detail = format!(
-                "Played {}",
-                ago(now.saturating_sub(when) / 1000).to_lowercase()
-            );
+            let saved = tessera_session::storage::GameFiles { stem: stem.clone() }
+                .last_slot(&st.paths)
+                .map(|(n, t)| (n, millis(t)));
+            let detail = tv_meta(when, saved, now);
             skin::game(
                 &e.title,
                 e.system,
@@ -2428,6 +2428,32 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
         .collect();
     skin::set(ui, "tv-games", skin::model(games));
     skin::set(ui, "tv-item", Value::Number(st.tv_item as f64));
+}
+
+/// A time as milliseconds since 1970, as `Played` keeps them.
+fn millis(t: SystemTime) -> u64 {
+    t.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The TV home's line about a game: "Saved to slot 2 just now" when its
+/// newest slot was saved since it was last started, else "Played yesterday".
+/// Times in milliseconds.
+fn tv_meta(played: u64, saved: Option<(u8, u64)>, now: u64) -> String {
+    let when = |t: u64| ago(now.saturating_sub(t) / 1000).to_lowercase();
+    match saved {
+        Some((n, t)) if t >= played => {
+            let ago = when(t);
+            // "Saved to slot 2, 3 days ago" reads better than two numbers.
+            let sep = if ago.starts_with(|c: char| c.is_ascii_digit()) {
+                ", "
+            } else {
+                " "
+            };
+            format!("Saved to slot {n}{sep}{ago}")
+        }
+        _ => format!("Played {}", when(played)),
+    }
 }
 
 /// Go to the TV home, or the systems when nothing has been played yet.
@@ -5715,6 +5741,26 @@ mod tests {
     fn fps_counter_text() {
         assert_eq!(fps_text(59.7275, 59.7275), "59.7 fps · 100%");
         assert_eq!(fps_text(179.2, 59.7275), "179.2 fps · 300%");
+    }
+
+    #[test]
+    fn tv_meta_says_the_last_save_or_play() {
+        let min = 60_000;
+        let day = 24 * 60 * min;
+        let now = 10 * day;
+        assert_eq!(
+            tv_meta(now - 5 * min, Some((2, now - 1000)), now),
+            "Saved to slot 2 just now"
+        );
+        assert_eq!(
+            tv_meta(now - 4 * day, Some((3, now - 3 * day)), now),
+            "Saved to slot 3, 3 days ago"
+        );
+        assert_eq!(
+            tv_meta(now - 30 * 60 * min, Some((1, now - 2 * day)), now),
+            "Played yesterday"
+        );
+        assert_eq!(tv_meta(now - 2 * min, None, now), "Played 2 minutes ago");
     }
 
     #[test]
