@@ -252,15 +252,41 @@ enum SlotAction {
 /// The slots screen's columns, as the skin contract fixes them.
 const SLOT_COLUMNS: usize = 5;
 
-/// How long ago, in words: "just now", "5 minutes ago", "2 days ago".
+/// How long ago, in words: "Just now", "5 minutes ago", "Yesterday",
+/// "3 days ago", "Last week", "2 weeks ago", "4 months ago".
 fn ago(secs: u64) -> String {
-    let (n, unit) = match secs {
+    ago_in(secs, false)
+}
+
+/// [`ago`], or with `short` the 4:3 screen's shorter units ("12 min ago",
+/// "3 hr ago", "2 wk ago", "4 mo ago", "1 yr ago").
+fn ago_in(secs: u64, short: bool) -> String {
+    const DAY: u64 = 86_400;
+    let (n, long, abbr) = match secs {
         0..60 => return "Just now".into(),
-        60..3600 => (secs / 60, "minute"),
-        3600..86_400 => (secs / 3600, "hour"),
-        _ => (secs / 86_400, "day"),
+        60..3600 => (secs / 60, "minute", "min"),
+        3600..DAY => (secs / 3600, "hour", "hr"),
+        DAY..172_800 => return "Yesterday".into(),
+        172_800..604_800 => (secs / DAY, "day", ""),
+        604_800..1_209_600 => return "Last week".into(),
+        1_209_600..5_184_000 => (secs / (7 * DAY), "week", "wk"),
+        5_184_000..31_536_000 => (secs / (30 * DAY), "month", "mo"),
+        _ => (secs / (365 * DAY), "year", "yr"),
     };
-    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+    if short && !abbr.is_empty() {
+        format!("{n} {abbr} ago")
+    } else {
+        format!("{n} {long}{} ago", if n == 1 { "" } else { "s" })
+    }
+}
+
+/// When a game was last played, for the list view's column: [`ago_in`], or
+/// "—" for never. `last` and `now` are in milliseconds.
+fn played_when(last: Option<u64>, now: u64, short: bool) -> String {
+    last.map_or_else(
+        || "—".into(),
+        |t| ago_in(now.saturating_sub(t) / 1000, short),
+    )
 }
 
 /// A library control the skin reported.
@@ -2389,7 +2415,15 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
                 "Played {}",
                 ago(now.saturating_sub(when) / 1000).to_lowercase()
             );
-            skin::game(&e.title, e.system, thumb, &monogram(&e.title), &detail)
+            skin::game(
+                &e.title,
+                e.system,
+                thumb,
+                &monogram(&e.title),
+                &detail,
+                st.played.is_favourite(&stem),
+                &played_when(Some(when), now, st.form_factor == 3),
+            )
         })
         .collect();
     skin::set(ui, "tv-games", skin::model(games));
@@ -5215,6 +5249,11 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
                 .position(|&i| st.entries[i].location == loc)
         })
         .unwrap_or(0);
+    // Played times are in milliseconds; 4:3 has room for the short units.
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let short = st.form_factor == 3;
     let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
     let games: Vec<Value> = st
         .browse
@@ -5222,8 +5261,17 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         .iter()
         .map(|&i| {
             let e = &st.entries[i];
-            let thumb = pictures.get(&e.files_stem()).cloned().unwrap_or_default();
-            skin::game(&e.title, e.system, thumb, &monogram(&e.title), "")
+            let stem = e.files_stem();
+            let thumb = pictures.get(&stem).cloned().unwrap_or_default();
+            skin::game(
+                &e.title,
+                e.system,
+                thumb,
+                &monogram(&e.title),
+                "",
+                st.played.is_favourite(&stem),
+                &played_when(st.played.last_played(&stem), now, short),
+            )
         })
         .collect();
     skin::set(
@@ -5676,5 +5724,16 @@ mod tests {
         assert_eq!(ago(125), "2 minutes ago");
         assert_eq!(ago(3600), "1 hour ago");
         assert_eq!(ago(3 * 86_400 + 5), "3 days ago");
+        assert_eq!(ago(30 * 3600), "Yesterday");
+        assert_eq!(ago(8 * 86_400), "Last week");
+        assert_eq!(ago(15 * 86_400), "2 weeks ago");
+        assert_eq!(ago(70 * 86_400), "2 months ago");
+        assert_eq!(ago(400 * 86_400), "1 year ago");
+        assert_eq!(ago_in(12 * 60, true), "12 min ago");
+        assert_eq!(ago_in(3 * 3600, true), "3 hr ago");
+        assert_eq!(ago_in(3 * 86_400, true), "3 days ago");
+        assert_eq!(ago_in(15 * 86_400, true), "2 wk ago");
+        assert_eq!(played_when(None, 5_000, false), "—");
+        assert_eq!(played_when(Some(1_000), 61_000, false), "1 minute ago");
     }
 }

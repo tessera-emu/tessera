@@ -47,19 +47,65 @@ component LibraryCard inherits Card {
     TouchArea { clicked => { root.clicked(); } }
 }
 
-// A row in the list: the title and the system.
+// A row in the list: the thumbnail, the title (starred if a favourite), the
+// system with its colour, and when it was last played.
 component LibraryRow inherits Card {
     in property <Game> game;
     callback clicked;
     lift: false;
     radius: 14px;
+    property <string> code: Theme.system-code(game.system);
+    // 4:3 has less room: narrower system and played columns.
+    property <bool> narrow: Theme.form-factor == 3;
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 12px;
-        // The title takes the room; the system sits at the right edge.
-        Text { horizontal-stretch: 1; text: game.title; color: Theme.text; font-size: 16px; font-weight: 600; overflow: elide; vertical-alignment: center; }
-        Text { horizontal-stretch: 0; text: game.system; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; }
+        padding-left: 6px;
+        padding-right: 18px;
+        spacing: 14px;
+        // The thumbnail, or a placeholder in the system's hue.
+        Rectangle {
+            width: 56px;
+            height: 50px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 9px;
+            background: Theme.trough;
+            clip: true;
+            if game.thumb.width > 0 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: game.thumb;
+                image-fit: cover;
+                image-rendering: pixelated;
+            }
+            if game.thumb.width == 0 : Placeholder {
+                hue: Theme.system-hue(root.code);
+                label: game.monogram;
+                label-size: 18px;
+            }
+        }
+        // The title takes the room, with a star if it's a favourite.
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            Text { horizontal-stretch: 0; max-width: self.preferred-width; text: game.title; color: Theme.text; font-size: 16px; font-weight: 700; overflow: elide; vertical-alignment: center; }
+            if game.favourite : Icon { name: "star"; size: 15px; colour: Theme.orange; y: (parent.height - self.height) / 2; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        // The system, with its colour.
+        HorizontalLayout {
+            width: root.narrow ? 120px : 170px;
+            spacing: 8px;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 3px;
+                background: Theme.hsl(Theme.system-hue(root.code), 70%, 62%);
+                visible: game.system != "";
+            }
+            Text { horizontal-stretch: 1; text: game.system; color: Theme.muted; font-size: 13px; font-weight: 500; overflow: elide; vertical-alignment: center; }
+        }
+        // When it was last played; "—" for never.
+        Text { width: root.narrow ? 90px : 120px; text: game.played; color: Theme.muted; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
     }
     TouchArea { clicked => { root.clicked(); } }
 }
