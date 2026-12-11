@@ -266,9 +266,10 @@ void main()
 
     if (registers.integer_mode > 0.5) {
         // Integer mode dot detection
-        vec2 cell_index;
-        vec2 cell_frac = modf(final_tex_coord * registers.OriginalSize.xy,
-                              cell_index);
+        // Tessera: floor instead of modf, which wgpu's shader compiler
+        // (naga) can't take; the same for these positive coordinates.
+        vec2 cell_index = floor(final_tex_coord * registers.OriginalSize.xy);
+        vec2 cell_frac = final_tex_coord * registers.OriginalSize.xy - cell_index;
         is_on_dot = hard_dot_mask(
             cell_index,
             cell_frac,
@@ -276,8 +277,9 @@ void main()
         );
     } else {
         // Non-integer scaling mode - use geometric intersection for accuracy
-        vec2 tx_coord_i;
-        const vec2 tx_coord_f = modf(tx_coord, tx_coord_i);
+        // Tessera: floor instead of modf, as above.
+        vec2 tx_coord_i = floor(tx_coord);
+        vec2 tx_coord_f = tx_coord - tx_coord_i;
 
         // Calculate pixel rectangle in output space
             vec2 pixel_center = (tx_coord_f - 0.5) * tx_to_px;

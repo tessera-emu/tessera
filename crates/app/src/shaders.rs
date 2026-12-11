@@ -65,9 +65,7 @@ const UPSCALER_KEY: &str = "upscaler";
 pub const UPSCALERS: &[(&str, &str)] = &[
     ("xBRZ", "edge-smoothing/xbrz/xbrz-freescale.slangp"),
     ("ScaleFX", "edge-smoothing/scalefx/scalefx.slangp"),
-    ("Super-xBR", "edge-smoothing/xbr/super-xbr.slangp"),
     ("HQ4x", "edge-smoothing/hqx/hq4x.slangp"),
-    ("OmniScale", "edge-smoothing/omniscale/omniscale.slangp"),
 ];
 const PARAM_PREFIX: &str = "shader.";
 
