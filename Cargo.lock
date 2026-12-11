@@ -5512,6 +5512,7 @@ dependencies = [
 name = "tessera-gb"
 version = "0.1.0"
 dependencies = [
+ "png",
  "tessera-core",
  "tessera-cpu",
 ]

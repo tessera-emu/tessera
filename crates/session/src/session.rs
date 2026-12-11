@@ -550,7 +550,8 @@ pub fn find_bios(bios: &tessera_core::BiosFile, system_id: &str, roots: &[PathBu
         .filter(|r| r.is_dir())
         .flat_map(|r| bios_search_dirs(r, system_id))
         .flat_map(|dir| names.iter().map(move |n| dir.join(n)).collect::<Vec<_>>())
-        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == bios.size as u64))
+        // A size of 0 means any size (a picture, say).
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && (bios.size == 0 || m.len() == bios.size as u64)))
 }
 
 /// The firmware folders a session searches: the config's, then Tessera's own.
