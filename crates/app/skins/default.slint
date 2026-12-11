@@ -1416,11 +1416,12 @@ export component App inherits Window {
                 Button { icon: "sliders"; clicked => { root.settings-clicked(); } }
             }
             HorizontalLayout {
-                height: root.lib-compact ? 118px : root.hh ? 266px : 260px;
+                // On a TV its bar and the makers take more room: a shorter hero.
+                height: root.lib-compact ? 118px : root.hh ? 266px : Theme.form-factor == 2 ? 236px : 260px;
                 spacing: root.lib-compact ? 24px : root.hh ? 43px : 36px;
                 alignment: start;
                 Placeholder {
-                    width: root.lib-compact ? 131px : root.hh ? 281px : 288px;
+                    width: root.lib-compact ? 131px : root.hh ? 281px : Theme.form-factor == 2 ? 261px : 288px;
                     border-radius: root.hh ? 21px : 18px;
                     hue: Theme.system-hue(hero.code);
                     label: hero.code;
@@ -1450,11 +1451,11 @@ export component App inherits Window {
                         font-weight: 600;
                     }
                     if !root.lib-compact : HorizontalLayout {
-                        height: 86px;
+                        height: Theme.form-factor == 2 ? 64px : 86px;
                         spacing: 10px;
                         alignment: start;
                         for picture in hero.recent : Rectangle {
-                            width: 96px;
+                            width: Theme.form-factor == 2 ? 72px : 96px;
                             border-radius: 10px;
                             border-width: 1px;
                             border-color: Theme.ring;
@@ -1473,7 +1474,8 @@ export component App inherits Window {
                 }
             }
             // The handheld board has no heading: its cards need the room.
-            if !root.hh : HorizontalLayout {
+            // No heading on a TV: its bar's Systems tab says it.
+            if !root.hh && Theme.form-factor != 2 : HorizontalLayout {
                 height: 24px;
                 spacing: 10px;
                 alignment: start;
