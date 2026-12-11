@@ -1,5 +1,5 @@
 // Tessera's icons, from the design mock-ups (24-unit grid). A skin draws one
-// with `Icon { name: "search"; size: 18px; colour: Theme.text; }`.
+// with `Icon { name: "search"; size: 18px; tint: Theme.text; }`.
 // Tessera serves this file to any skin that doesn't have its own.
 
 import { Theme } from "tokens.slint";
@@ -60,7 +60,7 @@ export global Icons {
 export component Icon inherits Rectangle {
     in property <string> name;
     in property <length> size: 24px * Theme.scale;
-    in property <brush> colour: Theme.text;
+    in property <brush> tint: Theme.text;
     width: size;
     height: size;
     property <string> outline: Icons.stroke(name);
@@ -69,7 +69,7 @@ export component Icon inherits Rectangle {
         viewbox-width: 24;
         viewbox-height: 24;
         commands: root.outline;
-        stroke: root.colour;
+        stroke: root.tint;
         stroke-width: root.size * Icons.weight(root.name) / 24;
         stroke-line-cap: round;
         stroke-line-join: round;
@@ -78,6 +78,6 @@ export component Icon inherits Rectangle {
         viewbox-width: 24;
         viewbox-height: 24;
         commands: root.shape;
-        fill: root.colour;
+        fill: root.tint;
     }
 }

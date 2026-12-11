@@ -15,7 +15,7 @@ use tessera_session::input::Action;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     /// Four directions and the diagonals between them, by angle from the
-    /// centre.
+    /// center.
     DPad,
     /// A round face button.
     Round,
@@ -61,7 +61,7 @@ pub struct Control {
 }
 
 impl Control {
-    pub fn centre(&self) -> (f32, f32) {
+    pub fn center(&self) -> (f32, f32) {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 }
@@ -165,7 +165,7 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
         });
     }
 
-    // Face buttons around a centre, where each sits on a pad.
+    // Face buttons around a center, where each sits on a pad.
     let faces: Vec<Button> = [Button::West, Button::South, Button::North, Button::East]
         .into_iter()
         .filter(|b| has(*b))
@@ -323,7 +323,7 @@ pub fn key(c: &Control) -> String {
 }
 
 /// Apply the player's arrangement: every control `scale` times its size
-/// around its centre, and those in `moved` centred there instead (as
+/// around its center, and those in `moved` centered there instead (as
 /// shares of the window's width and height). All stay on screen.
 pub fn arrange(
     controls: &mut [Control],
@@ -332,7 +332,7 @@ pub fn arrange(
     window: (f32, f32),
 ) {
     for c in controls {
-        let (mut cx, mut cy) = c.centre();
+        let (mut cx, mut cy) = c.center();
         if let Some([fx, fy]) = moved.get(&key(c)) {
             (cx, cy) = (fx * window.0, fy * window.1);
         }
@@ -342,7 +342,7 @@ pub fn arrange(
     }
 }
 
-/// Centre `c` at (cx, cy), kept on screen.
+/// Center `c` at (cx, cy), kept on screen.
 pub fn place(c: &mut Control, cx: f32, cy: f32, window: (f32, f32)) {
     c.x = (cx - c.width / 2.0).clamp(0.0, (window.0 - c.width).max(0.0));
     c.y = (cy - c.height / 2.0).clamp(0.0, (window.1 - c.height).max(0.0));
@@ -372,7 +372,7 @@ pub fn press(controls: &[Control], touches: &[(f32, f32)]) -> Touched {
         };
         let c = &controls[i];
         if c.kind == Kind::DPad {
-            let (cx, cy) = c.centre();
+            let (cx, cy) = c.center();
             let (dx, dy) = dpad_direction(tx - cx, ty - cy, c.width / 2.0);
             if dx < 0.0 {
                 state.set(Button::Left, true);
@@ -406,10 +406,10 @@ pub fn press(controls: &[Control], touches: &[(f32, f32)]) -> Touched {
     }
 }
 
-/// How far a touch is from the control's centre, as a share of its size,
+/// How far a touch is from the control's center, as a share of its size,
 /// if it's within reach.
 fn reach(c: &Control, tx: f32, ty: f32) -> Option<f32> {
-    let (cx, cy) = c.centre();
+    let (cx, cy) = c.center();
     let (hw, hh) = (c.width / 2.0, c.height / 2.0);
     let (nx, ny) = ((tx - cx) / hw, (ty - cy) / hh);
     let inside = match c.kind {
@@ -421,7 +421,7 @@ fn reach(c: &Control, tx: f32, ty: f32) -> Option<f32> {
     inside.then(|| (nx * nx + ny * ny).sqrt())
 }
 
-/// The direction of a touch at (dx, dy) from the d-pad's centre: eight ways,
+/// The direction of a touch at (dx, dy) from the d-pad's center: eight ways,
 /// with a dead spot in the middle.
 fn dpad_direction(dx: f32, dy: f32, radius: f32) -> (f32, f32) {
     if (dx * dx + dy * dy).sqrt() < radius * 0.2 {
@@ -461,8 +461,8 @@ mod tests {
         controls.iter().find(|c| c.button == b).unwrap()
     }
 
-    fn centre_of(c: &Control) -> (f32, f32) {
-        c.centre()
+    fn center_of(c: &Control) -> (f32, f32) {
+        c.center()
     }
 
     #[test]
@@ -500,16 +500,16 @@ mod tests {
     #[test]
     fn fingers_press_what_they_touch() {
         let c = layout(GB, (960.0, 540.0), (180.0, 0.0, 600.0, 540.0));
-        let a = centre_of(find(&c, Button::East));
+        let a = center_of(find(&c, Button::East));
         let Touched { state, looks, .. } = press(&c, &[a]);
         assert!(state.is_pressed(Button::East) && !state.is_pressed(Button::South));
         assert!(looks.iter().filter(|p| p.on).count() == 1);
 
         // Two fingers: up-left on the d-pad, and Start.
         let dpad = find(&c, Button::Up);
-        let (cx, cy) = centre_of(dpad);
+        let (cx, cy) = center_of(dpad);
         let r = dpad.width / 2.0;
-        let start = centre_of(find(&c, Button::Start));
+        let start = center_of(find(&c, Button::Start));
         let Touched { state, .. } = press(&c, &[(cx - r * 0.5, cy - r * 0.5), start]);
         for b in [Button::Up, Button::Left, Button::Start] {
             assert!(state.is_pressed(b), "{b:?}");
@@ -523,7 +523,7 @@ mod tests {
         // Rewind is held, not pressed: it's no game button.
         let rewind = c.iter().find(|c| c.hotkey == Some(Action::Rewind)).unwrap();
         assert!(rewind.x < 180.0 && rewind.y < 100.0, "top left");
-        let t = press(&c, &[centre_of(rewind), a]);
+        let t = press(&c, &[center_of(rewind), a]);
         assert_eq!(t.hotkeys, [Action::Rewind]);
         assert!(t.state.is_pressed(Button::East) && !t.state.is_pressed(Button::Home));
         assert_eq!(key(rewind), "rewind");
@@ -540,14 +540,14 @@ mod tests {
         ]);
         arrange(&mut c, 1.5, &moved, window);
         let a = find(&c, Button::East);
-        assert_eq!(a.centre(), (480.0, 270.0));
+        assert_eq!(a.center(), (480.0, 270.0));
         // Pushed back on screen from the corner.
         let select = find(&c, Button::Select);
         assert_eq!((select.x, select.y + select.height), (0.0, 540.0));
-        // Not moved, but bigger around the same centre.
+        // Not moved, but bigger around the same center.
         let start = find(&c, Button::Start);
         assert_eq!(start.width, before.width * 1.5);
-        let (moved, was) = (start.centre(), before.centre());
+        let (moved, was) = (start.center(), before.center());
         assert!((moved.0 - was.0).abs() < 0.01 && (moved.1 - was.1).abs() < 0.01);
         assert_eq!(key(find(&c, Button::Up)), "dpad");
     }

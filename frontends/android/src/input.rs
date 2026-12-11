@@ -31,7 +31,7 @@ const SOURCE_GAMEPAD: u32 = 0x0000_0401;
 const SOURCE_DPAD: u32 = 0x0000_0201;
 const SOURCE_TOUCHSCREEN: u32 = 0x0000_1002;
 
-/// Stick deflection below this counts as centred.
+/// Stick deflection below this counts as centered.
 const DEADZONE: f32 = 0.15;
 
 #[derive(Default)]

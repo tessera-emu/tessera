@@ -1,7 +1,7 @@
 # Skins
 
 Tessera's whole interface is a skin: one `.slint` file, compiled when the
-app starts. The skin decides what everything looks like (layout, colours,
+app starts. The skin decides what everything looks like (layout, colors,
 fonts, animation). Tessera decides what happens: what's selected, what the
 menus contain, where the game picture goes and how big it is. They talk
 only through the **skin contract** below.
@@ -73,7 +73,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `can-add-folders` | `bool` | no | Tessera can ask the user for a game folder (Android's folder picker, the desktop's open dialog). Show a way to do it: A and Start do it while the library is empty, and Start does it from the library on Android. |
 | `can-open-files` | `bool` | no | The platform can ask the user for a game file to open (desktop). Show a way to do it: O does it from the library. |
 | `library-view` | `int` | no | How to show the library: `0` grid, `1` list. The user switches with Select (V on a keyboard), and Tessera remembers it. In list view, set `columns` to 1. |
-| `systems` | `[string]` | no | The filter's choices: "All" first, then "Recently played" (last played first) and "Favourites" when they'd show anything, each system in the library, and "Other" for games whose system isn't known yet. |
+| `systems` | `[string]` | no | The filter's choices: "All" first, then "Recently played" (last played first) and "Favorites" when they'd show anything, each system in the library, and "Other" for games whose system isn't known yet. |
 | `system-filter` | `int` | no | Index of the chosen filter in `systems`; `games` holds only what it lets through. X (F on a keyboard) moves to the next. |
 | `search` | `string` | no | The search text; `games` holds only titles containing all its words. |
 | `searching` | `bool` | no | The user is typing a search (Y, or / on a keyboard). Give your text field the keyboard focus while it's true and take it away when it turns false. A or Enter ends the search and keeps it; B or Escape clears it. |
@@ -92,7 +92,7 @@ rejects a value with fields the skin's struct lacks, so adding a field
 is a new contract version):
 
 ```slint
-export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string, favourite: bool, played: string }
+export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }
 ```
 
 `system` is the system's name as No-Intro uses it, such as `Game Boy` or
@@ -105,7 +105,7 @@ neither. Its size is the game's screen, 160 × 144 for the Game Boy.
 `monogram` is its initials, the first letter or digit of the title's first
 two words ("Super Mario Land" → "SM"), for a placeholder without a picture.
 `detail` is a line about the game where a screen has one (the TV home's
-"Played 2 days ago"), else empty. `favourite` is true for a starred game. `played`
+"Played 2 days ago"), else empty. `favorite` is true for a starred game. `played`
 is when it was last played, for the list view: "Just now", "12 minutes
 ago", "Yesterday", "3 days ago", "Last week", "2 weeks ago", "4 months ago"
 (shorter units on 4:3: "12 min ago", "2 wk ago"), or "—" for never. If
@@ -184,7 +184,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `system-item` | `int` | no | The focused system, shown large above the strip. It starts on the system played last. |
 | `makers` | `[string]` | no | The systems screen's tabs: "All", each maker in the library, and "Recently played" once anything has been played. LB / RB switch. |
 | `maker` | `int` | no | The chosen tab. |
-| `library-system` | `string` | no | While `screen` is 0: the one system whose games show ("Game Boy"), or "" for every game. In one system's games, `systems` holds just All, Recently played and Favourites. B goes back to the systems. |
+| `library-system` | `string` | no | While `screen` is 0: the one system whose games show ("Game Boy"), or "" for every game. In one system's games, `systems` holds just All, Recently played and Favorites. B goes back to the systems. |
 | `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
 | `theme` | `string` | no | General › Theme: `"dark"`, `"light"` or `"system"` (the OS's choice). The built-in skin sets `Theme.light` from it, using Slint's `Palette.color-scheme` for `"system"`. |
 | `system-counts` | `[int]` | no | How many games each of `systems` holds (ignoring the search), for a sidebar's counts. |
@@ -235,12 +235,12 @@ to slot 2"), `pause` for "Paused", or empty.
 
 Controllers and keys work without these; they add touch and mouse.
 
-## Skins, themes and colours
+## Skins, themes and colors
 
 A skin decides how Tessera looks: its layout, where it opens, and its
-colours, for dark and for light. General › Theme (Dark, Light or System)
+colors, for dark and for light. General › Theme (Dark, Light or System)
 only says which of the two to show; the skin gets it as `theme` and picks
-its colours. A skin that ships its own `tokens.slint` (below) sets its own
+its colors. A skin that ships its own `tokens.slint` (below) sets its own
 palette for both; one that doesn't uses Tessera's.
 
 Tessera has two built-in skins, chosen under General › Skin: **Default**,
@@ -254,7 +254,7 @@ together when it loads it.
 
 ## Design tokens and fonts
 
-The colours, sizes and fonts of Tessera's design are in a global, `Theme`,
+The colors, sizes and fonts of Tessera's design are in a global, `Theme`,
 which any skin can use:
 
 ```slint
@@ -267,7 +267,7 @@ A skin that ships its own `tokens.slint` gets that one instead.
 
 Two more files work the same way:
 
-- `icons.slint`: `Icon { name: "search"; size: 18px; colour: Theme.text; }`
+- `icons.slint`: `Icon { name: "search"; size: 18px; tint: Theme.text; }`
   draws one of the design's icons: `chevron-left`, `chevron-right`,
   `chevron-down`, `check`, `plus`, `search`, `sliders`, `gear`, `grid`,
   `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `exit`,

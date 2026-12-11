@@ -2,7 +2,7 @@
 //
 // A skin is a .slint file loaded at runtime. It must export a component
 // named `App` with the properties and callbacks below: skin contract v1,
-// documented in docs/skins.md. Everything else - layout, colours, fonts,
+// documented in docs/skins.md. Everything else - layout, colors, fonts,
 // animation - is up to the skin. Tessera owns the logic: which item is
 // selected, what the menu contains, where the game image goes and how big
 // it is.
@@ -12,7 +12,7 @@ import { Theme } from "tokens.slint";
 import { Glyphs, Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Slider, Placeholder, Tabs, Wordmark } from "design.slint";
 export { Theme }
 
-export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string, favourite: bool, played: string }
+export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
 // One key or controller button of a binding (`pad` for a controller's), or
@@ -32,7 +32,7 @@ export struct SystemCard { name: string, code: string, maker: string, count: str
 
 // One on-screen control (TouchControls.dc.html). Tessera lays them out and
 // says what's pressed; this only draws them: a faint light shape with a
-// thin ring, lit in the focus colour while pressed.
+// thin ring, lit in the focus color while pressed.
 component TouchPad inherits Rectangle {
     in property <TouchControl> control;
     in property <float> strength: 0.14;   // how opaque, 0.1-0.6
@@ -73,7 +73,7 @@ component TouchPad inherits Rectangle {
             Icon {
                 name: arm.icon;
                 size: root.width * 0.115;
-                colour: arm.on ? #FFFFFF : root.ink;
+                tint: arm.on ? #FFFFFF : root.ink;
             }
         }
     }
@@ -89,7 +89,7 @@ component TouchPad inherits Rectangle {
         if icon : Icon {
             name: control.label;
             size: root.height * (control.kind == "menu" ? 0.59 : 0.45);
-            colour: control.pressed ? #FFFFFF : root.ink;
+            tint: control.pressed ? #FFFFFF : root.ink;
         }
         if !icon : Text {
             property <length> size: control.kind == "round" ? root.height * 0.36 : root.height * 0.375;
@@ -134,7 +134,7 @@ component SlotCard inherits Card {
                 if root.selected && root.saving : Icon {
                     name: "plus";
                     size: 28px;
-                    colour: Theme.orange;
+                    tint: Theme.orange;
                     x: (parent.width - self.width) / 2;
                 }
                 Text {
@@ -222,7 +222,7 @@ component LibraryButton inherits Rectangle {
         padding-left: label == "" ? 0px : 16px;
         padding-right: label == "" ? 0px : 16px;
         alignment: center;
-        if root.icon != "" : Icon { name: root.icon; size: 20px; colour: Theme.library-text; y: (parent.height - self.height) / 2; }
+        if root.icon != "" : Icon { name: root.icon; size: 20px; tint: Theme.library-text; y: (parent.height - self.height) / 2; }
         if root.label != "" : Text {
             text: root.label;
             color: Theme.library-text;
@@ -402,7 +402,7 @@ component GameCard inherits Card {
     TouchArea { clicked => { root.clicked(); } }
 }
 
-// A game in the list: its thumbnail, the title (starred if a favourite),
+// A game in the list: its thumbnail, the title (starred if a favorite),
 // its system (not inside a system, where they're all the same) and when it
 // was last played.
 component GameRow inherits Card {
@@ -451,7 +451,7 @@ component GameRow inherits Card {
                 overflow: elide;
                 vertical-alignment: center;
             }
-            if game.favourite : Icon { name: "star"; size: 14px; colour: Theme.orange; y: (parent.height - self.height) / 2; }
+            if game.favorite : Icon { name: "star"; size: 14px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
             Rectangle { horizontal-stretch: 1; }
         }
         // A column of its own, so GB and GBC line up.
@@ -504,7 +504,7 @@ component PadFace inherits Rectangle {
     y: cy * u - self.height / 2;
     border-radius: self.width / 2;
     background: primary ? Theme.orange : Theme.glyph;
-    if shape : Icon { name: root.name; size: 20 * root.u; colour: root.primary ? Theme.on-orange : Theme.glyph-text; }
+    if shape : Icon { name: root.name; size: 20 * root.u; tint: root.primary ? Theme.on-orange : Theme.glyph-text; }
     if !shape : Text { text: root.name; color: root.primary ? Theme.on-orange : Theme.glyph-text; font-family: Theme.body-font; font-weight: 700; font-size: 15 * root.u; }
 }
 
@@ -586,7 +586,7 @@ component PadCard inherits Card {
                     font-size: 16px * Theme.scale;
                     vertical-alignment: center;
                 }
-                if root.chosen : Icon { name: "check"; size: 18px * Theme.scale; colour: Theme.orange; y: (parent.height - self.height) / 2; }
+                if root.chosen : Icon { name: "check"; size: 18px * Theme.scale; tint: Theme.orange; y: (parent.height - self.height) / 2; }
             }
             Text {
                 text: root.setting.value;
@@ -667,7 +667,7 @@ component SettingCard inherits Card {
             horizontal-stretch: 0;
             spacing: 6px;
             // Keys as keycaps (purple, a darker bottom edge), controller
-            // buttons as pills (blue): told apart by shape as well as colour.
+            // buttons as pills (blue): told apart by shape as well as color.
             for chip in root.chips : Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: chip-text.preferred-width + (chip.sep ? 0px : chip.pad ? 20px : 16px);
@@ -682,7 +682,7 @@ component SettingCard inherits Card {
                 }
                 chip-text := Text {
                     y: 0;
-                    // Centred on the keycap's face, above its edge.
+                    // Centered on the keycap's face, above its edge.
                     height: chip.pad ? parent.height : parent.height - 2px;
                     vertical-alignment: center;
                     text: chip.text;
@@ -707,7 +707,7 @@ component SettingCard inherits Card {
             if setting.value == "" || root.badge != "" : Icon {
                 name: "chevron-right";
                 size: 18px;
-                colour: Theme.muted;
+                tint: Theme.muted;
                 y: (parent.height - self.height) / 2;
             }
             TouchArea { clicked => { root.step(true); } }
@@ -938,7 +938,7 @@ export component App inherits Window {
     property <[string]> search-keys: ["1","2","3","4","5","6","7","8","9","0","q","w","e","r","t","y","u","i","o","p",
         "a","s","d","f","g","h","j","k","l","'","z","x","c","v","b","n","m","-",".","&"];
 
-    // The library's hint colours, as everywhere else.
+    // The library's hint colors, as everywhere else.
     property <color> lib-glyph: Theme.glyph;
     property <color> lib-label: Theme.muted;
 
@@ -973,7 +973,7 @@ export component App inherits Window {
                         padding-left: 20px;
                         padding-right: 20px;
                         spacing: 12px;
-                        Icon { name: "search"; size: 22px; colour: Theme.muted; y: (parent.height - self.height) / 2; }
+                        Icon { name: "search"; size: 22px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                         Rectangle {
                             horizontal-stretch: 1;
                             query := TextInput {
@@ -1216,7 +1216,7 @@ export component App inherits Window {
                     height: self.width;
                     border-radius: self.width / 2;
                     background: Theme.raised.transparentize(0.4);
-                    Icon { name: b; size: 32px * u; colour: Theme.text; }
+                    Icon { name: b; size: 32px * u; tint: Theme.text; }
                     TouchArea {
                         clicked => {
                             if (i == 0) { root.search-clicked(); } else { root.settings-clicked(); }
@@ -1260,7 +1260,7 @@ export component App inherits Window {
                             glyph := HorizontalLayout {
                                 alignment: center;
                                 spacing: 8px * u;
-                                if shape : Icon { name: name; size: 30px * u; colour: i == 0 ? Theme.on-orange : Theme.glyph-text; y: (parent.height - self.height) / 2; }
+                                if shape : Icon { name: name; size: 30px * u; tint: i == 0 ? Theme.on-orange : Theme.glyph-text; y: (parent.height - self.height) / 2; }
                                 if !shape || (i == 0 && ok != "") : Text {
                                     text: shape ? "· OK" : i == 0 ? name + ok : name;
                                     color: i == 0 ? Theme.on-orange : Theme.glyph-text;
@@ -1592,7 +1592,7 @@ export component App inherits Window {
                         padding-left: 14px;
                         padding-right: 14px;
                         spacing: 8px;
-                        Icon { name: "search"; size: 18px; colour: Theme.library-muted; y: (parent.height - self.height) / 2; }
+                        Icon { name: "search"; size: 18px; tint: Theme.library-muted; y: (parent.height - self.height) / 2; }
                         Rectangle {
                             field := TextInput {
                                 vertical-alignment: center;
@@ -1665,7 +1665,7 @@ export component App inherits Window {
                     // No `animate content-y`: while it runs, Slint re-instantiates
                     // the rows ten times a frame (and logs "long callback/
                     // instantiation chain").
-                    // Keep the selected row centred. Also on creation: the grid
+                    // Keep the selected row centered. Also on creation: the grid
                     // is rebuilt each time the library screen comes back.
                     function scroll-to-selected() {
                         self.content-y = -clamp(floor(sel / columns) * row-h - (self.visible-height - row-h) / 2,
@@ -1721,16 +1721,16 @@ export component App inherits Window {
                 height: 44px;
                 spacing: 22px;
                 alignment: start;
-                if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                Hint { button: "Y"; key: "/"; label: "Search"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                Hint { button: "Y"; key: "/"; label: "Search"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 // Only what does something: no filter choices or games, no hint.
-                if systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if games.length > 0 && !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favourite"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if can-add-folders && Theme.glyphs != "keyboard" : Hint { button: "Start"; label: "Add folder"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if can-add-folders && Theme.glyphs != "keyboard" : Hint { button: "Start"; label: "Add folder"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
             }
         }
     }
@@ -1872,7 +1872,7 @@ export component App inherits Window {
                             Icon {
                                 name: item.icon;
                                 size: 20px;
-                                colour: i == menu-item ? Theme.selected-text : Theme.menu-text;
+                                tint: i == menu-item ? Theme.selected-text : Theme.menu-text;
                                 y: (parent.height - self.height) / 2;
                             }
                             Text {
@@ -2403,7 +2403,7 @@ export component App inherits Window {
             if fast-forward : Icon {
                 name: "fast-forward";
                 size: 14px;
-                colour: Theme.orange;
+                tint: Theme.orange;
                 y: (parent.height - self.height) / 2;
             }
         }

@@ -300,8 +300,8 @@ enum LibraryEvent {
     SearchEdited(String),
     /// The search was confirmed (Enter, or the on-screen keyboard's Done).
     SearchDone,
-    /// Mark or unmark the selected game as a favourite.
-    Favourite,
+    /// Mark or unmark the selected game as a favorite.
+    Favorite,
     /// Ask for a game file to open.
     OpenFile,
 }
@@ -327,7 +327,7 @@ struct State {
     /// The newest picture of each game that has one, by
     /// [`Entry::files_stem`]; loaded again when a game ends.
     pictures: Option<HashMap<String, slint::Image>>,
-    /// When each game was last played, and favourites.
+    /// When each game was last played, and favorites.
     played: Played,
     /// When the frame-rate counter last measured, and the frame count then.
     fps_since: Option<(Instant, u64)>,
@@ -348,7 +348,7 @@ struct State {
     /// Arranging the gamepad, from the pause menu.
     arranging: bool,
     /// The control a finger carries while arranging, and the finger's
-    /// offset from its centre.
+    /// offset from its center.
     drag: Option<(usize, (f32, f32))>,
     /// A button on the arranging bar was tapped.
     arrange_clicked: Option<String>,
@@ -500,7 +500,7 @@ struct State {
     shader_checked: Instant,
     /// Presets that can be downloaded, the downloads under way, and the
     /// folder the Get shaders page shows (`""` for the top).
-    shader_catalogue: shader_get::Catalogue,
+    shader_catalog: shader_get::Catalog,
     shader_downloads: shader_get::Downloads,
     shader_folder: String,
 }
@@ -693,7 +693,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         shader_given: None,
         shader_values: Vec::new(),
         shader_checked: Instant::now(),
-        shader_catalogue: shader_get::Catalogue::load(),
+        shader_catalog: shader_get::Catalog::load(),
         shader_downloads: shader_get::Downloads::default(),
         shader_folder: String::new(),
         skins,
@@ -1274,7 +1274,7 @@ fn button_names_rows(st: &State) -> (Vec<Value>, String) {
         })
         .collect();
     let help = "What the hints call your controller's buttons. Automatic goes by the \
-                controller's name; pick another if your buttons are labelled differently.";
+                controller's name; pick another if your buttons are labeled differently.";
     (rows, help.to_string())
 }
 
@@ -1567,7 +1567,7 @@ fn library_input(
         jump = Some(true);
     }
     if fresh("Pad:RightTrigger") || fresh("Key:Space") {
-        events.push(LibraryEvent::Favourite);
+        events.push(LibraryEvent::Favorite);
     }
 
     let keep = selected_location(st);
@@ -1629,12 +1629,12 @@ fn library_input(
             }
             LibraryEvent::SearchDone => st.browse.searching = false,
             LibraryEvent::OpenFile => st.want_file = true,
-            LibraryEvent::Favourite => {
+            LibraryEvent::Favorite => {
                 if let Some(&i) = st.browse.shown.get(st.selected) {
                     let (stem, title) = (st.entries[i].files_stem(), st.entries[i].title.clone());
-                    let now = st.played.toggle_favourite(&stem);
+                    let now = st.played.toggle_favorite(&stem);
                     let change = if now { "added to" } else { "removed from" };
-                    toast(st, format!("{title} {change} favourites"));
+                    toast(st, format!("{title} {change} favorites"));
                     refresh = true;
                 }
             }
@@ -1838,7 +1838,7 @@ fn drag_control(st: &mut State, fingers: &[(f32, f32)], began: bool, screen: (f3
             && let Some(session) = st.session.as_ref()
         {
             let c = &st.touch_controls[i];
-            let (cx, cy) = c.centre();
+            let (cx, cy) = c.center();
             let name = touch::key(c);
             let key = touch_key(session, screen);
             st.config
@@ -1853,7 +1853,7 @@ fn drag_control(st: &mut State, fingers: &[(f32, f32)], began: bool, screen: (f3
     };
     if st.drag.is_none() && began {
         st.drag = touch::hit(&st.touch_controls, fx, fy).map(|i| {
-            let (cx, cy) = st.touch_controls[i].centre();
+            let (cx, cy) = st.touch_controls[i].center();
             (i, (cx - fx, cy - fy))
         });
     }
@@ -2015,9 +2015,9 @@ fn filter_counts(st: &State) -> Vec<usize> {
                 .iter()
                 .filter(|e| st.played.last_played(&e.files_stem()).is_some())
                 .count(),
-            browse::FAVOURITES => in_view
+            browse::FAVORITES => in_view
                 .iter()
-                .filter(|e| st.played.is_favourite(&e.files_stem()))
+                .filter(|e| st.played.is_favorite(&e.files_stem()))
                 .count(),
             browse::OTHER => in_view.iter().filter(|e| e.system.is_empty()).count(),
             system => in_view.iter().filter(|e| e.system == system).count(),
@@ -2421,7 +2421,7 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
                 thumb,
                 &monogram(&e.title),
                 &detail,
-                st.played.is_favourite(&stem),
+                st.played.is_favorite(&stem),
                 &played_when(Some(when), now, st.form_factor == 3),
             )
         })
@@ -3232,7 +3232,7 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
                 rows.push(skin::setting_row(
                     def.label,
                     &system_page::label(def, &value),
-                    !matches!(def.kind, tessera_core::SettingKind::Colours(_)),
+                    !matches!(def.kind, tessera_core::SettingKind::Colors(_)),
                 ));
                 if selected {
                     help = def.description.to_string() + whose(own);
@@ -3428,7 +3428,7 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
     rows
 }
 
-/// A row of the Get shaders page, which shows a folder of the catalogue:
+/// A row of the Get shaders page, which shows a folder of the catalog:
 /// the way back up, its folders (with how many presets are in each), and
 /// its presets.
 #[derive(Clone, PartialEq, Debug)]
@@ -3439,7 +3439,7 @@ enum ShaderGetRow {
 }
 
 fn shader_get_rows(st: &State) -> Vec<ShaderGetRow> {
-    let listing = st.shader_catalogue.listing(&st.shader_folder);
+    let listing = st.shader_catalog.listing(&st.shader_folder);
     let mut rows = Vec::new();
     if !st.shader_folder.is_empty() {
         rows.push(ShaderGetRow::Up);
@@ -3488,7 +3488,7 @@ fn shader_get_row_shown(st: &State, row: &ShaderGetRow) -> (String, String, Stri
             (format!("{name}/"), presets, help)
         }
         ShaderGetRow::Preset(e) => {
-            let entry = &st.shader_catalogue.entries[e];
+            let entry = &st.shader_catalog.entries[e];
             let installed = st.shader_names.iter().any(|n| n == entry.path);
             let passes = if entry.passes == 1 {
                 "1 pass".to_string()
@@ -3536,7 +3536,7 @@ fn change_shader_get_row(st: &mut State, row: ShaderGetRow) {
             st.settings_item = 1;
         }
         ShaderGetRow::Preset(e) => {
-            let path = st.shader_catalogue.entries[e].path;
+            let path = st.shader_catalog.entries[e].path;
             st.shader_downloads.start(path, st.paths.shaders.clone());
         }
     }
@@ -4936,7 +4936,7 @@ fn capture_input(st: &mut State, ui: &ComponentInstance, frame: &InputFrame, now
         cap.update(codes, now)
     } else {
         st.settings_events.clear();
-        Some(bindings::Captured::Cancelled)
+        Some(bindings::Captured::Canceled)
     };
     match outcome {
         None => {
@@ -4969,7 +4969,7 @@ fn capture_input(st: &mut State, ui: &ComponentInstance, frame: &InputFrame, now
                 bindings_changed(st);
             }
         }
-        Some(bindings::Captured::Cancelled) => st.capture = None,
+        Some(bindings::Captured::Canceled) => st.capture = None,
     }
     // What's still held mustn't act once the menus listen again.
     st.nav.swallow(frame.codes.iter().map(String::as_str), now);
@@ -5269,7 +5269,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
                 thumb,
                 &monogram(&e.title),
                 "",
-                st.played.is_favourite(&stem),
+                st.played.is_favorite(&stem),
                 &played_when(st.played.last_played(&stem), now, short),
             )
         })

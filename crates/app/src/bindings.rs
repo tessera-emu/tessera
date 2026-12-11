@@ -308,7 +308,7 @@ pub enum Captured {
     /// The codes pressed, joined with `+` when several were held together.
     Bound(String),
     /// Nothing pressed in time.
-    Cancelled,
+    Canceled,
 }
 
 impl Capture {
@@ -346,7 +346,7 @@ impl Capture {
                 // Esc gives up instead: pressed to back out, it would
                 // otherwise become the binding.
                 if *code == "Key:Escape" {
-                    return Some(Captured::Cancelled);
+                    return Some(Captured::Canceled);
                 }
                 self.pressed.push(code.to_string());
             }
@@ -355,7 +355,7 @@ impl Capture {
             return Some(Captured::Bound(self.pressed.join("+")));
         }
         if self.pressed.is_empty() && now - self.started >= CAPTURE_WAIT {
-            return Some(Captured::Cancelled);
+            return Some(Captured::Canceled);
         }
         None
     }
@@ -479,13 +479,13 @@ mod tests {
 
         let mut cap = Capture::new(0, [], t0);
         assert_eq!(cap.seconds_left(at(1500)), 4);
-        assert_eq!(cap.update([], at(5000)), Some(Captured::Cancelled));
+        assert_eq!(cap.update([], at(5000)), Some(Captured::Canceled));
 
         // Esc backs out rather than being bound.
         let mut cap = Capture::new(0, [], t0);
         assert_eq!(
             cap.update(["Key:Escape"], at(100)),
-            Some(Captured::Cancelled)
+            Some(Captured::Canceled)
         );
     }
 }

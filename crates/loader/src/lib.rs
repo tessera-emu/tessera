@@ -287,21 +287,21 @@ mod tests {
 
     #[test]
     fn identify_reads_the_header_and_hashes_the_game() {
-        let mut rom = gb_rom(b"COLOURFUL");
+        let mut rom = gb_rom(b"COLORFUL");
         rom[0x143] = 0x80;
         rom[0x14D] = rom[0x134..=0x14C].iter().fold(0u8, |a, &b| a.wrapping_sub(b).wrapping_sub(1));
-        let plain = identify("Colourful.gbc", rom.clone()).unwrap();
+        let plain = identify("Colorful.gbc", rom.clone()).unwrap();
         assert_eq!(plain.system, "Game Boy Color");
-        assert_eq!(plain.header_title, "COLOURFUL");
+        assert_eq!(plain.header_title, "COLORFUL");
         assert_eq!(plain.crc32, crc32fast::hash(&rom));
         assert_eq!(plain.sha1, sha1(&rom));
         // Zipped, the hashes are the game's, not the zip's.
-        let zipped = identify("Colourful.zip", make_zip(&[("Inside.gbc", &rom)])).unwrap();
+        let zipped = identify("Colorful.zip", make_zip(&[("Inside.gbc", &rom)])).unwrap();
         assert_eq!(zipped.file_name, "Inside.gbc");
         assert_eq!(zipped, Identity { file_name: "Inside.gbc".into(), ..plain });
 
-        let grey = identify("Grey.gb", gb_rom(b"GREY")).unwrap();
-        assert_eq!((grey.system, grey.header_title.as_str()), ("Game Boy", "GREY"));
+        let gray = identify("Gray.gb", gb_rom(b"GRAY")).unwrap();
+        assert_eq!((gray.system, gray.header_title.as_str()), ("Game Boy", "GRAY"));
         // A title ends at the first unprintable byte.
         assert_eq!(identify("Odd.gb", gb_rom(b"ODD\tTITLE")).unwrap().header_title, "ODD");
         assert!(matches!(identify("notes.zip", make_zip(&[("a.txt", b"hi")])), Err(LoadError::NoGameInArchive { .. })));

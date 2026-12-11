@@ -19,7 +19,7 @@ export global Theme {
     out property <string> body-font: "Inter";             // rows, body, labels, hints
     out property <string> library-font: "Space Grotesk";  // the dark library's wordmark and title
 
-    // --- Colour, dark -----------------------------------------------------
+    // --- Color, dark -----------------------------------------------------
     out property <brush> background: light ? #F6F4FB
         : @linear-gradient(180deg, #221846 0%, #140F29 55%, #110C22 100%);
     out property <color> base: light ? #F6F4FB : #110C22;          // flat background (behind scrims)
@@ -51,7 +51,7 @@ export global Theme {
     out property <color> sidebar-text: #EFEAFC;
     out property <color> sidebar-muted: #A99FCF;
 
-    // The library's colours: the same purple as every other screen (Main's
+    // The library's colors: the same purple as every other screen (Main's
     // navy was dropped on 2026-12-10, for one palette throughout); light,
     // Library.dc.html's.
     out property <color> library-base: light ? #F6F4FB : #110C22;
@@ -98,7 +98,7 @@ export global Theme {
     out property <length> safe-x: form-factor == 2 ? 96px : 0px;
     out property <length> safe-y: form-factor == 2 ? 54px : 0px;
 
-    // A colour from hue (degrees), saturation and lightness (0-1, or %),
+    // A color from hue (degrees), saturation and lightness (0-1, or %),
     // as the design's placeholders give them.
     public pure function hsl(h: float, s: float, l: float) -> color {
         let v = l + s * min(l, 1 - l);

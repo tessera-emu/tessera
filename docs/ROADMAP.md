@@ -145,14 +145,14 @@ the new crates.
 - [x] Library views: grid and list, search, filter by system; fast with thousands of entries (2,881 games on the Retroid: only the rows on screen exist, frames stay under 8 ms, and the last scan is cached so the library shows at once)
 - [x] Metadata from ROM headers; content hashing (CRC32/SHA-1) for identification (each game is read once in the background, on 4 threads: 2,881 games, 993 MB, in 28 s through SAF on the Retroid; then kept in `library-ids.tsv` until the file changes)
 - [x] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later (Logiqx XML DATs from the game folders or the data folder's `dats`, matched by SHA-1; a tile shows the game's newest state picture or screenshot. Box art isn't scheduled yet)
-- [x] Recent games, favourites, resume where you left off ("Recently played" and "Favourites" filters; R2 or Space marks a favourite; the library opens on the last game played, which carries on from its automatic state. Kept in `played.tsv` by the name saves use, so they follow a moved folder)
+- [x] Recent games, favorites, resume where you left off ("Recently played" and "Favorites" filters; R2 or Space marks a favorite; the library opens on the last game played, which carries on from its automatic state. Kept in `played.tsv` by the name saves use, so they follow a moved folder)
 - [x] Desktop: open-file dialog, drag-and-drop (plain and zipped) (O or the "Open file" button opens the system dialog, through rfd's portal backend on Linux, so no GTK; a file dropped on the window starts too. Either way the game starts in place of any running)
 
 ### 3.3 In-game experience
 
 - [x] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library (Save state and Load state show the 10 slots with their pictures and when they were saved; Settings opens the settings screen)
 - [x] Toasts (state saved, controller connected, skin errors), optional FPS/speed counter (F3, or Select + Y on a controller: bindings can now be combos)
-- [x] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customisable position and size (Touch controls in the pause menu; kept per system and orientation)
+- [x] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customizable position and size (Touch controls in the pause menu; kept per system and orientation)
 - [x] Rewind and fast-forward from controller hotkeys and touch (the triggers, and two held buttons on the on-screen gamepad; the counter says "Rewinding" meanwhile)
 - [x] Desktop: fullscreen and borderless windows, window-size presets (F11, and Window size, Fullscreen and Borderless in the pause menu; sizes are whole multiples of the game's screen that fit the monitor, kept in the config)
 
@@ -169,7 +169,7 @@ the new crates.
 
 ### 3.5 Video filters and shaders
 
-- [x] DMG palettes: Original (green), Pocket, Greyscale, Backlit (teal), Super Game Boy, Amber, Blue, Inverted (dark), and Custom, whose four colours come from `palette_colours` in the config (shown on the Game Boy page, not stepped)
+- [x] DMG palettes: Original (green), Pocket, Grayscale, Backlit (teal), Super Game Boy, Amber, Blue, Inverted (dark), and Custom, whose four colors come from `palette_colors` in the config (shown on the Game Boy page, not stepped)
 - [x] Shaders: RetroArch slang presets through librashader, on its Vulkan runtime where the device is Vulkan (93% of libretro/slang-shaders loads; the wgpu runtime, 46%, is the fallback), for every system. A Shader row on each system's page (all games or just one), the preset's parameters as rows below it, and a shaders folder next to skins that reloads presets when their files change. The built-in skin shows the game behind just the selected row while a shader row is chosen (`settings-preview`)
 - [x] Bundled shaders: 12 light presets (Game Boy screens, LCD grids, CRTs, sharp scaling), written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
 - [x] Get shaders: a settings page that browses the 2,481 slang-shaders presets that load, folder by folder, marks the heavy ones (more than 8 passes), and downloads a preset with just the files it needs
@@ -179,13 +179,13 @@ the new crates.
 
 Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design/HANDOFF.md)): dark purple with an orange accent, a light whole-library view, Chakra Petch and Inter
 
-- [x] Tokens: one Slint globals file with the hand-off's colours, type, spacing, radii and selection style, and a scale per form factor (desktop 1×, 1080p handheld and TV about 2.4× type, 4:3 handhelds their own sizes); every screen reads it. Bundle Chakra Petch and Inter (both OFL). (`tokens.slint`; `Theme.form-factor` picks the layouts, dark and light both)
+- [x] Tokens: one Slint globals file with the hand-off's colors, type, spacing, radii and selection style, and a scale per form factor (desktop 1×, 1080p handheld and TV about 2.4× type, 4:3 handhelds their own sizes); every screen reads it. Bundle Chakra Petch and Inter (both OFL). (`tokens.slint`; `Theme.form-factor` picks the layouts, dark and light both)
 - [x] Restyle what exists: library grid and list, pause menu (with the game's picture, name and system), save states (Save / Load on LB / RB, "Save here" on empty slots), settings rows with a help panel, button hints (only A in orange), toasts, the frame-rate counter as a pill (orange while fast-forwarding)
 - [x] Placeholders: games without art get a gradient in their system's hue with the title's initials; systems the same with their short code (GB, SNES)
 - [x] Logo: the icon (`assets/icons/tessera.svg`) beside TESSERA in Chakra Petch; app icon already in `assets/icons`
 - [x] Settings tabs: General, Video, Audio, Systems, Hotkeys. Systems lists every system grouped by maker (with what's changed); each opens a page with its Options and Controls side by side, replacing today's tab per system and Controls tab. Hotkeys shows combos as button chips; Volume becomes a slider; Scaling gets a preview
-- [x] System picker: maker tabs on LB / RB, the selected system shown large (name, game count, recently played), a row of system cards; A opens one system's games (All / Recently played / Favourites), X all games
-- [x] Whole library (light): a sidebar with All games, Recently played, Favourites and the systems with counts; list view rows with a picture, favourite star, system and last played (the Library skin, dark or light)
+- [x] System picker: maker tabs on LB / RB, the selected system shown large (name, game count, recently played), a row of system cards; A opens one system's games (All / Recently played / Favorites), X all games
+- [x] Whole library (light): a sidebar with All games, Recently played, Favorites and the systems with counts; list view rows with a picture, favorite star, system and last played (the Library skin, dark or light)
 - [x] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in; LB / RB or the scope button pick the system
 - [x] New General settings: "Theme" (Dark, Light, System). "Start in" became the skin: Default opens on the systems, Library on every game (2026-12-10, docs/design/3.6-checklist.md); the empty library, error notices and window title restyled too
 - [ ] Scale per form factor: type and spacing tuned on the Retroid and a TV (`Theme.scale` is still 1; the layouts already change per form factor)
@@ -225,7 +225,7 @@ or by touch, and play, save and rewind without touching a config file.
 
 ## Phase 4: Game Boy Color & accuracy
 
-- [ ] GBC: double-speed mode, VRAM/WRAM banking, colour palettes, HDMA/GDMA, CGB tile attributes and priority, colour-correction option
+- [ ] GBC: double-speed mode, VRAM/WRAM banking, color palettes, HDMA/GDMA, CGB tile attributes and priority, color-correction option
 - [ ] PPU: pixel FIFO with variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing
 - [ ] CPU: memory accesses on M-cycle boundaries (`mem_timing`)
 - [ ] Timer: TIMA overflow reload delay

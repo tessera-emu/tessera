@@ -1,5 +1,5 @@
 //! What the user played and marked: when each game was last played, and
-//! their favourites. Kept by the name the game's saves use
+//! their favorites. Kept by the name the game's saves use
 //! ([`Entry::files_stem`](crate::library::Entry::files_stem)), so it
 //! follows a game whose folder moves (on Android, picking a folder again
 //! changes every game's location).
@@ -22,7 +22,7 @@ pub struct Played {
 struct Record {
     /// When it was last started, in milliseconds since 1970; 0 if never.
     last: u64,
-    favourite: bool,
+    favorite: bool,
 }
 
 impl Played {
@@ -37,8 +37,8 @@ impl Played {
                     let mut f = line.split('\t');
                     let stem = f.next()?.to_string();
                     let last = f.next()?.parse().ok()?;
-                    let favourite = f.next()? == "1";
-                    Some((stem, Record { last, favourite }))
+                    let favorite = f.next()? == "1";
+                    Some((stem, Record { last, favorite }))
                 })
                 .collect()
         } else {
@@ -55,16 +55,16 @@ impl Played {
         self.games.get(stem).map(|r| r.last).filter(|&t| t > 0)
     }
 
-    pub fn is_favourite(&self, stem: &str) -> bool {
-        self.games.get(stem).is_some_and(|r| r.favourite)
+    pub fn is_favorite(&self, stem: &str) -> bool {
+        self.games.get(stem).is_some_and(|r| r.favorite)
     }
 
     pub fn any_played(&self) -> bool {
         self.games.values().any(|r| r.last > 0)
     }
 
-    pub fn any_favourite(&self) -> bool {
-        self.games.values().any(|r| r.favourite)
+    pub fn any_favorite(&self) -> bool {
+        self.games.values().any(|r| r.favorite)
     }
 
     /// The game started last.
@@ -89,11 +89,11 @@ impl Played {
         self.save();
     }
 
-    /// Mark or unmark the game as a favourite. True if it now is one.
-    pub fn toggle_favourite(&mut self, stem: &str) -> bool {
+    /// Mark or unmark the game as a favorite. True if it now is one.
+    pub fn toggle_favorite(&mut self, stem: &str) -> bool {
         let record = self.games.entry(stem.to_string()).or_default();
-        record.favourite = !record.favourite;
-        let now = record.favourite;
+        record.favorite = !record.favorite;
+        let now = record.favorite;
         self.save();
         now
     }
@@ -104,8 +104,8 @@ impl Played {
         };
         let mut text = format!("{VERSION}\n");
         for (stem, r) in &self.games {
-            if r.last > 0 || r.favourite {
-                text += &format!("{stem}\t{}\t{}\n", r.last, u8::from(r.favourite));
+            if r.last > 0 || r.favorite {
+                text += &format!("{stem}\t{}\t{}\n", r.last, u8::from(r.favorite));
             }
         }
         let result = path
@@ -127,18 +127,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tessera-played-{}", std::process::id()));
         let path = dir.join("played.tsv");
         let mut p = Played::load(&path);
-        assert!(!p.any_played() && !p.any_favourite());
+        assert!(!p.any_played() && !p.any_favorite());
         p.started("Tetris");
         p.started("Dr. Mario");
-        assert!(p.toggle_favourite("Tetris"));
-        assert!(p.toggle_favourite("Kirby"));
-        assert!(!p.toggle_favourite("Kirby"));
+        assert!(p.toggle_favorite("Tetris"));
+        assert!(p.toggle_favorite("Kirby"));
+        assert!(!p.toggle_favorite("Kirby"));
 
         let p = Played::load(&path);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(p.most_recent(), Some("Dr. Mario"));
         assert!(p.last_played("Tetris") < p.last_played("Dr. Mario"));
-        assert!(p.is_favourite("Tetris") && !p.is_favourite("Kirby"));
+        assert!(p.is_favorite("Tetris") && !p.is_favorite("Kirby"));
         assert_eq!(p.last_played("Kirby"), None);
     }
 }

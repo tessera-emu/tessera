@@ -23,12 +23,12 @@ pub struct Config {
     /// values come from each system's `SystemSettings` schema.
     pub systems: BTreeMap<String, BTreeMap<String, String>>,
     /// One game's own system settings, over its system's:
-    /// `[games."Tetris (World)"] palette = "grey"`, by the ROM file's name
+    /// `[games."Tetris (World)"] palette = "gray"`, by the ROM file's name
     /// without its extension (as saves are).
     pub games: BTreeMap<String, BTreeMap<String, String>>,
     /// How the player arranged the on-screen gamepad, per system and
     /// orientation: `[touch.gb-landscape] scale = 1.2`, and
-    /// `moved = { East = [0.9, 0.5] }` for a control centred at those
+    /// `moved = { East = [0.9, 0.5] }` for a control centered at those
     /// shares of the screen's width and height.
     pub touch: BTreeMap<String, TouchLayout>,
     pub window: WindowSettings,
@@ -275,6 +275,7 @@ impl Config {
             Ok(text) => {
                 let mut cfg: Config = toml::from_str(&text).map_err(ConfigError::Parse)?;
                 cfg.fill_missing_bindings();
+                cfg.us_spelling();
                 Ok(cfg)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -293,8 +294,23 @@ impl Config {
         crate::storage::write_atomic(path, text.as_bytes())
     }
 
+    /// Settings saved before Tessera moved to US spelling: the Game Boy's
+    /// "grey" palette is now "gray", and `palette_colours` is `palette_colors`.
+    fn us_spelling(&mut self) {
+        for settings in self.systems.values_mut().chain(self.games.values_mut()) {
+            if let Some(colors) = settings.remove("palette_colours") {
+                settings.entry("palette_colors".into()).or_insert(colors);
+            }
+            if let Some(palette) = settings.get_mut("palette")
+                && palette == "grey"
+            {
+                *palette = "gray".into();
+            }
+        }
+    }
+
     /// Actions added in newer versions get their default bindings without
-    /// touching anything the user customised. So do controller bindings
+    /// touching anything the user customized. So do controller bindings
     /// added to an action still at its keyboard-only default from before.
     fn fill_missing_bindings(&mut self) {
         for (action, codes) in default_bindings() {
@@ -387,6 +403,18 @@ mod tests {
         // A deleted profile falls back to Default.
         cfg.input.profiles.remove("Couch");
         assert_eq!(cfg.profile_for("gb", &[]), None);
+    }
+
+    #[test]
+    fn old_british_settings_still_load() {
+        let mut cfg: Config = toml::from_str(
+            "[systems.gb]\npalette = \"grey\"\n[games.\"Tetris\"]\npalette = \"custom\"\npalette_colours = \"#ffffff #aaaaaa #555555 #000000\"\n",
+        )
+        .unwrap();
+        cfg.us_spelling();
+        assert_eq!(cfg.systems["gb"]["palette"], "gray");
+        assert_eq!(cfg.games["Tetris"]["palette_colors"], "#ffffff #aaaaaa #555555 #000000");
+        assert!(!cfg.games["Tetris"].contains_key("palette_colours"));
     }
 
     #[test]

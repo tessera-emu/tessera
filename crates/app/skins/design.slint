@@ -87,8 +87,8 @@ export component Hint inherits HorizontalLayout {
     in property <string> key;                        // the keyboard key, if not the usual one
     in property <string> label;
     in property <bool> primary: button == "A" || button == "A · OK";
-    in property <color> glyph-colour: Theme.glyph;   // the other glyphs (the dark library's are its raised colour)
-    in property <color> label-colour: Theme.muted;
+    in property <color> glyph-color: Theme.glyph;   // the other glyphs (the dark library's are its raised color)
+    in property <color> label-color: Theme.muted;
     property <string> name: Glyphs.name(button, key);
     property <bool> shape: name == "ps-cross" || name == "ps-circle" || name == "ps-square" || name == "ps-triangle";
     property <bool> round: shape || name.character-count == 1;
@@ -99,11 +99,11 @@ export component Hint inherits HorizontalLayout {
         height: glyph;
         y: (parent.height - self.height) / 2;
         border-radius: glyph / 2;
-        background: primary ? Theme.orange : root.glyph-colour;
+        background: primary ? Theme.orange : root.glyph-color;
         if shape : Icon {
             name: root.name;
             size: glyph * 0.62;
-            colour: primary ? Theme.on-orange : Theme.glyph-text;
+            tint: primary ? Theme.on-orange : Theme.glyph-text;
         }
         glyph-text := Text {
             text: shape ? "" : root.name;
@@ -117,7 +117,7 @@ export component Hint inherits HorizontalLayout {
     }
     Text {
         text: root.label;
-        color: root.label-colour;
+        color: root.label-color;
         font-family: Theme.body-font;
         font-weight: 500;
         font-size: 14px * Theme.scale;
@@ -162,7 +162,7 @@ export component StatusPill inherits Rectangle {
         if root.icon != "" : Icon {
             name: root.icon;
             size: 16px * Theme.scale;
-            colour: Theme.orange;
+            tint: Theme.orange;
             y: (parent.height - self.height) / 2;
         }
         Text {
@@ -383,7 +383,7 @@ export component Button inherits Rectangle {
     in property <string> label;
     in property <string> icon;        // an icons.slint name, or ""
     in property <bool> primary;       // violet, white text (the light library's "Open file")
-    in property <bool> selected;      // ringed in the focus colour (chosen with a controller)
+    in property <bool> selected;      // ringed in the focus color (chosen with a controller)
     callback clicked;
     property <bool> square: label == "";
     property <bool> tv: Theme.form-factor == 2;
@@ -403,7 +403,7 @@ export component Button inherits Rectangle {
         if root.icon != "" : Icon {
             name: root.icon;
             size: (tv && square ? 36px : 18px) * Theme.scale;
-            colour: root.primary ? #FFFFFF : Theme.text;
+            tint: root.primary ? #FFFFFF : Theme.text;
             y: (parent.height - self.height) / 2;
         }
         if !square : Text {
@@ -446,7 +446,7 @@ export component Fade inherits Rectangle {
 // --- Selection, tabs and the logo -----------------------------------------
 
 // A card or row that shows when it's selected: the selected surface and a
-// ring in the focus colour, eased in 150 ms. Cards also lift (or, in the dark
+// ring in the focus color, eased in 150 ms. Cards also lift (or, in the dark
 // library, grow 4%); rows only ring. Put the content inside. No glow: the
 // mock-ups' orange glow was dropped (2026-12-10) after a look on the systems
 // strip, where it also showed the strip's edge.
@@ -475,7 +475,7 @@ export component Card inherits Rectangle {
 }
 
 // Text tabs with an orange underline on the active one (3 px, 6 px at 1080p)
-// over a 1 px rule: All / Recently played / Favourites, the settings pages.
+// over a 1 px rule: All / Recently played / Favorites, the settings pages.
 export component Tabs inherits Rectangle {
     in property <[string]> options;
     in property <int> selected;

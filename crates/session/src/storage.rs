@@ -27,7 +27,7 @@ pub struct Paths {
     /// No-Intro (Logiqx XML) DAT files, for proper titles. DATs in the game
     /// folders are used too.
     pub dats: PathBuf,
-    /// When each game was last played, and favourites.
+    /// When each game was last played, and favorites.
     pub played: PathBuf,
     /// Skins to choose from: `name.slint`, or `name/skin.slint` with the
     /// pictures it uses.
@@ -335,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn file_names_are_sanitised() {
+    fn file_names_are_sanitized() {
         let g = GameFiles::new("Aladdin (U) [S][!].sgb");
         assert_eq!(g.stem, "Aladdin (U) [S][!]");
         assert_eq!(GameFiles::new("a:b?.gb").stem, "a_b_");

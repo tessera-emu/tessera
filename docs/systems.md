@@ -199,7 +199,7 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `flash` | Adobe Flash |  |
 | `fm7` | Fujitsu FM-7 |  |
 | `fpinball` | Future Pinball |  |
-| `kodi` | Kodi Home Theatre Software |  |
+| `kodi` | Kodi Home Theater Software |  |
 | `lutris` | Lutris Open Gaming Platform |  |
 | `mame-advmame` | AdvanceMAME |  |
 | `mugen` | M.U.G.E.N Game Engine |  |

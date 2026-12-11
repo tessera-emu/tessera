@@ -1,7 +1,7 @@
 // Tessera skin: Library.
 //
 // The default skin, opening on every game with a sidebar (Library.dc.html):
-// All games, Recently played, Favourites and the systems with their counts.
+// All games, Recently played, Favorites and the systems with their counts.
 // Playing, the pause menu, save states, settings and search are the default
 // skin's. It follows General > Theme in dark and light through the same
 // tokens.
@@ -47,8 +47,8 @@ component LibraryCard inherits Card {
     TouchArea { clicked => { root.clicked(); } }
 }
 
-// A row in the list: the thumbnail, the title (starred if a favourite), the
-// system with its colour, and when it was last played.
+// A row in the list: the thumbnail, the title (starred if a favorite), the
+// system with its color, and when it was last played.
 component LibraryRow inherits Card {
     in property <Game> game;
     callback clicked;
@@ -82,15 +82,15 @@ component LibraryRow inherits Card {
                 label-size: 18px;
             }
         }
-        // The title takes the room, with a star if it's a favourite.
+        // The title takes the room, with a star if it's a favorite.
         HorizontalLayout {
             horizontal-stretch: 1;
             spacing: 8px;
             Text { horizontal-stretch: 0; max-width: self.preferred-width; text: game.title; color: Theme.text; font-size: 16px; font-weight: 700; overflow: elide; vertical-alignment: center; }
-            if game.favourite : Icon { name: "star"; size: 15px; colour: Theme.orange; y: (parent.height - self.height) / 2; }
+            if game.favorite : Icon { name: "star"; size: 15px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
             Rectangle { horizontal-stretch: 1; }
         }
-        // The system, with its colour.
+        // The system, with its color.
         HorizontalLayout {
             width: root.narrow ? 120px : 170px;
             spacing: 8px;
@@ -115,9 +115,9 @@ component SidebarEntry inherits Rectangle {
     in property <string> label;
     in property <string> count;
     in property <bool> on;
-    in property <bool> star;          // Favourites
+    in property <bool> star;          // Favorites
     in property <bool> pill;          // the count in an orange pill (All games)
-    in property <color> dot: transparent;   // a system's colour
+    in property <color> dot: transparent;   // a system's color
     callback clicked;
     height: dot == transparent ? 42px : 38px;
     border-radius: dot == transparent ? 12px : 10px;
@@ -142,7 +142,7 @@ component SidebarEntry inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        if root.star : Icon { name: "star"; size: 14px; colour: Theme.orange; y: (parent.height - self.height) / 2; }
+        if root.star : Icon { name: "star"; size: 14px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
         if root.pill && root.count != "" : Rectangle {
             width: max(22px, pill-text.preferred-width + 14px);
             height: 20px;
@@ -175,14 +175,14 @@ component SidebarEntry inherits Rectangle {
     property <length> pad: compact ? 20px : 28px;
     property <length> gap: compact ? 12px : 16px;
 
-    // The filter's choices: All, Recently played and Favourites lead, the
+    // The filter's choices: All, Recently played and Favorites lead, the
     // root.systems follow.
     pure function special(s: string) -> bool {
-        s == "All" || s == "Recently played" || s == "Favourites"
+        s == "All" || s == "Recently played" || s == "Favorites"
     }
     property <int> system-count: root.systems.length - (root.systems.length > 0 ? 1 : 0)
         - (root.systems.length > 1 && root.systems[1] == "Recently played" ? 1 : 0)
-        - ((root.systems.length > 1 && root.systems[1] == "Favourites") || (systems.length > 2 && systems[2] == "Favourites") ? 1 : 0);
+        - ((root.systems.length > 1 && root.systems[1] == "Favorites") || (systems.length > 2 && systems[2] == "Favorites") ? 1 : 0);
 
     if root.screen == 0 : Rectangle {
         background: Theme.base;
@@ -218,7 +218,7 @@ component SidebarEntry inherits Rectangle {
                     label: s == "All" ? "All games" : s;
                     count: s == "All" && i < system-counts.length ? system-counts[i] : "";
                     pill: s == "All";
-                    star: s == "Favourites";
+                    star: s == "Favorites";
                     on: i == root.system-filter;
                     clicked => { root.system-clicked(i); }
                 }
@@ -287,7 +287,7 @@ component SidebarEntry inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 14px;
                         spacing: 8px;
-                        Icon { name: "search"; size: 18px; colour: Theme.muted; y: (parent.height - self.height) / 2; }
+                        Icon { name: "search"; size: 18px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                         Text { text: root.search == "" ? "Search" : search; color: search == "" ? Theme.muted : Theme.text; font-size: 15px; vertical-alignment: center; }
                     }
                     TouchArea { clicked => { root.search-clicked(); } }
@@ -430,7 +430,7 @@ component SidebarEntry inherits Rectangle {
                 if root.systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "Select"; label: "Grid / list"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "L / R"; label: "Letter"; }
-                if root.games.length > 0 && !root.compact : Hint { button: "R2"; label: "Favourite"; }
+                if root.games.length > 0 && !root.compact : Hint { button: "R2"; label: "Favorite"; }
                 if root.can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
             }
         }

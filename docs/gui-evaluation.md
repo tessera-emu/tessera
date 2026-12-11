@@ -6,7 +6,7 @@ against current sources on 2026-12-05, then both finalists prototyped.
 
 ## Summary
 
-| | Draw over our Vulkan game image | Windows / Linux / macOS | Android | Gamepad + D-pad focus | Look | Maturity | Licence |
+| | Draw over our Vulkan game image | Windows / Linux / macOS | Android | Gamepad + D-pad focus | Look | Maturity | License |
 |---|---|---|---|---|---|---|---|
 | **egui** 0.38 | **Yes, directly.** `egui-ash-renderer` (ash 0.38) records into our own command buffer, in the same frame; our image becomes an egui texture | All, pure Rust | Possible (SDL3 touch into egui); eframe's Android path untested | Arrow/Tab directional focus built in; no gamepad events | Plain by default; custom styling takes work | Pre-1.0, breaking release about every 2 months | MIT / Apache-2.0 |
 | **Slint** 1.19 | Through **wgpu** only: wrap our `VkImage` with wgpu-hal, or render the UI to a texture. Interop API marked unstable. macOS (Metal) path unclear | All | **Yes**, same `.slint` files | Tab focus only; D-pad nav and gamepad are open RFCs | Polished (Fluent, Material, Cupertino, Cosmic), blur and shadows | Stable 1.x API, minor release every 2–3 months | GPL-3.0-only, royalty-free or commercial (our choice) |
@@ -288,7 +288,7 @@ The feature list from 2026-12-06, and what each needs:
 | 8 | ROM/BIOS folders | – | – | Library code: identify by header/hash, accept folder-name variants, create the structure only when missing, renaming only as an opt-in "Organize" action with a preview |
 | 9 | Dev tools | ⚠️ | ✅ | Slint can do tables and viewers with more work; egui is the stronger tool. Running egui dev tools beside a Slint UI (separate window, or rendered to a texture) is untested |
 | 9 | Shaders, fps overlay, controller | ✅ | ✅ | Shown in the spike: shader pass, nav layer. RetroArch shader presets via `librashader` (has a wgpu runtime) |
-| 10 | Themes, skins, mods | ✅ full layouts | ⚠️ colours/fonts | Runtime `.slint` skins, shown in the spike |
+| 10 | Themes, skins, mods | ✅ full layouts | ⚠️ colors/fonts | Runtime `.slint` skins, shown in the spike |
 
 ## Decision
 

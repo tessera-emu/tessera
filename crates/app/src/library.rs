@@ -1,4 +1,4 @@
-//! The game library: every recognised game file in the game folders.
+//! The game library: every recognized game file in the game folders.
 //!
 //! Where the folders are and how files are read is the platform's business
 //! ([`GameFolders`]): plain folders on desktop ([`DirFolders`]), folders the
@@ -1034,12 +1034,12 @@ mod tests {
     #[test]
     fn games_are_read_once_for_their_header_and_hashes() {
         let dir = temp_dir("ids");
-        let mut colour = vec![0u8; 0x150];
-        colour[0x134..0x13A].copy_from_slice(b"COLOUR");
-        colour[0x143] = 0x80;
-        make(&dir, &["roms/grey.gb"]);
-        std::fs::write(dir.join("roms/colour.gbc"), &colour).unwrap();
-        std::fs::write(dir.join("roms/zipped.zip"), zipped(&[("in.gbc", &colour)])).unwrap();
+        let mut color = vec![0u8; 0x150];
+        color[0x134..0x139].copy_from_slice(b"COLOR");
+        color[0x143] = 0x80;
+        make(&dir, &["roms/gray.gb"]);
+        std::fs::write(dir.join("roms/color.gbc"), &color).unwrap();
+        std::fs::write(dir.join("roms/zipped.zip"), zipped(&[("in.gbc", &color)])).unwrap();
         std::fs::write(dir.join("roms/photos.zip"), zipped(&[("a.jpg", b"jpeg")])).unwrap();
         let cache = Paths::new(&dir.join("config"), &dir.join("data"));
         let folders = Counting(DirFolders::new(vec![dir.join("roms")]), Default::default());
@@ -1060,19 +1060,19 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert_eq!(names(&sent[0].0).len(), 4);
         let want = [
-            ("colour".to_string(), "Game Boy Color"),
-            ("grey".to_string(), "Game Boy"),
+            ("color".to_string(), "Game Boy Color"),
+            ("gray".to_string(), "Game Boy"),
             ("zipped".to_string(), "Game Boy Color"),
         ];
         assert_eq!((names(&sent[1].0), sent[1].1), (want.to_vec(), true));
-        let colour_id = sent[1].0[0].id.clone().unwrap();
-        assert_eq!(colour_id.header_title, "COLOUR");
-        assert_eq!(colour_id.sha1, tessera_loader::sha1(&colour));
+        let color_id = sent[1].0[0].id.clone().unwrap();
+        assert_eq!(color_id.header_title, "COLOR");
+        assert_eq!(color_id.sha1, tessera_loader::sha1(&color));
         // The zip's hashes are its game's, and so is the name saves use.
         let zipped_id = sent[1].0[2].id.clone().unwrap();
         assert_eq!(
             (zipped_id.sha1, zipped_id.file_name.as_str()),
-            (colour_id.sha1, "in.gbc")
+            (color_id.sha1, "in.gbc")
         );
         assert_eq!(sent[1].0[2].files_stem(), "in");
 
@@ -1089,7 +1089,7 @@ mod tests {
         assert_eq!(names(&sent[1].0), want);
 
         // A changed file is read again.
-        std::fs::write(dir.join("roms/grey.gb"), b"longer now").unwrap();
+        std::fs::write(dir.join("roms/gray.gb"), b"longer now").unwrap();
         run(&folders, Some(&cache), &mut |_, _| true);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(reads(&folders), 1);

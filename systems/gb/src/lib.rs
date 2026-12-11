@@ -49,11 +49,11 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
     key: "palette",
     label: "Screen palette",
-    description: "Colours used for the four shades of the monochrome screen.",
+    description: "Colors used for the four shades of the monochrome screen.",
     kind: SettingKind::Choice(&[
         ("dmg", "Original (green)"),
-        ("pocket", "Pocket (grey)"),
-        ("grey", "Greyscale"),
+        ("pocket", "Pocket (gray)"),
+        ("gray", "Grayscale"),
         ("backlit", "Backlit (teal)"),
         ("sgb", "Super Game Boy"),
         ("amber", "Amber"),
@@ -64,10 +64,10 @@ const SETTINGS: &[SettingDef] = &[
     default: "dmg",
     },
     SettingDef {
-        key: "palette_colours",
+        key: "palette_colors",
         label: "Custom palette",
-        description: "The Custom palette's four colours, lightest first, as #RRGGBB: set palette_colours in config.toml.",
-        kind: SettingKind::Colours(4),
+        description: "The Custom palette's four colors, lightest first, as #RRGGBB: set palette_colors in config.toml.",
+        kind: SettingKind::Colors(4),
         default: "#E0F8D0 #88C070 #346856 #081820",
     },
     SettingDef {
@@ -348,9 +348,9 @@ impl System for GameBoy {
                 self.mem.ppu.set_shades(self.shades());
                 Ok(())
             }
-            "palette_colours" => {
-                let colours = tessera_core::settings::parse_colours(value).filter(|c| c.len() == 4).ok_or_else(|| format!("palette_colours needs four #RRGGBB colours, not {value:?}"))?;
-                for (shade, [r, g, b]) in self.custom.iter_mut().zip(colours) {
+            "palette_colors" => {
+                let colors = tessera_core::settings::parse_colors(value).filter(|c| c.len() == 4).ok_or_else(|| format!("palette_colors needs four #RRGGBB colors, not {value:?}"))?;
+                for (shade, [r, g, b]) in self.custom.iter_mut().zip(colors) {
                     *shade = [r, g, b, 0xFF];
                 }
                 self.mem.ppu.set_shades(self.shades());
@@ -438,24 +438,24 @@ mod tests {
             assert!(def.validate(def.default).is_ok());
         }
         assert!(gb.apply_setting("palette", "pink").is_err());
-        gb.apply_setting("palette", "grey").unwrap();
+        gb.apply_setting("palette", "gray").unwrap();
         gb.reset();
         gb.run_frame(&InputState::default());
         assert_eq!(&gb.framebuffer().pixels[..4], &[0xFF, 0xFF, 0xFF, 0xFF]);
     }
 
     #[test]
-    fn the_custom_palette_takes_its_colours_in_either_order() {
+    fn the_custom_palette_takes_its_colors_in_either_order() {
         let mut gb = GameBoy::new(None);
         gb.apply_setting("palette", "custom").unwrap();
-        assert!(gb.apply_setting("palette_colours", "#112233").is_err());
-        gb.apply_setting("palette_colours", "#102030 #000000 #000000 #000000").unwrap();
+        assert!(gb.apply_setting("palette_colors", "#112233").is_err());
+        gb.apply_setting("palette_colors", "#102030 #000000 #000000 #000000").unwrap();
         gb.reset();
         gb.run_frame(&InputState::default());
         assert_eq!(&gb.framebuffer().pixels[..4], &[0x10, 0x20, 0x30, 0xFF]);
 
         let mut gb = GameBoy::new(None);
-        gb.apply_setting("palette_colours", "#405060 #000000 #000000 #000000").unwrap();
+        gb.apply_setting("palette_colors", "#405060 #000000 #000000 #000000").unwrap();
         gb.apply_setting("palette", "custom").unwrap();
         gb.run_frame(&InputState::default());
         assert_eq!(&gb.framebuffer().pixels[..4], &[0x40, 0x50, 0x60, 0xFF]);

@@ -515,7 +515,7 @@ impl Session {
 
 /// Folders to search for firmware under one collection root, best first:
 /// `<root>/<system id>`, `<root>`, then every folder up to two levels deep
-/// (sorted, so the choice is stable). Collections are organised every way
+/// (sorted, so the choice is stable). Collections are organized every way
 /// imaginable ("Nintendo - Gameboy", "gb", flat), so names decide, not
 /// folder layout.
 fn bios_search_dirs(root: &Path, system_id: &str) -> Vec<PathBuf> {

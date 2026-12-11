@@ -301,7 +301,7 @@ fn check_version(ui: &ComponentInstance) -> Option<String> {
 
 /// A library entry as the skin's `Game` struct: `monogram` is its initials,
 /// for a placeholder when it has no picture; `detail` a line about it where
-/// a screen wants one ("Played yesterday"), or ""; `favourite` if it's
+/// a screen wants one ("Played yesterday"), or ""; `favorite` if it's
 /// starred; `played` when it was last played ("3 days ago", "—" for never).
 pub fn game(
     title: &str,
@@ -309,7 +309,7 @@ pub fn game(
     thumb: Image,
     monogram: &str,
     detail: &str,
-    favourite: bool,
+    favorite: bool,
     played: &str,
 ) -> Value {
     Value::Struct(Struct::from_iter([
@@ -318,7 +318,7 @@ pub fn game(
         ("thumb".to_string(), Value::Image(thumb)),
         ("monogram".to_string(), Value::String(monogram.into())),
         ("detail".to_string(), Value::String(detail.into())),
-        ("favourite".to_string(), Value::Bool(favourite)),
+        ("favorite".to_string(), Value::Bool(favorite)),
         ("played".to_string(), Value::String(played.into())),
     ]))
 }
@@ -432,7 +432,7 @@ fn check_game_struct(ui: &ComponentInstance) -> Option<String> {
     }
     log::warn!(
         "skin: `games` must be `[Game]` with `struct Game {{ title: string, \
-             system: string, thumb: image, monogram: string, detail: string, favourite: bool, played: string }}` (exactly these fields); the library \
+             system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }}` (exactly these fields); the library \
              will be empty"
     );
     Some("The skin's Game struct doesn't match the skin contract: the library will be empty".into())
@@ -740,7 +740,7 @@ mod tests {
                 VerticalLayout {
                     Card { selected: true; height: 100px; }
                     Card { grow: true; selected: true; height: 100px; }
-                    Tabs { options: ["All", "Favourites"]; }
+                    Tabs { options: ["All", "Favorites"]; }
                     Logo {}
                     Wordmark {}
                     Segmented { options: ["Fit"]; }
