@@ -8,14 +8,14 @@ use crate::played::Played;
 pub const ALL: &str = "All";
 /// The filter for games played before, the last played first.
 pub const RECENT: &str = "Recently played";
-/// The filter for the user's favourites.
-pub const FAVOURITES: &str = "Favourites";
+/// The filter for the user's favorites.
+pub const FAVORITES: &str = "Favorites";
 /// The filter for games whose system isn't known yet (zips, unopened).
 pub const OTHER: &str = "Other";
 
 #[derive(Debug, Default)]
 pub struct Browse {
-    /// The filter's choices: [`ALL`], [`RECENT`] and [`FAVOURITES`] when
+    /// The filter's choices: [`ALL`], [`RECENT`] and [`FAVORITES`] when
     /// they'd show anything, each system in the library, then [`OTHER`] if
     /// anything has no system.
     pub systems: Vec<String>,
@@ -27,6 +27,10 @@ pub struct Browse {
     pub searching: bool,
     /// The entries shown, as indices into the library, in display order.
     pub shown: Vec<usize>,
+    /// One system's games only (picked from the systems), or every game.
+    /// Within a system the filter's choices are All, Recently played and
+    /// Favorites.
+    pub system: Option<String>,
 }
 
 impl Browse {
@@ -35,23 +39,43 @@ impl Browse {
     /// where it still exists.
     pub fn refresh(&mut self, entries: &[Entry], played: &Played) {
         let current = self.systems.get(self.filter).cloned();
-        let mut systems: Vec<String> = entries
-            .iter()
-            .map(|e| e.system)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect();
-        systems.sort();
-        systems.dedup();
-        if played.any_favourite() {
-            systems.insert(0, FAVOURITES.to_string());
-        }
-        if played.any_played() {
-            systems.insert(0, RECENT.to_string());
-        }
-        systems.insert(0, ALL.to_string());
-        if entries.iter().any(|e| e.system.is_empty()) {
-            systems.push(OTHER.to_string());
+        let in_view = |e: &Entry| self.system.as_deref().is_none_or(|s| e.system == s);
+        let mut systems: Vec<String> = Vec::new();
+        if let Some(system) = &self.system {
+            // Within one system: its played games and favorites, if any.
+            let mine = entries.iter().filter(|e| e.system == system.as_str());
+            let (mut recent, mut favorite) = (false, false);
+            for e in mine {
+                let stem = e.files_stem();
+                recent |= played.last_played(&stem).is_some();
+                favorite |= played.is_favorite(&stem);
+            }
+            systems.push(ALL.to_string());
+            if recent {
+                systems.push(RECENT.to_string());
+            }
+            if favorite {
+                systems.push(FAVORITES.to_string());
+            }
+        } else {
+            systems = entries
+                .iter()
+                .map(|e| e.system)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            systems.sort();
+            systems.dedup();
+            if played.any_favorite() {
+                systems.insert(0, FAVORITES.to_string());
+            }
+            if played.any_played() {
+                systems.insert(0, RECENT.to_string());
+            }
+            systems.insert(0, ALL.to_string());
+            if entries.iter().any(|e| e.system.is_empty()) {
+                systems.push(OTHER.to_string());
+            }
         }
         self.filter = current
             .and_then(|c| systems.iter().position(|s| *s == c))
@@ -65,7 +89,7 @@ impl Browse {
             .map(str::to_lowercase)
             .collect();
         // Only worked out when needed: a few thousand of them.
-        let stems: Vec<String> = if matches!(system, RECENT | FAVOURITES) {
+        let stems: Vec<String> = if matches!(system, RECENT | FAVORITES) {
             entries.iter().map(Entry::files_stem).collect()
         } else {
             Vec::new()
@@ -73,10 +97,11 @@ impl Browse {
         self.shown = entries
             .iter()
             .enumerate()
+            .filter(|(_, e)| in_view(e))
             .filter(|(i, e)| match system {
                 ALL => true,
                 RECENT => played.last_played(&stems[*i]).is_some(),
-                FAVOURITES => played.is_favourite(&stems[*i]),
+                FAVORITES => played.is_favorite(&stems[*i]),
                 OTHER => e.system.is_empty(),
                 s => e.system == s,
             })
@@ -155,6 +180,25 @@ mod tests {
     }
 
     #[test]
+    fn one_systems_games() {
+        let entries = [
+            entry("Tetris", "Game Boy"),
+            entry("Pokemon Gold", "Game Boy Color"),
+            entry("Kirby", "Game Boy"),
+        ];
+        let mut b = Browse {
+            system: Some("Game Boy".into()),
+            ..Browse::default()
+        };
+        b.refresh(&entries, &Played::default());
+        assert_eq!(b.systems, ["All"], "nothing played: All only");
+        assert_eq!(titles(&b, &entries), ["Tetris", "Kirby"]);
+        b.query = "kir".into();
+        b.refresh(&entries, &Played::default());
+        assert_eq!(titles(&b, &entries), ["Kirby"], "search within the system");
+    }
+
+    #[test]
     fn filter_and_search() {
         let entries = [
             entry("Super Mario Land", "Game Boy"),
@@ -227,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn recent_and_favourite_filters() {
+    fn recent_and_favorite_filters() {
         let entries = vec![
             entry("Alpha", "Game Boy"),
             entry("Beta", "Game Boy"),
@@ -240,9 +284,9 @@ mod tests {
 
         played.started("Gamma");
         played.started("Alpha");
-        played.toggle_favourite("Beta");
+        played.toggle_favorite("Beta");
         b.refresh(&entries, &played);
-        assert_eq!(b.systems, [ALL, RECENT, FAVOURITES, "Game Boy"]);
+        assert_eq!(b.systems, [ALL, RECENT, FAVORITES, "Game Boy"]);
         b.filter = 1;
         b.refresh(&entries, &played);
         assert_eq!(
@@ -254,8 +298,8 @@ mod tests {
         b.refresh(&entries, &played);
         assert_eq!(titles(&b, &entries), ["Beta"]);
 
-        // The last favourite gone, the filter goes back to everything.
-        played.toggle_favourite("Beta");
+        // The last favorite gone, the filter goes back to everything.
+        played.toggle_favorite("Beta");
         b.refresh(&entries, &played);
         assert_eq!((b.systems[b.filter].as_str(), b.shown.len()), (ALL, 3));
     }

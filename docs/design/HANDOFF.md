@@ -16,12 +16,12 @@ The brief and the screenshots of the old skin are in [README.md](README.md).
 - **Dark purple** for the picker, playing, pause, save states and settings;
   **light** for the whole-library view. A General setting, "Theme", picks
   Dark, Light or System.
-- **Orange is the accent, never the main colour.** It marks the selected
-  item, the confirm button glyph and small highlights (favourites, counts).
+- **Orange is the accent, never the main color.** It marks the selected
+  item, the confirm button glyph and small highlights (favorites, counts).
 - **A always acts on the selected item.** No separate Play button: A on a
   game plays it, A on a system opens it.
 - **Games without box art** get a soft diagonal gradient in their system's
-  colour with the title's initials; systems get the same with their short
+  color with the title's initials; systems get the same with their short
   code (GB, SNES). No mosaic tiles in placeholders; the mosaic lives in the
   logo only.
 - **Logo:** the Eras icon (`assets/icons/tessera.svg`) beside TESSERA in
@@ -29,7 +29,7 @@ The brief and the screenshots of the old skin are in [README.md](README.md).
 
 ## Tokens (desktop, 1280×720)
 
-### Colour, dark
+### Color, dark
 
 | Token | Hex |
 |---|---|
@@ -46,7 +46,7 @@ The brief and the screenshots of the old skin are in [README.md](README.md).
 | Brand violet (switches, active segment) | `#7C5CFF` |
 | Focus orange | `#FF8A3D` |
 
-### Colour, light
+### Color, light
 
 | Token | Hex |
 |---|---|
@@ -122,11 +122,11 @@ All drawn on the canvas, in dark and the form factors noted.
   selected system large (code, maker, name, game count, recently played),
   a row of system cards running off the right edge. A opens, X all games.
 - **One system's games** (desktop, handheld, 4:3): Systems back button (B),
-  All / Recently played / Favourites, 5 per row (4 on 4:3).
+  All / Recently played / Favorites, 5 per row (4 on 4:3).
 - **Whole library** (light; desktop, handheld, 4:3): sidebar with All games,
-  Recently played, Favourites and a scrolling Systems list with swatches and
+  Recently played, Favorites and a scrolling Systems list with swatches and
   counts; 5 per row. **List view**: rows with a small picture, title,
-  favourite star, system and last played.
+  favorite star, system and last played.
 - **Search**: big field, results update while typing, QWERTY on-screen
   keyboard for controllers (Space, Delete, Clear, Done); a physical keyboard
   types straight in.
@@ -152,7 +152,7 @@ All drawn on the canvas, in dark and the form factors noted.
   orange while fast-forwarding.
 - **Android touch controls**: translucent controls, d-pad left, A/B right,
   Select/Start under the game, rewind and fast-forward in the top corners,
-  pause at top centre; the pressed control lights orange.
+  pause at top center; the pressed control lights orange.
 
 ## Building it
 

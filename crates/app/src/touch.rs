@@ -15,7 +15,7 @@ use tessera_session::input::Action;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     /// Four directions and the diagonals between them, by angle from the
-    /// centre.
+    /// center.
     DPad,
     /// A round face button.
     Round,
@@ -23,6 +23,11 @@ pub enum Kind {
     Pill,
     /// A shoulder button along the top edge.
     Shoulder,
+    /// A tab in a top corner of the screen: rewind or fast-forward beside
+    /// the picture. Its label names its icon (`rewind`, `fast-forward`).
+    Tab,
+    /// The pause menu's button.
+    Menu,
 }
 
 impl Kind {
@@ -33,6 +38,8 @@ impl Kind {
             Kind::Round => "round",
             Kind::Pill => "pill",
             Kind::Shoulder => "shoulder",
+            Kind::Tab => "tab",
+            Kind::Menu => "menu",
         }
     }
 }
@@ -54,7 +61,7 @@ pub struct Control {
 }
 
 impl Control {
-    pub fn centre(&self) -> (f32, f32) {
+    pub fn center(&self) -> (f32, f32) {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 }
@@ -114,11 +121,23 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
     if beside {
         u = u.min(side_u);
     }
-    let dpad_size = 2.8 * u;
-    let round = 1.25 * u;
-    let (pill_w, pill_h) = (1.5 * u, 0.55 * u);
+    // The sizes on the design board (TouchControls), where u is 53.6.
+    let dpad_size = 2.9 * u;
+    let round = 1.35 * u;
+    let (pill_w, pill_h) = (1.55 * u, 0.6 * u);
+    let (menu_w, menu_h) = (0.9 * u, 0.64 * u);
+    let (tab_w, tab_h) = (2.25 * u, 0.82 * u);
+    // Beside the picture, Select and Start go under it, in the middle, when
+    // there's room there.
+    let pills_under = beside && below_room >= pill_h + 0.5 * u;
     let (left_x, right_x, cluster_y, pills_y) = if beside {
-        (left_room / 2.0, w - right_room / 2.0, h * 0.58, h - 0.9 * u)
+        let pills_y = if pills_under {
+            frame.1 + frame.3 + below_room / 2.0
+        } else {
+            h - 0.9 * u
+        };
+        // A little toward the outer edges, as thumbs reach.
+        (left_room * 0.44, w - right_room * 0.43, h * 0.55, pills_y)
     } else {
         let top = if below_room >= dpad_size + 1.6 * u {
             frame.1 + frame.3
@@ -146,7 +165,7 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
         });
     }
 
-    // Face buttons around a centre, where each sits on a pad.
+    // Face buttons around a center, where each sits on a pad.
     let faces: Vec<Button> = [Button::West, Button::South, Button::North, Button::East]
         .into_iter()
         .filter(|b| has(*b))
@@ -154,7 +173,11 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
     let gap = 0.75 * round;
     let spots: Vec<(f32, f32)> = match faces.len() {
         // Two buttons on a diagonal, the right one higher (Game Boy, NES).
-        2 => vec![(-gap, gap * 0.45), (gap, -gap * 0.45)],
+        2 => {
+            // A touch lower than the d-pad, as on the design board.
+            let (ox, oy, down) = (0.67 * round, 0.39 * round, 0.22 * round);
+            vec![(-ox, oy + down), (ox, -oy + down)]
+        }
         // A diamond: West, South, North, East.
         _ => faces
             .iter()
@@ -180,11 +203,15 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
     }
 
     // Select under the d-pad side, Start under the buttons; side by side in
-    // the middle when the controls are under the picture.
-    let pill_xs = if beside {
+    // the middle under the picture when there's room (with the menu button
+    // between them when the controls are under the picture).
+    let pill_xs = if pills_under {
+        (w / 2.0 - pill_w * 0.64, w / 2.0 + pill_w * 0.64)
+    } else if beside {
         (left_x, right_x)
     } else {
-        (w / 2.0 - pill_w * 0.65, w / 2.0 + pill_w * 0.65)
+        let off = (pill_w + menu_w) / 2.0 + 0.25 * u;
+        (w / 2.0 - off, w / 2.0 + off)
     };
     for (b, cx) in [(Button::Select, pill_xs.0), (Button::Start, pill_xs.1)] {
         if has(b) {
@@ -218,33 +245,71 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
         }
     }
 
-    // Rewind and fast-forward, held like the triggers: in the top corners
-    // beside the picture (under the shoulders if there are any), or at the
-    // ends of the Select and Start row under it.
-    let top = if !beside {
-        pills_y - pill_h / 2.0
-    } else if has(Button::L1) || has(Button::R1) {
-        0.6 * u + sh_h
-    } else {
-        // Clear of the frame-rate counter and any camera cutout.
-        0.9 * u
-    };
+    // Rewind and fast-forward, held like the triggers: tabs in the top
+    // corners beside the picture (under the shoulders if there are any), or
+    // pills at the ends of the Select and Start row under it. Their labels
+    // name their icons.
+    let shoulders = has(Button::L1) || has(Button::R1);
+    let mut tab_bottom = 0.0;
     for (action, label, left) in [
-        (Action::Rewind, "\u{25C0}\u{25C0}", true),
-        (Action::FastForward, "\u{25B6}\u{25B6}", false),
+        (Action::Rewind, "rewind", true),
+        (Action::FastForward, "fast-forward", false),
     ] {
+        let (kind, x, y, width, height) = if !beside {
+            let x = if left { 0.3 * u } else { w - 0.3 * u - pill_w };
+            (Kind::Pill, x, pills_y - pill_h / 2.0, pill_w, pill_h)
+        } else if shoulders {
+            let x = if left { 0.3 * u } else { w - 0.3 * u - tab_w };
+            (Kind::Tab, x, 0.6 * u + sh_h, tab_w, tab_h)
+        } else {
+            (
+                Kind::Tab,
+                if left { 0.0 } else { w - tab_w },
+                0.0,
+                tab_w,
+                tab_h,
+            )
+        };
+        tab_bottom = y + height;
         out.push(Control {
-            kind: Kind::Pill,
+            kind,
             button: Button::Home,
             hotkey: Some(action),
             label: label.into(),
-            x: if left { 0.3 * u } else { w - 0.3 * u - pill_w },
-            y: top,
-            width: pill_w,
-            height: pill_h,
+            x,
+            y,
+            width,
+            height,
         });
     }
+
+    // The menu button: over the picture's middle when there's room above
+    // it, under the rewind tab when there isn't, or between Select and
+    // Start under the picture.
+    let (mx, my) = if !beside {
+        (w / 2.0, pills_y)
+    } else if frame.1 >= menu_h + 0.25 * u {
+        (w / 2.0, frame.1 / 2.0)
+    } else {
+        let below = if shoulders { tab_bottom } else { tab_h };
+        (left_x, below + 0.3 * u + menu_h / 2.0)
+    };
+    out.push(Control {
+        kind: Kind::Menu,
+        button: Button::Home,
+        hotkey: Some(Action::Quit),
+        label: "pause".into(),
+        x: mx - menu_w / 2.0,
+        y: my - menu_h / 2.0,
+        width: menu_w,
+        height: menu_h,
+    });
     out
+}
+
+/// Whether a control is rewind or fast-forward, which can be turned off.
+pub fn is_speed_button(c: &Control) -> bool {
+    matches!(c.hotkey, Some(Action::Rewind | Action::FastForward))
 }
 
 /// The name a control's place is saved under: `dpad`, the hotkey's
@@ -258,7 +323,7 @@ pub fn key(c: &Control) -> String {
 }
 
 /// Apply the player's arrangement: every control `scale` times its size
-/// around its centre, and those in `moved` centred there instead (as
+/// around its center, and those in `moved` centered there instead (as
 /// shares of the window's width and height). All stay on screen.
 pub fn arrange(
     controls: &mut [Control],
@@ -267,7 +332,7 @@ pub fn arrange(
     window: (f32, f32),
 ) {
     for c in controls {
-        let (mut cx, mut cy) = c.centre();
+        let (mut cx, mut cy) = c.center();
         if let Some([fx, fy]) = moved.get(&key(c)) {
             (cx, cy) = (fx * window.0, fy * window.1);
         }
@@ -277,7 +342,7 @@ pub fn arrange(
     }
 }
 
-/// Centre `c` at (cx, cy), kept on screen.
+/// Center `c` at (cx, cy), kept on screen.
 pub fn place(c: &mut Control, cx: f32, cy: f32, window: (f32, f32)) {
     c.x = (cx - c.width / 2.0).clamp(0.0, (window.0 - c.width).max(0.0));
     c.y = (cy - c.height / 2.0).clamp(0.0, (window.1 - c.height).max(0.0));
@@ -307,7 +372,7 @@ pub fn press(controls: &[Control], touches: &[(f32, f32)]) -> Touched {
         };
         let c = &controls[i];
         if c.kind == Kind::DPad {
-            let (cx, cy) = c.centre();
+            let (cx, cy) = c.center();
             let (dx, dy) = dpad_direction(tx - cx, ty - cy, c.width / 2.0);
             if dx < 0.0 {
                 state.set(Button::Left, true);
@@ -341,20 +406,22 @@ pub fn press(controls: &[Control], touches: &[(f32, f32)]) -> Touched {
     }
 }
 
-/// How far a touch is from the control's centre, as a share of its size,
+/// How far a touch is from the control's center, as a share of its size,
 /// if it's within reach.
 fn reach(c: &Control, tx: f32, ty: f32) -> Option<f32> {
-    let (cx, cy) = c.centre();
+    let (cx, cy) = c.center();
     let (hw, hh) = (c.width / 2.0, c.height / 2.0);
     let (nx, ny) = ((tx - cx) / hw, (ty - cy) / hh);
     let inside = match c.kind {
         Kind::Round | Kind::DPad => (nx * nx + ny * ny).sqrt() <= 1.0 + SLOP,
-        Kind::Pill | Kind::Shoulder => nx.abs() <= 1.0 + SLOP && ny.abs() <= 1.0 + SLOP * 2.0,
+        Kind::Pill | Kind::Shoulder | Kind::Tab | Kind::Menu => {
+            nx.abs() <= 1.0 + SLOP && ny.abs() <= 1.0 + SLOP * 2.0
+        }
     };
     inside.then(|| (nx * nx + ny * ny).sqrt())
 }
 
-/// The direction of a touch at (dx, dy) from the d-pad's centre: eight ways,
+/// The direction of a touch at (dx, dy) from the d-pad's center: eight ways,
 /// with a dead spot in the middle.
 fn dpad_direction(dx: f32, dy: f32, radius: f32) -> (f32, f32) {
     if (dx * dx + dy * dy).sqrt() < radius * 0.2 {
@@ -394,8 +461,8 @@ mod tests {
         controls.iter().find(|c| c.button == b).unwrap()
     }
 
-    fn centre_of(c: &Control) -> (f32, f32) {
-        c.centre()
+    fn center_of(c: &Control) -> (f32, f32) {
+        c.center()
     }
 
     #[test]
@@ -404,8 +471,8 @@ mod tests {
         let c = layout(GB, (960.0, 540.0), (180.0, 0.0, 600.0, 540.0));
         assert_eq!(
             c.len(),
-            7,
-            "d-pad, A, B, Select, Start, rewind, fast-forward"
+            8,
+            "d-pad, A, B, Select, Start, rewind, fast-forward, menu"
         );
         let dpad = find(&c, Button::Up);
         assert!(dpad.x + dpad.width <= 180.0, "left of the picture");
@@ -433,16 +500,16 @@ mod tests {
     #[test]
     fn fingers_press_what_they_touch() {
         let c = layout(GB, (960.0, 540.0), (180.0, 0.0, 600.0, 540.0));
-        let a = centre_of(find(&c, Button::East));
+        let a = center_of(find(&c, Button::East));
         let Touched { state, looks, .. } = press(&c, &[a]);
         assert!(state.is_pressed(Button::East) && !state.is_pressed(Button::South));
         assert!(looks.iter().filter(|p| p.on).count() == 1);
 
         // Two fingers: up-left on the d-pad, and Start.
         let dpad = find(&c, Button::Up);
-        let (cx, cy) = centre_of(dpad);
+        let (cx, cy) = center_of(dpad);
         let r = dpad.width / 2.0;
-        let start = centre_of(find(&c, Button::Start));
+        let start = center_of(find(&c, Button::Start));
         let Touched { state, .. } = press(&c, &[(cx - r * 0.5, cy - r * 0.5), start]);
         for b in [Button::Up, Button::Left, Button::Start] {
             assert!(state.is_pressed(b), "{b:?}");
@@ -456,7 +523,7 @@ mod tests {
         // Rewind is held, not pressed: it's no game button.
         let rewind = c.iter().find(|c| c.hotkey == Some(Action::Rewind)).unwrap();
         assert!(rewind.x < 180.0 && rewind.y < 100.0, "top left");
-        let t = press(&c, &[centre_of(rewind), a]);
+        let t = press(&c, &[center_of(rewind), a]);
         assert_eq!(t.hotkeys, [Action::Rewind]);
         assert!(t.state.is_pressed(Button::East) && !t.state.is_pressed(Button::Home));
         assert_eq!(key(rewind), "rewind");
@@ -473,15 +540,52 @@ mod tests {
         ]);
         arrange(&mut c, 1.5, &moved, window);
         let a = find(&c, Button::East);
-        assert_eq!(a.centre(), (480.0, 270.0));
+        assert_eq!(a.center(), (480.0, 270.0));
         // Pushed back on screen from the corner.
         let select = find(&c, Button::Select);
         assert_eq!((select.x, select.y + select.height), (0.0, 540.0));
-        // Not moved, but bigger around the same centre.
+        // Not moved, but bigger around the same center.
         let start = find(&c, Button::Start);
         assert_eq!(start.width, before.width * 1.5);
-        assert_eq!(start.centre(), before.centre());
+        let (moved, was) = (start.center(), before.center());
+        assert!((moved.0 - was.0).abs() < 0.01 && (moved.1 - was.1).abs() < 0.01);
         assert_eq!(key(find(&c, Button::Up)), "dpad");
+    }
+
+    #[test]
+    fn the_design_boards_phone_matches_it() {
+        // TouchControls.dc.html: 915 x 412, the picture at 297, 50.
+        let c = layout(GB, (915.0, 412.0), (297.0, 50.0, 320.0, 288.0));
+        let near = |a: f32, b: f32| (a - b).abs() <= 8.0;
+        let dpad = find(&c, Button::Up);
+        assert!(near(dpad.width, 156.0) && near(dpad.x, 54.0), "{dpad:?}");
+        let a = find(&c, Button::East);
+        assert!(
+            near(a.width, 72.0) && near(a.x, 800.0) && near(a.y, 180.0),
+            "{a:?}"
+        );
+        let b = find(&c, Button::South);
+        assert!(near(b.x, 704.0) && near(b.y, 236.0), "{b:?}");
+        // Select and Start under the picture, in the middle.
+        let (select, start) = (find(&c, Button::Select), find(&c, Button::Start));
+        assert!(near(select.x, 362.0) && near(start.x, 470.0) && near(select.y, 360.0));
+        // Tabs in the corners, the menu over the picture.
+        let tab = |a| c.iter().find(|c| c.hotkey == Some(a)).unwrap();
+        let rewind = tab(Action::Rewind);
+        assert_eq!((rewind.kind, rewind.x, rewind.y), (Kind::Tab, 0.0, 0.0));
+        assert!(near(rewind.width, 120.0) && near(rewind.height, 44.0));
+        let ff = tab(Action::FastForward);
+        assert_eq!(ff.x + ff.width, 915.0);
+        let menu = tab(Action::Quit);
+        assert_eq!(
+            c.last().unwrap().kind,
+            Kind::Menu,
+            "the menu button comes last"
+        );
+        assert!(
+            near(menu.x, 433.0) && menu.y + menu.height < 50.0,
+            "{menu:?}"
+        );
     }
 
     #[test]

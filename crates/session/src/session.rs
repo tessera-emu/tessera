@@ -38,7 +38,7 @@ pub enum Status {
     Rewinding,
 }
 
-/// A short message for the user ("Saved slot 3"). Frontends show these as
+/// A short message for the user ("Saved to slot 3"). Frontends show these as
 /// toasts; they're also logged.
 #[derive(Debug, Clone)]
 pub struct Notice {
@@ -204,7 +204,8 @@ impl Session {
         self.notices.push(Notice { text, at: Instant::now() });
     }
 
-    fn fast_forwarding(&self) -> bool {
+    /// Whether fast-forward is held or toggled on.
+    pub fn fast_forwarding(&self) -> bool {
         self.ff_held || self.ff_toggled
     }
 
@@ -399,7 +400,7 @@ impl Session {
     pub fn save_slot(&mut self, slot: u8) -> bool {
         self.slot = slot.clamp(1, SLOT_COUNT);
         match self.save_to(Slot::Numbered(self.slot)) {
-            Ok(()) => { self.notify(format!("Saved slot {}", self.slot)); true }
+            Ok(()) => { self.notify(format!("Saved to slot {}", self.slot)); true }
             Err(e) => { self.notify(format!("Save failed: {e}")); false }
         }
     }
@@ -514,7 +515,7 @@ impl Session {
 
 /// Folders to search for firmware under one collection root, best first:
 /// `<root>/<system id>`, `<root>`, then every folder up to two levels deep
-/// (sorted, so the choice is stable). Collections are organised every way
+/// (sorted, so the choice is stable). Collections are organized every way
 /// imaginable ("Nintendo - Gameboy", "gb", flat), so names decide, not
 /// folder layout.
 fn bios_search_dirs(root: &Path, system_id: &str) -> Vec<PathBuf> {

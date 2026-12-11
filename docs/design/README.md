@@ -3,7 +3,7 @@
 Screenshots of Tessera's built-in skin as of Phase 3.4, for design
 exploration (the "Visual identity" item in [the roadmap](../ROADMAP.md),
 Phase 3.6). Only homebrew and test ROMs appear: libbet (Damian Yerrick,
-zlib licence), dmg-acid2 (Matt Currie, MIT) and made-up test entries
+zlib license), dmg-acid2 (Matt Currie, MIT) and made-up test entries
 ("Alpha Quest" and the like, which have no pictures).
 
 ## The screenshots
@@ -42,8 +42,8 @@ Android handheld (Retroid Pocket, 1920×1080):
   [`docs/skins.md`](../skins.md).
 - **The game picture is the star.** Game Boy art is 160×144 pixels in four
   shades; screens should frame it, not compete with it. Later systems will
-  have other resolutions and colours.
-- **Today's style** is a dark neutral background (`#14161b`), dark grey
+  have other resolutions and colors.
+- **Today's style** is a dark neutral background (`#14161b`), dark gray
   cards and chips (`#22252d`, `#2c3039`), one accent blue (`#4f9dff`) for
   the selection, secondary text in `#9aa0ab`, the system font, 8 px corner
   radii. It's functional, not designed: everything here is up for change.
@@ -61,8 +61,8 @@ Attach the screenshots, then:
 > 5-inch 1080p screens, phones and TVs, so one item is always visibly
 > selected and a hint bar shows what each button does.
 >
-> The current look is a placeholder: dark grey and one accent blue. Please
-> propose a visual identity for Tessera: a colour palette (with dark and
+> The current look is a placeholder: dark gray and one accent blue. Please
+> propose a visual identity for Tessera: a color palette (with dark and
 > light variants if they make sense), type scale, spacing, corner radii,
 > how the selected item stands out, the button-hint bar, and a logo or
 > wordmark idea (the name suggests mosaic tiles). Then redesign the
@@ -82,7 +82,7 @@ Attach the screenshots, then:
 >
 > Give me two or three distinct directions first, each shown on the
 > library grid, before going deeper on the one I pick. For the one I pick,
-> list the design tokens (colours as hex, sizes in px) so they can be
+> list the design tokens (colors as hex, sizes in px) so they can be
 > copied into code.
 
 Follow-ups worth trying: the same screens at 1920×1080 for the handheld,

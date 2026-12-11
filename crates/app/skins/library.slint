@@ -1,0 +1,476 @@
+// Tessera skin: Library.
+//
+// The default skin, opening on every game with a sidebar (Library.dc.html):
+// All games, Recently played, Favorites and the systems with their counts.
+// Playing, the pause menu, save states, settings and search are the default
+// skin's. It follows General > Theme in dark and light through the same
+// tokens.
+//
+// This file is the part that differs. Tessera makes the Library skin from
+// default.slint: the components below go before its `App`; what follows the
+// "App" marker goes inside it (default.slint's own library steps aside for
+// it: `own-library: false`); and the properties marked "override" replace
+// default.slint's.
+
+
+// A game in the grid: its picture or a placeholder in its system's hue with
+// its initials, the title and the system.
+component LibraryCard inherits Card {
+    in property <Game> game;
+    callback clicked;
+    // Handhelds: HandheldLibrary.dc.html at 1.5×; 4:3: QLibrary.dc.html.
+    property <bool> hh: Theme.form-factor == 1;
+    property <bool> q: Theme.form-factor == 3;
+    radius: q ? 14px : 16px;
+    property <string> code: Theme.system-code(game.system);
+    VerticalLayout {
+        padding: root.hh ? 8px : root.q ? 6px : 7px;
+        padding-bottom: root.hh ? 11px : root.q ? 8px : 10px;
+        Rectangle {
+            height: (self.width) * 0.9;
+            border-radius: root.hh ? 9px : root.q ? 8px : 10px;
+            background: Theme.trough;
+            clip: true;
+            if game.thumb.width > 0 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: game.thumb;
+                image-fit: cover;
+                image-rendering: pixelated;
+            }
+            if game.thumb.width == 0 : Placeholder {
+                hue: Theme.system-hue(root.code);
+                label: game.monogram;
+                label-size: root.q ? 32px : root.hh ? 43px : 52px;
+            }
+        }
+        Text { text: game.title; color: Theme.text; font-size: root.hh ? 20px : root.q ? 16px : 15px; font-weight: 700; overflow: elide; }
+        Text { text: game.system; color: Theme.muted; font-size: root.hh ? 19px : root.q ? 15px : 12px; font-weight: 500; overflow: elide; }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// A row in the list: the thumbnail, the title (starred if a favorite), the
+// system with its color, and when it was last played.
+component LibraryRow inherits Card {
+    in property <Game> game;
+    callback clicked;
+    lift: false;
+    radius: 14px;
+    property <string> code: Theme.system-code(game.system);
+    // 4:3 has less room: narrower system and played columns.
+    property <bool> narrow: Theme.form-factor == 3;
+    // Handhelds: not mocked; sized like the handheld cards.
+    property <bool> hh: Theme.form-factor == 1;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 18px;
+        spacing: 14px;
+        // The thumbnail, or a placeholder in the system's hue.
+        Rectangle {
+            width: root.hh ? 72px : 56px;
+            height: root.hh ? 64px : 50px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 9px;
+            background: Theme.trough;
+            clip: true;
+            if game.thumb.width > 0 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: game.thumb;
+                image-fit: cover;
+                image-rendering: pixelated;
+            }
+            if game.thumb.width == 0 : Placeholder {
+                hue: Theme.system-hue(root.code);
+                label: game.monogram;
+                label-size: root.hh ? 23px : 18px;
+            }
+        }
+        // The title takes the room, with a star if it's a favorite.
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            Text { horizontal-stretch: 0; max-width: self.preferred-width; text: game.title; color: Theme.text; font-size: root.hh ? 21px : 16px; font-weight: 700; overflow: elide; vertical-alignment: center; }
+            if game.favorite : Icon { name: "star"; size: root.hh ? 20px : 15px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        // The system, with its color.
+        HorizontalLayout {
+            width: root.narrow ? 120px : root.hh ? 210px : 170px;
+            spacing: 8px;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 3px;
+                background: Theme.hsl(Theme.system-hue(root.code), 70%, 62%);
+                visible: game.system != "";
+            }
+            Text { horizontal-stretch: 1; text: game.system; color: Theme.muted; font-size: root.hh ? 18px : 13px; font-weight: 500; overflow: elide; vertical-alignment: center; }
+        }
+        // When it was last played; "—" for never.
+        Text { width: root.narrow ? 90px : root.hh ? 150px : 120px; text: game.played; color: Theme.muted; font-size: root.hh ? 18px : 13px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// An entry in the sidebar: the chosen one is a white pill.
+component SidebarEntry inherits Rectangle {
+    in property <string> label;
+    in property <string> count;
+    in property <bool> on;
+    in property <bool> star;          // Favorites
+    in property <bool> pill;          // the count in an orange pill (All games)
+    in property <color> dot: transparent;   // a system's color
+    callback clicked;
+    // Handhelds: the board's 80 and 72 px rows at 1.5×.
+    property <bool> hh: Theme.form-factor == 1;
+    height: dot == transparent ? (hh ? 53px : 42px) : (hh ? 48px : 38px);
+    border-radius: dot == transparent ? (hh ? 15px : 12px) : (hh ? 12px : 10px);
+    background: on ? #FFFFFF : ta.has-hover ? #FFFFFF14 : transparent;
+    HorizontalLayout {
+        padding-left: root.hh ? 15px : 12px;
+        padding-right: root.hh ? 15px : 12px;
+        spacing: root.hh ? 12px : 10px;
+        if root.dot != transparent : Rectangle {
+            width: root.hh ? 13px : 10px;
+            height: root.hh ? 13px : 10px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: root.dot;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.on ? Theme.sidebar : Theme.sidebar-text;
+            font-size: root.dot == transparent ? (root.hh ? 23px : 15px) : (root.hh ? 21px : 14px);
+            font-weight: root.on ? 700 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.star : Icon { name: "star"; size: root.hh ? 23px : 14px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
+        if root.pill && root.count != "" : Rectangle {
+            width: max(root.hh ? 32px : 22px, pill-text.preferred-width + (root.hh ? 21px : 14px));
+            height: root.hh ? 30px : 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.height / 2;
+            background: Theme.orange;
+            pill-text := Text { text: root.count; color: Theme.on-orange; font-size: root.hh ? 19px : 12px; font-weight: 700; }
+        }
+        if !root.pill && root.count != "" : Text {
+            horizontal-stretch: 0;
+            text: root.count;
+            color: root.on ? Theme.sidebar : Theme.sidebar-muted;
+            font-size: root.hh ? 20px : 13px;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A round icon button: Search and Settings in the 4:3 top bar (QLibrary).
+component RoundButton inherits Rectangle {
+    in property <string> icon;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? Theme.raised : Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line;
+    Icon { name: root.icon; size: 20px; tint: Theme.text; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// --- App ---
+// override home: "library"
+// override own-library: false
+// override columns: library-view == 1 ? 1 : max(1, floor((self.width - side-w - 2 * pad + gap) / (compact ? 140px : hh ? 180px : 200px)))
+
+
+
+    // The sidebar takes 240 px (307 on handhelds, the board's 460 at 1.5×);
+    // 4:3 screens drop it for a row of tabs.
+    property <bool> compact: Theme.form-factor == 3;
+    property <length> side-w: compact ? 0px : hh ? 307px : 240px;
+    property <length> pad: compact ? 20px : hh ? 37px : 28px;
+    property <length> gap: compact ? 10px : 16px;
+
+    // The filter's choices: All, Recently played and Favorites lead, the
+    // root.systems follow.
+    pure function special(s: string) -> bool {
+        s == "All" || s == "Recently played" || s == "Favorites"
+    }
+    property <int> system-count: root.systems.length - (root.systems.length > 0 ? 1 : 0)
+        - (root.systems.length > 1 && root.systems[1] == "Recently played" ? 1 : 0)
+        - ((root.systems.length > 1 && root.systems[1] == "Favorites") || (systems.length > 2 && systems[2] == "Favorites") ? 1 : 0);
+
+    if root.screen == 0 : Rectangle {
+        background: Theme.base;
+        // The sidebar.
+        if !root.compact : Rectangle {
+            x: 0;
+            width: root.side-w;
+            background: Theme.sidebar;
+            VerticalLayout {
+                padding-left: root.hh ? 19px : 14px;
+                padding-right: root.hh ? 19px : 14px;
+                padding-top: root.hh ? 32px : 24px;
+                padding-bottom: root.hh ? 24px : 20px;
+                spacing: root.hh ? 5px : 4px;
+                HorizontalLayout {
+                    padding-left: root.hh ? 11px : 10px;
+                    padding-bottom: root.hh ? 19px : 20px;
+                    spacing: root.hh ? 11px : 10px;
+                    Logo { size: root.hh ? 40px : 32px; }
+                    Text {
+                        text: "TESSERA";
+                        color: Theme.sidebar-text;
+                        font-family: Theme.display-font;
+                        font-weight: 700;
+                        font-size: root.hh ? 27px : 21px;
+                        letter-spacing: root.hh ? 1.07px : 0.84px;
+                        vertical-alignment: center;
+                    }
+                }
+                for s[i] in root.systems : SidebarEntry {
+                    visible: root.special(s);
+                    height: self.visible ? (root.hh ? 53px : 42px) : 0px;
+                    label: s == "All" ? "All games" : s;
+                    count: s == "All" && i < system-counts.length ? system-counts[i] : "";
+                    pill: s == "All";
+                    star: s == "Favorites";
+                    on: i == root.system-filter;
+                    clicked => { root.system-clicked(i); }
+                }
+                HorizontalLayout {
+                    padding-left: root.hh ? 15px : 12px;
+                    padding-right: root.hh ? 15px : 12px;
+                    padding-top: root.hh ? 19px : 18px;
+                    padding-bottom: root.hh ? 5px : 6px;
+                    Text { text: "Systems"; color: Theme.sidebar-muted; font-size: root.hh ? 20px : 13px; font-weight: 700; horizontal-stretch: 1; }
+                    Text { text: root.system-count; color: Theme.sidebar-muted; font-size: root.hh ? 20px : 13px; }
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    for s[i] in root.systems : SidebarEntry {
+                        visible: !root.special(s);
+                        y: (i - (root.systems.length - root.system-count)) * (root.hh ? 51px : 40px);
+                        height: root.hh ? 48px : 38px;
+                        width: parent.width;
+                        label: s;
+                        count: i < root.system-counts.length ? root.system-counts[i] : "";
+                        dot: Theme.hsl(Theme.system-hue(Theme.system-code(s)), 70%, 62%);
+                        on: i == root.system-filter;
+                        clicked => { root.system-clicked(i); }
+                    }
+                }
+                SidebarEntry {
+                    label: "Settings";
+                    clicked => { root.settings-clicked(); }
+                }
+            }
+        }
+        // The root.games.
+        VerticalLayout {
+            x: root.side-w;
+            width: parent.width - root.side-w;
+            padding-left: root.pad;
+            padding-right: root.pad;
+            padding-top: root.compact ? 16px : root.hh ? 32px : 24px;
+            padding-bottom: root.hh ? 100px : root.compact ? 56px : 84px;
+            spacing: root.hh ? 21px : root.compact ? 10px : 18px;
+            HorizontalLayout {
+                height: root.hh ? 64px : root.compact ? 40px : 44px;
+                spacing: root.hh ? 16px : root.compact ? 10px : 14px;
+                // 4:3: the logo leads (QLibrary).
+                if root.compact : Logo { size: 28px; y: (parent.height - self.height) / 2; }
+                Text {
+                    horizontal-stretch: 0;
+                    text: root.system-filter < root.systems.length ? (root.systems[root.system-filter] == "All" ? "All games" : systems[system-filter]) : "All games";
+                    color: Theme.text;
+                    font-weight: 800;
+                    font-size: root.compact ? 26px : root.hh ? 43px : 30px;
+                    letter-spacing: root.hh ? -1.3px : root.compact ? -0.78px : 0px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    // 4:3: the bare number.
+                    text: root.compact ? games.length + "" : root.games.length == 1 ? "1 game" : games.length + " games";
+                    color: Theme.muted;
+                    font-size: root.hh ? 20px : root.compact ? 15px : 13px;
+                    font-weight: root.compact ? 600 : 500;
+                    vertical-alignment: center;
+                }
+                // Handhelds: a round search button, as the board draws it.
+                if !root.compact && !root.hh : Rectangle {
+                    width: 260px;
+                    border-radius: self.height / 2;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        spacing: 8px;
+                        Icon { name: "search"; size: 18px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                        Text { text: root.search == "" ? "Search" : search; color: search == "" ? Theme.muted : Theme.text; font-size: 15px; vertical-alignment: center; }
+                    }
+                    TouchArea { clicked => { root.search-clicked(); } }
+                }
+                if root.hh : Button { icon: "search"; clicked => { root.search-clicked(); } }
+                if root.compact : RoundButton { icon: "search"; y: (parent.height - self.height) / 2; clicked => { root.search-clicked(); } }
+                // 4:3 has no Grid / List switch (QLibrary): General › Library view.
+                if !root.compact : Rectangle {
+                    horizontal-stretch: 0;
+                    width: view-row.preferred-width;
+                    border-radius: self.height / 2;
+                    background: Theme.trough;
+                    view-row := HorizontalLayout {
+                        padding: root.hh ? 5px : 4px;
+                        for label[i] in ["Grid", "List"] : Rectangle {
+                            border-radius: self.height / 2;
+                            background: i == root.library-view ? Theme.surface : transparent;
+                            drop-shadow-blur: i == root.library-view ? 2px : 0px;
+                            drop-shadow-color: #17122b22;
+                            HorizontalLayout {
+                                padding-left: root.hh ? 21px : 16px;
+                                padding-right: root.hh ? 21px : 16px;
+                                Text {
+                                    text: label;
+                                    color: i == root.library-view ? Theme.text : Theme.muted;
+                                    font-size: root.hh ? 20px : 14px;
+                                    font-weight: i == root.library-view ? 700 : 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            TouchArea { clicked => { root.view-clicked(i); } }
+                        }
+                    }
+                }
+                if root.can-open-files && !root.compact : Rectangle {
+                    horizontal-stretch: 0;
+                    width: open-text.preferred-width + 36px;
+                    border-radius: self.height / 2;
+                    background: Theme.violet;
+                    open-text := Text { text: "Open file"; color: #FFFFFF; font-size: 14px; font-weight: 700; }
+                    TouchArea { clicked => { root.open-file-clicked(); } }
+                }
+                if root.compact : RoundButton { icon: "sliders"; y: (parent.height - self.height) / 2; clicked => { root.settings-clicked(); } }
+            }
+            // 4:3: the sidebar's choices as a row instead.
+            // (QLibrary: the chosen chip is the sidebar's color in light, violet in
+            // dark; full system names; the row runs off the right edge.)
+            if root.compact : Rectangle {
+                height: 36px;
+                clip: true;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for s[i] in root.systems : Rectangle {
+                        horizontal-stretch: 0;
+                        width: chip-text.preferred-width + 28px;
+                        border-radius: self.height / 2;
+                        background: i != root.system-filter ? Theme.surface : Theme.light ? Theme.sidebar : Theme.violet;
+                        border-width: i == root.system-filter ? 0px : 1px;
+                        border-color: Theme.line;
+                        chip-text := Text {
+                            text: s == "All" ? "All" : s;
+                            color: i == root.system-filter ? #FFFFFF : Theme.text;
+                            font-size: 15px;
+                            font-weight: 600;
+                        }
+                        TouchArea { clicked => { root.system-clicked(i); } }
+                    }
+                }
+            }
+            // Only the rows on root.screen exist (ListView creates them as they
+            // scroll in), so libraries of thousands stay fast.
+            Rectangle {
+                side-lv := ListView {
+                    property <int> sel: root.selected;
+                    property <length> inset: 8px;
+                    // From the window's width, not the list's: the list has none in
+                    // its first layout, and tiny rows then make it create them all.
+                    property <length> card-w: max(90px, (root.width - root.side-w - 2 * root.pad - 2 * inset - (root.columns - 1) * root.gap) / root.columns);
+                    // The card: its padding, the art at 10:9, then the title and system.
+                    property <length> row-h: root.library-view == 1 ? (root.hh ? 88px : 70px)
+                        : root.hh ? (card-w - 16px) * 0.9 + 70px + root.gap
+                        : root.compact ? (card-w - 12px) * 0.9 + 55px + root.gap : (card-w - 14px) * 0.9 + 52px + root.gap;
+                    property <int> rows: ceil(root.games.length / root.columns);
+                    function scroll-to-selected() {
+                        self.content-y = -clamp(floor(sel / root.columns) * row-h - (self.visible-height - row-h) / 2,
+                                                 0px, max(0px, rows * row-h - self.visible-height));
+                    }
+                    init => { self.scroll-to-selected(); }
+                    changed sel => { self.scroll-to-selected(); }
+                    changed row-h => { self.scroll-to-selected(); }
+                    // Grid and list: scroll again once the content's height
+                    // follows (see default.slint).
+                    changed viewport-height => { self.scroll-to-selected(); }
+                    for r in rows : Rectangle {
+                        height: side-lv.row-h;
+                        if root.library-view == 1 : LibraryRow {
+                            x: side-lv.inset;
+                            y: 4px;
+                            width: parent.width - 2 * side-lv.inset;
+                            height: parent.height - 8px;
+                            game: root.games[r];
+                            selected: r == root.selected;
+                            clicked => { root.tile-clicked(r); }
+                        }
+                        if root.library-view != 1 : Rectangle {
+                            for c in root.columns : LibraryCard {
+                                property <int> i: r * root.columns + c;
+                                x: side-lv.inset + c * (side-lv.card-w + root.gap);
+                                y: root.gap / 2;
+                                width: side-lv.card-w;
+                                height: parent.height - root.gap;
+                                visible: i < root.games.length;
+                                game: root.games[i];
+                                selected: i == root.selected;
+                                clicked => { root.tile-clicked(i); }
+                            }
+                        }
+                    }
+                }
+                if root.games.length == 0 : EmptyLibrary {
+                    status: root.library-status;
+                    can-add: root.can-add-folders;
+                    can-open: root.can-open-files;
+                    add-folder => { root.add-folder-clicked(); }
+                    open-file => { root.open-file-clicked(); }
+                }
+            }
+        }
+        // The hints, in a floating pill.
+        Rectangle {
+            // 4:3: 12 px from the edges, 36 high (QLibrary).
+            x: root.side-w + (root.compact ? 12px : root.pad);
+            y: parent.height - self.height - (root.hh ? 24px : root.compact ? 10px : 20px);
+            width: parent.width - root.side-w - 2 * (root.compact ? 12px : root.pad);
+            height: root.hh ? 64px : root.compact ? 36px : 48px;
+            border-radius: self.height / 2;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: #17122b33;
+            HorizontalLayout {
+                padding-left: root.hh ? 19px : root.compact ? 6px : 16px;
+                spacing: root.hh ? 24px : root.compact ? 14px : 20px;
+                alignment: start;
+                if root.games.length > 0 : Hint { button: "A"; label: "Play"; }
+                Hint { button: "Y"; key: "/"; label: "Search"; }
+                // Only what does something: no filter choices or games, no hint.
+                if root.systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; }
+                if root.games.length > 0 && !root.compact : Hint { button: "Select"; label: "Grid / list"; }
+                // Handhelds leave Letter out so the pill fits, as HandheldLibrary does.
+                if root.games.length > 0 && !root.compact && !root.hh : Hint { button: "L / R"; label: "Letter"; }
+                if root.games.length > 0 : Hint { button: "R2"; label: "Favorite"; }
+                if root.can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
+            }
+        }
+    }

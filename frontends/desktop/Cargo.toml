@@ -22,6 +22,12 @@ slint = { version = "~1.19", features = ["unstable-wgpu-30", "unstable-winit-030
 sdl3 = { workspace = true, features = ["build-from-source-static"] }
 # The open-file dialog. The portal backend talks D-Bus in Rust: no GTK.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Decodes the app icon for the window (already in the tree through image).
+png = "0.18"
 
 [dev-dependencies]
 tessera-session.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+# The app icon in tessera.exe, for Explorer and the taskbar.
+embed-resource = "3"

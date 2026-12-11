@@ -490,7 +490,7 @@ impl GamePass {
 /// command buffers for `cmds`, which go to the queue before the pass that
 /// reads `mid`. wgpu can't mix its own commands with raw ones in a buffer:
 /// one wgpu buffer puts the images in the layouts librashader wants (`src`
-/// readable by shaders, `mid` a colour target, where it leaves it), then a
+/// readable by shaders, `mid` a color target, where it leaves it), then a
 /// raw one has the passes.
 fn vulkan_frame(
     device: &wgpu::Device,
@@ -543,7 +543,7 @@ fn vulkan_frame(
     let mut raw = device.create_command_encoder(&Default::default());
     // SAFETY: the buffer is only recorded into (wgpu begins and ends it), and
     // the images are in the layouts librashader needs (above); it leaves
-    // `mid` a colour target, as wgpu believes.
+    // `mid` a color target, as wgpu believes.
     let result = unsafe {
         raw.as_hal_mut::<hal::api::Vulkan, _, _>(|e| match e {
             Some(e) => chain

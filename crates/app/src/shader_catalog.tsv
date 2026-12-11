@@ -1,5 +1,5 @@
 # libretro/slang-shaders at 04d615b86b236e391a12306cb5feefc68d408e3c: the presets that load, their passes, and the bytes of their files.
-# Written by examples/shader_catalogue.
+# Written by examples/shader_catalog.
 anamorphic/anamorphic.slangp	1	3818
 anti-aliasing/aa-shader-4.0-level2.slangp	2	16077
 anti-aliasing/aa-shader-4.0.slangp	2	13051

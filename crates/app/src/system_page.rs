@@ -45,12 +45,12 @@ pub fn label(def: &SettingDef, value: &str) -> String {
             .find(|(id, _)| *id == value)
             .map_or(value, |(_, label)| label)
             .to_string(),
-        SettingKind::Range { .. } | SettingKind::Colours(_) => value.to_string(),
+        SettingKind::Range { .. } | SettingKind::Colors(_) => value.to_string(),
     }
 }
 
 /// Move the setting one step (wrapping round choices) and store it in the
-/// scope. Returns the new value. Colours aren't stepped: they stay as they are.
+/// scope. Returns the new value. Colors aren't stepped: they stay as they are.
 pub fn step(config: &mut Config, scope: Scope, def: &SettingDef, forward: bool) -> String {
     let (current, _) = value(config, scope, def);
     let next = match def.kind {
@@ -75,7 +75,7 @@ pub fn step(config: &mut Config, scope: Scope, def: &SettingDef, forward: bool) 
                 .clamp(min, max)
                 .to_string()
         }
-        SettingKind::Colours(_) => return current,
+        SettingKind::Colors(_) => return current,
     };
     let (map, key) = match scope {
         Scope::System(id) => (config.systems.entry(id.to_string()).or_default(), def.key),
@@ -120,7 +120,7 @@ mod tests {
         kind: SettingKind::Choice(&[
             ("dmg", "Original"),
             ("pocket", "Pocket"),
-            ("grey", "Greyscale"),
+            ("gray", "Grayscale"),
         ]),
         default: "dmg",
     };
@@ -150,7 +150,7 @@ mod tests {
         step(&mut c, TETRIS, &PALETTE, true);
         assert_eq!(
             value(&c, TETRIS, &PALETTE),
-            ("grey".into(), true),
+            ("gray".into(), true),
             "the game's own"
         );
         assert_eq!(
@@ -158,7 +158,7 @@ mod tests {
             "pocket",
             "other games keep the system's"
         );
-        assert_eq!(c.game_settings("gb", "Tetris")["palette"], "grey");
+        assert_eq!(c.game_settings("gb", "Tetris")["palette"], "gray");
 
         assert_eq!(reset(&mut c, TETRIS, &PALETTE), "pocket");
         assert!(c.games.is_empty());
@@ -169,8 +169,8 @@ mod tests {
     #[test]
     fn steps_wrap_and_toggles_flip() {
         let mut c = Config::default();
-        assert_eq!(step(&mut c, GB, &PALETTE, false), "grey", "wraps round");
-        assert_eq!(label(&PALETTE, "grey"), "Greyscale");
+        assert_eq!(step(&mut c, GB, &PALETTE, false), "gray", "wraps round");
+        assert_eq!(label(&PALETTE, "gray"), "Grayscale");
         assert_eq!(label(&BOOT, &value(&c, GB, &BOOT).0), "On");
         assert_eq!(step(&mut c, GB, &BOOT, true), "false");
         assert_eq!(label(&BOOT, "false"), "Off");

@@ -115,7 +115,7 @@ library follows changes to them while the app runs.
 In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
 V (Select) switches between grid and list, Page Up / Page Down (the
 shoulder buttons) jump to the previous or next letter, and Space (R2)
-marks a favourite. The library opens on the game played last.
+marks a favorite. The library opens on the game played last.
 On desktop, O opens a game file outside the library, and a file dropped on
 the window starts at once, zipped or not.
 
@@ -145,4 +145,10 @@ hardware and software they own.
 The shaders that come with Tessera are RetroArch presets by their
 authors, from [libretro/slang-shaders](https://github.com/libretro/slang-shaders);
 see [crates/app/shaders/CREDITS.md](crates/app/shaders/CREDITS.md) for who
-wrote each and under which licence.
+wrote each and under which license.
+
+The app's fonts are [Chakra Petch](https://github.com/m4rc1e/Chakra-Petch),
+[Inter](https://github.com/rsms/inter) and
+[Space Grotesk](https://github.com/floriankarsten/space-grotesk), all under
+the SIL Open Font License 1.1; the licenses are in
+[crates/app/fonts](crates/app/fonts).

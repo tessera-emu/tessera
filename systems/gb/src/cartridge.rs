@@ -272,7 +272,7 @@ impl Cartridge {
             _ => Mapper::None,
         };
         Ok(Self {
-            // Uninitialised SRAM on real carts reads mostly 0xFF.
+            // Uninitialized SRAM on real carts reads mostly 0xFF.
             ram: vec![0xFF; ram_bytes as usize],
             rtc: header.has_rtc().then(Rtc::default),
             rumble: header.has_rumble().then(Rumble::default),

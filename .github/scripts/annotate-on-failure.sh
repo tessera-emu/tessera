@@ -14,7 +14,7 @@ log=$(mktemp)
 status=${PIPESTATUS[0]}
 
 if [ "$status" -ne 0 ]; then
-  # Strip ANSI colours, keep lines that look like errors (plus the line after
+  # Strip ANSI colors, keep lines that look like errors (plus the line after
   # each, which usually holds the location), cap the size, and encode
   # newlines the way workflow commands require.
   summary=$(perl -ne '

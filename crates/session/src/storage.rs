@@ -27,7 +27,7 @@ pub struct Paths {
     /// No-Intro (Logiqx XML) DAT files, for proper titles. DATs in the game
     /// folders are used too.
     pub dats: PathBuf,
-    /// When each game was last played, and favourites.
+    /// When each game was last played, and favorites.
     pub played: PathBuf,
     /// Skins to choose from: `name.slint`, or `name/skin.slint` with the
     /// pictures it uses.
@@ -221,6 +221,17 @@ impl GameFiles {
         paths.states.join(format!("{}.{}.png", self.stem, slot.suffix()))
     }
 
+    /// The numbered slot saved to last, and when: the newest of the slots'
+    /// files. `None` if none is used.
+    pub fn last_slot(&self, paths: &Paths) -> Option<(u8, SystemTime)> {
+        (1..=crate::session::SLOT_COUNT)
+            .filter_map(|n| {
+                let saved = std::fs::metadata(self.state(paths, Slot::Numbered(n))).and_then(|m| m.modified()).ok()?;
+                Some((n, saved))
+            })
+            .max_by_key(|&(_, saved)| saved)
+    }
+
     /// Next unused screenshot path: `<stem>-001.png`, `<stem>-002.png`...
     pub fn next_screenshot(&self, paths: &Paths) -> PathBuf {
         (1..)
@@ -308,6 +319,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_last_slot_is_the_newest_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path(), &dir.path().join("data"));
+        std::fs::create_dir_all(&paths.states).unwrap();
+        let files = GameFiles::new("Tetris.gb");
+        assert!(files.last_slot(&paths).is_none());
+        let at = |n: u8, secs: u64| {
+            let f = std::fs::File::create(files.state(&paths, Slot::Numbered(n))).unwrap();
+            f.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        };
+        at(1, 1_000);
+        at(7, 3_000);
+        at(2, 2_000);
+        std::fs::write(files.state(&paths, Slot::Auto), "").unwrap();
+        assert_eq!(files.last_slot(&paths), Some((7, UNIX_EPOCH + std::time::Duration::from_secs(3_000))));
+    }
+
+    #[test]
     fn game_data_moves_and_keeps_what_is_there() {
         let dir = tempfile::tempdir().unwrap();
         let old = Paths::new(dir.path(), &dir.path().join("old"));
@@ -335,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn file_names_are_sanitised() {
+    fn file_names_are_sanitized() {
         let g = GameFiles::new("Aladdin (U) [S][!].sgb");
         assert_eq!(g.stem, "Aladdin (U) [S][!]");
         assert_eq!(GameFiles::new("a:b?.gb").stem, "a_b_");

@@ -5,7 +5,7 @@
 //! own settings, so a system's page can be shown the same way later.
 
 use tessera_core::SettingKind;
-use tessera_session::{Config, LibraryView, Scaling};
+use tessera_session::{Config, LibraryView, Scaling, SearchKeyboard, ThemeChoice};
 
 /// A page of the settings screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,6 +65,27 @@ const GENERAL: &[Entry] = &[
         set: |c, v| c.general.auto_resume = flag(v),
     },
     Entry {
+        key: "theme",
+        label: "Theme",
+        help: "Dark or light screens, or whichever the system uses.",
+        kind: SettingKind::Choice(&[("dark", "Dark"), ("light", "Light"), ("system", "System")]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| match c.general.theme {
+            ThemeChoice::Dark => "dark".into(),
+            ThemeChoice::Light => "light".into(),
+            ThemeChoice::System => "system".into(),
+        },
+        set: |c, v| {
+            c.general.theme = match v {
+                "light" => ThemeChoice::Light,
+                "system" => ThemeChoice::System,
+                _ => ThemeChoice::Dark,
+            }
+        },
+    },
+    Entry {
         key: "library_view",
         label: "Library view",
         help: "Show the library as a grid of pictures or as a list.",
@@ -81,6 +102,27 @@ const GENERAL: &[Entry] = &[
                 LibraryView::List
             } else {
                 LibraryView::Grid
+            }
+        },
+    },
+    Entry {
+        key: "search_keyboard",
+        label: "Search keyboard",
+        help: "What search types with. System is the device's own keyboard; Tessera is on-screen keys you pick with the d-pad. Automatic is the system's on Android and Tessera's elsewhere.",
+        kind: SettingKind::Choice(&[("auto", "Automatic"), ("system", "System"), ("tessera", "Tessera")]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| match c.general.search_keyboard {
+            SearchKeyboard::Auto => "auto".into(),
+            SearchKeyboard::System => "system".into(),
+            SearchKeyboard::Tessera => "tessera".into(),
+        },
+        set: |c, v| {
+            c.general.search_keyboard = match v {
+                "system" => SearchKeyboard::System,
+                "tessera" => SearchKeyboard::Tessera,
+                _ => SearchKeyboard::Auto,
             }
         },
     },
@@ -222,6 +264,8 @@ const AUDIO: &[Entry] = &[
 pub struct Context<'a> {
     /// There's a window to size (desktop).
     pub desktop: bool,
+    /// The TV layout, where a window's frame means nothing.
+    pub tv: bool,
     /// The audio output devices to choose from, if the platform can.
     pub devices: &'a [String],
     /// The skins in the skins folder, by name.
@@ -237,6 +281,7 @@ pub fn entries(page: Page, ctx: &Context) -> Vec<&'static Entry> {
     };
     all.iter()
         .filter(|e| ctx.desktop || !e.desktop_only)
+        .filter(|e| !(ctx.tv && e.key == "borderless"))
         .filter(|e| e.key != "audio_device" || !ctx.devices.is_empty())
         .collect()
 }
@@ -244,7 +289,11 @@ pub fn entries(page: Page, ctx: &Context) -> Vec<&'static Entry> {
 /// A choice entry's choices, as (stored id, what the user reads).
 fn choices(entry: &Entry, ctx: &Context) -> Vec<(String, String)> {
     if entry.key == "skin" {
-        let mut all = vec![(String::new(), "Built-in".to_string())];
+        // The two built in, then the skins folder's.
+        let mut all = vec![
+            (String::new(), "Default".to_string()),
+            (crate::skin::LIBRARY_SKIN.to_string(), "Library".to_string()),
+        ];
         all.extend(ctx.skins.iter().map(|s| (s.clone(), s.clone())));
         return all;
     }
@@ -262,6 +311,15 @@ fn choices(entry: &Entry, ctx: &Context) -> Vec<(String, String)> {
     }
 }
 
+/// The entry stored under `key`, on any page.
+pub fn by_key(key: &str) -> Option<&'static Entry> {
+    GENERAL
+        .iter()
+        .chain(VIDEO)
+        .chain(AUDIO)
+        .find(|e| e.key == key)
+}
+
 /// The value as the user reads it: "On", "Integer", "64".
 pub fn shown(entry: &Entry, config: &Config, ctx: &Context) -> String {
     let value = (entry.get)(config);
@@ -272,7 +330,7 @@ pub fn shown(entry: &Entry, config: &Config, ctx: &Context) -> String {
             .find(|(id, _)| *id == value)
             .map_or(value, |(_, label)| label),
         SettingKind::Range { .. } => format!("{value}{}", entry.unit),
-        SettingKind::Colours(_) => value,
+        SettingKind::Colors(_) => value,
     }
 }
 
@@ -303,7 +361,7 @@ pub fn step(entry: &Entry, config: &mut Config, forward: bool, ctx: &Context) {
             .clamp(min, max)
             .to_string()
         }
-        SettingKind::Colours(_) => return,
+        SettingKind::Colors(_) => return,
     };
     (entry.set)(config, &next);
 }
@@ -315,6 +373,7 @@ mod tests {
     const DEVICES: &[String] = &[];
     const DESKTOP: Context = Context {
         desktop: true,
+        tv: false,
         devices: DEVICES,
         skins: DEVICES,
     };
@@ -362,14 +421,18 @@ mod tests {
         let skins = ["Mosaic".to_string(), "Night".to_string()];
         let ctx = Context {
             desktop: false,
+            tv: false,
             devices: DEVICES,
             skins: &skins,
         };
         let mut c = Config::default();
         let skin = find(Page::General, "skin");
-        assert_eq!(shown(skin, &c, &ctx), "Built-in");
+        assert_eq!(shown(skin, &c, &ctx), "Default");
+        step(skin, &mut c, true, &ctx);
+        assert_eq!(shown(skin, &c, &ctx), "Library", "the second built-in skin");
         step(skin, &mut c, true, &ctx);
         assert_eq!(c.general.skin.as_deref(), Some("Mosaic"));
+        step(skin, &mut c, false, &ctx);
         step(skin, &mut c, false, &ctx);
         step(skin, &mut c, false, &ctx);
         assert_eq!(shown(skin, &c, &ctx), "Night", "wraps round");
@@ -379,6 +442,7 @@ mod tests {
     fn devices_come_from_the_platform() {
         let none = |desktop| Context {
             desktop,
+            tv: false,
             devices: DEVICES,
             skins: DEVICES,
         };
@@ -392,6 +456,7 @@ mod tests {
         let devices = ["Speakers".to_string(), "Headphones".to_string()];
         let ctx = Context {
             desktop: true,
+            tv: false,
             devices: &devices,
             skins: DEVICES,
         };
@@ -410,11 +475,12 @@ mod tests {
 
     #[test]
     fn window_entries_only_on_desktop() {
-        let keys = |desktop| -> Vec<&str> {
+        let keys = |desktop, tv| -> Vec<&str> {
             entries(
                 Page::Video,
                 &Context {
                     desktop,
+                    tv,
                     devices: DEVICES,
                     skins: DEVICES,
                 },
@@ -423,9 +489,13 @@ mod tests {
             .map(|e| e.key)
             .collect()
         };
-        assert!(keys(true).contains(&"fullscreen"));
-        assert!(!keys(false).contains(&"fullscreen"));
-        assert!(keys(false).contains(&"scaling"));
+        assert!(keys(true, false).contains(&"fullscreen"));
+        assert!(keys(true, false).contains(&"borderless"));
+        assert!(!keys(false, false).contains(&"fullscreen"));
+        assert!(keys(false, false).contains(&"scaling"));
+        // A TV window can go fullscreen, but has no frame worth losing.
+        assert!(keys(true, true).contains(&"fullscreen"));
+        assert!(!keys(true, true).contains(&"borderless"));
     }
 
     #[test]

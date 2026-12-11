@@ -1,0 +1,132 @@
+// Tessera design tokens (docs/design/HANDOFF.md, docs/design/3.6-checklist.md).
+//
+// A skin imports them with `import { Theme } from "tokens.slint";`. Tessera
+// serves this file to any skin that doesn't have its own tokens.slint, and
+// sets `light`, `form-factor`, `scale` and `glyphs`.
+
+export global Theme {
+    // --- Set by Tessera -------------------------------------------------
+    in-out property <bool> light;        // the light theme (General > Theme; the skin sets it)
+    in property <int> form-factor;       // 0 desktop, 1 handheld, 2 TV, 3 4:3
+    // Type and control scale for the form factor. The handheld boards are
+    // 1920×1080, shown at 1.5× (1280×720 logical): their controls and type
+    // come out about 1.45 times the desktop's (60 px hint glyphs, 96 px
+    // buttons) while the layout keeps the desktop's size.
+    in property <float> scale: form-factor == 1 ? 1.45 : 1;
+    // Whose names the hints give the buttons: "xbox", "playstation",
+    // "nintendo" (the controller in use) or "keyboard" (keys, when it was
+    // used last).
+    in property <string> glyphs: "xbox";
+
+    // --- Fonts (built into Tessera, OFL) ----------------------------------
+    out property <string> display-font: "Chakra Petch";   // display, titles, sections, wordmark, codes
+    out property <string> body-font: "Inter";             // rows, body, labels, hints
+    out property <string> library-font: "Space Grotesk";  // the dark library's wordmark and title
+
+    // --- Color, dark -----------------------------------------------------
+    out property <brush> background: light ? #F6F4FB
+        : @linear-gradient(180deg, #221846 0%, #140F29 55%, #110C22 100%);
+    out property <color> base: light ? #F6F4FB : #110C22;          // flat background (behind scrims)
+    out property <color> surface: light ? #FFFFFF : #1D1638;
+    out property <color> raised: light ? #FFFFFF : #2A2150;        // buttons, chips, keycaps
+    out property <color> selected: light ? #FFFFFF : #2F2560;
+    out property <color> line: light ? #E4E0F0 : #2C2452;          // unselected card and row edge
+    out property <color> rule: light ? #E4E0F0 : #2F2658;          // hint bar and tab rules
+    out property <color> ring: light ? #D9D4E8 : #3A2F6B;          // pills, panels' edge
+    out property <color> trough: light ? #EBE7F5 : #140F29;        // segmented controls, slot pictures
+    out property <color> text: light ? #17122B : #F1EEFC;
+    out property <color> muted: light ? #5F5878 : #B3AAD3;
+    out property <color> help: light ? #3D3657 : #D6CFF0;
+    out property <color> dim: #8D84B3;                              // empty slots, "+" and "or" in hotkeys
+    out property <color> menu-text: light ? #3D3657 : #E2DCF7;     // pause menu rows
+    out property <color> selected-text: light ? #17122B : #FFFFFF; // text on the selected surface
+    out property <color> violet: light ? #6A4CF0 : #7C5CFF;        // active segment, toggle on
+    out property <color> orange: #FF8A3D;                          // A glyph, tab underline, counts
+    out property <color> focus: light ? #E8620F : #FF8A3D;         // selection ring
+    out property <color> ok: #5EE0A0;                              // the fps pill's dot
+    out property <color> scrollbar: #6D5FA8;
+    out property <color> glyph: light ? #1D1638 : #3A2F6B;         // hint glyphs other than A
+    out property <color> glyph-text: light ? #FFFFFF : #F1EEFC;
+    out property <color> on-orange: light ? #17122B : #140F29;     // text on the A glyph and badges
+    out property <color> toggle-off: light ? #D9D4E8 : #3A2F6B;
+
+    // The light library's sidebar.
+    out property <color> sidebar: #1D1638;
+    out property <color> sidebar-text: #EFEAFC;
+    out property <color> sidebar-muted: #A99FCF;
+
+    // The library's colors: the same purple as every other screen (Main's
+    // navy was dropped on 2026-12-10, for one palette throughout); light,
+    // Library.dc.html's.
+    out property <color> library-base: light ? #F6F4FB : #110C22;
+    out property <color> library-surface: light ? #FFFFFF : #1D1638;
+    out property <color> library-raised: light ? #EBE7F5 : #2A2150;
+    out property <color> library-line: light ? #E4E0F0 : #2C2452;
+    out property <color> library-edge: light ? #E4E0F0 : #2C2452;
+    out property <color> library-text: light ? #17122B : #F1EEFC;
+    out property <color> library-muted: light ? #5F5878 : #B3AAD3;
+
+    // --- Type (Chakra Petch for display, Inter for the rest) -------------
+    out property <length> display-size: 60px * scale;
+    out property <length> title-size: 32px * scale;
+    out property <length> section-size: 20px * scale;
+    out property <length> row-size: 17px * scale;
+    out property <length> body-size: 15px * scale;
+    out property <length> label-size: 13px * scale;       // never smaller
+
+    // --- Spacing and radii ------------------------------------------------
+    out property <length> space-1: 4px * scale;    // tile gaps
+    out property <length> space-2: 8px * scale;    // inside cards
+    out property <length> space-3: 12px * scale;   // icon to text
+    out property <length> space-4: 16px * scale;   // between cards
+    out property <length> space-5: 24px * scale;   // between groups
+    out property <length> space-6: 32px * scale;   // screen edge
+    out property <length> radius-tile: 6px * scale;
+    out property <length> radius-picture: 10px * scale;
+    out property <length> radius-button: 12px * scale;
+    out property <length> radius-row: 14px * scale;
+    // Handhelds keep 16 px: the boards' 24 at 1.5×.
+    out property <length> radius-card: form-factor == 1 ? 16px : 16px * scale;
+    out property <length> radius-panel: 18px * scale;
+    out property <length> target: 44px * scale;    // touch and click targets, at least
+
+    // --- Selection and hints ------------------------------------------------
+    // The ring: 3 px on desktop, 4 px on light screens, 4:3 and handhelds
+    // (the boards' 6 px at 1.5×), 6 px on TV.
+    out property <length> ring-width: form-factor == 2 ? 6px
+        : light || form-factor == 3 || form-factor == 1 ? 4px : 3px;
+    // Handhelds: the board's 8 px at 1.5×.
+    out property <length> lift: form-factor == 3 ? 3px : form-factor == 1 ? 5px
+        : light ? 3px : 6px * scale;
+    out property <duration> ease: 150ms;
+    out property <length> hint-glyph: 28px * scale;
+    out property <length> hint-gap: 22px * scale;
+    out property <length> hint-bottom: 20px * scale;
+    // TV safe area.
+    out property <length> safe-x: form-factor == 2 ? 96px : 0px;
+    out property <length> safe-y: form-factor == 2 ? 54px : 0px;
+
+    // A color from hue (degrees), saturation and lightness (0-1, or %),
+    // as the design's placeholders give them.
+    public pure function hsl(h: float, s: float, l: float) -> color {
+        let v = l + s * min(l, 1 - l);
+        hsv(h, v == 0 ? 0 : 2 * (1 - l / v), v)
+    }
+
+    // A system's short code and maker, by the name the library gives it (the
+    // same table as SYSTEMS in library.rs); an unknown system keeps its name.
+    public pure function system-code(name: string) -> string {
+        name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name
+    }
+    public pure function system-maker(name: string) -> string {
+        name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" ? "Nintendo" : ""
+    }
+
+    // The hue of each system (HANDOFF.md), by the short code.
+    public pure function system-hue(code: string) -> float {
+        code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0
+            : code == "SNES" ? 275 : code == "N64" ? 140 : code == "SMS" ? 210
+            : code == "GEN" ? 225 : code == "SAT" ? 190 : code == "DC" ? 25
+            : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
+    }
+}

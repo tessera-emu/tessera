@@ -15,19 +15,34 @@ use slint_interpreter::{ComponentDefinition, ComponentInstance, Struct, Value, V
 
 /// The built-in skin, used when no other is chosen or the chosen one fails.
 const BUILT_IN: &str = include_str!("../skins/default.slint");
+/// What the built-in Library skin changes in the default one (it opens on
+/// every game, with a sidebar); see [`library_source`].
+const BUILT_IN_LIBRARY: &str = include_str!("../skins/library.slint");
+/// The settings' name for the built-in Library skin.
+pub const LIBRARY_SKIN: &str = "built-in:library";
+
+/// The design tokens (`Theme`), icons and shared components, for skins that
+/// import these files without having their own.
+const LIBRARY: &[(&str, &str)] = &[
+    ("tokens.slint", include_str!("../skins/tokens.slint")),
+    ("icons.slint", include_str!("../skins/icons.slint")),
+    ("design.slint", include_str!("../skins/design.slint")),
+];
 
 /// Where a skin comes from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum SkinSource {
     #[default]
     BuiltIn,
+    /// The built-in Library skin.
+    Library,
     File(PathBuf),
 }
 
 /// The skin contract version this build implements. Within a version, new
 /// names are only ever added as optional, so older skins keep working; a
 /// name removed, renamed, retyped or made required means a new version.
-pub const CONTRACT_VERSION: i32 = 1;
+pub const CONTRACT_VERSION: i32 = 2;
 
 /// What the skin's `App` declares for a contract name.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,9 +98,33 @@ pub const CONTRACT: &[Item] = &[
     req("menu", MODEL),
     req("menu-item", NUMBER),
     opt("game-title", STRING),
+    opt("game-system", STRING),
     opt("toasts", MODEL),
     opt("stats", STRING),
+    opt("stats-fps", STRING),
+    opt("stats-speed", STRING),
+    opt("fast-forward", BOOL),
     opt("columns", NUMBER),
+    opt("tv-games", MODEL),
+    opt("tv-item", NUMBER),
+    opt("tv-clicked", Kind::Callback),
+    opt("search-scope-clicked", Kind::Callback),
+    opt("home", STRING),
+    opt("system-counts", MODEL),
+    opt("theme", STRING),
+    opt("search-key", NUMBER),
+    opt("search-scope", STRING),
+    opt("system-keyboard", BOOL),
+    opt("search-key-clicked", Kind::Callback),
+    opt("system-cards", MODEL),
+    opt("system-item", NUMBER),
+    opt("makers", MODEL),
+    opt("maker", NUMBER),
+    opt("library-system", STRING),
+    opt("library-system-detail", STRING),
+    opt("system-opened", Kind::Callback),
+    opt("maker-clicked", Kind::Callback),
+    opt("all-games-clicked", Kind::Callback),
     opt("tile-clicked", Kind::Callback),
     opt("menu-clicked", Kind::Callback),
     opt("library-status", STRING),
@@ -97,10 +136,13 @@ pub const CONTRACT: &[Item] = &[
     opt("slot-item", NUMBER),
     opt("slot-action", STRING),
     opt("slot-clicked", Kind::Callback),
+    opt("slot-mode-clicked", Kind::Callback),
+    opt("back-clicked", Kind::Callback),
     opt("touch-controls", MODEL),
     opt("touch-visible", BOOL),
     opt("touch-arranging", BOOL),
     opt("touch-speed-buttons", BOOL),
+    opt("touch-opacity", NUMBER),
     opt("borderless", BOOL),
     opt("settings-pages", MODEL),
     opt("settings-page", NUMBER),
@@ -112,6 +154,19 @@ pub const CONTRACT: &[Item] = &[
     opt("settings-page-clicked", Kind::Callback),
     opt("settings-row-clicked", Kind::Callback),
     opt("settings-step", Kind::Callback),
+    opt("settings-choice", Kind::Callback),
+    opt("settings-set", Kind::Callback),
+    opt("settings-title", STRING),
+    opt("settings-subtitle", STRING),
+    opt("settings-back-label", STRING),
+    opt("settings-section", NUMBER),
+    opt("settings-section-clicked", Kind::Callback),
+    opt("settings-bind-start", NUMBER),
+    opt("settings-bind-count", NUMBER),
+    opt("settings-other-rows", MODEL),
+    opt("settings-other-bind-start", NUMBER),
+    opt("settings-other-bind-count", NUMBER),
+    opt("settings-other-row-clicked", Kind::Callback),
     opt("settings-back-clicked", Kind::Callback),
     opt("touch-arrange", Kind::Callback),
     opt("library-view", NUMBER),
@@ -245,13 +300,51 @@ fn check_version(ui: &ComponentInstance) -> Option<String> {
     ))
 }
 
-/// A library entry as the skin's `Game` struct.
-pub fn game(title: &str, system: &str, thumb: Image) -> Value {
+/// A library entry as the skin's `Game` struct: `monogram` is its initials,
+/// for a placeholder when it has no picture; `detail` a line about it where
+/// a screen wants one ("Played yesterday"), or ""; `favorite` if it's
+/// starred; `played` when it was last played ("3 days ago", "—" for never).
+pub fn game(
+    title: &str,
+    system: &str,
+    thumb: Image,
+    monogram: &str,
+    detail: &str,
+    favorite: bool,
+    played: &str,
+) -> Value {
     Value::Struct(Struct::from_iter([
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
         ("thumb".to_string(), Value::Image(thumb)),
+        ("monogram".to_string(), Value::String(monogram.into())),
+        ("detail".to_string(), Value::String(detail.into())),
+        ("favorite".to_string(), Value::Bool(favorite)),
+        ("played".to_string(), Value::String(played.into())),
     ]))
+}
+
+/// A pause-menu item as the skin's `MenuEntry`: its words, the setting it
+/// shows ("Slot 1", "5×"), and its icon (icons.slint names).
+pub fn menu_entry(label: &str, detail: &str, icon: &str) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("label".to_string(), Value::String(label.into())),
+        ("detail".to_string(), Value::String(detail.into())),
+        ("icon".to_string(), Value::String(icon.into())),
+    ]))
+}
+
+/// A notice as the skin's `Toast`: its words and icon ("check", "pause", "").
+pub fn toast(text: &str, icon: &str) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("text".to_string(), Value::String(text.into())),
+        ("icon".to_string(), Value::String(icon.into())),
+    ]))
+}
+
+/// A list of struct values as a skin model.
+pub fn model(items: Vec<Value>) -> Value {
+    Value::Model(ModelRc::new(VecModel::from(items)))
 }
 
 /// A `SettingRow` for the skin's `settings-rows`: `steps` when Left and
@@ -261,7 +354,30 @@ pub fn setting_row(label: &str, value: &str, steps: bool) -> Value {
         ("label".to_string(), Value::String(label.into())),
         ("value".to_string(), Value::String(value.into())),
         ("steps".to_string(), Value::Bool(steps)),
+        ("kind".to_string(), Value::String("".into())),
+        ("choices".to_string(), strings(&[])),
+        ("chips".to_string(), model(Vec::new())),
+        ("amount".to_string(), Value::Number(0.0)),
     ]))
+}
+
+/// `row` with how to draw it: `kind` ("toggle", "choice", "step",
+/// "binding", "button" or ""), a choice row's `choices`, a binding's `chips`.
+pub fn with_kind(row: Value, kind: &str, choices: &[String], chips: Vec<Value>) -> Value {
+    let Value::Struct(mut s) = row else {
+        return row;
+    };
+    s.set_field("kind".into(), Value::String(kind.into()));
+    s.set_field("choices".into(), strings(choices));
+    s.set_field("chips".into(), model(chips));
+    // A slider's position, 0-100, from its value ("35%").
+    if kind == "slider"
+        && let Some(Value::String(v)) = s.get_field("value")
+    {
+        let amount = v.trim_end_matches('%').parse::<f64>().unwrap_or(0.0);
+        s.set_field("amount".into(), Value::Number(amount));
+    }
+    Value::Struct(s)
 }
 
 /// A `TouchControl` for the skin's `touch-controls`.
@@ -298,6 +414,10 @@ fn game_struct_matches(ui: &ComponentInstance) -> bool {
         "",
         "",
         Image::default(),
+        "",
+        "",
+        false,
+        "",
     )])));
     if ui.set_property("games", sample).is_ok() {
         let _ = ui.set_property("games", Value::Model(ModelRc::default()));
@@ -313,7 +433,7 @@ fn check_game_struct(ui: &ComponentInstance) -> Option<String> {
     }
     log::warn!(
         "skin: `games` must be `[Game]` with `struct Game {{ title: string, \
-             system: string, thumb: image }}` (exactly these fields); the library \
+             system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }}` (exactly these fields); the library \
              will be empty"
     );
     Some("The skin's Game struct doesn't match the skin contract: the library will be empty".into())
@@ -352,8 +472,58 @@ pub fn find(dir: &Path) -> Vec<(String, PathBuf)> {
 pub fn modified(source: &SkinSource) -> Option<std::time::SystemTime> {
     match source {
         SkinSource::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
-        SkinSource::BuiltIn => None,
+        SkinSource::BuiltIn | SkinSource::Library => None,
     }
+}
+
+/// The Library skin: default.slint with library.slint's part in it. Its
+/// components go before `App`; its `// override name: value` lines replace
+/// those properties' values; the rest goes at the end of `App`. One skin,
+/// so Tessera reaches every property (Slint's interpreter doesn't expose a
+/// parent component's properties on a component that inherits it).
+fn library_source() -> String {
+    let (components, app) = BUILT_IN_LIBRARY
+        .split_once("// --- App ---")
+        .expect("library.slint has its App marker");
+    let mut src = BUILT_IN.to_string();
+    for line in app.lines() {
+        let Some((name, value)) = line
+            .strip_prefix("// override ")
+            .and_then(|l| l.split_once(": "))
+        else {
+            continue;
+        };
+        let decl = format!("> {name}: ");
+        if let Some(at) = src.find(&decl) {
+            let start = at + decl.len();
+            let end = start + src[start..].find(";\n").expect("a property ends its line");
+            src.replace_range(start..end, value);
+        }
+    }
+    let app_at = src
+        .find("export component App inherits Window {")
+        .expect("default.slint has App");
+    src.insert_str(app_at, &format!("{components}\n"));
+    let end = src.trim_end().rfind('}').expect("App closes");
+    src.insert_str(end, app);
+    src
+}
+
+/// A compiler set up for skins: a fixed language edition, so newer Slint
+/// releases keep loading them the same way, and the built-in tokens, icons and
+/// components for any of [`LIBRARY`] the skin imports but doesn't have.
+fn compiler() -> slint_interpreter::Compiler {
+    let mut compiler = slint_interpreter::Compiler::new();
+    compiler.set_edition((1, 19));
+    compiler.set_file_loader(|path| {
+        let built_in = LIBRARY
+            .iter()
+            .find(|(name, _)| path.file_name().is_some_and(|n| n == *name))
+            .filter(|_| !path.exists())
+            .map(|(_, source)| Ok((*source).to_owned()));
+        Box::pin(std::future::ready(built_in))
+    });
+    compiler
 }
 
 /// Compile a skin and create its `App` component. Also returns short notes
@@ -362,14 +532,14 @@ pub fn modified(source: &SkinSource) -> Option<std::time::SystemTime> {
 pub fn load(source: &SkinSource) -> Result<(ComponentInstance, Vec<String>)> {
     let t = Instant::now();
     FAILED.with_borrow_mut(|f| f.clear());
-    let mut compiler = slint_interpreter::Compiler::new();
-    // Skins are written against a fixed language edition, so newer Slint
-    // releases keep loading them the same way.
-    compiler.set_edition((1, 19));
+    let compiler = compiler();
     let result = match source {
         SkinSource::File(path) => spin_on::spin_on(compiler.build_from_path(path)),
         SkinSource::BuiltIn => spin_on::spin_on(
             compiler.build_from_source(BUILT_IN.into(), "skins/default.slint".into()),
+        ),
+        SkinSource::Library => spin_on::spin_on(
+            compiler.build_from_source(library_source(), "skins/library.slint".into()),
         ),
     };
     for d in result.diagnostics() {
@@ -383,6 +553,16 @@ pub fn load(source: &SkinSource) -> Result<(ComponentInstance, Vec<String>)> {
         .context("the skin has no exported `App` component")?;
     let mut problems: Vec<String> = log_report(&check(&def)).into_iter().collect();
     let ui = def.create()?;
+    // Skins for an older contract aren't loaded: their structs don't fit.
+    if let Ok(Value::Number(v)) = ui.get_property("skin-contract")
+        && (v as i32) < CONTRACT_VERSION
+    {
+        anyhow::bail!(
+            "the skin was written for skin contract v{}; this Tessera needs v{CONTRACT_VERSION} \
+             (see docs/skins.md)",
+            v as i32
+        );
+    }
     problems.extend(check_version(&ui));
     problems.extend(check_game_struct(&ui));
     log::info!(
@@ -407,6 +587,14 @@ pub fn set(ui: &ComponentInstance, name: &str, value: Value) {
         if first {
             log::debug!("skin property {name}: {e}");
         }
+    }
+}
+
+/// Set a property of one of the skin's globals (`Theme`), unless it already
+/// has that value. Skins without the global are left alone.
+pub fn set_global_if_changed(ui: &ComponentInstance, global: &str, name: &str, value: Value) {
+    if ui.get_global_property(global, name).ok().as_ref() != Some(&value) {
+        let _ = ui.set_global_property(global, name, value);
     }
 }
 
@@ -447,6 +635,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn skins_get_the_built_in_tokens_unless_they_have_their_own() {
+        // Creating the component needs a platform; the default one (winit)
+        // panics off the main thread on macOS.
+        i_slint_backend_testing::init_no_event_loop();
+        let dir = tempfile::tempdir().unwrap();
+        let skin = dir.path().join("skin.slint");
+        std::fs::write(
+            &skin,
+            "import { Theme } from \"tokens.slint\";\n\
+             export component App inherits Window { out property <color> c: Theme.orange; }",
+        )
+        .unwrap();
+        let built = |path: &std::path::Path| {
+            let result = spin_on::spin_on(compiler().build_from_path(path));
+            let errors: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
+            let ui = result
+                .component("App")
+                .unwrap_or_else(|| panic!("{errors:?}"));
+            ui.create().unwrap().get_property("c").unwrap()
+        };
+        let orange = slint::Color::from_rgb_u8(0xFF, 0x8A, 0x3D);
+        assert_eq!(built(&skin), Value::Brush(orange.into()));
+
+        // A skin's own tokens win.
+        std::fs::write(
+            dir.path().join("tokens.slint"),
+            "export global Theme { out property <color> orange: #123456; }",
+        )
+        .unwrap();
+        let own = slint::Color::from_rgb_u8(0x12, 0x34, 0x56);
+        assert_eq!(built(&skin), Value::Brush(own.into()));
+    }
+
+    #[test]
     fn skins_are_files_or_folders() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("night.slint"), "").unwrap();
@@ -460,8 +682,7 @@ mod tests {
     }
 
     fn compile(source: &str) -> ComponentDefinition {
-        let mut compiler = slint_interpreter::Compiler::new();
-        compiler.set_edition((1, 19));
+        let compiler = compiler();
         let result =
             spin_on::spin_on(compiler.build_from_source(source.into(), "test.slint".into()));
         let errors: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
@@ -472,20 +693,97 @@ mod tests {
 
     #[test]
     fn built_in_skin_follows_the_contract() {
-        assert_eq!(check(&compile(BUILT_IN)), Report::default());
+        // `own-library` is for skins built on this one (the Library skin);
+        // Tessera leaves it alone.
+        let report = Report {
+            unknown: vec!["own-library".into()],
+            ..Report::default()
+        };
+        assert_eq!(check(&compile(BUILT_IN)), report);
     }
 
     /// Warnings too: a binding loop, say, only warns, but can misbehave
     /// (one once shrank the window).
     #[test]
     fn built_in_skin_compiles_cleanly() {
-        let mut compiler = slint_interpreter::Compiler::new();
-        compiler.set_edition((1, 19));
+        let compiler = compiler();
         let result = spin_on::spin_on(
             compiler.build_from_source(BUILT_IN.into(), "skins/default.slint".into()),
         );
         let diagnostics: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    }
+
+    /// A skin for an older contract isn't loaded (Tessera falls back to the
+    /// built-in one), and says why.
+    #[test]
+    fn older_contract_skins_are_refused() {
+        i_slint_backend_testing::init_no_event_loop();
+        let dir = tempfile::tempdir().unwrap();
+        let skin = dir.path().join("old.slint");
+        std::fs::write(
+            &skin,
+            "export component App inherits Window { out property <int> skin-contract: 1; }",
+        )
+        .unwrap();
+        let err = load(&SkinSource::File(skin)).err().expect("refused");
+        assert!(err.to_string().contains("contract v1"), "{err}");
+    }
+
+    /// Every shared component compiles without warnings, used or not by
+    /// the built-in skin.
+    #[test]
+    fn design_components_compile_cleanly() {
+        let source = r#"
+            import { Card, Tabs, Logo, Wordmark, Segmented, Toggle, Stepper, Slider, NewBadge,
+                Button, Scrollbar, Fade, Placeholder, Hint, HintBar, StatusPill } from "design.slint";
+            export component App inherits Window {
+                VerticalLayout {
+                    Card { selected: true; height: 100px; }
+                    Card { grow: true; selected: true; height: 100px; }
+                    Tabs { options: ["All", "Favorites"]; }
+                    Logo {}
+                    Wordmark {}
+                    Segmented { options: ["Fit"]; }
+                    Toggle {}
+                    Stepper { value: "80 ms"; }
+                    Slider { value: 35; }
+                    NewBadge {}
+                    Button { label: "Systems"; icon: "chevron-left"; }
+                    Scrollbar {}
+                    Fade {}
+                    Placeholder { hue: 100; label: "GB"; }
+                    HintBar { Hint { button: "A"; label: "Play"; } StatusPill { text: "Saved"; icon: "check"; } }
+                }
+            }"#;
+        let result = spin_on::spin_on(
+            compiler().build_from_source(source.into(), "skins/test.slint".into()),
+        );
+        let diagnostics: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        i_slint_backend_testing::init_no_event_loop();
+        result.component("App").unwrap().create().unwrap();
+    }
+
+    #[test]
+    fn library_skin_compiles_cleanly_and_follows_the_contract() {
+        let result = spin_on::spin_on(
+            compiler().build_from_source(library_source(), "skins/library.slint".into()),
+        );
+        let diagnostics: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let def = result.component("App").unwrap();
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = def.create().unwrap();
+        let report = check(&def);
+        assert!(
+            report.missing_required.is_empty() && report.wrong_kind.is_empty(),
+            "{report:?}"
+        );
+        assert_eq!(
+            ui.get_property("home").unwrap(),
+            Value::String("library".into())
+        );
     }
 
     #[test]
@@ -518,9 +816,33 @@ mod tests {
             r.missing_optional,
             [
                 "game-title",
+                "game-system",
                 "toasts",
                 "stats",
+                "stats-fps",
+                "stats-speed",
+                "fast-forward",
                 "columns",
+                "tv-games",
+                "tv-item",
+                "tv-clicked",
+                "search-scope-clicked",
+                "home",
+                "system-counts",
+                "theme",
+                "search-key",
+                "search-scope",
+                "system-keyboard",
+                "search-key-clicked",
+                "system-cards",
+                "system-item",
+                "makers",
+                "maker",
+                "library-system",
+                "library-system-detail",
+                "system-opened",
+                "maker-clicked",
+                "all-games-clicked",
                 "menu-clicked",
                 "library-status",
                 "can-add-folders",
@@ -531,10 +853,13 @@ mod tests {
                 "slot-item",
                 "slot-action",
                 "slot-clicked",
+                "slot-mode-clicked",
+                "back-clicked",
                 "touch-controls",
                 "touch-visible",
                 "touch-arranging",
                 "touch-speed-buttons",
+                "touch-opacity",
                 "borderless",
                 "settings-pages",
                 "settings-page",
@@ -546,6 +871,19 @@ mod tests {
                 "settings-page-clicked",
                 "settings-row-clicked",
                 "settings-step",
+                "settings-choice",
+                "settings-set",
+                "settings-title",
+                "settings-subtitle",
+                "settings-back-label",
+                "settings-section",
+                "settings-section-clicked",
+                "settings-bind-start",
+                "settings-bind-count",
+                "settings-other-rows",
+                "settings-other-bind-start",
+                "settings-other-bind-count",
+                "settings-other-row-clicked",
                 "settings-back-clicked",
                 "touch-arrange",
                 "library-view",

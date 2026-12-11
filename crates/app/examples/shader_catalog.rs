@@ -1,9 +1,9 @@
-//! Write the catalogue of presets the shader browser offers
-//! (`src/shader_catalogue.tsv`): those `slang_compat` found to load, from a
+//! Write the catalog of presets the shader browser offers
+//! (`src/shader_catalog.tsv`): those `slang_compat` found to load, from a
 //! checkout of libretro/slang-shaders at `shader_get::COMMIT`, with their
 //! passes and the bytes of all the files they need.
 //!
-//! cargo run -p tessera-app --example shader_catalogue -- <checkout> <results.tsv>... > crates/app/src/shader_catalogue.tsv
+//! cargo run -p tessera-app --example shader_catalog -- <checkout> <results.tsv>... > crates/app/src/shader_catalog.tsv
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -62,7 +62,7 @@ fn main() {
     println!(
         "# libretro/slang-shaders at {COMMIT}: the presets that load, their passes, and the bytes of their files."
     );
-    println!("# Written by examples/shader_catalogue.");
+    println!("# Written by examples/shader_catalog.");
     for preset in ok {
         let Ok(parsed) = ShaderPreset::try_parse(root.join(&preset), features) else {
             eprintln!("skipped {preset}: doesn't parse");

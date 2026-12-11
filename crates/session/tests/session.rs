@@ -186,11 +186,11 @@ fn fast_forward_runs_faster_and_mutes() {
 fn system_settings_from_config_are_applied() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = no_resume();
-    cfg.systems.entry("gb".into()).or_default().insert("palette".into(), "grey".into());
+    cfg.systems.entry("gb".into()).or_default().insert("palette".into(), "gray".into());
     let mut s = open(dir.path(), cfg);
     let mut audio = NullAudio::default();
     run_frames(&mut s, &mut audio, 2);
-    // Greyscale palette: the blank screen is pure white.
+    // Grayscale palette: the blank screen is pure white.
     assert_eq!(&s.framebuffer().pixels[..4], &[0xFF, 0xFF, 0xFF, 0xFF]);
 }
 

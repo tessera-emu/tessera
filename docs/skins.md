@@ -1,7 +1,7 @@
 # Skins
 
 Tessera's whole interface is a skin: one `.slint` file, compiled when the
-app starts. The skin decides what everything looks like (layout, colours,
+app starts. The skin decides what everything looks like (layout, colors,
 fonts, animation). Tessera decides what happens: what's selected, what the
 menus contain, where the game picture goes and how big it is. They talk
 only through the **skin contract** below.
@@ -35,7 +35,7 @@ can edit it and see the result in a second or so. On desktop,
 
 Skins use the [Slint language](https://slint.dev/docs), edition 1.19.
 
-## Skin contract v1
+## Skin contract v2
 
 The skin must export a component named `App` (usually
 `export component App inherits Window`) that declares these properties and
@@ -45,39 +45,42 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Declaration | |
 |---|---|---|
-| `skin-contract` | `out property <int> skin-contract: 1;` | The contract version the skin was written for. |
+| `skin-contract` | `out property <int> skin-contract: 2;` | The contract version the skin was written for. Tessera doesn't load a skin written for an older one (it uses the built-in skin and says why). |
 
 ### Set by Tessera (`in` properties)
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library, `1` playing, `2` paused (the menu over the game), `3` settings. |
+| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
 | `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has sized it for the user's Scaling setting (a whole-pixel scale unless they chose Fit or Stretch), and any other size scales it twice. |
-| `menu` | `[string]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead. |
+| `menu` | `[MenuEntry]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop; on TV and 4:3, Picture with the scaling, "Integer", instead). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead (no Borderless on TV). |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
-| `toasts` | `[string]` | no | Short notices, oldest first: "Saved slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
+| `toasts` | `[Toast]` | no | Short notices, oldest first: "Saved to slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
 | `stats` | `string` | no | The frame-rate counter ("59.7 fps · 100%": frames emulated per second, and the speed as a share of the system's own) while the user has it on (F3, or Select + Y) and a game plays; empty otherwise. |
+| `stats-fps`, `stats-speed` | `string` | no | The counter's parts: "60.0 fps" (or "Rewinding") and "100%". |
+| `fast-forward` | `bool` | no | Fast-forward is on (held or toggled), while the counter shows. |
 | `borderless` | `bool` | no | The user wants the desktop window without a title bar or border. Bind the window's `no-frame` to it (`no-frame: borderless;`); Slint takes the frame from there. Without it the pause menu doesn't offer Borderless. |
 | `touch-controls` | `[TouchControl]` | no | The on-screen gamepad's controls, placed in logical pixels for the window and the game picture (and as the player arranged them), with what's pressed. Draw each at its `x`, `y`, `width` and `height`: Tessera does the hit testing, so the skin needs no touch areas for them. |
 | `touch-visible` | `bool` | no | Show the on-screen gamepad: after the screen is touched in a game, until a key or controller button is pressed, and while it's being arranged. |
-| `touch-arranging` | `bool` | no | The player is arranging the gamepad (Touch controls, in the pause menu): show it over the paused game with Smaller, Larger, rewind and fast-forward on or off, Reset and Done buttons instead of the menu. Dragging a control moves it. |
+| `touch-arranging` | `bool` | no | The player is arranging the gamepad (Touch controls, in the pause menu): show it over the paused game with Smaller, Larger, Fainter, Bolder, rewind and fast-forward on or off, Reset and Done buttons instead of the menu. Dragging a control moves it. |
 | `touch-speed-buttons` | `bool` | no | Whether the gamepad has its rewind and fast-forward buttons, for showing that while it's arranged (`touch-controls` already leaves them out when they're off). |
+| `touch-opacity` | `float` | no | How opaque the player wants the gamepad drawn, 0.1 to 0.6 (0.14 at first), set with Fainter and Bolder while arranging it. |
 | `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
-| `can-add-folders` | `bool` | no | The platform can ask the user for a game folder (Android). Show a way to do it: Start does it from the library, and so does A when the library is empty. |
+| `can-add-folders` | `bool` | no | Tessera can ask the user for a game folder (Android's folder picker, the desktop's open dialog). Show a way to do it: A and Start do it while the library is empty, and Start does it from the library on Android. |
 | `can-open-files` | `bool` | no | The platform can ask the user for a game file to open (desktop). Show a way to do it: O does it from the library. |
 | `library-view` | `int` | no | How to show the library: `0` grid, `1` list. The user switches with Select (V on a keyboard), and Tessera remembers it. In list view, set `columns` to 1. |
-| `systems` | `[string]` | no | The filter's choices: "All" first, then "Recently played" (last played first) and "Favourites" when they'd show anything, each system in the library, and "Other" for games whose system isn't known yet. |
+| `systems` | `[string]` | no | The filter's choices: "All" first, then "Recently played" (last played first) and "Favorites" when they'd show anything, each system in the library, and "Other" for games whose system isn't known yet. |
 | `system-filter` | `int` | no | Index of the chosen filter in `systems`; `games` holds only what it lets through. X (F on a keyboard) moves to the next. |
 | `search` | `string` | no | The search text; `games` holds only titles containing all its words. |
 | `searching` | `bool` | no | The user is typing a search (Y, or / on a keyboard). Give your text field the keyboard focus while it's true and take it away when it turns false. A or Enter ends the search and keeps it; B or Escape clears it. |
 | `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
 | `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
 | `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
-| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Controls", "Hotkeys"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
+| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Hotkeys", "Button names"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
 | `settings-page` | `int` | no | Index of the page shown. |
 | `settings-rows` | `[SettingRow]` | no | The page's rows: settings, each with its value as the user reads it ("On", "Integer", "64 ms"), or bindings ("Z · Pad South") on the Controls and Hotkeys pages. Up and Down pick one. Left and Right (or A) change a setting a step, wrapping round a list of choices; A on a binding waits for the new key or button (the row's value says "Press…" meanwhile), and X puts it back to its default. Show the rows in a list that scrolls to keep `settings-item` in view: pages can be longer than a handheld's screen. |
 | `settings-item` | `int` | no | Index of the selected row. |
@@ -89,7 +92,7 @@ rejects a value with fields the skin's struct lacks, so adding a field
 is a new contract version):
 
 ```slint
-export struct Game { title: string, system: string, thumb: image }
+export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }
 ```
 
 `system` is the system's name as No-Intro uses it, such as `Game Boy` or
@@ -98,7 +101,15 @@ yet: Tessera reads each new game once in the background, and a zip's
 system shows once it has been looked into. `thumb` is the game's
 newest picture: the one saved with a save state (the automatic state's
 shows where the game was left) or a screenshot; empty for a game with
-neither. Its size is the game's screen, 160 × 144 for the Game Boy. If
+neither. Its size is the game's screen, 160 × 144 for the Game Boy.
+`monogram` is its initials, the first letter or digit of the title's first
+two words ("Super Mario Land" → "SM"), for a placeholder without a picture.
+`detail` is a line about the game where a screen has one (the TV home's
+"Saved to slot 2 just now" when its newest save slot is newer than its
+last start, else "Played 2 days ago"), else empty. `favorite` is true for a starred game. `played`
+is when it was last played, for the list view: "Just now", "12 minutes
+ago", "Yesterday", "3 days ago", "Last week", "2 weeks ago", "4 months ago"
+(shorter units on 4:3: "12 min ago", "2 wk ago"), or "—" for never. If
 the skin's `Game` doesn't match, the log says so and the library stays
 empty.
 
@@ -118,27 +129,90 @@ And `TouchControl`:
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
 ```
 
-`kind` is `"dpad"`, `"round"` (a face button), `"pill"` (Select, Start,
-rewind and fast-forward) or `"shoulder"`; `label` is what the original
-controller prints on it ("A"), or "◀◀" and "▶▶" for rewind and
-fast-forward. `pressed` says a finger is on it; for the d-pad, `dx` and `dy` say
+`kind` is `"dpad"`, `"round"` (a face button), `"pill"` (Select and Start,
+and rewind and fast-forward under a portrait picture), `"shoulder"`, `"tab"`
+(rewind or fast-forward in a top corner beside the picture) or `"menu"` (the
+button that opens the pause menu); `label` is what the original controller
+prints on it ("A"), or an icon name for the rest: `"rewind"`,
+`"fast-forward"` or `"pause"` (the menu). The menu button comes last. `pressed` says a finger is on it; for the d-pad, `dx` and `dy` say
 which way it's held, each -1, 0 or 1 (right and down are positive).
 While the gamepad is arranged, `pressed` marks the control being carried.
 
 And `SettingRow`:
 
 ```slint
-export struct SettingRow { label: string, value: string, steps: bool }
+export struct BindChip { text: string, pad: bool, sep: bool }
+export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip], amount: float }
 ```
 
 `steps` is true for a setting whose value Left and Right step through, so
-the skin can show arrows for them; a binding has none.
+the skin can show arrows for them; a binding has none. `kind` says how to
+draw the value: `"toggle"` (On / Off), `"choice"` (two or three choices, in
+`choices`, spelled as `value` is when chosen), `"step"` (‹ value ›),
+`"binding"` (its keys and buttons in `chips`, the key first), `"slider"`
+(a share such as Volume, at `amount`, 0-100; − and + step it, and
+`settings-set` takes a tap or drag on its track), `"button"`
+(an action such as New profile, which the built-in skin puts by the
+Controls heading), `"pad"` (a card on the Button names page: `choices[0]` is the
+`Theme.glyphs` it shows, `choices[1]` is `"on"` for the one chosen, `label`
+names it and `value` says what tells it apart; Left, Right, Up and Down move
+through the cards two to a row, four on 4:3) or `""` (a value to open or act
+on). A chip is a key
+(`pad` false) or a controller button (`pad` true); `sep` marks the words
+between chips: "+" in a combo, "or" between a hotkey's alternatives, and
+"Not set".
+
+And `MenuEntry` and `Toast`:
+
+```slint
+export struct MenuEntry { label: string, detail: string, icon: string }
+export struct Toast { text: string, icon: string }
+```
+
+A menu entry's `detail` is the setting it shows ("Slot 1" beside Save
+state, "5×" beside Window size, "Integer" beside Picture, "On" / "Off"), and its `icon` an
+`icons.slint` name: `play`, `floppy`, `load`, `settings`, `grid`, `expand`,
+`reset` or `exit`. A toast's `icon` is `check` for something done ("Saved
+to slot 2"), `pause` for "Paused", or empty.
 
 ### Read by Tessera (`out` properties)
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
 | `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
+| `home` | `string` | no | Read: where Tessera opens and where B goes back to. `"systems"` (the default) opens on the systems; `"library"` opens on every game, and B in the library has nowhere further back. |
+| `system-cards` | `[SystemCard]` | no | The systems screen's systems under the chosen maker tab: `struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }` ("Game Boy", "GB", "Nintendo", "1038 games", and pictures of up to three games played on it last). Left and Right move through them, A opens one. |
+| `system-item` | `int` | no | The focused system, shown large above the strip. It starts on the system played last. |
+| `makers` | `[string]` | no | The systems screen's tabs: "All", each maker in the library, and "Recently played" once anything has been played. LB / RB switch. |
+| `maker` | `int` | no | The chosen tab. |
+| `library-system` | `string` | no | While `screen` is 0: the one system whose games show ("Game Boy"), or "" for every game. In one system's games, `systems` holds just All, Recently played and Favorites. B goes back to the systems. |
+| `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
+| `theme` | `string` | no | General › Theme: `"dark"`, `"light"` or `"system"` (the OS's choice). The built-in skin sets `Theme.light` from it, using Slint's `Palette.color-scheme` for `"system"`. |
+| `system-counts` | `[int]` | no | How many games each of `systems` holds (ignoring the search), for a sidebar's counts. |
+| `tv-games` | `[Game]` | no | The TV home's row (`screen` 6): the games played last, the last first, each with `detail` "Played 2 days ago". Tessera opens on it when the layout is TV and something has been played; B on the systems or the library comes back to it. |
+| `tv-item` | `int` | no | The one in focus: Left and Right move, A plays it, LB goes to the systems, RB to every game, Y searches, Menu opens the settings. |
+| `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped, or `-1` for its Systems tab. |
+| `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done. |
+| `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. LB / RB step through All systems and each system the library holds. |
+| `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android, Tessera's elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
+| `search-scope-clicked` | callback | no | The scope control was tapped: the next scope. |
+| `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
+| `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
+| `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |
+| `system-opened(int)` | callback | no | A system on the systems screen was tapped: open its games. |
+| `maker-clicked(int)` | callback | no | A maker tab was tapped. |
+| `all-games-clicked` | callback | no | "All games" was tapped: every game, in the library. |
+| `search-key-clicked(int)` | callback | no | An on-screen key was tapped (numbered as `search-key`); also Enter in the field (43, Done). |
+| `settings-choice(int, int)` | callback | no | Choice `.1` of row `.0` was tapped. |
+| `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Folders"); "" on the tabs' own pages. |
+| `settings-subtitle` | `string` | no | Under or beside the title: "Settings · playing Tetris" on a system's page while one of its games plays. |
+| `settings-back-label` | `string` | no | What Back goes back to: the parent page ("Systems", "General") or "Back". |
+| `settings-section` | `int` | no | On a system's page, `0` while its options show and `1` while its controls do; `-1` elsewhere. Y (Tab) switches. |
+| `settings-section-clicked(int)` | callback | no | The Options (0) / Controls (1) switch was tapped. |
+| `settings-set(int, float)` | callback | no | A `"slider"` row's track was tapped or dragged: set it near that value (0-100); Tessera rounds it to the setting's step. |
+| `settings-bind-start`, `settings-bind-count` | `int` | no | Where the page's bindings start (-1 if it has none) and how many there are, for drawing them as a grid. Tessera moves through them two to a row except on 4:3 screens. |
+| `settings-other-rows`, `settings-other-bind-start`, `settings-other-bind-count` | as above | no | On a system's page, the column not in use (its controls while its options are, or the reverse), to draw beside it. Empty elsewhere. |
+| `settings-other-row-clicked(int)` | callback | no | A row of that column was tapped: it becomes the column in use, with that row selected. |
 
 ### Callbacks
 
@@ -147,7 +221,7 @@ the skin can show arrows for them; a binding has none.
 | `tile-clicked(int)` | no | A game was tapped or clicked: starts it. |
 | `menu-clicked(int)` | no | A menu item was tapped or clicked. |
 | `slot-clicked(int)` | no | A save slot was tapped or clicked: it saves or loads, as A does. |
-| `touch-arrange(string)` | no | A button while arranging the gamepad: `"smaller"`, `"larger"`, `"speed"` (rewind and fast-forward buttons on or off), `"reset"` (to the default places and size) or `"done"`. |
+| `touch-arrange(string)` | no | A button while arranging the gamepad: `"smaller"`, `"larger"`, `"fainter"`, `"bolder"` (how opaque it's drawn), `"speed"` (rewind and fast-forward buttons on or off), `"reset"` (to the default places and size) or `"done"`. |
 | `add-folder-clicked()` | no | The skin's add-folder control was tapped or clicked: asks the user for a game folder, where `can-add-folders` is true. |
 | `open-file-clicked()` | no | The skin's open-file control was clicked: asks the user for a game file and starts it, where `can-open-files` is true. |
 | `view-clicked(int)` | no | The user chose a library view (`0` grid, `1` list). |
@@ -162,6 +236,80 @@ the skin can show arrows for them; a binding has none.
 | `settings-back-clicked()` | no | Leave the settings, back to where they were opened from (as B does). |
 
 Controllers and keys work without these; they add touch and mouse.
+
+## Skins, themes and colors
+
+A skin decides how Tessera looks: its layout, where it opens, and its
+colors, for dark and for light. General › Theme (Dark, Light or System)
+only says which of the two to show; the skin gets it as `theme` and picks
+its colors. A skin that ships its own `tokens.slint` (below) sets its own
+palette for both; one that doesn't uses Tessera's.
+
+Tessera has two built-in skins, chosen under General › Skin: **Default**,
+which opens on the systems (`crates/app/skins/default.slint`), and
+**Library**, which opens on every game with a sidebar. Library is the
+default skin with one part changed: `crates/app/skins/library.slint` holds
+its own components, the library screen it draws (the default skin's steps
+aside with `own-library: false`), and `// override` lines for the
+properties it sets differently (`home`, `columns`); Tessera puts the two
+together when it loads it.
+
+## Design tokens and fonts
+
+The colors, sizes and fonts of Tessera's design are in a global, `Theme`,
+which any skin can use:
+
+```slint
+import { Theme } from "tokens.slint";
+```
+
+A skin needs no `tokens.slint` of its own: Tessera supplies its built-in one
+(`crates/app/skins/tokens.slint`) whenever the file isn't next to the skin.
+A skin that ships its own `tokens.slint` gets that one instead.
+
+Two more files work the same way:
+
+- `icons.slint`: `Icon { name: "search"; size: 18px; tint: Theme.text; }`
+  draws one of the design's icons: `chevron-left`, `chevron-right`,
+  `chevron-down`, `check`, `plus`, `search`, `sliders`, `gear`, `grid`,
+  `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `exit`,
+  `star`, `pause`, `fast-forward`, `rewind`, `up`, `down`, `left` and
+  `right`;
+- `design.slint`: shared components: `Hint` (a button glyph and its label),
+  `HintBar`, `StatusPill` (a toast or status, with an optional icon) and
+  `Placeholder` (a system-hue picture with a code or monogram on it), and the
+  settings controls: `Segmented`, `Toggle`, `Stepper`, `Slider`, `NewBadge`,
+  `Button` (a back, text or icon button), `Scrollbar` and `Fade`. The controls
+  draw the state they're given and report taps through callbacks; the skin
+  passes those on to Tessera, which decides what changes. Also `Card` (a card
+  or row that rings and lifts when `selected`; `lift: false` for rows,
+  `grow: true` for the dark library's 4% growth), `Tabs` (text tabs with an
+  orange underline), `Logo` (Tessera's mark) and `Wordmark` (the mark and
+  "TESSERA").
+
+Tessera sets `Theme.form-factor` while the skin runs: 0 desktop, 1 handheld,
+2 TV, 3 4:3. It follows the window (a small landscape window near 4:3 is 4:3;
+Android is handheld) unless `layout = "desktop"`, `"handheld"`, `"tv"` or
+`"4:3"` under `[general]` in `config.toml` says otherwise. The ring width,
+lift, underline, TV safe area and `Button`'s round TV icons follow it.
+
+It sets `Theme.glyphs` to whose button names the hints use: `"xbox"`,
+`"playstation"` or `"nintendo"` for the controller pressed last (by its
+name; any other pad is `"xbox"`), or as chosen in Settings › Button names, or `"keyboard"` on the desktop when a key
+was pressed after it (or no controller is connected). Skins name a `Hint`'s
+`button` by the Xbox layout's positions (`"A"` is the bottom face button,
+`"LB / RB"` the shoulders, `"R2"` the right trigger), and the glyph shows the
+player's: `"B"` for that button on a Nintendo pad, a cross on a
+PlayStation's, `"Enter"` on the keyboard. A `Hint`'s `key` names the
+keyboard key when it isn't the usual one (`"F"` for X in the library);
+`Glyphs.name(button, key)` gives the name to skins that draw their own
+glyphs (and `Glyphs.name-for(glyphs, button, key)` for a given style) (the PlayStation shapes come back as icon names: `"ps-cross"`,
+`"ps-circle"`, `"ps-square"`, `"ps-triangle"`).
+
+Tessera builds in three fonts, which every skin can name by family on every
+platform: `"Chakra Petch"` (600 and 700), `"Inter"` (all weights) and
+`"Space Grotesk"` (all weights). `Theme.display-font`, `Theme.body-font` and
+`Theme.library-font` name them too.
 
 ## When a skin loads
 
@@ -182,6 +330,10 @@ built-in skin, with the compiler's messages in the log.
 ## Versions
 
 Within a version, names are only ever **added**, and only as optional ones,
-so a skin written for v1 keeps working on every Tessera that implements v1.
+so a skin written for v2 keeps working on every Tessera that implements v2.
 Removing, renaming or retyping a name, or making one required, means a new
 version.
+
+**v2** (Phase 3.6, the new design): `Game` gains `monogram`; `SettingRow`
+gains `kind`, `choices` and `chips`; `menu` is `[MenuEntry]` and `toasts`
+`[Toast]`, with icons and details. v1 skins aren't loaded.

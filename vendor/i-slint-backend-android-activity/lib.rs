@@ -252,3 +252,18 @@ pub fn set_input_filter(filter: Option<InputFilter>) -> Result<(), PlatformError
     *adapter.input_filter.borrow_mut() = filter;
     Ok(())
 }
+
+/// TESSERA PATCH: picks the window's scale factor from the display density's
+/// (`dpi / 160`) and the window's physical width and height, for example to
+/// keep the logical size from falling below what the UI was designed for.
+pub type ScalePolicy = fn(density_scale: f32, width: u32, height: u32) -> f32;
+
+/// TESSERA PATCH: install or remove the [`ScalePolicy`]; without one the
+/// scale is the density's, as upstream. Call it after `slint::android::init()`.
+pub fn set_scale_policy(policy: Option<ScalePolicy>) -> Result<(), PlatformError> {
+    let Some(adapter) = CURRENT_WINDOW.with_borrow(|x| x.upgrade()) else {
+        return Err("set_scale_policy must be called after slint::android::init()".into());
+    };
+    adapter.scale_policy.set(policy);
+    adapter.resize()
+}

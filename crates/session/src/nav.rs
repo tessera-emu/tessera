@@ -137,7 +137,7 @@ impl NavInput {
 
 /// Selection movement in a grid of `count` items laid out `columns` wide,
 /// row by row. Left/right wrap across rows; up/down stop at the edges
-/// (except that moving down from a short last row's neighbour lands on
+/// (except that moving down from a short last row's neighbor lands on
 /// the last item).
 pub fn grid_move(index: usize, count: usize, columns: usize, action: NavAction) -> usize {
     if count == 0 {

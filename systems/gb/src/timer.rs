@@ -1,12 +1,12 @@
 //! DIV/TIMA/TMA/TAC timer.
 //!
-//! Modelled the way the hardware works: a free-running 16-bit counter whose
+//! Modeled the way the hardware works: a free-running 16-bit counter whose
 //! upper byte is `DIV`, and `TIMA` increments on the *falling edge* of one
-//! counter bit selected by `TAC`. Modelling the edge (rather than a simple
+//! counter bit selected by `TAC`. Modeling the edge (rather than a simple
 //! period) reproduces the well-known glitches where writing `DIV` or `TAC`
 //! causes a spurious `TIMA` increment.
 //!
-//! Not yet modelled: the 4-cycle delay between `TIMA` overflow and the
+//! Not yet modeled: the 4-cycle delay between `TIMA` overflow and the
 //! `TMA` reload / interrupt request.
 
 use tessera_core::{StateError, StateReader, StateWriter};

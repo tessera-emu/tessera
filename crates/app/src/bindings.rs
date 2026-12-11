@@ -49,10 +49,10 @@ pub fn hotkey_rows(desktop: bool) -> Vec<Row> {
         (Action::Rewind, "Rewind (hold)"),
         (Action::FastForward, "Fast-forward (hold)"),
         (Action::FastForwardToggle, "Fast-forward on or off"),
+        (Action::Screenshot, "Screenshot"),
         (Action::Pause, "Pause"),
         (Action::FrameAdvance, "Next frame (while paused)"),
         (Action::Reset, "Reset"),
-        (Action::Screenshot, "Screenshot"),
         (Action::ShowFps, "Frame-rate counter"),
         (Action::Fullscreen, "Fullscreen"),
     ];
@@ -63,6 +63,27 @@ pub fn hotkey_rows(desktop: bool) -> Vec<Row> {
             label: label.to_string(),
         })
         .collect()
+}
+
+/// What a hotkey does, for its help.
+pub fn hotkey_help(action: Action) -> &'static str {
+    match action {
+        Action::Quit => "Opens the pause menu.",
+        Action::SaveState => "Saves to the current slot.",
+        Action::LoadState => "Loads the current slot.",
+        Action::NextSlot => "Picks the next save slot.",
+        Action::PrevSlot => "Picks the previous save slot.",
+        Action::Rewind => "Runs the game backwards while held.",
+        Action::FastForward => "Runs the game faster while held.",
+        Action::FastForwardToggle => "Turns fast-forward on until you press it again.",
+        Action::Screenshot => "Saves a picture of the game.",
+        Action::Pause => "Pauses without opening the menu.",
+        Action::FrameAdvance => "Runs one frame while the game is paused.",
+        Action::Reset => "Starts the game again.",
+        Action::ShowFps => "Shows or hides the frame-rate counter.",
+        Action::Fullscreen => "Switches the window to fullscreen and back.",
+        _ => "",
+    }
 }
 
 /// Bindings as the user reads them: "Z · Pad South", or "None".
@@ -79,7 +100,8 @@ pub fn describe(codes: &[String]) -> String {
     codes.iter().map(|c| one(c)).collect::<Vec<_>>().join(" · ")
 }
 
-fn describe_code(code: &str) -> String {
+/// One key or button as the user reads it: "Z", "Pad South".
+pub fn describe_code(code: &str) -> String {
     let code = code.trim();
     if let Some(key) = code.strip_prefix("Key:") {
         return key.to_string();
@@ -286,7 +308,7 @@ pub enum Captured {
     /// The codes pressed, joined with `+` when several were held together.
     Bound(String),
     /// Nothing pressed in time.
-    Cancelled,
+    Canceled,
 }
 
 impl Capture {
@@ -321,6 +343,11 @@ impl Capture {
             .filter(|c| c.starts_with("Key:") || c.starts_with("Pad:"))
         {
             if !self.ignore.contains(*code) && !self.pressed.iter().any(|p| p == code) {
+                // Esc gives up instead: pressed to back out, it would
+                // otherwise become the binding.
+                if *code == "Key:Escape" {
+                    return Some(Captured::Canceled);
+                }
                 self.pressed.push(code.to_string());
             }
         }
@@ -328,7 +355,7 @@ impl Capture {
             return Some(Captured::Bound(self.pressed.join("+")));
         }
         if self.pressed.is_empty() && now - self.started >= CAPTURE_WAIT {
-            return Some(Captured::Cancelled);
+            return Some(Captured::Canceled);
         }
         None
     }
@@ -452,6 +479,13 @@ mod tests {
 
         let mut cap = Capture::new(0, [], t0);
         assert_eq!(cap.seconds_left(at(1500)), 4);
-        assert_eq!(cap.update([], at(5000)), Some(Captured::Cancelled));
+        assert_eq!(cap.update([], at(5000)), Some(Captured::Canceled));
+
+        // Esc backs out rather than being bound.
+        let mut cap = Capture::new(0, [], t0);
+        assert_eq!(
+            cap.update(["Key:Escape"], at(100)),
+            Some(Captured::Canceled)
+        );
     }
 }

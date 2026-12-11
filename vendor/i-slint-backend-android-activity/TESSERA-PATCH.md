@@ -7,7 +7,17 @@ addition, marked `TESSERA PATCH` in the source:
   Android `InputEvent` before Slint does and can claim it
   (`androidwindowadapter.rs`, `process_inputs`).
 
-Why: on desktop the app reads raw physical keys (and, later, multi-touch)
+- `set_scale_policy()` (`lib.rs`) installs a function that picks the
+  window's scale factor from the density's and the window's size
+  (`androidwindowadapter.rs`, `wanted_scale_factor`, used when the window
+  appears, on a configuration change and on every resize).
+
+Why the scale policy: Slint scales by the density alone (`dpi / 160`), so a
+1080p handheld at 360 dpi gets 2.25× and an 853×480 logical screen, smaller
+than the 1280×720 the screens are designed for. Tessera caps the scale so
+the logical screen stays at least that size (`tessera_app::handheld_scale`).
+
+Why the input filter: on desktop the app reads raw physical keys (and, later, multi-touch)
 through Slint's winit hook. The Android backend has no such hook; it handles
 touches internally and drops game controller buttons (and Android then turns
 an unhandled B button into Back). See `docs/gui-evaluation.md`.

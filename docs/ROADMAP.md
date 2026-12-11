@@ -145,14 +145,14 @@ the new crates.
 - [x] Library views: grid and list, search, filter by system; fast with thousands of entries (2,881 games on the Retroid: only the rows on screen exist, frames stay under 8 ms, and the last scan is cached so the library shows at once)
 - [x] Metadata from ROM headers; content hashing (CRC32/SHA-1) for identification (each game is read once in the background, on 4 threads: 2,881 games, 993 MB, in 28 s through SAF on the Retroid; then kept in `library-ids.tsv` until the file changes)
 - [x] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later (Logiqx XML DATs from the game folders or the data folder's `dats`, matched by SHA-1; a tile shows the game's newest state picture or screenshot. Box art isn't scheduled yet)
-- [x] Recent games, favourites, resume where you left off ("Recently played" and "Favourites" filters; R2 or Space marks a favourite; the library opens on the last game played, which carries on from its automatic state. Kept in `played.tsv` by the name saves use, so they follow a moved folder)
+- [x] Recent games, favorites, resume where you left off ("Recently played" and "Favorites" filters; R2 or Space marks a favorite; the library opens on the last game played, which carries on from its automatic state. Kept in `played.tsv` by the name saves use, so they follow a moved folder)
 - [x] Desktop: open-file dialog, drag-and-drop (plain and zipped) (O or the "Open file" button opens the system dialog, through rfd's portal backend on Linux, so no GTK; a file dropped on the window starts too. Either way the game starts in place of any running)
 
 ### 3.3 In-game experience
 
 - [x] Pause menu: resume, save/load slots with thumbnails, reset, settings, quit to library (Save state and Load state show the 10 slots with their pictures and when they were saved; Settings opens the settings screen)
 - [x] Toasts (state saved, controller connected, skin errors), optional FPS/speed counter (F3, or Select + Y on a controller: bindings can now be combos)
-- [x] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customisable position and size (Touch controls in the pause menu; kept per system and orientation)
+- [x] On-screen gamepad: multi-touch, layout per system from the controller description, shown on touch and hidden on controller input, customizable position and size (Touch controls in the pause menu; kept per system and orientation)
 - [x] Rewind and fast-forward from controller hotkeys and touch (the triggers, and two held buttons on the on-screen gamepad; the counter says "Rewinding" meanwhile)
 - [x] Desktop: fullscreen and borderless windows, window-size presets (F11, and Window size, Fullscreen and Borderless in the pause menu; sizes are whole multiples of the game's screen that fit the monitor, kept in the config)
 
@@ -169,7 +169,7 @@ the new crates.
 
 ### 3.5 Video filters and shaders
 
-- [x] DMG palettes: Original (green), Pocket, Greyscale, Backlit (teal), Super Game Boy, Amber, Blue, Inverted (dark), and Custom, whose four colours come from `palette_colours` in the config (shown on the Game Boy page, not stepped)
+- [x] DMG palettes: Original (green), Pocket, Grayscale, Backlit (teal), Super Game Boy, Amber, Blue, Inverted (dark), and Custom, whose four colors come from `palette_colors` in the config (shown on the Game Boy page, not stepped)
 - [x] Shaders: RetroArch slang presets through librashader, on its Vulkan runtime where the device is Vulkan (93% of libretro/slang-shaders loads; the wgpu runtime, 46%, is the fallback), for every system. A Shader row on each system's page (all games or just one), the preset's parameters as rows below it, and a shaders folder next to skins that reloads presets when their files change. The built-in skin shows the game behind just the selected row while a shader row is chosen (`settings-preview`)
 - [x] Bundled shaders: 12 light presets (Game Boy screens, LCD grids, CRTs, sharp scaling), written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
 - [x] Get shaders: a settings page that browses the 2,481 slang-shaders presets that load, folder by folder, marks the heavy ones (more than 8 passes), and downloads a preset with just the files it needs
@@ -179,22 +179,22 @@ the new crates.
 
 Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design/HANDOFF.md)): dark purple with an orange accent, a light whole-library view, Chakra Petch and Inter
 
-- [ ] Tokens: one Slint globals file with the hand-off's colours, type, spacing, radii and selection style, and a scale per form factor (desktop 1×, 1080p handheld and TV about 2.4× type, 4:3 handhelds their own sizes); every screen reads it. Bundle Chakra Petch and Inter (both OFL)
-- [ ] Restyle what exists: library grid and list, pause menu (with the game's picture, name and system), save states (Save / Load on LB / RB, "Save here" on empty slots), settings rows with a help panel, button hints (only A in orange), toasts, the frame-rate counter as a pill (orange while fast-forwarding), the Android touch controls (pressed control lights orange)
-- [ ] Placeholders: games without art get a gradient in their system's hue with the title's initials; systems the same with their short code (GB, SNES)
-- [ ] Logo: the icon (`assets/icons/tessera.svg`) beside TESSERA in Chakra Petch; app icon already in `assets/icons`
-- [ ] Settings tabs: General, Video, Audio, Systems, Hotkeys. Systems lists every system grouped by maker (with what's changed); each opens a page with its Options and Controls side by side, replacing today's tab per system and Controls tab. Hotkeys shows combos as button chips; Volume becomes a slider; Scaling gets a preview
-- [ ] System picker: maker tabs on LB / RB, the selected system shown large (name, game count, recently played), a row of system cards; A opens one system's games (All / Recently played / Favourites), X all games
-- [ ] Whole library (light): a sidebar with All games, Recently played, Favourites and the systems with counts; list view rows with a picture, favourite star, system and last played
-- [ ] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in
-- [ ] New General settings: "Start in" (system picker or whole library) and "Theme" (Dark, Light, System); check the help text written during design against what each setting does
-- [ ] Undecided: where Open file goes on handhelds and TV; hiding Borderless window there. TV home and the 4:3 layouts are drawn too and go with 3.7
+- [x] Tokens: one Slint globals file with the hand-off's colors, type, spacing, radii and selection style, and a scale per form factor (desktop 1×, 1080p handheld and TV about 2.4× type, 4:3 handhelds their own sizes); every screen reads it. Bundle Chakra Petch and Inter (both OFL). (`tokens.slint`; `Theme.form-factor` picks the layouts, dark and light both)
+- [x] Restyle what exists: library grid and list, pause menu (with the game's picture, name and system), save states (Save / Load on LB / RB, "Save here" on empty slots), settings rows with a help panel, button hints (only A in orange), toasts, the frame-rate counter as a pill (orange while fast-forwarding)
+- [x] Placeholders: games without art get a gradient in their system's hue with the title's initials; systems the same with their short code (GB, SNES)
+- [x] Logo: the icon (`assets/icons/tessera.svg`) beside TESSERA in Chakra Petch; app icon already in `assets/icons`
+- [x] Settings tabs: General, Video, Audio, Systems, Hotkeys. Systems lists every system grouped by maker (with what's changed); each opens a page with its Options and Controls side by side, replacing today's tab per system and Controls tab. Hotkeys shows combos as button chips; Volume becomes a slider; Scaling gets a preview
+- [x] System picker: maker tabs on LB / RB, the selected system shown large (name, game count, recently played), a row of system cards; A opens one system's games (All / Recently played / Favorites), X all games
+- [x] Whole library (light): a sidebar with All games, Recently played, Favorites and the systems with counts; list view rows with a picture, favorite star, system and last played (the Library skin, dark or light)
+- [x] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in; LB / RB or the scope button pick the system
+- [x] New General settings: "Theme" (Dark, Light, System). "Start in" became the skin: Default opens on the systems, Library on every game (2026-12-10, docs/design/3.6-checklist.md); the empty library, error notices and window title restyled too
+- [ ] Scale per form factor: type and spacing tuned on the Retroid and a TV (`Theme.scale` is still 1; the layouts already change per form factor)
+- [x] The Android touch controls restyled: the pressed control lights orange
+- [ ] Undecided: where Open file goes on handhelds and TV (hidden there for now, as is Borderless window). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
+- [x] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
+- [x] Settings › Button names: pick Xbox, PlayStation or Nintendo names when Automatic guesses wrong (a page of drawn controllers, 2026-12-10)
 
-Distribution
-
-- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB)
-- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
-- [ ] Retire the old SDL3 + ash frontend code
+Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes with `prototypes/` at the start of Phase 6.
 
 ### 3.7 Couch mode and TV
 
@@ -202,6 +202,13 @@ Distribution
 - [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
 - [ ] Android TV: leanback launcher entry, D-pad remote navigation
 - [ ] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (needs a small Java activity)
+- [ ] The TV home's shelf per system (moved from 3.6)
+
+Distribution (moved from 3.6, 2026-12-10)
+
+- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB); keep only the font weights used
+- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
+- [ ] Android TV banner (320×180) with the launcher entry
 
 **Exit criteria:** a new user can install from GitHub Releases on desktop
 or Android, point the app at a ROM folder, pick a game with a controller
@@ -218,7 +225,7 @@ or by touch, and play, save and rewind without touching a config file.
 
 ## Phase 4: Game Boy Color & accuracy
 
-- [ ] GBC: double-speed mode, VRAM/WRAM banking, colour palettes, HDMA/GDMA, CGB tile attributes and priority, colour-correction option
+- [ ] GBC: double-speed mode, VRAM/WRAM banking, color palettes, HDMA/GDMA, CGB tile attributes and priority, color-correction option
 - [ ] PPU: pixel FIFO with variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing
 - [ ] CPU: memory accesses on M-cycle boundaries (`mem_timing`)
 - [ ] Timer: TIMA overflow reload delay
@@ -247,14 +254,91 @@ disassembly). Decide before building the debugger.
 
 ---
 
+## Performance pass (before Phase 6)
+
+Tessera should stay light on a handheld as it grows. Before the next
+system, measure where the app stands, set budgets, and add checks that
+catch regressions, so every later system starts from known numbers and
+has to fit within them.
+
+**Measure**
+- [ ] One repeatable run that prints frame times (library, menus, playing) and memory (macOS phys_footprint, Linux and Android PSS, Windows private bytes) for a library of 20 and of 3,000 games, kept with the results per release in `docs/performance.md`
+- [ ] The same on the Retroid (Snapdragon 865), a Mali device and a low-end phone
+
+**Budgets** (proposed; confirm with the first measurements)
+- [ ] Frame time: library and menus under 8 ms on the Retroid with the new design's glows and animation; emulation plus the game pass under 5 ms per frame there
+- [ ] Memory: the library's memory doesn't grow with the number of games beyond their entries (a bug broke this once: 395 MB against 124 MB with 2,881 games, fixed in cc62ac2); the idle library within 10% of the pre-redesign skin
+- [ ] Startup: the cached library on screen at once; a first scan of the 2,881-game SD card (993 MB, 12.6 s on macOS) reads only what identifying a game needs
+- [ ] Binary size: see 3.6
+
+**Guard**
+- [ ] A test that the built-in skin creates only the rows on screen with 3,000 games
+- [ ] A headless emulation-speed check per system in CI (frames per second over a fixed run of a test ROM), failing on a large drop
+- [ ] The frame-rate counter shows frame time as well as fps, for checks by hand
+
+**Known now**
+- [ ] The redesigned library takes about 60 MB more than the old skin whatever the library's size (190 MB against 125 MB on macOS); find where it goes
+- [ ] The mosaic and gradient placeholders cost the same (192 MB and 190 MB)
+
+**Exit criteria:** the budgets are written down, the Game Boy meets them
+on desktop and the Retroid, and CI fails when one regresses.
+
+---
+
+## Moving saves in and out (before Phase 6)
+
+People come to Tessera with years of saves from RetroArch and other
+emulators, and may want to take them back. Make that easy before more
+systems multiply the formats.
+
+**Know where we stand**
+- [ ] Battery saves: Tessera's `.sav` is the cartridge's RAM plus, for clock carts, the 48-byte RTC block VBA-M, BGB and mGBA write. Check it round-trips with RetroArch's `.srm` from the Gambatte, SameBoy, mGBA and Gearboy cores, clock games (Pokémon Gold / Silver / Crystal) included, and write down what each core does with the clock
+- [ ] Save states: Tessera's own format (`TSST` header, then its own snapshot). States don't move between emulators (RetroArch's don't between its own cores either), so say so plainly in the docs rather than promise it
+
+**A conversion tool**
+- [ ] Import: point Tessera at a RetroArch `saves` folder (or another emulator's) and copy each game's save next to its ROM's name, converting the clock data where the formats differ; never overwrite a newer Tessera save without asking
+- [ ] Export: the reverse, writing `.srm` (or what the chosen core expects) for each Tessera save
+- [ ] A Settings › Folders row for each, and a command-line form for scripting (`tessera import-saves <folder>`)
+- [ ] Match saves to games by ROM file name first, then by the No-Intro checksum the library already reads, so renamed ROMs still pair up
+
+**Exit criteria:** a RetroArch user's Game Boy saves come into Tessera
+and go back out without losing progress or clock time, checked with the
+cores above.
+
+---
+
+## ES-DE folder layout (before Phase 6)
+
+Many handheld users already keep their games in ES-DE's folders, one per
+system ([the list](https://github.com/retrogamecorps/ES-DE-Directories/tree/main/ROMs):
+`gb`, `gbc`, `nes`, `snes`, `megadrive`, `psx`, `xbox360`…, with `bios`
+beside them). Tessera follows those names, ES-DE's own spellings only (no
+personal variants such as `x360`): people with their own names rename to
+ES-DE's.
+
+- [ ] Each system in `SYSTEMS` (library.rs) carries its ES-DE folder names (Game Boy `gb`, Game Boy Color `gbc`; Mega Drive `megadrive`, `genesis`, `megadrivejp`), added as each system lands
+- [ ] A game's folder name settles its system when its header doesn't (disc images, `.bin`, ambiguous dumps); the header wins where it's reliable, as for the Game Boy, and any layout still works
+- [ ] A picked folder holding ES-DE system folders is one library with known systems, at first run and in Settings › Folders
+- [ ] A `bios` folder beside the system folders is a BIOS folder without being added
+
+**Exit criteria:** an ES-DE ROMs folder (the Retroid's, after renaming to
+ES-DE's names) opens as a library with every game on the right system and
+its BIOS found.
+
+---
+
 ## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
 settings schema, memory map and (optionally) debugger panels. The app,
 skins and on-screen gamepad pick it up from those.
 
-First, with the Game Boy finished: delete `prototypes/` and drop CI's
-`--exclude` lists for them.
+What the GPU-heavy systems (Xbox 360, PS3, Wii U, PS2, GameCube/Wii,
+Switch, Vita) will take, and the architecture changes Tessera needs first:
+[heavy-systems-research.md](heavy-systems-research.md) (2026-12-10).
+
+First, with the Game Boy finished: delete `prototypes/` and the old SDL3 +
+ash frontend code, and drop CI's `--exclude` lists for them.
 
 1. **NES** (6502): proves the multi-system library and settings UX
 2. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
@@ -263,6 +347,9 @@ First, with the Game Boy finished: delete `prototypes/` and drop CI's
 5. Onward toward Gen 6 and Gen 7 (see README). The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
 
 **Per-system definition of done**
+- [ ] Within the performance budgets (above) on desktop and the Retroid
+- [ ] Its saves import from and export to RetroArch's cores for that system (the save tool above)
+- [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
 - [ ] Core traits implemented (`System`, `SystemDescriptor`, `MemoryMap`, `SystemSettings`, battery saves)
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI

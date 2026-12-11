@@ -4,12 +4,12 @@
 //! go OAM scan (mode 2, 80 dots) → drawing (mode 3, fixed 172 dots here) →
 //! HBlank (mode 0); lines 144-153 are VBlank (mode 1). STAT interrupts fire
 //! on the rising edge of the combined STAT line, which reproduces the
-//! "STAT blocking" behaviour games rely on.
+//! "STAT blocking" behavior games rely on.
 //!
 //! Rendering is per scanline: the whole line is drawn when mode 3 ends,
 //! using register values at that moment. That handles nearly every game,
 //! including mid-frame scroll and window effects done from HBlank or LYC
-//! interrupts. Not modelled yet: variable mode 3 length (sprite/scroll
+//! interrupts. Not modeled yet: variable mode 3 length (sprite/scroll
 //! penalties), mid-scanline register changes, VRAM/OAM access blocking,
 //! the LY=153 quirk, and the blank first frame after enabling the LCD.
 
@@ -32,8 +32,8 @@ pub const DMG_SHADES: [[u8; 4]; 4] =
 /// Selectable screen palettes: (setting id, label, shades lightest first).
 pub const PALETTES: &[(&str, &str, [[u8; 4]; 4])] = &[
     ("dmg", "Original (green)", DMG_SHADES),
-    ("pocket", "Pocket (grey)", [[0xC4, 0xCF, 0xA1, 0xFF], [0x8B, 0x95, 0x6D, 0xFF], [0x4D, 0x53, 0x3C, 0xFF], [0x1F, 0x1F, 0x1F, 0xFF]]),
-    ("grey", "Greyscale", [[0xFF, 0xFF, 0xFF, 0xFF], [0xAA, 0xAA, 0xAA, 0xFF], [0x55, 0x55, 0x55, 0xFF], [0x00, 0x00, 0x00, 0xFF]]),
+    ("pocket", "Pocket (gray)", [[0xC4, 0xCF, 0xA1, 0xFF], [0x8B, 0x95, 0x6D, 0xFF], [0x4D, 0x53, 0x3C, 0xFF], [0x1F, 0x1F, 0x1F, 0xFF]]),
+    ("gray", "Grayscale", [[0xFF, 0xFF, 0xFF, 0xFF], [0xAA, 0xAA, 0xAA, 0xFF], [0x55, 0x55, 0x55, 0xFF], [0x00, 0x00, 0x00, 0xFF]]),
     ("backlit", "Backlit (teal)", [[0xB0, 0xF0, 0xE0, 0xFF], [0x50, 0xC8, 0xA8, 0xFF], [0x20, 0x80, 0x68, 0xFF], [0x00, 0x38, 0x28, 0xFF]]),
     ("sgb", "Super Game Boy", [[0xF8, 0xE8, 0xC8, 0xFF], [0xD8, 0x90, 0x48, 0xFF], [0xA8, 0x28, 0x20, 0xFF], [0x30, 0x18, 0x50, 0xFF]]),
     ("amber", "Amber", [[0xFF, 0xB0, 0x00, 0xFF], [0xC0, 0x78, 0x00, 0xFF], [0x70, 0x40, 0x00, 0xFF], [0x20, 0x10, 0x00, 0xFF]]),
@@ -97,7 +97,7 @@ pub struct Ppu {
     stat_line: bool,
     frame: Framebuffer,
     frame_ready: bool,
-    /// Colours for the four shades (a user setting, not saved in states).
+    /// Colors for the four shades (a user setting, not saved in states).
     shades: [[u8; 4]; 4],
 }
 
@@ -272,7 +272,7 @@ impl Ppu {
 
     // ----- rendering --------------------------------------------------------
 
-    /// 2-bit colour index of pixel (`x`, `row`) of a tile, `x` 0 = leftmost.
+    /// 2-bit color index of pixel (`x`, `row`) of a tile, `x` 0 = leftmost.
     fn tile_pixel(&self, tile_addr: usize, row: usize, x: usize) -> u8 {
         let lo = self.vram[tile_addr + row * 2];
         let hi = self.vram[tile_addr + row * 2 + 1];
@@ -280,7 +280,7 @@ impl Ppu {
         (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1)
     }
 
-    /// VRAM offset of a BG/window tile, honouring LCDC's addressing mode.
+    /// VRAM offset of a BG/window tile, honoring LCDC's addressing mode.
     fn bg_tile_addr(&self, index: u8) -> usize {
         if self.lcdc & LCDC_TILES_LO != 0 {
             index as usize * 16
@@ -298,7 +298,7 @@ impl Ppu {
     fn render_line(&mut self) {
         let ly = self.ly;
         let width = SCREEN_W as usize;
-        // Colour indices before palette mapping; sprites need raw BG index 0.
+        // Color indices before palette mapping; sprites need raw BG index 0.
         let mut bg = [0u8; SCREEN_W as usize];
 
         // On DMG, LCDC bit 0 turns off both background and window.
@@ -320,7 +320,7 @@ impl Ppu {
         }
 
         // Sprites: one pass collecting the winning sprite pixel per column.
-        // `None` = no sprite pixel; otherwise (colour index, attributes).
+        // `None` = no sprite pixel; otherwise (color index, attributes).
         let mut obj: [Option<(u8, u8)>; SCREEN_W as usize] = [None; SCREEN_W as usize];
         if self.lcdc & LCDC_OBJ_ON != 0 {
             let height: i32 = if self.lcdc & LCDC_OBJ_TALL != 0 { 16 } else { 8 };
@@ -440,7 +440,7 @@ mod tests {
         DMG_SHADES.iter().position(|s| s[..] == ppu.frame.pixels[i..i + 4]).unwrap()
     }
 
-    /// Tile 1 = solid colour 3, tile 2 = solid colour 1.
+    /// Tile 1 = solid color 3, tile 2 = solid color 1.
     fn ppu_with_tiles() -> Ppu {
         let mut p = Ppu::new();
         p.write(0xFF47, 0b11_10_01_00); // identity BG palette
@@ -504,7 +504,7 @@ mod tests {
         p.write(0xFF40, 0x81); // LCD on, BG on, 0x8800 addressing
         // Tile index 0 in signed mode lives at 0x9000 (VRAM offset 0x1000).
         for row in 0..8 {
-            p.vram[0x1000 + row * 2 + 1] = 0xFF; // colour 2
+            p.vram[0x1000 + row * 2 + 1] = 0xFF; // color 2
         }
         p.tick(DOTS_PER_LINE as u64);
         assert_eq!(shade_at(&p, 0, 0), 2);
@@ -514,7 +514,7 @@ mod tests {
     fn window_overlays_background() {
         let mut p = ppu_with_tiles();
         p.write(0xFF40, 0x91 | LCDC_WIN_ON | LCDC_WIN_MAP_HI);
-        p.vram[0x1C00..0x1C20].fill(2); // window row 0 = tile 2 (colour 1)
+        p.vram[0x1C00..0x1C20].fill(2); // window row 0 = tile 2 (color 1)
         p.write(0xFF4A, 0); // WY
         p.write(0xFF4B, 7 + 80); // window starts at x = 80
         p.tick(DOTS_PER_LINE as u64);
@@ -527,7 +527,7 @@ mod tests {
         let mut p = ppu_with_tiles();
         p.write(0xFF40, 0x91 | LCDC_OBJ_ON);
         p.write(0xFF48, 0b11_10_01_00);
-        // Sprite 0: solid colour 1 at x=10. Sprite 1: solid colour 3 at x=6.
+        // Sprite 0: solid color 1 at x=10. Sprite 1: solid color 3 at x=6.
         p.oam[0..4].copy_from_slice(&[16, 8 + 10, 2, 0]);
         p.oam[4..8].copy_from_slice(&[16, 8 + 6, 1, 0]);
         p.tick(DOTS_PER_LINE as u64);
@@ -539,15 +539,15 @@ mod tests {
     }
 
     #[test]
-    fn behind_bg_sprite_only_shows_over_colour_0() {
+    fn behind_bg_sprite_only_shows_over_color_0() {
         let mut p = ppu_with_tiles();
         p.write(0xFF40, 0x91 | LCDC_OBJ_ON);
         p.write(0xFF48, 0b11_10_01_00);
-        p.vram[0x1800] = 1; // BG tile at x 0..8 is colour 3
+        p.vram[0x1800] = 1; // BG tile at x 0..8 is color 3
         p.oam[0..4].copy_from_slice(&[16, 8 + 4, 2, ATTR_BEHIND_BG]);
         p.tick(DOTS_PER_LINE as u64);
         assert_eq!(shade_at(&p, 5, 0), 3, "hidden behind non-zero BG");
-        assert_eq!(shade_at(&p, 9, 0), 1, "visible over BG colour 0");
+        assert_eq!(shade_at(&p, 9, 0), 1, "visible over BG color 0");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Getting presets from libretro/slang-shaders: the catalogue of those that
+//! Getting presets from libretro/slang-shaders: the catalog of those that
 //! load, by folder, and downloading one with just the files it needs.
 
 use std::collections::{BTreeMap, HashMap};
@@ -7,18 +7,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// The slang-shaders commit the catalogue lists and downloads come from.
+/// The slang-shaders commit the catalog lists and downloads come from.
 pub const COMMIT: &str = "04d615b86b236e391a12306cb5feefc68d408e3c";
 
 /// Presets with more passes than this are marked heavy.
 pub const HEAVY_PASSES: u32 = 8;
 
 /// Every preset at [`COMMIT`] that librashader's Vulkan runtime loads, with
-/// its passes and the bytes of all its files; `examples/shader_catalogue`
+/// its passes and the bytes of all its files; `examples/shader_catalog`
 /// writes it.
-const CATALOGUE: &str = include_str!("shader_catalogue.tsv");
+const CATALOG: &str = include_str!("shader_catalog.tsv");
 
-/// A preset in the catalogue.
+/// A preset in the catalog.
 pub struct Entry {
     /// From the repository's root, `/`-separated.
     pub path: &'static str,
@@ -40,11 +40,11 @@ impl Entry {
 }
 
 /// The presets that can be downloaded.
-pub struct Catalogue {
+pub struct Catalog {
     pub entries: Vec<Entry>,
 }
 
-/// What a folder of the catalogue holds.
+/// What a folder of the catalog holds.
 #[derive(Debug, Default, PartialEq)]
 pub struct Listing {
     /// Its folders (their paths from the root) with how many presets are
@@ -54,9 +54,9 @@ pub struct Listing {
     pub presets: Vec<usize>,
 }
 
-impl Catalogue {
+impl Catalog {
     pub fn load() -> Self {
-        Self::parse(CATALOGUE)
+        Self::parse(CATALOG)
     }
 
     fn parse(text: &'static str) -> Self {
@@ -105,7 +105,7 @@ impl Catalogue {
 
 /// `a/b/../c` as `a/c`; `None` if it climbs out of the root or isn't a
 /// plain relative path.
-pub fn normalise(path: &str) -> Option<String> {
+pub fn normalize(path: &str) -> Option<String> {
     let mut parts: Vec<&str> = Vec::new();
     for p in path.split(['/', '\\']) {
         match p {
@@ -158,7 +158,7 @@ pub fn references(path: &str, text: &str) -> Vec<String> {
             None
         };
         if let Some(t) = target.filter(|t| !t.is_empty())
-            && let Some(p) = normalise(&format!("{dir}/{t}"))
+            && let Some(p) = normalize(&format!("{dir}/{t}"))
             && !out.contains(&p)
         {
             out.push(p);
@@ -338,12 +338,12 @@ mod tests {
     #[test]
     fn paths_resolve_within_the_root() {
         assert_eq!(
-            normalise("crt/shaders/../a.slang").as_deref(),
+            normalize("crt/shaders/../a.slang").as_deref(),
             Some("crt/a.slang")
         );
-        assert_eq!(normalise("./x//y").as_deref(), Some("x/y"));
-        assert_eq!(normalise("crt/../../etc/passwd"), None);
-        assert_eq!(normalise("C:/x"), None);
+        assert_eq!(normalize("./x//y").as_deref(), Some("x/y"));
+        assert_eq!(normalize("crt/../../etc/passwd"), None);
+        assert_eq!(normalize("C:/x"), None);
     }
 
     #[test]
@@ -394,8 +394,8 @@ mod tests {
     }
 
     #[test]
-    fn the_catalogue_lists_folders_and_presets() {
-        let c = Catalogue::load();
+    fn the_catalog_lists_folders_and_presets() {
+        let c = Catalog::load();
         assert!(c.entries.len() > 2000, "{}", c.entries.len());
         let top = c.listing("");
         assert!(

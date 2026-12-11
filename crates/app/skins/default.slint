@@ -2,181 +2,821 @@
 //
 // A skin is a .slint file loaded at runtime. It must export a component
 // named `App` with the properties and callbacks below: skin contract v1,
-// documented in docs/skins.md. Everything else - layout, colours, fonts,
+// documented in docs/skins.md. Everything else - layout, colors, fonts,
 // animation - is up to the skin. Tessera owns the logic: which item is
 // selected, what the menu contains, where the game image goes and how big
 // it is.
 
-import { ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+import { Glyphs, Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Slider, Placeholder, Tabs, Wordmark } from "design.slint";
+export { Theme }
 
-export struct Game { title: string, system: string, thumb: image }
+export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
-export struct SettingRow { label: string, value: string, steps: bool }
+// One key or controller button of a binding (`pad` for a controller's), or
+// the words between them (`sep`: "+", "or", "Not set").
+export struct BindChip { text: string, pad: bool, sep: bool }
+// A setting: `kind` says how to draw its value ("toggle", "choice", "step",
+// "binding", "button", "slider" or ""), with a choice row's `choices`, a
+// binding's `chips` and a slider's `amount` (0-100).
+export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip], amount: float }
+// A pause-menu item: its words, the setting it shows ("Slot 1"), its icon.
+export struct MenuEntry { label: string, detail: string, icon: string }
+// A notice and its icon ("check", "pause", "").
+export struct Toast { text: string, icon: string }
+// A system on the systems screen: its name and short code, maker, "6 games",
+// and pictures of the games played on it last (up to three).
+export struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }
 
-component Hint inherits HorizontalLayout {
-    in property <string> button;
-    in property <string> label;
-    spacing: 8px;
-    Rectangle {
-        background: #3c3c3c;
-        border-radius: 6px;
-        HorizontalLayout {
-            padding-left: 8px; padding-right: 8px; padding-top: 2px; padding-bottom: 2px;
-            Text { text: button; color: white; font-weight: 700; font-size: 15px; }
-        }
-    }
-    Text { text: label; color: #9aa0ab; font-size: 15px; vertical-alignment: center; }
-}
-
-component Chip inherits Rectangle {
-    in property <string> label;
-    in property <bool> on;
-    callback clicked;
-    border-radius: 8px;
-    background: on ? #4f9dff : ta.has-hover ? #3a4150 : #2c3039;
-    horizontal-stretch: 0;
-    HorizontalLayout {
-        padding-left: 14px; padding-right: 14px; padding-top: 6px; padding-bottom: 6px;
-        Text { text: label; color: white; font-size: 15px; vertical-alignment: center; }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// A game in list view.
-component Row inherits Rectangle {
-    in property <Game> game;
-    in property <bool> selected;
-    callback clicked;
-    border-radius: 8px;
-    background: selected ? #4f9dff : ta.has-hover ? #2c3039 : transparent;
-    Text {
-        x: 16px;
-        width: parent.width - 200px;
-        height: parent.height;
-        vertical-alignment: center;
-        text: game.title; color: white; font-size: 18px; overflow: elide;
-    }
-    Text {
-        x: parent.width - 170px;
-        height: parent.height;
-        vertical-alignment: center;
-        text: game.system; color: selected ? white : #9aa0ab; font-size: 15px;
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// One on-screen control. Tessera lays them out and says what's pressed;
-// this only draws them.
+// One on-screen control (TouchControls.dc.html). Tessera lays them out and
+// says what's pressed; this only draws them: a faint light shape with a
+// thin ring, lit in the focus color while pressed.
 component TouchPad inherits Rectangle {
     in property <TouchControl> control;
+    in property <float> strength: 0.14;   // how opaque, 0.1-0.6
     x: control.x * 1px;
     y: control.y * 1px;
     width: control.width * 1px;
     height: control.height * 1px;
-    property <color> idle: #ffffff2e;
-    property <color> lit: #4f9dffb0;
+    property <color> idle: #F1EEFC.with-alpha(strength);
+    property <color> idle-ring: #F1EEFC40;
+    property <color> lit: Theme.focus.with-alpha(0.6);
+    property <color> ink: #F1EEFCdd;
+    // The d-pad's arms are a third of it across; their outer corners round.
+    property <length> arm: root.width / 3;
+    property <length> corner: root.width * 0.077;
     if control.kind == "dpad" : Rectangle {
-        // A plus: two bars, and the arms held lit up.
-        Rectangle { x: 0; y: root.height / 3; width: root.width; height: root.height / 3; background: idle; border-radius: 8px; }
-        Rectangle { x: root.width / 3; y: 0; width: root.width / 3; height: root.height; background: idle; border-radius: 8px; }
-        if control.dx < 0 : Rectangle { x: 0; y: root.height / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
-        if control.dx > 0 : Rectangle { x: root.width * 2 / 3; y: root.height / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
-        if control.dy < 0 : Rectangle { x: root.width / 3; y: 0; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
-        if control.dy > 0 : Rectangle { x: root.width / 3; y: root.height * 2 / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
+        Rectangle {
+            x: root.arm; y: root.arm; width: root.arm; height: root.arm;
+            background: #F1EEFC.with-alpha(root.strength * 0.85);
+        }
+        // Up, down, left, right; a diagonal lights two.
+        for arm[i] in [
+            { x: 1, y: 0, on: control.dy < 0, icon: "up" },
+            { x: 1, y: 2, on: control.dy > 0, icon: "down" },
+            { x: 0, y: 1, on: control.dx < 0, icon: "left" },
+            { x: 2, y: 1, on: control.dx > 0, icon: "right" },
+        ] : Rectangle {
+            x: root.arm * arm.x;
+            y: root.arm * arm.y;
+            width: root.arm;
+            height: root.arm;
+            background: arm.on ? root.lit : root.idle;
+            border-width: 2px;
+            border-color: arm.on ? Theme.focus : root.idle-ring;
+            border-top-left-radius: arm.y == 0 || arm.x == 0 ? root.corner : 0;
+            border-top-right-radius: arm.y == 0 || arm.x == 2 ? root.corner : 0;
+            border-bottom-left-radius: arm.y == 2 || arm.x == 0 ? root.corner : 0;
+            border-bottom-right-radius: arm.y == 2 || arm.x == 2 ? root.corner : 0;
+            Icon {
+                name: arm.icon;
+                size: root.width * 0.115;
+                tint: arm.on ? #FFFFFF : root.ink;
+            }
+        }
     }
     if control.kind != "dpad" : Rectangle {
-        background: control.pressed ? lit : idle;
-        border-radius: control.kind == "round" ? root.width / 2 : root.height / 2;
+        background: control.pressed ? root.lit : root.idle;
         border-width: 2px;
-        border-color: #ffffff40;
-        Text {
-            text: control.label;
-            color: #ffffffd0;
+        border-color: control.pressed ? Theme.focus : root.idle-ring;
+        border-radius: control.kind == "round" ? root.width / 2 : control.kind == "tab" ? 0 : root.height / 2;
+        // A corner tab rounds the one corner that faces the screen.
+        border-bottom-right-radius: control.kind == "tab" ? (control.label == "rewind" ? root.height / 2 : 0) : self.border-radius;
+        border-bottom-left-radius: control.kind == "tab" ? (control.label == "rewind" ? 0 : root.height / 2) : self.border-radius;
+        property <bool> icon: control.label == "rewind" || control.label == "fast-forward" || control.label == "pause";
+        if icon : Icon {
+            name: control.label;
+            size: root.height * (control.kind == "menu" ? 0.59 : 0.45);
+            tint: control.pressed ? #FFFFFF : root.ink;
+        }
+        if !icon : Text {
+            property <length> size: control.kind == "round" ? root.height * 0.36 : root.height * 0.375;
+            text: control.kind == "round" ? control.label : control.label.to-uppercase();
+            color: control.pressed ? #FFFFFF : root.ink;
+            font-family: control.kind == "round" ? Theme.display-font : Theme.body-font;
             font-weight: 700;
-            font-size: control.kind == "round" ? root.height * 0.4 : root.height * 0.45;
+            font-size: size;
+            letter-spacing: control.kind == "round" ? 0 : size * 0.06;
         }
     }
 }
 
-component SlotTile inherits Rectangle {
+// A save slot (SaveStates.dc.html): its picture, or "Empty" ("Save here"
+// with a plus while saving to it), its name and when it was saved. While
+// loading, empty slots are dimmed.
+component SlotCard inherits Card {
     in property <SaveSlot> slot;
-    in property <bool> selected;
+    in property <bool> saving;
     callback clicked;
-    width: 160px;
-    height: (self.width - 20px) * 0.9 + 66px;
-    border-radius: 10px;
-    background: ta.has-hover && !selected ? #2c3039 : #22252d;
-    border-width: selected ? 3px : 0px;
-    border-color: #4f9dff;
-    animate border-width { duration: 100ms; }
-    img := Rectangle {
-        x: 10px; y: 10px;
-        width: parent.width - 20px;
-        height: self.width * 0.9;
-        background: #181a20;
-        border-radius: 4px;
-        Image {
-            width: parent.width; height: parent.height;
-            source: slot.thumb;
-            image-rendering: pixelated;
+    radius: 16px;
+    opacity: saving || slot.used ? 1 : 0.45;
+    VerticalLayout {
+        padding: 8px;
+        padding-bottom: 12px;
+        Rectangle {
+            height: (self.width) * 0.9;
+            border-radius: 10px;
+            background: Theme.trough;
+            border-width: 1px;
+            border-color: Theme.line;
+            clip: true;
+            if slot.used : Image {
+                width: parent.width;
+                height: parent.height;
+                source: slot.thumb;
+                image-rendering: pixelated;
+            }
+            if !slot.used : VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                if root.selected && root.saving : Icon {
+                    name: "plus";
+                    size: 28px;
+                    tint: Theme.orange;
+                    x: (parent.width - self.width) / 2;
+                }
+                Text {
+                    text: root.selected && root.saving ? "Save here" : "Empty";
+                    color: Theme.dim;
+                    font-size: 14px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                }
+            }
         }
-        if !slot.used : Text { text: "Empty"; color: #5c626e; font-size: 14px; }
+        Text {
+            text: slot.title;
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: slot.used ? slot.detail : root.selected && root.saving ? "Press A to save here" : " ";
+            color: Theme.muted;
+            font-size: 13px;
+            overflow: elide;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// The library with nothing to show: the first run (no folders yet), a
+// scan still looking, folders with no games, or a filter or search that
+// lets nothing through. What to do next, and the buttons to do it.
+component EmptyLibrary inherits VerticalLayout {
+    in property <string> status;          // Tessera's `library-status`
+    in property <bool> can-add;
+    in property <bool> can-open;
+    callback add-folder;
+    callback open-file;
+    property <bool> filtered: status == "No games match.";
+    property <bool> looking: status == "Looking for games…";
+    alignment: center;
+    spacing: 14px;
+    if !root.filtered : HorizontalLayout {
+        alignment: center;
+        Logo { size: 72px; }
     }
     Text {
-        x: 10px; y: img.y + img.height + 8px;
-        text: slot.title; color: white; font-size: 15px;
+        text: root.looking ? "Looking for games" : root.filtered ? "No games match" : "No games yet";
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-weight: 700;
+        font-size: 28px;
+        horizontal-alignment: center;
     }
     Text {
-        x: 10px; y: img.y + img.height + 28px;
-        width: parent.width - 20px;
-        text: slot.used ? slot.detail : ""; color: #9aa0ab; font-size: 12px; overflow: elide;
+        text: root.filtered ? "Try another filter, or fewer letters in the search." : root.status;
+        color: Theme.muted;
+        font-size: 15px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if !root.filtered && !root.looking && (root.can-add || root.can-open) : HorizontalLayout {
+        alignment: center;
+        spacing: 12px;
+        padding-top: 6px;
+        if root.can-add : Button { label: "Add game folder"; primary: true; clicked => { root.add-folder(); } }
+        if root.can-open : Button { label: "Open file"; clicked => { root.open-file(); } }
+    }
+}
+
+// --- The library (Main.dc.html, "Midnight Mosaic") ---------------------
+
+// A button in the library's top bar: "Open file", or a square icon button.
+component LibraryButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    callback clicked;
+    height: 44px;
+    min-width: 44px;
+    horizontal-stretch: 0;
+    border-radius: 12px;
+    background: ta.has-hover ? Theme.library-raised : Theme.library-surface;
+    border-width: 1px;
+    border-color: Theme.library-line;
+    HorizontalLayout {
+        padding-left: label == "" ? 0px : 16px;
+        padding-right: label == "" ? 0px : 16px;
+        alignment: center;
+        if root.icon != "" : Icon { name: root.icon; size: 20px; tint: Theme.library-text; y: (parent.height - self.height) / 2; }
+        if root.label != "" : Text {
+            text: root.label;
+            color: Theme.library-text;
+            font-weight: 500;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
-component Tile inherits Rectangle {
-    in property <Game> game;
-    in property <bool> selected;
+// A filter pill: All, Game Boy... The chosen one is white.
+component LibraryChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
     callback clicked;
-    width: 220px;
-    height: 236px;
-    border-radius: 12px;
-    background: ta.has-hover && !selected ? #2c3039 : #22252d;
-    border-width: selected ? 3px : 0px;
-    border-color: #4f9dff;
-    drop-shadow-blur: selected ? 24px : 0px;
-    drop-shadow-color: #4f9dff90;
-    animate drop-shadow-blur, border-width { duration: 120ms; }
-    img := Image {
-        x: 12px; y: 12px;
-        width: parent.width - 24px;
-        height: self.width * 0.9;
-        source: game.thumb;
-        image-rendering: pixelated;
-    }
-    Text {
-        x: 12px; y: img.y + img.height + 10px;
-        width: parent.width - 24px;
-        text: game.title; color: white; font-size: 17px; overflow: elide;
-    }
-    Text {
-        x: 12px; y: img.y + img.height + 34px;
-        text: game.system; color: #9aa0ab; font-size: 13px;
+    height: 36px;
+    horizontal-stretch: 0;
+    border-radius: self.height / 2;
+    background: on ? Theme.library-text : ta.has-hover ? Theme.library-raised : Theme.library-surface;
+    border-width: on ? 0px : 1px;
+    border-color: Theme.library-line;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: root.label;
+            color: root.on ? Theme.library-base : Theme.library-text;
+            font-weight: root.on ? 600 : 400;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Grid | List.
+component ViewToggle inherits Rectangle {
+    in property <int> view;
+    callback picked(int);
+    height: 44px;
+    horizontal-stretch: 0;
+    border-radius: 12px;
+    background: Theme.library-surface;
+    border-width: 1px;
+    border-color: Theme.library-line;
+    HorizontalLayout {
+        padding: 4px;
+        for label[i] in ["Grid", "List"] : Rectangle {
+            border-radius: 8px;
+            background: i == root.view ? Theme.library-text : transparent;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                Text {
+                    text: label;
+                    color: i == root.view ? Theme.library-base : Theme.library-muted;
+                    font-weight: i == root.view ? 600 : 500;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea { clicked => { root.picked(i); } }
+        }
+    }
+}
+
+// A game without a picture: a 5 × 4 mosaic in one of five hues, with the
+// game's initials on a dark tile in the middle.
+component Mosaic inherits Rectangle {
+    in property <int> index;            // the game's place in the list, for its hue and pattern
+    in property <string> monogram;
+    property <[{h: float, s: float}]> hues: [{h: 228, s: 70%}, {h: 172, s: 55%}, {h: 140, s: 45%}, {h: 262, s: 55%}, {h: 205, s: 60%}];
+    property <{h: float, s: float}> hue: hues[mod(index, 5)];
+    property <length> tile-w: (self.width - 6px - 4 * 3px) / 5;
+    property <length> tile-h: (self.height - 6px - 3 * 3px) / 4;
+    for k in 20 : Rectangle {
+        x: 3px + mod(k, 5) * (root.tile-w + 3px);
+        y: 3px + floor(k / 5) * (root.tile-h + 3px);
+        width: root.tile-w;
+        height: root.tile-h;
+        border-radius: 3px;
+        background: Theme.hsl(root.hue.h, root.hue.s, [22%, 30%, 38%, 46%][mod(k * 7 + root.index * 3 + floor(k / 4), 4)]);
+    }
+    if root.monogram != "" : Rectangle {
+        width: Theme.form-factor == 3 ? 44px : 64px;
+        height: self.width;
+        border-radius: self.width * 14 / 64;
+        background: Theme.library-base;
+        Text {
+            text: root.monogram;
+            color: Theme.library-text;
+            font-family: Theme.library-font;
+            font-weight: 700;
+            font-size: parent.width * 30 / 64;
+        }
+    }
+}
+
+// The system tag on a card: GB, GBC.
+component SystemTag inherits Rectangle {
+    in property <string> system;
+    property <string> code: Theme.system-code(system);
+    horizontal-stretch: 0;
+    width: tag.preferred-width;
+    height: tag.preferred-height;
+    border-radius: 6px;
+    background: code == "GBC" ? #2a2350 : #1d2a3f;
+    tag := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        Text {
+            text: root.code;
+            color: root.code == "GBC" ? #c7bdff : #a9c6ee;
+            font-weight: 600;
+            font-size: 12px;
+        }
+    }
+}
+
+// A game in the grid: the picture (or a mosaic), the title and its system.
+// The selected card grows 4% with a ring and a glow.
+component GameCard inherits Card {
+    in property <Game> game;
+    in property <bool> purple;         // one system's games (SystemGames.dc.html): the purple look
+    in property <string> monogram;     // the initials on its mosaic
+    in property <int> index;
+    property <string> code: Theme.system-code(game.system);
+    callback clicked;
+    grow: !purple;
+    radius: 16px;
+    fill: purple ? (root.selected ? Theme.selected : Theme.surface)
+        : root.selected ? Theme.library-raised : Theme.library-surface;
+    VerticalLayout {
+        padding: 8px;
+        padding-bottom: 10px;
+        Rectangle {
+            height: (self.width) * 0.9;
+            border-radius: 10px;
+            background: root.purple ? Theme.raised : Theme.library-raised;
+            clip: true;
+            if game.thumb.width > 0 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: game.thumb;
+                image-fit: cover;
+                image-rendering: pixelated;
+            }
+            // No picture: the system's hue as a gradient, with the initials.
+            if game.thumb.width == 0 && !root.purple : Mosaic { index: root.index; monogram: root.monogram; }
+            // One system's games: its hue, with the game's initials.
+            if game.thumb.width == 0 && root.purple : Placeholder {
+                hue: Theme.system-hue(root.code);
+                label: root.monogram;
+                label-size: Theme.form-factor == 3 ? 36px : 52px;
+            }
+        }
+        HorizontalLayout {
+            padding-top: 10px;
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 8px;
+            Text {
+                text: game.title;
+                color: root.purple ? Theme.text : Theme.library-text;
+                font-weight: 600;
+                font-size: Theme.form-factor == 3 ? 14px : 16px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            // 4:3 screens leave the title the room; one system's games need no tag.
+            if Theme.form-factor != 3 && !root.purple : SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// A game in the list: its thumbnail, the title (starred if a favorite),
+// its system (not inside a system, where they're all the same) and when it
+// was last played.
+component GameRow inherits Card {
+    in property <Game> game;
+    in property <bool> purple;
+    callback clicked;
+    lift: false;
+    radius: 12px;
+    fill: purple ? (root.selected ? Theme.selected : Theme.surface)
+        : root.selected ? Theme.library-raised : Theme.library-surface;
+    property <color> muted: purple ? Theme.muted : Theme.library-muted;
+    HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 16px;
+        spacing: 12px;
+        Rectangle {
+            width: 50px;
+            height: 44px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: Theme.trough;
+            clip: true;
+            if game.thumb.width > 0 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: game.thumb;
+                image-fit: cover;
+                image-rendering: pixelated;
+            }
+            if game.thumb.width == 0 : Placeholder {
+                hue: Theme.system-hue(Theme.system-code(game.system));
+                label: game.monogram;
+                label-size: 18px;
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 0;
+                max-width: self.preferred-width;
+                text: game.title;
+                color: root.purple ? Theme.text : Theme.library-text;
+                font-weight: 600;
+                font-size: 16px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if game.favorite : Icon { name: "star"; size: 14px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        // A column of its own, so GB and GBC line up.
+        if !root.purple : HorizontalLayout {
+            width: 44px;
+            alignment: start;
+            SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
+        }
+        Text {
+            width: Theme.form-factor == 3 ? 80px : 110px;
+            text: game.played;
+            color: root.muted;
+            font-size: 13px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// --- Button names (Settings › Button names) ------------------------------
+
+// The parts of a drawn controller, on a 320 × 200 grid scaled by `u` (the
+// card's width / 320): a pill, a face button and a stick.
+component PadPill inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> top;
+    in property <string> text;
+    height: 20 * u;
+    width: max(30 * u, label.preferred-width + 16 * u);
+    x: cx * u - self.width / 2;
+    y: top * u;
+    border-radius: self.height / 2;
+    background: Theme.glyph;
+    label := Text { text: root.text; color: Theme.glyph-text; font-family: Theme.body-font; font-weight: 700; font-size: 11 * root.u; }
+}
+
+component PadFace inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> cy;
+    in property <string> name;      // a Glyphs name: a letter or a "ps-" shape
+    in property <bool> primary;     // the confirm button, orange as in the hints
+    property <bool> shape: name == "ps-cross" || name == "ps-circle" || name == "ps-square" || name == "ps-triangle";
+    width: 30 * u;
+    height: self.width;
+    x: cx * u - self.width / 2;
+    y: cy * u - self.height / 2;
+    border-radius: self.width / 2;
+    background: primary ? Theme.orange : Theme.glyph;
+    if shape : Icon { name: root.name; size: 20 * root.u; tint: root.primary ? Theme.on-orange : Theme.glyph-text; }
+    if !shape : Text { text: root.name; color: root.primary ? Theme.on-orange : Theme.glyph-text; font-family: Theme.body-font; font-weight: 700; font-size: 15 * root.u; }
+}
+
+component PadStick inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> cy;
+    in property <string> text;
+    width: 38 * u;
+    height: self.width;
+    x: cx * u - self.width / 2;
+    y: cy * u - self.height / 2;
+    border-radius: self.width / 2;
+    background: Theme.surface;
+    border-width: 2px;
+    border-color: Theme.ring;
+    Rectangle {
+        width: 26 * root.u;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.glyph;
+        Text { text: root.text; color: Theme.glyph-text; font-family: Theme.body-font; font-weight: 700; font-size: 10 * root.u; }
+    }
+}
+
+// A choice of button names, as a drawn controller with its buttons' names
+// (`setting.choices[0]` is the Theme.glyphs it shows), its title and what
+// tells it apart. The chosen one (`choices[1]` is "on") has a check.
+component PadCard inherits Card {
+    in property <SettingRow> setting;
+    callback clicked;
+    property <string> glyphs: setting.choices.length > 0 ? setting.choices[0] : "xbox";
+    property <bool> chosen: setting.choices.length > 1 && setting.choices[1] == "on";
+    pure function n(button: string) -> string { Glyphs.name-for(glyphs, button, "") }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        art := Rectangle {
+            height: self.width * 200 / 320;
+            property <length> u: self.width / 320;
+            PadPill { u: art.u; cx: 62; top: 2; text: n("L2"); }
+            PadPill { u: art.u; cx: 258; top: 2; text: n("R2"); }
+            PadPill { u: art.u; cx: 62; top: 26; text: n("LB"); }
+            PadPill { u: art.u; cx: 258; top: 26; text: n("RB"); }
+            Path {
+                viewbox-width: 320;
+                viewbox-height: 200;
+                commands: "M 70 52 H 250 C 292 52 314 84 316 128 C 318 172 300 196 276 196 C 252 196 244 172 224 162 H 96 C 76 172 68 196 44 196 C 20 196 2 172 4 128 C 6 84 28 52 70 52 Z";
+                fill: Theme.trough;
+                stroke: Theme.ring;
+                stroke-width: 2px;
+            }
+            Path {
+                viewbox-width: 320;
+                viewbox-height: 200;
+                commands: "M 101 130 h 16 v 16 h 16 v 16 h -16 v 16 h -16 v -16 h -16 v -16 h 16 Z";
+                fill: Theme.glyph;
+            }
+            PadStick { u: art.u; cx: 64; cy: 96; text: n("L3"); }
+            PadStick { u: art.u; cx: 210; cy: 152; text: n("R3"); }
+            PadPill { u: art.u; cx: 160; top: 64; text: n("Menu"); }
+            PadPill { u: art.u; cx: 122; top: 98; text: n("Select"); }
+            PadPill { u: art.u; cx: 184; top: 98; text: n("Start"); }
+            PadFace { u: art.u; cx: 262; cy: 72; name: n("Y"); }
+            PadFace { u: art.u; cx: 234; cy: 100; name: n("X"); }
+            PadFace { u: art.u; cx: 290; cy: 100; name: n("B"); }
+            PadFace { u: art.u; cx: 262; cy: 128; name: n("A"); primary: true; }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.setting.label;
+                    color: Theme.text;
+                    font-family: Theme.body-font;
+                    font-weight: 700;
+                    font-size: 16px * Theme.scale;
+                    vertical-alignment: center;
+                }
+                if root.chosen : Icon { name: "check"; size: 18px * Theme.scale; tint: Theme.orange; y: (parent.height - self.height) / 2; }
+            }
+            Text {
+                text: root.setting.value;
+                color: Theme.muted;
+                font-family: Theme.body-font;
+                font-size: 13px * Theme.scale;
+                overflow: elide;
+            }
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// --- Settings (Settings.dc.html, SettingsSystem.dc.html) ---------------
+
+// One setting: its name and its control, by kind: a toggle, a segmented
+// choice, a ‹ value › stepper, a binding's chips, or the value alone (a row
+// that opens or acts on something, with a chevron when it has no value).
+// A system row (the Systems list) leads with the system's badge.
+component SettingCard inherits Card {
+    in property <SettingRow> setting;
+    in property <string> kind;
+    in property <[string]> choices;
+    in property <[BindChip]> chips;
+    in property <string> badge;          // a system's code, for the Systems list
+    callback clicked;                    // select the row
+    callback step(bool);                 // change it a step (or toggle, or act)
+    callback choose(int);                // a choice was tapped
+    callback set(float);                 // a slider's track was tapped or dragged (0-100)
+    radius: kind == "binding" ? 12px : 14px;
+    lift: false;
+    TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: root.badge != "" ? 14px : kind == "binding" ? 14px : 20px;
+        padding-right: 12px;
+        spacing: kind == "binding" ? 8px : 16px;
+        if root.badge != "" : Placeholder {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            hue: Theme.system-hue(root.badge);
+            label: root.badge;
+            label-size: 13px;
+            label-lightness: 66%;
+        }
+        Text {
+            text: setting.label;
+            color: Theme.text;
+            font-size: kind == "binding" ? 15px : 17px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if kind == "toggle" : Toggle {
+            on: setting.value == "On";
+            toggled => { root.step(true); }
+        }
+        if kind == "choice" : Segmented {
+            options: root.choices;
+            // The chosen one: the choice spelled as the value is.
+            selected: root.choices[0] == setting.value ? 0 : root.choices[1] == setting.value ? 1
+                : root.choices[2] == setting.value ? 2 : -1;
+            picked(c) => { root.choose(c); }
+        }
+        if kind == "step" : Stepper {
+            value: setting.value;
+            focused: root.selected;
+            step(forward) => { root.step(forward); }
+        }
+        if kind == "slider" : Slider {
+            value: setting.amount;
+            step(up) => { root.step(up); }
+            set(v) => { root.set(v); }
+        }
+        if kind == "binding" : HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 6px;
+            // Keys as keycaps (purple, a darker bottom edge), controller
+            // buttons as pills (blue): told apart by shape as well as color.
+            for chip in root.chips : Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: chip-text.preferred-width + (chip.sep ? 0px : chip.pad ? 20px : 16px);
+                height: 26px;
+                border-radius: chip.pad ? self.height / 2 : 7px;
+                background: chip.sep ? transparent : chip.pad ? #1F3350 : #140F29;
+                if !chip.sep : Rectangle {
+                    y: 0;
+                    height: chip.pad ? parent.height : parent.height - 2px;
+                    border-radius: parent.border-radius;
+                    background: chip.pad ? #1F3350 : Theme.raised;
+                }
+                chip-text := Text {
+                    y: 0;
+                    // Centered on the keycap's face, above its edge.
+                    height: chip.pad ? parent.height : parent.height - 2px;
+                    vertical-alignment: center;
+                    text: chip.text;
+                    color: chip.sep ? Theme.dim : chip.pad ? #A9C6EE : Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+            }
+        }
+        if kind == "" || kind == "button" : HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 6px;
+            Text {
+                text: setting.value;
+                color: Theme.help;
+                font-size: 15px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                max-width: 320px;
+            }
+            if setting.value == "" || root.badge != "" : Icon {
+                name: "chevron-right";
+                size: 18px;
+                tint: Theme.muted;
+                y: (parent.height - self.height) / 2;
+            }
+            TouchArea { clicked => { root.step(true); } }
+        }
+    }
+}
+
+// A column of a system's page, Options or Controls: its heading and rows,
+// the bindings two to a row. Only the column in use shows a selection.
+component SettingsColumn inherits Rectangle {
+    in property <string> heading;
+    in property <[SettingRow]> rows;
+    in property <int> bind-start: -1;    // the first binding row, -1 if none
+    in property <int> bind-count;
+    in property <int> selected: -1;      // -1 in the column not in use
+    callback row-clicked(int);
+    callback step(int, bool);
+    property <length> pitch: 64px;       // a row and the gap under it
+    property <length> bind-pitch: 56px;
+    property <length> top: heading == "" ? 0px : 36px;   // under the heading
+    // Where row i goes: bindings in two columns, the rest full width.
+    pure function row-y(i: int) -> length {
+        bind-start < 0 || i < bind-start ? i * pitch
+            : i < bind-start + bind-count ? bind-start * pitch + floor((i - bind-start) / 2) * bind-pitch
+            : bind-start * pitch + ceil(bind-count / 2) * bind-pitch + (i - bind-start - bind-count) * pitch
+    }
+    // The buttons ("New profile") come last in the rows, and show by the heading.
+    property <int> buttons: root.rows.length > 0 && root.rows[root.rows.length - 1].kind == "button"
+        ? (root.rows.length > 1 && root.rows[root.rows.length - 2].kind == "button" ? 2 : 1) : 0;
+    if root.heading != "" || root.buttons > 0 : HorizontalLayout {
+        x: 4px;
+        y: 0;
+        width: root.width - 8px;
+        height: 30px;
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.heading;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-weight: 600;
+            font-size: 20px;
+            vertical-alignment: center;
+        }
+        for row[i] in root.rows : Rectangle {
+            visible: row.kind == "button";
+            horizontal-stretch: 0;
+            width: self.visible ? b.preferred-width : 0px;
+            b := Button {
+                height: 34px;
+                y: (parent.height - self.height) / 2;
+                // "Press again to delete" while asking; else the button's name.
+                label: row.value == "Make" || row.value == "Delete" ? row.label : row.value;
+                selected: i == root.selected;
+                clicked => { root.step(i, true); }
+            }
+        }
+    }
+    list := Flickable {
+        y: root.top;
+        height: root.height - root.top;
+        content-height: root.row-y(root.rows.length - root.buttons) + root.pitch;
+        property <int> item: root.selected;
+        changed item => {
+            if self.item >= 0 {
+                let y = root.row-y(self.item);
+                if (y < -self.content-y) {
+                    self.content-y = -y;
+                } else if (y + root.pitch > -self.content-y + self.height) {
+                    self.content-y = -(y + root.pitch - self.height);
+                }
+            }
+        }
+        for row[i] in root.rows : SettingCard {
+            visible: row.kind != "button";
+            property <bool> bind: row.kind == "binding";
+            property <int> bi: i - root.bind-start;
+            x: 4px + (bind && mod(bi, 2) == 1 ? (list.width - 8px) / 2 + 4px : 0px);
+            y: root.row-y(i) + 4px;
+            width: bind ? (list.width - 8px) / 2 - 4px : list.width - 8px;
+            height: bind ? 48px : 56px;
+            setting: row;
+            kind: row.kind;
+            chips: row.chips;
+            selected: i == root.selected;
+            clicked => { root.row-clicked(i); }
+            step(forward) => { root.step(i, forward); }
+        }
+    }
 }
 
 export component App inherits Window {
-    title: "Tessera";
+    // The window's title: the game being played, then Tessera.
+    title: (screen == 1 || screen == 2) && game-title != "" ? game-title + " · Tessera" : "Tessera";
     in property <bool> borderless;        // no title bar or border (desktop)
     no-frame: borderless;
     preferred-width: 1280px;
     preferred-height: 800px;
     background: #14161b;
+    default-font-family: Theme.body-font;
 
     // --- Skin contract v1 (docs/skins.md) ------------------------------
-    out property <int> skin-contract: 1;
+    out property <int> skin-contract: 2;
+    // Where Tessera opens and where B goes back to: the systems, or every
+    // game ("library", as the Library skin has it).
+    in-out property <string> home: "systems";
+    // A skin built on this one draws its own library (the Library skin's
+    // sidebar) instead of this one's.
+    in-out property <bool> own-library: true;
     in property <[Game]> games;
     in property <int> selected;
     in property <int> screen;              // 0 library, 1 playing, 2 paused, 3 settings
@@ -185,12 +825,34 @@ export component App inherits Window {
     in property <length> frame-y;
     in property <length> frame-width;
     in property <length> frame-height;
-    in property <[string]> menu;
+    in property <[MenuEntry]> menu;
+    in property <[int]> system-counts;        // how many games each of `systems` holds
+    in property <[SystemCard]> system-cards;  // the systems screen's systems
+    in property <int> system-item;            // the focused one
+    in property <[string]> makers;            // its tabs: All, makers, Recently played
+    in property <int> maker;
+    in property <string> library-system;      // one system's games: its name; "" for every game
+    in property <string> library-system-detail; // "Nintendo · 6 games"
+    callback system-opened(int);
+    callback maker-clicked(int);
+    callback all-games-clicked;
+    in property <[Game]> tv-games;            // the TV home: the games played last, `detail` "Played 2 days ago"
+    in property <int> tv-item;                // the one in focus
+    callback tv-clicked(int);                 // a game of the row tapped, or -1 for Systems
+    in property <int> search-key;             // the search screen's on-screen key in focus
+    in property <string> search-scope;        // what it searches: "All systems", or a system
+    in property <bool> system-keyboard;       // search types with the system's keyboard: no on-screen keys
+    callback search-key-clicked(int);         // an on-screen key was tapped (40 Space, 41 Delete, 42 Clear, 43 Done)
+    callback search-scope-clicked;            // the scope button: the next scope
     in property <int> menu-item;
     in property <string> game-title;
-    in property <[string]> toasts;
+    in property <string> game-system;      // the game's system, as the library names it
+    in property <[Toast]> toasts;
     in property <string> stats;            // the frame-rate counter while on, else ""
-    out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 64px + 20px) / 240px));
+    in property <string> stats-fps;        // its parts: "60.0 fps" (or "Rewinding")
+    in property <string> stats-speed;      // "100%"
+    in property <bool> fast-forward;       // fast-forward is on
+    in-out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
     callback tile-clicked(int);
     callback menu-clicked(int);
     in property <string> library-status;  // what to do when there are no games
@@ -202,10 +864,13 @@ export component App inherits Window {
     in property <int> slot-item;
     in property <string> slot-action;     // "save" or "load" while the slots show, else ""
     callback slot-clicked(int);
+    callback slot-mode-clicked(string);    // the Save / Load switch: "save" or "load"
+    callback back-clicked;                 // the back button (the slots' "Pause menu")
     in property <[TouchControl]> touch-controls;  // the on-screen gamepad, in logical pixels
     in property <bool> touch-visible;     // show it (a touch shows it; keys or a controller hide it)
     in property <bool> touch-arranging;   // the player is arranging it, from the pause menu
     in property <bool> touch-speed-buttons; // the rewind and fast-forward buttons are on
+    in property <float> touch-opacity: 0.14; // how opaque the gamepad is drawn, 0.1-0.6
     callback touch-arrange(string);       // "smaller", "larger", "speed" (rewind and fast-forward on or off), "reset" or "done"
     in property <int> library-view;       // 0 grid, 1 list
     callback view-clicked(int);
@@ -227,144 +892,865 @@ export component App inherits Window {
     callback settings-page-clicked(int);
     callback settings-row-clicked(int);         // a setting was tapped or clicked: select it
     callback settings-step(int, bool);          // change a setting a step forward (true) or back
+    callback settings-choice(int, int);         // a "choice" row's choice was tapped
+    callback settings-set(int, float);          // a "slider" row's track was tapped or dragged (0-100)
+    in property <string> settings-title;        // a page opened from a row: "Game Boy", "Folders"; "" on the tabs' pages
+    in property <string> settings-subtitle;     // "Settings · playing Tetris"
+    in property <string> settings-back-label;   // what Back goes back to: "Systems", "Back"
+    in property <int> settings-section;         // a system's page: 0 options, 1 controls; -1 elsewhere
+    callback settings-section-clicked(int);     // the Options | Controls switch
+    in property <int> settings-bind-start;      // the first "binding" row, -1 if none
+    in property <int> settings-bind-count;
+    // A system's page: the column not in use (options or controls), to draw beside it.
+    in property <[SettingRow]> settings-other-rows;
+    in property <int> settings-other-bind-start;
+    in property <int> settings-other-bind-count;
+    callback settings-other-row-clicked(int);   // a row of that column was tapped
     callback settings-back-clicked;
     // --------------------------------------------------------------------
 
-    if screen == 0 : VerticalLayout {
-        padding: 32px;
-        spacing: 16px;
-        HorizontalLayout {
-            spacing: 12px;
-            Text { text: "Library"; font-size: 28px; color: white; horizontal-stretch: 0; }
-            Text { text: games.length + " games"; font-size: 15px; color: #9aa0ab; vertical-alignment: center; horizontal-stretch: 0; }
-            Rectangle { horizontal-stretch: 1; }
-            Chip { label: "Grid"; on: library-view == 0; clicked => { root.view-clicked(0); } }
-            Chip { label: "List"; on: library-view == 1; clicked => { root.view-clicked(1); } }
-            if can-add-folders : Chip {
-                label: "Add folder";
-                clicked => { root.add-folder-clicked(); }
+    // The Video page, with a game to show at the chosen scaling.
+    property <bool> video-preview: settings-title == "" && settings-page < settings-pages.length
+        && settings-pages[settings-page] == "Video" && frame.width > 0
+        && settings-rows.length > 0 && settings-rows[0].label == "Scaling";
+    // A system's page with its options and controls side by side (not on 4:3).
+    property <bool> two-columns: settings-section >= 0 && Theme.form-factor != 3;
+    // The Hotkeys tab.
+    property <bool> hotkeys-page: settings-title == "" && settings-page < settings-pages.length
+        && settings-pages[settings-page] == "Hotkeys";
+    // The General, Video and Audio tabs: X puts a row back to its default.
+    property <bool> options-page: settings-title == "" && settings-page < settings-pages.length
+        && (settings-pages[settings-page] == "General" || settings-pages[settings-page] == "Video"
+            || settings-pages[settings-page] == "Audio");
+    // The Button names tab: its rows are drawn controllers (kind "pad").
+    property <bool> button-names-page: settings-title == "" && settings-page < settings-pages.length
+        && settings-pages[settings-page] == "Button names";
+    // The Systems tab's list of systems.
+    property <bool> systems-tab: settings-title == "" && settings-page < settings-pages.length
+        && settings-pages[settings-page] == "Systems";
+
+    // General > Theme: dark, light, or the system's ("system").
+    in property <string> theme;
+    property <bool> want-light: theme == "light" || (theme == "system" && Palette.color-scheme == ColorScheme.light);
+    init => { Theme.light = want-light; }
+    changed want-light => { Theme.light = want-light; }
+
+    // The search screen's keys, as Tessera numbers them.
+    property <[string]> search-keys: ["1","2","3","4","5","6","7","8","9","0","q","w","e","r","t","y","u","i","o","p",
+        "a","s","d","f","g","h","j","k","l","'","z","x","c","v","b","n","m","-",".","&"];
+
+    // The library's hint colors, as everywhere else.
+    property <color> lib-glyph: Theme.glyph;
+    property <color> lib-label: Theme.muted;
+
+    // The library's spacing: tighter on 4:3 screens.
+    property <bool> lib-compact: Theme.form-factor == 3;
+    // A handheld (HandheldSystems.dc.html at 1.5×): bigger type, same layout.
+    property <bool> hh: Theme.form-factor == 1;
+    property <length> lib-pad: lib-compact ? 20px : 32px;
+    property <length> lib-gap: lib-compact ? 12px : 20px;
+
+    // The library (Main.dc.html): a top bar, the filter pills, the games as
+    // a grid of cards or a list, and the hints.
+    // Search (Search.dc.html): the field, the first results, and an
+    // on-screen keyboard for controllers. A keyboard types into the field.
+    if screen == 5 : Rectangle {
+        background: Theme.background;
+        VerticalLayout {
+            padding-left: root.lib-pad;
+            padding-right: root.lib-pad;
+            // 4:3 (not mocked): shorter field, results and keys so all of it
+            // fits in 480.
+            padding-top: root.lib-compact ? 12px : 24px;
+            padding-bottom: root.lib-compact ? 62px : root.hh ? 100px : 84px;
+            spacing: root.lib-compact ? 8px : root.hh ? 14px : 18px;
+            HorizontalLayout {
+                height: root.lib-compact ? 44px : 56px;
+                spacing: 16px;
+                Button { label: root.lib-compact ? "" : "Back"; icon: "chevron-left"; y: (parent.height - self.height) / 2; clicked => { root.back-clicked(); } }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 16px;
+                    background: Theme.surface;
+                    border-width: 2px;
+                    border-color: Theme.violet;
+                    HorizontalLayout {
+                        padding-left: root.lib-compact ? 14px : 20px;
+                        padding-right: root.lib-compact ? 14px : 20px;
+                        spacing: root.lib-compact ? 10px : 12px;
+                        Icon { name: "search"; size: root.lib-compact ? 18px : 22px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            query := TextInput {
+                                vertical-alignment: center;
+                                color: Theme.text;
+                                font-size: root.lib-compact ? 18px : root.hh ? 26px : 22px;
+                                font-weight: 600;
+                                // Follow Tessera's text. Take the keyboard while
+                                // shown on desktop (the one with files to open)
+                                // and with the system's keyboard (on Android,
+                                // focus raises it); with Tessera's keys on
+                                // Android, the field waits for a tap.
+                                property <string> wanted-text: root.search;
+                                init => {
+                                    self.text = root.search;
+                                    if root.can-open-files || root.system-keyboard { self.focus(); }
+                                }
+                                changed wanted-text => {
+                                    if self.text != self.wanted-text { self.text = self.wanted-text; }
+                                }
+                                edited => { root.search-edited(self.text); }
+                                accepted => { root.search-key-clicked(43); }
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 0;
+                            text: games.length == 1 ? "1 game" : games.length + " games";
+                            color: Theme.muted;
+                            font-size: root.hh ? 18px : 14px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if !root.lib-compact : Button {
+                    label: search-scope;
+                    icon: "chevron-down";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.search-scope-clicked(); }
+                }
             }
-            if can-open-files : Chip {
-                label: "Open file";
-                clicked => { root.open-file-clicked(); }
-            }
-            Chip { label: "Settings"; clicked => { root.settings-clicked(); } }
-        }
-        HorizontalLayout {
-            spacing: 12px;
-            // The search field. Tapping or clicking it starts a search; so
-            // does Y or "/". Tessera moves the keyboard in and out of it.
+            // The first results; Start or Done shows them all.
             Rectangle {
-                width: 260px;
-                border-radius: 8px;
-                background: field.has-focus ? #2c3039 : #22252d;
-                border-width: field.has-focus ? 2px : 0px;
-                border-color: #4f9dff;
-                field := TextInput {
-                    x: 12px;
-                    width: parent.width - 24px;
+                height: root.lib-compact ? 92px : 178px;
+                if games.length == 0 : Text {
+                    x: 0;
+                    text: "No games match. Try fewer letters.";
+                    color: Theme.muted;
+                    font-size: 16px;
                     vertical-alignment: center;
-                    color: white;
-                    font-size: 15px;
-                    // Follow Tessera: take the keyboard when a search starts,
-                    // give it back when it ends, show the search's text.
-                    property <bool> wanted: root.searching;
-                    property <string> wanted-text: root.search;
-                    init => {
-                        self.text = root.search;
-                        if root.searching { self.focus(); }
-                    }
-                    changed wanted => {
-                        if self.wanted { self.focus(); } else { self.clear-focus(); }
-                    }
-                    changed wanted-text => {
-                        if self.text != self.wanted-text { self.text = self.wanted-text; }
-                    }
-                    edited => { root.search-edited(self.text); }
-                    accepted => { root.search-done(); }
-                    changed has-focus => {
-                        if self.has-focus { root.search-clicked(); } else { root.search-done(); }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    // Only the cards shown exist: the library can hold thousands.
+                    for i in min(games.length, root.lib-compact ? 4 : 7) : Rectangle {
+                        property <Game> game: games[i];
+                        width: root.lib-compact ? 116px : 160px;
+                        border-radius: 16px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        VerticalLayout {
+                            padding: 8px;
+                            padding-bottom: 10px;
+                            Rectangle {
+                                height: root.lib-compact ? 56px : (parent.width - 16px) * 0.9;
+                                border-radius: 10px;
+                                clip: true;
+                                if game.thumb.width > 0 : Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: game.thumb;
+                                    image-fit: cover;
+                                    image-rendering: pixelated;
+                                }
+                                if game.thumb.width == 0 : Placeholder {
+                                    hue: Theme.system-hue(Theme.system-code(game.system));
+                                    label: game.monogram;
+                                    label-size: root.lib-compact ? 22px : 40px;
+                                }
+                            }
+                            Text { text: game.title; color: Theme.text; font-size: root.hh ? 18px : 15px; font-weight: 600; overflow: elide; }
+                            if !root.lib-compact : Text { text: game.system; color: Theme.muted; font-size: root.hh ? 16px : 13px; overflow: elide; }
+                        }
+                        TouchArea { clicked => { root.tile-clicked(i); } }
                     }
                 }
-                if field.text == "" && !field.has-focus : Text {
-                    x: 12px;
-                    vertical-alignment: center;
-                    text: "Search";
-                    color: #6c7280;
-                    font-size: 15px;
+            }
+            // The on-screen keyboard: ten keys a row, then Space, Delete,
+            // Clear and Done.
+            // Without the keys, the room they take (else every row is a fixed
+            // height and the window can be no taller than them).
+            if root.system-keyboard : Rectangle { }
+            // Not with the system's keyboard (General › Search keyboard).
+            if !root.system-keyboard : VerticalLayout {
+                alignment: start;
+                spacing: root.lib-compact ? 6px : 8px;
+                for row in 4 : HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for col in 10 : Rectangle {
+                        property <int> k: row * 10 + col;
+                        // Handhelds: bigger keys for thumbs and a 5-inch screen.
+                        width: root.hh ? 62px : 52px;
+                        height: root.lib-compact ? 40px : root.hh ? 56px : 48px;
+                        border-radius: 12px;
+                        background: k == search-key ? Theme.selected : Theme.surface;
+                        border-width: k == search-key ? Theme.ring-width : 1px;
+                        border-color: k == search-key ? Theme.focus : Theme.line;
+                        Text {
+                            text: root.search-keys[k];
+                            color: k == search-key ? Theme.selected-text : Theme.text;
+                            font-size: root.hh ? 22px : 18px;
+                            font-weight: 700;
+                        }
+                        TouchArea { clicked => { root.search-key-clicked(k); } }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for key[j] in [{ label: "Space", w: 232px }, { label: "Delete", w: 104px }, { label: "Clear", w: 104px }, { label: "Done", w: 136px }] : Rectangle {
+                        property <int> k: 40 + j;
+                        width: root.hh ? key.w * 1.2 : key.w;
+                        height: root.lib-compact ? 40px : root.hh ? 56px : 48px;
+                        border-radius: 12px;
+                        background: j == 3 ? Theme.violet : k == search-key ? Theme.selected : Theme.surface;
+                        border-width: k == search-key ? Theme.ring-width : j == 3 ? 0px : 1px;
+                        border-color: k == search-key ? Theme.focus : Theme.line;
+                        Text { text: key.label; color: j == 3 ? #FFFFFF : k == search-key ? Theme.selected-text : Theme.text; font-size: root.hh ? 18px : 15px; font-weight: 700; }
+                        TouchArea { clicked => { root.search-key-clicked(parent.k); } }
+                    }
                 }
             }
-            for s[i] in systems : Chip {
-                label: s;
-                on: i == system-filter;
-                clicked => { root.system-clicked(i); }
-            }
-            Rectangle { horizontal-stretch: 1; }
         }
-        // Only the rows on screen exist (ListView creates them as they
-        // scroll in), so libraries of thousands stay fast.
+        HintBar {
+            x: root.lib-pad;
+            y: parent.height - self.height - (root.lib-compact ? 10px : 20px);
+            width: parent.width - 2 * root.lib-pad;
+            height: 52px;
+            // A keyboard types straight in: no A to type with.
+            // The system's keyboard has its own keys: A goes to the results.
+            if Theme.glyphs != "keyboard" && !root.system-keyboard : Hint { button: "A"; label: "Type"; }
+            if !root.system-keyboard : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
+            if !root.system-keyboard : Hint { button: "Y"; key: "Space"; label: "Space"; }
+            Hint { button: "Start"; key: "Enter"; label: "Go to results"; }
+            if !root.lib-compact : Hint { button: "LB / RB"; label: "Scope"; }
+            Hint { button: "B"; label: "Back"; }
+            if !root.lib-compact && root.can-open-files : Text {
+                horizontal-stretch: 1;
+                text: "A keyboard types straight into the field.";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // The TV's home (TvHome.dc.html), drawn at 1920 × 1080 and scaled to
+    // the screen: the game in focus large over its picture, the games played
+    // last in a row under it, and Home | Systems | All games at the top.
+    if screen == 6 : Rectangle {
+        property <float> u: self.width / 1920px;
+        property <Game> hero: tv-item < tv-games.length ? tv-games[tv-item]
+            : { title: "", system: "", monogram: "", detail: "" };
+        background: Theme.base;
         Rectangle {
-            lv := ListView {
-                property <int> sel: root.selected;
-                property <length> row-h: library-view == 1 ? 52px : 256px;
-                property <int> rows: ceil(games.length / columns);
-                // No `animate content-y`: while it runs, Slint re-instantiates
-                // the rows ten times a frame (and logs "long callback/
-                // instantiation chain").
-                // Keep the selected row centred. Also on creation: the grid
-                // is rebuilt each time the library screen comes back.
-                function scroll-to-selected() {
-                    self.content-y = -clamp(floor(sel / columns) * row-h - (self.visible-height - row-h) / 2,
-                                             0px, max(0px, rows * row-h - self.visible-height));
-                }
-                init => { self.scroll-to-selected(); }
-                changed sel => { self.scroll-to-selected(); }
-                changed row-h => { self.scroll-to-selected(); }
-                for r in rows : Rectangle {
-                    height: lv.row-h;
-                    if library-view == 1 : Row {
-                        x: 8px;
-                        width: parent.width - 32px;
-                        height: parent.height - 4px;
-                        game: games[r];
-                        selected: r == root.selected;
-                        clicked => { root.tile-clicked(r); }
+            x: parent.width - self.width;
+            y: 0;
+            width: 820px * u;
+            height: 738px * u;
+            clip: true;
+            if hero.thumb.width > 0 : Image {
+                width: parent.width;
+                height: parent.height;
+                source: hero.thumb;
+                image-fit: cover;
+                image-rendering: pixelated;
+                opacity: 0.85;
+            }
+            if hero.thumb.width == 0 : Placeholder {
+                hue: Theme.system-hue(Theme.system-code(hero.system));
+                label: hero.monogram;
+                label-size: 280px * u;
+            }
+        }
+        Rectangle {
+            background: @linear-gradient(90deg, Theme.base 0%, Theme.base 42%, Theme.base.transparentize(0.2) 58%, Theme.base.transparentize(1) 80%);
+        }
+        Rectangle {
+            background: @linear-gradient(180deg, Theme.base.transparentize(0.4) 0%, Theme.base.transparentize(1) 30%, Theme.base.transparentize(1) 52%, Theme.base 70%);
+        }
+        VerticalLayout {
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
+            padding-left: 96px * u;
+            padding-top: 54px * u;
+            alignment: start;
+            HorizontalLayout {
+                height: 80px * u;
+                padding-right: 96px * u;
+                spacing: 48px * u;
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 18px * u;
+                    Logo { size: 56px * u; y: (parent.height - self.height) / 2; }
+                    Text {
+                        text: "TESSERA";
+                        color: Theme.text;
+                        font-family: Theme.display-font;
+                        font-weight: 700;
+                        font-size: 40px * u;
+                        letter-spacing: 1.6px * u;
+                        vertical-alignment: center;
                     }
-                    if library-view != 1 : Rectangle {
-                        for c in columns : Tile {
-                            property <int> i: r * columns + c;
-                            x: c * 240px + 8px;
-                            y: 8px;
-                            visible: i < games.length;
-                            game: games[i];
-                            selected: i == root.selected;
-                            clicked => { root.tile-clicked(i); }
+                }
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 12px * u;
+                    for tab[i] in ["Home", "Systems", "All games"] : Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 64px * u;
+                        width: tv-tab-text.preferred-width + 56px * u;
+                        border-radius: self.height / 2;
+                        background: i == 0 ? Theme.text : transparent;
+                        tv-tab-text := Text {
+                            text: tab;
+                            color: i == 0 ? Theme.base : Theme.help;
+                            font-size: 34px * u;
+                            font-weight: i == 0 ? 700 : 600;
+                        }
+                        TouchArea {
+                            clicked => {
+                                if (i == 1) { root.tv-clicked(-1); }
+                                if (i == 2) { root.all-games-clicked(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                for b[i] in ["search", "sliders"] : Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 72px * u;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: Theme.raised.transparentize(0.4);
+                    Icon { name: b; size: 32px * u; tint: Theme.text; }
+                    TouchArea {
+                        clicked => {
+                            if (i == 0) { root.search-clicked(); } else { root.settings-clicked(); }
                         }
                     }
                 }
             }
-            if games.length == 0 : Text {
-                x: 8px; y: 24px;
-                width: parent.width - 16px;
-                text: library-status;
-                color: #9aa0ab; font-size: 20px; wrap: word-wrap;
+            VerticalLayout {
+                height: 380px * u;
+                alignment: center;
+                spacing: 14px * u;
+                Text { text: hero.system; color: Theme.muted; font-size: 32px * u; font-weight: 600; }
+                Text {
+                    text: hero.title;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: 120px * u;
+                    overflow: elide;
+                    max-width: 1100px * u;
+                }
+                Text { text: hero.detail; color: Theme.orange; font-size: 34px * u; font-weight: 600; }
+                HorizontalLayout {
+                    padding-top: 18px * u;
+                    spacing: 40px * u;
+                    alignment: start;
+                    for h[i] in [{ b: "A", k: "", l: "Play" }, { b: "Y", k: "/", l: "Search" }, { b: "Menu", k: "", l: "Settings" }] : HorizontalLayout {
+                        // Only the controller's Guide button opens the settings here.
+                        visible: i != 2 || Theme.glyphs != "keyboard";
+                        spacing: 14px * u;
+                        // The controller in use's name for the button (Theme.glyphs).
+                        property <string> name: Glyphs.name(h.b, h.k);
+                        // A remote's OK button is A; a keyboard's Enter needs no "OK".
+                        property <string> ok: Theme.glyphs == "keyboard" ? "" : " · OK";
+                        property <bool> shape: name == "ps-cross" || name == "ps-circle" || name == "ps-square" || name == "ps-triangle";
+                        Rectangle {
+                            height: 56px * u;
+                            width: max(self.height, glyph.preferred-width + 36px * u);
+                            border-radius: self.height / 2;
+                            background: i == 0 ? Theme.orange : Theme.glyph;
+                            glyph := HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px * u;
+                                if shape : Icon { name: name; size: 30px * u; tint: i == 0 ? Theme.on-orange : Theme.glyph-text; y: (parent.height - self.height) / 2; }
+                                if !shape || (i == 0 && ok != "") : Text {
+                                    text: shape ? "· OK" : i == 0 ? name + ok : name;
+                                    color: i == 0 ? Theme.on-orange : Theme.glyph-text;
+                                    font-size: 26px * u;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Text { text: h.l; color: Theme.muted; font-size: 30px * u; font-weight: 500; vertical-alignment: center; }
+                    }
+                }
             }
-        }
-        HorizontalLayout {
-            spacing: 20px;
-            alignment: start;
-            if games.length > 0 : Hint { button: "A"; label: "Play"; }
-            Hint { button: "Y"; label: "Search"; }
-            Hint { button: "X"; label: "System"; }
-            Hint { button: "Select"; label: "Grid / list"; }
-            Hint { button: "L / R"; label: "Letter"; }
-            if games.length > 0 : Hint { button: "R2"; label: "Favourite"; }
-            if can-add-folders : Hint { button: "Start"; label: "Add folder"; }
-            if can-open-files : Hint { button: "O"; label: "Open file"; }
+            Text {
+                text: "Continue playing";
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-weight: 600;
+                font-size: 40px * u;
+                height: 82px * u;
+                vertical-alignment: center;
+            }
+            // The row runs off the right edge, keeping the game in focus in view.
+            row := Flickable {
+                height: 400px * u;
+                interactive: false;
+                property <length> pitch: 332px * u;
+                content-width: tv-games.length * pitch + 96px * u;
+                content-x: min(0px, max(self.width - self.content-width, -(tv-item - 2) * pitch));
+                for g[i] in tv-games : Card {
+                    x: i * row.pitch;
+                    y: 14px * u;
+                    width: 300px * u;
+                    height: 280px * u * 0.9 + 70px * u;
+                    selected: i == tv-item;
+                    VerticalLayout {
+                        padding: 10px * u;
+                        Rectangle {
+                            height: 280px * u * 0.9;
+                            border-radius: 16px * u;
+                            clip: true;
+                            if g.thumb.width > 0 : Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: g.thumb;
+                                image-fit: cover;
+                                image-rendering: pixelated;
+                            }
+                            if g.thumb.width == 0 : Placeholder {
+                                hue: Theme.system-hue(Theme.system-code(g.system));
+                                label: g.monogram;
+                                label-size: 80px * u;
+                            }
+                        }
+                        Text {
+                            text: g.title;
+                            color: i == tv-item ? Theme.selected-text : Theme.muted;
+                            font-size: 30px * u;
+                            font-weight: i == tv-item ? 700 : 500;
+                            overflow: elide;
+                            height: 50px * u;
+                            vertical-alignment: bottom;
+                        }
+                    }
+                    TouchArea { clicked => { root.tv-clicked(i); } }
+                }
+            }
         }
     }
 
-    if screen != 0 : Rectangle {
+    // The systems (Systems.dc.html): the home screen. The focused system
+    // large, with its maker, name, games and what was played on it last;
+    // the systems in a strip under it; maker tabs at the top.
+    if screen == 4 : Rectangle {
+        background: Theme.background;
+        property <SystemCard> hero: system-item < system-cards.length ? system-cards[system-item]
+            : { name: "", code: "", maker: "", count: "", recent: [] };
+        VerticalLayout {
+            padding-left: root.lib-pad;
+            padding-right: root.lib-pad;
+            padding-top: root.lib-compact ? 16px : 24px;
+            padding-bottom: root.lib-compact ? 76px : root.hh ? 100px : 84px;
+            spacing: root.lib-compact ? 10px : root.hh ? 18px : 22px;
+            HorizontalLayout {
+                height: 44px * Theme.scale;
+                spacing: 24px;
+                Wordmark { }
+                Tabs {
+                    horizontal-stretch: 1;
+                    options: makers;
+                    selected: maker;
+                    picked(i) => { root.maker-clicked(i); }
+                }
+                // Handhelds: icon buttons only, and no Open file.
+                Button { label: root.lib-compact || root.hh ? "" : "All games"; icon: "grid"; clicked => { root.all-games-clicked(); } }
+                if !root.lib-compact : Button { icon: "search"; clicked => { root.all-games-clicked(); root.search-clicked(); } }
+                if can-open-files && !root.lib-compact && !root.hh : Button { label: "Open file"; clicked => { root.open-file-clicked(); } }
+                Button { icon: "sliders"; clicked => { root.settings-clicked(); } }
+            }
+            HorizontalLayout {
+                height: root.lib-compact ? 118px : root.hh ? 266px : 260px;
+                spacing: root.lib-compact ? 24px : root.hh ? 43px : 36px;
+                alignment: start;
+                Placeholder {
+                    width: root.lib-compact ? 131px : root.hh ? 281px : 288px;
+                    border-radius: root.hh ? 21px : 18px;
+                    hue: Theme.system-hue(hero.code);
+                    label: hero.code;
+                    label-size: root.lib-compact ? 40px : root.hh ? 80px : 72px;
+                    drop-shadow-offset-y: 24px;
+                    drop-shadow-blur: 48px;
+                    drop-shadow-color: #000000aa;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: root.hh ? 3px : 6px;
+                    Text { text: hero.maker; color: Theme.muted; font-size: root.hh ? 21px : 14px; font-weight: 600; }
+                    Text {
+                        text: hero.name;
+                        color: Theme.text;
+                        font-family: Theme.display-font;
+                        font-weight: 700;
+                        font-size: root.lib-compact ? 32px : root.hh ? 64px : 60px;
+                    }
+                    Text { text: hero.count; color: Theme.orange; font-size: root.hh ? 27px : 17px; font-weight: root.hh ? 700 : 600; }
+                    if !root.lib-compact : Rectangle { height: root.hh ? 6px : 10px; }
+                    if !root.lib-compact : Text {
+                        text: hero.recent.length > 0 ? "Recently played" : "Nothing played yet";
+                        color: Theme.muted;
+                        font-size: root.hh ? 20px : 13px;
+                        font-weight: 600;
+                    }
+                    if !root.lib-compact : HorizontalLayout {
+                        height: 86px;
+                        spacing: 10px;
+                        alignment: start;
+                        for picture in hero.recent : Rectangle {
+                            width: 96px;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.ring;
+                            clip: true;
+                            background: Theme.raised;
+                            if picture.width > 0 : Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: picture;
+                                image-fit: cover;
+                                image-rendering: pixelated;
+                            }
+                            if picture.width == 0 : Placeholder { hue: Theme.system-hue(hero.code); }
+                        }
+                    }
+                }
+            }
+            // The handheld board has no heading: its cards need the room.
+            if !root.hh : HorizontalLayout {
+                height: 24px;
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: "Systems";
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 600;
+                    font-size: 20px;
+                    vertical-alignment: center;
+                }
+                Text { text: system-cards.length; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+            }
+            // The strip scrolls sideways, keeping the focused system in view,
+            // and runs off the right edge.
+            strip := Flickable {
+                vertical-stretch: 1;
+                property <length> card-w: root.lib-compact ? 120px : root.hh ? 176px : 184px;
+                // Handhelds: wider than tall, as the board draws them.
+                property <length> art-h: root.hh ? 87px : (card-w - 16px) * 0.75;
+                property <length> pitch: card-w + 16px;
+                content-width: system-cards.length * pitch + 16px;
+                property <int> item: system-item;
+                changed item => {
+                    let x = 8px + self.item * pitch;
+                    if (x < -self.content-x) {
+                        self.content-x = -x + 8px;
+                    } else if (x + pitch > -self.content-x + self.width) {
+                        self.content-x = -(x + pitch - self.width);
+                    }
+                }
+                for card[i] in system-cards : Card {
+                    x: 8px + i * strip.pitch;
+                    y: 10px;
+                    width: strip.card-w;
+                    height: strip.art-h + (root.hh ? 74px : 66px);
+                    selected: i == system-item;
+                    VerticalLayout {
+                        padding: 8px;
+                        padding-bottom: 10px;
+                        Placeholder {
+                            height: strip.art-h;
+                            border-radius: root.hh ? 9px : 10px;
+                            hue: Theme.system-hue(card.code);
+                            label: card.code;
+                            label-size: root.lib-compact ? 20px : root.hh ? 29px : 30px;
+                        }
+                        Text {
+                            text: card.name;
+                            color: Theme.text;
+                            font-size: root.hh ? 20px : 15px;
+                            font-weight: root.hh ? 700 : 600;
+                            overflow: elide;
+                        }
+                        Text { text: card.count; color: Theme.muted; font-size: root.hh ? 19px : 13px; }
+                    }
+                    TouchArea { clicked => { root.system-opened(i); } }
+                }
+            }
+        }
+        HintBar {
+            x: root.lib-pad;
+            y: parent.height - self.height - 20px;
+            width: parent.width - 2 * root.lib-pad;
+            height: 52px;
+            Hint { button: "A"; label: "Open"; }
+            Hint { button: "LB / RB"; label: "Maker"; }
+            Hint { button: "X"; key: "F"; label: "All games"; }
+            Hint { button: "Y"; key: "/"; label: "Search"; }
+            // O is a key: its hint shows only to the keyboard.
+            if can-open-files && !root.lib-compact && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
+            if !root.lib-compact && Theme.glyphs != "keyboard" : Hint { button: "Start"; label: "Settings"; }
+            if Theme.form-factor == 2 : Hint { button: "B"; label: "Home"; }
+        }
+    }
+
+    // One system's games (SystemGames.dc.html) are the library limited to
+    // it, in the purple look with its own heading and filter tabs.
+    if screen == 0 && own-library : Rectangle {
+        property <bool> one-system: library-system != "";
+        background: Theme.background;
+        VerticalLayout {
+            padding-left: root.lib-pad;
+            padding-right: root.lib-pad;
+            padding-top: root.lib-compact ? 16px : 24px;
+            padding-bottom: 20px;
+            spacing: 16px;
+            if parent.one-system : HorizontalLayout {
+                height: 44px;
+                spacing: 18px;
+                Button { label: root.lib-compact ? "" : "Systems"; icon: "chevron-left"; clicked => { root.back-clicked(); } }
+                Placeholder {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 10px;
+                    hue: Theme.system-hue(Theme.system-code(library-system));
+                    label: Theme.system-code(library-system);
+                    label-size: 15px;
+                    label-lightness: 66%;
+                }
+                Text {
+                    horizontal-stretch: 0;
+                    text: library-system;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: root.lib-compact ? 24px : 32px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: library-system-detail;
+                    color: Theme.muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button { icon: "search"; clicked => { root.search-clicked(); } }
+                Button { icon: library-view == 0 ? "list" : "grid"; clicked => { root.view-clicked(library-view == 0 ? 1 : 0); } }
+                if !root.lib-compact : Button { icon: "sliders"; clicked => { root.settings-clicked(); } }
+            }
+            if parent.one-system : Tabs {
+                options: systems;
+                selected: system-filter;
+                picked(i) => { root.system-clicked(i); }
+            }
+            if !parent.one-system : HorizontalLayout {
+                height: 44px;
+                spacing: root.lib-compact ? 12px : 20px;
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 10px;
+                    Logo { size: 32px; y: (parent.height - self.height) / 2; }
+                    if !root.lib-compact : Text {
+                        text: "tessera";
+                        color: Theme.library-text;
+                        font-family: Theme.library-font;
+                        font-weight: 700;
+                        font-size: 22px;
+                        letter-spacing: -0.44px;
+                        vertical-alignment: center;
+                    }
+                }
+                if !root.lib-compact : Rectangle {
+                    width: 1px;
+                    height: 24px;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.library-line;
+                }
+                Text {
+                    horizontal-stretch: 0;
+                    text: "Library";
+                    color: Theme.library-text;
+                    font-family: Theme.library-font;
+                    font-weight: 600;
+                    font-size: root.lib-compact ? 22px : 26px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 0;
+                    text: games.length == 1 ? "1 game" : games.length + " games";
+                    color: Theme.library-muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                // The search field. Tapping or clicking it starts a search; so
+                // does Y or "/". Tessera moves the keyboard in and out of it.
+                Rectangle {
+                    width: root.lib-compact ? 150px : 260px;
+                    border-radius: 12px;
+                    background: Theme.library-surface;
+                    border-width: field.has-focus ? 2px : 1px;
+                    border-color: field.has-focus ? Theme.focus : Theme.library-line;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        Icon { name: "search"; size: 18px; tint: Theme.library-muted; y: (parent.height - self.height) / 2; }
+                        Rectangle {
+                            field := TextInput {
+                                vertical-alignment: center;
+                                color: Theme.library-text;
+                                font-size: 15px;
+                                // Follow Tessera: take the keyboard when a search
+                                // starts, give it back when it ends, show the
+                                // search's text.
+                                property <bool> wanted: root.searching;
+                                property <string> wanted-text: root.search;
+                                init => {
+                                    self.text = root.search;
+                                    if root.searching { self.focus(); }
+                                }
+                                changed wanted => {
+                                    if self.wanted { self.focus(); } else { self.clear-focus(); }
+                                }
+                                changed wanted-text => {
+                                    if self.text != self.wanted-text { self.text = self.wanted-text; }
+                                }
+                                edited => { root.search-edited(self.text); }
+                                accepted => { root.search-done(); }
+                                changed has-focus => {
+                                    if self.has-focus { root.search-clicked(); } else { root.search-done(); }
+                                }
+                            }
+                            if field.text == "" && !field.has-focus : Text {
+                                x: 0;
+                                vertical-alignment: center;
+                                text: "Search";
+                                color: Theme.library-muted;
+                                font-size: 15px;
+                            }
+                        }
+                    }
+                }
+                ViewToggle { view: library-view; picked(i) => { root.view-clicked(i); } }
+                if can-add-folders : LibraryButton {
+                    label: "Add folder";
+                    clicked => { root.add-folder-clicked(); }
+                }
+                if can-open-files && !root.lib-compact : LibraryButton {
+                    label: "Open file";
+                    clicked => { root.open-file-clicked(); }
+                }
+                LibraryButton { icon: "gear"; clicked => { root.settings-clicked(); } }
+            }
+            if !parent.one-system : HorizontalLayout {
+                height: 36px;
+                spacing: 10px;
+                alignment: start;
+                for s[i] in systems : LibraryChip {
+                    label: s;
+                    on: i == system-filter;
+                    clicked => { root.system-clicked(i); }
+                }
+            }
+            // Only the rows on screen exist (ListView creates them as they
+            // scroll in), so libraries of thousands stay fast.
+            Rectangle {
+                lv := ListView {
+                    property <int> sel: root.selected;
+                    // Room at the sides for the selected card's growth and glow, and the scrollbar.
+                    property <length> inset: 10px;
+                    // From the window's width, not the list's: the list has none in
+                    // its first layout, and tiny rows then make it create them all.
+                    property <length> card-w: max(100px, (root.width - 2 * root.lib-pad - 2 * inset - (columns - 1) * root.lib-gap) / columns);
+                    property <length> row-h: library-view == 1 ? 66px : (card-w - 16px) * 0.9 + 50px + root.lib-gap;
+                    property <int> rows: ceil(games.length / columns);
+                    // No `animate content-y`: while it runs, Slint re-instantiates
+                    // the rows ten times a frame (and logs "long callback/
+                    // instantiation chain").
+                    // Keep the selected row centered. Also on creation: the grid
+                    // is rebuilt each time the library screen comes back.
+                    function scroll-to-selected() {
+                        self.content-y = -clamp(floor(sel / columns) * row-h - (self.visible-height - row-h) / 2,
+                                                 0px, max(0px, rows * row-h - self.visible-height));
+                    }
+                    init => { self.scroll-to-selected(); }
+                    changed sel => { self.scroll-to-selected(); }
+                    changed row-h => { self.scroll-to-selected(); }
+                    // Switching grid and list changes the content's height
+                    // after row-h: scroll again once it has, or the list
+                    // clamps the scroll to the old height and loses the
+                    // selection.
+                    changed viewport-height => { self.scroll-to-selected(); }
+                    for r in rows : Rectangle {
+                        height: lv.row-h;
+                        if library-view == 1 : GameRow {
+                            x: lv.inset;
+                            y: 5px;
+                            width: parent.width - 2 * lv.inset;
+                            height: parent.height - 10px;
+                            game: games[r];
+                            purple: library-system != "";
+                            selected: r == root.selected;
+                            clicked => { root.tile-clicked(r); }
+                        }
+                        if library-view != 1 : Rectangle {
+                            for c in columns : GameCard {
+                                property <int> i: r * columns + c;
+                                x: lv.inset + c * (lv.card-w + root.lib-gap);
+                                y: root.lib-gap / 2;
+                                width: lv.card-w;
+                                height: parent.height - root.lib-gap;
+                                visible: i < games.length;
+                                game: games[i];
+                                purple: library-system != "";
+                                monogram: games[i].monogram;
+                                index: i;
+                                selected: i == root.selected;
+                                clicked => { root.tile-clicked(i); }
+                            }
+                        }
+                    }
+                }
+                if games.length == 0 : EmptyLibrary {
+                    status: library-status;
+                    can-add: can-add-folders;
+                    can-open: can-open-files;
+                    add-folder => { root.add-folder-clicked(); }
+                    open-file => { root.open-file-clicked(); }
+                }
+            }
+            HorizontalLayout {
+                height: 44px;
+                spacing: 22px;
+                alignment: start;
+                if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                Hint { button: "Y"; key: "/"; label: "Search"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                // Only what does something: no filter choices or games, no hint.
+                if systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact && !root.hh : Hint { button: "L / R"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if can-add-folders && Theme.glyphs != "keyboard" && !root.hh : Hint { button: "Start"; label: "Add folder"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            }
+        }
+    }
+
+    if screen != 0 && screen != 4 && screen != 5 && screen != 6 : Rectangle {
         background: black;
         Image {
             x: frame-x;
@@ -377,37 +1763,44 @@ export component App inherits Window {
     }
 
     // Previewing a shader: the game, and the selected setting in a bar
-    // along the bottom.
+    // along the bottom, in the settings' look.
     if screen == 3 && settings-preview && settings-item < settings-rows.length : Rectangle {
         property <SettingRow> current: settings-rows[settings-item];
         x: 24px;
         width: parent.width - 48px;
         height: bar.preferred-height;
         y: parent.height - self.height - 24px;
-        background: #101216e8;
-        border-radius: 14px;
+        background: Theme.surface.transparentize(6%);
+        border-radius: 18px;
+        border-width: 1px;
+        border-color: Theme.ring;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000099;
         bar := VerticalLayout {
-            padding: 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 16px;
+            padding-bottom: 12px;
             spacing: 8px;
             HorizontalLayout {
-                spacing: 8px;
-                Text { text: current.label; color: white; font-size: 17px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                Rectangle {
-                    width: 40px;
-                    Text { width: 100%; height: 100%; text: "‹"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { clicked => { root.settings-step(settings-item, false); } }
+                spacing: 16px;
+                Text {
+                    text: current.label;
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
                 }
-                Text { width: 260px; text: current.value; color: #4f9dff; font-size: 17px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
-                Rectangle {
-                    width: 40px;
-                    Text { width: 100%; height: 100%; text: "›"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { clicked => { root.settings-step(settings-item, true); } }
+                Stepper {
+                    value: current.value;
+                    focused: true;
+                    step(forward) => { root.settings-step(settings-item, forward); }
                 }
             }
-            Text { text: settings-help; color: #9aa0ab; font-size: 15px; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: 24px;
-                alignment: start;
+            Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
+            HintBar {
                 Hint { button: "‹ ›"; label: "Change"; }
                 Hint { button: "Up / Down"; label: "Other settings"; }
                 Hint { button: "B"; label: "Back"; }
@@ -415,47 +1808,108 @@ export component App inherits Window {
         }
     }
 
+    // The pause menu (Pause.dc.html): a panel on the left with the game's
+    // picture, title and system, the menu and its hints, over the game
+    // darkened towards the panel, and a "Paused" pill.
     if screen == 2 && slot-action == "" && !touch-arranging : Rectangle {
-        background: #000000aa;
+        background: @linear-gradient(90deg, #110c22f2 0%, #110c22cc 35%, #110c2299 100%);
+        paused := StatusPill {
+            x: parent.width - self.width - 24px;
+            y: 24px;
+            width: self.preferred-width;
+            height: 40px;
+            text: "Paused";
+            icon: "pause";
+        }
         Rectangle {
             // Placed, not laid out: its rows size themselves from the
             // window, so the window mustn't size itself from it.
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: 408px;
-            height: menu-box.preferred-height;
-            background: #14161bf2;
-            border-radius: 16px;
-            border-width: 1px;
-            border-color: #ffffff14;
-            drop-shadow-blur: 40px;
+            x: 0;
+            y: 0;
+            width: min(420px, parent.width - 120px);
+            height: parent.height;
+            background: Theme.surface;
+            drop-shadow-offset-x: 24px;
+            drop-shadow-blur: 48px;
             drop-shadow-color: #00000099;
-            menu-box := VerticalLayout {
-                padding: 24px;
-                spacing: 4px;
-                Text { text: game-title; font-size: 28px; color: white; }
-                Text { text: "Paused"; font-size: 15px; color: #9aa0ab; }
-                Rectangle { height: 12px; }
-                for item[i] in menu : Rectangle {
-                    // Shorter rows in a short window, so the whole menu fits.
-                    height: clamp((root.height - 200px) / max(1, menu.length) - 4px, 26px, 44px);
-                    border-radius: 10px;
-                    background: i == menu-item ? #4f9dff : transparent;
-                    animate background { duration: 100ms; }
-                    Text {
-                        x: 16px;
-                        height: parent.height;
-                        vertical-alignment: center;
-                        text: item;
-                        color: i == menu-item ? white : #dcdcdc;
-                        font-size: min(18px, max(15px, self.height * 0.5));
-                    }
-                    TouchArea { clicked => { root.menu-clicked(i); } }
-                }
-                Rectangle { height: 8px; }
+            VerticalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                padding-top: 32px;
+                padding-bottom: 28px;
+                spacing: 26px;
                 HorizontalLayout {
-                    spacing: 20px;
-                    alignment: start;
+                    spacing: 16px;
+                    Rectangle {
+                        width: 96px;
+                        height: 86px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.ring;
+                        clip: true;
+                        background: black;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: frame;
+                            image-fit: cover;
+                            image-rendering: pixelated;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text {
+                            text: game-title;
+                            color: Theme.text;
+                            font-family: Theme.display-font;
+                            font-weight: 700;
+                            font-size: 30px;
+                            overflow: elide;
+                        }
+                        Text { text: game-system; color: Theme.muted; font-size: 14px; overflow: elide; }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    for item[i] in menu : Card {
+                        // Shorter rows in a short window, so the whole menu fits.
+                        height: clamp((root.height - 280px) / max(1, menu.length) - 6px, 30px, 52px);
+                        selected: i == menu-item;
+                        lift: false;
+                        edge: false;
+                        radius: 12px;
+                        fill: self.selected ? Theme.selected : transparent;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 14px;
+                            Icon {
+                                name: item.icon;
+                                size: 20px;
+                                tint: i == menu-item ? Theme.selected-text : Theme.menu-text;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: item.label;
+                                color: i == menu-item ? Theme.selected-text : Theme.menu-text;
+                                font-size: 17px;
+                                font-weight: i == menu-item ? 700 : 500;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: item.detail;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        TouchArea { clicked => { root.menu-clicked(i); } }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                HintBar {
                     Hint { button: "A"; label: "Select"; }
                     Hint { button: "B"; label: "Resume"; }
                 }
@@ -463,206 +1917,525 @@ export component App inherits Window {
         }
     }
 
+    // The save slots (SaveStates.dc.html): Save and Load switch with LB / RB
+    // or the switch at the top; ten slots, five across; the hints, with the
+    // latest notice ("Saved to slot 2") at the end of the bar.
     if screen == 2 && slot-action != "" : Rectangle {
-        background: #000000aa;
-        Rectangle {
-            // Placed, not laid out: its size follows the window's, so it
-            // mustn't also feed the window's size.
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: slots-box.preferred-width;
-            height: slots-box.preferred-height;
-            background: #14161bf2;
-            border-radius: 16px;
-            border-width: 1px;
-            border-color: #ffffff14;
-            drop-shadow-blur: 40px;
-            drop-shadow-color: #00000099;
-            // Tiles shrink to fit small screens: five across, two down,
-            // inside the panel's padding, title and hints.
-            property <length> tile-width: min(160px, (root.width - 48px - 48px - 48px) / 5, ((root.height - 48px - 48px - 36px - 24px - 36px) / 2 - 66px) / 0.9 + 20px);
-            slots-box := VerticalLayout {
-                x: 0; y: 0;
-                padding: 24px;
-                spacing: 12px;
-                Text { text: slot-action == "save" ? "Save state" : "Load state"; font-size: 28px; color: white; }
-                // Five across, as the skin contract fixes.
-                for row in [0, 1] : HorizontalLayout {
-                    spacing: 12px;
-                    for col in [0, 1, 2, 3, 4] : SlotTile {
-                        width: tile-width;
-                        slot: slots[row * 5 + col];
-                        selected: row * 5 + col == slot-item;
-                        clicked => { root.slot-clicked(row * 5 + col); }
-                    }
+        // Over the game, nearly opaque, in the theme's own background (its
+        // text and cards follow the theme).
+        background: Theme.light
+            ? @linear-gradient(180deg, #F6F4FBee 0%, #F1EEF8f2 55%, #ECE8F5f7 100%)
+            : @linear-gradient(180deg, #221846ee 0%, #140f29f2 55%, #110c22f7 100%);
+        property <bool> saving: slot-action == "save";
+        // Cards shrink to fit: five across, two down, between the top bar
+        // and the hints.
+        property <length> card-w: max(80px, min((self.width - 64px - 4 * 16px) / 5,
+            ((self.height - 24px - 44px - 22px - 16px - 100px) / 2 - 62px) / 0.9 + 16px));
+        VerticalLayout {
+            x: 32px;
+            y: 24px;
+            width: parent.width - 64px;
+            height: self.preferred-height;
+            spacing: 22px;
+            HorizontalLayout {
+                height: 44px;
+                spacing: 18px;
+                Button { label: "Pause menu"; icon: "chevron-left"; clicked => { root.back-clicked(); } }
+                Text {
+                    horizontal-stretch: 0;
+                    text: saving ? "Save state" : "Load state";
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: 32px;
+                    vertical-alignment: center;
                 }
-                HorizontalLayout {
-                    spacing: 20px;
-                    alignment: start;
-                    Hint { button: "A"; label: slot-action == "save" ? "Save here" : "Load"; }
-                    Hint { button: "B"; label: "Back"; }
+                Text {
+                    horizontal-stretch: 1;
+                    text: game-system == "" ? game-title : game-title + " · " + game-system;
+                    color: Theme.muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Hint { button: "LB"; spacing: 0; horizontal-stretch: 0; }
+                Segmented {
+                    options: ["Save", "Load"];
+                    selected: saving ? 0 : 1;
+                    picked(i) => { root.slot-mode-clicked(i == 0 ? "save" : "load"); }
+                }
+                Hint { button: "RB"; spacing: 0; horizontal-stretch: 0; }
+            }
+            // Five across, as the skin contract fixes.
+            for row in [0, 1] : HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+                for col in [0, 1, 2, 3, 4] : SlotCard {
+                    width: card-w;
+                    height: (card-w - 16px) * 0.9 + 62px;
+                    slot: slots[row * 5 + col];
+                    selected: row * 5 + col == slot-item;
+                    saving: saving;
+                    clicked => { root.slot-clicked(row * 5 + col); }
                 }
             }
+        }
+        HintBar {
+            x: 32px;
+            y: parent.height - self.height - 20px;
+            width: parent.width - 64px;
+            height: 52px;
+            Hint { button: "A"; label: saving ? "Save" : "Load"; }
+            Hint { button: "LB / RB"; label: "Save / load"; }
+            Hint { button: "B"; label: "Back"; }
+        }
+        if toasts.length > 0 : StatusPill {
+            x: parent.width - self.width - 32px;
+            y: parent.height - 20px - 44px + 8px;
+            width: self.preferred-width;
+            height: 36px;
+            text: toasts[toasts.length - 1].text;
+            icon: toasts[toasts.length - 1].icon;
         }
     }
 
     if touch-visible : Rectangle {
-        for c in touch-controls : TouchPad { control: c; }
+        for c in touch-controls : TouchPad { control: c; strength: root.touch-opacity; }
     }
 
+    // Settings (Settings.dc.html): Back and the title, the pages as tabs
+    // between LB and RB, the rows as cards with their controls, and the
+    // selected row's help beside them.
     if screen == 3 : Rectangle {
         // Hidden rather than removed while previewing, so the list keeps
         // its place.
         visible: !settings-preview;
-        background: #101216;
+        background: Theme.background;
+        property <length> row-pitch: 68px;
         VerticalLayout {
-            padding: 32px;
-            spacing: 12px;
+            padding-left: 32px;
+            padding-right: 32px;
+            padding-top: 24px;
+            padding-bottom: 84px;
+            spacing: 18px;
             HorizontalLayout {
-                spacing: 12px;
-                Text { text: "Settings"; font-size: 28px; color: white; horizontal-stretch: 0; }
-                Rectangle { horizontal-stretch: 1; }
-                Chip { label: "Back"; clicked => { root.settings-back-clicked(); } }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                for page[i] in settings-pages : Chip {
-                    label: page;
-                    on: i == settings-page;
-                    clicked => { root.settings-page-clicked(i); }
+                height: 44px * Theme.scale;   // the Back button's height
+                spacing: 16px;
+                Button {
+                    label: settings-back-label == "" ? "Back" : settings-back-label;
+                    icon: "chevron-left";
+                    clicked => { root.settings-back-clicked(); }
                 }
-            }
-            // The rows scroll, keeping the selected one in view.
-            rows := Flickable {
-                vertical-stretch: 1;
-                content-height: settings-rows.length * 52px;
-                property <int> item: settings-item;
-                changed item => {
-                    let top = self.item * 52px;
-                    if (top < -self.content-y) {
-                        self.content-y = -top;
-                    } else if (top + 48px > -self.content-y + self.height) {
-                        self.content-y = -(top + 48px - self.height);
-                    }
-                }
-                for row[i] in settings-rows : Rectangle {
-                    x: 0;
-                    y: i * 52px;
-                    width: rows.width;
-                    height: 48px;
+                if settings-section >= 0 : Placeholder {
+                    width: 44px;
+                    height: 44px;
                     border-radius: 10px;
-                    background: i == settings-item ? #262c38 : transparent;
-                    // The row selects; the value and its arrows change it.
-                    TouchArea { clicked => { root.settings-row-clicked(i); } }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 8px;
-                        Text {
-                            text: row.label;
-                            color: white;
-                            font-size: 17px;
+                    hue: Theme.system-hue(Theme.system-code(settings-title));
+                    label: Theme.system-code(settings-title);
+                    label-size: 15px;
+                    label-lightness: 66%;
+                }
+                Text {
+                    horizontal-stretch: 0;
+                    text: settings-title == "" ? "Settings" : settings-title;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: 32px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: settings-subtitle;
+                    color: Theme.muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if settings-section >= 0 && !root.two-columns : Hint { button: "Y"; key: "Tab"; spacing: 0; horizontal-stretch: 0; }
+                if settings-section >= 0 && !root.two-columns : Segmented {
+                    options: ["Options", "Controls"];
+                    selected: settings-section;
+                    picked(i) => { root.settings-section-clicked(i); }
+                }
+            }
+            Rectangle {
+                height: 44px * Theme.scale;   // the LB / RB glyphs'
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.rule; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    Hint { button: "LB"; spacing: 0; horizontal-stretch: 0; }
+                    Rectangle { width: 4px; }
+                    for page[i] in settings-pages : Rectangle {
+                        horizontal-stretch: 0;
+                        width: tab-text.preferred-width + 28px;
+                        tab-text := Text {
+                            text: page;
+                            color: i == settings-page ? Theme.text : Theme.muted;
+                            font-size: 15px;
+                            font-weight: i == settings-page ? 600 : 500;
                             vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
                         }
                         Rectangle {
-                            width: 40px;
-                            horizontal-stretch: 0;
-                            if row.steps : Text { width: 100%; height: 100%; text: "‹"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
-                            if row.steps : TouchArea { clicked => { root.settings-step(i, false); } }
+                            y: parent.height - 3px;
+                            height: 3px;
+                            background: i == settings-page ? Theme.orange : transparent;
                         }
-                        Rectangle {
-                            width: 260px;
-                            horizontal-stretch: 0;
+                        TouchArea { clicked => { root.settings-page-clicked(i); } }
+                    }
+                    Rectangle { width: 4px; }
+                    Hint { button: "RB"; spacing: 0; horizontal-stretch: 0; }
+                }
+            }
+            // A system's page on a wide screen: Options and Controls side by
+            // side, with the help under Options.
+            if root.two-columns : HorizontalLayout {
+                spacing: 28px;
+                VerticalLayout {
+                    // Equal halves, whatever the rows hold: no minimum from
+                    // their contents, which change as the selection moves.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+                    SettingsColumn {
+                        vertical-stretch: 1;
+                        heading: "Options";
+                        rows: settings-section == 0 ? settings-rows : settings-other-rows;
+                        selected: settings-section == 0 ? settings-item : -1;
+                        row-clicked(i) => {
+                            if settings-section == 0 { root.settings-row-clicked(i); } else { root.settings-other-row-clicked(i); }
+                        }
+                        step(i, forward) => {
+                            if settings-section == 0 { root.settings-step(i, forward); } else { root.settings-other-row-clicked(i); }
+                        }
+                    }
+                    Rectangle {
+                        height: help-col.preferred-height;
+                        border-radius: 16px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        help-col := VerticalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 6px;
                             Text {
-                                width: 100%;
-                                height: 100%;
-                                text: row.value;
-                                overflow: elide;
-                                color: i == settings-item ? #4f9dff : #dcdcdc;
-                                font-size: 17px;
-                                vertical-alignment: center;
-                                horizontal-alignment: center;
+                                text: settings-item < settings-rows.length ? settings-rows[settings-item].label : "";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                font-weight: 600;
                             }
-                            TouchArea { clicked => { root.settings-step(i, true); } }
+                            Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
                         }
-                        Rectangle {
-                            width: 40px;
+                    }
+                }
+                SettingsColumn {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    heading: "Controls";
+                    rows: settings-section == 1 ? settings-rows : settings-other-rows;
+                    bind-start: settings-section == 1 ? settings-bind-start : settings-other-bind-start;
+                    bind-count: settings-section == 1 ? settings-bind-count : settings-other-bind-count;
+                    selected: settings-section == 1 ? settings-item : -1;
+                    row-clicked(i) => {
+                        if settings-section == 1 { root.settings-row-clicked(i); } else { root.settings-other-row-clicked(i); }
+                    }
+                    step(i, forward) => {
+                        if settings-section == 1 { root.settings-step(i, forward); } else { root.settings-other-row-clicked(i); }
+                    }
+                }
+            }
+            // Hotkeys: two to a row, with what the selected one does in a bar
+            // under them.
+            if root.hotkeys-page && Theme.form-factor != 3 : VerticalLayout {
+                spacing: 12px;
+                SettingsColumn {
+                    vertical-stretch: 1;
+                    rows: settings-rows;
+                    bind-start: settings-bind-start;
+                    bind-count: settings-bind-count;
+                    selected: settings-item;
+                    row-clicked(i) => { root.settings-row-clicked(i); }
+                    step(i, forward) => { root.settings-step(i, forward); }
+                }
+                Rectangle {
+                    height: hotkey-help.preferred-height;
+                    border-radius: 16px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    hotkey-help := HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 14px;
+                        padding-bottom: 14px;
+                        spacing: 12px;
+                        Text {
                             horizontal-stretch: 0;
-                            if row.steps : Text { width: 100%; height: 100%; text: "›"; color: #9aa0ab; font-size: 24px; horizontal-alignment: center; vertical-alignment: center; }
-                            if row.steps : TouchArea { clicked => { root.settings-step(i, true); } }
+                            text: settings-item < settings-rows.length ? settings-rows[settings-item].label : "";
+                            color: Theme.text;
+                            font-size: 15px;
+                            font-weight: 600;
+                        }
+                        Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
+                    }
+                }
+            }
+            // Button names: its cards, two to a row (four on 4:3), as large
+            // as the page allows.
+            if root.button-names-page : VerticalLayout {
+                spacing: 14px;
+                Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
+                pads := Rectangle {
+                    vertical-stretch: 1;
+                    property <int> cols: Theme.form-factor == 3 ? 4 : 2;
+                    property <int> lines: Math.ceil(settings-rows.length / cols);
+                    property <length> gap: 16px;
+                    // A card is its drawing (5:8) plus 86 px of padding, title and caption.
+                    property <length> by-width: (self.width - (cols - 1) * gap) / cols;
+                    property <length> by-height: ((self.height - (lines - 1) * gap) / lines - 86px) / 0.625 + 32px;
+                    property <length> card-w: max(120px, min(by-width, by-height));
+                    property <length> card-h: (card-w - 32px) * 0.625 + 86px;
+                    property <length> left: (self.width - cols * card-w - (cols - 1) * gap) / 2;
+                    for row[i] in settings-rows : PadCard {
+                        x: pads.left + Math.mod(i, pads.cols) * (pads.card-w + pads.gap);
+                        y: Math.floor(i / pads.cols) * (pads.card-h + pads.gap);
+                        width: pads.card-w;
+                        height: pads.card-h;
+                        setting: row;
+                        selected: i == settings-item;
+                        clicked => { root.settings-step(i, true); }
+                    }
+                }
+            }
+            if !root.two-columns && !root.button-names-page && !(root.hotkeys-page && Theme.form-factor != 3) : HorizontalLayout {
+                spacing: 32px;
+                // The rows scroll, keeping the selected one in view.
+                rows := Flickable {
+                    horizontal-stretch: 1;
+                    content-height: settings-rows.length * row-pitch;
+                    property <int> item: settings-item;
+                    changed item => {
+                        let top = self.item * row-pitch;
+                        if (top < -self.content-y) {
+                            self.content-y = -top;
+                        } else if (top + row-pitch > -self.content-y + self.height) {
+                            self.content-y = -(top + row-pitch - self.height);
+                        }
+                    }
+                    for row[i] in settings-rows : SettingCard {
+                        x: 4px;
+                        y: i * row-pitch + 4px;
+                        width: rows.width - 8px;
+                        height: 60px;
+                        setting: row;
+                        kind: row.kind;
+                        choices: row.choices;
+                        chips: row.chips;
+                        badge: root.systems-tab ? Theme.system-code(row.label) : "";
+                        selected: i == settings-item;
+                        clicked => { root.settings-row-clicked(i); }
+                        step(forward) => { root.settings-step(i, forward); }
+                        choose(c) => { root.settings-choice(i, c); }
+                        set(v) => { root.settings-set(i, v); }
+                    }
+                }
+                // What the selected setting does; on the Video page, the game
+                // at the chosen scaling first.
+                Rectangle {
+                    width: 380px;
+                    border-radius: 18px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 10px;
+                        alignment: start;
+                        if root.video-preview : Text { text: "Preview"; color: Theme.muted; font-size: 13px; font-weight: 600; }
+                        if root.video-preview : Rectangle {
+                            height: 190px;
+                            border-radius: 10px;
+                            background: black;
+                            clip: true;
+                            property <string> scaling: settings-rows[0].value;
+                            // The game's shape, and the box's.
+                            property <float> ratio: frame.width / max(1, frame.height);
+                            property <length> fit-w: min(self.width, self.height * ratio);
+                            // Integer: the largest whole multiple of the game's
+                            // pixels that fits.
+                            // ponytail: the Game Boy's 144 lines (1× in 190 px); needs the native size once other systems come.
+                            property <length> integer-h: floor(self.height / 144px) * 144px;
+                            Image {
+                                source: frame;
+                                image-fit: fill;
+                                image-rendering: pixelated;
+                                width: parent.scaling == "Stretch" ? parent.width
+                                    : parent.scaling == "Fit" ? parent.fit-w
+                                    : parent.integer-h * parent.ratio;
+                                height: parent.scaling == "Stretch" ? parent.height : self.width / parent.ratio;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+                        // The Systems list: the system's maker over its name,
+                        // and its state under the help.
+                        if root.systems-tab : Text {
+                            text: Theme.system-maker(settings-item < settings-rows.length ? settings-rows[settings-item].label : "");
+                            color: Theme.muted;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: settings-item < settings-rows.length ? settings-rows[settings-item].label : "";
+                            color: Theme.text;
+                            font-family: Theme.display-font;
+                            font-weight: root.systems-tab ? 700 : 600;
+                            font-size: root.systems-tab ? 28px : 20px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: settings-help;
+                            color: Theme.help;
+                            font-size: 15px;
+                            wrap: word-wrap;
+                        }
+                        if root.systems-tab : Rectangle { height: 1px; background: Theme.rule; }
+                        if root.systems-tab : HorizontalLayout {
+                            Text { text: "Settings"; color: Theme.muted; font-size: 14px; horizontal-stretch: 1; }
+                            Text {
+                                text: settings-item < settings-rows.length ? settings-rows[settings-item].value : "";
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
                         }
                     }
                 }
             }
-            Text {
-                text: settings-help;
-                color: #9aa0ab;
-                font-size: 15px;
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
-                spacing: 20px;
-                alignment: start;
-                Hint { button: "A"; label: "Change"; }
-                Hint { button: "LB / RB"; label: "Pages"; }
-                Hint { button: "B"; label: "Back"; }
-            }
+        }
+        HintBar {
+            x: 32px;
+            y: parent.height - self.height - 20px;
+            width: parent.width - 64px;
+            height: 52px;
+            Hint { button: "A"; label: root.systems-tab ? "Open" : root.button-names-page ? "Choose" : "Change"; }
+            if settings-section >= 0 || root.hotkeys-page || root.options-page || root.button-names-page : Hint { button: "X"; key: "Del"; label: "Default"; }
+            if settings-section >= 0 : Hint { button: "Y"; key: "Tab"; label: settings-section == 0 ? "Controls" : "Options"; }
+            Hint { button: "LB / RB"; label: "Pages"; }
+            Hint { button: "B"; label: settings-back-label == "" ? "Back" : settings-back-label; }
         }
     }
 
+    // Arranging the gamepad: a bar in the toast's style over the paused
+    // game, with the buttons that resize it, make it fainter or bolder, turn
+    // rewind and fast-forward on or off, and put it back.
     if screen == 2 && touch-arranging : Rectangle {
         x: (root.width - self.width) / 2;
         y: 16px;
-        width: arrange-bar.preferred-width;
+        width: min(arrange-bar.preferred-width, root.width - 32px);
         height: arrange-bar.preferred-height;
-        background: #14161bf2;
-        border-radius: 12px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.ring;
+        border-radius: 16px;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000066;
         arrange-bar := VerticalLayout {
             padding: 12px;
-            spacing: 8px;
+            spacing: 10px;
             Text {
                 text: "Drag the controls where you want them";
-                color: #dcdcdc;
-                font-size: 15px;
+                color: Theme.text;
+                font-family: Theme.body-font;
+                font-weight: 600;
+                font-size: 14px;
                 horizontal-alignment: center;
             }
             HorizontalLayout {
                 spacing: 8px;
                 alignment: center;
-                Chip { label: "Smaller"; clicked => { root.touch-arrange("smaller"); } }
-                Chip { label: "Larger"; clicked => { root.touch-arrange("larger"); } }
-                Chip { label: "◀◀ ▶▶"; on: touch-speed-buttons; clicked => { root.touch-arrange("speed"); } }
-                Chip { label: "Reset"; clicked => { root.touch-arrange("reset"); } }
-                Chip { label: "Done"; on: true; clicked => { root.touch-arrange("done"); } }
+                Button { label: "Smaller"; clicked => { root.touch-arrange("smaller"); } }
+                Button { label: "Larger"; clicked => { root.touch-arrange("larger"); } }
+                Button { label: "Fainter"; clicked => { root.touch-arrange("fainter"); } }
+                Button { label: "Bolder"; clicked => { root.touch-arrange("bolder"); } }
+                Button { icon: "fast-forward"; label: touch-speed-buttons ? "On" : "Off"; selected: touch-speed-buttons; clicked => { root.touch-arrange("speed"); } }
+                Button { icon: "reset"; label: "Reset"; clicked => { root.touch-arrange("reset"); } }
+                Button { label: "Done"; primary: true; clicked => { root.touch-arrange("done"); } }
             }
         }
     }
 
+    // The frame-rate counter (PlayingFps.dc.html): a pill in the corner, over
+    // the black bars: a dot, the frame rate and the speed, orange with a
+    // fast-forward mark while fast-forwarding.
     if screen == 1 && stats != "" : Rectangle {
-        x: 12px;
-        y: 12px;
-        width: stats-text.preferred-width + 16px;
-        height: stats-text.preferred-height + 8px;
-        background: #000000a0;
-        border-radius: 6px;
-        stats-text := Text { x: 8px; y: 4px; text: stats; color: white; font-size: 14px; }
+        x: 16px;
+        // Under the gamepad's rewind tab and menu button when they're at the
+        // top (Tessera puts the menu button last).
+        property <TouchControl> menu: touch-controls[touch-controls.length - 1];
+        property <bool> under-pad: touch-visible && menu.kind == "menu" && menu.y * 1px < root.height / 2;
+        y: under-pad ? (menu.y + menu.height) * 1px + 12px : 16px;
+        width: fps-row.preferred-width;
+        height: 34px;
+        border-radius: 10px;
+        background: #110c22d9;
+        border-width: 1px;
+        border-color: Theme.ring;
+        fps-row := HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: fast-forward ? Theme.orange : Theme.ok;
+            }
+            Text {
+                // Steady width as the digits change.
+                min-width: 64px;
+                text: stats-fps != "" ? stats-fps : stats;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if stats-speed != "" : Text { text: "·"; color: Theme.dim; font-size: 14px; vertical-alignment: center; }
+            if stats-speed != "" : Text {
+                text: stats-speed;
+                color: fast-forward ? Theme.orange : Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if fast-forward : Icon {
+                name: "fast-forward";
+                size: 14px;
+                tint: Theme.orange;
+                y: (parent.height - self.height) / 2;
+            }
+        }
     }
 
-    VerticalLayout {
+    if !(screen == 2 && slot-action != "") : VerticalLayout {
+        // Over anything a skin built on this one adds.
+        z: 10;
         x: parent.width - self.width - 24px;
         y: 24px;
         width: 280px;
         height: self.preferred-height;
         spacing: 8px;
-        for t in toasts : Rectangle {
-            background: #000000c8;
-            border-radius: 8px;
-            HorizontalLayout {
-                padding: 12px;
-                Text { text: t; color: white; font-size: 15px; wrap: word-wrap; }
-            }
+        // Each with its icon: a check for something done, pause bars.
+        for t[i] in toasts : HorizontalLayout {
+            alignment: end;
+            StatusPill { text: t.text; icon: t.icon; }
         }
     }
 }
