@@ -2010,7 +2010,7 @@ export component App inherits Window {
             padding-bottom: 84px;
             spacing: 18px;
             HorizontalLayout {
-                height: 44px;
+                height: 44px * Theme.scale;   // the Back button's height
                 spacing: 16px;
                 Button {
                     label: settings-back-label == "" ? "Back" : settings-back-label;
@@ -2051,7 +2051,7 @@ export component App inherits Window {
                 }
             }
             Rectangle {
-                height: 44px;
+                height: 44px * Theme.scale;   // the LB / RB glyphs'
                 Rectangle { y: parent.height - 1px; height: 1px; background: Theme.rule; }
                 HorizontalLayout {
                     alignment: start;
