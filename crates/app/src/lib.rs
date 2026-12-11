@@ -1341,7 +1341,9 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
 
     let touched = update_touch(st, ui, &frame);
-    touch_hotkeys(st, &touched.hotkeys);
+    if touch_hotkeys(st, &touched.hotkeys) && st.screen == Screen::Playing {
+        pause(st, ui, now, &frame);
+    }
     st.pad = if st.screen == Screen::Playing {
         merge(pad, touched.state)
     } else {
@@ -1564,6 +1566,20 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
         "touch-speed-buttons",
         Value::Bool(st.config.general.touch_speed_buttons),
     );
+    let opacity = st
+        .session
+        .as_ref()
+        .and_then(|s| {
+            let size = ui.window().size().to_logical(ui.window().scale_factor());
+            st.config
+                .touch
+                .get(&touch_key(s, (size.width, size.height)))
+        })
+        .map_or(
+            tessera_session::config::TouchLayout::default().opacity,
+            |t| t.opacity,
+        );
+    skin::set_if_changed(ui, "touch-opacity", Value::Number(opacity.into()));
     let Some(session) = st.session.as_ref().filter(|_| shown) else {
         st.drag = None;
         return touch::Touched::default();
@@ -1592,7 +1608,7 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
     if relaid {
         st.touch_controls = touch::layout(session.info().buttons, screen, picture);
         if !st.config.general.touch_speed_buttons {
-            st.touch_controls.retain(|c| c.hotkey.is_none());
+            st.touch_controls.retain(|c| !touch::is_speed_button(c));
         }
         if let Some(arranged) = st.config.touch.get(&touch_key(session, screen)) {
             touch::arrange(
@@ -1641,20 +1657,30 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
 }
 
 /// Rewind and fast-forward held on the gamepad: tell the session when
-/// they start and stop, as the triggers do.
-fn touch_hotkeys(st: &mut State, held: &[Action]) {
+/// they start and stop, as the triggers do. True when the menu button was
+/// just pressed, to open the pause menu.
+fn touch_hotkeys(st: &mut State, held: &[Action]) -> bool {
     if held == st.touch_hotkeys.as_slice() {
-        return;
+        return false;
     }
+    let menu = held.contains(&Action::Quit) && !st.touch_hotkeys.contains(&Action::Quit);
     if let Some(s) = st.session.as_mut() {
-        for &a in st.touch_hotkeys.iter().filter(|a| !held.contains(a)) {
+        for &a in st
+            .touch_hotkeys
+            .iter()
+            .filter(|a| **a != Action::Quit && !held.contains(a))
+        {
             s.hotkey(a, false);
         }
-        for &a in held.iter().filter(|a| !st.touch_hotkeys.contains(a)) {
+        for &a in held
+            .iter()
+            .filter(|a| **a != Action::Quit && !st.touch_hotkeys.contains(a))
+        {
             s.hotkey(a, true);
         }
     }
     st.touch_hotkeys = held.to_vec();
+    menu
 }
 
 /// Where the arrangement for this game's system and the screen's shape is
@@ -1717,6 +1743,14 @@ fn arrange_touch(st: &mut State, what: &str, screen: (f32, f32)) {
             let arranged = st.config.touch.entry(key).or_default();
             let step = if what == "larger" { 1.1 } else { 1.0 / 1.1 };
             arranged.scale = (arranged.scale * step).clamp(0.6, 1.8);
+        }
+        "fainter" | "bolder" => {
+            let arranged = st.config.touch.entry(key).or_default();
+            let step = if what == "bolder" { 0.05 } else { -0.05 };
+            arranged.opacity = ((arranged.opacity + step) * 100.0)
+                .round()
+                .clamp(10.0, 60.0)
+                / 100.0;
         }
         "reset" => {
             st.config.touch.remove(&key);

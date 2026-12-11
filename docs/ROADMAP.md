@@ -189,7 +189,7 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [x] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in; LB / RB or the scope button pick the system
 - [x] New General settings: "Theme" (Dark, Light, System). "Start in" became the skin: Default opens on the systems, Library on every game (2026-12-10, docs/design/3.6-checklist.md); the empty library, error notices and window title restyled too
 - [ ] Scale per form factor: type and spacing tuned on the Retroid and a TV (`Theme.scale` is still 1; the layouts already change per form factor)
-- [ ] The Android touch controls restyled: the pressed control lights orange
+- [x] The Android touch controls restyled: the pressed control lights orange
 - [ ] Undecided: where Open file goes on handhelds and TV (hidden there for now, as is Borderless window). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
 - [ ] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
 

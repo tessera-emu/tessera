@@ -30,49 +30,75 @@ export struct Toast { text: string, icon: string }
 // and pictures of the games played on it last (up to three).
 export struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }
 
-component Chip inherits Rectangle {
-    in property <string> label;
-    in property <bool> on;
-    callback clicked;
-    border-radius: 8px;
-    background: on ? #4f9dff : ta.has-hover ? #3a4150 : #2c3039;
-    horizontal-stretch: 0;
-    HorizontalLayout {
-        padding-left: 14px; padding-right: 14px; padding-top: 6px; padding-bottom: 6px;
-        Text { text: label; color: white; font-size: 15px; vertical-alignment: center; }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// One on-screen control. Tessera lays them out and says what's pressed;
-// this only draws them.
+// One on-screen control (TouchControls.dc.html). Tessera lays them out and
+// says what's pressed; this only draws them: a faint light shape with a
+// thin ring, lit in the focus colour while pressed.
 component TouchPad inherits Rectangle {
     in property <TouchControl> control;
+    in property <float> strength: 0.14;   // how opaque, 0.1-0.6
     x: control.x * 1px;
     y: control.y * 1px;
     width: control.width * 1px;
     height: control.height * 1px;
-    property <color> idle: #ffffff2e;
-    property <color> lit: #4f9dffb0;
+    property <color> idle: #F1EEFC.with-alpha(strength);
+    property <color> idle-ring: #F1EEFC40;
+    property <color> lit: Theme.focus.with-alpha(0.6);
+    property <color> ink: #F1EEFCdd;
+    // The d-pad's arms are a third of it across; their outer corners round.
+    property <length> arm: root.width / 3;
+    property <length> corner: root.width * 0.077;
     if control.kind == "dpad" : Rectangle {
-        // A plus: two bars, and the arms held lit up.
-        Rectangle { x: 0; y: root.height / 3; width: root.width; height: root.height / 3; background: idle; border-radius: 8px; }
-        Rectangle { x: root.width / 3; y: 0; width: root.width / 3; height: root.height; background: idle; border-radius: 8px; }
-        if control.dx < 0 : Rectangle { x: 0; y: root.height / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
-        if control.dx > 0 : Rectangle { x: root.width * 2 / 3; y: root.height / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
-        if control.dy < 0 : Rectangle { x: root.width / 3; y: 0; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
-        if control.dy > 0 : Rectangle { x: root.width / 3; y: root.height * 2 / 3; width: root.width / 3; height: root.height / 3; background: lit; border-radius: 8px; }
+        Rectangle {
+            x: root.arm; y: root.arm; width: root.arm; height: root.arm;
+            background: #F1EEFC.with-alpha(root.strength * 0.85);
+        }
+        // Up, down, left, right; a diagonal lights two.
+        for arm[i] in [
+            { x: 1, y: 0, on: control.dy < 0, icon: "up" },
+            { x: 1, y: 2, on: control.dy > 0, icon: "down" },
+            { x: 0, y: 1, on: control.dx < 0, icon: "left" },
+            { x: 2, y: 1, on: control.dx > 0, icon: "right" },
+        ] : Rectangle {
+            x: root.arm * arm.x;
+            y: root.arm * arm.y;
+            width: root.arm;
+            height: root.arm;
+            background: arm.on ? root.lit : root.idle;
+            border-width: 2px;
+            border-color: arm.on ? Theme.focus : root.idle-ring;
+            border-top-left-radius: arm.y == 0 || arm.x == 0 ? root.corner : 0;
+            border-top-right-radius: arm.y == 0 || arm.x == 2 ? root.corner : 0;
+            border-bottom-left-radius: arm.y == 2 || arm.x == 0 ? root.corner : 0;
+            border-bottom-right-radius: arm.y == 2 || arm.x == 2 ? root.corner : 0;
+            Icon {
+                name: arm.icon;
+                size: root.width * 0.115;
+                colour: arm.on ? #FFFFFF : root.ink;
+            }
+        }
     }
     if control.kind != "dpad" : Rectangle {
-        background: control.pressed ? lit : idle;
-        border-radius: control.kind == "round" ? root.width / 2 : root.height / 2;
+        background: control.pressed ? root.lit : root.idle;
         border-width: 2px;
-        border-color: #ffffff40;
-        Text {
-            text: control.label;
-            color: #ffffffd0;
+        border-color: control.pressed ? Theme.focus : root.idle-ring;
+        border-radius: control.kind == "round" ? root.width / 2 : control.kind == "tab" ? 0 : root.height / 2;
+        // A corner tab rounds the one corner that faces the screen.
+        border-bottom-right-radius: control.kind == "tab" ? (control.label == "rewind" ? root.height / 2 : 0) : self.border-radius;
+        border-bottom-left-radius: control.kind == "tab" ? (control.label == "rewind" ? 0 : root.height / 2) : self.border-radius;
+        property <bool> icon: control.label == "rewind" || control.label == "fast-forward" || control.label == "pause";
+        if icon : Icon {
+            name: control.label;
+            size: root.height * (control.kind == "menu" ? 0.59 : 0.45);
+            colour: control.pressed ? #FFFFFF : root.ink;
+        }
+        if !icon : Text {
+            property <length> size: control.kind == "round" ? root.height * 0.36 : root.height * 0.375;
+            text: control.kind == "round" ? control.label : control.label.to-uppercase();
+            color: control.pressed ? #FFFFFF : root.ink;
+            font-family: control.kind == "round" ? Theme.display-font : Theme.body-font;
             font-weight: 700;
-            font-size: control.kind == "round" ? root.height * 0.4 : root.height * 0.45;
+            font-size: size;
+            letter-spacing: control.kind == "round" ? 0 : size * 0.06;
         }
     }
 }
@@ -671,6 +697,7 @@ export component App inherits Window {
     in property <bool> touch-visible;     // show it (a touch shows it; keys or a controller hide it)
     in property <bool> touch-arranging;   // the player is arranging it, from the pause menu
     in property <bool> touch-speed-buttons; // the rewind and fast-forward buttons are on
+    in property <float> touch-opacity: 0.14; // how opaque the gamepad is drawn, 0.1-0.6
     callback touch-arrange(string);       // "smaller", "larger", "speed" (rewind and fast-forward on or off), "reset" or "done"
     in property <int> library-view;       // 0 grid, 1 list
     callback view-clicked(int);
@@ -1768,7 +1795,7 @@ export component App inherits Window {
     }
 
     if touch-visible : Rectangle {
-        for c in touch-controls : TouchPad { control: c; }
+        for c in touch-controls : TouchPad { control: c; strength: root.touch-opacity; }
     }
 
     // Settings (Settings.dc.html): Back and the title, the pages as tabs
@@ -2073,30 +2100,41 @@ export component App inherits Window {
         }
     }
 
+    // Arranging the gamepad: a bar in the toast's style over the paused
+    // game, with the buttons that resize it, make it fainter or bolder, turn
+    // rewind and fast-forward on or off, and put it back.
     if screen == 2 && touch-arranging : Rectangle {
         x: (root.width - self.width) / 2;
         y: 16px;
-        width: arrange-bar.preferred-width;
+        width: min(arrange-bar.preferred-width, root.width - 32px);
         height: arrange-bar.preferred-height;
-        background: #14161bf2;
-        border-radius: 12px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.ring;
+        border-radius: 16px;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000066;
         arrange-bar := VerticalLayout {
             padding: 12px;
-            spacing: 8px;
+            spacing: 10px;
             Text {
                 text: "Drag the controls where you want them";
-                color: #dcdcdc;
-                font-size: 15px;
+                color: Theme.text;
+                font-family: Theme.body-font;
+                font-weight: 600;
+                font-size: 14px;
                 horizontal-alignment: center;
             }
             HorizontalLayout {
                 spacing: 8px;
                 alignment: center;
-                Chip { label: "Smaller"; clicked => { root.touch-arrange("smaller"); } }
-                Chip { label: "Larger"; clicked => { root.touch-arrange("larger"); } }
-                Chip { label: "◀◀ ▶▶"; on: touch-speed-buttons; clicked => { root.touch-arrange("speed"); } }
-                Chip { label: "Reset"; clicked => { root.touch-arrange("reset"); } }
-                Chip { label: "Done"; on: true; clicked => { root.touch-arrange("done"); } }
+                Button { label: "Smaller"; clicked => { root.touch-arrange("smaller"); } }
+                Button { label: "Larger"; clicked => { root.touch-arrange("larger"); } }
+                Button { label: "Fainter"; clicked => { root.touch-arrange("fainter"); } }
+                Button { label: "Bolder"; clicked => { root.touch-arrange("bolder"); } }
+                Button { icon: "fast-forward"; label: touch-speed-buttons ? "On" : "Off"; selected: touch-speed-buttons; clicked => { root.touch-arrange("speed"); } }
+                Button { icon: "reset"; label: "Reset"; clicked => { root.touch-arrange("reset"); } }
+                Button { label: "Done"; primary: true; clicked => { root.touch-arrange("done"); } }
             }
         }
     }
@@ -2106,7 +2144,11 @@ export component App inherits Window {
     // fast-forward mark while fast-forwarding.
     if screen == 1 && stats != "" : Rectangle {
         x: 16px;
-        y: 16px;
+        // Under the gamepad's rewind tab and menu button when they're at the
+        // top (Tessera puts the menu button last).
+        property <TouchControl> menu: touch-controls[touch-controls.length - 1];
+        property <bool> under-pad: touch-visible && menu.kind == "menu" && menu.y * 1px < root.height / 2;
+        y: under-pad ? (menu.y + menu.height) * 1px + 12px : 16px;
         width: fps-row.preferred-width;
         height: 34px;
         border-radius: 10px;

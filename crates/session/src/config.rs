@@ -99,11 +99,13 @@ pub struct TouchLayout {
     /// Controls moved from their default places, by name (`dpad`, or the
     /// button: `East`, `Start`...).
     pub moved: BTreeMap<String, [f32; 2]>,
+    /// How opaque the controls are drawn, 0.1 to 0.6.
+    pub opacity: f32,
 }
 
 impl Default for TouchLayout {
     fn default() -> Self {
-        Self { scale: 1.0, moved: BTreeMap::new() }
+        Self { scale: 1.0, moved: BTreeMap::new(), opacity: 0.14 }
     }
 }
 
