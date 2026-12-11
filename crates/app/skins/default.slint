@@ -841,6 +841,7 @@ export component App inherits Window {
     callback tv-clicked(int);                 // a game of the row tapped, or -1 for Systems
     in property <int> search-key;             // the search screen's on-screen key in focus
     in property <string> search-scope;        // what it searches: "All systems", or a system
+    in property <bool> system-keyboard;       // search types with the system's keyboard: no on-screen keys
     callback search-key-clicked(int);         // an on-screen key was tapped (40 Space, 41 Delete, 42 Clear, 43 Done)
     callback search-scope-clicked;            // the scope button: the next scope
     in property <int> menu-item;
@@ -958,11 +959,13 @@ export component App inherits Window {
         VerticalLayout {
             padding-left: root.lib-pad;
             padding-right: root.lib-pad;
-            padding-top: root.lib-compact ? 16px : 24px;
-            padding-bottom: 84px;
-            spacing: 18px;
+            // 4:3 (not mocked): shorter field, results and keys so all of it
+            // fits in 480.
+            padding-top: root.lib-compact ? 12px : 24px;
+            padding-bottom: root.lib-compact ? 62px : root.hh ? 100px : 84px;
+            spacing: root.lib-compact ? 8px : root.hh ? 14px : 18px;
             HorizontalLayout {
-                height: 56px;
+                height: root.lib-compact ? 44px : 56px;
                 spacing: 16px;
                 Button { label: root.lib-compact ? "" : "Back"; icon: "chevron-left"; y: (parent.height - self.height) / 2; clicked => { root.back-clicked(); } }
                 Rectangle {
@@ -972,26 +975,26 @@ export component App inherits Window {
                     border-width: 2px;
                     border-color: Theme.violet;
                     HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 20px;
-                        spacing: 12px;
-                        Icon { name: "search"; size: 22px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                        padding-left: root.lib-compact ? 14px : 20px;
+                        padding-right: root.lib-compact ? 14px : 20px;
+                        spacing: root.lib-compact ? 10px : 12px;
+                        Icon { name: "search"; size: root.lib-compact ? 18px : 22px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                         Rectangle {
                             horizontal-stretch: 1;
                             query := TextInput {
                                 vertical-alignment: center;
                                 color: Theme.text;
-                                font-size: 22px;
+                                font-size: root.lib-compact ? 18px : root.hh ? 26px : 22px;
                                 font-weight: 600;
-                                // Follow Tessera's text. On desktop (the one
-                                // with files to open), take the keyboard while
-                                // shown; on Android focus would open the
-                                // system's on-screen keyboard over the results,
-                                // so the field waits for a tap.
+                                // Follow Tessera's text. Take the keyboard while
+                                // shown on desktop (the one with files to open)
+                                // and with the system's keyboard (on Android,
+                                // focus raises it); with Tessera's keys on
+                                // Android, the field waits for a tap.
                                 property <string> wanted-text: root.search;
                                 init => {
                                     self.text = root.search;
-                                    if root.can-open-files { self.focus(); }
+                                    if root.can-open-files || root.system-keyboard { self.focus(); }
                                 }
                                 changed wanted-text => {
                                     if self.text != self.wanted-text { self.text = self.wanted-text; }
@@ -1004,7 +1007,7 @@ export component App inherits Window {
                             horizontal-stretch: 0;
                             text: games.length == 1 ? "1 game" : games.length + " games";
                             color: Theme.muted;
-                            font-size: 14px;
+                            font-size: root.hh ? 18px : 14px;
                             vertical-alignment: center;
                         }
                     }
@@ -1018,7 +1021,7 @@ export component App inherits Window {
             }
             // The first results; Start or Done shows them all.
             Rectangle {
-                height: root.lib-compact ? 130px : 178px;
+                height: root.lib-compact ? 92px : 178px;
                 if games.length == 0 : Text {
                     x: 0;
                     text: "No games match. Try fewer letters.";
@@ -1030,7 +1033,7 @@ export component App inherits Window {
                     spacing: 16px;
                     alignment: start;
                     // Only the cards shown exist: the library can hold thousands.
-                    for i in min(games.length, root.lib-compact ? 3 : 7) : Rectangle {
+                    for i in min(games.length, root.lib-compact ? 4 : 7) : Rectangle {
                         property <Game> game: games[i];
                         width: root.lib-compact ? 116px : 160px;
                         border-radius: 16px;
@@ -1041,7 +1044,7 @@ export component App inherits Window {
                             padding: 8px;
                             padding-bottom: 10px;
                             Rectangle {
-                                height: (parent.width - 16px) * 0.9;
+                                height: root.lib-compact ? 56px : (parent.width - 16px) * 0.9;
                                 border-radius: 10px;
                                 clip: true;
                                 if game.thumb.width > 0 : Image {
@@ -1054,11 +1057,11 @@ export component App inherits Window {
                                 if game.thumb.width == 0 : Placeholder {
                                     hue: Theme.system-hue(Theme.system-code(game.system));
                                     label: game.monogram;
-                                    label-size: root.lib-compact ? 28px : 40px;
+                                    label-size: root.lib-compact ? 22px : 40px;
                                 }
                             }
-                            Text { text: game.title; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
-                            Text { text: game.system; color: Theme.muted; font-size: 13px; overflow: elide; }
+                            Text { text: game.title; color: Theme.text; font-size: root.hh ? 18px : 15px; font-weight: 600; overflow: elide; }
+                            if !root.lib-compact : Text { text: game.system; color: Theme.muted; font-size: root.hh ? 16px : 13px; overflow: elide; }
                         }
                         TouchArea { clicked => { root.tile-clicked(i); } }
                     }
@@ -1066,16 +1069,21 @@ export component App inherits Window {
             }
             // The on-screen keyboard: ten keys a row, then Space, Delete,
             // Clear and Done.
-            VerticalLayout {
+            // Without the keys, the room they take (else every row is a fixed
+            // height and the window can be no taller than them).
+            if root.system-keyboard : Rectangle { }
+            // Not with the system's keyboard (General › Search keyboard).
+            if !root.system-keyboard : VerticalLayout {
                 alignment: start;
-                spacing: 8px;
+                spacing: root.lib-compact ? 6px : 8px;
                 for row in 4 : HorizontalLayout {
                     alignment: center;
                     spacing: 8px;
                     for col in 10 : Rectangle {
                         property <int> k: row * 10 + col;
-                        width: 52px;
-                        height: 48px;
+                        // Handhelds: bigger keys for thumbs and a 5-inch screen.
+                        width: root.hh ? 62px : 52px;
+                        height: root.lib-compact ? 40px : root.hh ? 56px : 48px;
                         border-radius: 12px;
                         background: k == search-key ? Theme.selected : Theme.surface;
                         border-width: k == search-key ? Theme.ring-width : 1px;
@@ -1083,7 +1091,7 @@ export component App inherits Window {
                         Text {
                             text: root.search-keys[k];
                             color: k == search-key ? Theme.selected-text : Theme.text;
-                            font-size: 18px;
+                            font-size: root.hh ? 22px : 18px;
                             font-weight: 700;
                         }
                         TouchArea { clicked => { root.search-key-clicked(k); } }
@@ -1094,13 +1102,13 @@ export component App inherits Window {
                     spacing: 8px;
                     for key[j] in [{ label: "Space", w: 232px }, { label: "Delete", w: 104px }, { label: "Clear", w: 104px }, { label: "Done", w: 136px }] : Rectangle {
                         property <int> k: 40 + j;
-                        width: key.w;
-                        height: 48px;
+                        width: root.hh ? key.w * 1.2 : key.w;
+                        height: root.lib-compact ? 40px : root.hh ? 56px : 48px;
                         border-radius: 12px;
                         background: j == 3 ? Theme.violet : k == search-key ? Theme.selected : Theme.surface;
                         border-width: k == search-key ? Theme.ring-width : j == 3 ? 0px : 1px;
                         border-color: k == search-key ? Theme.focus : Theme.line;
-                        Text { text: key.label; color: j == 3 ? #FFFFFF : k == search-key ? Theme.selected-text : Theme.text; font-size: 15px; font-weight: 700; }
+                        Text { text: key.label; color: j == 3 ? #FFFFFF : k == search-key ? Theme.selected-text : Theme.text; font-size: root.hh ? 18px : 15px; font-weight: 700; }
                         TouchArea { clicked => { root.search-key-clicked(parent.k); } }
                     }
                 }
@@ -1108,13 +1116,14 @@ export component App inherits Window {
         }
         HintBar {
             x: root.lib-pad;
-            y: parent.height - self.height - 20px;
+            y: parent.height - self.height - (root.lib-compact ? 10px : 20px);
             width: parent.width - 2 * root.lib-pad;
             height: 52px;
             // A keyboard types straight in: no A to type with.
-            if Theme.glyphs != "keyboard" : Hint { button: "A"; label: "Type"; }
-            Hint { button: "X"; key: "Backspace"; label: "Delete"; }
-            Hint { button: "Y"; key: "Space"; label: "Space"; }
+            // The system's keyboard has its own keys: A goes to the results.
+            if Theme.glyphs != "keyboard" && !root.system-keyboard : Hint { button: "A"; label: "Type"; }
+            if !root.system-keyboard : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
+            if !root.system-keyboard : Hint { button: "Y"; key: "Space"; label: "Space"; }
             Hint { button: "Start"; key: "Enter"; label: "Go to results"; }
             if !root.lib-compact : Hint { button: "LB / RB"; label: "Scope"; }
             Hint { button: "B"; label: "Back"; }

@@ -56,6 +56,10 @@ pub struct General {
     /// Whose names the hints give a controller's buttons (Settings › Button
     /// names); `auto` goes by the controller's name.
     pub button_names: ButtonNames,
+    /// What search types with (General › Search keyboard): the system's
+    /// keyboard, or Tessera's on-screen keys picked with the d-pad. `auto`
+    /// is the system's on Android and Tessera's elsewhere.
+    pub search_keyboard: SearchKeyboard,
 }
 
 /// General > Theme.
@@ -77,6 +81,16 @@ pub enum ButtonNames {
     Xbox,
     PlayStation,
     Nintendo,
+}
+
+/// What search types with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchKeyboard {
+    #[default]
+    Auto,
+    System,
+    Tessera,
 }
 
 /// The design's form factors (`Theme.form-factor` in a skin).
@@ -222,7 +236,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto }
     }
 }
 

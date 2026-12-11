@@ -5,7 +5,7 @@
 //! own settings, so a system's page can be shown the same way later.
 
 use tessera_core::SettingKind;
-use tessera_session::{Config, LibraryView, Scaling, ThemeChoice};
+use tessera_session::{Config, LibraryView, Scaling, SearchKeyboard, ThemeChoice};
 
 /// A page of the settings screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -102,6 +102,27 @@ const GENERAL: &[Entry] = &[
                 LibraryView::List
             } else {
                 LibraryView::Grid
+            }
+        },
+    },
+    Entry {
+        key: "search_keyboard",
+        label: "Search keyboard",
+        help: "What search types with. System is the device's own keyboard; Tessera is on-screen keys you pick with the d-pad. Automatic is the system's on Android and Tessera's elsewhere.",
+        kind: SettingKind::Choice(&[("auto", "Automatic"), ("system", "System"), ("tessera", "Tessera")]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| match c.general.search_keyboard {
+            SearchKeyboard::Auto => "auto".into(),
+            SearchKeyboard::System => "system".into(),
+            SearchKeyboard::Tessera => "tessera".into(),
+        },
+        set: |c, v| {
+            c.general.search_keyboard = match v {
+                "system" => SearchKeyboard::System,
+                "tessera" => SearchKeyboard::Tessera,
+                _ => SearchKeyboard::Auto,
             }
         },
     },

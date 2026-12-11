@@ -26,7 +26,7 @@ use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{
-    ButtonNames, Config, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, Session, Status,
+    ButtonNames, Config, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, SearchKeyboard, Session, Status,
 };
 
 mod audio;
@@ -2276,8 +2276,20 @@ fn open_search(st: &mut State, ui: &ComponentInstance) {
     show_search(st, ui);
 }
 
+/// Whether search types with the system's keyboard rather than Tessera's
+/// on-screen keys (General › Search keyboard; automatic: the system's on
+/// Android).
+fn system_keyboard(st: &State) -> bool {
+    match st.config.general.search_keyboard {
+        SearchKeyboard::System => true,
+        SearchKeyboard::Tessera => false,
+        SearchKeyboard::Auto => cfg!(target_os = "android"),
+    }
+}
+
 fn show_search(st: &mut State, ui: &ComponentInstance) {
     refresh_library(st, ui, None);
+    skin::set_if_changed(ui, "system-keyboard", Value::Bool(system_keyboard(st)));
     let scope = st
         .browse
         .system
@@ -2337,24 +2349,31 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
         }
     }
     let typing_key = frame.codes.iter().any(|c| c.starts_with("Key:"));
+    // With the system's keyboard there are no on-screen keys to move over
+    // or type: A goes to the results.
+    let system = system_keyboard(st);
     let back_tapped = std::mem::take(&mut st.back_clicked);
     let mut moved = false;
     let tapped = [NavAction::Back];
     let actions = if back_tapped { &tapped[..] } else { actions };
     for &a in actions {
         match a {
+            NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right if system => {}
             NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right => {
                 st.search_key = search_key_move(st.search_key, a);
                 moved = true;
             }
             // Enter on a keyboard goes to the results; A types the key.
-            NavAction::Accept if typing_key => typed = Some(KEY_DONE),
+            NavAction::Accept if typing_key || system => typed = Some(KEY_DONE),
             NavAction::Accept => typed = Some(st.search_key),
             // Backspace edits the field; Esc and B go back.
             NavAction::Back if fresh("Key:Backspace") && !back_tapped => {}
             NavAction::Back => {
                 st.browse.query.clear();
                 st.browse.searching = false;
+                // Before the library shows: its search field takes focus
+                // while searching, and focus opens the search again.
+                skin::set_if_changed(ui, "searching", Value::Bool(false));
                 st.screen = st.search_from;
                 match st.screen {
                     Screen::Systems => show_systems(st, ui),
@@ -2385,6 +2404,7 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             KEY_DONE => {
                 // The results, in the library; B there clears them.
                 st.browse.searching = false;
+                skin::set_if_changed(ui, "searching", Value::Bool(false));
                 st.selected = 0;
                 st.screen = Screen::Library;
                 refresh_library(st, ui, None);

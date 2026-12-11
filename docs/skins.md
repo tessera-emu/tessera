@@ -194,6 +194,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped, or `-1` for its Systems tab. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done. |
 | `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. LB / RB step through All systems and each system the library holds. |
+| `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android, Tessera's elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
 | `search-scope-clicked` | callback | no | The scope control was tapped: the next scope. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
