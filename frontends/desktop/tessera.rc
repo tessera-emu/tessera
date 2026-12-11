@@ -1,0 +1,2 @@
+// The app icon in tessera.exe (build.rs compiles this on Windows).
+1 ICON "../../assets/icons/tessera.ico"

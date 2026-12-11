@@ -40,6 +40,7 @@ fn main() -> Result<()> {
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .require_wgpu_30(gpu)
+        .with_winit_window_attributes_hook(window::with_app_icon)
         .select()
         .context("selecting Slint's winit backend with wgpu")?;
 
