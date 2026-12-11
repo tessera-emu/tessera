@@ -171,11 +171,11 @@ the new crates.
 
 - [x] DMG palettes: Original (green), Pocket, Grayscale, Backlit (teal), Super Game Boy, Amber, Blue, Inverted (dark), and Custom, whose four colors come from `palette_colors` in the config (shown on the Game Boy page, not stepped)
 - [x] Shaders: RetroArch slang presets through librashader, on its Vulkan runtime where the device is Vulkan (93% of libretro/slang-shaders loads; the wgpu runtime, 46%, is the fallback), for every system. A Shader row on each system's page (all games or just one), the preset's parameters as rows below it, and a shaders folder next to skins that reloads presets when their files change. The built-in skin shows the game behind just the selected row while a shader row is chosen (`settings-preview`)
-- [x] Bundled shaders: 12 light presets (Game Boy screens, LCD grids, CRTs, sharp scaling), written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
+- [x] Bundled shaders: 12 light presets (Game Boy screens, LCD grids, CRTs, sharp scaling) and the five upscalers, written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
 - [x] Get shaders: a settings page that browses the 2,481 slang-shaders presets that load, folder by folder, marks the heavy ones (more than 8 passes), and downloads a preset with just the files it needs
 - [ ] LCD ghosting (blending with the previous frame), unless a preset covers it well enough
-- [ ] Upscaling: an Upscaling row on the Video page (Off, xBRZ, ScaleFX, OmniScale, HQ4x and the like) that works together with the Shader row (a CRT or LCD look on top), so smoothing pixel art doesn't mean digging through Get shaders. Today the edge-smoothing presets are only there to download, and untried (2026-12-11)
-- [ ] Bundle the upscalers the Upscaling row offers, so they work offline; time each on the Retroid and leave out or mark the ones too heavy for it
+- [x] Upscaling: an Upscaling row above Shader on each system's page (Off, xBRZ, ScaleFX, Super-xBR, HQ4x, OmniScale), for all games or one, bundled. The upscaler's passes run before the shader's, as RetroArch's append preset does, so a CRT or LCD look goes on top (2026-12-11)
+- [ ] Time each upscaler on the Retroid, and mark or drop the ones too heavy for it
 - [ ] AI upscaling beyond ArtCNN (in Get shaders already), desktop first, if one runs well enough to be worth it
 
 ### 3.6 Polish and distribution

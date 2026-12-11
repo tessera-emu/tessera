@@ -5,7 +5,8 @@
 //! The config keeps them with the system's own settings: `shader` is the
 //! preset's path in the shaders folder (`handheld/gameboy.slangp`), and
 //! `shader.<parameter>` a parameter's value, in `[systems.<id>]` or, for one
-//! game, `[games."<game>"]`.
+//! game, `[games."<game>"]`. `upscaler` names one of [`UPSCALERS`], drawn
+//! before the shader.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,18 @@ fn install(dir: &Path, files: &[(&str, &[u8])], version: &str) -> std::io::Resul
 
 /// The setting's key; parameters are `shader.<id>`.
 pub const KEY: &str = "shader";
+/// The upscaler's key.
+const UPSCALER_KEY: &str = "upscaler";
+
+/// The Upscaling row's choices, bundled: name, and preset in the shaders
+/// folder.
+pub const UPSCALERS: &[(&str, &str)] = &[
+    ("xBRZ", "edge-smoothing/xbrz/xbrz-freescale.slangp"),
+    ("ScaleFX", "edge-smoothing/scalefx/scalefx.slangp"),
+    ("Super-xBR", "edge-smoothing/xbr/super-xbr.slangp"),
+    ("HQ4x", "edge-smoothing/hqx/hq4x.slangp"),
+    ("OmniScale", "edge-smoothing/omniscale/omniscale.slangp"),
+];
 const PARAM_PREFIX: &str = "shader.";
 
 /// The features the game pass loads presets with; parsing must match.
@@ -256,17 +269,93 @@ fn tidy(config: &mut Config, system: &str, game: Option<&str>) {
 /// path in the shaders folder ("" for none), and whether the game sets it
 /// itself.
 pub fn preset(config: &Config, system: &str, game: Option<&str>) -> (String, bool) {
+    stored(config, system, game, KEY)
+}
+
+/// The upscaler a game (or every game of `system`) gets, by name ("" for
+/// none), and whether the game sets it itself.
+pub fn upscaler(config: &Config, system: &str, game: Option<&str>) -> (String, bool) {
+    stored(config, system, game, UPSCALER_KEY)
+}
+
+fn stored(config: &Config, system: &str, game: Option<&str>, key: &str) -> (String, bool) {
     if let Some(v) = game
         .and_then(|g| table(config, system, Some(g)))
-        .and_then(|t| t.get(KEY))
+        .and_then(|t| t.get(key))
     {
         return (v.clone(), true);
     }
     let v = table(config, system, None)
-        .and_then(|t| t.get(KEY))
+        .and_then(|t| t.get(key))
         .cloned()
         .unwrap_or_default();
     (v, false)
+}
+
+/// Step the scope's upscaler through [`UPSCALERS`] ("" first, for none),
+/// wrapping round. None for every game is no setting at all.
+pub fn step_upscaler(config: &mut Config, system: &str, game: Option<&str>, forward: bool) {
+    let current = upscaler(config, system, game).0;
+    let names: Vec<&str> = std::iter::once("")
+        .chain(UPSCALERS.iter().map(|u| u.0))
+        .collect();
+    let n = names.len();
+    let i = names.iter().position(|c| *c == current).unwrap_or(0);
+    let next = names[if forward {
+        (i + 1) % n
+    } else {
+        (i + n - 1) % n
+    }];
+    if next.is_empty() && game.is_none() {
+        reset_upscaler(config, system, None);
+    } else {
+        table_mut(config, system, game).insert(UPSCALER_KEY.to_string(), next.to_string());
+    }
+}
+
+/// Put the upscaler back: a game to its system's, a system to none.
+pub fn reset_upscaler(config: &mut Config, system: &str, game: Option<&str>) {
+    table_mut(config, system, game).remove(UPSCALER_KEY);
+    tidy(config, system, game);
+}
+
+/// The upscaler's preset in `dir`, if `name` is one.
+pub fn upscaler_path(dir: &Path, name: &str) -> Option<PathBuf> {
+    UPSCALERS
+        .iter()
+        .find(|u| u.0 == name)
+        .map(|u| dir.join(u.1))
+}
+
+/// What the game pass draws with: the upscaler's passes, then the
+/// shader's, as RetroArch's "append preset" joins them. None for neither.
+pub fn chain(
+    upscaler: Option<&Path>,
+    shader: Option<&Path>,
+) -> Result<Option<ShaderPreset>, String> {
+    let parse = |p: &Path| {
+        ShaderPreset::try_parse(p, FEATURES).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    Ok(
+        match (
+            upscaler.map(parse).transpose()?,
+            shader.map(parse).transpose()?,
+        ) {
+            (Some(mut first), Some(then)) => {
+                let n = first.passes.len() as i32;
+                first.passes.extend(then.passes.into_iter().map(|mut p| {
+                    p.meta.id += n;
+                    p
+                }));
+                first.pass_count = first.passes.len() as i32;
+                first.textures.extend(then.textures);
+                first.parameters.extend(then.parameters);
+                first.features = then.features;
+                Some(first)
+            }
+            (one, other) => one.or(other),
+        },
+    )
 }
 
 /// A parameter's stored value for the scope, and whether the game sets it
@@ -516,6 +605,36 @@ ALPHA = 0.5
         for rel in &found {
             params(&dir.path().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
         }
+    }
+
+    #[test]
+    fn upscalers_are_bundled_and_go_before_the_shader() {
+        let dir = tempfile::tempdir().unwrap();
+        install_bundled(dir.path()).unwrap();
+        let shader = dir.path().join("crt/zfast-crt.slangp");
+        let alone = chain(None, Some(&shader)).unwrap().unwrap().passes.len();
+        for (name, _) in UPSCALERS {
+            let up = upscaler_path(dir.path(), name).unwrap();
+            let first = chain(Some(&up), None).unwrap().unwrap().passes.len();
+            let both = chain(Some(&up), Some(&shader)).unwrap().unwrap();
+            assert_eq!(both.passes.len(), first + alone, "{name}");
+            assert_eq!(both.pass_count as usize, both.passes.len());
+            let ids: Vec<i32> = both.passes.iter().map(|p| p.meta.id).collect();
+            assert_eq!(
+                ids,
+                (0..both.passes.len() as i32).collect::<Vec<_>>(),
+                "{name}"
+            );
+        }
+        assert!(chain(None, None).unwrap().is_none());
+
+        let mut c = Config::default();
+        step_upscaler(&mut c, GB, None, true);
+        assert_eq!(upscaler(&c, GB, TETRIS), ("xBRZ".to_string(), false));
+        step_upscaler(&mut c, GB, TETRIS, false);
+        assert_eq!(upscaler(&c, GB, TETRIS), (String::new(), true));
+        step_upscaler(&mut c, GB, None, false);
+        assert!(upscaler(&c, GB, None).0.is_empty() && !c.systems.contains_key(GB));
     }
 
     #[test]

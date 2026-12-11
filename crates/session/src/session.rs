@@ -94,6 +94,8 @@ impl Session {
                         }
                     }
                     Some(Err(e)) => log::warn!("[systems.{}] {e}", info.id),
+                    // The app's own: the shader, its parameters, the upscaler.
+                    None if key == "shader" || key.starts_with("shader.") || key == "upscaler" => {}
                     None => log::warn!("[systems.{}] unknown setting {key:?}", info.id),
                 }
             }
