@@ -181,6 +181,7 @@ to slot 2"), `pause` for "Paused", or empty.
 |---|---|---|---|
 | `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
 | `home` | `string` | no | Read: where Tessera opens and where B goes back to. `"systems"` (the default) opens on the systems; `"library"` opens on every game, and B in the library has nowhere further back. |
+| `library-back` | `bool` | no | B in the library goes somewhere: to the systems, or the TV home on a TV. False when there are no games (nothing to go back to), so the skin hides that hint. |
 | `system-cards` | `[SystemCard]` | no | The systems screen's systems under the chosen maker tab: `struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }` ("Game Boy", "GB", "Nintendo", "1038 games", and pictures of up to three games played on it last). Left and Right move through them, A opens one. |
 | `system-item` | `int` | no | The focused system, shown large above the strip. It starts on the system played last. |
 | `makers` | `[string]` | no | The systems screen's tabs: "All", each maker in the library, and "Recently played" once anything has been played. LB / RB switch. |

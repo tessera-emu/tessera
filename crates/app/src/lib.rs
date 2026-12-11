@@ -2235,15 +2235,19 @@ fn library_home(ui: &ComponentInstance) -> bool {
 /// systems to pick from (empty, or still being read) or the skin's home is
 /// the library.
 fn show_systems_screen(st: &mut State, ui: &ComponentInstance) {
-    if library_home(ui)
-        || system_cards(st).is_empty() && st.entries.iter().all(|e| e.system.is_empty())
-    {
+    if library_home(ui) || no_systems(st) {
         open_all_games(st, ui);
         return;
     }
     st.browse.searching = false;
     st.screen = Screen::Systems;
     show_systems(st, ui);
+}
+
+/// No system has games (the library is empty, or still being read): the
+/// library's own screen says what to do then.
+fn no_systems(st: &State) -> bool {
+    system_cards(st).is_empty() && st.entries.iter().all(|e| e.system.is_empty())
 }
 
 /// Show one system's games.
@@ -2558,8 +2562,12 @@ fn tv_meta(played: u64, saved: Option<(u8, u64)>, now: u64) -> String {
 }
 
 /// Go to the TV home. With nothing played yet it says so, and A goes to
-/// the systems.
+/// the systems; with no games at all, the library says how to add some.
 fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
+    if no_systems(st) {
+        show_systems_screen(st, ui);
+        return;
+    }
     st.browse.searching = false;
     st.screen = Screen::TvHome;
     show_tv_home(st, ui);
@@ -5201,7 +5209,7 @@ fn setting_changed(st: &mut State, ui: &ComponentInstance, entry: &settings::Ent
         "layout"
             if st.config.general.layout != Layout::Tv && st.settings_from == Screen::TvHome =>
         {
-            if library_home(ui) {
+            if library_home(ui) || no_systems(st) {
                 st.settings_from = Screen::Library;
             } else {
                 st.settings_from = Screen::Systems;
@@ -5461,6 +5469,8 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
     skin::set(ui, "can-add-folders", Value::Bool(can_add));
     skin::set(ui, "can-open-files", Value::Bool(st.pick_file.is_some()));
     skin::set(ui, "systems", skin::strings(&st.browse.systems));
+    // B goes back to the systems (or the TV home) only when there are some.
+    skin::set(ui, "library-back", Value::Bool(!no_systems(st)));
     skin::set(ui, "system-filter", Value::Number(st.browse.filter as f64));
     skin::set(ui, "search", Value::String(st.browse.query.as_str().into()));
     skin::set(
