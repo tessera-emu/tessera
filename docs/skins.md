@@ -56,7 +56,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
 | `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has sized it for the user's Scaling setting (a whole-pixel scale unless they chose Fit or Stretch), and any other size scales it twice. |
-| `menu` | `[MenuEntry]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead. |
+| `menu` | `[MenuEntry]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop; on TV and 4:3, Picture with the scaling, "Integer", instead). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead (no Borderless on TV). |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
 | `toasts` | `[Toast]` | no | Short notices, oldest first: "Saved to slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
@@ -170,7 +170,7 @@ export struct Toast { text: string, icon: string }
 ```
 
 A menu entry's `detail` is the setting it shows ("Slot 1" beside Save
-state, "5×" beside Window size, "On" / "Off"), and its `icon` an
+state, "5×" beside Window size, "Integer" beside Picture, "On" / "Off"), and its `icon` an
 `icons.slint` name: `play`, `floppy`, `load`, `settings`, `grid`, `expand`,
 `reset` or `exit`. A toast's `icon` is `check` for something done ("Saved
 to slot 2"), `pause` for "Paused", or empty.

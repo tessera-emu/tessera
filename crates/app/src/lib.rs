@@ -142,6 +142,8 @@ enum MenuItem {
     Settings,
     TouchControls,
     WindowSize,
+    /// The picture's scaling (Integer, Fit, Stretch), on TV and 4:3.
+    Picture,
     Fullscreen,
     Borderless,
     Reset,
@@ -157,6 +159,7 @@ impl MenuItem {
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
+            MenuItem::Picture => "Picture",
             MenuItem::Fullscreen => "Fullscreen",
             MenuItem::Borderless => "Borderless",
             MenuItem::Reset => "Reset",
@@ -172,7 +175,10 @@ impl MenuItem {
             MenuItem::LoadState => "load",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
-            MenuItem::WindowSize | MenuItem::Fullscreen | MenuItem::Borderless => "expand",
+            MenuItem::WindowSize
+            | MenuItem::Picture
+            | MenuItem::Fullscreen
+            | MenuItem::Borderless => "expand",
             MenuItem::Reset => "reset",
             MenuItem::Quit => "exit",
         }
@@ -182,8 +188,15 @@ impl MenuItem {
 /// The pause menu for a skin: the save-state items only if it can show the
 /// slots, arranging the on-screen gamepad once the screen's been touched,
 /// and the window's size and kind on desktop. With a settings screen,
-/// fullscreen and borderless are found there instead.
-fn menu_for(has_slots: bool, touch: bool, window: bool, settings: bool) -> Vec<MenuItem> {
+/// fullscreen and borderless are found there instead. On TV and 4:3 the
+/// picture's scaling takes the window size's place; a TV has no borderless.
+fn menu_for(
+    has_slots: bool,
+    touch: bool,
+    window: bool,
+    settings: bool,
+    form_factor: i32,
+) -> Vec<MenuItem> {
     use MenuItem::*;
     let mut menu = vec![Resume];
     if has_slots {
@@ -195,10 +208,15 @@ fn menu_for(has_slots: bool, touch: bool, window: bool, settings: bool) -> Vec<M
     if touch {
         menu.push(TouchControls);
     }
-    if window {
+    if matches!(form_factor, 2 | 3) {
+        menu.push(Picture);
+    } else if window {
         menu.push(WindowSize);
-        if !settings {
-            menu.extend([Fullscreen, Borderless]);
+    }
+    if window && !settings {
+        menu.push(Fullscreen);
+        if form_factor != 2 {
+            menu.push(Borderless);
         }
     }
     menu.extend([Reset, Quit]);
@@ -212,6 +230,7 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         st.touch_used,
         st.window.is_some(),
         has_settings(ui),
+        st.form_factor,
     );
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
@@ -238,6 +257,9 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
         MenuItem::WindowSize => {
             window_scale(st, ui).map_or_else(String::new, |n| format!("{n}\u{00D7}"))
         }
+        MenuItem::Picture => settings::by_key("scaling").map_or_else(String::new, |e| {
+            settings::shown(e, &st.config, &settings_context(st))
+        }),
         _ => String::new(),
     }
 }
@@ -581,7 +603,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     // Skins without the slots screen get the menu without save states.
-    let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false);
+    let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false, 0);
     let menu_entries: Vec<Value> = menu
         .iter()
         .map(|m| skin::menu_entry(m.label(), "", m.icon()))
@@ -2794,6 +2816,9 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::WindowSize => {
                 step_window_size(st, ui, a == NavAction::Right)
             }
+            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Picture => {
+                step_picture(st, ui, a == NavAction::Right)
+            }
             NavAction::Back | NavAction::Menu => resume = true,
             NavAction::Accept => match st.menu[st.menu_item] {
                 MenuItem::Resume => resume = true,
@@ -2814,6 +2839,7 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                     return;
                 }
                 MenuItem::WindowSize => step_window_size(st, ui, true),
+                MenuItem::Picture => step_picture(st, ui, true),
                 MenuItem::Fullscreen => {
                     toggle_fullscreen(st, ui);
                     set_menu(st, ui);
@@ -2894,6 +2920,14 @@ fn window_scale(st: &State, ui: &ComponentInstance) -> Option<u32> {
         .iter()
         .find(|&&s| s == (size.width, size.height))
         .map(|s| s.1 / native)
+}
+
+/// The pause menu's Picture: step the scaling, as Settings › Video does.
+fn step_picture(st: &mut State, ui: &ComponentInstance, forward: bool) {
+    if let Some(entry) = settings::by_key("scaling") {
+        change_setting(st, ui, entry, forward);
+        set_menu(st, ui);
+    }
 }
 
 /// The next window size up (or down), wrapping around.
@@ -4047,6 +4081,7 @@ fn settings_rows_len(st: &State) -> usize {
 fn settings_context(st: &State) -> settings::Context<'_> {
     settings::Context {
         desktop: st.window.is_some(),
+        tv: st.form_factor == 2,
         devices: &st.audio_devices,
         skins: &st.skin_names,
     }
@@ -5063,6 +5098,7 @@ fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entr
         _ => {
             let ctx = settings::Context {
                 desktop: st.window.is_some(),
+                tv: st.form_factor == 2,
                 devices: &st.audio_devices,
                 skins: &st.skin_names,
             };
@@ -5695,9 +5731,36 @@ mod tests {
     }
 
     #[test]
+    fn the_window_items_follow_the_layout() {
+        use MenuItem::*;
+        let window_items = |settings, ff| -> Vec<MenuItem> {
+            menu_for(false, false, true, settings, ff)
+                .into_iter()
+                .filter(|m| matches!(m, WindowSize | Picture | Fullscreen | Borderless))
+                .collect()
+        };
+        // Desktop: the window's size; the rest is in Settings.
+        assert_eq!(window_items(true, 0), [WindowSize]);
+        assert_eq!(window_items(false, 0), [WindowSize, Fullscreen, Borderless]);
+        // TV and 4:3: the picture's scaling instead; a TV has no borderless.
+        assert_eq!(window_items(true, 2), [Picture]);
+        assert_eq!(window_items(false, 2), [Picture, Fullscreen]);
+        assert_eq!(window_items(true, 3), [Picture]);
+        // A 4:3 handheld has no window, and still gets Picture.
+        assert_eq!(
+            menu_for(false, false, false, true, 3),
+            [Resume, Settings, Picture, Reset, Quit]
+        );
+        assert_eq!(
+            menu_for(false, false, false, true, 1),
+            [Resume, Settings, Reset, Quit]
+        );
+    }
+
+    #[test]
     fn save_states_only_with_a_slots_screen() {
         assert_eq!(
-            menu_for(true, false, false, false),
+            menu_for(true, false, false, false, 0),
             [
                 MenuItem::Resume,
                 MenuItem::SaveState,
@@ -5707,12 +5770,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            menu_for(false, false, false, false),
+            menu_for(false, false, false, false, 0),
             [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
         );
         // Arranging the on-screen gamepad, once the screen's been touched.
         assert_eq!(
-            menu_for(false, true, false, false),
+            menu_for(false, true, false, false, 0),
             [
                 MenuItem::Resume,
                 MenuItem::TouchControls,

@@ -243,6 +243,8 @@ const AUDIO: &[Entry] = &[
 pub struct Context<'a> {
     /// There's a window to size (desktop).
     pub desktop: bool,
+    /// The TV layout, where a window's frame means nothing.
+    pub tv: bool,
     /// The audio output devices to choose from, if the platform can.
     pub devices: &'a [String],
     /// The skins in the skins folder, by name.
@@ -258,6 +260,7 @@ pub fn entries(page: Page, ctx: &Context) -> Vec<&'static Entry> {
     };
     all.iter()
         .filter(|e| ctx.desktop || !e.desktop_only)
+        .filter(|e| !(ctx.tv && e.key == "borderless"))
         .filter(|e| e.key != "audio_device" || !ctx.devices.is_empty())
         .collect()
 }
@@ -285,6 +288,15 @@ fn choices(entry: &Entry, ctx: &Context) -> Vec<(String, String)> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// The entry stored under `key`, on any page.
+pub fn by_key(key: &str) -> Option<&'static Entry> {
+    GENERAL
+        .iter()
+        .chain(VIDEO)
+        .chain(AUDIO)
+        .find(|e| e.key == key)
 }
 
 /// The value as the user reads it: "On", "Integer", "64".
@@ -340,6 +352,7 @@ mod tests {
     const DEVICES: &[String] = &[];
     const DESKTOP: Context = Context {
         desktop: true,
+        tv: false,
         devices: DEVICES,
         skins: DEVICES,
     };
@@ -387,6 +400,7 @@ mod tests {
         let skins = ["Mosaic".to_string(), "Night".to_string()];
         let ctx = Context {
             desktop: false,
+            tv: false,
             devices: DEVICES,
             skins: &skins,
         };
@@ -407,6 +421,7 @@ mod tests {
     fn devices_come_from_the_platform() {
         let none = |desktop| Context {
             desktop,
+            tv: false,
             devices: DEVICES,
             skins: DEVICES,
         };
@@ -420,6 +435,7 @@ mod tests {
         let devices = ["Speakers".to_string(), "Headphones".to_string()];
         let ctx = Context {
             desktop: true,
+            tv: false,
             devices: &devices,
             skins: DEVICES,
         };
@@ -438,11 +454,12 @@ mod tests {
 
     #[test]
     fn window_entries_only_on_desktop() {
-        let keys = |desktop| -> Vec<&str> {
+        let keys = |desktop, tv| -> Vec<&str> {
             entries(
                 Page::Video,
                 &Context {
                     desktop,
+                    tv,
                     devices: DEVICES,
                     skins: DEVICES,
                 },
@@ -451,9 +468,13 @@ mod tests {
             .map(|e| e.key)
             .collect()
         };
-        assert!(keys(true).contains(&"fullscreen"));
-        assert!(!keys(false).contains(&"fullscreen"));
-        assert!(keys(false).contains(&"scaling"));
+        assert!(keys(true, false).contains(&"fullscreen"));
+        assert!(keys(true, false).contains(&"borderless"));
+        assert!(!keys(false, false).contains(&"fullscreen"));
+        assert!(keys(false, false).contains(&"scaling"));
+        // A TV window can go fullscreen, but has no frame worth losing.
+        assert!(keys(true, true).contains(&"fullscreen"));
+        assert!(!keys(true, true).contains(&"borderless"));
     }
 
     #[test]
