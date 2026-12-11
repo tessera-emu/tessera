@@ -330,6 +330,27 @@ its BIOS found.
 
 ---
 
+## Multiple screens (before the DS and 3DS)
+
+Today the app is one window: the skin leaves a rectangle for the game and
+`GamePass` draws one picture there, from the one `Framebuffer` a system
+gives. The DS and 3DS need two screens, and a touch screen. Planned
+2026-12-11 in three layers, each usable without the next:
+
+**1. The core: a system with several screens** (decide before the next systems, build with the first two-screen one)
+- [ ] One framebuffer still, with the screens in it (the DS: both stacked, 256 × 384); `SystemInfo` lists each screen's rectangle and which takes touch. Save states, rewind, screenshots and shaders work unchanged
+- [ ] A touch position in the input state, for a system's touch screen
+
+**2. All screens on one display** (the Retroid, phones, a desktop window: what most players use)
+- [ ] `GamePass` draws each screen in its own rectangle: stacked, side by side, one large and one small, or one at a time with a hotkey to swap
+- [ ] A setting per system for the arrangement; the skin still says where the game area is
+- [ ] Touch (or the mouse) on the touch screen's rectangle becomes the game's touch position; on the on-screen gamepad, it stays clear of the buttons
+
+**3. A screen on each display**
+- [ ] Desktop: a second window, on another monitor, that draws one screen (the mouse is touch there). Upload the picture to each window; a DS screen is too small to need shared textures. Spike first: Slint's wgpu hook with two windows, which can be tried with the Game Boy
+- [ ] Android dual-screen handhelds (the AYN Thor, for one): the second display through Android's own API, which needs the small Java activity (see 3.7) and a second Slint window there. Needs a device to test on
+- [ ] What the second screen shows outside two-screen games: the pause menu, save states or controls while playing, a game's details in the library; laid out by the skin like its other screens
+
 ## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
@@ -348,6 +369,8 @@ ash frontend code, and drop CI's `--exclude` lists for them.
 3. **SNES** and **Genesis** (65C816, 68000 + Z80)
 4. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu)
 5. Onward toward Gen 6 and Gen 7 (see README). The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
+
+The **DS** and **3DS** wait for the multiple screens (above).
 
 **Per-system definition of done**
 - [ ] Within the performance budgets (above) on desktop and the Retroid
