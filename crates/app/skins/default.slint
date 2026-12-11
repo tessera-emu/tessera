@@ -944,6 +944,8 @@ export component App inherits Window {
 
     // The library's spacing: tighter on 4:3 screens.
     property <bool> lib-compact: Theme.form-factor == 3;
+    // A handheld (HandheldSystems.dc.html at 1.5×): bigger type, same layout.
+    property <bool> hh: Theme.form-factor == 1;
     property <length> lib-pad: lib-compact ? 20px : 32px;
     property <length> lib-gap: lib-compact ? 12px : 20px;
 
@@ -1342,10 +1344,10 @@ export component App inherits Window {
             padding-left: root.lib-pad;
             padding-right: root.lib-pad;
             padding-top: root.lib-compact ? 16px : 24px;
-            padding-bottom: root.lib-compact ? 76px : 84px;
-            spacing: root.lib-compact ? 10px : 22px;
+            padding-bottom: root.lib-compact ? 76px : root.hh ? 100px : 84px;
+            spacing: root.lib-compact ? 10px : root.hh ? 18px : 22px;
             HorizontalLayout {
-                height: 44px;
+                height: 44px * Theme.scale;
                 spacing: 24px;
                 Wordmark { }
                 Tabs {
@@ -1354,42 +1356,43 @@ export component App inherits Window {
                     selected: maker;
                     picked(i) => { root.maker-clicked(i); }
                 }
-                Button { label: root.lib-compact ? "" : "All games"; icon: "grid"; clicked => { root.all-games-clicked(); } }
+                // Handhelds: icon buttons only, and no Open file.
+                Button { label: root.lib-compact || root.hh ? "" : "All games"; icon: "grid"; clicked => { root.all-games-clicked(); } }
                 if !root.lib-compact : Button { icon: "search"; clicked => { root.all-games-clicked(); root.search-clicked(); } }
-                if can-open-files && !root.lib-compact : Button { label: "Open file"; clicked => { root.open-file-clicked(); } }
+                if can-open-files && !root.lib-compact && !root.hh : Button { label: "Open file"; clicked => { root.open-file-clicked(); } }
                 Button { icon: "sliders"; clicked => { root.settings-clicked(); } }
             }
             HorizontalLayout {
-                height: root.lib-compact ? 118px : 260px;
-                spacing: root.lib-compact ? 24px : 36px;
+                height: root.lib-compact ? 118px : root.hh ? 266px : 260px;
+                spacing: root.lib-compact ? 24px : root.hh ? 43px : 36px;
                 alignment: start;
                 Placeholder {
-                    width: root.lib-compact ? 131px : 288px;
-                    border-radius: 18px;
+                    width: root.lib-compact ? 131px : root.hh ? 281px : 288px;
+                    border-radius: root.hh ? 21px : 18px;
                     hue: Theme.system-hue(hero.code);
                     label: hero.code;
-                    label-size: root.lib-compact ? 40px : 72px;
+                    label-size: root.lib-compact ? 40px : root.hh ? 80px : 72px;
                     drop-shadow-offset-y: 24px;
                     drop-shadow-blur: 48px;
                     drop-shadow-color: #000000aa;
                 }
                 VerticalLayout {
                     alignment: center;
-                    spacing: 6px;
-                    Text { text: hero.maker; color: Theme.muted; font-size: 14px; font-weight: 600; }
+                    spacing: root.hh ? 3px : 6px;
+                    Text { text: hero.maker; color: Theme.muted; font-size: root.hh ? 21px : 14px; font-weight: 600; }
                     Text {
                         text: hero.name;
                         color: Theme.text;
                         font-family: Theme.display-font;
                         font-weight: 700;
-                        font-size: root.lib-compact ? 32px : 60px;
+                        font-size: root.lib-compact ? 32px : root.hh ? 64px : 60px;
                     }
-                    Text { text: hero.count; color: Theme.orange; font-size: 17px; font-weight: 600; }
-                    if !root.lib-compact : Rectangle { height: 10px; }
+                    Text { text: hero.count; color: Theme.orange; font-size: root.hh ? 27px : 17px; font-weight: root.hh ? 700 : 600; }
+                    if !root.lib-compact : Rectangle { height: root.hh ? 6px : 10px; }
                     if !root.lib-compact : Text {
                         text: hero.recent.length > 0 ? "Recently played" : "Nothing played yet";
                         color: Theme.muted;
-                        font-size: 13px;
+                        font-size: root.hh ? 20px : 13px;
                         font-weight: 600;
                     }
                     if !root.lib-compact : HorizontalLayout {
@@ -1415,7 +1418,8 @@ export component App inherits Window {
                     }
                 }
             }
-            HorizontalLayout {
+            // The handheld board has no heading: its cards need the room.
+            if !root.hh : HorizontalLayout {
                 height: 24px;
                 spacing: 10px;
                 alignment: start;
@@ -1433,7 +1437,9 @@ export component App inherits Window {
             // and runs off the right edge.
             strip := Flickable {
                 vertical-stretch: 1;
-                property <length> card-w: root.lib-compact ? 120px : 184px;
+                property <length> card-w: root.lib-compact ? 120px : root.hh ? 176px : 184px;
+                // Handhelds: wider than tall, as the board draws them.
+                property <length> art-h: root.hh ? 87px : (card-w - 16px) * 0.75;
                 property <length> pitch: card-w + 16px;
                 content-width: system-cards.length * pitch + 16px;
                 property <int> item: system-item;
@@ -1449,26 +1455,26 @@ export component App inherits Window {
                     x: 8px + i * strip.pitch;
                     y: 10px;
                     width: strip.card-w;
-                    height: (strip.card-w - 16px) * 0.75 + 66px;
+                    height: strip.art-h + (root.hh ? 74px : 66px);
                     selected: i == system-item;
                     VerticalLayout {
                         padding: 8px;
                         padding-bottom: 10px;
                         Placeholder {
-                            height: (strip.card-w - 16px) * 0.75;
-                            border-radius: 10px;
+                            height: strip.art-h;
+                            border-radius: root.hh ? 9px : 10px;
                             hue: Theme.system-hue(card.code);
                             label: card.code;
-                            label-size: root.lib-compact ? 20px : 30px;
+                            label-size: root.lib-compact ? 20px : root.hh ? 29px : 30px;
                         }
                         Text {
                             text: card.name;
                             color: Theme.text;
-                            font-size: 15px;
-                            font-weight: 600;
+                            font-size: root.hh ? 20px : 15px;
+                            font-weight: root.hh ? 700 : 600;
                             overflow: elide;
                         }
-                        Text { text: card.count; color: Theme.muted; font-size: 13px; }
+                        Text { text: card.count; color: Theme.muted; font-size: root.hh ? 19px : 13px; }
                     }
                     TouchArea { clicked => { root.system-opened(i); } }
                 }
@@ -1727,9 +1733,9 @@ export component App inherits Window {
                 // Only what does something: no filter choices or games, no hint.
                 if systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if games.length > 0 && !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact && !root.hh : Hint { button: "L / R"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if can-add-folders && Theme.glyphs != "keyboard" : Hint { button: "Start"; label: "Add folder"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if can-add-folders && Theme.glyphs != "keyboard" && !root.hh : Hint { button: "Start"; label: "Add folder"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
             }
         }

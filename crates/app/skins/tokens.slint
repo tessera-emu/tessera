@@ -8,7 +8,11 @@ export global Theme {
     // --- Set by Tessera -------------------------------------------------
     in-out property <bool> light;        // the light theme (General > Theme; the skin sets it)
     in property <int> form-factor;       // 0 desktop, 1 handheld, 2 TV, 3 4:3
-    in property <float> scale: 1;        // type and layout scale for the form factor
+    // Type and control scale for the form factor. The handheld boards are
+    // 1920×1080, shown at 1.5× (1280×720 logical): their controls and type
+    // come out about 1.45 times the desktop's (60 px hint glyphs, 96 px
+    // buttons) while the layout keeps the desktop's size.
+    in property <float> scale: form-factor == 1 ? 1.45 : 1;
     // Whose names the hints give the buttons: "xbox", "playstation",
     // "nintendo" (the controller in use) or "keyboard" (keys, when it was
     // used last).
@@ -81,15 +85,19 @@ export global Theme {
     out property <length> radius-picture: 10px * scale;
     out property <length> radius-button: 12px * scale;
     out property <length> radius-row: 14px * scale;
-    out property <length> radius-card: 16px * scale;
+    // Handhelds keep 16 px: the boards' 24 at 1.5×.
+    out property <length> radius-card: form-factor == 1 ? 16px : 16px * scale;
     out property <length> radius-panel: 18px * scale;
     out property <length> target: 44px * scale;    // touch and click targets, at least
 
     // --- Selection and hints ------------------------------------------------
-    // The ring: 3 px on desktop, 4 px on light screens and 4:3, 6 px at 1080p.
-    out property <length> ring-width: form-factor == 1 || form-factor == 2 ? 6px
-        : light || form-factor == 3 ? 4px : 3px;
-    out property <length> lift: form-factor == 3 ? 3px : light ? 3px : 6px * scale;
+    // The ring: 3 px on desktop, 4 px on light screens, 4:3 and handhelds
+    // (the boards' 6 px at 1.5×), 6 px on TV.
+    out property <length> ring-width: form-factor == 2 ? 6px
+        : light || form-factor == 3 || form-factor == 1 ? 4px : 3px;
+    // Handhelds: the board's 8 px at 1.5×.
+    out property <length> lift: form-factor == 3 ? 3px : form-factor == 1 ? 5px
+        : light ? 3px : 6px * scale;
     out property <duration> ease: 150ms;
     out property <length> hint-glyph: 28px * scale;
     out property <length> hint-gap: 22px * scale;
