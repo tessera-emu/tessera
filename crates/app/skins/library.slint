@@ -19,13 +19,15 @@ component LibraryCard inherits Card {
     in property <Game> game;
     callback clicked;
     radius: 16px;
+    // Handhelds: HandheldLibrary.dc.html at 1.5×.
+    property <bool> hh: Theme.form-factor == 1;
     property <string> code: Theme.system-code(game.system);
     VerticalLayout {
-        padding: 7px;
-        padding-bottom: 10px;
+        padding: root.hh ? 8px : 7px;
+        padding-bottom: root.hh ? 11px : 10px;
         Rectangle {
             height: (self.width) * 0.9;
-            border-radius: 10px;
+            border-radius: root.hh ? 9px : 10px;
             background: Theme.trough;
             clip: true;
             if game.thumb.width > 0 : Image {
@@ -38,11 +40,11 @@ component LibraryCard inherits Card {
             if game.thumb.width == 0 : Placeholder {
                 hue: Theme.system-hue(root.code);
                 label: game.monogram;
-                label-size: Theme.form-factor == 3 ? 36px : 52px;
+                label-size: Theme.form-factor == 3 ? 36px : root.hh ? 43px : 52px;
             }
         }
-        Text { text: game.title; color: Theme.text; font-size: 15px; font-weight: 700; overflow: elide; }
-        Text { text: game.system; color: Theme.muted; font-size: 12px; font-weight: 500; overflow: elide; }
+        Text { text: game.title; color: Theme.text; font-size: root.hh ? 20px : 15px; font-weight: 700; overflow: elide; }
+        Text { text: game.system; color: Theme.muted; font-size: root.hh ? 19px : 12px; font-weight: 500; overflow: elide; }
     }
     TouchArea { clicked => { root.clicked(); } }
 }
@@ -57,14 +59,16 @@ component LibraryRow inherits Card {
     property <string> code: Theme.system-code(game.system);
     // 4:3 has less room: narrower system and played columns.
     property <bool> narrow: Theme.form-factor == 3;
+    // Handhelds: not mocked; sized like the handheld cards.
+    property <bool> hh: Theme.form-factor == 1;
     HorizontalLayout {
         padding-left: 6px;
         padding-right: 18px;
         spacing: 14px;
         // The thumbnail, or a placeholder in the system's hue.
         Rectangle {
-            width: 56px;
-            height: 50px;
+            width: root.hh ? 72px : 56px;
+            height: root.hh ? 64px : 50px;
             y: (parent.height - self.height) / 2;
             border-radius: 9px;
             background: Theme.trough;
@@ -79,20 +83,20 @@ component LibraryRow inherits Card {
             if game.thumb.width == 0 : Placeholder {
                 hue: Theme.system-hue(root.code);
                 label: game.monogram;
-                label-size: 18px;
+                label-size: root.hh ? 23px : 18px;
             }
         }
         // The title takes the room, with a star if it's a favorite.
         HorizontalLayout {
             horizontal-stretch: 1;
             spacing: 8px;
-            Text { horizontal-stretch: 0; max-width: self.preferred-width; text: game.title; color: Theme.text; font-size: 16px; font-weight: 700; overflow: elide; vertical-alignment: center; }
-            if game.favorite : Icon { name: "star"; size: 15px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
+            Text { horizontal-stretch: 0; max-width: self.preferred-width; text: game.title; color: Theme.text; font-size: root.hh ? 21px : 16px; font-weight: 700; overflow: elide; vertical-alignment: center; }
+            if game.favorite : Icon { name: "star"; size: root.hh ? 20px : 15px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
             Rectangle { horizontal-stretch: 1; }
         }
         // The system, with its color.
         HorizontalLayout {
-            width: root.narrow ? 120px : 170px;
+            width: root.narrow ? 120px : root.hh ? 210px : 170px;
             spacing: 8px;
             Rectangle {
                 width: 9px;
@@ -102,10 +106,10 @@ component LibraryRow inherits Card {
                 background: Theme.hsl(Theme.system-hue(root.code), 70%, 62%);
                 visible: game.system != "";
             }
-            Text { horizontal-stretch: 1; text: game.system; color: Theme.muted; font-size: 13px; font-weight: 500; overflow: elide; vertical-alignment: center; }
+            Text { horizontal-stretch: 1; text: game.system; color: Theme.muted; font-size: root.hh ? 18px : 13px; font-weight: 500; overflow: elide; vertical-alignment: center; }
         }
         // When it was last played; "—" for never.
-        Text { width: root.narrow ? 90px : 120px; text: game.played; color: Theme.muted; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+        Text { width: root.narrow ? 90px : root.hh ? 150px : 120px; text: game.played; color: Theme.muted; font-size: root.hh ? 18px : 13px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
     }
     TouchArea { clicked => { root.clicked(); } }
 }
@@ -119,16 +123,18 @@ component SidebarEntry inherits Rectangle {
     in property <bool> pill;          // the count in an orange pill (All games)
     in property <color> dot: transparent;   // a system's color
     callback clicked;
-    height: dot == transparent ? 42px : 38px;
-    border-radius: dot == transparent ? 12px : 10px;
+    // Handhelds: the board's 80 and 72 px rows at 1.5×.
+    property <bool> hh: Theme.form-factor == 1;
+    height: dot == transparent ? (hh ? 53px : 42px) : (hh ? 48px : 38px);
+    border-radius: dot == transparent ? (hh ? 15px : 12px) : (hh ? 12px : 10px);
     background: on ? #FFFFFF : ta.has-hover ? #FFFFFF14 : transparent;
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 10px;
+        padding-left: root.hh ? 15px : 12px;
+        padding-right: root.hh ? 15px : 12px;
+        spacing: root.hh ? 12px : 10px;
         if root.dot != transparent : Rectangle {
-            width: 10px;
-            height: 10px;
+            width: root.hh ? 13px : 10px;
+            height: root.hh ? 13px : 10px;
             y: (parent.height - self.height) / 2;
             border-radius: 3px;
             background: root.dot;
@@ -137,25 +143,25 @@ component SidebarEntry inherits Rectangle {
             horizontal-stretch: 1;
             text: root.label;
             color: root.on ? Theme.sidebar : Theme.sidebar-text;
-            font-size: root.dot == transparent ? 15px : 14px;
+            font-size: root.dot == transparent ? (root.hh ? 23px : 15px) : (root.hh ? 21px : 14px);
             font-weight: root.on ? 700 : 500;
             vertical-alignment: center;
             overflow: elide;
         }
-        if root.star : Icon { name: "star"; size: 14px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
+        if root.star : Icon { name: "star"; size: root.hh ? 23px : 14px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
         if root.pill && root.count != "" : Rectangle {
-            width: max(22px, pill-text.preferred-width + 14px);
-            height: 20px;
+            width: max(root.hh ? 32px : 22px, pill-text.preferred-width + (root.hh ? 21px : 14px));
+            height: root.hh ? 30px : 20px;
             y: (parent.height - self.height) / 2;
-            border-radius: 10px;
+            border-radius: self.height / 2;
             background: Theme.orange;
-            pill-text := Text { text: root.count; color: Theme.on-orange; font-size: 12px; font-weight: 700; }
+            pill-text := Text { text: root.count; color: Theme.on-orange; font-size: root.hh ? 19px : 12px; font-weight: 700; }
         }
         if !root.pill && root.count != "" : Text {
             horizontal-stretch: 0;
             text: root.count;
             color: root.on ? Theme.sidebar : Theme.sidebar-muted;
-            font-size: 13px;
+            font-size: root.hh ? 20px : 13px;
             vertical-alignment: center;
         }
     }
@@ -165,14 +171,15 @@ component SidebarEntry inherits Rectangle {
 // --- App ---
 // override home: "library"
 // override own-library: false
-// override columns: library-view == 1 ? 1 : max(1, floor((self.width - side-w - 2 * pad + gap) / (compact ? 140px : 200px)))
+// override columns: library-view == 1 ? 1 : max(1, floor((self.width - side-w - 2 * pad + gap) / (compact ? 140px : hh ? 180px : 200px)))
 
 
 
-    // The sidebar takes 240 px; 4:3 screens drop it for a row of tabs.
+    // The sidebar takes 240 px (307 on handhelds, the board's 460 at 1.5×);
+    // 4:3 screens drop it for a row of tabs.
     property <bool> compact: Theme.form-factor == 3;
-    property <length> side-w: compact ? 0px : 240px;
-    property <length> pad: compact ? 20px : 28px;
+    property <length> side-w: compact ? 0px : hh ? 307px : 240px;
+    property <length> pad: compact ? 20px : hh ? 37px : 28px;
     property <length> gap: compact ? 12px : 16px;
 
     // The filter's choices: All, Recently played and Favorites lead, the
@@ -192,29 +199,29 @@ component SidebarEntry inherits Rectangle {
             width: root.side-w;
             background: Theme.sidebar;
             VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 24px;
-                padding-bottom: 20px;
-                spacing: 4px;
+                padding-left: root.hh ? 19px : 14px;
+                padding-right: root.hh ? 19px : 14px;
+                padding-top: root.hh ? 32px : 24px;
+                padding-bottom: root.hh ? 24px : 20px;
+                spacing: root.hh ? 5px : 4px;
                 HorizontalLayout {
-                    padding-left: 10px;
-                    padding-bottom: 20px;
-                    spacing: 10px;
-                    Logo { size: 32px; }
+                    padding-left: root.hh ? 11px : 10px;
+                    padding-bottom: root.hh ? 19px : 20px;
+                    spacing: root.hh ? 11px : 10px;
+                    Logo { size: root.hh ? 40px : 32px; }
                     Text {
                         text: "TESSERA";
                         color: Theme.sidebar-text;
                         font-family: Theme.display-font;
                         font-weight: 700;
-                        font-size: 21px;
-                        letter-spacing: 0.84px;
+                        font-size: root.hh ? 27px : 21px;
+                        letter-spacing: root.hh ? 1.07px : 0.84px;
                         vertical-alignment: center;
                     }
                 }
                 for s[i] in root.systems : SidebarEntry {
                     visible: root.special(s);
-                    height: self.visible ? 42px : 0px;
+                    height: self.visible ? (root.hh ? 53px : 42px) : 0px;
                     label: s == "All" ? "All games" : s;
                     count: s == "All" && i < system-counts.length ? system-counts[i] : "";
                     pill: s == "All";
@@ -223,19 +230,19 @@ component SidebarEntry inherits Rectangle {
                     clicked => { root.system-clicked(i); }
                 }
                 HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 18px;
-                    padding-bottom: 6px;
-                    Text { text: "Systems"; color: Theme.sidebar-muted; font-size: 13px; font-weight: 700; horizontal-stretch: 1; }
-                    Text { text: root.system-count; color: Theme.sidebar-muted; font-size: 13px; }
+                    padding-left: root.hh ? 15px : 12px;
+                    padding-right: root.hh ? 15px : 12px;
+                    padding-top: root.hh ? 19px : 18px;
+                    padding-bottom: root.hh ? 5px : 6px;
+                    Text { text: "Systems"; color: Theme.sidebar-muted; font-size: root.hh ? 20px : 13px; font-weight: 700; horizontal-stretch: 1; }
+                    Text { text: root.system-count; color: Theme.sidebar-muted; font-size: root.hh ? 20px : 13px; }
                 }
                 Flickable {
                     vertical-stretch: 1;
                     for s[i] in root.systems : SidebarEntry {
                         visible: !root.special(s);
-                        y: (i - (root.systems.length - root.system-count)) * 40px;
-                        height: 38px;
+                        y: (i - (root.systems.length - root.system-count)) * (root.hh ? 51px : 40px);
+                        height: root.hh ? 48px : 38px;
                         width: parent.width;
                         label: s;
                         count: i < root.system-counts.length ? root.system-counts[i] : "";
@@ -256,29 +263,31 @@ component SidebarEntry inherits Rectangle {
             width: parent.width - root.side-w;
             padding-left: root.pad;
             padding-right: root.pad;
-            padding-top: root.compact ? 16px : 24px;
-            padding-bottom: 84px;
-            spacing: 18px;
+            padding-top: root.compact ? 16px : root.hh ? 32px : 24px;
+            padding-bottom: root.hh ? 100px : 84px;
+            spacing: root.hh ? 21px : 18px;
             HorizontalLayout {
-                height: 44px;
-                spacing: 14px;
+                height: root.hh ? 64px : 44px;
+                spacing: root.hh ? 16px : 14px;
                 Text {
                     horizontal-stretch: 0;
                     text: root.system-filter < root.systems.length ? (root.systems[root.system-filter] == "All" ? "All games" : systems[system-filter]) : "All games";
                     color: Theme.text;
                     font-weight: 800;
-                    font-size: root.compact ? 24px : 30px;
+                    font-size: root.compact ? 24px : root.hh ? 43px : 30px;
+                    letter-spacing: root.hh ? -1.3px : 0px;
                     vertical-alignment: center;
                 }
                 Text {
                     horizontal-stretch: 1;
                     text: root.games.length == 1 ? "1 game" : games.length + " games";
                     color: Theme.muted;
-                    font-size: 13px;
+                    font-size: root.hh ? 20px : 13px;
                     font-weight: 500;
                     vertical-alignment: center;
                 }
-                if !root.compact : Rectangle {
+                // Handhelds: a round search button, as the board draws it.
+                if !root.compact && !root.hh : Rectangle {
                     width: 260px;
                     border-radius: self.height / 2;
                     background: Theme.surface;
@@ -292,26 +301,26 @@ component SidebarEntry inherits Rectangle {
                     }
                     TouchArea { clicked => { root.search-clicked(); } }
                 }
-                if root.compact : Button { icon: "search"; clicked => { root.search-clicked(); } }
+                if root.compact || root.hh : Button { icon: "search"; clicked => { root.search-clicked(); } }
                 Rectangle {
                     horizontal-stretch: 0;
                     width: view-row.preferred-width;
                     border-radius: self.height / 2;
                     background: Theme.trough;
                     view-row := HorizontalLayout {
-                        padding: 4px;
+                        padding: root.hh ? 5px : 4px;
                         for label[i] in ["Grid", "List"] : Rectangle {
                             border-radius: self.height / 2;
                             background: i == root.library-view ? Theme.surface : transparent;
                             drop-shadow-blur: i == root.library-view ? 2px : 0px;
                             drop-shadow-color: #17122b22;
                             HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
+                                padding-left: root.hh ? 21px : 16px;
+                                padding-right: root.hh ? 21px : 16px;
                                 Text {
                                     text: label;
                                     color: i == root.library-view ? Theme.text : Theme.muted;
-                                    font-size: 14px;
+                                    font-size: root.hh ? 20px : 14px;
                                     font-weight: i == root.library-view ? 700 : 600;
                                     vertical-alignment: center;
                                 }
@@ -360,7 +369,9 @@ component SidebarEntry inherits Rectangle {
                     // From the window's width, not the list's: the list has none in
                     // its first layout, and tiny rows then make it create them all.
                     property <length> card-w: max(90px, (root.width - root.side-w - 2 * root.pad - 2 * inset - (root.columns - 1) * root.gap) / root.columns);
-                    property <length> row-h: root.library-view == 1 ? 70px : (card-w - 14px) * 0.9 + 52px + root.gap;
+                    // The card: its padding, the art at 10:9, then the title and system.
+                    property <length> row-h: root.library-view == 1 ? (root.hh ? 88px : 70px)
+                        : root.hh ? (card-w - 16px) * 0.9 + 70px + root.gap : (card-w - 14px) * 0.9 + 52px + root.gap;
                     property <int> rows: ceil(root.games.length / root.columns);
                     function scroll-to-selected() {
                         self.content-y = -clamp(floor(sel / root.columns) * row-h - (self.visible-height - row-h) / 2,
@@ -410,9 +421,9 @@ component SidebarEntry inherits Rectangle {
         // The hints, in a floating pill.
         Rectangle {
             x: root.side-w + root.pad;
-            y: parent.height - self.height - 20px;
+            y: parent.height - self.height - (root.hh ? 24px : 20px);
             width: parent.width - root.side-w - 2 * root.pad;
-            height: 48px;
+            height: root.hh ? 64px : 48px;
             border-radius: self.height / 2;
             background: Theme.surface;
             border-width: 1px;
@@ -421,15 +432,16 @@ component SidebarEntry inherits Rectangle {
             drop-shadow-blur: 20px;
             drop-shadow-color: #17122b33;
             HorizontalLayout {
-                padding-left: 16px;
-                spacing: 20px;
+                padding-left: root.hh ? 19px : 16px;
+                spacing: root.hh ? 24px : 20px;
                 alignment: start;
                 if root.games.length > 0 : Hint { button: "A"; label: "Play"; }
                 Hint { button: "Y"; key: "/"; label: "Search"; }
                 // Only what does something: no filter choices or games, no hint.
                 if root.systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "Select"; label: "Grid / list"; }
-                if root.games.length > 0 && !root.compact : Hint { button: "L / R"; label: "Letter"; }
+                // Handhelds leave Letter out so the pill fits, as HandheldLibrary does.
+                if root.games.length > 0 && !root.compact && !root.hh : Hint { button: "L / R"; label: "Letter"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "R2"; label: "Favorite"; }
                 if root.can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
             }
