@@ -174,6 +174,9 @@ the new crates.
 - [x] Bundled shaders: 12 light presets (Game Boy screens, LCD grids, CRTs, sharp scaling), written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
 - [x] Get shaders: a settings page that browses the 2,481 slang-shaders presets that load, folder by folder, marks the heavy ones (more than 8 passes), and downloads a preset with just the files it needs
 - [ ] LCD ghosting (blending with the previous frame), unless a preset covers it well enough
+- [ ] Upscaling: an Upscaling row on the Video page (Off, xBRZ, ScaleFX, OmniScale, HQ4x and the like) that works together with the Shader row (a CRT or LCD look on top), so smoothing pixel art doesn't mean digging through Get shaders. Today the edge-smoothing presets are only there to download, and untried (2026-12-11)
+- [ ] Bundle the upscalers the Upscaling row offers, so they work offline; time each on the Retroid and leave out or mark the ones too heavy for it
+- [ ] AI upscaling beyond ArtCNN (in Get shaders already), desktop first, if one runs well enough to be worth it
 
 ### 3.6 Polish and distribution
 
@@ -360,6 +363,12 @@ skins and on-screen gamepad pick it up from those.
 What the GPU-heavy systems (Xbox 360, PS3, Wii U, PS2, GameCube/Wii,
 Switch, Vita) will take, and the architecture changes Tessera needs first:
 [heavy-systems-research.md](heavy-systems-research.md) (2026-12-10).
+
+Internal resolution (2026-12-11): 3D systems (N64 and PS1 onward) draw at
+1x to 4x their native resolution, picked per system on its settings page,
+which is what makes 3D games sharp; pixel-art upscaling (3.5) still applies
+to 2D systems. It belongs in each GPU renderer from the start, not added
+later (see the research above).
 
 First, with the Game Boy finished: delete `prototypes/` and the old SDL3 +
 ash frontend code, and drop CI's `--exclude` lists for them.
