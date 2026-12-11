@@ -54,6 +54,12 @@ impl Registers {
         Self { a: 0x01, f: 0xB0, b: 0x00, c: 0x13, d: 0x00, e: 0xD8, h: 0x01, l: 0x4D, sp: 0xFFFE, pc: 0x0100 }
     }
 
+    /// After the CGB boot ROM hands off to a Color game. A = 0x11 is how
+    /// games tell they're on a Color.
+    pub fn post_boot_cgb() -> Self {
+        Self { a: 0x11, f: 0x80, b: 0x00, c: 0x00, d: 0xFF, e: 0x56, h: 0x00, l: 0x0D, sp: 0xFFFE, pc: 0x0100 }
+    }
+
     pub fn af(&self) -> u16 {
         u16::from_be_bytes([self.a, self.f])
     }
@@ -109,6 +115,8 @@ pub struct Cpu {
     pub halt_bug: bool,
     /// Set by an illegal opcode; the CPU never runs again.
     pub locked: Option<StepError>,
+    /// STOP ran; the system takes it (the CGB switches speed on it).
+    pub stopped: bool,
 }
 
 impl Cpu {
@@ -403,9 +411,11 @@ impl Cpu {
                         20
                     }
                     2 => {
-                        // STOP: consumes a padding byte. Low-power mode and
-                        // the CGB speed switch are handled by the system later.
+                        // STOP: consumes a padding byte. The system acts on
+                        // it (the CGB speed switch); low-power mode isn't
+                        // modeled.
                         self.fetch8(bus);
+                        self.stopped = true;
                         4
                     }
                     3 => {

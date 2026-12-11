@@ -1,4 +1,9 @@
-//! DMG picture processing unit.
+//! Picture processing unit, DMG and CGB.
+//!
+//! In CGB mode (a Color game) VRAM has two banks, the background map's
+//! second bank holds each tile's attributes (palette, bank, flips,
+//! priority), colors come from 8 background and 8 sprite palettes of 15-bit
+//! RGB, and LCDC bit 0 becomes the background's master priority.
 //!
 //! Timing: each of the 154 lines is 456 dots (T-cycles). Visible lines 0-143
 //! go OAM scan (mode 2, 80 dots) → drawing (mode 3, fixed 172 dots here) →
@@ -57,7 +62,9 @@ const STAT_VBLANK: u8 = 1 << 4;
 const STAT_OAM: u8 = 1 << 5;
 const STAT_LYC: u8 = 1 << 6;
 
-// OAM attribute bits
+// OAM attribute bits (and the CGB background map's, for flips and priority)
+const ATTR_CGB_PALETTE: u8 = 0x07;
+const ATTR_CGB_BANK: u8 = 1 << 3;
 const ATTR_PALETTE1: u8 = 1 << 4;
 const ATTR_XFLIP: u8 = 1 << 5;
 const ATTR_YFLIP: u8 = 1 << 6;
@@ -73,8 +80,25 @@ pub enum Mode {
 }
 
 pub struct Ppu {
-    pub vram: Box<[u8; 0x2000]>,
+    /// Two 8 KiB banks; the DMG only uses the first.
+    pub vram: Box<[u8; 0x4000]>,
     pub oam: [u8; 0xA0],
+    /// CGB mode: a Color game on a Color.
+    pub cgb: bool,
+    /// VBK (0xFF4F): the bank the CPU sees at 0x8000.
+    pub vram_bank: u8,
+    /// Palette RAM: 8 palettes x 4 colors x 2 bytes (RGB555, low byte
+    /// first), and the index registers (bit 7 auto-increment).
+    bg_pal: [u8; 64],
+    obj_pal: [u8; 64],
+    bcps: u8,
+    ocps: u8,
+    /// OPRI (0xFF6C): 0 sprites by OAM order (CGB), 1 by X (DMG).
+    opri: u8,
+    /// Mimic the Color's LCD, which washes colors out (a user setting).
+    color_correction: bool,
+    /// Mode 3 just ended on a visible line: HDMA moves a block.
+    hblank_started: bool,
     lcdc: u8,
     /// Only the writable interrupt-select bits (3-6) are stored.
     stat: u8,
@@ -105,8 +129,18 @@ impl Ppu {
     /// State at boot-ROM handoff.
     pub fn new() -> Self {
         let mut ppu = Self {
-            vram: Box::new([0; 0x2000]),
+            vram: Box::new([0; 0x4000]),
             oam: [0; 0xA0],
+            cgb: false,
+            vram_bank: 0,
+            // The CGB boot ROM leaves the palettes white.
+            bg_pal: [0xFF; 64],
+            obj_pal: [0xFF; 64],
+            bcps: 0,
+            ocps: 0,
+            opri: 0,
+            color_correction: true,
+            hblank_started: false,
             lcdc: 0x91,
             stat: 0,
             scy: 0,
@@ -138,6 +172,20 @@ impl Ppu {
         self.shades = shades;
     }
 
+    pub fn set_color_correction(&mut self, on: bool) {
+        self.color_correction = on;
+    }
+
+    /// True once after each visible line's drawing ends; clears the flag.
+    pub fn take_hblank(&mut self) -> bool {
+        std::mem::take(&mut self.hblank_started)
+    }
+
+    /// The VRAM byte the CPU sees at `addr` (0x8000-0x9FFF).
+    pub fn vram_index(&self, addr: u16) -> usize {
+        self.vram_bank as usize * 0x2000 + (addr - 0x8000) as usize
+    }
+
     pub fn lcd_on(&self) -> bool {
         self.lcdc & LCDC_LCD_ON != 0
     }
@@ -148,8 +196,9 @@ impl Ppu {
     }
 
     fn clear_frame(&mut self) {
+        let blank = if self.cgb { [0xFF; 4] } else { self.shades[0] };
         for px in self.frame.pixels.as_chunks_mut::<4>().0 {
-            px.copy_from_slice(&self.shades[0]);
+            px.copy_from_slice(&blank);
         }
     }
 
@@ -181,8 +230,13 @@ impl Ppu {
         match self.mode {
             Mode::OamScan => self.mode = Mode::Drawing,
             Mode::Drawing => {
-                self.render_line();
+                if self.cgb {
+                    self.render_line_cgb();
+                } else {
+                    self.render_line();
+                }
                 self.mode = Mode::HBlank;
+                self.hblank_started = true;
             }
             Mode::HBlank | Mode::VBlank => {
                 self.dot = 0;
@@ -232,7 +286,21 @@ impl Ppu {
             0xFF49 => self.obp1,
             0xFF4A => self.wy,
             0xFF4B => self.wx,
+            0xFF4F if self.cgb => 0xFE | self.vram_bank,
+            0xFF68 if self.cgb => 0x40 | self.bcps,
+            0xFF69 if self.cgb => self.bg_pal[(self.bcps & 0x3F) as usize],
+            0xFF6A if self.cgb => 0x40 | self.ocps,
+            0xFF6B if self.cgb => self.obj_pal[(self.ocps & 0x3F) as usize],
+            0xFF6C if self.cgb => 0xFE | self.opri,
             _ => 0xFF,
+        }
+    }
+
+    /// Store a palette byte and step the index if auto-increment is on.
+    fn write_palette(ram: &mut [u8; 64], index: &mut u8, value: u8) {
+        ram[(*index & 0x3F) as usize] = value;
+        if *index & 0x80 != 0 {
+            *index = 0x80 | (index.wrapping_add(1) & 0x3F);
         }
     }
 
@@ -265,6 +333,12 @@ impl Ppu {
             0xFF49 => self.obp1 = value,
             0xFF4A => self.wy = value,
             0xFF4B => self.wx = value,
+            0xFF4F if self.cgb => self.vram_bank = value & 1,
+            0xFF68 if self.cgb => self.bcps = value & 0xBF,
+            0xFF69 if self.cgb => Self::write_palette(&mut self.bg_pal, &mut self.bcps, value),
+            0xFF6A if self.cgb => self.ocps = value & 0xBF,
+            0xFF6B if self.cgb => Self::write_palette(&mut self.obj_pal, &mut self.ocps, value),
+            0xFF6C if self.cgb => self.opri = value & 1,
             _ => {}
         }
         self.update_stat_line()
@@ -372,10 +446,116 @@ impl Ppu {
         }
     }
 
+    /// A palette color as RGBA. With correction, the Color LCD's look
+    /// (higan's formula): colors mixed a little and the brightest toned down.
+    fn color(&self, ram: &[u8; 64], palette: u8, index: u8) -> [u8; 4] {
+        let at = (palette as usize * 4 + index as usize) * 2;
+        let c = ram[at] as u16 | (ram[at + 1] as u16) << 8;
+        let (r, g, b) = ((c & 0x1F) as u32, (c >> 5 & 0x1F) as u32, (c >> 10 & 0x1F) as u32);
+        if self.color_correction {
+            let mix = |v: u32| (v.min(960) >> 2) as u8;
+            [mix(r * 26 + g * 4 + b * 2), mix(g * 24 + b * 8), mix(r * 6 + g * 4 + b * 22), 0xFF]
+        } else {
+            let up = |v: u32| (v << 3 | v >> 2) as u8;
+            [up(r), up(g), up(b), 0xFF]
+        }
+    }
+
+    /// One background or window pixel in CGB mode: (color index, palette,
+    /// priority over sprites).
+    fn cgb_map_pixel(&self, map_hi: bool, x: u8, y: u8) -> (u8, u8, bool) {
+        let map = if map_hi { 0x1C00 } else { 0x1800 } + (y as usize / 8) * 32 + x as usize / 8;
+        let index = self.vram[map];
+        let attr = self.vram[0x2000 + map];
+        let bank = if attr & ATTR_CGB_BANK != 0 { 0x2000 } else { 0 };
+        let row = if attr & ATTR_YFLIP != 0 { 7 - y as usize % 8 } else { y as usize % 8 };
+        let col = if attr & ATTR_XFLIP != 0 { 7 - x as usize % 8 } else { x as usize % 8 };
+        let c = self.tile_pixel(bank + self.bg_tile_addr(index), row, col);
+        (c, attr & ATTR_CGB_PALETTE, attr & ATTR_BEHIND_BG != 0)
+    }
+
+    fn render_line_cgb(&mut self) {
+        let ly = self.ly;
+        let width = SCREEN_W as usize;
+        let mut bg = [(0u8, 0u8, false); SCREEN_W as usize];
+        let y = self.scy.wrapping_add(ly);
+        for (x, px) in bg.iter_mut().enumerate() {
+            *px = self.cgb_map_pixel(self.lcdc & LCDC_BG_MAP_HI != 0, self.scx.wrapping_add(x as u8), y);
+        }
+        if self.lcdc & LCDC_WIN_ON != 0 && ly >= self.wy && self.wx <= 166 {
+            let start = self.wx as i32 - 7;
+            for (x, px) in bg.iter_mut().enumerate().skip(start.max(0) as usize) {
+                let wx = (x as i32 - start) as u8;
+                *px = self.cgb_map_pixel(self.lcdc & LCDC_WIN_MAP_HI != 0, wx, self.window_line);
+            }
+            self.window_line += 1;
+        }
+
+        let mut obj: [Option<(u8, u8)>; SCREEN_W as usize] = [None; SCREEN_W as usize];
+        if self.lcdc & LCDC_OBJ_ON != 0 {
+            let height: i32 = if self.lcdc & LCDC_OBJ_TALL != 0 { 16 } else { 8 };
+            let mut chosen: Vec<(usize, i32, i32)> = (0..40)
+                .filter_map(|i| {
+                    let y = self.oam[i * 4] as i32 - 16;
+                    let x = self.oam[i * 4 + 1] as i32 - 8;
+                    (ly as i32 >= y && (ly as i32) < y + height).then_some((i, x, y))
+                })
+                .take(MAX_SPRITES_PER_LINE)
+                .collect();
+            // CGB priority is OAM order unless OPRI asks for the DMG's.
+            if self.opri & 1 != 0 {
+                chosen.sort_by_key(|&(i, x, _)| (x, i));
+            }
+            for (i, sx, sy) in chosen {
+                let mut tile = self.oam[i * 4 + 2];
+                let attr = self.oam[i * 4 + 3];
+                let mut row = ly as i32 - sy;
+                if attr & ATTR_YFLIP != 0 {
+                    row = height - 1 - row;
+                }
+                if height == 16 {
+                    tile = (tile & 0xFE) + (row / 8) as u8;
+                }
+                let bank = if attr & ATTR_CGB_BANK != 0 { 0x2000 } else { 0 };
+                for col in 0..8 {
+                    let x = sx + col;
+                    if !(0..width as i32).contains(&x) || obj[x as usize].is_some() {
+                        continue;
+                    }
+                    let tx = if attr & ATTR_XFLIP != 0 { 7 - col } else { col };
+                    let c = self.tile_pixel(bank + tile as usize * 16, (row % 8) as usize, tx as usize);
+                    if c != 0 {
+                        obj[x as usize] = Some((c, attr));
+                    }
+                }
+            }
+        }
+
+        let master = self.lcdc & LCDC_BG_ON != 0;
+        for x in 0..width {
+            let (bc, bpal, bprio) = bg[x];
+            let rgba = match obj[x] {
+                // With LCDC bit 0 clear, sprites are always on top.
+                Some((c, attr)) if !master || bc == 0 || (!bprio && attr & ATTR_BEHIND_BG == 0) => {
+                    self.color(&self.obj_pal, attr & ATTR_CGB_PALETTE, c)
+                }
+                _ => self.color(&self.bg_pal, bpal, bc),
+            };
+            self.frame.set_pixel(x as u32, ly as u32, rgba);
+        }
+    }
+
     // ----- save states ------------------------------------------------------
 
     pub fn save(&self, w: &mut StateWriter) {
         w.bytes(&self.vram[..]);
+        w.bool(self.cgb);
+        w.u8(self.vram_bank);
+        w.bytes(&self.bg_pal);
+        w.bytes(&self.obj_pal);
+        w.u8(self.bcps);
+        w.u8(self.ocps);
+        w.u8(self.opri);
         w.bytes(&self.oam);
         for v in [
             self.lcdc,
@@ -398,8 +578,20 @@ impl Ppu {
         w.bool(self.stat_line);
     }
 
-    pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
-        r.bytes_into(&mut self.vram[..])?;
+    /// `version` 4 states are from before CGB support: one VRAM bank.
+    pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
+        if version < 5 {
+            r.bytes_into(&mut self.vram[..0x2000])?;
+        } else {
+            r.bytes_into(&mut self.vram[..])?;
+            self.cgb = r.bool()?;
+            self.vram_bank = r.u8()?;
+            r.bytes_into(&mut self.bg_pal)?;
+            r.bytes_into(&mut self.obj_pal)?;
+            self.bcps = r.u8()?;
+            self.ocps = r.u8()?;
+            self.opri = r.u8()?;
+        }
         r.bytes_into(&mut self.oam)?;
         for v in [
             &mut self.lcdc,
@@ -561,6 +753,65 @@ mod tests {
         p.tick(DOTS_PER_LINE as u64);
         assert_eq!(shade_at(&p, 90, 0), 3);
         assert_eq!(shade_at(&p, 100, 0), 0, "11th sprite is dropped");
+    }
+
+    fn rgb_at(ppu: &Ppu, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * SCREEN_W + x) * 4) as usize;
+        ppu.frame.pixels[i..i + 4].try_into().unwrap()
+    }
+
+    /// A CGB PPU with BG palette 2 color 3 = pure red and OBJ palette 5
+    /// color 1 = pure blue, raw colors.
+    fn cgb_ppu() -> Ppu {
+        let mut p = Ppu::new();
+        p.cgb = true;
+        p.set_color_correction(false);
+        p.write(0xFF68, 0x80 | (2 * 8 + 3 * 2));
+        p.write(0xFF69, 0x1F);
+        p.write(0xFF69, 0x00);
+        p.write(0xFF6A, 5 * 8 + 2); // palette 5, color 1, low byte
+        p.write(0xFF6B, 0x00);
+        p.write(0xFF6A, 5 * 8 + 3);
+        p.write(0xFF6B, 0x7C);
+        p
+    }
+
+    #[test]
+    fn cgb_palettes_and_tile_attributes() {
+        let mut p = cgb_ppu();
+        assert_eq!(p.read(0xFF68), 0x40 | 0x80 | (2 * 8 + 3 * 2 + 2), "auto-increment stepped twice");
+        // Tile 1 in VRAM bank 1: solid color 3 in its top row only.
+        p.vram[0x2000 + 16] = 0xFF;
+        p.vram[0x2000 + 17] = 0xFF;
+        p.vram[0x1800] = 1;
+        p.vram[0x2000 + 0x1800] = 2 | ATTR_CGB_BANK; // palette 2, bank 1
+        p.vram[0x1801] = 1;
+        p.vram[0x2000 + 0x1801] = 2 | ATTR_CGB_BANK | ATTR_YFLIP; // flipped: row 0 is blank
+        p.tick(DOTS_PER_LINE as u64);
+        assert_eq!(rgb_at(&p, 0, 0), [0xFF, 0, 0, 0xFF], "red from palette 2, tile from bank 1");
+        assert_ne!(rgb_at(&p, 8, 0), [0xFF, 0, 0, 0xFF], "y-flipped tile shows its blank row");
+    }
+
+    #[test]
+    fn cgb_sprite_priority() {
+        let mut p = cgb_ppu();
+        p.write(0xFF40, 0x91 | LCDC_OBJ_ON);
+        for row in 0..8 {
+            p.vram[16 + row * 2] = 0xFF; // tile 1: color 1
+            p.vram[32 + row * 2] = 0xFF; // tile 2: color 3
+            p.vram[32 + row * 2 + 1] = 0xFF;
+        }
+        p.vram[0x1800] = 2; // BG x 0..8: color 3
+        p.vram[0x2000 + 0x1800] = 2 | ATTR_BEHIND_BG; // with BG priority
+        p.oam[0..4].copy_from_slice(&[16, 8, 1, 5]); // sprite at x 0, OBJ palette 5
+        p.oam[4..8].copy_from_slice(&[16, 8 + 8, 1, 5]); // sprite at x 8, over BG color 0
+        p.tick(DOTS_PER_LINE as u64);
+        assert_eq!(rgb_at(&p, 2, 0), [0xFF, 0, 0, 0xFF], "the BG tile's priority bit wins");
+        assert_eq!(rgb_at(&p, 10, 0), [0, 0, 0xFF, 0xFF], "the sprite shows over color 0");
+        p.write(0xFF40, 0x90 | LCDC_OBJ_ON); // master priority off
+        p.write(0xFF41, 0);
+        p.tick(FRAME);
+        assert_eq!(rgb_at(&p, 2, 0), [0, 0, 0xFF, 0xFF], "LCDC bit 0 clear: sprites on top");
     }
 
     #[test]
