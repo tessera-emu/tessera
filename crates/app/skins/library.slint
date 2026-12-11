@@ -379,13 +379,13 @@ component SidebarEntry inherits Rectangle {
                 spacing: 20px;
                 alignment: start;
                 if root.games.length > 0 : Hint { button: "A"; label: "Play"; }
-                Hint { button: "Y"; label: "Search"; }
+                Hint { button: "Y"; key: "/"; label: "Search"; }
                 // Only what does something: no filter choices or games, no hint.
-                if root.systems.length > 1 : Hint { button: "X"; label: "System"; }
+                if root.systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "Select"; label: "Grid / list"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "L / R"; label: "Letter"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "R2"; label: "Favourite"; }
-                if root.can-open-files : Hint { button: "O"; label: "Open file"; }
+                if root.can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
             }
         }
     }

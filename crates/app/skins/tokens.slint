@@ -2,13 +2,17 @@
 //
 // A skin imports them with `import { Theme } from "tokens.slint";`. Tessera
 // serves this file to any skin that doesn't have its own tokens.slint, and
-// sets `light`, `form-factor` and `scale`.
+// sets `light`, `form-factor`, `scale` and `glyphs`.
 
 export global Theme {
     // --- Set by Tessera -------------------------------------------------
     in-out property <bool> light;        // the light theme (General > Theme; the skin sets it)
     in property <int> form-factor;       // 0 desktop, 1 handheld, 2 TV, 3 4:3
     in property <float> scale: 1;        // type and layout scale for the form factor
+    // Whose names the hints give the buttons: "xbox", "playstation",
+    // "nintendo" (the controller in use) or "keyboard" (keys, when it was
+    // used last).
+    in property <string> glyphs: "xbox";
 
     // --- Fonts (built into Tessera, OFL) ----------------------------------
     out property <string> display-font: "Chakra Petch";   // display, titles, sections, wordmark, codes

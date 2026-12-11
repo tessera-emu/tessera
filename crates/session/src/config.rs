@@ -53,6 +53,9 @@ pub struct General {
     /// The screen layout skins draw for. Not in Settings: `auto` picks it
     /// from the window, and this overrides it.
     pub layout: Layout,
+    /// Whose names the hints give a controller's buttons (Settings › Button
+    /// names); `auto` goes by the controller's name.
+    pub button_names: ButtonNames,
 }
 
 /// General > Theme.
@@ -63,6 +66,17 @@ pub enum ThemeChoice {
     Dark,
     Light,
     System,
+}
+
+/// Whose names the hints give a controller's buttons.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ButtonNames {
+    #[default]
+    Auto,
+    Xbox,
+    PlayStation,
+    Nintendo,
 }
 
 /// The design's form factors (`Theme.form-factor` in a skin).
@@ -208,7 +222,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto }
     }
 }
 

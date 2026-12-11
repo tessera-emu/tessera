@@ -26,7 +26,7 @@ use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{
-    Config, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, Session, Status,
+    ButtonNames, Config, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, Session, Status,
 };
 
 mod audio;
@@ -353,6 +353,8 @@ struct State {
     settings_other_clicked: Option<usize>,
     /// The game being played, as the library names it (the skin's `game-title`).
     game_title: String,
+    /// The keyboard was used after any controller (for the hints' names).
+    keyboard_last: bool,
     /// The skin's `Theme.form-factor`, as last set.
     form_factor: i32,
     /// A system's page changes the game being played, not all its games.
@@ -603,6 +605,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         settings_other_clicked: None,
         game_title: String::new(),
         form_factor: 0,
+        keyboard_last: true,
         settings_for_game: false,
         settings_item: 0,
         settings_from: Screen::Library,
@@ -1191,6 +1194,99 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
     skin::set(ui, "menu-item", Value::Number(st.menu_item as f64));
 }
 
+/// The Button names page's cards, in order: the choice, the names it
+/// draws (`Theme.glyphs`), its title and what tells its controller apart.
+const BUTTON_NAMES: [(ButtonNames, &str, &str, &str); 4] = [
+    (ButtonNames::Auto, "", "Automatic", ""),
+    (ButtonNames::Xbox, "xbox", "Xbox", "A at the bottom"),
+    (
+        ButtonNames::PlayStation,
+        "playstation",
+        "PlayStation",
+        "Cross at the bottom",
+    ),
+    (
+        ButtonNames::Nintendo,
+        "nintendo",
+        "Nintendo",
+        "A on the right, B at the bottom",
+    ),
+];
+
+/// The Button names page: a card for each choice, of the "pad" kind, its
+/// `choices` the names it draws and "on" for the one chosen. Automatic
+/// draws, and says, what the controller in use gets.
+fn button_names_rows(st: &State) -> (Vec<Value>, String) {
+    let detected = st.controllers.last().map_or("xbox", |n| glyphs_for(n));
+    let rows = BUTTON_NAMES
+        .iter()
+        .map(|&(choice, glyphs, title, caption)| {
+            let (glyphs, caption) = if choice == ButtonNames::Auto {
+                let maker = BUTTON_NAMES
+                    .iter()
+                    .find(|b| b.1 == detected)
+                    .map_or("Xbox", |b| b.2);
+                let from = match st.controllers.last() {
+                    Some(name) => format!("{maker} now · {name}"),
+                    None => format!("No controller: {maker}"),
+                };
+                (detected, from)
+            } else {
+                (glyphs, caption.to_string())
+            };
+            let on = if st.config.general.button_names == choice {
+                "on"
+            } else {
+                ""
+            };
+            skin::with_kind(
+                skin::setting_row(title, &caption, false),
+                "pad",
+                &[glyphs.to_string(), on.to_string()],
+                Vec::new(),
+            )
+        })
+        .collect();
+    let help = "What the hints call your controller's buttons. Automatic goes by the \
+                controller's name; pick another if your buttons are labelled differently.";
+    (rows, help.to_string())
+}
+
+/// The names the hints give the controller's buttons: as chosen in Settings ›
+/// Button names, or by the controller's name.
+fn pad_glyphs(st: &State) -> &'static str {
+    match st.config.general.button_names {
+        ButtonNames::Auto => st.controllers.last().map_or("xbox", |n| glyphs_for(n)),
+        ButtonNames::Xbox => "xbox",
+        ButtonNames::PlayStation => "playstation",
+        ButtonNames::Nintendo => "nintendo",
+    }
+}
+
+/// Whose button names a controller has, by its name (SDL's or Android's):
+/// `"playstation"`, `"nintendo"`, or `"xbox"` for the rest, which mostly
+/// follow the Xbox layout.
+fn glyphs_for(name: &str) -> &'static str {
+    let n = name.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    if any(&[
+        "playstation",
+        "dualshock",
+        "dualsense",
+        "ps3",
+        "ps4",
+        "ps5",
+        "sony",
+    ]) || n == "wireless controller"
+    {
+        "playstation"
+    } else if any(&["nintendo", "switch", "joy-con", "joycon", "pro controller"]) {
+        "nintendo"
+    } else {
+        "xbox"
+    }
+}
+
 /// Input, menus and screen changes. Runs every few milliseconds.
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
     apply_window_settings(st, ui);
@@ -1226,6 +1322,19 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.controllers = frame.controllers.clone();
         rebuild_mapper(st);
     }
+    // The hints name the buttons of whatever was pressed last: a controller,
+    // or on the desktop the keyboard.
+    if frame.codes.iter().any(|c| c.starts_with("Pad:")) {
+        st.keyboard_last = false;
+    } else if frame.codes.iter().any(|c| c.starts_with("Key:")) {
+        st.keyboard_last = true;
+    }
+    let glyphs = if st.window.is_some() && (st.keyboard_last || st.controllers.is_empty()) {
+        "keyboard"
+    } else {
+        pad_glyphs(st)
+    };
+    skin::set_global_if_changed(ui, "Theme", "glyphs", Value::String(glyphs.into()));
     // A game file dropped on the window starts, in place of any running.
     if let Some(path) = frame.dropped.first() {
         open_file(st, ui, path);
@@ -2844,6 +2953,8 @@ enum SettingsPage {
     /// A system's controls.
     Controls(SystemKind),
     Hotkeys,
+    /// Whose names the hints give a controller's buttons, as cards.
+    ButtonNames,
     /// Every system, each opening its own page.
     Systems,
     /// Game, BIOS and game data folders.
@@ -2857,7 +2968,11 @@ fn settings_pages() -> Vec<SettingsPage> {
         .iter()
         .map(|p| SettingsPage::Options(*p))
         .collect();
-    pages.extend([SettingsPage::Systems, SettingsPage::Hotkeys]);
+    pages.extend([
+        SettingsPage::Systems,
+        SettingsPage::Hotkeys,
+        SettingsPage::ButtonNames,
+    ]);
     pages
 }
 
@@ -2918,6 +3033,7 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::Controls(_) if SystemKind::ALL.len() == 1 => "Controls".into(),
         SettingsPage::Controls(k) => format!("{} controls", k.label()),
         SettingsPage::Hotkeys => "Hotkeys".into(),
+        SettingsPage::ButtonNames => "Button names".into(),
         SettingsPage::Systems => "Systems".into(),
         SettingsPage::Folders => "Folders".into(),
         SettingsPage::GetShaders => "Get shaders".into(),
@@ -3837,12 +3953,16 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
         SettingsPage::Options(_)
         | SettingsPage::System(_)
         | SettingsPage::Systems
+        | SettingsPage::ButtonNames
         | SettingsPage::Folders
         | SettingsPage::GetShaders => None,
     }
 }
 
 fn settings_rows_len(st: &State) -> usize {
+    if current_page(st) == SettingsPage::ButtonNames {
+        return BUTTON_NAMES.len();
+    }
     if current_page(st) == SettingsPage::Systems {
         return SystemKind::ALL.len();
     }
@@ -4027,6 +4147,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
                 .collect();
             (rows, help)
         }
+        None if current_page(st) == SettingsPage::ButtonNames => button_names_rows(st),
         None if current_page(st) == SettingsPage::Systems => {
             let rows = SystemKind::ALL
                 .iter()
@@ -4314,9 +4435,14 @@ fn fold_kinds(
     rows.into_iter()
         .enumerate()
         .map(|(i, row)| {
+            let chip = chips.next().unwrap_or_default();
+            // A row built with its own kind (Button names' "pad") keeps it.
+            if matches!(&row, Value::Struct(s) if !matches!(s.get_field("kind"), Some(Value::String(k)) if k.is_empty())) {
+                return row;
+            }
             let kind = kinds.get(i).map_or("", String::as_str);
             let choices = choices.get(i).map_or(&[][..], Vec::as_slice);
-            skin::with_kind(row, kind, choices, chips.next().unwrap_or_default())
+            skin::with_kind(row, kind, choices, chip)
         })
         .collect()
 }
@@ -4474,6 +4600,24 @@ fn settings_input(
             changed = true;
             continue;
         }
+        // The Button names cards are a grid: two to a row, or one row on 4:3.
+        if current_page(st) == SettingsPage::ButtonNames {
+            let cols = if st.form_factor == 3 { 4 } else { 2 };
+            let (i, n) = (st.settings_item, BUTTON_NAMES.len());
+            let next = match a {
+                NavAction::Left if i % cols > 0 => Some(i - 1),
+                NavAction::Right if i % cols + 1 < cols && i + 1 < n => Some(i + 1),
+                NavAction::Up if i >= cols => Some(i - cols),
+                NavAction::Down if i + cols < n => Some(i + cols),
+                NavAction::Left | NavAction::Right | NavAction::Up | NavAction::Down => Some(i),
+                _ => None,
+            };
+            if let Some(next) = next {
+                st.settings_item = next;
+                changed = true;
+                continue;
+            }
+        }
         events.push(match a {
             NavAction::Up | NavAction::Down => {
                 let count = settings_rows_len(st);
@@ -4520,6 +4664,11 @@ fn settings_input(
         && let Some(row) = folder_rows(st).get(st.settings_item).copied()
     {
         reset_folder_row(st, ui, row);
+        changed = true;
+    }
+    if reset && current_page(st) == SettingsPage::ButtonNames {
+        st.config.general.button_names = ButtonNames::Auto;
+        save_config(st);
         changed = true;
     }
     if reset && let Some(page) = system_settings_page(st) {
@@ -4589,6 +4738,13 @@ fn settings_input(
                     if i < page.rows.len() {
                         st.settings_item = i;
                         change_binding_row(st, &page, i, forward, frame, now);
+                    }
+                }
+                None if current_page(st) == SettingsPage::ButtonNames => {
+                    if let Some(&(choice, ..)) = BUTTON_NAMES.get(i) {
+                        st.settings_item = i;
+                        st.config.general.button_names = choice;
+                        save_config(st);
                     }
                 }
                 None if current_page(st) == SettingsPage::Folders => {
@@ -5408,6 +5564,22 @@ mod tests {
             None,
             "outside the grid: the usual move"
         );
+    }
+
+    #[test]
+    fn hints_name_the_buttons_of_the_controllers_maker() {
+        for (name, glyphs) in [
+            ("PS5 Controller", "playstation"),
+            ("DualSense Wireless Controller", "playstation"),
+            ("Wireless Controller", "playstation"),
+            ("Nintendo Switch Pro Controller", "nintendo"),
+            ("Joy-Con (L/R)", "nintendo"),
+            ("Xbox Wireless Controller", "xbox"),
+            ("Xbox Series X Controller", "xbox"),
+            ("8BitDo Ultimate", "xbox"),
+        ] {
+            assert_eq!(glyphs_for(name), glyphs, "{name}");
+        }
     }
 
     #[test]

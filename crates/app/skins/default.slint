@@ -9,7 +9,7 @@
 
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Slider, Placeholder, Tabs, Wordmark } from "design.slint";
+import { Glyphs, Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Slider, Placeholder, Tabs, Wordmark } from "design.slint";
 export { Theme }
 
 export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string }
@@ -428,6 +428,133 @@ component GameRow inherits Card {
     TouchArea { clicked => { root.clicked(); } }
 }
 
+// --- Button names (Settings › Button names) ------------------------------
+
+// The parts of a drawn controller, on a 320 × 200 grid scaled by `u` (the
+// card's width / 320): a pill, a face button and a stick.
+component PadPill inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> top;
+    in property <string> text;
+    height: 20 * u;
+    width: max(30 * u, label.preferred-width + 16 * u);
+    x: cx * u - self.width / 2;
+    y: top * u;
+    border-radius: self.height / 2;
+    background: Theme.glyph;
+    label := Text { text: root.text; color: Theme.glyph-text; font-family: Theme.body-font; font-weight: 700; font-size: 11 * root.u; }
+}
+
+component PadFace inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> cy;
+    in property <string> name;      // a Glyphs name: a letter or a "ps-" shape
+    in property <bool> primary;     // the confirm button, orange as in the hints
+    property <bool> shape: name == "ps-cross" || name == "ps-circle" || name == "ps-square" || name == "ps-triangle";
+    width: 30 * u;
+    height: self.width;
+    x: cx * u - self.width / 2;
+    y: cy * u - self.height / 2;
+    border-radius: self.width / 2;
+    background: primary ? Theme.orange : Theme.glyph;
+    if shape : Icon { name: root.name; size: 20 * root.u; colour: root.primary ? Theme.on-orange : Theme.glyph-text; }
+    if !shape : Text { text: root.name; color: root.primary ? Theme.on-orange : Theme.glyph-text; font-family: Theme.body-font; font-weight: 700; font-size: 15 * root.u; }
+}
+
+component PadStick inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> cy;
+    in property <string> text;
+    width: 38 * u;
+    height: self.width;
+    x: cx * u - self.width / 2;
+    y: cy * u - self.height / 2;
+    border-radius: self.width / 2;
+    background: Theme.surface;
+    border-width: 2px;
+    border-color: Theme.ring;
+    Rectangle {
+        width: 26 * root.u;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.glyph;
+        Text { text: root.text; color: Theme.glyph-text; font-family: Theme.body-font; font-weight: 700; font-size: 10 * root.u; }
+    }
+}
+
+// A choice of button names, as a drawn controller with its buttons' names
+// (`setting.choices[0]` is the Theme.glyphs it shows), its title and what
+// tells it apart. The chosen one (`choices[1]` is "on") has a check.
+component PadCard inherits Card {
+    in property <SettingRow> setting;
+    callback clicked;
+    property <string> glyphs: setting.choices.length > 0 ? setting.choices[0] : "xbox";
+    property <bool> chosen: setting.choices.length > 1 && setting.choices[1] == "on";
+    pure function n(button: string) -> string { Glyphs.name-for(glyphs, button, "") }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        art := Rectangle {
+            height: self.width * 200 / 320;
+            property <length> u: self.width / 320;
+            PadPill { u: art.u; cx: 62; top: 2; text: n("L2"); }
+            PadPill { u: art.u; cx: 258; top: 2; text: n("R2"); }
+            PadPill { u: art.u; cx: 62; top: 26; text: n("LB"); }
+            PadPill { u: art.u; cx: 258; top: 26; text: n("RB"); }
+            Path {
+                viewbox-width: 320;
+                viewbox-height: 200;
+                commands: "M 70 52 H 250 C 292 52 314 84 316 128 C 318 172 300 196 276 196 C 252 196 244 172 224 162 H 96 C 76 172 68 196 44 196 C 20 196 2 172 4 128 C 6 84 28 52 70 52 Z";
+                fill: Theme.trough;
+                stroke: Theme.ring;
+                stroke-width: 2px;
+            }
+            Path {
+                viewbox-width: 320;
+                viewbox-height: 200;
+                commands: "M 101 130 h 16 v 16 h 16 v 16 h -16 v 16 h -16 v -16 h -16 v -16 h 16 Z";
+                fill: Theme.glyph;
+            }
+            PadStick { u: art.u; cx: 64; cy: 96; text: n("L3"); }
+            PadStick { u: art.u; cx: 210; cy: 152; text: n("R3"); }
+            PadPill { u: art.u; cx: 160; top: 64; text: n("Menu"); }
+            PadPill { u: art.u; cx: 122; top: 98; text: n("Select"); }
+            PadPill { u: art.u; cx: 184; top: 98; text: n("Start"); }
+            PadFace { u: art.u; cx: 262; cy: 72; name: n("Y"); }
+            PadFace { u: art.u; cx: 234; cy: 100; name: n("X"); }
+            PadFace { u: art.u; cx: 290; cy: 100; name: n("B"); }
+            PadFace { u: art.u; cx: 262; cy: 128; name: n("A"); primary: true; }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.setting.label;
+                    color: Theme.text;
+                    font-family: Theme.body-font;
+                    font-weight: 700;
+                    font-size: 16px * Theme.scale;
+                    vertical-alignment: center;
+                }
+                if root.chosen : Icon { name: "check"; size: 18px * Theme.scale; colour: Theme.orange; y: (parent.height - self.height) / 2; }
+            }
+            Text {
+                text: root.setting.value;
+                color: Theme.muted;
+                font-family: Theme.body-font;
+                font-size: 13px * Theme.scale;
+                overflow: elide;
+            }
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
 // --- Settings (Settings.dc.html, SettingsSystem.dc.html) ---------------
 
 // One setting: its name and its control, by kind: a toggle, a segmented
@@ -749,6 +876,9 @@ export component App inherits Window {
     property <bool> options-page: settings-title == "" && settings-page < settings-pages.length
         && (settings-pages[settings-page] == "General" || settings-pages[settings-page] == "Video"
             || settings-pages[settings-page] == "Audio");
+    // The Button names tab: its rows are drawn controllers (kind "pad").
+    property <bool> button-names-page: settings-title == "" && settings-page < settings-pages.length
+        && settings-pages[settings-page] == "Button names";
     // The Systems tab's list of systems.
     property <bool> systems-tab: settings-title == "" && settings-page < settings-pages.length
         && settings-pages[settings-page] == "Systems";
@@ -934,10 +1064,11 @@ export component App inherits Window {
             y: parent.height - self.height - 20px;
             width: parent.width - 2 * root.lib-pad;
             height: 52px;
-            Hint { button: "A"; label: "Type"; }
-            Hint { button: "X"; label: "Delete"; }
-            Hint { button: "Y"; label: "Space"; }
-            Hint { button: "Start"; label: "Go to results"; }
+            // A keyboard types straight in: no A to type with.
+            if Theme.glyphs != "keyboard" : Hint { button: "A"; label: "Type"; }
+            Hint { button: "X"; key: "Backspace"; label: "Delete"; }
+            Hint { button: "Y"; key: "Space"; label: "Space"; }
+            Hint { button: "Start"; key: "Enter"; label: "Go to results"; }
             if !root.lib-compact : Hint { button: "LB / RB"; label: "Scope"; }
             Hint { button: "B"; label: "Back"; }
             if !root.lib-compact && root.can-open-files : Text {
@@ -1067,18 +1198,31 @@ export component App inherits Window {
                     padding-top: 18px * u;
                     spacing: 40px * u;
                     alignment: start;
-                    for h[i] in [{ b: "A · OK", l: "Play" }, { b: "Y", l: "Search" }, { b: "Menu", l: "Settings" }] : HorizontalLayout {
+                    for h[i] in [{ b: "A", k: "", l: "Play" }, { b: "Y", k: "/", l: "Search" }, { b: "Menu", k: "", l: "Settings" }] : HorizontalLayout {
+                        // Only the controller's Guide button opens the settings here.
+                        visible: i != 2 || Theme.glyphs != "keyboard";
                         spacing: 14px * u;
+                        // The controller in use's name for the button (Theme.glyphs).
+                        property <string> name: Glyphs.name(h.b, h.k);
+                        // A remote's OK button is A; a keyboard's Enter needs no "OK".
+                        property <string> ok: Theme.glyphs == "keyboard" ? "" : " · OK";
+                        property <bool> shape: name == "ps-cross" || name == "ps-circle" || name == "ps-square" || name == "ps-triangle";
                         Rectangle {
                             height: 56px * u;
                             width: max(self.height, glyph.preferred-width + 36px * u);
                             border-radius: self.height / 2;
                             background: i == 0 ? Theme.orange : Theme.glyph;
-                            glyph := Text {
-                                text: h.b;
-                                color: i == 0 ? Theme.on-orange : Theme.glyph-text;
-                                font-size: 26px * u;
-                                font-weight: 700;
+                            glyph := HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px * u;
+                                if shape : Icon { name: name; size: 30px * u; colour: i == 0 ? Theme.on-orange : Theme.glyph-text; y: (parent.height - self.height) / 2; }
+                                if !shape || (i == 0 && ok != "") : Text {
+                                    text: shape ? "· OK" : i == 0 ? name + ok : name;
+                                    color: i == 0 ? Theme.on-orange : Theme.glyph-text;
+                                    font-size: 26px * u;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                         Text { text: h.l; color: Theme.muted; font-size: 30px * u; font-weight: 500; vertical-alignment: center; }
@@ -1292,10 +1436,11 @@ export component App inherits Window {
             height: 52px;
             Hint { button: "A"; label: "Open"; }
             Hint { button: "LB / RB"; label: "Maker"; }
-            Hint { button: "X"; label: "All games"; }
-            Hint { button: "Y"; label: "Search"; }
-            if can-open-files && !root.lib-compact : Hint { button: "O"; label: "Open file"; }
-            if !root.lib-compact : Hint { button: "Start"; label: "Settings"; }
+            Hint { button: "X"; key: "F"; label: "All games"; }
+            Hint { button: "Y"; key: "/"; label: "Search"; }
+            // O is a key: its hint shows only to the keyboard.
+            if can-open-files && !root.lib-compact && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
+            if !root.lib-compact && Theme.glyphs != "keyboard" : Hint { button: "Start"; label: "Settings"; }
             if Theme.form-factor == 2 : Hint { button: "B"; label: "Home"; }
         }
     }
@@ -1533,14 +1678,14 @@ export component App inherits Window {
                 alignment: start;
                 if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                Hint { button: "Y"; label: "Search"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                Hint { button: "Y"; key: "/"; label: "Search"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 // Only what does something: no filter choices or games, no hint.
-                if systems.length > 1 : Hint { button: "X"; label: "System"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "L / R"; label: "Letter"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favourite"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if can-add-folders : Hint { button: "Start"; label: "Add folder"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
-                if can-open-files : Hint { button: "O"; label: "Open file"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if can-add-folders && Theme.glyphs != "keyboard" : Hint { button: "Start"; label: "Add folder"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
+                if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-colour: root.lib-glyph; label-colour: root.lib-label; }
             }
         }
     }
@@ -1847,7 +1992,7 @@ export component App inherits Window {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                if settings-section >= 0 && !root.two-columns : Hint { button: "Y"; spacing: 0; horizontal-stretch: 0; }
+                if settings-section >= 0 && !root.two-columns : Hint { button: "Y"; key: "Tab"; spacing: 0; horizontal-stretch: 0; }
                 if settings-section >= 0 && !root.two-columns : Segmented {
                     options: ["Options", "Controls"];
                     selected: settings-section;
@@ -1981,7 +2126,34 @@ export component App inherits Window {
                     }
                 }
             }
-            if !root.two-columns && !(root.hotkeys-page && Theme.form-factor != 3) : HorizontalLayout {
+            // Button names: its cards, two to a row (four on 4:3), as large
+            // as the page allows.
+            if root.button-names-page : VerticalLayout {
+                spacing: 14px;
+                Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
+                pads := Rectangle {
+                    vertical-stretch: 1;
+                    property <int> cols: Theme.form-factor == 3 ? 4 : 2;
+                    property <int> lines: Math.ceil(settings-rows.length / cols);
+                    property <length> gap: 16px;
+                    // A card is its drawing (5:8) plus 86 px of padding, title and caption.
+                    property <length> by-width: (self.width - (cols - 1) * gap) / cols;
+                    property <length> by-height: ((self.height - (lines - 1) * gap) / lines - 86px) / 0.625 + 32px;
+                    property <length> card-w: max(120px, min(by-width, by-height));
+                    property <length> card-h: (card-w - 32px) * 0.625 + 86px;
+                    property <length> left: (self.width - cols * card-w - (cols - 1) * gap) / 2;
+                    for row[i] in settings-rows : PadCard {
+                        x: pads.left + Math.mod(i, pads.cols) * (pads.card-w + pads.gap);
+                        y: Math.floor(i / pads.cols) * (pads.card-h + pads.gap);
+                        width: pads.card-w;
+                        height: pads.card-h;
+                        setting: row;
+                        selected: i == settings-item;
+                        clicked => { root.settings-step(i, true); }
+                    }
+                }
+            }
+            if !root.two-columns && !root.button-names-page && !(root.hotkeys-page && Theme.form-factor != 3) : HorizontalLayout {
                 spacing: 32px;
                 // The rows scroll, keeping the selected one in view.
                 rows := Flickable {
@@ -2092,9 +2264,9 @@ export component App inherits Window {
             y: parent.height - self.height - 20px;
             width: parent.width - 64px;
             height: 52px;
-            Hint { button: "A"; label: root.systems-tab ? "Open" : "Change"; }
-            if settings-section >= 0 || root.hotkeys-page || root.options-page : Hint { button: "X"; label: "Default"; }
-            if settings-section >= 0 : Hint { button: "Y"; label: settings-section == 0 ? "Controls" : "Options"; }
+            Hint { button: "A"; label: root.systems-tab ? "Open" : root.button-names-page ? "Choose" : "Change"; }
+            if settings-section >= 0 || root.hotkeys-page || root.options-page || root.button-names-page : Hint { button: "X"; key: "Del"; label: "Default"; }
+            if settings-section >= 0 : Hint { button: "Y"; key: "Tab"; label: settings-section == 0 ? "Controls" : "Options"; }
             Hint { button: "LB / RB"; label: "Pages"; }
             Hint { button: "B"; label: settings-back-label == "" ? "Back" : settings-back-label; }
         }

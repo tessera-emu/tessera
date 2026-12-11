@@ -191,7 +191,8 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [ ] Scale per form factor: type and spacing tuned on the Retroid and a TV (`Theme.scale` is still 1; the layouts already change per form factor)
 - [x] The Android touch controls restyled: the pressed control lights orange
 - [ ] Undecided: where Open file goes on handhelds and TV (hidden there for now, as is Borderless window). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
-- [ ] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
+- [x] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
+- [x] Settings › Button names: pick Xbox, PlayStation or Nintendo names when Automatic guesses wrong (a page of drawn controllers, 2026-12-10)
 
 Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes with `prototypes/` at the start of Phase 6.
 

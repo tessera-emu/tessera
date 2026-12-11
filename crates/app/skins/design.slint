@@ -35,16 +35,63 @@ export component Placeholder inherits Rectangle {
     }
 }
 
-// One button hint: a glyph and what the button does. Single-letter buttons
-// (A, B, X, Y, O) get a round glyph, the others (Select, LB / RB...) a pill.
-// Only A, the confirm button, is orange.
+// Button names in the hints follow the controller in use (Theme.glyphs).
+// Skins name buttons by the Xbox layout's positions ("A" is the bottom face
+// button, "LB / RB" the shoulders, "R2" the right trigger) and get the
+// names printed on the player's controller: PlayStation's shapes (as
+// icon names, "ps-cross"), Nintendo's letters (its A is on the right), or
+// the keyboard's keys.
+export global Glyphs {
+    // `key` names the keyboard key when it isn't the usual one for the
+    // button (X is F in the library but Delete in settings).
+    public pure function name(button: string, key: string) -> string {
+        name-for(Theme.glyphs, button, key)
+    }
+    // The same for a given `glyphs` ("xbox", "playstation", "nintendo" or
+    // "keyboard"), as on the Button names page's cards.
+    public pure function name-for(glyphs: string, button: string, key: string) -> string {
+        glyphs == "keyboard" ? (key != "" ? key : keyboard(button))
+            : glyphs == "playstation" ? playstation(button)
+            : glyphs == "nintendo" ? nintendo(button)
+            : xbox(button)
+    }
+    pure function xbox(b: string) -> string {
+        b == "R2" ? "RT" : b == "L2" ? "LT" : b == "L / R" ? "LB / RB"
+            : b == "L3" ? "LS" : b == "R3" ? "RS" : b == "Menu" ? "Guide" : b
+    }
+    pure function playstation(b: string) -> string {
+        b == "A" ? "ps-cross" : b == "B" ? "ps-circle" : b == "X" ? "ps-square" : b == "Y" ? "ps-triangle"
+            : b == "LB / RB" || b == "L / R" ? "L1 / R1" : b == "LB" ? "L1" : b == "RB" ? "R1"
+            : b == "Select" ? "Create" : b == "Start" ? "Options" : b == "Menu" ? "PS" : b
+    }
+    pure function nintendo(b: string) -> string {
+        b == "A" ? "B" : b == "B" ? "A" : b == "X" ? "Y" : b == "Y" ? "X"
+            : b == "LB / RB" ? "L / R" : b == "LB" ? "L" : b == "RB" ? "R" : b == "R2" ? "ZR" : b == "L2" ? "ZL"
+            : b == "L3" ? "LS" : b == "R3" ? "RS"
+            : b == "Select" ? "−" : b == "Start" ? "+" : b == "Menu" ? "Home" : b
+    }
+    pure function keyboard(b: string) -> string {
+        b == "A" ? "Enter" : b == "B" ? "Esc"
+            : b == "LB / RB" || b == "L / R" ? "PgUp / PgDn" : b == "LB" ? "PgUp" : b == "RB" ? "PgDn"
+            : b == "R2" ? "Space" : b == "Select" ? "V" : b == "‹ ›" ? "← →" : b == "Up / Down" ? "↑ ↓"
+            : b == "Menu" ? "Esc" : b
+    }
+}
+
+// One button hint: a glyph and what the button does. `button` is the Xbox
+// name; the glyph shows the controller in use's, round for a single letter
+// or shape and a pill for the others (Select, LB / RB...). Only A, the
+// confirm button, is orange.
 export component Hint inherits HorizontalLayout {
     in property <string> button;
+    in property <string> key;                        // the keyboard key, if not the usual one
     in property <string> label;
     in property <bool> primary: button == "A" || button == "A · OK";
     in property <color> glyph-colour: Theme.glyph;   // the other glyphs (the dark library's are its raised colour)
     in property <color> label-colour: Theme.muted;
-    property <bool> round: button == "A" || button == "B" || button == "X" || button == "Y" || button == "O";
+    property <string> name: Glyphs.name(button, key);
+    property <bool> shape: name == "ps-cross" || name == "ps-circle" || name == "ps-square" || name == "ps-triangle";
+    property <bool> round: shape || name.character-count == 1;
     property <length> glyph: Theme.hint-glyph;
     spacing: 8px * Theme.scale;
     Rectangle {
@@ -53,8 +100,13 @@ export component Hint inherits HorizontalLayout {
         y: (parent.height - self.height) / 2;
         border-radius: glyph / 2;
         background: primary ? Theme.orange : root.glyph-colour;
+        if shape : Icon {
+            name: root.name;
+            size: glyph * 0.62;
+            colour: primary ? Theme.on-orange : Theme.glyph-text;
+        }
         glyph-text := Text {
-            text: root.button;
+            text: shape ? "" : root.name;
             color: primary ? Theme.on-orange : Theme.glyph-text;
             font-family: Theme.body-font;
             font-weight: 700;

@@ -577,7 +577,11 @@ mod tests {
         let ff = tab(Action::FastForward);
         assert_eq!(ff.x + ff.width, 915.0);
         let menu = tab(Action::Quit);
-        assert_eq!(c.last().unwrap().kind, Kind::Menu, "the menu button comes last");
+        assert_eq!(
+            c.last().unwrap().kind,
+            Kind::Menu,
+            "the menu button comes last"
+        );
         assert!(
             near(menu.x, 433.0) && menu.y + menu.height < 50.0,
             "{menu:?}"

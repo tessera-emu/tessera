@@ -80,7 +80,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
 | `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
 | `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
-| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Controls", "Hotkeys"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
+| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Hotkeys", "Button names"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
 | `settings-page` | `int` | no | Index of the page shown. |
 | `settings-rows` | `[SettingRow]` | no | The page's rows: settings, each with its value as the user reads it ("On", "Integer", "64 ms"), or bindings ("Z · Pad South") on the Controls and Hotkeys pages. Up and Down pick one. Left and Right (or A) change a setting a step, wrapping round a list of choices; A on a binding waits for the new key or button (the row's value says "Press…" meanwhile), and X puts it back to its default. Show the rows in a list that scrolls to keep `settings-item` in view: pages can be longer than a handheld's screen. |
 | `settings-item` | `int` | no | Index of the selected row. |
@@ -149,7 +149,11 @@ draw the value: `"toggle"` (On / Off), `"choice"` (two or three choices, in
 (a share such as Volume, at `amount`, 0-100; − and + step it, and
 `settings-set` takes a tap or drag on its track), `"button"`
 (an action such as New profile, which the built-in skin puts by the
-Controls heading) or `""` (a value to open or act on). A chip is a key
+Controls heading), `"pad"` (a card on the Button names page: `choices[0]` is the
+`Theme.glyphs` it shows, `choices[1]` is `"on"` for the one chosen, `label`
+names it and `value` says what tells it apart; Left, Right, Up and Down move
+through the cards two to a row, four on 4:3) or `""` (a value to open or act
+on). A chip is a key
 (`pad` false) or a controller button (`pad` true); `sep` marks the words
 between chips: "+" in a combo, "or" between a hotkey's alternatives, and
 "Not set".
@@ -283,6 +287,19 @@ Tessera sets `Theme.form-factor` while the skin runs: 0 desktop, 1 handheld,
 Android is handheld) unless `layout = "desktop"`, `"handheld"`, `"tv"` or
 `"4:3"` under `[general]` in `config.toml` says otherwise. The ring width,
 lift, underline, TV safe area and `Button`'s round TV icons follow it.
+
+It sets `Theme.glyphs` to whose button names the hints use: `"xbox"`,
+`"playstation"` or `"nintendo"` for the controller pressed last (by its
+name; any other pad is `"xbox"`), or as chosen in Settings › Button names, or `"keyboard"` on the desktop when a key
+was pressed after it (or no controller is connected). Skins name a `Hint`'s
+`button` by the Xbox layout's positions (`"A"` is the bottom face button,
+`"LB / RB"` the shoulders, `"R2"` the right trigger), and the glyph shows the
+player's: `"B"` for that button on a Nintendo pad, a cross on a
+PlayStation's, `"Enter"` on the keyboard. A `Hint`'s `key` names the
+keyboard key when it isn't the usual one (`"F"` for X in the library);
+`Glyphs.name(button, key)` gives the name to skins that draw their own
+glyphs (and `Glyphs.name-for(glyphs, button, key)` for a given style) (the PlayStation shapes come back as icon names: `"ps-cross"`,
+`"ps-circle"`, `"ps-square"`, `"ps-triangle"`).
 
 Tessera builds in three fonts, which every skin can name by family on every
 platform: `"Chakra Petch"` (600 and 700), `"Inter"` (all weights) and
