@@ -5,7 +5,7 @@
 //! own settings, so a system's page can be shown the same way later.
 
 use tessera_core::SettingKind;
-use tessera_session::{Config, LibraryView, Scaling, SearchKeyboard, ThemeChoice};
+use tessera_session::{Config, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice};
 
 /// A page of the settings screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -106,10 +106,34 @@ const GENERAL: &[Entry] = &[
         },
     },
     Entry {
+        key: "system_icons",
+        label: "System icons",
+        help: "Show each system as its console or as its controller.",
+        kind: SettingKind::Choice(&[("consoles", "Consoles"), ("controllers", "Controllers")]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| match c.general.system_icons {
+            SystemIcons::Consoles => "consoles".into(),
+            SystemIcons::Controllers => "controllers".into(),
+        },
+        set: |c, v| {
+            c.general.system_icons = if v == "controllers" {
+                SystemIcons::Controllers
+            } else {
+                SystemIcons::Consoles
+            }
+        },
+    },
+    Entry {
         key: "search_keyboard",
         label: "Search keyboard",
         help: "What search types with. System is the device's own keyboard; Tessera is on-screen keys you pick with the d-pad. Automatic is the system's on Android and Tessera's elsewhere.",
-        kind: SettingKind::Choice(&[("auto", "Automatic"), ("system", "System"), ("tessera", "Tessera")]),
+        kind: SettingKind::Choice(&[
+            ("auto", "Automatic"),
+            ("system", "System"),
+            ("tessera", "Tessera"),
+        ]),
         desktop_only: false,
         step: 1,
         unit: "",

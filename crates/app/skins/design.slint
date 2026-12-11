@@ -19,12 +19,22 @@ export component Placeholder inherits Rectangle {
     in property <bool> light: Theme.light;
     // The settings badges draw their text a touch lighter.
     in property <float> label-lightness: light ? 52% : 64%;
+    // A system's icon (Theme.system-icon), drawn in place of the label.
+    in property <image> icon;
     clip: true;
     background: light
         ? @linear-gradient(145deg, Theme.hsl(hue, 50%, 95%) 0%, Theme.hsl(hue, 38%, 87%) 100%)
         : @linear-gradient(145deg, Theme.hsl(hue, 30%, 30%) 0%, Theme.hsl(hue, 28%, 21%) 100%);
+    if root.icon.width > 0 : Image {
+        source: root.icon;
+        colorize: Theme.hsl(root.hue, light ? 35% : 45%, light ? 42% : 82%);
+        width: min(root.width, root.height) * 0.62;
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+    }
     Text {
-        text: root.label;
+        text: root.icon.width > 0 ? "" : root.label;
         color: Theme.hsl(root.hue, light ? 28% : 32%, root.label-lightness);
         font-family: Theme.display-font;
         font-weight: 700;

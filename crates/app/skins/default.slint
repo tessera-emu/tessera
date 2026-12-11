@@ -630,6 +630,7 @@ component SettingCard inherits Card {
             border-radius: 8px;
             hue: Theme.system-hue(root.badge);
             label: root.badge;
+            icon: Theme.system-icon(root.badge);
             label-size: 13px;
             label-lightness: 66%;
         }
@@ -795,6 +796,74 @@ component SettingsColumn inherits Rectangle {
             selected: i == root.selected;
             clicked => { root.row-clicked(i); }
             step(forward) => { root.step(i, forward); }
+        }
+    }
+}
+
+// The TV's top bar (TvHome.dc.html): Tessera, the Home / Systems / All
+// games tabs and the search and settings buttons, sized by `u` (the
+// window's width over 1920 px). The TV home and the systems share it.
+component TvBar inherits HorizontalLayout {
+    in property <float> u;
+    in property <int> current;   // 0 Home, 1 Systems
+    callback home;
+    callback systems;
+    callback all-games;
+    callback search;
+    callback settings;
+    height: 80px * u;
+    padding-right: 96px * u;
+    spacing: 48px * u;
+    HorizontalLayout {
+        horizontal-stretch: 0;
+        spacing: 18px * u;
+        Logo { size: 56px * root.u; y: (parent.height - self.height) / 2; }
+        Text {
+            text: "TESSERA";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-weight: 700;
+            font-size: 40px * root.u;
+            letter-spacing: 1.6px * root.u;
+            vertical-alignment: center;
+        }
+    }
+    HorizontalLayout {
+        horizontal-stretch: 0;
+        spacing: 12px * root.u;
+        for tab[i] in ["Home", "Systems", "All games"] : Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 64px * root.u;
+            width: tv-tab-text.preferred-width + 56px * root.u;
+            border-radius: self.height / 2;
+            background: i == root.current ? Theme.text : transparent;
+            tv-tab-text := Text {
+                text: tab;
+                color: i == root.current ? Theme.base : Theme.help;
+                font-size: 34px * root.u;
+                font-weight: i == root.current ? 700 : 600;
+            }
+            TouchArea {
+                clicked => {
+                    if (i == 0) { root.home(); }
+                    if (i == 1) { root.systems(); }
+                    if (i == 2) { root.all-games(); }
+                }
+            }
+        }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    for b[i] in ["search", "sliders"] : Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 72px * root.u;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.raised.transparentize(0.4);
+        Icon { name: b; size: 32px * root.u; tint: Theme.text; }
+        TouchArea {
+            clicked => {
+                if (i == 0) { root.search(); } else { root.settings(); }
+            }
         }
     }
 }
@@ -1179,61 +1248,12 @@ export component App inherits Window {
             padding-left: 96px * u;
             padding-top: 54px * u;
             alignment: start;
-            HorizontalLayout {
-                height: 80px * u;
-                padding-right: 96px * u;
-                spacing: 48px * u;
-                HorizontalLayout {
-                    horizontal-stretch: 0;
-                    spacing: 18px * u;
-                    Logo { size: 56px * u; y: (parent.height - self.height) / 2; }
-                    Text {
-                        text: "TESSERA";
-                        color: Theme.text;
-                        font-family: Theme.display-font;
-                        font-weight: 700;
-                        font-size: 40px * u;
-                        letter-spacing: 1.6px * u;
-                        vertical-alignment: center;
-                    }
-                }
-                HorizontalLayout {
-                    horizontal-stretch: 0;
-                    spacing: 12px * u;
-                    for tab[i] in ["Home", "Systems", "All games"] : Rectangle {
-                        y: (parent.height - self.height) / 2;
-                        height: 64px * u;
-                        width: tv-tab-text.preferred-width + 56px * u;
-                        border-radius: self.height / 2;
-                        background: i == 0 ? Theme.text : transparent;
-                        tv-tab-text := Text {
-                            text: tab;
-                            color: i == 0 ? Theme.base : Theme.help;
-                            font-size: 34px * u;
-                            font-weight: i == 0 ? 700 : 600;
-                        }
-                        TouchArea {
-                            clicked => {
-                                if (i == 1) { root.tv-clicked(-1); }
-                                if (i == 2) { root.all-games-clicked(); }
-                            }
-                        }
-                    }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                for b[i] in ["search", "sliders"] : Rectangle {
-                    y: (parent.height - self.height) / 2;
-                    width: 72px * u;
-                    height: self.width;
-                    border-radius: self.width / 2;
-                    background: Theme.raised.transparentize(0.4);
-                    Icon { name: b; size: 32px * u; tint: Theme.text; }
-                    TouchArea {
-                        clicked => {
-                            if (i == 0) { root.search-clicked(); } else { root.settings-clicked(); }
-                        }
-                    }
-                }
+            TvBar {
+                u: u;
+                systems => { root.tv-clicked(-1); }
+                all-games => { root.all-games-clicked(); }
+                search => { root.search-clicked(); }
+                settings => { root.settings-clicked(); }
             }
             VerticalLayout {
                 height: 380px * u;
@@ -1241,7 +1261,7 @@ export component App inherits Window {
                 spacing: 14px * u;
                 Text { text: hero.system; color: Theme.muted; font-size: 32px * u; font-weight: 600; }
                 Text {
-                    text: hero.title;
+                    text: tv-games.length > 0 ? hero.title : "Ready to play";
                     color: Theme.text;
                     font-family: Theme.display-font;
                     font-weight: 700;
@@ -1249,12 +1269,13 @@ export component App inherits Window {
                     overflow: elide;
                     max-width: 1100px * u;
                 }
-                Text { text: hero.detail; color: Theme.orange; font-size: 34px * u; font-weight: 600; }
+                Text { text: tv-games.length > 0 ? hero.detail : "The games you play will show up here."; color: Theme.orange; font-size: 34px * u; font-weight: 600; }
                 HorizontalLayout {
                     padding-top: 18px * u;
                     spacing: 40px * u;
                     alignment: start;
-                    for h[i] in [{ b: "A", k: "", l: "Play" }, { b: "Y", k: "/", l: "Search" }, { b: "Menu", k: "", l: "Settings" }] : HorizontalLayout {
+                    // With nothing played yet, A goes to the systems.
+                    for h[i] in [{ b: "A", k: "", l: tv-games.length > 0 ? "Play" : "Systems" }, { b: "Y", k: "/", l: "Search" }, { b: "Menu", k: "", l: "Settings" }] : HorizontalLayout {
                         // Only the controller's Guide button opens the settings here.
                         visible: i != 2 || Theme.glyphs != "keyboard";
                         spacing: 14px * u;
@@ -1286,7 +1307,7 @@ export component App inherits Window {
                 }
             }
             Text {
-                text: "Continue playing";
+                text: tv-games.length > 0 ? "Continue playing" : "";
                 color: Theme.text;
                 font-family: Theme.display-font;
                 font-weight: 600;
@@ -1349,13 +1370,36 @@ export component App inherits Window {
         background: Theme.background;
         property <SystemCard> hero: system-item < system-cards.length ? system-cards[system-item]
             : { name: "", code: "", maker: "", count: "", recent: [] };
+        // The TV bar's scale (TvBar.u).
+        property <float> tv-u: self.width / 1920px;
         VerticalLayout {
+            // Placed, so the TV bar's scale doesn't size the screen.
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
             padding-left: root.lib-pad;
             padding-right: root.lib-pad;
             padding-top: root.lib-compact ? 16px : 24px;
             padding-bottom: root.lib-compact ? 76px : root.hh ? 100px : 84px;
             spacing: root.lib-compact ? 10px : root.hh ? 18px : 22px;
-            HorizontalLayout {
+            // On a TV the systems are a step from its home: its bar, and the
+            // makers under it.
+            if Theme.form-factor == 2 : TvBar {
+                u: tv-u;
+                padding-right: 0;
+                current: 1;
+                home => { root.back-clicked(); }
+                all-games => { root.all-games-clicked(); }
+                search => { root.all-games-clicked(); root.search-clicked(); }
+                settings => { root.settings-clicked(); }
+            }
+            if Theme.form-factor == 2 : Tabs {
+                height: 44px * Theme.scale;
+                options: makers;
+                selected: maker;
+                picked(i) => { root.maker-clicked(i); }
+            }
+            if Theme.form-factor != 2 : HorizontalLayout {
                 height: 44px * Theme.scale;
                 spacing: 24px;
                 Wordmark { }
@@ -1380,6 +1424,7 @@ export component App inherits Window {
                     border-radius: root.hh ? 21px : 18px;
                     hue: Theme.system-hue(hero.code);
                     label: hero.code;
+                    icon: Theme.system-icon(hero.code);
                     label-size: root.lib-compact ? 40px : root.hh ? 80px : 72px;
                     drop-shadow-offset-y: 24px;
                     drop-shadow-blur: 48px;
@@ -1474,6 +1519,7 @@ export component App inherits Window {
                             border-radius: root.hh ? 9px : 10px;
                             hue: Theme.system-hue(card.code);
                             label: card.code;
+                            icon: Theme.system-icon(card.code);
                             label-size: root.lib-compact ? 20px : root.hh ? 29px : 30px;
                         }
                         Text {
@@ -1526,6 +1572,7 @@ export component App inherits Window {
                     border-radius: 10px;
                     hue: Theme.system-hue(Theme.system-code(library-system));
                     label: Theme.system-code(library-system);
+                    icon: Theme.system-icon(library-system);
                     label-size: 15px;
                     label-lightness: 66%;
                 }
@@ -2032,6 +2079,7 @@ export component App inherits Window {
                     border-radius: 10px;
                     hue: Theme.system-hue(Theme.system-code(settings-title));
                     label: Theme.system-code(settings-title);
+                    icon: Theme.system-icon(settings-title);
                     label-size: 15px;
                     label-lightness: 66%;
                 }

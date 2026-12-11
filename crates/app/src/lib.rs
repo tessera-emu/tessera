@@ -26,7 +26,8 @@ use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{
-    ButtonNames, Config, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, SearchKeyboard, Session, Status,
+    ButtonNames, Config, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, SearchKeyboard,
+    Session, Status,
 };
 
 mod audio;
@@ -502,6 +503,8 @@ struct State {
     skin_checked: Instant,
     /// A skin to change to (or reload), at the end of the input tick.
     skin_wanted: Option<SkinSource>,
+    /// Theme.system-icons, and the setting and skin they were made for.
+    system_icons: Option<(tessera_session::SystemIcons, SkinSource, Value)>,
     /// Counts the skins loaded: only the one in use runs the game.
     skin_generation: u64,
     /// The skin changed in the same window: the game pass gives it the
@@ -707,6 +710,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         skin: skin_source,
         skin_checked: Instant::now(),
         skin_wanted: None,
+        system_icons: None,
         skin_generation: 0,
         skin_needs_picture: false,
         skin_names: skins.iter().map(|(n, _)| n.clone()).collect(),
@@ -1383,6 +1387,13 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         pad_glyphs(st)
     };
     skin::set_global_if_changed(ui, "Theme", "glyphs", Value::String(glyphs.into()));
+    let set = st.config.general.system_icons;
+    if !matches!(&st.system_icons, Some((s, k, _)) if *s == set && *k == st.skin) {
+        st.system_icons = Some((set, st.skin.clone(), system_icons(set, &st.skin)));
+    }
+    if let Some((_, _, icons)) = &st.system_icons {
+        skin::set_global_if_changed(ui, "Theme", "system-icons", icons.clone());
+    }
     // A game file dropped on the window starts, in place of any running.
     if let Some(path) = frame.dropped.first() {
         open_file(st, ui, path);
@@ -2011,6 +2022,9 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         if st.screen == Screen::Systems {
             show_systems_screen(st, ui);
         }
+        if st.screen == Screen::TvHome {
+            show_tv_home(st, ui);
+        }
     } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
         st.folders_checked = now;
         if st.folders.changed() {
@@ -2155,6 +2169,51 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
     skin::set(ui, "system-item", Value::Number(st.system_item as f64));
     skin::set(ui, "makers", skin::strings(&maker_tabs(st)));
     skin::set(ui, "maker", Value::Number(st.maker as f64));
+}
+
+/// The built-in system icons (crates/app/systems), by ES-DE folder: the
+/// console's and the controller's.
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 2] = [
+    (
+        "gb",
+        include_bytes!("../systems/consoles/gb.svg"),
+        include_bytes!("../systems/controllers/gb.svg"),
+    ),
+    (
+        "gbc",
+        include_bytes!("../systems/consoles/gbc.svg"),
+        include_bytes!("../systems/controllers/gbc.svg"),
+    ),
+];
+
+/// Theme.system-icons: an icon for each of [`library::SYSTEMS`], in its
+/// order. A skin in a folder can bring its own as `systems/<folder>.svg`;
+/// a system with neither is an empty image (the skin shows its code).
+fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
+    let own = match skin {
+        SkinSource::File(path) if path.ends_with("skin.slint") => {
+            path.parent().map(|d| d.join("systems"))
+        }
+        _ => None,
+    };
+    let icons = library::SYSTEMS
+        .iter()
+        .map(|s| {
+            let own = own
+                .as_ref()
+                .and_then(|d| slint::Image::load_from_path(&d.join(format!("{}.svg", s.3))).ok());
+            let built_in = || {
+                let (_, console, pad) = SYSTEM_ICONS.iter().find(|i| i.0 == s.3)?;
+                let svg = match set {
+                    tessera_session::SystemIcons::Consoles => console,
+                    tessera_session::SystemIcons::Controllers => pad,
+                };
+                slint::Image::load_from_svg_data(svg).ok()
+            };
+            Value::Image(own.or_else(built_in).unwrap_or_default())
+        })
+        .collect();
+    skin::model(icons)
 }
 
 /// "1 game", "6 games".
@@ -2498,12 +2557,9 @@ fn tv_meta(played: u64, saved: Option<(u8, u64)>, now: u64) -> String {
     }
 }
 
-/// Go to the TV home, or the systems when nothing has been played yet.
+/// Go to the TV home. With nothing played yet it says so, and A goes to
+/// the systems.
 fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
-    if recent_entries(st).is_empty() {
-        show_systems_screen(st, ui);
-        return;
-    }
     st.browse.searching = false;
     st.screen = Screen::TvHome;
     show_tv_home(st, ui);
@@ -2551,6 +2607,8 @@ fn tv_home_input(
                     let entry = st.entries[i].clone();
                     let read = st.folders.read(&entry.location).context("reading the file");
                     start_game(st, ui, &entry.name, &entry.title, entry.system, read);
+                } else {
+                    show_systems_screen(st, ui);
                 }
                 return;
             }
@@ -2592,6 +2650,11 @@ fn systems_input(
     let mut changed = false;
     if let Some(i) = st.system_opened.take() {
         open_system(st, ui, i);
+        return;
+    }
+    // The Home button, there on a TV only.
+    if std::mem::take(&mut st.back_clicked) && st.form_factor == 2 {
+        show_tv_home_screen(st, ui);
         return;
     }
     if let Some(m) = st.maker_clicked.take() {

@@ -123,6 +123,7 @@ component SidebarEntry inherits Rectangle {
     in property <bool> star;          // Favorites
     in property <bool> pill;          // the count in an orange pill (All games)
     in property <color> dot: transparent;   // a system's color
+    in property <image> icon;               // and its icon, in place of the dot
     callback clicked;
     // Handhelds: the board's 80 and 72 px rows at 1.5×.
     property <bool> hh: Theme.form-factor == 1;
@@ -133,7 +134,14 @@ component SidebarEntry inherits Rectangle {
         padding-left: root.hh ? 15px : 12px;
         padding-right: root.hh ? 15px : 12px;
         spacing: root.hh ? 12px : 10px;
-        if root.dot != transparent : Rectangle {
+        if root.dot != transparent && root.icon.width > 0 : Image {
+            source: root.icon;
+            colorize: root.dot;
+            width: root.hh ? 24px : 18px;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.dot != transparent && root.icon.width == 0 : Rectangle {
             width: root.hh ? 13px : 10px;
             height: root.hh ? 13px : 10px;
             y: (parent.height - self.height) / 2;
@@ -262,6 +270,7 @@ component RoundButton inherits Rectangle {
                         label: s;
                         count: i < root.system-counts.length ? root.system-counts[i] : "";
                         dot: Theme.hsl(Theme.system-hue(Theme.system-code(s)), 70%, 62%);
+                        icon: Theme.system-icon(s);
                         on: i == root.system-filter;
                         clicked => { root.system-clicked(i); }
                     }

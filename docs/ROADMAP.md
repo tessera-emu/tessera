@@ -193,6 +193,7 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [ ] Undecided: where Open file goes on handhelds and TV (hidden there for now, as is Borderless window). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
 - [x] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
 - [x] Settings › Button names: pick Xbox, PlayStation or Nintendo names when Automatic guesses wrong (a page of drawn controllers, 2026-12-10)
+- [x] System icons: each system drawn as its console or its controller (General › System icons), on the systems screen, Settings › Systems and the Library skin's sidebar; one-color SVGs by ES-DE folder name in `crates/app/systems`, drawn for 12 systems so far; a folder skin can bring its own (2026-12-11)
 
 Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes with `prototypes/` at the start of Phase 6.
 
@@ -203,6 +204,7 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes wi
 - [ ] Android TV: leanback launcher entry, D-pad remote navigation
 - [ ] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (needs a small Java activity)
 - [ ] The TV home's shelf per system (moved from 3.6)
+- [x] The TV home always opens ("Ready to play" before anything is played) and the systems share its top bar, so Home is a tap away (2026-12-11)
 
 Distribution (moved from 3.6, 2026-12-10)
 
@@ -350,6 +352,7 @@ ash frontend code, and drop CI's `--exclude` lists for them.
 - [ ] Within the performance budgets (above) on desktop and the Retroid
 - [ ] Its saves import from and export to RetroArch's cores for that system (the save tool above)
 - [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
+- [ ] Its console and controller icons in `crates/app/systems`, wired in `SYSTEM_ICONS` (lib.rs) and `Theme.system-icon` (tokens.slint)
 - [ ] Core traits implemented (`System`, `SystemDescriptor`, `MemoryMap`, `SystemSettings`, battery saves)
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI
