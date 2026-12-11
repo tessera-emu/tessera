@@ -5,7 +5,9 @@
 //! own settings, so a system's page can be shown the same way later.
 
 use tessera_core::SettingKind;
-use tessera_session::{Config, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice};
+use tessera_session::{
+    Config, Layout, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice,
+};
 
 /// A page of the settings screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,6 +84,29 @@ const GENERAL: &[Entry] = &[
                 "light" => ThemeChoice::Light,
                 "system" => ThemeChoice::System,
                 _ => ThemeChoice::Dark,
+            }
+        },
+    },
+    Entry {
+        key: "layout",
+        label: "Layout",
+        help: "How the screens are laid out. Automatic follows the screen: a desktop window, a handheld, or a small 4:3 screen. TV is the big-screen layout for a TV across the room.",
+        kind: SettingKind::Choice(&[("auto", "Automatic"), ("tv", "TV"), ("4:3", "4:3")]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        // Desktop and Handheld can be forced in the config file only; they
+        // show as Automatic here.
+        get: |c| match c.general.layout {
+            Layout::Tv => "tv".into(),
+            Layout::FourThree => "4:3".into(),
+            _ => "auto".into(),
+        },
+        set: |c, v| {
+            c.general.layout = match v {
+                "tv" => Layout::Tv,
+                "4:3" => Layout::FourThree,
+                _ => Layout::Auto,
             }
         },
     },

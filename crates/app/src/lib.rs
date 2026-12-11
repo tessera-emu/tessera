@@ -2713,8 +2713,10 @@ fn systems_input(
 /// The design's form factor for the skin's `Theme.form-factor`: 0 desktop,
 /// 1 handheld, 2 TV, 3 4:3. `auto` picks it from the window's logical size:
 /// a small landscape window near 4:3 is 4:3, otherwise a desktop window is
-/// desktop and anything else (Android) handheld.
-// ponytail: TV only by the config key; Android's television UI mode picks it once the shell reports it.
+/// desktop and anything else (Android) handheld. TV and 4:3 can be picked
+/// in General › Layout (desktop and handheld in the config file only); TV
+/// is never picked automatically until the Android shell reports
+/// television mode (3.7).
 fn form_factor(layout: Layout, (w, h): (f32, f32), desktop: bool) -> i32 {
     match layout {
         Layout::Desktop => 0,
@@ -5195,6 +5197,17 @@ fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entr
 fn setting_changed(st: &mut State, ui: &ComponentInstance, entry: &settings::Entry) {
     save_config(st);
     match entry.key {
+        // Out of TV, Settings no longer goes back to the TV home.
+        "layout"
+            if st.config.general.layout != Layout::Tv && st.settings_from == Screen::TvHome =>
+        {
+            if library_home(ui) {
+                st.settings_from = Screen::Library;
+            } else {
+                st.settings_from = Screen::Systems;
+                show_systems(st, ui);
+            }
+        }
         "library_view" => {
             let view = st.config.general.library_view as i32;
             skin::set(ui, "library-view", Value::Number(view as f64));

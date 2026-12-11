@@ -290,8 +290,9 @@ Two more files work the same way:
 
 Tessera sets `Theme.form-factor` while the skin runs: 0 desktop, 1 handheld,
 2 TV, 3 4:3. It follows the window (a small landscape window near 4:3 is 4:3;
-Android is handheld) unless `layout = "desktop"`, `"handheld"`, `"tv"` or
-`"4:3"` under `[general]` in `config.toml` says otherwise. The ring width,
+Android is handheld) unless Settings › General › Layout picks TV or 4:3,
+or `layout = "desktop"` or `"handheld"` under `[general]` in `config.toml`
+says otherwise. The ring width,
 lift, underline, TV safe area and `Button`'s round TV icons follow it.
 
 It sets `Theme.glyphs` to whose button names the hints use: `"xbox"`,

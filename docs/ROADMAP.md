@@ -205,6 +205,7 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes wi
 - [ ] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (needs a small Java activity)
 - [ ] The TV home's shelf per system (moved from 3.6)
 - [x] The TV home always opens ("Ready to play" before anything is played) and the systems share its top bar, so Home is a tap away (2026-12-11)
+- [x] Settings › General › Layout: Automatic, TV or 4:3, until TV mode is detected (2026-12-11)
 
 Distribution (moved from 3.6, 2026-12-10)
 
