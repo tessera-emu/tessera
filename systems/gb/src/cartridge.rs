@@ -12,22 +12,28 @@ use crate::CLOCK_HZ;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CartridgeError {
     TooSmall(usize),
-    BadHeaderChecksum { expected: u8, computed: u8 },
 }
 
 impl fmt::Display for CartridgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooSmall(n) => write!(f, "ROM is only {n} bytes; a header needs at least 0x150"),
-            Self::BadHeaderChecksum { expected, computed } => write!(
-                f,
-                "header checksum mismatch (header says {expected:#04x}, computed {computed:#04x})"
-            ),
         }
     }
 }
 
 impl std::error::Error for CartridgeError {}
+
+/// The ROM without the 512-byte header old copier devices put in front of
+/// the cartridge's in their dumps (the file is then 512 bytes over a whole
+/// number of banks, with the Nintendo logo 512 bytes late).
+fn without_copier_header(rom: &[u8]) -> &[u8] {
+    if rom.len() % 0x4000 == 0x200 && rom.get(0x304..0x308) == Some(&[0xCE, 0xED, 0x66, 0x66]) {
+        &rom[0x200..]
+    } else {
+        rom
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Header {
@@ -42,6 +48,7 @@ impl Header {
     /// Read the header of `rom`, without checking its checksum: enough to
     /// describe a file in a library. `None` if it's too short to have one.
     pub fn parse(rom: &[u8]) -> Option<Self> {
+        let rom = without_copier_header(rom);
         if rom.len() < 0x150 {
             return None;
         }
@@ -249,15 +256,18 @@ pub struct Cartridge {
 }
 
 impl Cartridge {
-    pub fn from_bytes(rom: Vec<u8>) -> Result<Self, CartridgeError> {
+    pub fn from_bytes(mut rom: Vec<u8>) -> Result<Self, CartridgeError> {
+        if without_copier_header(&rom).len() != rom.len() {
+            rom.drain(..0x200);
+        }
         if rom.len() < 0x150 {
             return Err(CartridgeError::TooSmall(rom.len()));
         }
 
-        let computed = rom[0x134..=0x14C].iter().fold(0u8, |acc, &b| acc.wrapping_sub(b).wrapping_sub(1));
-        if computed != rom[0x14D] {
-            return Err(CartridgeError::BadHeaderChecksum { expected: rom[0x14D], computed });
-        }
+        // The header checksum isn't checked: only the boot ROM does, and it
+        // locks up on a bad one, as it does when it runs here. Without it,
+        // games with a wrong checksum (verified dumps among them) play, as
+        // they do in other emulators.
 
         let header = Header::parse(&rom).ok_or(CartridgeError::TooSmall(rom.len()))?;
         let cartridge_type = header.cartridge_type;
@@ -639,10 +649,21 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_checksum() {
+    fn drops_a_copier_header() {
+        let mut rom = vec![0u8; 0x200];
+        let mut game = rom_with_title(b"COPIED");
+        game[0x104..0x108].copy_from_slice(&[0xCE, 0xED, 0x66, 0x66]);
+        rom.extend(game);
+        let cart = Cartridge::from_bytes(rom).unwrap();
+        assert_eq!(cart.header.title, "COPIED");
+        assert_eq!(cart.rom.len(), 0x8000);
+    }
+
+    #[test]
+    fn loads_a_bad_header_checksum() {
         let mut rom = rom_with_title(b"X");
         rom[0x14D] ^= 0xFF;
-        assert!(matches!(Cartridge::from_bytes(rom), Err(CartridgeError::BadHeaderChecksum { .. })));
+        assert_eq!(Cartridge::from_bytes(rom).unwrap().header.title, "X");
     }
 
     #[test]

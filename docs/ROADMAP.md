@@ -78,6 +78,7 @@ don't feel finished.
 - [ ] Wave-RAM access glitches and envelope "zombie mode" (needed for full `dmg_sound` passes)
 - [x] MBC2, MBC3 + real-time clock (runs on emulated time; `.sav` uses the VBA-M/BGB/mGBA 48-byte clock block and catches up on real time since the save), MBC30, MBC5 + rumble (wired to gamepad motors)
 - [x] MBC1 multicart detection
+- [x] Any header checksum loads (only the boot ROM checks it, as on hardware), and dumps with an old copier's 512-byte header in front load too (2026-12-11)
 - [x] Optional user-supplied boot ROM (`bios/gb/dmg_boot.bin`, can be turned off per system)
 - [ ] Verify against Blargg's `dmg_sound` (the test harness reads its cart-RAM results)
 - [~] Speed: emulation dropped from ~75× to ~43× real time with the APU running. On the Android test device (Snapdragon 865) emulation plus the game pass takes 2.3–4.6 ms per frame, so there is headroom; profile again on a low-end phone
