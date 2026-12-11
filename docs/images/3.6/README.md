@@ -1,6 +1,6 @@
 # Phase 3.6 screenshots
 
-Tessera on macOS after Phase 3.6 (the new design), 2026-12-10: the Default skin unless noted, dark theme, a 1280 × 800 window (the TV home wider).
+Tessera after Phase 3.6 (the new design), 2026-12-10: the Default skin unless noted, dark theme, a 1280 × 800 window (the TV home 1280 × 720). The settings pages and the empty library are from macOS; the rest were taken again on Windows, without the window frame, from a library with only free games: libbet and dmg-acid2 from `test-roms/screenshots`, and empty files with made-up names to fill the shelves. No commercial games, as for every picture in the repo.
 
 **Systems, the Default skin's home**
 
