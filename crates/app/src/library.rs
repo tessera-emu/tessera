@@ -272,11 +272,12 @@ struct Known {
 }
 
 /// The systems the library knows: the name it shows (No-Intro's), the short
-/// code on badges, and the maker. The skins' `Theme.system-code` and
-/// `Theme.system-maker` (tokens.slint) hold the same table for the skin.
-pub const SYSTEMS: [(&str, &str, &str); 2] = [
-    ("Game Boy", "GB", "Nintendo"),
-    ("Game Boy Color", "GBC", "Nintendo"),
+/// code on badges, the maker, and the ES-DE folder name its icon goes by.
+/// The skins' `Theme.system-code`, `Theme.system-maker` and
+/// `Theme.system-icon` (tokens.slint) hold the same table for the skin.
+pub const SYSTEMS: [(&str, &str, &str, &str); 2] = [
+    ("Game Boy", "GB", "Nintendo", "gb"),
+    ("Game Boy Color", "GBC", "Nintendo", "gbc"),
 ];
 
 /// A system's short code, by the name the library gives it: the name itself

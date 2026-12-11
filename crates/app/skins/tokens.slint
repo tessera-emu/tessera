@@ -122,6 +122,18 @@ export global Theme {
         name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" ? "Nintendo" : ""
     }
 
+    // One icon per system, in the order of SYSTEMS in library.rs: Tessera
+    // sets them from General › System icons. A skin in a folder can bring
+    // its own as systems/<ES-DE folder>.svg (gb.svg).
+    in property <[image]> system-icons;
+    // A system's icon, by its name or short code; empty for a system
+    // without one, which shows its code instead.
+    public pure function system-icon(system: string) -> image {
+        system == "GB" || system == "Game Boy" ? system-icons[0]
+            : system == "GBC" || system == "Game Boy Color" ? system-icons[1]
+            : @image-url("")
+    }
+
     // The hue of each system (HANDOFF.md), by the short code.
     public pure function system-hue(code: string) -> float {
         code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0

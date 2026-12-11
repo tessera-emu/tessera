@@ -60,6 +60,9 @@ pub struct General {
     /// keyboard, or Tessera's on-screen keys picked with the d-pad. `auto`
     /// is the system's on Android and Tessera's elsewhere.
     pub search_keyboard: SearchKeyboard,
+    /// How the system screens draw each system (General › System icons):
+    /// the console or its controller.
+    pub system_icons: SystemIcons,
 }
 
 /// General > Theme.
@@ -81,6 +84,15 @@ pub enum ButtonNames {
     Xbox,
     PlayStation,
     Nintendo,
+}
+
+/// General › System icons.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemIcons {
+    #[default]
+    Consoles,
+    Controllers,
 }
 
 /// What search types with.
@@ -236,7 +248,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto }
+        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles }
     }
 }
 

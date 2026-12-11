@@ -277,7 +277,8 @@ Two more files work the same way:
   `right`;
 - `design.slint`: shared components: `Hint` (a button glyph and its label),
   `HintBar`, `StatusPill` (a toast or status, with an optional icon) and
-  `Placeholder` (a system-hue picture with a code or monogram on it), and the
+  `Placeholder` (a system-hue picture with a code or monogram on it, or a
+  system's `icon` in its place), and the
   settings controls: `Segmented`, `Toggle`, `Stepper`, `Slider`, `NewBadge`,
   `Button` (a back, text or icon button), `Scrollbar` and `Fade`. The controls
   draw the state they're given and report taps through callbacks; the skin
@@ -305,6 +306,14 @@ keyboard key when it isn't the usual one (`"F"` for X in the library);
 `Glyphs.name(button, key)` gives the name to skins that draw their own
 glyphs (and `Glyphs.name-for(glyphs, button, key)` for a given style) (the PlayStation shapes come back as icon names: `"ps-cross"`,
 `"ps-circle"`, `"ps-square"`, `"ps-triangle"`).
+
+It sets `Theme.system-icons` to an icon for each system, the console or its
+controller as chosen in Settings › General › System icons;
+`Theme.system-icon(name)` gives one by the system's name or code, or an
+empty image for a system without one. Icons are one-color SVGs drawn on a
+48-unit grid, tinted with the system's hue (`colorize`). A skin in a folder
+can bring its own as `systems/<ES-DE folder>.svg` (`systems/gb.svg`), used in
+place of Tessera's whichever set is chosen.
 
 Tessera builds in three fonts, which every skin can name by family on every
 platform: `"Chakra Petch"` (600 and 700), `"Inter"` (all weights) and
