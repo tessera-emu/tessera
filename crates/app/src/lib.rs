@@ -5469,6 +5469,8 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
     skin::set(ui, "can-add-folders", Value::Bool(can_add));
     skin::set(ui, "can-open-files", Value::Bool(st.pick_file.is_some()));
     skin::set(ui, "systems", skin::strings(&st.browse.systems));
+    // B goes back to the systems (or the TV home) only when there are some.
+    skin::set(ui, "library-back", Value::Bool(!no_systems(st)));
     skin::set(ui, "system-filter", Value::Number(st.browse.filter as f64));
     skin::set(ui, "search", Value::String(st.browse.query.as_str().into()));
     skin::set(

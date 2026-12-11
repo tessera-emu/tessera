@@ -896,6 +896,7 @@ export component App inherits Window {
     in property <length> frame-height;
     in property <[MenuEntry]> menu;
     in property <[int]> system-counts;        // how many games each of `systems` holds
+    in property <bool> library-back: true;     // B in the library goes somewhere (systems or the TV home)
     in property <[SystemCard]> system-cards;  // the systems screen's systems
     in property <int> system-item;            // the focused one
     in property <[string]> makers;            // its tabs: All, makers, Recently played
@@ -1786,7 +1787,8 @@ export component App inherits Window {
                 spacing: 22px;
                 alignment: start;
                 if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                // With no games there are no systems (or TV home) to go back to.
+                if library-back : Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 Hint { button: "Y"; key: "/"; label: "Search"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 // Only what does something: no filter choices or games, no hint.
                 if systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
