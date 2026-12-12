@@ -178,8 +178,8 @@ the new crates.
 - [x] Bundled shaders: 8 light presets, one of each look (Game Boy and Game Boy Color screens, an LCD grid, LCD subpixels, sharp scaling, flat, curved and shadow-mask CRTs; dot, lcd3x, crt-pi and gameboy-pocket went as near-copies, 2026-12-11) and the three upscalers, written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
 - [x] Get shaders: a settings page that browses the 2,481 slang-shaders presets that load, folder by folder, marks the heavy ones (more than 8 passes), and downloads a preset with just the files it needs
 - [ ] LCD ghosting (blending with the previous frame), unless a preset covers it well enough
-- [x] Upscaling: an Upscaling row above Shader on each system's page (Off, xBRZ, ScaleFX, HQ4x: crisp, subtle and soft; OmniScale and Super-xBR were near-copies of xBRZ and HQ4x), for all games or one, bundled. The upscaler's passes run before the shader's, as RetroArch's append preset does, so a CRT or LCD look goes on top (2026-12-11)
-- [ ] Time each upscaler on the Retroid, and mark or drop the ones too heavy for it
+- [x] Upscaling: xBRZ, ScaleFX and HQ4x (crisp, subtle and soft; OmniScale and Super-xBR were near-copies of xBRZ and HQ4x), bundled and picked in the Shader row like any other preset (2026-12-11). They started as their own Upscaling row with the shader drawn on top, but every bundled look draws per system pixel, which an upscaler has already enlarged: sharp-shimmerless shrank the picture into a corner and CRT scanlines vanished, so they're one choice or the other (2026-12-12)
+- [x] Time each upscaler on the Retroid: xBRZ, ScaleFX and HQ4x all hold full speed there (59.5-59.8 fps on a Color game, loaded in 64-147 ms on Vulkan, 2026-12-12)
 - [ ] AI upscaling beyond ArtCNN (in Get shaders already), desktop first, if one runs well enough to be worth it
 
 ### 3.6 Polish and distribution
