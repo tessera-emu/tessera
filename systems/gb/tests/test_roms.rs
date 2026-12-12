@@ -1,6 +1,8 @@
 //! Runs Blargg-style test ROMs headlessly. Results are read from the serial
 //! port (`cpu_instrs`, `instr_timing`) or from the signature block in
-//! cartridge RAM at 0xA000 (`dmg_sound`, `mem_timing-2`).
+//! cartridge RAM at 0xA000 (`dmg_sound`, `mem_timing-2`). Screenshot tests
+//! (`dmg-acid2`, `cgb-acid2`) are compared with a reference PNG of the same
+//! name beside the ROM.
 //!
 //! Test ROMs are not redistributed with Tessera. Put them under
 //! `test-roms/gb/` at the workspace root (any nesting), or point
@@ -29,7 +31,7 @@ fn find_roms(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             find_roms(&p, out);
-        } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("gb")) {
+        } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("gb") || x.eq_ignore_ascii_case("gbc")) {
             out.push(p);
         }
     }
@@ -93,6 +95,8 @@ fn serial_test_roms() {
     let dir = rom_dir();
     let mut roms = Vec::new();
     find_roms(&dir, &mut roms);
+    // Screenshot tests are graded by `screenshot_test_roms`.
+    roms.retain(|p| !p.with_extension("png").exists() && !p.to_string_lossy().contains("acid2"));
     roms.sort();
     if roms.is_empty() {
         eprintln!("no test ROMs in {}; skipping", dir.display());
@@ -111,4 +115,68 @@ fn serial_test_roms() {
         }
     }
     assert!(failures.is_empty(), "{} of {} test ROMs failed: {failures:?}", failures.len(), roms.len());
+}
+
+/// The reference PNG as RGB, 160x144.
+fn reference(path: &Path) -> Option<Vec<[u8; 3]>> {
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let n = info.color_type.samples();
+    Some(buf[..info.buffer_size()].chunks(n).map(|p| [p[0], p[1], p[2]]).collect())
+}
+
+/// Screenshot ROMs (`*-acid2`) against the PNG beside them: CGB ones with
+/// color correction off, compared at the Color's 5 bits per channel; DMG
+/// ones in the gray palette the references use.
+#[test]
+fn screenshot_test_roms() {
+    let dir = rom_dir();
+    let mut roms = Vec::new();
+    find_roms(&dir, &mut roms);
+    roms.retain(|p| p.with_extension("png").exists());
+    roms.sort();
+    if roms.is_empty() {
+        eprintln!("no screenshot test ROMs in {}; skipping", dir.display());
+        return;
+    }
+    let mut failures = Vec::new();
+    for rom in &roms {
+        let name = rom.strip_prefix(&dir).unwrap_or(rom).display().to_string();
+        let want = reference(&rom.with_extension("png")).expect("reference PNG");
+        let cart = Cartridge::from_bytes(std::fs::read(rom).unwrap()).unwrap();
+        let mut gb = GameBoy::new(Some(cart));
+        gb.apply_setting("color_correction", "false").unwrap();
+        gb.apply_setting("palette", "gray").unwrap();
+        for _ in 0..120 {
+            gb.run_frame(&InputState::default());
+        }
+        let got = &gb.framebuffer().pixels;
+        let bad = want
+            .iter()
+            .enumerate()
+            .filter(|(i, w)| (0..3).any(|c| got[i * 4 + c] >> 3 != w[c] >> 3))
+            .count();
+        if bad == 0 {
+            eprintln!("PASS {name}");
+        } else {
+            let first = want.iter().enumerate().position(|(i, w)| (0..3).any(|c| got[i * 4 + c] >> 3 != w[c] >> 3)).unwrap();
+            eprintln!("FAIL {name}: {bad} pixels differ, first at ({}, {})", first % 160, first / 160);
+            if let Ok(out) = std::env::var("TESSERA_SCREENSHOT_OUT") {
+                write_png(&format!("{out}/{}.png", rom.file_stem().unwrap().to_string_lossy()), got);
+            }
+            failures.push(name);
+        }
+    }
+    assert!(failures.is_empty(), "{} of {} screenshot ROMs differ: {failures:?}", failures.len(), roms.len());
+}
+
+fn write_png(path: &str, rgba: &[u8]) {
+    let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut enc = png::Encoder::new(file, 160, 144);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(rgba).unwrap();
 }

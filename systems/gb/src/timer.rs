@@ -11,8 +11,10 @@
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
-/// The counter bit whose falling edge clocks the APU frame sequencer (512 Hz).
+/// The counter bit whose falling edge clocks the APU frame sequencer (512 Hz);
+/// in CGB double speed the next one up, so it stays 512 Hz.
 const APU_BIT: u16 = 1 << 12;
+const APU_BIT_DOUBLE: u16 = 1 << 13;
 
 #[derive(Debug, Clone, Default)]
 pub struct Timer {
@@ -23,6 +25,8 @@ pub struct Timer {
     /// Falling edges of counter bit 12 (DIV bit 4) not yet passed on to the
     /// APU, which clocks its frame sequencer from them.
     apu_events: u32,
+    /// CGB double speed (the counter runs at CPU speed).
+    pub double_speed: bool,
 }
 
 impl Timer {
@@ -59,9 +63,10 @@ impl Timer {
         // point of view; stepping per M-cycle keeps edge detection exact.
         for _ in 0..cycles / 4 {
             let before = self.signal();
-            let apu_bit = self.counter & APU_BIT != 0;
+            let mask = if self.double_speed { APU_BIT_DOUBLE } else { APU_BIT };
+            let apu_bit = self.counter & mask != 0;
             self.counter = self.counter.wrapping_add(4);
-            if apu_bit && self.counter & APU_BIT == 0 {
+            if apu_bit && self.counter & mask == 0 {
                 self.apu_events += 1;
             }
             if before && !self.signal() {

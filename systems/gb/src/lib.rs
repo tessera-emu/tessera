@@ -1,11 +1,14 @@
-//! Nintendo Game Boy (DMG).
+//! Nintendo Game Boy (DMG) and Game Boy Color.
 //!
 //! Implemented: complete SM83 CPU, interrupts, timer, joypad, serial output,
 //! PPU (background, window, sprites, STAT/VBlank interrupts), OAM DMA, APU
 //! (all four channels), every licensed cartridge type (MBC1-7, MMM01, M161,
 //! HuC1, HuC-3, TAMA5, the Pocket Camera) plus Wisdom Tree's, optional boot
 //! ROM, save states.
-//! Not yet: Game Boy Color.
+//! Game Boy Color: Color games (header flag 0x80 or 0xC0) run in CGB mode
+//! (double speed, WRAM and VRAM banks, color palettes, tile attributes,
+//! HDMA); original games run as on a DMG, in the chosen screen palette.
+//! Not yet: the CGB boot ROM, and the Color's colorizing of original games.
 
 mod apu;
 mod cartridge;
@@ -33,7 +36,7 @@ pub const CYCLES_PER_FRAME: u64 = CYCLES_PER_LINE * 154;
 pub const AUDIO_RATE: u32 = 48_000;
 
 const STATE_TAG: [u8; 4] = *b"GB  ";
-const STATE_VERSION: u16 = 4;
+const STATE_VERSION: u16 = 5;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -50,7 +53,7 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
     key: "palette",
     label: "Screen palette",
-    description: "Colors used for the four shades of the monochrome screen.",
+    description: "Colors used for the four shades of original Game Boy games. Color games use their own colors.",
     kind: SettingKind::Choice(&[
         ("dmg", "Original (green)"),
         ("pocket", "Pocket (gray)"),
@@ -70,6 +73,13 @@ const SETTINGS: &[SettingDef] = &[
         description: "The Custom palette's four colors, lightest first, as #RRGGBB: set palette_colors in config.toml.",
         kind: SettingKind::Colors(4),
         default: "#E0F8D0 #88C070 #346856 #081820",
+    },
+    SettingDef {
+        key: "color_correction",
+        label: "Color correction",
+        description: "Show Game Boy Color games with the softer colors of its screen, as they were designed to look. Off shows the raw colors, which look brighter.",
+        kind: SettingKind::Toggle,
+        default: "true",
     },
     SettingDef {
         key: "boot_rom",
@@ -128,6 +138,8 @@ pub struct GameBoy {
     use_boot_rom: bool,
     /// Rumble motor duty over the last frame.
     rumble: f32,
+    /// The Color's screen look for Color games; kept across resets.
+    color_correction: bool,
 }
 
 impl GameBoy {
@@ -137,7 +149,8 @@ impl GameBoy {
     }
 
     pub fn new(cart: Option<Cartridge>) -> Self {
-        Self {
+        let cgb = cart.as_ref().is_some_and(|c| c.header.is_color());
+        let mut gb = Self {
             cpu: Cpu::new(),
             mem: Memory::new(cart),
             frame_count: 0,
@@ -146,7 +159,33 @@ impl GameBoy {
             boot_rom: None,
             use_boot_rom: true,
             rumble: 0.0,
+            color_correction: true,
+        };
+        if cgb {
+            gb.power_on_cgb();
         }
+        gb
+    }
+
+    /// Color games start as the CGB boot ROM leaves things.
+    fn power_on_cgb(&mut self) {
+        self.mem.set_cgb(true);
+        self.cpu.regs = tessera_cpu::sm83::Registers::post_boot_cgb();
+    }
+
+    /// Work RAM and video RAM as this mode has them: the Color's banks only
+    /// in CGB mode.
+    fn wram_size(&self) -> usize {
+        if self.mem.cgb { 0x8000 } else { 0x2000 }
+    }
+
+    fn vram_size(&self) -> usize {
+        if self.mem.cgb { 0x4000 } else { 0x2000 }
+    }
+
+    /// Whether the game runs in Game Boy Color mode.
+    pub fn is_color(&self) -> bool {
+        self.mem.cgb
     }
 
     pub fn cartridge(&self) -> Option<&Cartridge> {
@@ -218,6 +257,9 @@ impl System for GameBoy {
         loop {
             // A locked CPU idles; time (and the PPU) keep running.
             let cycles = self.cpu.step(&mut self.mem).unwrap_or(4) as u64;
+            if std::mem::take(&mut self.cpu.stopped) {
+                self.mem.stop();
+            }
             self.mem.tick(cycles);
 
             let elapsed = self.mem.cycle - start;
@@ -259,7 +301,8 @@ impl System for GameBoy {
 
     fn load_state(&mut self, rd: &mut StateReader) -> Result<(), StateError> {
         let version = rd.section(STATE_TAG)?;
-        if version != STATE_VERSION {
+        // Version 4 states (before Game Boy Color) still load.
+        if version != STATE_VERSION && version != 4 {
             return Err(StateError::UnsupportedVersion { section: STATE_TAG, version });
         }
         let mut cpu = Cpu::new();
@@ -274,7 +317,7 @@ impl System for GameBoy {
         cpu.halted = rd.bool()?;
         cpu.halt_bug = rd.bool()?;
         let frame_count = rd.u64()?;
-        self.mem.load(rd)?;
+        self.mem.load(rd, version)?;
         self.cpu = cpu;
         self.frame_count = frame_count;
         Ok(())
@@ -290,15 +333,23 @@ impl System for GameBoy {
         self.custom = old.custom;
         self.use_boot_rom = old.use_boot_rom;
         self.boot_rom = old.boot_rom;
+        self.color_correction = old.color_correction;
+        let cgb = cart.as_ref().is_some_and(|c| c.header.is_color());
         match &self.boot_rom {
-            Some(boot) if self.use_boot_rom => {
+            // The DMG boot ROM is for original games; Color games skip to
+            // the state the CGB boot ROM leaves.
+            Some(boot) if self.use_boot_rom && !cgb => {
                 self.mem = Memory::with_boot_rom(cart, boot.clone());
                 // The boot ROM starts from all-zero registers at 0x0000.
                 self.cpu = Cpu::default();
             }
             _ => self.mem = Memory::new(cart),
         }
+        if cgb {
+            self.power_on_cgb();
+        }
         self.mem.ppu.set_shades(self.shades());
+        self.mem.ppu.set_color_correction(self.color_correction);
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
@@ -315,8 +366,8 @@ impl System for GameBoy {
     fn memory_regions(&self) -> Vec<MemoryRegion> {
         let region = |id, name, size, guest_base| MemoryRegion { id, name, size, guest_base, writable: true };
         let mut regions = vec![
-            region("wram", "Work RAM", 0x2000, 0xC000),
-            region("vram", "Video RAM", 0x2000, 0x8000),
+            region("wram", "Work RAM", self.wram_size(), 0xC000),
+            region("vram", "Video RAM", self.vram_size(), 0x8000),
             region("oam", "Sprite attributes (OAM)", 0xA0, 0xFE00),
             region("hram", "High RAM", 0x7F, 0xFF80),
         ];
@@ -329,8 +380,8 @@ impl System for GameBoy {
 
     fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {
         let src: &[u8] = match region {
-            "wram" => &self.mem.wram[..],
-            "vram" => &self.mem.ppu.vram[..],
+            "wram" => &self.mem.wram[..self.wram_size()],
+            "vram" => &self.mem.ppu.vram[..self.vram_size()],
             "oam" => &self.mem.ppu.oam,
             "hram" => &self.mem.hram,
             "cart_ram" => match &self.mem.cart {
@@ -350,8 +401,14 @@ impl System for GameBoy {
 
     fn write_memory(&mut self, region: &str, offset: usize, data: &[u8]) -> bool {
         let dst: &mut [u8] = match region {
-            "wram" => &mut self.mem.wram[..],
-            "vram" => &mut self.mem.ppu.vram[..],
+            "wram" => {
+                let n = self.wram_size();
+                &mut self.mem.wram[..n]
+            }
+            "vram" => {
+                let n = self.vram_size();
+                &mut self.mem.ppu.vram[..n]
+            }
             "oam" => &mut self.mem.ppu.oam,
             "hram" => &mut self.mem.hram,
             "cart_ram" => match &mut self.mem.cart {
@@ -393,6 +450,11 @@ impl System for GameBoy {
             }
             "boot_rom" => {
                 self.use_boot_rom = value == "true";
+                Ok(())
+            }
+            "color_correction" => {
+                self.color_correction = value == "true";
+                self.mem.ppu.set_color_correction(self.color_correction);
                 Ok(())
             }
             _ => Err(format!("unknown setting {key:?}")),

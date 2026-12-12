@@ -1,6 +1,7 @@
 //! The Game Boy memory map: cartridge, RAM, and the I/O registers that
 //! exist so far (joypad, serial, timer, interrupt flags, PPU, OAM DMA, APU,
-//! boot ROM overlay).
+//! boot ROM overlay), and in CGB mode the Color's: WRAM and VRAM banks,
+//! the speed switch, palettes and HDMA.
 
 use tessera_core::{Bus, StateError, StateReader, StateWriter};
 use tessera_cpu::sm83::irq;
@@ -14,7 +15,24 @@ pub(crate) struct Memory {
     pub cart: Option<Cartridge>,
     pub ppu: Ppu,
     pub apu: Apu,
-    pub wram: Box<[u8; 0x2000]>,
+    /// 8 banks of 4 KiB: bank 0 at 0xC000, the bank SVBK picks (1-7) at
+    /// 0xD000. The DMG only has the first two.
+    pub wram: Box<[u8; 0x8000]>,
+    wram_bank: u8,
+    /// CGB mode, and its double speed (CPU and timer run twice as fast as
+    /// the PPU and APU).
+    pub cgb: bool,
+    pub double_speed: bool,
+    /// KEY1 bit 0: the next STOP switches speed.
+    speed_armed: bool,
+    /// A CPU cycle left over from halving in double speed.
+    half_cycle: u64,
+    /// HDMA: source, destination (in VRAM), blocks left minus one, and
+    /// whether an HBlank transfer is running.
+    hdma_src: u16,
+    hdma_dst: u16,
+    hdma_left: u8,
+    hdma_active: bool,
     /// Backing store for I/O registers without dedicated logic yet.
     io: [u8; 0x80],
     pub hram: [u8; 0x7F],
@@ -41,7 +59,16 @@ impl Memory {
             cart,
             ppu: Ppu::new(),
             apu: Apu::post_boot(),
-            wram: Box::new([0; 0x2000]),
+            wram: Box::new([0; 0x8000]),
+            wram_bank: 1,
+            cgb: false,
+            double_speed: false,
+            speed_armed: false,
+            half_cycle: 0,
+            hdma_src: 0,
+            hdma_dst: 0,
+            hdma_left: 0x7F,
+            hdma_active: false,
             io: [0; 0x80],
             hram: [0; 0x7F],
             ie: 0,
@@ -76,18 +103,86 @@ impl Memory {
         self.iflag |= mask;
     }
 
-    /// Advance hardware that runs alongside the CPU.
+    /// Put the system in CGB mode (a Color game).
+    pub fn set_cgb(&mut self, on: bool) {
+        self.cgb = on;
+        self.ppu.cgb = on;
+    }
+
+    /// The CPU ran STOP: on a Color with KEY1 armed, switch speed.
+    pub fn stop(&mut self) {
+        if self.cgb && self.speed_armed {
+            self.speed_armed = false;
+            self.double_speed = !self.double_speed;
+            self.timer.double_speed = self.double_speed;
+        }
+    }
+
+    /// Advance hardware that runs alongside the CPU by `cycles` CPU clocks.
     pub fn tick(&mut self, cycles: u64) {
-        self.cycle += cycles;
         if self.timer.tick(cycles) {
             self.request_interrupt(irq::TIMER);
         }
+        // Everything else runs on real time, which double speed halves.
+        let real = if self.double_speed {
+            let t = cycles + self.half_cycle;
+            self.half_cycle = t & 1;
+            t / 2
+        } else {
+            cycles
+        };
+        self.cycle += real;
         let frame_steps = self.timer.take_apu_events();
-        self.apu.tick(cycles, frame_steps);
-        let irqs = self.ppu.tick(cycles);
+        self.apu.tick(real, frame_steps);
+        let irqs = self.ppu.tick(real);
         self.request_interrupt(irqs);
+        if self.ppu.take_hblank() && self.hdma_active {
+            self.hdma_block();
+        }
         if let Some(cart) = &mut self.cart {
-            cart.tick(cycles);
+            cart.tick(real);
+        }
+    }
+
+    /// Move one 16-byte block of an HDMA or GDMA into VRAM.
+    fn hdma_block(&mut self) {
+        for _ in 0..16 {
+            let v = self.peek8(self.hdma_src as u64);
+            let at = self.ppu.vram_bank as usize * 0x2000 + (self.hdma_dst & 0x1FFF) as usize;
+            self.ppu.vram[at] = v;
+            self.hdma_src = self.hdma_src.wrapping_add(1);
+            self.hdma_dst = (self.hdma_dst + 1) & 0x1FFF;
+        }
+        if self.hdma_left == 0 {
+            self.hdma_active = false;
+            self.hdma_left = 0x7F;
+        } else {
+            self.hdma_left -= 1;
+        }
+    }
+
+    fn write_hdma5(&mut self, value: u8) {
+        if self.hdma_active && value & 0x80 == 0 {
+            // Stops an HBlank transfer; FF55 shows what was left.
+            self.hdma_active = false;
+            return;
+        }
+        self.hdma_left = value & 0x7F;
+        if value & 0x80 != 0 {
+            self.hdma_active = true;
+        } else {
+            // General-purpose DMA: all at once.
+            let blocks = self.hdma_left as usize + 1;
+            for _ in 0..blocks {
+                self.hdma_block();
+            }
+        }
+    }
+
+    fn wram_index(&self, a: u16) -> usize {
+        match a & 0x1FFF {
+            o @ 0x0000..=0x0FFF => o as usize,
+            o => self.wram_bank as usize * 0x1000 + (o - 0x1000) as usize,
         }
     }
 
@@ -115,6 +210,15 @@ impl Memory {
     pub fn save(&self, w: &mut StateWriter) {
         self.ppu.save(w);
         w.bytes(&self.wram[..]);
+        w.u8(self.wram_bank);
+        w.bool(self.cgb);
+        w.bool(self.double_speed);
+        w.bool(self.speed_armed);
+        w.u64(self.half_cycle);
+        w.u16(self.hdma_src);
+        w.u16(self.hdma_dst);
+        w.u8(self.hdma_left);
+        w.bool(self.hdma_active);
         w.bytes(&self.io);
         w.bytes(&self.hram);
         w.u8(self.ie);
@@ -129,9 +233,24 @@ impl Memory {
         }
     }
 
-    pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
-        self.ppu.load(r)?;
-        r.bytes_into(&mut self.wram[..])?;
+    /// `version` 4 states are from before CGB support.
+    pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
+        self.ppu.load(r, version)?;
+        if version < 5 {
+            r.bytes_into(&mut self.wram[..0x2000])?;
+        } else {
+            r.bytes_into(&mut self.wram[..])?;
+            self.wram_bank = r.u8()?.clamp(1, 7);
+            self.cgb = r.bool()?;
+            self.double_speed = r.bool()?;
+            self.speed_armed = r.bool()?;
+            self.half_cycle = r.u64()?;
+            self.hdma_src = r.u16()?;
+            self.hdma_dst = r.u16()?;
+            self.hdma_left = r.u8()?;
+            self.hdma_active = r.bool()?;
+            self.timer.double_speed = self.double_speed;
+        }
         r.bytes_into(&mut self.io)?;
         r.bytes_into(&mut self.hram)?;
         self.ie = r.u8()?;
@@ -163,9 +282,8 @@ impl Bus for Memory {
         }
         match a {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => self.cart.as_ref().map_or(0xFF, |c| c.read(a)),
-            0x8000..=0x9FFF => self.ppu.vram[(a - 0x8000) as usize],
-            0xC000..=0xDFFF => self.wram[(a - 0xC000) as usize],
-            0xE000..=0xFDFF => self.wram[(a - 0xE000) as usize], // echo RAM
+            0x8000..=0x9FFF => self.ppu.vram[self.ppu.vram_index(a)],
+            0xC000..=0xFDFF => self.wram[self.wram_index(a)], // 0xE000 up: echo RAM
             0xFE00..=0xFE9F => self.ppu.oam[(a - 0xFE00) as usize],
             0xFEA0..=0xFEFF => 0xFF,
             0xFF00 => self.read_joyp(),
@@ -174,6 +292,15 @@ impl Bus for Memory {
             0xFF0F => self.iflag | 0xE0,
             0xFF10..=0xFF3F => self.apu.read(a),
             0xFF40..=0xFF45 | 0xFF47..=0xFF4B => self.ppu.read(a),
+            // The Color's registers; a DMG reads 0xFF there.
+            0xFF4C..=0xFF7F if !self.cgb => 0xFF,
+            0xFF4D => 0x7E | (self.double_speed as u8) << 7 | self.speed_armed as u8,
+            0xFF4F | 0xFF68..=0xFF6C => self.ppu.read(a),
+            0xFF51..=0xFF54 => 0xFF,
+            0xFF55 => (!self.hdma_active as u8) << 7 | self.hdma_left,
+            // Infrared: no light received.
+            0xFF56 => self.io[0x56] & 0xC1 | 0x3E,
+            0xFF70 => 0xF8 | self.wram_bank,
             0xFF01..=0xFF7F => self.io[(a - 0xFF00) as usize],
             0xFF80..=0xFFFE => self.hram[(a - 0xFF80) as usize],
             0xFFFF => self.ie,
@@ -188,9 +315,14 @@ impl Bus for Memory {
                     c.write(a, value)
                 }
             }
-            0x8000..=0x9FFF => self.ppu.vram[(a - 0x8000) as usize] = value,
-            0xC000..=0xDFFF => self.wram[(a - 0xC000) as usize] = value,
-            0xE000..=0xFDFF => self.wram[(a - 0xE000) as usize] = value,
+            0x8000..=0x9FFF => {
+                let at = self.ppu.vram_index(a);
+                self.ppu.vram[at] = value;
+            }
+            0xC000..=0xFDFF => {
+                let at = self.wram_index(a);
+                self.wram[at] = value;
+            }
             0xFE00..=0xFE9F => self.ppu.oam[(a - 0xFE00) as usize] = value,
             0xFEA0..=0xFEFF => {}
             0xFF00 => self.joyp_select = value & 0x30,
@@ -227,6 +359,17 @@ impl Bus for Memory {
                 self.io[0x46] = value;
                 self.oam_dma(value);
             }
+            0xFF4C..=0xFF7F if !self.cgb => {}
+            0xFF4D => self.speed_armed = value & 1 != 0,
+            0xFF4F | 0xFF68..=0xFF6C => {
+                self.ppu.write(a, value);
+            }
+            0xFF51 => self.hdma_src = (self.hdma_src & 0x00FF) | (value as u16) << 8,
+            0xFF52 => self.hdma_src = (self.hdma_src & 0xFF00) | (value & 0xF0) as u16,
+            0xFF53 => self.hdma_dst = (self.hdma_dst & 0x00FF) | ((value & 0x1F) as u16) << 8,
+            0xFF54 => self.hdma_dst = (self.hdma_dst & 0xFF00) | (value & 0xF0) as u16,
+            0xFF55 => self.write_hdma5(value),
+            0xFF70 => self.wram_bank = (value & 7).max(1),
             0xFF01..=0xFF7F => self.io[(a - 0xFF00) as usize] = value,
             0xFF80..=0xFFFE => self.hram[(a - 0xFF80) as usize] = value,
             0xFFFF => self.ie = value,
@@ -268,6 +411,83 @@ mod tests {
         assert_eq!(m.read8(0xFF44), 144);
         m.tick(crate::CYCLES_PER_LINE * 10);
         assert_eq!(m.read8(0xFF44), 0);
+    }
+
+    fn cgb() -> Memory {
+        let mut m = Memory::new(None);
+        m.set_cgb(true);
+        m
+    }
+
+    #[test]
+    fn dmg_hides_the_color_registers() {
+        let mut m = Memory::new(None);
+        m.write8(0xFF70, 3);
+        assert_eq!((m.read8(0xFF70), m.read8(0xFF4F), m.read8(0xFF4D)), (0xFF, 0xFF, 0xFF));
+        m.write8(0xD000, 7);
+        assert_eq!(m.read8(0xF000), 7, "echo RAM");
+    }
+
+    #[test]
+    fn cgb_banks_wram_and_vram() {
+        let mut m = cgb();
+        m.write8(0xD000, 1);
+        m.write8(0xFF70, 5);
+        assert_eq!(m.read8(0xFF70), 0xFD);
+        m.write8(0xD000, 5);
+        m.write8(0xFF70, 0); // 0 selects bank 1
+        assert_eq!(m.read8(0xD000), 1);
+        m.write8(0xFF70, 5);
+        assert_eq!(m.read8(0xD000), 5);
+        assert_eq!(m.read8(0xF000), 5, "echo RAM follows the bank");
+
+        m.write8(0x8000, 0xAA);
+        m.write8(0xFF4F, 1);
+        assert_eq!((m.read8(0xFF4F), m.read8(0x8000)), (0xFF, 0x00));
+        m.write8(0x8000, 0xBB);
+        m.write8(0xFF4F, 0);
+        assert_eq!(m.read8(0x8000), 0xAA);
+    }
+
+    #[test]
+    fn speed_switch_halves_real_time() {
+        let mut m = cgb();
+        m.stop();
+        assert_eq!(m.read8(0xFF4D) & 0x80, 0, "STOP without KEY1 armed does nothing");
+        m.write8(0xFF4D, 1);
+        m.stop();
+        assert_eq!(m.read8(0xFF4D), 0xFE, "double speed, disarmed");
+        let before = m.cycle;
+        m.tick(8);
+        assert_eq!(m.cycle - before, 4, "the PPU sees half the cycles");
+    }
+
+    #[test]
+    fn gdma_and_hdma_copy_into_vram() {
+        let mut m = cgb();
+        for i in 0..0x40 {
+            m.write8(0xC000 + i, i as u8);
+        }
+        m.write8(0xFF51, 0xC0);
+        m.write8(0xFF52, 0x00);
+        m.write8(0xFF53, 0x01);
+        m.write8(0xFF54, 0x00);
+        m.write8(0xFF55, 0x01); // GDMA, 2 blocks
+        assert_eq!((m.read8(0x8100), m.read8(0x811F), m.read8(0x8120)), (0, 0x1F, 0));
+        assert_eq!(m.read8(0xFF55), 0xFF, "done");
+
+        m.write8(0xFF51, 0xC0);
+        m.write8(0xFF52, 0x20);
+        m.write8(0xFF53, 0x02);
+        m.write8(0xFF54, 0x00);
+        m.write8(0xFF55, 0x81); // HDMA, 2 blocks, one per HBlank
+        assert_eq!(m.read8(0xFF55), 0x01, "active, 2 blocks left");
+        m.tick(crate::CYCLES_PER_LINE);
+        assert_eq!((m.read8(0x8200), m.read8(0x8210)), (0x20, 0));
+        assert_eq!(m.read8(0xFF55), 0x00);
+        m.tick(crate::CYCLES_PER_LINE);
+        assert_eq!(m.read8(0x8210), 0x30);
+        assert_eq!(m.read8(0xFF55), 0xFF);
     }
 
     #[test]

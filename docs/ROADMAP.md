@@ -235,7 +235,10 @@ or by touch, and play, save and rewind without touching a config file.
 
 ## Phase 4: Game Boy Color & accuracy
 
-- [ ] GBC: double-speed mode, VRAM/WRAM banking, color palettes, HDMA/GDMA, CGB tile attributes and priority, color-correction option
+- [x] GBC: double-speed mode, VRAM/WRAM banking, color palettes, HDMA/GDMA, CGB tile attributes and priority, color-correction option (on by default). Color games run in CGB mode; original games as on a DMG (2026-12-11)
+- [ ] GBC: the CGB boot ROM (`cgb_boot.bin`) when installed
+- [ ] GBC: original games colorized the way the Color does (its per-title palettes), as a screen palette choice
+- [ ] GBC: HDMA and GDMA stall the CPU as on hardware (they copy at once now), and the other CGB timing differences
 - [ ] PPU: pixel FIFO with variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing
 - [ ] CPU: memory accesses on M-cycle boundaries (`mem_timing`)
 - [ ] Timer: TIMA overflow reload delay
