@@ -215,6 +215,16 @@ struct Rtc {
 
 const RTC_MASKS: [u8; 5] = [0x3F, 0x3F, 0x1F, 0xFF, 0xC1];
 
+/// A cartridge clock's time, the same whichever emulator keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clock {
+    /// MBC3: seconds, minutes, hours, day low, and day high (bit 0 = day
+    /// bit 8, bit 6 = halt, bit 7 = day counter carry).
+    Mbc3([u8; 5]),
+    /// HuC-3: minutes into the day, and days (12 bits).
+    Huc3 { minutes: u32, days: u32 },
+}
+
 impl Rtc {
     fn halted(&self) -> bool {
         self.regs[4] & 0x40 != 0
@@ -298,7 +308,7 @@ impl Rtc {
     }
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -442,6 +452,10 @@ impl Cartridge {
     /// the RAM, then for clock carts 48 bytes of RTC data (current and
     /// latched registers as 32-bit values, then a 64-bit UNIX timestamp),
     /// as written by VBA-M, BGB and mGBA. `None` if there is nothing to keep.
+    ///
+    /// Both sets of registers hold the clock's time now: VBA-M and BGB
+    /// carry on from the current ones, mGBA from the latched ones, so
+    /// either way the clock picks up where it was.
     pub fn battery_data(&self) -> Option<Vec<u8>> {
         let more = matches!(self.mapper, Mapper::Huc3(_) | Mapper::Tama5(_) | Mapper::Mbc6(_));
         if !self.header.has_battery() || (self.ram.is_empty() && self.rtc.is_none() && !more) {
@@ -449,7 +463,7 @@ impl Cartridge {
         }
         let mut out = self.ram.clone();
         if let Some(rtc) = &self.rtc {
-            for &v in rtc.regs.iter().chain(&rtc.latched) {
+            for &v in rtc.regs.iter().chain(&rtc.regs) {
                 out.extend_from_slice(&(v as u32).to_le_bytes());
             }
             out.extend_from_slice(&unix_now().to_le_bytes());
@@ -498,6 +512,40 @@ impl Cartridge {
             _ => {}
         }
         Ok(())
+    }
+
+    /// The clock's time, on carts with a clock: MBC3's registers (seconds,
+    /// minutes, hours, day low, day high with its halt and carry bits) or
+    /// HuC-3's minutes and days.
+    pub fn clock(&self) -> Option<Clock> {
+        if let Some(rtc) = &self.rtc {
+            return Some(Clock::Mbc3(rtc.regs));
+        }
+        match &self.mapper {
+            Mapper::Huc3(h) => {
+                let (minutes, days) = h.time();
+                Some(Clock::Huc3 { minutes, days })
+            }
+            _ => None,
+        }
+    }
+
+    /// Set the clock to `clock` as it was at UNIX time `at`; it catches up
+    /// on the time since. Ignored if the cart's clock is of another kind.
+    pub fn set_clock(&mut self, clock: Clock, at: u64) {
+        let ago = unix_now().saturating_sub(at);
+        match (clock, &mut self.rtc, &mut self.mapper) {
+            (Clock::Mbc3(regs), Some(rtc), _) => {
+                for (i, mask) in RTC_MASKS.iter().enumerate() {
+                    rtc.regs[i] = regs[i] & mask;
+                }
+                rtc.latched = rtc.regs;
+                rtc.sub_second = 0;
+                rtc.advance_seconds(ago);
+            }
+            (Clock::Huc3 { minutes, days }, _, Mapper::Huc3(h)) => h.set_time(minutes, days, ago),
+            _ => {}
+        }
     }
 
     /// Advance time-based cartridge hardware (clocks, the camera, rumble
@@ -1061,6 +1109,18 @@ mod tests {
         assert_eq!(other.rtc.as_ref().unwrap().regs[2], 7);
         // A plain RAM-only save (from another emulator) still loads.
         other.load_battery_data(&save[..0x2000]).unwrap();
+    }
+
+    #[test]
+    fn rtc_save_holds_the_time_now_in_both_register_sets() {
+        let mut cart = banked(0x10, 4, 0x02);
+        cart.write(0x6000, 0);
+        cart.write(0x6000, 1); // the game latches at 0:00:00
+        cart.tick(CLOCK_HZ * 5);
+        let save = cart.battery_data().unwrap();
+        let block = &save[0x2000..];
+        assert_eq!(block[0], 5, "current seconds");
+        assert_eq!(&block[..20], &block[20..40], "latched as current: mGBA carries on from those");
     }
 
     /// Saves `cart`'s state at a fixed time, then loads it into a copy

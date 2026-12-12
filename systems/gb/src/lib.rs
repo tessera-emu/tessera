@@ -14,9 +14,10 @@ mod apu;
 mod cartridge;
 mod memory;
 mod ppu;
+pub mod retroarch;
 mod timer;
 
-pub use cartridge::{Cartridge, CartridgeError, Header};
+pub use cartridge::{Cartridge, CartridgeError, Clock, Header};
 pub use ppu::{DMG_SHADES, PALETTES};
 
 use memory::Memory;

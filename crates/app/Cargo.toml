@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 tessera-core.workspace = true
+tessera-gb.workspace = true
 tessera-gpu.workspace = true
 tessera-loader.workspace = true
 tessera-platform.workspace = true
@@ -19,6 +20,8 @@ slint = { version = "~1.19", features = ["unstable-wgpu-30", "unstable-fontique-
 # Skins are `.slint` files compiled at runtime.
 slint-interpreter = "~1.19"
 spin_on = "0.1"
+# RetroArch's compressed saves (RZIP: zlib chunks).
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 # No-Intro DATs, for proper titles.
 roxmltree = "0.21"
 # RetroArch slang shaders (presets of passes) on Slint's wgpu device.

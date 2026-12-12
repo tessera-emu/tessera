@@ -7,6 +7,9 @@
 //! built-in one; `TESSERA_AUTOSTART=title` starts the first game whose title
 //! contains it.
 //!
+//! `tessera import-saves` and `tessera export-saves` move battery saves to
+//! and from RetroArch, then exit (`--help` says how).
+//!
 //! Config and saves: the platform's config and data folders (`%APPDATA%` on
 //! Windows), or one folder with `TESSERA_HOME`; the same places as the
 //! previous frontend.
@@ -27,6 +30,13 @@ use tessera_app::{AudioOutput, Folders, NullAudio, Paths, Platform, SkinSource};
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    // `tessera import-saves` and `export-saves` move saves to and from
+    // RetroArch, then exit.
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    if let Some(command) = args.first().filter(|a| tessera_app::save_transfer::is_command(a)) {
+        return tessera_app::save_transfer::run(command, &args[1..], resolve_paths()?);
+    }
 
     let game_dirs: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let skin = match std::env::var_os("TESSERA_SKIN") {
