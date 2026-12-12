@@ -36,7 +36,7 @@ pub const CYCLES_PER_FRAME: u64 = CYCLES_PER_LINE * 154;
 pub const AUDIO_RATE: u32 = 48_000;
 
 const STATE_TAG: [u8; 4] = *b"GB  ";
-const STATE_VERSION: u16 = 5;
+const STATE_VERSION: u16 = 6;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -301,8 +301,9 @@ impl System for GameBoy {
 
     fn load_state(&mut self, rd: &mut StateReader) -> Result<(), StateError> {
         let version = rd.section(STATE_TAG)?;
-        // Version 4 states (before Game Boy Color) still load.
-        if version != STATE_VERSION && version != 4 {
+        // Version 4 states (before Game Boy Color) and 5 (before states
+        // recorded when they were saved) still load.
+        if !(4..=STATE_VERSION).contains(&version) {
             return Err(StateError::UnsupportedVersion { section: STATE_TAG, version });
         }
         let mut cpu = Cpu::new();

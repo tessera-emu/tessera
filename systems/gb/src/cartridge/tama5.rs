@@ -238,6 +238,11 @@ impl Tama5 {
         }
     }
 
+    /// Moves the clock on by `secs` seconds that passed outside the game.
+    pub fn catch_up(&mut self, secs: u64) {
+        self.advance(secs.min(i64::MAX as u64) as i64);
+    }
+
     /// Move the clock on `t` seconds, carrying through the date (after
     /// mGBA's `_latchTAMA6Rtc`, with the weekday stepped by the days that
     /// passed and one leap-year counter throughout: 0 is a leap year).
