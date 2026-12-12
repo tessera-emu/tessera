@@ -316,6 +316,8 @@ pub struct Id {
     /// The game's name in a DAT file that lists it, such as
     /// `Tetris (World) (Rev 1)`.
     pub dat_name: Option<String>,
+    /// A Game Boy game that also plays in color on a Game Boy Color.
+    pub color: bool,
 }
 
 /// What reading a file found, kept between runs in
@@ -563,6 +565,7 @@ fn read_one(
                 file_name: id.file_name,
                 header_title: id.header_title,
                 dat_name: None,
+                color: id.color,
             },
         )),
         Err(err) => {
@@ -719,7 +722,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 1";
+const IDS_VERSION: &str = "tessera library ids 2";
 
 /// A text field for a tab-separated line.
 fn field(s: &str) -> String {
@@ -727,9 +730,10 @@ fn field(s: &str) -> String {
 }
 
 /// [`IDS_VERSION`], then a line per file read:
-/// `location size modified system crc32 sha1 file-name header-title dat-name`,
-/// tab-separated. The system is `-` for a file that isn't a game, and the
-/// rest are empty; so is the DAT name when no DAT lists the game.
+/// `location size modified system crc32 sha1 file-name header-title dat-name
+/// color`, tab-separated. The system is `-` for a file that isn't a game, and
+/// the rest are empty; so is the DAT name when no DAT lists the game. `color`
+/// is `1` for a game that also plays in color, else empty.
 fn save_ids(path: &Path, known: &HashMap<String, Known>) {
     let mut text = format!("{IDS_VERSION}\n");
     for (loc, k) in known {
@@ -737,14 +741,15 @@ fn save_ids(path: &Path, known: &HashMap<String, Known>) {
             Some((system, id)) => {
                 let sha1: String = id.sha1.iter().map(|b| format!("{b:02x}")).collect();
                 format!(
-                    "{system}\t{:08x}\t{sha1}\t{}\t{}\t{}",
+                    "{system}\t{:08x}\t{sha1}\t{}\t{}\t{}\t{}",
                     id.crc32,
                     field(&id.file_name),
                     field(&id.header_title),
-                    field(id.dat_name.as_deref().unwrap_or(""))
+                    field(id.dat_name.as_deref().unwrap_or("")),
+                    if id.color { "1" } else { "" }
                 )
             }
-            None => "-\t\t\t\t\t".to_string(),
+            None => "-\t\t\t\t\t\t".to_string(),
         };
         text.push_str(&format!("{loc}\t{}\t{}\t{rest}\n", k.size, k.modified));
     }
@@ -775,6 +780,7 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
                 file_name,
                 title,
                 dat_name,
+                color,
             ] = f[..]
             else {
                 return None;
@@ -788,6 +794,7 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
                     file_name: file_name.to_string(),
                     header_title: title.to_string(),
                     dat_name: (!dat_name.is_empty()).then(|| dat_name.to_string()),
+                    color: color == "1",
                 };
                 Some((SYSTEMS.iter().find(|s| s.0 == system)?.0, id))
             };
@@ -1233,15 +1240,16 @@ mod tests {
         // as read.
         let names = |e: &[Entry]| {
             e.iter()
-                .map(|e| (e.title.clone(), e.system))
+                .map(|e| (e.title.clone(), e.system, e.id.as_ref().is_some_and(|id| id.color)))
                 .collect::<Vec<_>>()
         };
         assert_eq!(sent.len(), 2);
         assert_eq!(names(&sent[0].0).len(), 4);
         let want = [
-            ("color".to_string(), "Game Boy Color"),
-            ("gray".to_string(), "Game Boy"),
-            ("zipped".to_string(), "Game Boy Color"),
+            // For both systems: a Game Boy game that plays in color.
+            ("color".to_string(), "Game Boy", true),
+            ("gray".to_string(), "Game Boy", false),
+            ("zipped".to_string(), "Game Boy", true),
         ];
         assert_eq!((names(&sent[1].0), sent[1].1), (want.to_vec(), true));
         let color_id = sent[1].0[0].id.clone().unwrap();
