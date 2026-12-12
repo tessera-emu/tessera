@@ -272,7 +272,7 @@ impl Memory {
         self.boot_mapped = r.bool()? && self.boot_rom.is_some();
         self.cycle = r.u64()?;
         if let Some(c) = &mut self.cart {
-            c.load(r)?;
+            c.load(r, version)?;
         }
         Ok(())
     }

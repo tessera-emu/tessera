@@ -811,9 +811,37 @@ impl Cartridge {
         if let Some(r) = &self.rumble {
             w.bool(r.motor);
         }
+        if self.has_clock() {
+            w.u64(unix_now());
+        }
     }
 
-    pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+    /// Whether the cartridge keeps real time (MBC3's RTC, HuC-3, TAMA5).
+    fn has_clock(&self) -> bool {
+        self.rtc.is_some() || matches!(self.mapper, Mapper::Huc3(_) | Mapper::Tama5(_))
+    }
+
+    /// Moves a real-time clock on by `secs` seconds that passed outside the
+    /// game.
+    fn catch_up(&mut self, secs: u64) {
+        if let Some(rtc) = &mut self.rtc {
+            rtc.advance_seconds(secs);
+        }
+        match &mut self.mapper {
+            Mapper::Huc3(h) => h.tick(secs.saturating_mul(CLOCK_HZ)),
+            Mapper::Tama5(t) => t.catch_up(secs),
+            _ => {}
+        }
+    }
+
+    /// A real-time clock follows real time, so a state's clock is moved on by
+    /// the time since the state was saved, as a `.sav` file's is. `version`
+    /// 4 and 5 states have no save time; their clocks resume where they were.
+    pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
+        self.load_at(r, version, unix_now())
+    }
+
+    fn load_at(&mut self, r: &mut StateReader, version: u16, now: u64) -> Result<(), StateError> {
         let ram = r.blob()?;
         if ram.len() == self.ram.len() {
             self.ram.copy_from_slice(ram);
@@ -865,6 +893,10 @@ impl Cartridge {
         }
         if let Some(rumble) = &mut self.rumble {
             rumble.motor = r.bool()?;
+        }
+        if version >= 6 && self.has_clock() {
+            let saved_at = r.u64()?;
+            self.catch_up(now.saturating_sub(saved_at));
         }
         Ok(())
     }
@@ -1035,6 +1067,53 @@ mod tests {
         assert_eq!(other.rtc.as_ref().unwrap().regs[2], 7);
         // A plain RAM-only save (from another emulator) still loads.
         other.load_battery_data(&save[..0x2000]).unwrap();
+    }
+
+    /// Saves `cart`'s state at a fixed time, then loads it into a copy
+    /// `secs` later. Older `version`s have no save time at the end.
+    fn reload(cart: &Cartridge, version: u16, secs: u64) -> Cartridge {
+        const SAVED_AT: u64 = 1_800_000_000;
+        let mut w = StateWriter::new();
+        cart.save(&mut w);
+        let mut bytes = w.into_bytes();
+        let n = bytes.len();
+        if version >= 6 {
+            bytes[n - 8..].copy_from_slice(&SAVED_AT.to_le_bytes());
+        } else {
+            bytes.truncate(n - 8);
+        }
+        let mut other = cart.clone();
+        let mut r = StateReader::new(&bytes);
+        other.load_at(&mut r, version, SAVED_AT + secs).unwrap();
+        assert!(r.u8().is_err(), "the whole state was read");
+        other
+    }
+
+    #[test]
+    fn a_state_catches_the_mbc3_clock_up() {
+        let mut cart = banked(0x10, 4, 0x02);
+        cart.write(0x0000, 0x0A);
+        cart.write(0x4000, 0x0A); // hours
+        cart.write(0xA000, 5);
+        assert_eq!(reload(&cart, 6, 2 * 3600).rtc.unwrap().regs[2], 7);
+        // A state from before save times resumes the clock where it was.
+        assert_eq!(reload(&cart, 5, 2 * 3600).rtc.unwrap().regs[2], 5);
+    }
+
+    #[test]
+    fn a_state_catches_the_huc3_and_tama5_clocks_up() {
+        for ty in [0xFE, 0xFD] {
+            let cart = banked(ty, 4, 0x00);
+            let mut expected = cart.clone();
+            expected.catch_up(2 * 3600);
+            let clock = |c: &Cartridge| {
+                let d = c.battery_data().unwrap();
+                d[..d.len() - 8].to_vec()
+            };
+            assert_ne!(clock(&expected), clock(&cart), "{ty:#x}: two hours moved the clock");
+            assert_eq!(clock(&reload(&cart, 6, 2 * 3600)), clock(&expected), "{ty:#x}");
+            assert_eq!(clock(&reload(&cart, 5, 2 * 3600)), clock(&cart), "{ty:#x}");
+        }
     }
 
     #[test]

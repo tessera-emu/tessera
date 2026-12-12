@@ -1763,8 +1763,17 @@ export component App inherits Window {
                     // Switching grid and list changes the content's height
                     // after row-h: scroll again once it has, or the list
                     // clamps the scroll to the old height and loses the
-                    // selection.
-                    changed viewport-height => { self.scroll-to-selected(); }
+                    // selection. Only for a real change: as grid rows scroll
+                    // in, the height the list adds up wobbles by a fraction of
+                    // a pixel, and re-centering on that undid each turn of
+                    // the mouse wheel.
+                    property <length> centered-height;
+                    changed viewport-height => {
+                        if abs(self.content-height - self.centered-height) >= 1px {
+                            self.centered-height = self.content-height;
+                            self.scroll-to-selected();
+                        }
+                    }
                     for r in rows : Rectangle {
                         height: lv.row-h;
                         if library-view == 1 : GameRow {
