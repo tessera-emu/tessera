@@ -76,7 +76,7 @@ The RAM is the same in every core. The clock isn't:
 | Gambatte | 8 bytes | The UNIX time when the clock read zero | Yes, always |
 | SameBoy | 32 bytes | Current and latched registers, then the UNIX time they held | Yes, in its default "sync to system clock" mode |
 | mGBA | 48 bytes | The VBA-M block, but it carries on from the latched registers | Yes |
-| Gearboy | 48 bytes | Current and latched registers as 32-bit values, with the whole day count, then a 32-bit UNIX time | Yes, unless the clock is stopped |
+| Gearboy | 48 bytes | Current and latched registers as 32-bit values, with the whole day count, then a 32-bit UNIX time that Gearboy never updates | No: its clock runs only while Gearboy does. Import takes the registers as the time when the `.rtc` file was written |
 
 What doesn't carry over:
 
@@ -90,13 +90,20 @@ What doesn't carry over:
   across.
 - **SameBoy** writes a 32-byte `.rtc` for every game with a battery, clock
   or not. Import ignores it for games without a clock.
+- **Gearboy** stops the clock while it isn't running, and doesn't catch up
+  when it loads a save. Time between exporting and starting the game in
+  Gearboy doesn't count there. Import goes by when Gearboy wrote the `.rtc`
+  file, so copy it in a way that keeps the file's time, or import it soon.
 
-These were checked by sending a Pokémon Crystal save with a set clock
-through each core in RetroArch and back:
+These were checked with a real Pokémon Crystal save, played and saved in
+Tessera on Android and exported from Settings › Folders. Each core then ran
+it in RetroArch for 30 seconds, and its files came back into Tessera
+(2026-12-12):
 
-- **SameBoy:** ran the clock it was sent and returned it to the second.
-- **Gambatte, mGBA and Gearboy:** kept the clock as sent, and each one's own
-  clock read back correctly into Tessera.
-
-Crystal resets the clock at boot until it has a save of its own, so a
-longer run needs a real save from the game.
+- **All four** kept the save RAM byte for byte. Crystal accepted it and
+  didn't reset its clock, which it does at boot without a save of its own.
+- **Gambatte, SameBoy and mGBA:** the clock came back to the second.
+- **Gearboy:** its clock ran only while it did, so it came back behind by
+  the time between the export and the start in Gearboy. Import first
+  counted Gearboy's 30 seconds twice, by trusting its time field; it now
+  goes by the file's time.

@@ -305,7 +305,7 @@ emulators, and may want to take them back. Make that easy before more
 systems multiply the formats.
 
 **Know where we stand**
-- [x] Battery saves: Tessera's `.sav` is the cartridge's RAM plus, for clock carts, the 48-byte RTC block VBA-M, BGB and mGBA write. Check it round-trips with RetroArch's `.srm` from the Gambatte, SameBoy, mGBA and Gearboy cores, clock games (Pokémon Gold / Silver / Crystal) included, and write down what each core does with the clock ([saves.md](saves.md). The block now holds the time in both register sets, since mGBA carries on from the latched ones. Each core's clock comes across; Gambatte drops the stopped and overflow flags. Checked with Crystal through each core in RetroArch, 2026-12-12)
+- [x] Battery saves: Tessera's `.sav` is the cartridge's RAM plus, for clock carts, the 48-byte RTC block VBA-M, BGB and mGBA write. Check it round-trips with RetroArch's `.srm` from the Gambatte, SameBoy, mGBA and Gearboy cores, clock games (Pokémon Gold / Silver / Crystal) included, and write down what each core does with the clock ([saves.md](saves.md). The block now holds the time in both register sets, since mGBA carries on from the latched ones. Each core's clock comes across; Gambatte drops the stopped and overflow flags, and Gearboy's clock stands still while Gearboy isn't running. Checked with a real Crystal save through each core in RetroArch, 2026-12-12)
 - [x] Save states: Tessera's own format (`TSST` header, then its own snapshot). States don't move between emulators (RetroArch's don't between its own cores either), so say so plainly in the docs rather than promise it (said in [saves.md](saves.md))
 
 **A conversion tool**
