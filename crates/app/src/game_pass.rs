@@ -4,7 +4,7 @@
 //! at 1:1 pixels. From the desktop and Android spikes.
 
 use ash::vk;
-use librashader::presets::ShaderFeatures;
+use librashader::presets::ShaderPreset;
 use librashader::runtime::vk::{
     FilterChain as VkChain, FilterChainOptions as VkOptions, FrameOptions as VkFrameOptions,
     VulkanImage,
@@ -231,16 +231,14 @@ impl GamePass {
         }
     }
 
-    /// Draw with the RetroArch slang preset at `path` (None: the built-in
-    /// shader). On failure the built-in shader stays.
-    pub fn load_preset(&mut self, path: Option<&std::path::Path>) -> Result<(), String> {
-        let Some(path) = path else {
+    /// Draw with a RetroArch slang preset, `name` in the log (None: the
+    /// built-in shader). On failure the built-in shader stays.
+    pub fn load_preset(&mut self, preset: Option<ShaderPreset>, name: &str) -> Result<(), String> {
+        let Some(preset) = preset else {
             self.drop_chain();
             return Ok(());
         };
         let start = std::time::Instant::now();
-        let features =
-            ShaderFeatures::ORIGINAL_ASPECT_UNIFORMS | ShaderFeatures::FRAMETIME_UNIFORMS;
         // SAFETY: only the handles are read, and the device outlives the chain.
         let vulkan = unsafe { self.device.as_hal::<hal::api::Vulkan>() }.map(|d| {
             (
@@ -255,9 +253,8 @@ impl GamePass {
             // loading submits to the queue, and nothing else does meanwhile
             // (the game pass runs on the render thread).
             Some(objects) => unsafe {
-                VkChain::load_from_path(
-                    path,
-                    features,
+                VkChain::load_from_preset(
+                    preset,
                     objects,
                     Some(&VkOptions {
                         frames_in_flight: 3,
@@ -267,14 +264,13 @@ impl GamePass {
             }
             .map(Chain::Vulkan)
             .map_err(|e| e.to_string()),
-            None => WgpuChain::load_from_path(path, features, &self.device, &self.queue, None)
+            None => WgpuChain::load_from_preset(preset, &self.device, &self.queue, None)
                 .map(Chain::Wgpu)
                 .map_err(|e| e.to_string()),
         }
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| format!("{name}: {e}"))?;
         log::info!(
-            "shader {} loaded in {:.0} ms ({})",
-            path.display(),
+            "shader {name} loaded in {:.0} ms ({})",
             start.elapsed().as_secs_f64() * 1000.0,
             if matches!(chain, Chain::Vulkan(_)) {
                 "Vulkan"
