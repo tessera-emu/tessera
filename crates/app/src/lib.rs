@@ -421,6 +421,13 @@ struct State {
     game_system: String,
     /// The keyboard was used after any controller (for the hints' names).
     keyboard_last: bool,
+    /// The screen was touched after any key or button was pressed: search
+    /// then types with the system's keyboard on Android.
+    touch_last: bool,
+    /// The screen Start was last pressed on: a tap counts only there, so a
+    /// press that moved on (search's Go to results) doesn't open Settings
+    /// on the next screen when it's let go.
+    start_screen: Option<Screen>,
     /// The skin's `Theme.form-factor`, as last set.
     form_factor: i32,
     /// A system's page changes the game being played, not all its games.
@@ -475,6 +482,9 @@ struct State {
     /// The search screen: the on-screen key in focus, a tapped key, and the
     /// screen to go back to.
     search_key: usize,
+    /// The search result in focus, when the controller moved up into them
+    /// from the keys; `None` while on the keys.
+    search_result: Option<usize>,
     search_key_clicked: Option<usize>,
     search_from: Screen,
     /// The TV home: the game in focus in its row.
@@ -678,6 +688,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         game_system: String::new(),
         form_factor: 0,
         keyboard_last: true,
+        touch_last: false,
+        start_screen: None,
         settings_for_game: false,
         settings_item: 0,
         settings_from: Screen::Library,
@@ -707,6 +719,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         tv_clicked: None,
         search_scope_clicked: false,
         search_key: 0,
+        search_result: None,
         search_key_clicked: None,
         search_from: Screen::Systems,
         tv_item: 0,
@@ -1385,6 +1398,11 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     } else if frame.codes.iter().any(|c| c.starts_with("Key:")) {
         st.keyboard_last = true;
     }
+    if !frame.codes.is_empty() {
+        st.touch_last = false;
+    } else if frame.touch_began {
+        st.touch_last = true;
+    }
     let glyphs = if st.window.is_some() && (st.keyboard_last || st.controllers.is_empty()) {
         "keyboard"
     } else {
@@ -1416,6 +1434,25 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         })
         .collect();
     let mut actions = st.nav.update(nav_codes, frame.left_stick, now);
+    // Outside a game Start alone opens Settings, as Guide does (and closes
+    // them, and the pause menu): many pads have no Guide the app can see.
+    // A keyboard's S opens them from the home screens.
+    let menus = matches!(
+        st.screen,
+        Screen::Library | Screen::Systems | Screen::TvHome | Screen::Settings | Screen::Paused
+    );
+    let home = matches!(st.screen, Screen::Library | Screen::Systems | Screen::TvHome);
+    if frame.codes.iter().any(|c| c == "Pad:Start") && !st.held.contains("Pad:Start") {
+        st.start_screen = Some(st.screen);
+    }
+    let start_tap = st.nav.start_tapped() && st.start_screen == Some(st.screen);
+    let key_s = !typing && frame.codes.iter().any(|c| c == "Key:S") && !st.held.contains("Key:S");
+    if st.capture.is_none()
+        && ((menus && start_tap) || (home && key_s))
+        && !actions.contains(&NavAction::Menu)
+    {
+        actions.push(NavAction::Menu);
+    }
     let (mut pad, hotkeys) = st.mapper.update(codes());
     if st.window.is_some()
         && st.capture.is_none()
@@ -1507,6 +1544,13 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         }
     }
 
+    // A result tapped on the search screen: the results, then the game.
+    if open.is_some() && st.screen == Screen::Search {
+        st.browse.searching = false;
+        skin::set_if_changed(ui, "searching", Value::Bool(false));
+        st.screen = Screen::Library;
+        refresh_library(st, ui, None);
+    }
     if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
         st.selected = i;
         open_game(st, ui, i);
@@ -1578,10 +1622,6 @@ fn library_input(
     };
     let mut events = std::mem::take(&mut st.library_events);
     let mut jump = None;
-    // Start adds a folder on Android, and anywhere while there are no games.
-    if fresh("Pad:Start") && (st.folders.can_add() || st.entries.is_empty()) {
-        events.push(LibraryEvent::AddFolder);
-    }
     if fresh("Pad:Back") || fresh("Key:V") {
         events.push(LibraryEvent::View(match st.config.general.library_view {
             LibraryView::Grid => LibraryView::List,
@@ -2295,6 +2335,10 @@ const KEY_DONE: usize = 43;
 
 /// The on-screen key a direction moves to. The last row's keys span
 /// columns: Space 0-3, Delete 4-5, Clear 6-7, Done 8-9.
+/// The result cards the search screen shows at once: usually, and on 4:3.
+/// The skin draws the same numbers.
+const SEARCH_CARDS: [usize; 2] = [7, 4];
+
 fn search_key_move(key: usize, a: NavAction) -> usize {
     let span = |k: usize| match k {
         KEY_SPACE => (0, 3),
@@ -2338,6 +2382,7 @@ fn open_search(st: &mut State, ui: &ComponentInstance) {
         skin::set(ui, "library-system", Value::String("".into()));
     }
     st.search_key = 0;
+    st.search_result = None;
     st.selected = 0;
     st.browse.searching = true;
     st.screen = Screen::Search;
@@ -2346,17 +2391,21 @@ fn open_search(st: &mut State, ui: &ComponentInstance) {
 
 /// Whether search types with the system's keyboard rather than Tessera's
 /// on-screen keys (General › Search keyboard; automatic: the system's on
-/// Android).
+/// Android when the screen was touched last, since a controller can't type
+/// on it).
 fn system_keyboard(st: &State) -> bool {
     match st.config.general.search_keyboard {
         SearchKeyboard::System => true,
         SearchKeyboard::Tessera => false,
-        SearchKeyboard::Auto => cfg!(target_os = "android"),
+        SearchKeyboard::Auto => cfg!(target_os = "android") && st.touch_last,
     }
 }
 
 fn show_search(st: &mut State, ui: &ComponentInstance) {
     refresh_library(st, ui, None);
+    // A new query can leave fewer results than the one in focus.
+    let count = st.browse.shown.len();
+    st.search_result = st.search_result.filter(|_| count > 0).map(|i| i.min(count - 1));
     skin::set_if_changed(ui, "system-keyboard", Value::Bool(system_keyboard(st)));
     let scope = st
         .browse
@@ -2364,7 +2413,14 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
         .clone()
         .unwrap_or_else(|| "All systems".into());
     skin::set(ui, "search-scope", Value::String(scope.into()));
-    skin::set(ui, "search-key", Value::Number(st.search_key as f64));
+    // No key has focus while a result does. The row shows the result in
+    // focus, scrolling once it passes the last card.
+    let key = if st.search_result.is_some() { -1.0 } else { st.search_key as f64 };
+    skin::set(ui, "search-key", Value::Number(key));
+    let result = st.search_result.map_or(-1.0, |i| i as f64);
+    let first = st.search_result.map_or(0, |i| (i + 1).saturating_sub(SEARCH_CARDS[usize::from(st.form_factor == 3)]));
+    skin::set(ui, "search-result", Value::Number(result));
+    skin::set(ui, "search-first", Value::Number(first as f64));
     skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
     skin::set_if_changed(ui, "searching", Value::Bool(true));
 }
@@ -2409,6 +2465,10 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     }
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
     let mut typed: Option<usize> = st.search_key_clicked.take();
+    // A tapped key brings the focus back to the keys.
+    if typed.is_some() {
+        st.search_result = None;
+    }
     let mut edited = false;
     for ev in std::mem::take(&mut st.library_events) {
         if let LibraryEvent::SearchEdited(text) = ev {
@@ -2423,9 +2483,38 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     let back_tapped = std::mem::take(&mut st.back_clicked);
     let mut moved = false;
     let tapped = [NavAction::Back];
+    let results = st.browse.shown.len();
     let actions = if back_tapped { &tapped[..] } else { actions };
     for &a in actions {
         match a {
+            // In the results: Left and Right move, A plays, Down or B goes
+            // back to the keys (or the field, with the system's keyboard).
+            NavAction::Left if st.search_result.is_some() => {
+                st.search_result = st.search_result.map(|i| i.saturating_sub(1));
+                moved = true;
+            }
+            NavAction::Right if st.search_result.is_some() => {
+                st.search_result = st.search_result.map(|i| (i + 1).min(results.saturating_sub(1)));
+                moved = true;
+            }
+            NavAction::Up if st.search_result.is_some() => {}
+            NavAction::Down if st.search_result.is_some() => {
+                st.search_result = None;
+                moved = true;
+            }
+            NavAction::Accept if st.search_result.is_some() => st.clicked = st.search_result,
+            NavAction::Back if st.search_result.is_some() && !back_tapped && !fresh("Key:Backspace") => {
+                st.search_result = None;
+                moved = true;
+            }
+            // Up from the top row of keys goes into the results; with the
+            // system's keyboard, Up or Down does.
+            NavAction::Up | NavAction::Down
+                if results > 0 && (system || (a == NavAction::Up && st.search_key < 10)) =>
+            {
+                st.search_result = Some(0);
+                moved = true;
+            }
             NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right if system => {}
             NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right => {
                 st.search_key = search_key_move(st.search_key, a);
@@ -2570,7 +2659,9 @@ fn tv_meta(played: u64, saved: Option<(u8, u64)>, now: u64) -> String {
 /// Go to the TV home. With nothing played yet it says so, and A goes to
 /// the systems; with no games at all, the library says how to add some.
 fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
-    if no_systems(st) {
+    // A skin whose home is the library has no other: it would show the TV
+    // home at start and never lead back to it.
+    if no_systems(st) || library_home(ui) {
         show_systems_screen(st, ui);
         return;
     }
@@ -2580,7 +2671,7 @@ fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
 }
 
 /// The TV home's input: Left and Right pick a game, A plays it, LB / RB go
-/// to Systems and All games, Y searches, Menu opens the settings.
+/// to Systems and All games, Y searches, Start (or Guide) opens the settings.
 fn tv_home_input(
     st: &mut State,
     ui: &ComponentInstance,
