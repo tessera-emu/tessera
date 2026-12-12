@@ -410,12 +410,12 @@ ash frontend code, and drop CI's `--exclude` lists for them.
 
 The **DS** and **3DS** wait for the multiple screens (above).
 
-**Per-system definition of done**
+**Per-system definition of done** (the full checklist, for anyone adding a system: [adding-a-system.md](adding-a-system.md))
 - [ ] Within the performance budgets (above) on desktop and the Retroid
 - [ ] Its saves import from and export to RetroArch's cores for that system (the save tool above)
 - [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
 - [ ] Its console and controller icons in `crates/app/systems`, wired in `SYSTEM_ICONS` (lib.rs) and `Theme.system-icon` (tokens.slint)
-- [ ] Core traits implemented (`System`, `SystemDescriptor`, `MemoryMap`, `SystemSettings`, battery saves)
+- [ ] The `System` trait implemented in full: its info and buttons, settings, memory regions, firmware files and battery saves
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI
 - [ ] Appears correctly in the library, settings, input-mapping UIs and on-screen gamepad on desktop and Android
