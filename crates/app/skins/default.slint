@@ -792,8 +792,10 @@ component SettingsColumn inherits Rectangle {
         height: root.height - root.top;
         content-height: root.row-y(root.rows.length - root.buttons) + root.pitch;
         property <int> item: root.selected;
-        changed item => {
-            if self.item >= 0 {
+        // Keep the selected row in view: when it changes, and when the list
+        // first gets its size (a new skin starts scrolled to the top).
+        function show-item() {
+            if self.item >= 0 && self.height > 0 {
                 let y = root.row-y(self.item);
                 if (y < -self.content-y) {
                     self.content-y = -y;
@@ -802,6 +804,8 @@ component SettingsColumn inherits Rectangle {
                 }
             }
         }
+        changed item => { self.show-item(); }
+        changed height => { self.show-item(); }
         for row[i] in root.rows : SettingCard {
             visible: row.kind != "button";
             property <bool> bind: row.kind == "binding";
@@ -1521,7 +1525,8 @@ export component App inherits Window {
                 property <length> pitch: card-w + 16px;
                 content-width: system-cards.length * pitch + 16px;
                 property <int> item: system-item;
-                changed item => {
+                function show-item() {
+                    if self.width <= 0 { return; }
                     let x = 8px + self.item * pitch;
                     if (x < -self.content-x) {
                         self.content-x = -x + 8px;
@@ -1529,6 +1534,9 @@ export component App inherits Window {
                         self.content-x = -(x + pitch - self.width);
                     }
                 }
+                changed item => { self.show-item(); }
+                // A new skin: once the strip has its size.
+                changed width => { self.show-item(); }
                 for card[i] in system-cards : Card {
                     x: 8px + i * strip.pitch;
                     y: 10px;
@@ -2308,7 +2316,8 @@ export component App inherits Window {
                     horizontal-stretch: 1;
                     content-height: settings-rows.length * row-pitch;
                     property <int> item: settings-item;
-                    changed item => {
+                    function show-item() {
+                        if self.height <= 0 { return; }
                         let top = self.item * row-pitch;
                         if (top < -self.content-y) {
                             self.content-y = -top;
@@ -2316,6 +2325,10 @@ export component App inherits Window {
                             self.content-y = -(top + row-pitch - self.height);
                         }
                     }
+                    changed item => { self.show-item(); }
+                    // A new skin (picked on this page) starts scrolled to
+                    // the top: once the rows have their size.
+                    changed height => { self.show-item(); }
                     for row[i] in settings-rows : SettingCard {
                         x: 4px;
                         y: i * row-pitch + 4px;

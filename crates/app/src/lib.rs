@@ -402,6 +402,8 @@ struct State {
     settings_other_clicked: Option<usize>,
     /// The game being played, as the library names it (the skin's `game-title`).
     game_title: String,
+    /// Its system, as the library names it (the skin's `game-system`).
+    game_system: String,
     /// The keyboard was used after any controller (for the hints' names).
     keyboard_last: bool,
     /// The skin's `Theme.form-factor`, as last set.
@@ -505,8 +507,6 @@ struct State {
     skin_wanted: Option<SkinSource>,
     /// Theme.system-icons, and the setting and skin they were made for.
     system_icons: Option<(tessera_session::SystemIcons, SkinSource, Value)>,
-    /// Counts the skins loaded: only the one in use runs the game.
-    skin_generation: u64,
     /// The skin changed in the same window: the game pass gives it the
     /// picture again.
     skin_needs_picture: bool,
@@ -655,6 +655,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         settings_section_clicked: None,
         settings_other_clicked: None,
         game_title: String::new(),
+        game_system: String::new(),
         form_factor: 0,
         keyboard_last: true,
         settings_for_game: false,
@@ -711,7 +712,6 @@ pub fn run(mut platform: Platform) -> Result<()> {
         skin_checked: Instant::now(),
         skin_wanted: None,
         system_icons: None,
-        skin_generation: 0,
         skin_needs_picture: false,
         skin_names: skins.iter().map(|(n, _)| n.clone()).collect(),
         shader_names,
@@ -768,7 +768,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     // rendering hook reach the one in use through `current`.
     let current = Rc::new(RefCell::new(ui.clone_strong()));
     wire(&state, &ui);
-    hook_rendering(&state, &current, 0)?;
+    hook_rendering(&state, &current)?;
     let input_timer = slint::Timer::default();
     {
         let st = state.clone();
@@ -1004,13 +1004,11 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
 }
 
 /// Emulation and the game pass run in Slint's per-frame rendering hook, on
-/// the device Slint renders with. `generation` is the skin's number: only
-/// the skin in use runs the game. On Android every skin shares one window,
-/// and its hook stays as the skins change.
+/// the device Slint renders with, for the skin in `current`. Every skin is
+/// made in the same window, so the hook stays as the skins change.
 fn hook_rendering(
     state: &Rc<RefCell<State>>,
     current: &Rc<RefCell<ComponentInstance>>,
-    generation: u64,
 ) -> Result<()> {
     let st = state.clone();
     let ui = current.borrow().clone_strong();
@@ -1032,14 +1030,12 @@ fn hook_rendering(
                 log::error!("Slint is not rendering with wgpu: {other:?}");
             }
             (slint::RenderingState::BeforeRendering, _) => {
-                // A skin on its way out draws nothing of the game.
                 let ui = current.try_borrow().ok().map(|c| c.clone_strong());
                 // macOS can draw synchronously while the state is in use (a
                 // window resize inside the input tick): skip this frame's
                 // hook then rather than panic; the next frame runs it.
                 if let (Some(pass), Some(ui)) = (pass.as_mut(), ui)
                     && let Ok(mut st) = st.try_borrow_mut()
-                    && st.skin_generation == generation
                 {
                     frame_hook(&mut st, &ui, pass);
                 }
@@ -1048,10 +1044,7 @@ fn hook_rendering(
                 pass = None;
                 // On Android the window goes when the app leaves the
                 // screen, and the process may be killed after.
-                // Not when it's a skin being swapped out.
-                if let Ok(mut st) = st.try_borrow_mut()
-                    && st.skin_generation == generation
-                {
+                if let Ok(mut st) = st.try_borrow_mut() {
                     suspend(&mut st);
                 }
             }
@@ -1096,50 +1089,53 @@ fn change_skin(
     source: SkinSource,
 ) {
     let reload = state.borrow().skin == source;
-    let (ui, problems) = match skin::load(&source) {
-        Ok(loaded) => loaded,
-        Err(e) => {
-            log::error!("{e:#}");
-            let what = if reload {
-                "The skin didn't reload"
-            } else {
-                "That skin didn't load"
-            };
-            toast_for(
-                &mut state.borrow_mut(),
-                format!("{what} (see the log): keeping the one in use"),
-                Duration::from_secs(10),
-            );
-            return;
-        }
+    let didnt = |e: anyhow::Error| {
+        log::error!("{e:#}");
+        let what = if reload {
+            "The skin didn't reload"
+        } else {
+            "That skin didn't load"
+        };
+        toast_for(
+            &mut state.borrow_mut(),
+            format!("{what} (see the log): keeping the one in use"),
+            Duration::from_secs(10),
+        );
+    };
+    let (def, problems) = match skin::compile(&source) {
+        Ok(compiled) => compiled,
+        Err(e) => return didnt(e),
     };
     let old = current.borrow().clone_strong();
-    // Desktop: each skin has its own window, which takes the old one's
-    // place. Android: there's one window, and the new skin is put in it.
-    let own_window = !std::ptr::eq(ui.window(), old.window());
-    wire(state, &ui);
-    if own_window {
-        let generation = {
-            let mut st = state.borrow_mut();
-            st.skin_generation += 1;
-            st.skin_generation
-        };
-        // The hook reads the skin from `current`: in place before it runs.
-        *current.borrow_mut() = ui.clone_strong();
-        if let Err(e) = hook_rendering(state, current, generation) {
-            log::error!("{e:#}");
-            state.borrow_mut().skin_generation -= 1;
-            *current.borrow_mut() = old;
-            return;
+    // The new skin is made in the window the old one is in, which keeps its
+    // place, size and rendering hook: no new window to flash up. (Android
+    // has the one window anyway.)
+    let size = old.window().size();
+    let (ui, problems, source) = match skin::create(&def, problems, Some(old.window())) {
+        Ok((ui, problems)) => (ui, problems, source),
+        Err(e) => {
+            didnt(e);
+            // The skin turned down is in the window now: put a new copy of
+            // the one in use in its place. It loaded before, so it loads.
+            let in_use = state.borrow().skin.clone();
+            match skin::compile(&in_use)
+                .and_then(|(def, _)| skin::create(&def, Vec::new(), Some(old.window())))
+            {
+                Ok((ui, _)) => (ui, Vec::new(), in_use),
+                Err(e) => {
+                    log::error!("the skin in use didn't load again: {e:#}");
+                    return;
+                }
+            }
         }
-    }
+    };
+    wire(state, &ui);
     {
         let mut st = state.borrow_mut();
         st.input.attach(ui.window());
-        if st.window.is_some() && own_window {
-            let window = old.window();
-            ui.window().set_size(window.size());
-            ui.window().set_fullscreen(st.config.window.fullscreen);
+        if st.window.is_some() {
+            // The new skin's own preferred size mustn't resize the window.
+            ui.window().set_size(size);
             skin::set(&ui, "borderless", Value::Bool(st.config.window.borderless));
         }
         show_state(&mut st, &ui);
@@ -1155,23 +1151,6 @@ fn change_skin(
     *current.borrow_mut() = ui.clone_strong();
     if let Err(e) = ui.show() {
         log::error!("showing the skin: {e}");
-    }
-    if own_window {
-        // In the old window's place. macOS moves the new one up a title bar
-        // once its size lands (Cocoa keeps the bottom edge), so set it again
-        // after that.
-        // ponytail: a 50 ms timer, not an event; raise it if the window still jumps.
-        if state.borrow().window.is_some() {
-            let want = old.window().position();
-            ui.window().set_position(want);
-            let weak = ui.as_weak();
-            slint::Timer::single_shot(Duration::from_millis(50), move || {
-                if let Some(ui) = weak.upgrade() {
-                    ui.window().set_position(want);
-                }
-            });
-        }
-        let _ = old.hide();
     }
     ui.window().request_redraw();
 }
@@ -1198,6 +1177,11 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
             ui,
             "game-title",
             Value::String(st.game_title.as_str().into()),
+        );
+        skin::set(
+            ui,
+            "game-system",
+            Value::String(st.game_system.as_str().into()),
         );
     }
     // The skin's own state starts again: send it all.
@@ -5581,12 +5565,17 @@ fn start_game(
         "game-title",
         Value::String(st.game_title.as_str().into()),
     );
-    let system = if system.is_empty() {
+    st.game_system = if system.is_empty() {
         session.info().name
     } else {
         system
-    };
-    skin::set(ui, "game-system", Value::String(system.into()));
+    }
+    .to_string();
+    skin::set(
+        ui,
+        "game-system",
+        Value::String(st.game_system.as_str().into()),
+    );
     if let Some(mut old) = st.session.replace(session) {
         old.shutdown();
     }
