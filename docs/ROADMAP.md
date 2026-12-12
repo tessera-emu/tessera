@@ -305,7 +305,7 @@ emulators, and may want to take them back. Make that easy before more
 systems multiply the formats.
 
 **Know where we stand**
-- [x] Battery saves: Tessera's `.sav` is the cartridge's RAM plus, for clock carts, the 48-byte RTC block VBA-M, BGB and mGBA write. Check it round-trips with RetroArch's `.srm` from the Gambatte, SameBoy, mGBA and Gearboy cores, clock games (Pokémon Gold / Silver / Crystal) included, and write down what each core does with the clock ([saves.md](saves.md). The block now holds the time in both register sets, since mGBA carries on from the latched ones. Each core's clock comes across; Gambatte drops the stopped and overflow flags. Checked with Crystal through each core in RetroArch, 2026-12-12)
+- [x] Battery saves: Tessera's `.sav` is the cartridge's RAM plus, for clock carts, the 48-byte RTC block VBA-M, BGB and mGBA write. Check it round-trips with RetroArch's `.srm` from the Gambatte, SameBoy, mGBA and Gearboy cores, clock games (Pokémon Gold / Silver / Crystal) included, and write down what each core does with the clock ([saves.md](saves.md). The block now holds the time in both register sets, since mGBA carries on from the latched ones. Each core's clock comes across; Gambatte drops the stopped and overflow flags, and Gearboy's clock stands still while Gearboy isn't running. Checked with a real Crystal save through each core in RetroArch, 2026-12-12)
 - [x] Save states: Tessera's own format (`TSST` header, then its own snapshot). States don't move between emulators (RetroArch's don't between its own cores either), so say so plainly in the docs rather than promise it (said in [saves.md](saves.md))
 
 **A conversion tool**
@@ -410,12 +410,12 @@ ash frontend code, and drop CI's `--exclude` lists for them.
 
 The **DS** and **3DS** wait for the multiple screens (above).
 
-**Per-system definition of done**
+**Per-system definition of done** (the full checklist, for anyone adding a system: [adding-a-system.md](adding-a-system.md))
 - [ ] Within the performance budgets (above) on desktop and the Retroid
 - [ ] Its saves import from and export to RetroArch's cores for that system (the save tool above)
 - [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
 - [ ] Its console and controller icons in `crates/app/systems`, wired in `SYSTEM_ICONS` (lib.rs) and `Theme.system-icon` (tokens.slint)
-- [ ] Core traits implemented (`System`, `SystemDescriptor`, `MemoryMap`, `SystemSettings`, battery saves)
+- [ ] The `System` trait implemented in full: its info and buttons, settings, memory regions, firmware files and battery saves
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI
 - [ ] Appears correctly in the library, settings, input-mapping UIs and on-screen gamepad on desktop and Android

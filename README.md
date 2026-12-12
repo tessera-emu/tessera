@@ -39,6 +39,10 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 **Rule:** `core`, `cpu`, `jit` and `systems/*` never touch the OS. Everything
 platform-specific lives in `platform` implementations inside a frontend.
 
+Adding a system? [docs/adding-a-system.md](docs/adding-a-system.md) is the checklist:
+what a system crate implements, where it plugs into the app, and how it's
+tested.
+
 ## Building
 
 Requirements: Rust (stable), a C toolchain and CMake (SDL3 is built from
