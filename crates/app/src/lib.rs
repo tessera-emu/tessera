@@ -407,6 +407,13 @@ struct State {
     game_system: String,
     /// The keyboard was used after any controller (for the hints' names).
     keyboard_last: bool,
+    /// The screen was touched after any key or button was pressed: search
+    /// then types with the system's keyboard on Android.
+    touch_last: bool,
+    /// The screen Start was last pressed on: a tap counts only there, so a
+    /// press that moved on (search's Go to results) doesn't open Settings
+    /// on the next screen when it's let go.
+    start_screen: Option<Screen>,
     /// The skin's `Theme.form-factor`, as last set.
     form_factor: i32,
     /// A system's page changes the game being played, not all its games.
@@ -659,6 +666,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         game_system: String::new(),
         form_factor: 0,
         keyboard_last: true,
+        touch_last: false,
+        start_screen: None,
         settings_for_game: false,
         settings_item: 0,
         settings_from: Screen::Library,
@@ -1366,6 +1375,11 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     } else if frame.codes.iter().any(|c| c.starts_with("Key:")) {
         st.keyboard_last = true;
     }
+    if !frame.codes.is_empty() {
+        st.touch_last = false;
+    } else if frame.touch_began {
+        st.touch_last = true;
+    }
     let glyphs = if st.window.is_some() && (st.keyboard_last || st.controllers.is_empty()) {
         "keyboard"
     } else {
@@ -1397,6 +1411,25 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         })
         .collect();
     let mut actions = st.nav.update(nav_codes, frame.left_stick, now);
+    // Outside a game Start alone opens Settings, as Guide does (and closes
+    // them, and the pause menu): many pads have no Guide the app can see.
+    // A keyboard's S opens them from the home screens.
+    let menus = matches!(
+        st.screen,
+        Screen::Library | Screen::Systems | Screen::TvHome | Screen::Settings | Screen::Paused
+    );
+    let home = matches!(st.screen, Screen::Library | Screen::Systems | Screen::TvHome);
+    if frame.codes.iter().any(|c| c == "Pad:Start") && !st.held.contains("Pad:Start") {
+        st.start_screen = Some(st.screen);
+    }
+    let start_tap = st.nav.start_tapped() && st.start_screen == Some(st.screen);
+    let key_s = !typing && frame.codes.iter().any(|c| c == "Key:S") && !st.held.contains("Key:S");
+    if st.capture.is_none()
+        && ((menus && start_tap) || (home && key_s))
+        && !actions.contains(&NavAction::Menu)
+    {
+        actions.push(NavAction::Menu);
+    }
     let (mut pad, hotkeys) = st.mapper.update(codes());
     if st.window.is_some()
         && st.capture.is_none()
@@ -1487,6 +1520,13 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         }
     }
 
+    // A result tapped on the search screen: the results, then the game.
+    if open.is_some() && st.screen == Screen::Search {
+        st.browse.searching = false;
+        skin::set_if_changed(ui, "searching", Value::Bool(false));
+        st.screen = Screen::Library;
+        refresh_library(st, ui, None);
+    }
     if let Some(i) = open.filter(|_| st.screen == Screen::Library) {
         st.selected = i;
         open_game(st, ui, i);
@@ -1558,10 +1598,6 @@ fn library_input(
     };
     let mut events = std::mem::take(&mut st.library_events);
     let mut jump = None;
-    // Start adds a folder on Android, and anywhere while there are no games.
-    if fresh("Pad:Start") && (st.folders.can_add() || st.entries.is_empty()) {
-        events.push(LibraryEvent::AddFolder);
-    }
     if fresh("Pad:Back") || fresh("Key:V") {
         events.push(LibraryEvent::View(match st.config.general.library_view {
             LibraryView::Grid => LibraryView::List,
@@ -2326,12 +2362,13 @@ fn open_search(st: &mut State, ui: &ComponentInstance) {
 
 /// Whether search types with the system's keyboard rather than Tessera's
 /// on-screen keys (General › Search keyboard; automatic: the system's on
-/// Android).
+/// Android when the screen was touched last, since a controller can't type
+/// on it).
 fn system_keyboard(st: &State) -> bool {
     match st.config.general.search_keyboard {
         SearchKeyboard::System => true,
         SearchKeyboard::Tessera => false,
-        SearchKeyboard::Auto => cfg!(target_os = "android"),
+        SearchKeyboard::Auto => cfg!(target_os = "android") && st.touch_last,
     }
 }
 
@@ -2550,7 +2587,9 @@ fn tv_meta(played: u64, saved: Option<(u8, u64)>, now: u64) -> String {
 /// Go to the TV home. With nothing played yet it says so, and A goes to
 /// the systems; with no games at all, the library says how to add some.
 fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
-    if no_systems(st) {
+    // A skin whose home is the library has no other: it would show the TV
+    // home at start and never lead back to it.
+    if no_systems(st) || library_home(ui) {
         show_systems_screen(st, ui);
         return;
     }
@@ -2560,7 +2599,7 @@ fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
 }
 
 /// The TV home's input: Left and Right pick a game, A plays it, LB / RB go
-/// to Systems and All games, Y searches, Menu opens the settings.
+/// to Systems and All games, Y searches, Start (or Guide) opens the settings.
 fn tv_home_input(
     st: &mut State,
     ui: &ComponentInstance,

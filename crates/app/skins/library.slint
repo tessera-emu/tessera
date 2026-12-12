@@ -486,6 +486,7 @@ component RoundButton inherits Rectangle {
                 // Handhelds leave Letter out so the pill fits, as HandheldLibrary does.
                 if root.games.length > 0 && !root.compact && !root.hh : Hint { button: "L / R"; label: "Letter"; }
                 if root.games.length > 0 : Hint { button: "R2"; label: "Favorite"; }
+                if !root.compact : Hint { button: "Start"; key: "S"; label: "Settings"; }
                 if root.can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
             }
         }

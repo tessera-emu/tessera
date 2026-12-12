@@ -265,10 +265,11 @@ What it took, or still needs:
   other, so work it started (the renderer thread) has to be stopped
   explicitly; Slint's build script can't parse the `android-37.0`
   platform folder name (worked around with `ANDROID_JAR`).
-- **Android quirk, open:** while the window is in touch mode (always at
-  launch), Android swallows the first arrow key that arrives as a key
-  press. Hat-based D-pads like the Retroid's are unaffected; keyboards and
-  key-based D-pads lose one press. Needs a small Java activity.
+- **Android quirk, fixed (2026-12-12):** while the window is in touch mode
+  (always at launch), Android spent the first key press on giving focus to
+  Slint's text-input view, so keyboards and key-based D-pads lost one
+  press. `TesseraActivity` gives NativeActivity's own view focus instead,
+  and Android lets the press through when a view already has it.
 - **Not done:** audio (AAudio), immersive full screen (the navigation bar
   shows), display-synced pacing (the timer-driven 59.73 Hz core repeats
   0–11 frames per 3 s on a 60 Hz display), and a Mali device.

@@ -60,6 +60,11 @@ pub struct NavInput {
     held: [Option<(Instant, Instant)>; 4],
     prev_buttons: [bool; 5],
     prev_chord: bool,
+    /// Start is held: `Some(true)` once Select joined it, so its release
+    /// isn't a tap.
+    start: Option<bool>,
+    /// Start was tapped this frame: pressed and released on its own.
+    start_tapped: bool,
 }
 
 impl NavInput {
@@ -110,6 +115,17 @@ impl NavInput {
         if chord && !self.prev_chord && !out.contains(&NavAction::Menu) {
             out.push(NavAction::Menu);
         }
+        // A tap of Start alone, reported on release so Start + Select
+        // stays a chord. Menus use it for Settings; in a game Start is the
+        // game's.
+        let select = codes.contains(&"Pad:Back");
+        self.start_tapped = false;
+        if codes.contains(&"Pad:Start") {
+            let joined = self.start.unwrap_or(false) || select;
+            self.start = Some(joined);
+        } else if let Some(joined) = self.start.take() {
+            self.start_tapped = !joined;
+        }
         self.prev_chord = chord;
         out
     }
@@ -132,6 +148,15 @@ impl NavInput {
             self.prev_buttons[i] = down(action);
         }
         self.prev_chord = codes.contains(&"Pad:Start") && codes.contains(&"Pad:Back");
+        // A Start held now isn't a tap when it's let go.
+        self.start = codes.contains(&"Pad:Start").then_some(true);
+        self.start_tapped = false;
+    }
+
+    /// Start was pressed and released on its own, without Select, this
+    /// frame.
+    pub fn start_tapped(&self) -> bool {
+        self.start_tapped
     }
 }
 
@@ -199,6 +224,28 @@ mod tests {
         assert!(nav.update(["Key:Return"], (0.0, 0.0), t0 + Duration::from_secs(2)).is_empty());
         assert_eq!(nav.update([], (0.9, 0.0), t0 + Duration::from_secs(3)), [NavAction::Right]);
         assert_eq!(nav.update(["Pad:Start", "Pad:Back"], (0.0, 0.0), t0 + Duration::from_secs(4)), [NavAction::Menu]);
+    }
+
+    #[test]
+    fn start_alone_is_a_tap_and_with_select_a_chord() {
+        let mut nav = NavInput::new();
+        let t = Instant::now();
+        nav.update(["Pad:Start"], (0.0, 0.0), t);
+        assert!(!nav.start_tapped(), "not until it's let go");
+        nav.update([], (0.0, 0.0), t);
+        assert!(nav.start_tapped());
+        nav.update([], (0.0, 0.0), t);
+        assert!(!nav.start_tapped(), "once");
+        // Start, then Select: the chord, and no tap when Start is let go.
+        nav.update(["Pad:Start"], (0.0, 0.0), t);
+        assert_eq!(nav.update(["Pad:Start", "Pad:Back"], (0.0, 0.0), t), [NavAction::Menu]);
+        nav.update(["Pad:Back"], (0.0, 0.0), t);
+        nav.update([], (0.0, 0.0), t);
+        assert!(!nav.start_tapped());
+        // Held through a swallow: not a tap either.
+        nav.swallow(["Pad:Start"], t);
+        nav.update([], (0.0, 0.0), t);
+        assert!(!nav.start_tapped());
     }
 
     #[test]

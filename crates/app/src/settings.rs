@@ -153,7 +153,7 @@ const GENERAL: &[Entry] = &[
     Entry {
         key: "search_keyboard",
         label: "Search keyboard",
-        help: "What search types with. System is the device's own keyboard; Tessera is on-screen keys you pick with the d-pad. Automatic is the system's on Android and Tessera's elsewhere.",
+        help: "What search types with. System is the device's own keyboard; Tessera is on-screen keys you pick with the d-pad. Automatic is the system's on Android after a touch, and Tessera's after a button press or anywhere else.",
         kind: SettingKind::Choice(&[
             ("auto", "Automatic"),
             ("system", "System"),

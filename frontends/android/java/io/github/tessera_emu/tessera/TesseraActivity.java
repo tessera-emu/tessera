@@ -15,6 +15,7 @@ import android.provider.DocumentsContract.Document;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
@@ -32,12 +33,40 @@ public class TesseraActivity extends NativeActivity {
     private volatile int foldersVersion;
 
     @Override
+    protected void onCreate(android.os.Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        holdKeyFocus();
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            holdKeyFocus();
+        }
         // Dialogs, the notification shade and a swipe from the edge bring the
         // bars back; hide them again whenever the game window has focus.
         if (hasFocus) {
             hideSystemBars();
+        }
+    }
+
+    /** Keep a view focused while nothing else is. In touch mode (always at
+     *  launch, and after a touch) Android spends the first arrow or button
+     *  press on moving focus to a view that can take it, which here is
+     *  Slint's text-input view, and the app never sees that press. It
+     *  doesn't when a plain view already has focus, so NativeActivity's own
+     *  view takes it. Slint's text input still takes focus for the keyboard. */
+    private void holdKeyFocus() {
+        if (getCurrentFocus() != null) {
+            return;
+        }
+        View content = findViewById(android.R.id.content);
+        if (content instanceof ViewGroup && ((ViewGroup) content).getChildCount() > 0) {
+            View view = ((ViewGroup) content).getChildAt(0);
+            view.setFocusable(true);
+            view.setFocusableInTouchMode(true);
+            view.requestFocus();
         }
     }
 

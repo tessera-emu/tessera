@@ -1301,9 +1301,7 @@ export component App inherits Window {
                     spacing: 40px * u;
                     alignment: start;
                     // With nothing played yet, A goes to the systems.
-                    for h[i] in [{ b: "A", k: "", l: tv-games.length > 0 ? "Play" : "Systems" }, { b: "Y", k: "/", l: "Search" }, { b: "Menu", k: "", l: "Settings" }] : HorizontalLayout {
-                        // Only the controller's Guide button opens the settings here.
-                        visible: i != 2 || Theme.glyphs != "keyboard";
+                    for h[i] in [{ b: "A", k: "", l: tv-games.length > 0 ? "Play" : "Systems" }, { b: "Y", k: "/", l: "Search" }, { b: "Start", k: "S", l: "Settings" }] : HorizontalLayout {
                         spacing: 14px * u;
                         // The controller in use's name for the button (Theme.glyphs).
                         property <string> name: Glyphs.name(h.b, h.k);
@@ -1578,7 +1576,7 @@ export component App inherits Window {
             Hint { button: "Y"; key: "/"; label: "Search"; }
             // O is a key: its hint shows only to the keyboard.
             if can-open-files && !root.lib-compact && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
-            if !root.lib-compact && Theme.glyphs != "keyboard" : Hint { button: "Start"; label: "Settings"; }
+            if !root.lib-compact : Hint { button: "Start"; key: "S"; label: "Settings"; }
             if Theme.form-factor == 2 : Hint { button: "B"; label: "Home"; }
         }
     }
@@ -1826,14 +1824,15 @@ export component App inherits Window {
                 alignment: start;
                 if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 // With no games there are no systems (or TV home) to go back to.
-                if library-back : Hint { button: "B"; label: Theme.form-factor == 2 ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                // With search results showing, B clears them first.
+                if library-back || search != "" : Hint { button: "B"; label: search != "" ? "Clear search" : Theme.form-factor == 2 ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 Hint { button: "Y"; key: "/"; label: "Search"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 // Only what does something: no filter choices or games, no hint.
                 if systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if games.length > 0 && !root.lib-compact && !root.hh : Hint { button: "L / R"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if can-add-folders && Theme.glyphs != "keyboard" && !root.hh : Hint { button: "Start"; label: "Add folder"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if !root.lib-compact : Hint { button: "Start"; key: "S"; label: "Settings"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 // The key to the color mark on Game Boy games that also play in color.
                 if games-in-color && !root.lib-compact : HorizontalLayout {

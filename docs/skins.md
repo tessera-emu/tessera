@@ -195,11 +195,11 @@ to slot 2"), `pause` for "Paused", or empty.
 | `theme` | `string` | no | General › Theme: `"dark"`, `"light"` or `"system"` (the OS's choice). The built-in skin sets `Theme.light` from it, using Slint's `Palette.color-scheme` for `"system"`. |
 | `system-counts` | `[int]` | no | How many games each of `systems` holds (ignoring the search), for a sidebar's counts. |
 | `tv-games` | `[Game]` | no | The TV home's row (`screen` 6): the games played last, the last first, each with `detail` "Played 2 days ago". Tessera opens on it when the layout is TV and something has been played; B on the systems or the library comes back to it. |
-| `tv-item` | `int` | no | The one in focus: Left and Right move, A plays it, LB goes to the systems, RB to every game, Y searches, Menu opens the settings. |
+| `tv-item` | `int` | no | The one in focus: Left and Right move, A plays it, LB goes to the systems, RB to every game, Y searches, Start (or S on a keyboard) opens the settings. |
 | `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped, or `-1` for its Systems tab. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done. |
 | `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. LB / RB step through All systems and each system the library holds. |
-| `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android, Tessera's elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
+| `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android after a touch, Tessera's after a button press and elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
 | `search-scope-clicked` | callback | no | The scope control was tapped: the next scope. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
@@ -234,7 +234,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `search-clicked()` | no | The search field got the keyboard focus (tapped or clicked): starts a search. |
 | `search-edited(string)` | no | The search field's text changed. |
 | `search-done()` | no | The search field lost the focus or the user pressed Enter in it: ends the search, keeping the text. |
-| `settings-clicked()` | no | The skin's settings control was tapped or clicked: opens the settings from the library, as the menu button (Guide, or Start + Select) does. |
+| `settings-clicked()` | no | The skin's settings control was tapped or clicked: opens the settings from the library, as Start (or Guide, or S on a keyboard) does. |
 | `settings-page-clicked(int)` | no | A settings page was chosen. |
 | `settings-row-clicked(int)` | no | A setting was tapped or clicked: selects it. |
 | `settings-step(int, bool)` | no | Change row `int` of `settings-rows` a step forward (`true`) or back. |

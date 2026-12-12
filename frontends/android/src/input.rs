@@ -185,6 +185,8 @@ fn pad_code(key: Keycode, from_pad: bool) -> Option<&'static str> {
         Keycode::ButtonStart => "Pad:Start",
         Keycode::ButtonSelect => "Pad:Back",
         Keycode::ButtonMode => "Pad:Guide",
+        // A TV remote's Menu key, where it has one.
+        Keycode::Menu => "Pad:Guide",
         // The system Back key or gesture opens the in-game menu (and closes
         // it again) instead of leaving the app.
         Keycode::Back => "Pad:Guide",
