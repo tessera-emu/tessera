@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -177,21 +178,23 @@ public class TesseraActivity extends NativeActivity {
      *  game folder) and modified is in milliseconds since 1970 (0 if the
      *  provider doesn't say; so is an unknown size). A
      *  file reached through two picked folders (one inside the other) is
-     *  listed once. */
-    public String listFiles(int depth) {
+     *  listed once. Folders whose name, as `folderKey` has it, is one of
+     *  `skip` (newline-separated) hold another system's games: not listed. */
+    public String listFiles(int depth, String skip) {
         StringBuilder out = new StringBuilder();
         Set<String> seen = new HashSet<>();
+        Set<String> skipped = new HashSet<>(Arrays.asList(skip.split("\n")));
         for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
             Uri tree = p.getUri();
             if (p.isReadPermission() && DocumentsContract.isTreeUri(tree)) {
-                walk(tree, DocumentsContract.getTreeDocumentId(tree), "", depth, seen, out);
+                walk(tree, DocumentsContract.getTreeDocumentId(tree), "", depth, seen, skipped, out);
             }
         }
         return out.toString();
     }
 
     private void walk(Uri tree, String dir, String dirName, int depth, Set<String> seen,
-            StringBuilder out) {
+            Set<String> skipped, StringBuilder out) {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir);
         String[] columns = {
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
@@ -211,8 +214,8 @@ public class TesseraActivity extends NativeActivity {
                     continue;
                 }
                 if (Document.MIME_TYPE_DIR.equals(mime)) {
-                    if (depth > 0) {
-                        walk(tree, id, name, depth - 1, seen, out);
+                    if (depth > 0 && !skipped.contains(folderKey(name))) {
+                        walk(tree, id, name, depth - 1, seen, skipped, out);
                     }
                 } else {
                     out.append(name).append('\t').append(dirName).append('\t')
@@ -225,6 +228,20 @@ public class TesseraActivity extends NativeActivity {
             // A folder that's gone (SD card out) or whose grant was revoked.
             Log.w(TAG, "cannot list " + children + ": " + e);
         }
+    }
+
+    /** A folder name as the library compares them: letters and digits,
+     *  lower case (`Sega 32X` is `sega32x`), as Rust's `folder_key`. */
+    private static String folderKey(String name) {
+        StringBuilder key = new StringBuilder();
+        for (char c : name.toCharArray()) {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                key.append(c);
+            } else if (c >= 'A' && c <= 'Z') {
+                key.append((char) (c - 'A' + 'a'));
+            }
+        }
+        return key.toString();
     }
 
     /** A file descriptor for reading the document at `uri`, which the caller

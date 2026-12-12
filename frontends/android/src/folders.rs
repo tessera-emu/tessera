@@ -44,17 +44,21 @@ impl SafFolders {
 }
 
 impl GameFolders for SafFolders {
-    fn list(&self) -> Vec<FoundFile> {
+    // One call lists everything: no progress to show.
+    fn list(&self, _progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
         // Read the version first: a change during the listing shows next time.
         *self.listed_version.lock().unwrap() = self.version();
         let depth = tessera_app::library::DEPTH as i32;
+        // Folders another system's games go in, as `folder_key` has them.
+        let skip = tessera_app::library::OTHER_SYSTEMS.join("\n");
         let text = self.with_activity("listFiles", |env, activity| {
+            let skip = env.new_string(&skip)?;
             let s = env
                 .call_method(
                     activity,
                     jni_str!("listFiles"),
-                    jni_sig!("(I)Ljava/lang/String;"),
-                    &[JValue::Int(depth)],
+                    jni_sig!("(ILjava/lang/String;)Ljava/lang/String;"),
+                    &[JValue::Int(depth), JValue::Object(&skip)],
                 )?
                 .l()?;
             env.cast_local::<JString>(s)?.try_to_string(env)

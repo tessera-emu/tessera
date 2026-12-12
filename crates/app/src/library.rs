@@ -42,15 +42,18 @@ pub struct FoundFile {
 /// The folders games are listed from, and how their files are read. Shared
 /// with the thread that lists them.
 pub trait GameFolders: Send + Sync {
-    /// Every file in every folder, up to [`DEPTH`] levels down.
-    fn list(&self) -> Vec<FoundFile>;
+    /// Every file in every folder, up to [`DEPTH`] levels down, but none in
+    /// a folder another system's games go in ([`skipped_folder`]). Along
+    /// the way, `progress` may be shown the files found so far.
+    fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile>;
 
     /// A file's contents.
     fn read(&self, location: &str) -> io::Result<Vec<u8>>;
 
     /// Whether the folders may have changed since the last [`list`]
     /// (files added, removed or renamed; a folder added). Polled about once
-    /// a second while the library is on screen, so it must be cheap.
+    /// a second on the UI thread, so it must be cheap: never a trip to
+    /// the disk (a network share can take seconds to answer).
     ///
     /// [`list`]: GameFolders::list
     fn changed(&self) -> bool;
@@ -83,25 +86,64 @@ pub trait GameFolders: Send + Sync {
 type Seen = Vec<(PathBuf, Option<SystemTime>)>;
 
 /// Folders on the file system, watched by polling their modification
-/// times: adding, removing or renaming a file changes its folder's.
+/// times: adding, removing or renaming a file changes its folder's. The
+/// polling is on a thread of its own ([`Watch`]): on a network share each
+/// folder is a trip to the server.
 pub struct DirFolders {
     roots: Vec<PathBuf>,
+    watch: Arc<Watch>,
+}
+
+/// What the watching thread shares with [`DirFolders`]. The thread stops
+/// once the folders are dropped.
+#[derive(Default)]
+struct Watch {
     /// Every folder the last listing visited (roots included, even missing
-    /// ones), with its modification time then. `None` before the first.
-    seen: Mutex<Option<Seen>>,
+    /// ones), with its modification time then, and which listing that was.
+    /// `None` before the first.
+    seen: Mutex<Option<(u64, Arc<Seen>)>>,
+    /// A folder's time has moved since that listing.
+    changed: AtomicBool,
 }
 
 impl DirFolders {
     pub fn new(roots: Vec<PathBuf>) -> Self {
+        Self::watched_every(roots, Duration::from_secs(1))
+    }
+
+    /// Folders checked for changes every `interval`.
+    fn watched_every(roots: Vec<PathBuf>, interval: Duration) -> Self {
         let mut unique = Vec::new();
         for r in roots {
             if !unique.contains(&r) {
                 unique.push(r);
             }
         }
+        let watch = Arc::new(Watch::default());
+        let weak = Arc::downgrade(&watch);
+        std::thread::Builder::new()
+            .name("folder watch".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(interval);
+                    let Some(watch) = weak.upgrade() else {
+                        break;
+                    };
+                    let listing = watch.seen.lock().unwrap().clone();
+                    if let Some((n, seen)) = listing
+                        && !watch.changed.load(Ordering::Relaxed)
+                        && seen.iter().any(|(dir, t)| modified(dir) != *t)
+                        // Not if a newer listing came meanwhile.
+                        && watch.seen.lock().unwrap().as_ref().is_some_and(|s| s.0 == n)
+                    {
+                        watch.changed.store(true, Ordering::Relaxed);
+                    }
+                }
+            })
+            .expect("starting the folder watch");
         Self {
             roots: unique,
-            seen: Mutex::new(None),
+            watch,
         }
     }
 }
@@ -111,13 +153,16 @@ fn modified(dir: &Path) -> Option<SystemTime> {
 }
 
 impl GameFolders for DirFolders {
-    fn list(&self) -> Vec<FoundFile> {
+    fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
         let mut files = Vec::new();
         let mut seen = Vec::new();
         for root in &self.roots {
-            walk(root, "", DEPTH, &mut files, &mut seen);
+            walk(root, "", DEPTH, &mut files, &mut seen, progress);
         }
-        *self.seen.lock().unwrap() = Some(seen);
+        let mut listing = self.watch.seen.lock().unwrap();
+        let n = listing.as_ref().map_or(0, |s| s.0 + 1);
+        *listing = Some((n, Arc::new(seen)));
+        self.watch.changed.store(false, Ordering::Relaxed);
         files
     }
 
@@ -126,10 +171,7 @@ impl GameFolders for DirFolders {
     }
 
     fn changed(&self) -> bool {
-        match &*self.seen.lock().unwrap() {
-            None => true,
-            Some(seen) => seen.iter().any(|(dir, t)| modified(dir) != *t),
-        }
+        self.watch.seen.lock().unwrap().is_none() || self.watch.changed.load(Ordering::Relaxed)
     }
 
     fn folder_count(&self) -> usize {
@@ -138,9 +180,17 @@ impl GameFolders for DirFolders {
 }
 
 /// List `dir` (called `folder`; empty for a game folder itself) into
-/// `files`, and folders below it down to `depth` more levels. Hidden
-/// entries (`.git`, `.thumbnails`) are skipped.
-fn walk(dir: &Path, folder: &str, depth: usize, files: &mut Vec<FoundFile>, seen: &mut Seen) {
+/// `files`, and folders below it down to `depth` more levels, showing
+/// `progress` the files so far after each folder. Hidden entries (`.git`,
+/// `.thumbnails`) are skipped, and so are folders of other systems' games.
+fn walk(
+    dir: &Path,
+    folder: &str,
+    depth: usize,
+    files: &mut Vec<FoundFile>,
+    seen: &mut Seen,
+    progress: &mut dyn FnMut(&[FoundFile]),
+) {
     seen.push((dir.to_path_buf(), modified(dir)));
     let read = match std::fs::read_dir(dir) {
         Ok(r) => r,
@@ -165,11 +215,19 @@ fn walk(dir: &Path, folder: &str, depth: usize, files: &mut Vec<FoundFile>, seen
         // Follow links to folders, as a file manager would.
         let is_dir = kind.is_dir() || (kind.is_symlink() && path.is_dir());
         if is_dir {
-            if depth > 0 {
-                walk(&path, &name, depth - 1, files, seen);
+            if depth > 0 && !skipped_folder(&name) {
+                walk(&path, &name, depth - 1, files, seen, progress);
             }
         } else {
-            let meta = std::fs::metadata(&path).ok();
+            // The listing's own size and time: on Windows they come with
+            // it, where asking again is a trip to a network share's server
+            // per file. Through a link, the file it leads to.
+            let meta = if kind.is_symlink() {
+                std::fs::metadata(&path)
+            } else {
+                entry.metadata()
+            }
+            .ok();
             let Ok(location) = path.into_os_string().into_string() else {
                 continue;
             };
@@ -185,6 +243,7 @@ fn walk(dir: &Path, folder: &str, depth: usize, files: &mut Vec<FoundFile>, seen
             });
         }
     }
+    progress(files);
 }
 
 /// One game in the library.
@@ -319,7 +378,26 @@ fn run(
     send: &mut dyn FnMut(Vec<Entry>, bool) -> bool,
 ) {
     let start = Instant::now();
-    let files = folders.list();
+    let mut known = paths.map(|p| load_ids(&p.library_ids)).unwrap_or_default();
+    // A long listing (a big folder, a slow share) shows the games found so
+    // far about every second, with the last scan's: they only come and go
+    // once it's done.
+    let last = paths
+        .and_then(|p| load_list(&p.library_cache))
+        .unwrap_or_default();
+    let mut last_sent = start;
+    let mut stopped = false;
+    let files = folders.list(&mut |so_far| {
+        if stopped || last_sent.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        last_sent = Instant::now();
+        let both = so_far.iter().chain(&last).cloned().collect();
+        stopped = !send(known_games(both, &known), false);
+    });
+    if stopped {
+        return;
+    }
     let found = files.len();
     if let Some(p) = paths
         && let Err(e) = save_list(&p.library_cache, &files)
@@ -330,7 +408,6 @@ fn run(
         );
     }
     let dat_files: Vec<FoundFile> = files.iter().filter(|f| is_dat(&f.name)).cloned().collect();
-    let mut known = paths.map(|p| load_ids(&p.library_ids)).unwrap_or_default();
     let mut entries = games(files);
     let mut gone = vec![false; entries.len()];
     let mut todo = Vec::new();
@@ -618,11 +695,12 @@ fn parse_sha1(hex: &str) -> Option<[u8; 20]> {
     Some(digest)
 }
 
-/// The files the last scan found: one `name\tfolder\tlocation\tsize\tmodified`
-/// line each. Names with tabs or line breaks aren't listed by any platform.
+/// The games the last scan found (not every file: it's read at every
+/// start): one `name\tfolder\tlocation\tsize\tmodified` line each. Names
+/// with tabs or line breaks aren't listed by any platform.
 fn save_list(path: &Path, files: &[FoundFile]) -> io::Result<()> {
     let mut text = String::new();
-    for f in files {
+    for f in files.iter().filter(|f| probe((*f).clone()).is_some()) {
         let (size, modified) = (f.size.to_string(), f.modified.to_string());
         text.push_str(
             &[&f.name, &f.folder, &f.location, &size, &modified]
@@ -734,7 +812,13 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
 /// record of one. Shown at start while the folders are listed again: on
 /// Android that takes seconds.
 pub fn cached(paths: &Paths) -> Option<Vec<Entry>> {
-    let text = std::fs::read_to_string(&paths.library_cache).ok()?;
+    let files = load_list(&paths.library_cache)?;
+    Some(known_games(files, &load_ids(&paths.library_ids)))
+}
+
+/// What [`save_list`] kept; `None` if there's nothing.
+fn load_list(path: &Path) -> Option<Vec<FoundFile>> {
+    let text = std::fs::read_to_string(path).ok()?;
     let files = text
         .lines()
         .filter_map(|line| {
@@ -748,14 +832,20 @@ pub fn cached(paths: &Paths) -> Option<Vec<Entry>> {
             })
         })
         .collect();
-    let known = load_ids(&paths.library_ids);
+    Some(files)
+}
+
+/// The games among `files`, filled in from what reading them found before
+/// where they haven't changed since (and without those that turned out
+/// not to be games), sorted by title.
+fn known_games(files: Vec<FoundFile>, known: &HashMap<String, Known>) -> Vec<Entry> {
     let mut entries = games(files);
     entries.retain_mut(|e| match known.get(&e.location) {
         Some(k) if k.size == e.size && k.modified == e.modified => apply(e, k),
         _ => true,
     });
     entries.sort_by_cached_key(|e| e.title.to_lowercase());
-    Some(entries)
+    entries
 }
 
 /// A [`scan`] running on its own thread.
@@ -798,18 +888,58 @@ impl Scan {
 /// The system a folder is named for, among those Tessera runs: the names
 /// ES-DE, RetroArch playlists and No-Intro sets use.
 fn folder_system(folder: &str) -> Option<&'static str> {
-    let key: String = folder
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    match key.as_str() {
+    match folder_key(folder).as_str() {
         "gb" | "gbc" | "gameboy" | "gameboycolor" | "nintendogameboy" | "nintendogameboycolor" => {
             Some("Game Boy")
         }
         _ => None,
     }
 }
+
+/// A folder name as [`folder_system`] and [`OTHER_SYSTEMS`] compare it:
+/// letters and digits, lower case (`Sega 32X` → `sega32x`).
+pub fn folder_key(folder: &str) -> String {
+    folder
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Whether a folder holds another system's games, which a listing doesn't
+/// go into: an ES-DE `ROMs` folder has dozens, some with tens of thousands
+/// of files. Folders with other names (`Nintendo`, `Homebrew`) are
+/// searched.
+pub fn skipped_folder(folder: &str) -> bool {
+    let key = folder_key(folder);
+    folder_system(&key).is_none() && OTHER_SYSTEMS.binary_search(&key.as_str()).is_ok()
+}
+
+/// Folder names of systems Tessera doesn't run, as [`folder_key`] has them,
+/// sorted: ES-DE's system folders (which RetroArch and Batocera mostly
+/// share), and a few No-Intro and spelled-out names. Not `sgb`: Super Game
+/// Boy folders hold Game Boy games.
+pub const OTHER_SYSTEMS: &[&str] = &[
+    "3do", "3ds", "adam", "adventurevision", "advision", "amiga", "amiga1200", "amiga600",
+    "amigacd32", "amstradcpc", "android", "apple2", "apple2gs", "applepippin", "arcade",
+    "arcadia", "archimedes", "arduboy", "astrocde", "atari2600", "atari5200", "atari7800",
+    "atari800", "atarijaguar", "atarijaguarcd", "atarilynx", "atarist", "atarixe",
+    "atomiswave", "bbcmicro", "c64", "cdimono1", "cdtv", "channelf", "coco", "colecovision",
+    "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
+    "electron", "famicom", "fba", "fbneo", "fds", "fm7", "fmtowns", "gameandwatch", "gamecom",
+    "gamecube", "gamegear", "gba", "gc", "genesis", "gmaster", "gx4000", "intellivision",
+    "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "mastersystem", "megacd",
+    "megadrive", "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
+    "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
+    "nes", "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
+    "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
+    "ps4", "psp", "psvita", "psx", "pv1000", "samcoupe", "satellaview", "saturn", "scummvm",
+    "scv", "sega32x", "segacd", "sfc", "sg1000", "snes", "solarus", "spectravideo", "stv",
+    "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
+    "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",
+    "wii", "wiiu", "wonderswan", "wonderswancolor", "x1", "x68000", "xbox", "xbox360",
+    "zmachine", "zx81", "zxspectrum",
+];
 
 /// An entry for `file` if it looks like a game. A zip counts when it's
 /// directly in a game folder or in a folder named for a system Tessera runs
@@ -989,9 +1119,10 @@ mod tests {
         let dir = temp_dir("watch");
         std::fs::create_dir_all(dir.join("gb")).unwrap();
         let later = dir.join("later");
-        let folders = DirFolders::new(vec![dir.clone(), later.clone()]);
+        let folders =
+            DirFolders::watched_every(vec![dir.clone(), later.clone()], Duration::from_millis(10));
         assert!(folders.changed(), "never listed");
-        folders.list();
+        folders.list(&mut |_| {});
         assert!(!folders.changed());
 
         // Modification times can be coarse: repeat the change until it shows.
@@ -999,7 +1130,7 @@ mod tests {
             for i in 0..40 {
                 change(i);
                 if folders.changed() {
-                    folders.list();
+                    folders.list(&mut |_| {});
                     return true;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1016,12 +1147,59 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn other_systems_are_sorted_keys_and_not_ours() {
+        assert!(OTHER_SYSTEMS.windows(2).all(|w| w[0] < w[1]), "sorted, once each");
+        for key in OTHER_SYSTEMS {
+            assert_eq!(folder_key(key), *key);
+            assert!(folder_system(key).is_none(), "{key} is ours");
+        }
+    }
+
+    #[test]
+    fn other_systems_folders_are_skipped() {
+        for name in ["nes", "ZX Spectrum", "Sega 32X", "sg-1000", "PSX"] {
+            assert!(skipped_folder(name), "{name}");
+        }
+        for name in ["gb", "gbc", "Game Boy", "sgb", "Nintendo", "Homebrew", "roms"] {
+            assert!(!skipped_folder(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_listing_skips_other_systems_and_the_cache_keeps_games() {
+        let dir = temp_dir("skip");
+        make(
+            &dir,
+            &["roms/gb/a.gb", "roms/nes/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
+        );
+        let folders = DirFolders::new(vec![dir.join("roms")]);
+        let mut names: Vec<String> = folders
+            .list(&mut |_| {})
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        names.sort();
+        assert_eq!(names, ["a.gb", "c.zip", "notes.txt"]);
+
+        let cache = Paths::new(&dir.join("config"), &dir.join("data"));
+        run(&folders, Some(&cache), &mut |_, _| true);
+        let mut kept: Vec<String> = load_list(&cache.library_cache)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        kept.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(kept, ["a.gb", "c.zip"]);
+    }
+
     /// [`DirFolders`], counting the files read.
     struct Counting(DirFolders, std::sync::atomic::AtomicUsize);
 
     impl GameFolders for Counting {
-        fn list(&self) -> Vec<FoundFile> {
-            self.0.list()
+        fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
+            self.0.list(progress)
         }
         fn read(&self, location: &str) -> io::Result<Vec<u8>> {
             self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
