@@ -238,6 +238,17 @@ impl Memory {
         self.ppu.load(r, version)?;
         if version < 5 {
             r.bytes_into(&mut self.wram[..0x2000])?;
+            // Before CGB support every game ran as on a DMG, Color games
+            // included: carry on as one, at normal speed, whatever mode
+            // this machine powered on in.
+            self.set_cgb(false);
+            self.wram_bank = 1;
+            self.double_speed = false;
+            self.speed_armed = false;
+            self.half_cycle = 0;
+            self.hdma_left = 0x7F;
+            self.hdma_active = false;
+            self.timer.double_speed = false;
         } else {
             r.bytes_into(&mut self.wram[..])?;
             self.wram_bank = r.u8()?.clamp(1, 7);

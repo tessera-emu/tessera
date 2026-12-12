@@ -262,7 +262,8 @@ impl Tama5 {
             diff += r[HOUR_10] as i64 * 10;
         } else {
             let h10 = r[HOUR_10] as i64;
-            diff += (h10 & 1) * 10 + (h10 & 2) * 12;
+            // Bit 1 is PM: twelve hours.
+            diff += (h10 & 1) * 10 + (h10 & 2) * 6;
         }
         diff += t % 24;
         if is_24 {
@@ -270,7 +271,7 @@ impl Tama5 {
             r[HOUR_10] = (diff % 24 / 10) as u8;
         } else {
             r[HOUR_1] = (diff % 12 % 10) as u8;
-            r[HOUR_10] = (diff % 12 / 10 + (diff / 12) * 2) as u8;
+            r[HOUR_10] = (diff % 12 / 10 + (diff % 24 / 12) * 2) as u8;
         }
         t = t / 24 + diff / 24;
 
@@ -414,6 +415,36 @@ mod tests {
             &t.timer[..13],
             [0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0],
             "00:00:00, 1 January '00"
+        );
+    }
+
+    #[test]
+    fn the_12_hour_clock_keeps_pm_through_the_afternoon() {
+        let mut t = Tama5::default();
+        t.alarm[PA1_LEAP_YEAR] = 3;
+        // 11:59:59 AM (12-hour mode, the default), 15 June '99, a Wednesday.
+        t.timer = [9, 5, 9, 5, 1, 1, 3, 5, 1, 6, 0, 9, 9, 0, 0, 0];
+        // A second at a time, as the game sees it.
+        let seconds = |t: &mut Tama5, n: u32| {
+            for _ in 0..n {
+                t.tick(CLOCK_HZ);
+            }
+        };
+        seconds(&mut t, 1);
+        assert_eq!(
+            &t.timer[2..8],
+            [0, 0, 0, 2, 3, 5],
+            "noon: hour 0 and PM, same day"
+        );
+        seconds(&mut t, 3600);
+        assert_eq!(&t.timer[2..8], [0, 0, 1, 2, 3, 5], "1 PM, same day");
+        seconds(&mut t, 11 * 3600 - 1);
+        assert_eq!(&t.timer[..8], [9, 5, 9, 5, 1, 3, 3, 5], "11:59:59 PM");
+        seconds(&mut t, 1);
+        assert_eq!(
+            &t.timer[..9],
+            [0, 0, 0, 0, 0, 0, 4, 6, 1],
+            "midnight, 16 June, a Thursday"
         );
     }
 }
