@@ -4,13 +4,14 @@
 //! (`java/`); this calls it over JNI.
 
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::fd::FromRawFd;
 use std::sync::Mutex;
 
 use jni::objects::{JObject, JString, JValue};
 use jni::{Env, JavaVM, jni_sig, jni_str};
 use slint::android::AndroidApp;
+use tessera_app::save_transfer::{SaveFile, SaveFolder, SaveFolderPicker};
 use tessera_app::{FoundFile, GameFolders};
 
 pub struct SafFolders {
@@ -183,5 +184,132 @@ fn folder_label(id: &str) -> String {
         Some(("primary", path)) => format!("Internal storage/{path}"),
         Some((_, path)) => format!("SD card/{path}"),
         None => id.to_string(),
+    }
+}
+
+/// `takeSaveFolder()`: the saves folder picked, or empty.
+fn take_save_folder(app: &AndroidApp) -> String {
+    with_activity(app, "takeSaveFolder", |env, activity| {
+        let s = env.call_method(activity, jni_str!("takeSaveFolder"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+        env.cast_local::<JString>(s)?.try_to_string(env)
+    })
+    .unwrap_or_default()
+}
+
+/// `listSaveFolder(tree)`: its files, a line each; empty if it can't be read.
+fn list_save_folder(app: &AndroidApp, tree: &str) -> String {
+    with_activity(app, "listSaveFolder", |env, activity| {
+        let tree = env.new_string(tree)?;
+        let s = env
+            .call_method(
+                activity,
+                jni_str!("listSaveFolder"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(&tree)],
+            )?
+            .l()?;
+        env.cast_local::<JString>(s)?.try_to_string(env)
+    })
+    .unwrap_or_default()
+}
+
+/// Android's folder picker for another emulator's saves folder.
+pub struct SafSavePicker {
+    app: AndroidApp,
+}
+
+impl SafSavePicker {
+    pub fn new(app: AndroidApp) -> Self {
+        Self { app }
+    }
+}
+
+impl SaveFolderPicker for SafSavePicker {
+    fn ask(&self) {
+        with_activity(&self.app, "pickSaveFolder", |env, activity| {
+            env.call_method(activity, jni_str!("pickSaveFolder"), jni_sig!("()V"), &[]).map(drop)
+        });
+    }
+
+    fn picked(&self) -> Option<Box<dyn SaveFolder>> {
+        let picked = take_save_folder(&self.app);
+        let (tree, id) = picked.split_once('\t')?;
+        Some(Box::new(SafSaveFolder {
+            app: self.app.clone(),
+            tree: tree.to_string(),
+            name: folder_label(id),
+        }))
+    }
+}
+
+/// A saves folder picked through the Storage Access Framework.
+struct SafSaveFolder {
+    app: AndroidApp,
+    /// The tree's URI.
+    tree: String,
+    name: String,
+}
+
+impl SaveFolder for SafSaveFolder {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn list(&self) -> io::Result<Vec<SaveFile>> {
+        let text = list_save_folder(&self.app, &self.tree);
+        Ok(text
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                let (name, folder, location) = (fields.next()?, fields.next()?, fields.next()?);
+                let modified: u64 = fields.nth(1)?.parse().ok()?;
+                Some(SaveFile {
+                    folder: folder.to_string(),
+                    name: name.to_string(),
+                    modified: modified / 1000,
+                    location: location.to_string(),
+                })
+            })
+            .collect())
+    }
+
+    fn read(&self, file: &SaveFile) -> io::Result<Vec<u8>> {
+        let fd = with_activity(&self.app, "openFile", |env, activity| {
+            let uri = env.new_string(&file.location)?;
+            env.call_method(activity, jni_str!("openFile"), jni_sig!("(Ljava/lang/String;)I"), &[JValue::Object(&uri)])?
+                .i()
+        })
+        .unwrap_or(-1);
+        if fd < 0 {
+            return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} can't be opened", file.name)));
+        }
+        // Safety: `openFile` hands over a detached descriptor that nothing
+        // else owns.
+        let mut data = Vec::new();
+        unsafe { File::from_raw_fd(fd) }.read_to_end(&mut data)?;
+        Ok(data)
+    }
+
+    fn write(&self, name: &str, data: &[u8]) -> io::Result<()> {
+        let fd = with_activity(&self.app, "createFile", |env, activity| {
+            let tree = env.new_string(&self.tree)?;
+            let name = env.new_string(name)?;
+            env.call_method(
+                activity,
+                jni_str!("createFile"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;)I"),
+                &[JValue::Object(&tree), JValue::Object(&name)],
+            )?
+            .i()
+        })
+        .unwrap_or(-1);
+        if fd < 0 {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{name} can't be written there")));
+        }
+        // Safety: `createFile` hands over a detached descriptor that nothing
+        // else owns.
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        file.write_all(data)?;
+        file.sync_all()
     }
 }

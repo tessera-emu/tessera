@@ -311,7 +311,7 @@ systems multiply the formats.
 **A conversion tool**
 - [x] Import: point Tessera at a RetroArch `saves` folder (or another emulator's) and copy each game's save next to its ROM's name, converting the clock data where the formats differ; never overwrite a newer Tessera save without asking (`tessera import-saves`: the core from its folder or clock file; a newer Tessera save kept unless `--replace-newer`, a replaced one kept as `.sav.bak`; RetroArch's RZIP-compressed saves read)
 - [x] Export: the reverse, writing `.srm` (or what the chosen core expects) for each Tessera save (`tessera export-saves <folder> --core <core>`)
-- [~] A Settings › Folders row for each, and a command-line form for scripting (`tessera import-saves <folder>`) (the command line is done; the Settings rows, which Android needs, are next)
+- [x] A Settings › Folders row for each, and a command-line form for scripting (`tessera import-saves <folder>`) (Import, the core, and Export rows; on Android the folder comes through the system's picker with write access, not kept. Checked on the Retroid: RAM back byte for byte, an mGBA clock carried on by the time between, 2026-12-12)
 - [x] Match saves to games by ROM file name first, then by the No-Intro checksum the library already reads, so renamed ROMs still pair up (by the name Tessera gives the saves, the zip's name, or the DAT's name for the checksum)
 
 **Exit criteria:** a RetroArch user's Game Boy saves come into Tessera

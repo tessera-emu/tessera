@@ -1,5 +1,6 @@
 //! Moving battery saves between Tessera and RetroArch: `tessera
-//! import-saves` and `tessera export-saves`.
+//! import-saves` and `tessera export-saves`, and the rows in Settings ›
+//! Folders.
 //!
 //! RetroArch keeps a game's save as `<game>.srm`, plus `<game>.rtc` for a
 //! cartridge clock, named after the game's file (inside its zip, if it's
@@ -9,9 +10,9 @@
 //! [`tessera_gb::retroarch`].
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use tessera_gb::retroarch::{self, Core, CoreSave};
@@ -20,11 +21,92 @@ use tessera_session::storage::{GameFiles, write_atomic};
 use crate::Paths;
 use crate::library::{Entry, GameFolders, listed};
 
-/// What to do, from the command line.
+/// A file in a [`SaveFolder`].
 #[derive(Debug, Clone, PartialEq)]
+pub struct SaveFile {
+    /// The folder it's in: empty directly in the save folder, else the name
+    /// of the folder in it.
+    pub folder: String,
+    pub name: String,
+    /// Seconds since 1970; 0 if not known.
+    pub modified: u64,
+    /// Where it is, in the platform's terms; only handed back to
+    /// [`SaveFolder::read`].
+    pub location: String,
+}
+
+/// Another emulator's saves folder, picked by the player: a path on
+/// desktop, a folder granted through the system's picker on Android.
+pub trait SaveFolder: Send {
+    /// Its name, to show.
+    fn name(&self) -> String;
+
+    /// The files in it, and in the folders directly inside it.
+    fn list(&self) -> io::Result<Vec<SaveFile>>;
+
+    fn read(&self, file: &SaveFile) -> io::Result<Vec<u8>>;
+
+    /// Write a file directly in it, replacing one of that name.
+    fn write(&self, name: &str, data: &[u8]) -> io::Result<()>;
+}
+
+/// The system's folder picker, where it answers later rather than at once
+/// (Android's): [`ask`](Self::ask) shows it, and [`picked`](Self::picked)
+/// then gives the folder, once, when there is one.
+pub trait SaveFolderPicker {
+    fn ask(&self);
+
+    fn picked(&self) -> Option<Box<dyn SaveFolder>>;
+}
+
+/// A folder on disk.
+pub struct DirSaveFolder(pub PathBuf);
+
+fn secs(t: io::Result<SystemTime>) -> u64 {
+    t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
+}
+
+impl SaveFolder for DirSaveFolder {
+    fn name(&self) -> String {
+        self.0.display().to_string()
+    }
+
+    fn list(&self) -> io::Result<Vec<SaveFile>> {
+        let mut out = Vec::new();
+        let add = |dir: &Path, folder: &str, out: &mut Vec<SaveFile>| -> io::Result<Vec<(PathBuf, String)>> {
+            let mut dirs = Vec::new();
+            for entry in std::fs::read_dir(dir)? {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let meta = entry.metadata()?;
+                if meta.is_dir() {
+                    dirs.push((entry.path(), name));
+                } else {
+                    let location = entry.path().to_string_lossy().into_owned();
+                    out.push(SaveFile { folder: folder.into(), name, modified: secs(meta.modified()), location });
+                }
+            }
+            Ok(dirs)
+        };
+        for (dir, name) in add(&self.0, "", &mut out)? {
+            // A folder that can't be read is left out, as RetroArch would.
+            let _ = add(&dir, &name, &mut out);
+        }
+        Ok(out)
+    }
+
+    fn read(&self, file: &SaveFile) -> io::Result<Vec<u8>> {
+        std::fs::read(&file.location)
+    }
+
+    fn write(&self, name: &str, data: &[u8]) -> io::Result<()> {
+        write_atomic(&self.0.join(name), data)
+    }
+}
+
+/// How to import or export.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Options {
-    /// RetroArch's saves folder, or one core's folder in it.
-    pub folder: PathBuf,
     /// The core the saves are for: required for export; for import, only
     /// when neither the folder's name nor the clock file's size tells.
     pub core: Option<Core>,
@@ -32,6 +114,34 @@ pub struct Options {
     pub replace_newer: bool,
     /// Say what would be done, and do nothing.
     pub dry_run: bool,
+}
+
+/// What an import or export did: a line for each save, and how many of
+/// each outcome.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Report {
+    pub lines: Vec<String>,
+    /// Saves imported or exported.
+    pub moved: usize,
+    /// Tessera saves kept because they were newer.
+    pub kept: usize,
+    /// Saves left alone: no game for them, or one that couldn't be read.
+    pub skipped: usize,
+}
+
+impl Report {
+    /// One line for a toast: "Imported 3 saves; 1 newer kept; 2 skipped".
+    pub fn summary(&self, verb: &str) -> String {
+        let saves = |n: usize| if n == 1 { "1 save".to_string() } else { format!("{n} saves") };
+        let mut s = format!("{verb} {}", saves(self.moved));
+        if self.kept > 0 {
+            s.push_str(&format!("; {} newer kept", self.kept));
+        }
+        if self.skipped > 0 {
+            s.push_str(&format!("; {} skipped", self.skipped));
+        }
+        s
+    }
 }
 
 pub const USAGE: &str = "\
@@ -45,52 +155,79 @@ file; --core is needed only when neither tells. Import never replaces a
 Tessera save that's newer than RetroArch's unless --replace-newer is given,
 and keeps the one it replaces as <game>.sav.bak.";
 
-/// Read the arguments after the command's name.
-pub fn parse(args: &[String]) -> Result<Options> {
+/// Read the arguments after the command's name: the folder, and how.
+pub fn parse(args: &[String]) -> Result<(PathBuf, Options)> {
     let mut folder = None;
-    let mut core = None;
-    let mut replace_newer = false;
-    let mut dry_run = false;
+    let mut opts = Options::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--core" => {
                 let name = args.next().context("--core needs a core's name")?;
-                core = Some(Core::from_name(name).with_context(|| format!("no core called {name}"))?);
+                opts.core = Some(Core::from_name(name).with_context(|| format!("no core called {name}"))?);
             }
-            "--replace-newer" => replace_newer = true,
-            "--dry-run" => dry_run = true,
+            "--replace-newer" => opts.replace_newer = true,
+            "--dry-run" => opts.dry_run = true,
             a if a.starts_with("--") => bail!("unknown option {a}"),
             a if folder.is_none() => folder = Some(PathBuf::from(a)),
             a => bail!("one folder only ({a})"),
         }
     }
-    Ok(Options { folder: folder.context("which folder?")?, core, replace_newer, dry_run })
+    Ok((folder.context("which folder?")?, opts))
 }
 
 /// The library's games, each with the name its saves have.
 struct Library {
     games: Vec<Entry>,
     stems: Vec<String>,
+    /// Each game's stem is its saves' name: an unread zip's isn't until
+    /// it's been looked into, since saves are named after the file inside.
+    known: Vec<bool>,
+    all_known: bool,
 }
 
 impl Library {
-    /// The games in `folders` now. A zip Tessera hasn't read yet is looked
-    /// into, since saves are named after the file inside.
+    /// The games in `folders` now.
     fn list(folders: &dyn GameFolders, paths: &Paths) -> Library {
         let games = listed(folders, paths);
-        let stems = games
-            .iter()
-            .map(|game| match &game.id {
-                None if game.name.to_ascii_lowercase().ends_with(".zip") => folders
-                    .read(&game.location)
-                    .ok()
-                    .and_then(|data| tessera_loader::unpack(&game.name, data).ok())
-                    .map_or_else(|| game.files_stem(), |file| GameFiles::new(&file.name).stem),
-                _ => game.files_stem(),
-            })
-            .collect();
-        Library { games, stems }
+        let stems = games.iter().map(Entry::files_stem).collect();
+        let known: Vec<bool> = games.iter().map(|g| !Self::unread_zip(g)).collect();
+        let all_known = known.iter().all(|k| *k);
+        Library { games, stems, known, all_known }
+    }
+
+    fn unread_zip(game: &Entry) -> bool {
+        game.id.is_none() && game.name.to_ascii_lowercase().ends_with(".zip")
+    }
+
+    /// The name game `i`'s saves have, looking into its zip if need be.
+    fn stem(&mut self, folders: &dyn GameFolders, i: usize) -> String {
+        if !self.known[i] {
+            self.known[i] = true;
+            let game = &self.games[i];
+            if let Some(file) = folders.read(&game.location).ok().and_then(|data| tessera_loader::unpack(&game.name, data).ok()) {
+                self.stems[i] = GameFiles::new(&file.name).stem;
+            }
+        }
+        self.stems[i].clone()
+    }
+
+    /// Look into every zip not read yet: slow (each is read), so only when
+    /// a save matches no game otherwise.
+    fn look_inside_all(&mut self, folders: &dyn GameFolders) -> bool {
+        if self.all_known {
+            return false;
+        }
+        for i in 0..self.games.len() {
+            self.stem(folders, i);
+        }
+        self.all_known = true;
+        true
+    }
+
+    /// The game whose saves are called `stem`, if its name is known.
+    fn by_stem(&self, stem: &str) -> Option<usize> {
+        (0..self.games.len()).find(|&i| self.known[i] && self.stems[i] == stem)
     }
 
     /// The games by the names a save could have: the name Tessera gives its
@@ -114,9 +251,9 @@ fn rom(folders: &dyn GameFolders, game: &Entry) -> Result<Vec<u8>> {
 }
 
 /// RetroArch's file, uncompressed if "Save file compression" was on.
-fn read_retroarch(path: &Path) -> Result<Vec<u8>> {
-    let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    unrzip(data).with_context(|| format!("{} is compressed", path.display()))
+fn read_retroarch(from: &dyn SaveFolder, file: &SaveFile) -> Result<Vec<u8>> {
+    let data = from.read(file).with_context(|| format!("reading {}", file.name))?;
+    unrzip(data).with_context(|| format!("{} is compressed", file.name))
 }
 
 /// RetroArch's RZIP: a 20-byte header (`#RZIPv`, the version, `#`, the
@@ -147,52 +284,48 @@ fn unrzip(data: Vec<u8>) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn modified(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
-}
-
-/// RetroArch's saves in `folder` and the folders in it: each `.srm`, with
-/// the core its folder is named after, if it is.
-fn find_srms(folder: &Path) -> Result<Vec<(PathBuf, Option<Core>)>> {
-    let mut found = Vec::new();
-    let core = folder.file_name().and_then(|n| Core::from_name(&n.to_string_lossy()));
-    for entry in std::fs::read_dir(folder).with_context(|| format!("reading {}", folder.display()))? {
-        let path = entry?.path();
-        if path.is_dir() {
-            if let Some(core) = path.file_name().and_then(|n| Core::from_name(&n.to_string_lossy())) {
-                for inner in std::fs::read_dir(&path)? {
-                    let inner = inner?.path();
-                    if inner.extension().is_some_and(|e| e.eq_ignore_ascii_case("srm")) {
-                        found.push((inner, Some(core)));
-                    }
-                }
-            }
-        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("srm")) {
-            found.push((path, core));
-        }
+/// A file name's stem and extension, the extension in lower case.
+fn split_name(name: &str) -> (&str, String) {
+    match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], name[i + 1..].to_ascii_lowercase()),
+        _ => (name, String::new()),
     }
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(found)
 }
 
-/// Bring RetroArch's saves in `opts.folder` into Tessera's saves folder.
-/// Returns a line for each save.
-pub fn import(folders: &dyn GameFolders, paths: &Paths, opts: &Options, now: u64) -> Result<Vec<String>> {
-    let library = Library::list(folders, paths);
-    let names = library.by_name();
-    let mut report = Vec::new();
-    for (srm_path, folder_core) in find_srms(&opts.folder)? {
-        let stem = srm_path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let shown = srm_path.strip_prefix(&opts.folder).unwrap_or(&srm_path).display().to_string();
+/// Bring RetroArch's saves in `from` (`.srm` files in it, and in its
+/// folders named after a core) into Tessera's saves folder.
+pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, opts: &Options, now: u64) -> Result<Report> {
+    let mut library = Library::list(folders, paths);
+    let mut names = library.by_name();
+    let files = from.list().with_context(|| format!("reading {}", from.name()))?;
+    let own_core = Core::from_name(from.name().rsplit(['/', '\\', ':']).next().unwrap_or_default());
+    let mut srms: Vec<(&SaveFile, Option<Core>)> = files
+        .iter()
+        .filter(|f| split_name(&f.name).1 == "srm")
+        .filter_map(|f| match f.folder.as_str() {
+            "" => Some((f, own_core)),
+            folder => Core::from_name(folder).map(|core| (f, Some(core))),
+        })
+        .collect();
+    srms.sort_by(|a, b| (&a.0.folder, &a.0.name).cmp(&(&b.0.folder, &b.0.name)));
+    let mut report = Report::default();
+    for (srm_file, folder_core) in srms {
+        let stem = split_name(&srm_file.name).0;
+        let shown = if srm_file.folder.is_empty() { srm_file.name.clone() } else { format!("{}/{}", srm_file.folder, srm_file.name) };
+        if !names.contains_key(&stem.to_lowercase()) && library.look_inside_all(folders) {
+            names = library.by_name();
+        }
         let Some(&i) = names.get(&stem.to_lowercase()) else {
-            report.push(format!("skipped {shown}: no game called {stem} in the library"));
+            report.skipped += 1;
+            report.lines.push(format!("skipped {shown}: no game called {stem} in the library"));
             continue;
         };
-        let (game, game_stem) = (&library.games[i], &library.stems[i]);
-        let rtc_path = srm_path.with_extension("rtc");
-        let result = (|| -> Result<String> {
-            let srm = read_retroarch(&srm_path)?;
-            let rtc = if rtc_path.exists() { Some(read_retroarch(&rtc_path)?) } else { None };
+        let game_stem = library.stem(folders, i);
+        let game = &library.games[i];
+        let rtc_file = files.iter().find(|f| f.folder == srm_file.folder && split_name(&f.name) == (stem, "rtc".into()));
+        let result = (|| -> Result<(String, bool)> {
+            let srm = read_retroarch(from, srm_file)?;
+            let rtc = rtc_file.map(|f| read_retroarch(from, f)).transpose()?;
             let core = match (folder_core.or(opts.core), &rtc) {
                 (Some(core), _) => core,
                 // Without a clock file, the save is the RAM whichever core.
@@ -201,17 +334,17 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, opts: &Options, now: u64
                     [core] => *core,
                     [] => bail!("its clock file is {} bytes, not one a Game Boy core writes", rtc.len()),
                     cores => bail!(
-                        "its clock file could be {}'s; say which with --core",
+                        "its clock file could be {}'s; say which core it's for",
                         cores.iter().map(|c| c.name()).collect::<Vec<_>>().join(" or ")
                     ),
                 },
             };
-            let (sav, notes) = retroarch::import(rom(folders, game)?, &CoreSave { srm, rtc }, core, now).map_err(anyhow::Error::msg)?;
+            let (sav, notes) = retroarch::import(rom(folders, game)?, &CoreSave { srm, rtc, written: rtc_file.or(Some(srm_file)).map(|f| f.modified).filter(|t| *t > 0) }, core, now).map_err(anyhow::Error::msg)?;
             let target = paths.saves.join(format!("{game_stem}.sav"));
             let mut line = format!("{shown} ({}) → {}", core.name(), target.display());
             if target.exists() {
-                if modified(&target) > modified(&srm_path) && !opts.replace_newer {
-                    return Ok(format!("kept {}: it's newer than {shown} (--replace-newer replaces it)", target.display()));
+                if secs(std::fs::metadata(&target).and_then(|m| m.modified())) > srm_file.modified && !opts.replace_newer {
+                    return Ok((format!("kept {}: it's newer than {shown}", target.display()), false));
                 }
                 if !opts.dry_run {
                     let mut bak = target.clone().into_os_string();
@@ -226,47 +359,60 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, opts: &Options, now: u64
             for note in notes {
                 line.push_str(&format!("; {note}"));
             }
-            Ok(line)
+            Ok((line, true))
         })();
-        report.push(result.unwrap_or_else(|e| format!("skipped {shown}: {e:#}")));
+        match result {
+            Ok((line, moved)) => {
+                if moved {
+                    report.moved += 1;
+                } else {
+                    report.kept += 1;
+                }
+                report.lines.push(line);
+            }
+            Err(e) => {
+                report.skipped += 1;
+                report.lines.push(format!("skipped {shown}: {e:#}"));
+            }
+        }
     }
-    if report.is_empty() {
-        report.push(format!("no .srm files in {} or its core folders", opts.folder.display()));
+    if report.lines.is_empty() {
+        report.lines.push(format!("no .srm files in {} or its core folders", from.name()));
     }
     Ok(report)
 }
 
-/// Write Tessera's saves into `opts.folder` as `opts.core` keeps them.
-/// Returns a line for each save.
-pub fn export(folders: &dyn GameFolders, paths: &Paths, opts: &Options, now: u64) -> Result<Vec<String>> {
-    let core = opts.core.context("which core? Give --core")?;
-    let library = Library::list(folders, paths);
-    let by_stem: HashMap<&str, &Entry> = library.stems.iter().map(String::as_str).zip(&library.games).collect();
-    let mut savs: Vec<PathBuf> = std::fs::read_dir(&paths.saves)
-        .with_context(|| format!("reading {}", paths.saves.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "sav"))
-        .collect();
+/// Write Tessera's saves into `to` as `opts.core` keeps them.
+pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opts: &Options, now: u64) -> Result<Report> {
+    let core = opts.core.context("which core?")?;
+    let mut library = Library::list(folders, paths);
+    let mut savs: Vec<PathBuf> = match std::fs::read_dir(&paths.saves) {
+        Ok(dir) => dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "sav")).collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", paths.saves.display())),
+    };
     savs.sort();
-    let mut report = Vec::new();
+    let mut report = Report::default();
     for sav_path in savs {
         let stem = sav_path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let Some(game) = by_stem.get(stem.as_str()) else {
-            report.push(format!("skipped {stem}.sav: its game isn't in the library (it's needed to read the save)"));
+        let found = library.by_stem(&stem).or_else(|| library.look_inside_all(folders).then(|| library.by_stem(&stem)).flatten());
+        let Some(game) = found.map(|i| &library.games[i]) else {
+            report.skipped += 1;
+            report.lines.push(format!("skipped {stem}.sav: its game isn't in the library (it's needed to read the save)"));
             continue;
         };
         let result = (|| -> Result<String> {
             let sav = std::fs::read(&sav_path)?;
             let (save, notes) = retroarch::export(rom(folders, game)?, &sav, core, now).map_err(anyhow::Error::msg)?;
-            let srm = opts.folder.join(format!("{stem}.srm"));
-            let mut line = format!("{stem}.sav → {}", srm.display());
+            let srm = format!("{stem}.srm");
+            let mut line = format!("{stem}.sav → {}", srm);
             if !opts.dry_run {
-                write_atomic(&srm, &save.srm).with_context(|| format!("writing {}", srm.display()))?;
+                to.write(&srm, &save.srm).with_context(|| format!("writing {srm}"))?;
             }
             if let Some(rtc) = &save.rtc {
                 line.push_str(" and .rtc");
                 if !opts.dry_run {
-                    write_atomic(&srm.with_extension("rtc"), rtc)?;
+                    to.write(&format!("{stem}.rtc"), rtc).with_context(|| format!("writing {stem}.rtc"))?;
                 }
             }
             for note in notes {
@@ -274,10 +420,19 @@ pub fn export(folders: &dyn GameFolders, paths: &Paths, opts: &Options, now: u64
             }
             Ok(line)
         })();
-        report.push(result.unwrap_or_else(|e| format!("skipped {stem}.sav: {e:#}")));
+        match result {
+            Ok(line) => {
+                report.moved += 1;
+                report.lines.push(line);
+            }
+            Err(e) => {
+                report.skipped += 1;
+                report.lines.push(format!("skipped {stem}.sav: {e:#}"));
+            }
+        }
     }
-    if report.is_empty() {
-        report.push(format!("no saves in {}", paths.saves.display()));
+    if report.lines.is_empty() {
+        report.lines.push(format!("no saves in {}", paths.saves.display()));
     }
     Ok(report)
 }
@@ -294,7 +449,7 @@ pub fn run(command: &str, args: &[String], mut paths: Paths) -> Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
-    let opts = parse(args).map_err(|e| anyhow::anyhow!("{e}\n\n{USAGE}"))?;
+    let (folder, opts) = parse(args).map_err(|e| anyhow::anyhow!("{e}\n\n{USAGE}"))?;
     let config = tessera_session::config::Config::load_or_create(&paths.config_file)
         .map_err(|e| anyhow::anyhow!("{}: {e}", paths.config_file.display()))?;
     if let Some(dir) = &config.paths.game_data {
@@ -304,13 +459,20 @@ pub fn run(command: &str, args: &[String], mut paths: Paths) -> Result<()> {
         bail!("no game folders in {}; add one in Settings › Folders", paths.config_file.display());
     }
     let folders = crate::library::DirFolders::new(config.paths.roms.clone());
-    let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let now = secs(Ok(SystemTime::now()));
+    let folder = DirSaveFolder(folder);
     let report = match command {
-        "import-saves" => import(&folders, &paths, &opts, now)?,
-        "export-saves" => export(&folders, &paths, &opts, now)?,
+        "import-saves" => import(&folders, &paths, &folder, &opts, now)?,
+        "export-saves" => {
+            if opts.core.is_none() {
+                bail!("which core? Give --core\n\n{USAGE}");
+            }
+            std::fs::create_dir_all(&folder.0).with_context(|| format!("making {}", folder.0.display()))?;
+            export(&folders, &paths, &folder, &opts, now)?
+        }
         _ => bail!("no command called {command}"),
     };
-    for line in report {
+    for line in report.lines {
         println!("{line}");
     }
     if opts.dry_run {
@@ -332,8 +494,8 @@ mod tests {
 
     #[test]
     fn parses_the_arguments() {
-        let o = parse(&args("saves --core mgba --dry-run")).unwrap();
-        assert_eq!((o.folder, o.core, o.replace_newer, o.dry_run), (PathBuf::from("saves"), Some(Core::Mgba), false, true));
+        let (folder, o) = parse(&args("saves --core mgba --dry-run")).unwrap();
+        assert_eq!((folder, o.core, o.replace_newer, o.dry_run), (PathBuf::from("saves"), Some(Core::Mgba), false, true));
         assert!(parse(&args("--core nes saves")).is_err());
         assert!(parse(&args("a b")).is_err());
         assert!(parse(&args("--dry-run")).is_err());
@@ -420,8 +582,9 @@ mod tests {
         let ours = s.paths.saves.join("Pokemon Crystal (USA).sav");
         write_atomic(&ours, &sav).unwrap();
 
-        let out = Options { folder: s.retroarch.join("mGBA"), core: Some(Core::Mgba), replace_newer: false, dry_run: false };
-        let report = export(&folders, &s.paths, &out, NOW).unwrap();
+        std::fs::create_dir_all(s.retroarch.join("mGBA")).unwrap();
+        let out = Options { core: Some(Core::Mgba), ..Options::default() };
+        let report = export(&folders, &s.paths, &DirSaveFolder(s.retroarch.join("mGBA")), &out, NOW).unwrap().lines;
         assert_eq!(report.len(), 1, "{report:?}");
         assert!(report[0].ends_with("and .rtc"), "{report:?}");
         let srm = s.retroarch.join("mGBA/Pokemon Crystal (USA).srm");
@@ -430,16 +593,17 @@ mod tests {
 
         // Back in, from the saves folder: the core comes from the folder.
         // Ours is newer, so it's kept unless asked.
-        let back = Options { folder: s.retroarch.clone(), core: None, replace_newer: false, dry_run: false };
+        let back = Options::default();
+        let from = DirSaveFolder(s.retroarch.clone());
         std::fs::write(&srm, vec![0x33; 0x8000]).unwrap();
         let old = std::fs::read(&ours).unwrap();
         filetime_back(&srm);
-        let report = import(&folders, &s.paths, &back, NOW).unwrap();
+        let report = import(&folders, &s.paths, &from, &back, NOW).unwrap().lines;
         assert!(report[0].starts_with("kept"), "{report:?}");
         assert_eq!(std::fs::read(&ours).unwrap(), old);
 
         let back = Options { replace_newer: true, ..back };
-        let report = import(&folders, &s.paths, &back, NOW).unwrap();
+        let report = import(&folders, &s.paths, &from, &back, NOW).unwrap().lines;
         assert!(report[0].contains("(mGBA)") && report[0].contains(".sav.bak"), "{report:?}");
         let new = std::fs::read(&ours).unwrap();
         assert_eq!(&new[..0x8000], &vec![0x33; 0x8000][..]);
@@ -447,6 +611,21 @@ mod tests {
         let mut bak = ours.clone().into_os_string();
         bak.push(".bak");
         assert_eq!(std::fs::read(bak).unwrap(), old);
+    }
+
+    #[test]
+    fn a_cores_own_folder_names_the_core_and_the_summary_counts() {
+        let s = setup();
+        let folders = DirFolders::new(vec![s.roms.clone()]);
+        let mgba = s.retroarch.join("mGBA");
+        std::fs::write(mgba.join("Pokemon Crystal (USA).srm"), vec![7; 0x8000]).unwrap();
+        std::fs::write(mgba.join("Pokemon Crystal (USA).rtc"), vec![0; 48]).unwrap();
+        std::fs::write(mgba.join("Tetris.srm"), vec![1; 0x2000]).unwrap();
+        let report = import(&folders, &s.paths, &DirSaveFolder(mgba), &Options::default(), NOW).unwrap();
+        assert!(report.lines.iter().any(|l| l.contains("(mGBA)")), "{report:?}");
+        assert_eq!(report.summary("Imported"), "Imported 1 save; 1 skipped");
+        let more = Report { moved: 2, kept: 1, ..Report::default() };
+        assert_eq!(more.summary("Exported"), "Exported 2 saves; 1 newer kept");
     }
 
     /// Make `path` an hour older than now.
@@ -465,15 +644,18 @@ mod tests {
         std::fs::write(flat.join("Crystal.srm"), vec![1; 0x8000]).unwrap();
         std::fs::write(flat.join("Crystal.rtc"), vec![0; 48]).unwrap();
         std::fs::write(flat.join("Tetris.srm"), vec![1; 0x2000]).unwrap();
-        let opts = Options { folder: flat.clone(), core: None, replace_newer: false, dry_run: false };
-        let report = import(&folders, &s.paths, &opts, NOW).unwrap();
+        let opts = Options::default();
+        let from = DirSaveFolder(flat.clone());
+        let report = import(&folders, &s.paths, &from, &opts, NOW).unwrap();
+        assert_eq!((report.moved, report.kept, report.skipped), (0, 0, 2));
+        let report = report.lines;
         assert_eq!(report.len(), 2, "{report:?}");
-        assert!(report[0].contains("mGBA or Gearboy's; say which with --core"), "{report:?}");
+        assert!(report[0].contains("mGBA or Gearboy's; say which core"), "{report:?}");
         assert!(report[1].contains("no game called Tetris"), "{report:?}");
 
         // A dry run says what it would do and writes nothing.
         let opts = Options { core: Some(Core::Gearboy), dry_run: true, ..opts };
-        let report = import(&folders, &s.paths, &opts, NOW).unwrap();
+        let report = import(&folders, &s.paths, &from, &opts, NOW).unwrap().lines;
         assert!(report[0].contains("(Gearboy)"), "{report:?}");
         assert!(!s.paths.saves.join("Pokemon Crystal (USA).sav").exists());
     }
