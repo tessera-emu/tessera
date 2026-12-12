@@ -416,8 +416,15 @@ component RoundButton inherits Rectangle {
                     changed sel => { self.scroll-to-selected(); }
                     changed row-h => { self.scroll-to-selected(); }
                     // Grid and list: scroll again once the content's height
-                    // follows (see default.slint).
-                    changed viewport-height => { self.scroll-to-selected(); }
+                    // follows, but not for its sub-pixel wobble (see
+                    // default.slint).
+                    property <length> centered-height;
+                    changed viewport-height => {
+                        if abs(self.content-height - self.centered-height) >= 1px {
+                            self.centered-height = self.content-height;
+                            self.scroll-to-selected();
+                        }
+                    }
                     for r in rows : Rectangle {
                         height: side-lv.row-h;
                         if root.library-view == 1 : LibraryRow {
