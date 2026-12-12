@@ -582,10 +582,13 @@ impl Ppu {
     pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
         if version < 5 {
             r.bytes_into(&mut self.vram[..0x2000])?;
+            // Saved by a DMG-mode machine, whatever this one runs as.
+            self.cgb = false;
+            self.vram_bank = 0;
         } else {
             r.bytes_into(&mut self.vram[..])?;
             self.cgb = r.bool()?;
-            self.vram_bank = r.u8()?;
+            self.vram_bank = r.u8()? & 1;
             r.bytes_into(&mut self.bg_pal)?;
             r.bytes_into(&mut self.obj_pal)?;
             self.bcps = r.u8()?;
