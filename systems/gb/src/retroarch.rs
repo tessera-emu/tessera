@@ -61,6 +61,9 @@ pub struct CoreSave {
     pub srm: Vec<u8>,
     /// `<game>.rtc`: the clock, for carts with one the core keeps.
     pub rtc: Option<Vec<u8>>,
+    /// When the files were written (UNIX seconds), if known: when the
+    /// clock held what Gearboy's file says.
+    pub written: Option<u64>,
 }
 
 /// Tessera's `.sav` for the game in `rom`, as `core` keeps it. Also says
@@ -87,7 +90,7 @@ pub fn export(rom: Vec<u8>, sav: &[u8], core: Core, now: u64) -> Result<(CoreSav
         0xFD => notes.push(format!("{} doesn't keep the TAMA5 clock; it starts again there", core.name())),
         _ => {}
     }
-    Ok((CoreSave { srm: cart.ram().to_vec(), rtc }, notes))
+    Ok((CoreSave { srm: cart.ram().to_vec(), rtc, written: Some(now) }, notes))
 }
 
 /// The game in `rom`'s save from `core` (its `.srm`, and `.rtc` if there
@@ -103,7 +106,7 @@ pub fn import(rom: Vec<u8>, save: &CoreSave, core: Core, now: u64) -> Result<(Ve
     cart.load_battery_data(&ram)?;
     let mut notes = Vec::new();
     if let Some(ours) = cart.clock() {
-        match save.rtc.as_deref().map(|rtc| clock_from_core(core, ours, rtc, now)) {
+        match save.rtc.as_deref().map(|rtc| clock_from_core(core, ours, rtc, save.written, now)) {
             Some(Some((clock, at))) => cart.set_clock(clock, at),
             Some(None) => notes.push(format!("the clock file isn't one {} writes for this cartridge; the clock starts at zero", core.name())),
             None => notes.push("there's no clock file; the clock starts at zero".into()),
@@ -183,8 +186,9 @@ fn clock_to_core(core: Core, clock: Clock, now: u64, notes: &mut Vec<String>) ->
 }
 
 /// The clock in `core`'s `rtc`, and the UNIX time it held then. `None` if
-/// `rtc` isn't what `core` writes for a clock like `ours`.
-fn clock_from_core(core: Core, ours: Clock, rtc: &[u8], now: u64) -> Option<(Clock, u64)> {
+/// `rtc` isn't what `core` writes for a clock like `ours`. `written` is when
+/// the file was written, if known.
+fn clock_from_core(core: Core, ours: Clock, rtc: &[u8], written: Option<u64>, now: u64) -> Option<(Clock, u64)> {
     match (core, ours) {
         (Core::Gambatte, Clock::Mbc3(_)) if rtc.len() == 8 => {
             Some((Clock::Mbc3(mbc3_from_seconds(now.saturating_sub(u64_at(rtc, 0)))), now))
@@ -205,7 +209,10 @@ fn clock_from_core(core: Core, ours: Clock, rtc: &[u8], now: u64) -> Option<(Clo
             let days = u32_at(rtc, 12);
             let control = u32_at(rtc, 16) as u8;
             let regs = [u32_at(rtc, 0) as u8, u32_at(rtc, 4) as u8, u32_at(rtc, 8) as u8, days as u8, control & 0xC0 | (days >> 8 & 1) as u8];
-            Some((Clock::Mbc3(regs), u32_at(rtc, 40) as u64))
+            // Gearboy's clock runs only while Gearboy does, and its time
+            // field stays as it found it: the registers are the time when
+            // the file was written.
+            Some((Clock::Mbc3(regs), written.unwrap_or(now)))
         }
         _ => None,
     }
@@ -287,10 +294,10 @@ mod tests {
             rtc.extend_from_slice(&v.to_le_bytes());
         }
         rtc.extend_from_slice(&(NOW - 3600).to_le_bytes());
-        let (clock, at) = clock_from_core(Core::Mgba, Clock::Mbc3([0; 5]), &rtc, NOW).unwrap();
+        let (clock, at) = clock_from_core(Core::Mgba, Clock::Mbc3([0; 5]), &rtc, None, NOW).unwrap();
         assert_eq!((clock, at), (Clock::Mbc3([0, 0, 10, 0, 0]), NOW - 3600));
         // A 44-byte block, with a 32-bit time.
-        let (_, at) = clock_from_core(Core::Mgba, Clock::Mbc3([0; 5]), &rtc[..44], NOW).unwrap();
+        let (_, at) = clock_from_core(Core::Mgba, Clock::Mbc3([0; 5]), &rtc[..44], None, NOW).unwrap();
         assert_eq!(at, NOW - 3600);
     }
 
@@ -303,8 +310,25 @@ mod tests {
         assert_eq!(u32_at(&rtc, 12), 300);
         assert_eq!(u32_at(&rtc, 16), 0xC1);
         assert_eq!(u32_at(&rtc, 40), NOW as u32);
-        let (clock, _) = clock_from_core(Core::Gearboy, Clock::Mbc3([0; 5]), &rtc, NOW).unwrap();
+        let (clock, _) = clock_from_core(Core::Gearboy, Clock::Mbc3([0; 5]), &rtc, None, NOW).unwrap();
         assert_eq!(clock, Clock::Mbc3([1, 2, 3, 44, 0xC1]));
+    }
+
+    #[test]
+    fn gearboy_counts_from_when_its_file_was_written() {
+        // As Gearboy left Crystal's clock: sent at 0:25:37 with its time
+        // field T, run 30 seconds to 0:26:07 and saved, the field still T.
+        let t = NOW - 600;
+        let mut rtc = Vec::new();
+        for v in [7u32, 26, 0, 0, 0, 37, 25, 0, 0, 0, t as u32, 0] {
+            rtc.extend_from_slice(&v.to_le_bytes());
+        }
+        let written = t + 31;
+        let (clock, at) = clock_from_core(Core::Gearboy, Clock::Mbc3([0; 5]), &rtc, Some(written), NOW).unwrap();
+        assert_eq!((clock, at), (Clock::Mbc3([7, 26, 0, 0, 0]), written));
+        // Not knowing when, the registers are taken as now.
+        let (_, at) = clock_from_core(Core::Gearboy, Clock::Mbc3([0; 5]), &rtc, None, NOW).unwrap();
+        assert_eq!(at, NOW);
     }
 
     #[test]
@@ -313,14 +337,14 @@ mod tests {
         let rtc = clock_to_core(Core::Gambatte, Clock::Mbc3([30, 0, 1, 2, 0]), NOW, &mut notes).unwrap();
         assert_eq!(u64_at(&rtc, 0), NOW - (30 + 3600 + 2 * 86_400));
         assert!(notes.is_empty());
-        let (clock, at) = clock_from_core(Core::Gambatte, Clock::Mbc3([0; 5]), &rtc, NOW + 60).unwrap();
+        let (clock, at) = clock_from_core(Core::Gambatte, Clock::Mbc3([0; 5]), &rtc, None, NOW + 60).unwrap();
         assert_eq!((clock, at), (Clock::Mbc3([30, 1, 1, 2, 0]), NOW + 60));
         // A stopped clock, or one past day 511, can't be kept there.
         clock_to_core(Core::Gambatte, Clock::Mbc3([0, 0, 0, 0, 0xC0]), NOW, &mut notes);
         assert_eq!(notes.len(), 2);
         // Over 511 days: the carry flag, as the cart sets it.
         let rtc = (NOW - 600 * 86_400).to_le_bytes();
-        let (clock, _) = clock_from_core(Core::Gambatte, Clock::Mbc3([0; 5]), &rtc, NOW).unwrap();
+        let (clock, _) = clock_from_core(Core::Gambatte, Clock::Mbc3([0; 5]), &rtc, None, NOW).unwrap();
         assert_eq!(clock, Clock::Mbc3([0, 0, 0, (600 - 512) as u8, 0x80]));
     }
 
@@ -363,7 +387,7 @@ mod tests {
         let mut long = save.clone();
         long.srm.extend_from_slice(&[1; 100]);
         assert_eq!(import(rom(0x13), &long, Core::Mgba, NOW).unwrap().0, sav);
-        let short = CoreSave { srm: sav[..16].to_vec(), rtc: None };
+        let short = CoreSave { srm: sav[..16].to_vec(), rtc: None, written: None };
         let (back, _) = import(rom(0x13), &short, Core::Mgba, NOW).unwrap();
         assert_eq!((back[5], back[16], back.len()), (9, 0xFF, sav.len()));
         // A game with no battery has nothing to move.

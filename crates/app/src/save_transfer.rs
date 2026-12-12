@@ -151,6 +151,11 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// When `path` was last written, in UNIX seconds.
+fn written(path: &Path) -> Option<u64> {
+    modified(path)?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+}
+
 /// RetroArch's saves in `folder` and the folders in it: each `.srm`, with
 /// the core its folder is named after, if it is.
 fn find_srms(folder: &Path) -> Result<Vec<(PathBuf, Option<Core>)>> {
@@ -206,7 +211,7 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, opts: &Options, now: u64
                     ),
                 },
             };
-            let (sav, notes) = retroarch::import(rom(folders, game)?, &CoreSave { srm, rtc }, core, now).map_err(anyhow::Error::msg)?;
+            let (sav, notes) = retroarch::import(rom(folders, game)?, &CoreSave { srm, rtc, written: written(&rtc_path).or_else(|| written(&srm_path)) }, core, now).map_err(anyhow::Error::msg)?;
             let target = paths.saves.join(format!("{game_stem}.sav"));
             let mut line = format!("{shown} ({}) → {}", core.name(), target.display());
             if target.exists() {
