@@ -2,8 +2,9 @@
 //!
 //! Implemented: complete SM83 CPU, interrupts, timer, joypad, serial output,
 //! PPU (background, window, sprites, STAT/VBlank interrupts), OAM DMA, APU
-//! (all four channels), ROM-only/MBC1/MBC2/MBC3+RTC/MBC5+rumble cartridges,
-//! optional boot ROM, save states.
+//! (all four channels), every licensed cartridge type (MBC1-7, MMM01, M161,
+//! HuC1, HuC-3, TAMA5, the Pocket Camera) plus Wisdom Tree's, optional boot
+//! ROM, save states.
 //! Not yet: Game Boy Color.
 
 mod apu;
@@ -79,13 +80,41 @@ const SETTINGS: &[SettingDef] = &[
     },
 ];
 
-const BIOS: &[BiosFile] = &[BiosFile {
-    file_name: "dmg_boot.bin",
-    alt_names: &["gb_bios.bin", "dmg0_boot.bin", "dmg_rom.bin"],
-    description: "Game Boy boot ROM (startup logo). Optional.",
-    size: 256,
-    required: false,
-}];
+const BIOS: &[BiosFile] = &[
+    BiosFile {
+        file_name: "dmg_boot.bin",
+        alt_names: &["gb_bios.bin", "dmg0_boot.bin", "dmg_rom.bin"],
+        description: "Game Boy boot ROM (startup logo). Optional.",
+        size: 256,
+        required: false,
+    },
+    BiosFile {
+        file_name: "camera.png",
+        alt_names: &[],
+        description: "The picture the Game Boy Camera takes, any size. Optional: without it, a built-in picture.",
+        size: 0,
+        required: false,
+    },
+];
+
+/// A PNG as grayscale fitted to the camera's sensor.
+fn camera_picture(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("picture too large")?];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let channels = info.color_type.samples();
+    let gray: Vec<u8> = buf[..info.buffer_size()]
+        .chunks(channels)
+        .map(|p| match p {
+            [r, g, b, ..] => ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8,
+            [l, ..] => *l,
+            [] => 0,
+        })
+        .collect();
+    Ok(cartridge::fit_picture(&gray, info.width as usize, info.height as usize))
+}
 
 pub struct GameBoy {
     cpu: Cpu,
@@ -178,6 +207,12 @@ impl System for GameBoy {
             self.mem.request_interrupt(irq::JOYPAD);
         }
         self.mem.joypad = pad;
+        // An MBC7's tilt sensor follows the right stick, or the left one
+        // while the right is centred.
+        if let Some(cart) = self.mem.cart.as_mut().filter(|c| c.has_tilt()) {
+            let (x, y) = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
+            cart.set_tilt(x, y);
+        }
 
         let start = self.mem.cycle;
         loop {
@@ -369,6 +404,13 @@ impl System for GameBoy {
     }
 
     fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
+        if file_name == BIOS[1].file_name {
+            let picture = camera_picture(data).map_err(|e| format!("{file_name}: {e}"))?;
+            if let Some(cart) = self.mem.cart.as_mut() {
+                cart.set_camera_picture(picture);
+            }
+            return Ok(());
+        }
         if file_name != BIOS[0].file_name {
             return Err(format!("{file_name} is not a Game Boy firmware file"));
         }
@@ -390,6 +432,22 @@ impl System for GameBoy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_picture_loads_any_png() {
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 320, 240);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let data: Vec<u8> = (0..320 * 240).flat_map(|i| [(i % 320 * 255 / 319) as u8, 0, 0]).collect();
+            enc.write_header().unwrap().write_image_data(&data).unwrap();
+        }
+        let picture = camera_picture(&png_bytes).unwrap();
+        assert_eq!(picture.len(), cartridge::SENSOR_W * cartridge::SENSOR_H);
+        assert!(picture[0] < picture[cartridge::SENSOR_W - 1], "the red ramp survives as gray");
+        assert!(camera_picture(b"not a png").is_err());
+    }
 
     fn battery_cart() -> Cartridge {
         let mut rom = vec![0u8; 0x8000];

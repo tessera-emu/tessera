@@ -1,6 +1,19 @@
-//! Cartridge header parsing and memory bank controllers: ROM-only, MBC1
-//! (including multicarts), MBC2, MBC3 with real-time clock, and MBC5 with
-//! rumble.
+//! Cartridge header parsing and memory bank controllers: every mapper
+//! Nintendo licensed (ROM-only, MBC1 and its multicarts, MBC2, MBC3 with its
+//! clock, MBC5 with rumble, MBC6, MBC7, MMM01, M161, HuC1, HuC-3, TAMA5 and
+//! the Pocket Camera), plus Wisdom Tree's. Unknown types run as MBC5, as
+//! mGBA does.
+
+mod camera;
+mod huc3;
+mod mbc6;
+mod mbc7;
+mod mmm01;
+mod tama5;
+
+pub(crate) use camera::fit_picture;
+#[cfg(test)]
+pub(crate) use camera::{SENSOR_H, SENSOR_W};
 
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,22 +25,44 @@ use crate::CLOCK_HZ;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CartridgeError {
     TooSmall(usize),
-    BadHeaderChecksum { expected: u8, computed: u8 },
 }
 
 impl fmt::Display for CartridgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooSmall(n) => write!(f, "ROM is only {n} bytes; a header needs at least 0x150"),
-            Self::BadHeaderChecksum { expected, computed } => write!(
-                f,
-                "header checksum mismatch (header says {expected:#04x}, computed {computed:#04x})"
-            ),
         }
     }
 }
 
 impl std::error::Error for CartridgeError {}
+
+/// The first bytes of the Nintendo logo every header carries.
+const LOGO: [u8; 4] = [0xCE, 0xED, 0x66, 0x66];
+
+/// Where the header that describes the cartridge is: MMM01 compilations
+/// keep it with their menu in the last 32 KiB (the first one is the first
+/// game's).
+fn header_base(rom: &[u8]) -> usize {
+    if rom.len() >= 0x8000 {
+        let base = rom.len() - 0x8000;
+        if rom[base + 0x104..base + 0x108] == LOGO && (0x0B..=0x0D).contains(&rom[base + 0x147]) {
+            return base;
+        }
+    }
+    0
+}
+
+/// The ROM without the 512-byte header old copier devices put in front of
+/// the cartridge's in their dumps (the file is then 512 bytes over a whole
+/// number of banks, with the Nintendo logo 512 bytes late).
+fn without_copier_header(rom: &[u8]) -> &[u8] {
+    if rom.len() % 0x4000 == 0x200 && rom.get(0x304..0x308) == Some(&LOGO) {
+        &rom[0x200..]
+    } else {
+        rom
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Header {
@@ -42,9 +77,11 @@ impl Header {
     /// Read the header of `rom`, without checking its checksum: enough to
     /// describe a file in a library. `None` if it's too short to have one.
     pub fn parse(rom: &[u8]) -> Option<Self> {
+        let rom = without_copier_header(rom);
         if rom.len() < 0x150 {
             return None;
         }
+        let rom = &rom[header_base(rom)..];
         // CGB titles are 15 bytes (0x143 is the CGB flag), older ones 16.
         let title_bytes = &rom[0x134..0x144];
         // Printable ASCII only: the title ends at the first other byte (0 pads
@@ -56,6 +93,9 @@ impl Header {
         let ram_bytes = match (cartridge_type, rom[0x149]) {
             // MBC2 has 512 half-bytes built in; the header says "no RAM".
             (0x05 | 0x06, _) => 512,
+            // MBC7's save is a 256-byte EEPROM; TAMA5 has 32 bytes.
+            (0x22, _) => 256,
+            (0xFD, _) => 32,
             (_, 0x02) => 8 * 1024,
             (_, 0x03) => 32 * 1024,
             (_, 0x04) => 128 * 1024,
@@ -73,18 +113,28 @@ impl Header {
 
     pub fn mapper_name(&self) -> &'static str {
         match self.cartridge_type {
-            0x00 => "ROM only",
+            0x00 | 0x08 | 0x09 => "ROM only",
             0x01..=0x03 => "MBC1",
             0x05 | 0x06 => "MBC2",
+            0x0B..=0x0D => "MMM01",
             0x0F..=0x13 => "MBC3",
             0x19..=0x1E => "MBC5",
-            _ => "unsupported",
+            0x20 => "MBC6",
+            0x22 => "MBC7",
+            0xFC => "Pocket Camera",
+            0xFD => "TAMA5",
+            0xFE => "HuC-3",
+            0xFF => "HuC1",
+            _ => "unknown (run as MBC5)",
         }
     }
 
     /// Whether the cartridge keeps its RAM (and RTC) alive with a battery.
     pub fn has_battery(&self) -> bool {
-        matches!(self.cartridge_type, 0x03 | 0x06 | 0x09 | 0x0D | 0x0F | 0x10 | 0x13 | 0x1B | 0x1E | 0x22 | 0xFF)
+        matches!(
+            self.cartridge_type,
+            0x03 | 0x06 | 0x09 | 0x0D | 0x0F | 0x10 | 0x13 | 0x1B | 0x1E | 0x20 | 0x22 | 0xFC | 0xFD | 0xFE | 0xFF
+        )
     }
 
     pub fn has_rtc(&self) -> bool {
@@ -129,6 +179,28 @@ enum Mapper {
         ram_bank: u8,
         ram_enabled: bool,
     },
+    /// Hudson's HuC1: RAM is always on; 0x0E at 0x0000 shows the infrared
+    /// port in its place.
+    Huc1 {
+        rom_bank: u8,
+        ram_bank: u8,
+        ir: bool,
+    },
+    Huc3(Box<huc3::Huc3>),
+    Mmm01(mmm01::Mmm01),
+    /// Mani's 4 in 1: one switch of the whole 32 KiB, then locked.
+    M161 {
+        bank: u8,
+        locked: bool,
+    },
+    /// Wisdom Tree: the low byte of a write's address picks a 32 KiB bank.
+    WisdomTree {
+        bank: u8,
+    },
+    Mbc6(Box<mbc6::Mbc6>),
+    Mbc7(Box<mbc7::Mbc7>),
+    Camera(Box<camera::Camera>),
+    Tama5(Box<tama5::Tama5>),
 }
 
 /// MBC3 real-time clock. Registers: seconds, minutes, hours, day low, and
@@ -249,27 +321,41 @@ pub struct Cartridge {
 }
 
 impl Cartridge {
-    pub fn from_bytes(rom: Vec<u8>) -> Result<Self, CartridgeError> {
+    pub fn from_bytes(mut rom: Vec<u8>) -> Result<Self, CartridgeError> {
+        if without_copier_header(&rom).len() != rom.len() {
+            rom.drain(..0x200);
+        }
         if rom.len() < 0x150 {
             return Err(CartridgeError::TooSmall(rom.len()));
         }
 
-        let computed = rom[0x134..=0x14C].iter().fold(0u8, |acc, &b| acc.wrapping_sub(b).wrapping_sub(1));
-        if computed != rom[0x14D] {
-            return Err(CartridgeError::BadHeaderChecksum { expected: rom[0x14D], computed });
-        }
+        // The header checksum isn't checked: only the boot ROM does, and it
+        // locks up on a bad one, as it does when it runs here. Without it,
+        // games with a wrong checksum (verified dumps among them) play, as
+        // they do in other emulators.
 
         let header = Header::parse(&rom).ok_or(CartridgeError::TooSmall(rom.len()))?;
         let cartridge_type = header.cartridge_type;
         let ram_bytes = header.ram_bytes;
         let mapper = match cartridge_type {
+            0x00 if Self::is_wisdom_tree(&rom) => Mapper::WisdomTree { bank: 0 },
+            0xC0 if rom[0x14A] == 0xD1 => Mapper::WisdomTree { bank: 0 },
+            0x00 if Self::is_m161(&rom) => Mapper::M161 { bank: 0, locked: false },
+            0x00 | 0x08 | 0x09 => Mapper::None,
             0x01..=0x03 => {
                 Mapper::Mbc1 { rom_bank: 1, upper: 0, ram_enabled: false, mode: 0, multicart: Self::is_multicart(&rom) }
             }
             0x05 | 0x06 => Mapper::Mbc2 { rom_bank: 1, ram_enabled: false },
+            0x0B..=0x0D => Mapper::Mmm01(mmm01::Mmm01::default()),
             0x0F..=0x13 => Mapper::Mbc3 { rom_bank: 1, select: 0, ram_enabled: false, latch_armed: false },
-            0x19..=0x1E => Mapper::Mbc5 { rom_bank: 1, ram_bank: 0, ram_enabled: false },
-            _ => Mapper::None,
+            0x20 => Mapper::Mbc6(Box::default()),
+            0x22 => Mapper::Mbc7(Box::default()),
+            0xFC => Mapper::Camera(Box::default()),
+            0xFD => Mapper::Tama5(Box::default()),
+            0xFE => Mapper::Huc3(Box::default()),
+            0xFF => Mapper::Huc1 { rom_bank: 1, ram_bank: 0, ir: false },
+            // MBC5, and unknown types, which mGBA also runs as MBC5.
+            _ => Mapper::Mbc5 { rom_bank: 1, ram_bank: 0, ram_enabled: false },
         };
         Ok(Self {
             // Uninitialized SRAM on real carts reads mostly 0xFF.
@@ -289,10 +375,57 @@ impl Cartridge {
         rom.len() == 0x10_0000 && rom[0x40104..0x40134] == rom[0x104..0x134]
     }
 
+    /// Wisdom Tree's games: a blank or "WISDOM TREE" title over more than
+    /// 32 KiB of ROM-only cartridge (Pan Docs' detection, and mGBA's for the
+    /// dumps with a blank header).
+    fn is_wisdom_tree(rom: &[u8]) -> bool {
+        if rom.len() <= 0x8000 {
+            return false;
+        }
+        let title = &rom[0x134..0x13F];
+        if title == b"WISDOM TREE" || title == b"WISDOM\0TREE" {
+            return true;
+        }
+        rom[0x134..0x14C].iter().all(|&b| b == 0)
+            && rom[0xF0..0x100].iter().all(|&b| b == 0)
+            && rom[0x14D] == 0xE7
+            && rom[0x300..].windows(11).any(|w| &w[..6] == b"WISDOM" && &w[7..] == b"TREE")
+    }
+
+    /// Mani's M161 4 in 1: a ROM-only header over more than 32 KiB, with
+    /// more games' headers at 32 KiB steps.
+    fn is_m161(rom: &[u8]) -> bool {
+        rom.len() > 0x8000
+            && rom.len() <= 0x4_0000
+            && (1..rom.len() / 0x8000).any(|i| rom[i * 0x8000 + 0x104..i * 0x8000 + 0x108] == LOGO)
+    }
+
     pub fn mapper_name(&self) -> &'static str {
         match self.mapper {
             Mapper::Mbc1 { multicart: true, .. } => "MBC1 multicart",
+            Mapper::WisdomTree { .. } => "Wisdom Tree",
+            Mapper::M161 { .. } => "M161",
             _ => self.header.mapper_name(),
+        }
+    }
+
+    /// The tilt an MBC7 cartridge's accelerometer reads, each axis -1 to 1
+    /// (right and down positive).
+    pub fn set_tilt(&mut self, x: f32, y: f32) {
+        if let Mapper::Mbc7(m) = &mut self.mapper {
+            m.set_tilt(x, y);
+        }
+    }
+
+    /// Whether the cartridge has a tilt sensor.
+    pub fn has_tilt(&self) -> bool {
+        matches!(self.mapper, Mapper::Mbc7(_))
+    }
+
+    /// The picture a Pocket Camera takes: grayscale, `SENSOR_W` x `SENSOR_H`.
+    pub fn set_camera_picture(&mut self, picture: Vec<u8>) {
+        if let Mapper::Camera(c) = &mut self.mapper {
+            c.set_picture(picture);
         }
     }
 
@@ -310,7 +443,8 @@ impl Cartridge {
     /// latched registers as 32-bit values, then a 64-bit UNIX timestamp),
     /// as written by VBA-M, BGB and mGBA. `None` if there is nothing to keep.
     pub fn battery_data(&self) -> Option<Vec<u8>> {
-        if !self.header.has_battery() || (self.ram.is_empty() && self.rtc.is_none()) {
+        let more = matches!(self.mapper, Mapper::Huc3(_) | Mapper::Tama5(_) | Mapper::Mbc6(_));
+        if !self.header.has_battery() || (self.ram.is_empty() && self.rtc.is_none() && !more) {
             return None;
         }
         let mut out = self.ram.clone();
@@ -319,6 +453,14 @@ impl Cartridge {
                 out.extend_from_slice(&(v as u32).to_le_bytes());
             }
             out.extend_from_slice(&unix_now().to_le_bytes());
+        }
+        // After the RAM: mGBA's clock blocks for HuC-3 and TAMA5, and
+        // MBC6's flash.
+        match &self.mapper {
+            Mapper::Huc3(h) => out.extend(h.save_suffix(unix_now())),
+            Mapper::Tama5(t) => out.extend(t.save_suffix(unix_now())),
+            Mapper::Mbc6(m) => out.extend_from_slice(m.flash()),
+            _ => {}
         }
         Some(out)
     }
@@ -349,11 +491,24 @@ impl Cartridge {
             };
             rtc.advance_seconds(unix_now().saturating_sub(saved_at));
         }
+        match &mut self.mapper {
+            Mapper::Huc3(h) => h.load_suffix(rest, unix_now()),
+            Mapper::Tama5(t) => t.load_suffix(rest, unix_now()),
+            Mapper::Mbc6(m) => m.load_flash(rest),
+            _ => {}
+        }
         Ok(())
     }
 
-    /// Advance time-based cartridge hardware (RTC, rumble duty).
+    /// Advance time-based cartridge hardware (clocks, the camera, rumble
+    /// duty).
     pub fn tick(&mut self, cycles: u64) {
+        match &mut self.mapper {
+            Mapper::Huc3(h) => h.tick(cycles),
+            Mapper::Tama5(t) => t.tick(cycles),
+            Mapper::Camera(c) => c.tick(cycles, &mut self.ram),
+            _ => {}
+        }
         if let Some(rtc) = &mut self.rtc {
             rtc.tick(cycles);
         }
@@ -387,24 +542,30 @@ impl Cartridge {
             return None;
         }
         let local = (addr - 0xA000) as usize;
-        let bank = match self.mapper {
+        let bank = match &self.mapper {
             Mapper::None => 0,
             Mapper::Mbc1 { ram_enabled: false, .. }
             | Mapper::Mbc2 { ram_enabled: false, .. }
             | Mapper::Mbc3 { ram_enabled: false, .. }
             | Mapper::Mbc5 { ram_enabled: false, .. } => return None,
             Mapper::Mbc1 { upper, mode, .. } => {
-                if mode == 1 {
-                    upper as usize
+                if *mode == 1 {
+                    *upper as usize
                 } else {
                     0
                 }
             }
             // 512 half-bytes, mirrored across the whole window.
             Mapper::Mbc2 { .. } => return Some(local & 0x1FF),
-            Mapper::Mbc3 { select, .. } if select <= 7 => select as usize,
+            Mapper::Mbc3 { select, .. } if *select <= 7 => *select as usize,
             Mapper::Mbc3 { .. } => return None,
-            Mapper::Mbc5 { ram_bank, .. } => ram_bank as usize,
+            Mapper::Mbc5 { ram_bank, .. } => *ram_bank as usize,
+            Mapper::Huc1 { ram_bank, .. } => *ram_bank as usize,
+            Mapper::Huc3(h) if h.ram_access().is_some() => h.ram_bank as usize,
+            Mapper::Mmm01(m) if m.ram_enabled() => m.ram_bank(),
+            Mapper::Mbc6(m) => return m.ram_offset(addr).map(|o| o % self.ram.len()),
+            Mapper::Camera(c) => (c.ram_bank & 0x0F) as usize,
+            _ => return None,
         };
         Some((bank * 0x2000 + local) % self.ram.len())
     }
@@ -419,31 +580,57 @@ impl Cartridge {
         }
     }
 
+    /// Where in the ROM `addr` (0x0000-0x7FFF) reads from.
+    fn rom_offset(&self, addr: u16) -> usize {
+        let a = addr as usize;
+        match &self.mapper {
+            Mapper::WisdomTree { bank } | Mapper::M161 { bank, .. } => return *bank as usize * 0x8000 + a,
+            Mapper::Mmm01(m) => return m.rom_offset(addr, self.rom.len()),
+            _ => {}
+        }
+        if addr < 0x4000 {
+            let bank = match self.mapper {
+                Mapper::Mbc1 { upper, mode: 1, multicart, .. } => (upper as usize) << if multicart { 4 } else { 5 },
+                _ => 0,
+            };
+            return bank * 0x4000 + a;
+        }
+        let bank = match &self.mapper {
+            Mapper::Mbc1 { rom_bank, upper, multicart: false, .. } => ((*upper as usize) << 5) | (*rom_bank).max(1) as usize,
+            Mapper::Mbc1 { rom_bank, upper, multicart: true, .. } => {
+                ((*upper as usize) << 4) | ((*rom_bank).max(1) & 0x0F) as usize
+            }
+            Mapper::Mbc2 { rom_bank, .. } => *rom_bank as usize,
+            Mapper::Mbc3 { rom_bank, .. } => (*rom_bank).max(1) as usize,
+            Mapper::Mbc5 { rom_bank, .. } => *rom_bank as usize,
+            Mapper::Huc1 { rom_bank, .. } => *rom_bank as usize,
+            Mapper::Huc3(h) => h.rom_bank as usize,
+            Mapper::Mbc7(m) => m.rom_bank as usize,
+            Mapper::Camera(c) => c.rom_bank as usize,
+            Mapper::Tama5(t) => t.rom_bank(),
+            _ => 1,
+        };
+        bank * 0x4000 + (a - 0x4000)
+    }
+
     pub fn read(&self, addr: u16) -> u8 {
         match addr {
-            0x0000..=0x3FFF => {
-                let bank = match self.mapper {
-                    Mapper::Mbc1 { upper, mode: 1, multicart, .. } => (upper as usize) << if multicart { 4 } else { 5 },
-                    _ => 0,
-                };
-                self.rom_at(bank * 0x4000 + addr as usize)
-            }
-            0x4000..=0x7FFF => {
-                let bank = match self.mapper {
-                    Mapper::None => 1,
-                    Mapper::Mbc1 { rom_bank, upper, multicart: false, .. } => {
-                        ((upper as usize) << 5) | rom_bank.max(1) as usize
-                    }
-                    Mapper::Mbc1 { rom_bank, upper, multicart: true, .. } => {
-                        ((upper as usize) << 4) | (rom_bank.max(1) & 0x0F) as usize
-                    }
-                    Mapper::Mbc2 { rom_bank, .. } => rom_bank as usize,
-                    Mapper::Mbc3 { rom_bank, .. } => rom_bank.max(1) as usize,
-                    Mapper::Mbc5 { rom_bank, .. } => rom_bank as usize,
-                };
-                self.rom_at(bank * 0x4000 + (addr - 0x4000) as usize)
-            }
+            0x4000..=0x7FFF if matches!(self.mapper, Mapper::Mbc6(_)) => match &self.mapper {
+                Mapper::Mbc6(m) => m.read_rom(addr, &self.rom),
+                _ => unreachable!(),
+            },
+            0x0000..=0x7FFF => self.rom_at(self.rom_offset(addr)),
             0xA000..=0xBFFF => {
+                match &self.mapper {
+                    Mapper::Mbc7(m) => return m.read_io(addr),
+                    Mapper::Tama5(t) => return t.read(addr, &self.ram),
+                    // Infrared: no light seen.
+                    Mapper::Huc1 { ir: true, .. } => return 0xC0,
+                    Mapper::Huc3(h) if h.ram_access().is_none() => return h.read_io(),
+                    Mapper::Camera(c) if c.registers_selected() => return c.read_io(addr),
+                    Mapper::Camera(c) if c.ram_blocked() => return 0x00,
+                    _ => {}
+                }
                 if let (Some(reg), Some(rtc)) = (self.rtc_register(), &self.rtc) {
                     return rtc.latched[reg];
                 }
@@ -459,6 +646,25 @@ impl Cartridge {
 
     pub fn write(&mut self, addr: u16, value: u8) {
         if let 0xA000..=0xBFFF = addr {
+            match &mut self.mapper {
+                Mapper::Mbc7(m) => return m.write_io(addr, value, &mut self.ram),
+                Mapper::Tama5(t) => return t.write(addr, value, &mut self.ram),
+                Mapper::Huc1 { ir: true, .. } => return,
+                Mapper::Huc3(h) => match h.ram_access() {
+                    None => return h.write_io(value),
+                    Some(false) => return,
+                    Some(true) => {}
+                },
+                Mapper::Camera(c) => {
+                    if c.registers_selected() {
+                        return c.write_io(addr, value);
+                    }
+                    if c.ram_blocked() || !c.ram_writable {
+                        return;
+                    }
+                }
+                _ => {}
+            }
             if let Some(reg) = self.rtc_register() {
                 if let Some(rtc) = &mut self.rtc {
                     rtc.write(reg, value);
@@ -468,6 +674,35 @@ impl Cartridge {
                 self.ram[o] = if is_mbc2 { value & 0x0F } else { value };
             }
             return;
+        }
+        match &mut self.mapper {
+            Mapper::Huc1 { rom_bank, ram_bank, ir } => {
+                match addr {
+                    0x0000..=0x1FFF => *ir = value == 0x0E,
+                    0x2000..=0x3FFF => *rom_bank = value & 0x3F,
+                    0x4000..=0x5FFF => *ram_bank = value & 0x03,
+                    _ => {}
+                }
+                return;
+            }
+            Mapper::Huc3(h) => return h.write_register(addr, value),
+            Mapper::Mmm01(m) => return m.write_register(addr, value),
+            Mapper::M161 { bank, locked } => {
+                if !*locked {
+                    *bank = value & 0x07;
+                    *locked = true;
+                }
+                return;
+            }
+            Mapper::WisdomTree { bank } => {
+                *bank = addr as u8;
+                return;
+            }
+            Mapper::Mbc6(m) => return m.write_register(addr, value),
+            Mapper::Mbc7(m) => return m.write_register(addr, value),
+            Mapper::Camera(c) => return c.write_register(addr, value),
+            Mapper::Tama5(_) => return,
+            _ => {}
         }
         let big_rom = self.rom.len() > 0x20_0000;
         let big_ram = self.ram.len() > 0x8000;
@@ -545,6 +780,22 @@ impl Cartridge {
                 w.u8(ram_bank);
                 w.bool(ram_enabled);
             }
+            Mapper::Huc1 { rom_bank, ram_bank, ir } => {
+                w.u8(rom_bank);
+                w.u8(ram_bank);
+                w.bool(ir);
+            }
+            Mapper::M161 { bank, locked } => {
+                w.u8(bank);
+                w.bool(locked);
+            }
+            Mapper::WisdomTree { bank } => w.u8(bank),
+            Mapper::Huc3(ref h) => h.save(w),
+            Mapper::Mmm01(ref m) => m.save(w),
+            Mapper::Mbc6(ref m) => m.save(w),
+            Mapper::Mbc7(ref m) => m.save(w),
+            Mapper::Camera(ref c) => c.save(w),
+            Mapper::Tama5(ref t) => t.save(w),
         }
         if let Some(rtc) = &self.rtc {
             w.bytes(&rtc.regs);
@@ -584,6 +835,22 @@ impl Cartridge {
                 *ram_bank = r.u8()?;
                 *ram_enabled = r.bool()?;
             }
+            Mapper::Huc1 { rom_bank, ram_bank, ir } => {
+                *rom_bank = r.u8()?;
+                *ram_bank = r.u8()?;
+                *ir = r.bool()?;
+            }
+            Mapper::M161 { bank, locked } => {
+                *bank = r.u8()?;
+                *locked = r.bool()?;
+            }
+            Mapper::WisdomTree { bank } => *bank = r.u8()?,
+            Mapper::Huc3(h) => h.load(r)?,
+            Mapper::Mmm01(m) => m.load(r)?,
+            Mapper::Mbc6(m) => m.load(r)?,
+            Mapper::Mbc7(m) => m.load(r)?,
+            Mapper::Camera(c) => c.load(r)?,
+            Mapper::Tama5(t) => t.load(r)?,
         }
         if let Some(rtc) = &mut self.rtc {
             r.bytes_into(&mut rtc.regs)?;
@@ -639,10 +906,21 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_checksum() {
+    fn drops_a_copier_header() {
+        let mut rom = vec![0u8; 0x200];
+        let mut game = rom_with_title(b"COPIED");
+        game[0x104..0x108].copy_from_slice(&[0xCE, 0xED, 0x66, 0x66]);
+        rom.extend(game);
+        let cart = Cartridge::from_bytes(rom).unwrap();
+        assert_eq!(cart.header.title, "COPIED");
+        assert_eq!(cart.rom.len(), 0x8000);
+    }
+
+    #[test]
+    fn loads_a_bad_header_checksum() {
         let mut rom = rom_with_title(b"X");
         rom[0x14D] ^= 0xFF;
-        assert!(matches!(Cartridge::from_bytes(rom), Err(CartridgeError::BadHeaderChecksum { .. })));
+        assert_eq!(Cartridge::from_bytes(rom).unwrap().header.title, "X");
     }
 
     #[test]
@@ -751,6 +1029,106 @@ mod tests {
         assert_eq!(other.rtc.as_ref().unwrap().regs[2], 7);
         // A plain RAM-only save (from another emulator) still loads.
         other.load_battery_data(&save[..0x2000]).unwrap();
+    }
+
+    #[test]
+    fn finds_every_cartridge_type() {
+        for (ty, name) in [
+            (0x0B, "MMM01"),
+            (0x20, "MBC6"),
+            (0x22, "MBC7"),
+            (0xFC, "Pocket Camera"),
+            (0xFD, "TAMA5"),
+            (0xFE, "HuC-3"),
+            (0xFF, "HuC1"),
+            (0xEA, "unknown (run as MBC5)"),
+        ] {
+            assert_eq!(banked(ty, 4, 0).mapper_name(), name);
+        }
+        let unknown = banked(0xEA, 8, 0);
+        assert!(matches!(unknown.mapper, Mapper::Mbc5 { .. }));
+    }
+
+    #[test]
+    fn mmm01_header_is_with_the_menu() {
+        let mut rom = vec![0u8; 0x40000];
+        rom[0x147] = 0x01; // the first game's header
+        let menu = rom.len() - 0x8000;
+        rom[menu + 0x104..menu + 0x108].copy_from_slice(&LOGO);
+        rom[menu + 0x134..menu + 0x138].copy_from_slice(b"MENU");
+        rom[menu + 0x147] = 0x0D;
+        rom[menu + 0x149] = 0x02;
+        let cart = Cartridge::from_bytes(rom).unwrap();
+        assert_eq!((cart.header.title.as_str(), cart.mapper_name()), ("MENU", "MMM01"));
+        assert_eq!(cart.read(0x0134), b'M', "boots into the menu");
+        assert!(cart.header.has_battery());
+    }
+
+    #[test]
+    fn wisdom_tree_and_m161_switch_32k() {
+        let mut rom = vec![0u8; 0x40000];
+        for bank in 0..8 {
+            rom[bank * 0x8000 + 0x10] = bank as u8;
+        }
+        rom[0x134..0x13F].copy_from_slice(b"WISDOM TREE");
+        let mut wt = Cartridge::from_bytes(rom.clone()).unwrap();
+        assert_eq!(wt.mapper_name(), "Wisdom Tree");
+        wt.write(0x0003, 0xFF); // the address picks the bank
+        assert_eq!((wt.read(0x0010), wt.read(0x4010 - 0x4000)), (3, 3));
+
+        rom[0x134..0x13F].fill(0);
+        rom[2 * 0x8000 + 0x104..2 * 0x8000 + 0x108].copy_from_slice(&LOGO);
+        let mut m161 = Cartridge::from_bytes(rom).unwrap();
+        assert_eq!(m161.mapper_name(), "M161");
+        m161.write(0x4000, 2);
+        m161.write(0x4000, 5);
+        assert_eq!(m161.read(0x0010), 2, "one switch, then locked");
+    }
+
+    #[test]
+    fn huc1_ram_and_infrared() {
+        let mut cart = banked(0xFF, 64, 0x03);
+        cart.write(0x2000, 0x21);
+        assert_eq!(bank_at_4000(&cart), 0x21);
+        cart.write(0x4000, 1);
+        cart.write(0xA000, 0x42); // RAM needs no enable
+        cart.write(0x0000, 0x0E);
+        assert_eq!(cart.read(0xA000), 0xC0, "IR: no light");
+        cart.write(0x0000, 0x0A);
+        assert_eq!(cart.read(0xA000), 0x42);
+        assert_eq!(cart.battery_data().unwrap().len(), 0x8000);
+    }
+
+    #[test]
+    fn saves_carry_clocks_eeprom_and_flash() {
+        let huc3 = banked(0xFE, 4, 0x02);
+        assert_eq!(huc3.battery_data().unwrap().len(), 0x2000 + 0x88, "RAM, then mGBA's clock block");
+        let tama5 = banked(0xFD, 4, 0);
+        assert_eq!(tama5.battery_data().unwrap().len(), 32 + 40);
+        let mbc7 = banked(0x22, 4, 0);
+        assert_eq!(mbc7.battery_data().unwrap(), vec![0xFF; 256], "the blank EEPROM");
+        let mbc6 = banked(0x20, 4, 0x03);
+        let save = mbc6.battery_data().unwrap();
+        assert_eq!(save.len(), 0x8000 + mbc6::FLASH_SIZE, "RAM, then the flash");
+        let mut other = banked(0x20, 4, 0x03);
+        other.load_battery_data(&save).unwrap();
+    }
+
+    #[test]
+    fn camera_shows_registers_or_ram() {
+        let mut cart = banked(0xFC, 64, 0x04);
+        cart.write(0x0000, 0x0A);
+        cart.write(0xA000, 0x99);
+        assert_eq!(cart.read(0xA000), 0x99);
+        cart.write(0x4000, 0x10);
+        assert_eq!(cart.read(0xA000), 0x00, "the capture register, idle");
+        cart.write(0xA000, 0x01);
+        cart.write(0x4000, 0x00);
+        assert_eq!(cart.read(0xA000), 0x00, "RAM blocked while capturing");
+        cart.tick(4 * 40_000);
+        assert_eq!(cart.read(0xA000), 0x99, "capture over: RAM reads again");
+        cart.write(0x4000, 0x10);
+        assert_eq!(cart.read(0xA000) & 1, 0, "not busy");
     }
 
     #[test]

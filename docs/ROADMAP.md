@@ -78,6 +78,10 @@ don't feel finished.
 - [ ] Wave-RAM access glitches and envelope "zombie mode" (needed for full `dmg_sound` passes)
 - [x] MBC2, MBC3 + real-time clock (runs on emulated time; `.sav` uses the VBA-M/BGB/mGBA 48-byte clock block and catches up on real time since the save), MBC30, MBC5 + rumble (wired to gamepad motors)
 - [x] MBC1 multicart detection
+- [x] Any header checksum loads (only the boot ROM checks it, as on hardware), and dumps with an old copier's 512-byte header in front load too (2026-12-11)
+- [x] Every licensed cartridge type: MBC6 (flash), MBC7 (tilt from the right stick, or the left; EEPROM save), MMM01 (header with the menu at the end), M161, HuC1, HuC-3 (clock), TAMA5 (clock), the Pocket Camera (a `camera.png` in the firmware folder, or a built-in picture), plus Wisdom Tree; unknown types run as MBC5, as in mGBA. HuC-3 and TAMA5 saves use mGBA's clock blocks (2026-12-11)
+- [ ] Pocket Camera from a live webcam (desktop first, then Android)
+- [ ] MBC7 tilt from the phone's motion sensor on Android (needs the small Java activity, see 3.7)
 - [x] Optional user-supplied boot ROM (`bios/gb/dmg_boot.bin`, can be turned off per system)
 - [ ] Verify against Blargg's `dmg_sound` (the test harness reads its cart-RAM results)
 - [~] Speed: emulation dropped from ~75× to ~43× real time with the APU running. On the Android test device (Snapdragon 865) emulation plus the game pass takes 2.3–4.6 ms per frame, so there is headroom; profile again on a low-end phone

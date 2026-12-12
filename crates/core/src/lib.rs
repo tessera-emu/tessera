@@ -143,7 +143,7 @@ pub struct BiosFile {
     /// Other names the same file commonly goes by in BIOS collections.
     pub alt_names: &'static [&'static str],
     pub description: &'static str,
-    /// Exact size in bytes.
+    /// Exact size in bytes; 0 for any size.
     pub size: usize,
     /// Whether games can't run without it.
     pub required: bool,
