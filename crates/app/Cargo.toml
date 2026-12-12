@@ -15,9 +15,9 @@ anyhow.workspace = true
 log.workspace = true
 # The shells pick Slint's backend (winit on desktop, android-activity on
 # Android) and turn on its features; the app only needs the wgpu hooks.
-slint = { version = "~1.19", features = ["unstable-wgpu-30", "unstable-fontique-012"] }
+slint = { version = "~1.19", default-features = false, features = ["std", "compat-1-2", "accessibility", "unstable-wgpu-30", "unstable-fontique-012"] }
 # Skins are `.slint` files compiled at runtime.
-slint-interpreter = "~1.19"
+slint-interpreter = { version = "~1.19", default-features = false, features = ["std", "compat-1-2"] }
 spin_on = "0.1"
 # No-Intro DATs, for proper titles.
 roxmltree = "0.21"

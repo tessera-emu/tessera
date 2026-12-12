@@ -216,7 +216,7 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes wi
 
 Distribution (moved from 3.6, 2026-12-10)
 
-- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB); keep only the font weights used
+- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB); keep only the font weights used. Measured 2026-12-11: 46.7 → 31.5 MiB with four settings, and the interpreter is about 3.5 MB ([binary-size.md](binary-size.md))
 - [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
 - [ ] Android TV banner (320×180) with the launcher entry
 

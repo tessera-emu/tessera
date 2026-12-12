@@ -16,7 +16,7 @@ dirs.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true
-slint = { version = "~1.19", features = ["unstable-wgpu-30", "unstable-winit-030", "renderer-femtovg-wgpu"] }
+slint = { version = "~1.19", default-features = false, features = ["std", "compat-1-2", "accessibility", "backend-winit", "unstable-wgpu-30", "unstable-winit-030", "renderer-femtovg-wgpu"] }
 # Controllers (mappings, rumble) and, later, audio. Built from source and
 # linked statically, so there's no SDL to install.
 sdl3 = { workspace = true, features = ["build-from-source-static"] }
