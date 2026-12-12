@@ -175,9 +175,12 @@ the new crates.
 
 - [x] DMG palettes: Original (green), Pocket, Grayscale, Backlit (teal), Super Game Boy, Amber, Blue, Inverted (dark), and Custom, whose four colors come from `palette_colors` in the config (shown on the Game Boy page, not stepped)
 - [x] Shaders: RetroArch slang presets through librashader, on its Vulkan runtime where the device is Vulkan (93% of libretro/slang-shaders loads; the wgpu runtime, 46%, is the fallback), for every system. A Shader row on each system's page (all games or just one), the preset's parameters as rows below it, and a shaders folder next to skins that reloads presets when their files change. The built-in skin shows the game behind just the selected row while a shader row is chosen (`settings-preview`)
-- [x] Bundled shaders: 12 light presets (Game Boy screens, LCD grids, CRTs, sharp scaling), written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
+- [x] Bundled shaders: 8 light presets, one of each look (Game Boy and Game Boy Color screens, an LCD grid, LCD subpixels, sharp scaling, flat, curved and shadow-mask CRTs; dot, lcd3x, crt-pi and gameboy-pocket went as near-copies, 2026-12-11) and the three upscalers, written into the shaders folder at start, with credits ([crates/app/shaders/CREDITS.md](../crates/app/shaders/CREDITS.md))
 - [x] Get shaders: a settings page that browses the 2,481 slang-shaders presets that load, folder by folder, marks the heavy ones (more than 8 passes), and downloads a preset with just the files it needs
 - [ ] LCD ghosting (blending with the previous frame), unless a preset covers it well enough
+- [x] Upscaling: an Upscaling row above Shader on each system's page (Off, xBRZ, ScaleFX, HQ4x: crisp, subtle and soft; OmniScale and Super-xBR were near-copies of xBRZ and HQ4x), for all games or one, bundled. The upscaler's passes run before the shader's, as RetroArch's append preset does, so a CRT or LCD look goes on top (2026-12-11)
+- [ ] Time each upscaler on the Retroid, and mark or drop the ones too heavy for it
+- [ ] AI upscaling beyond ArtCNN (in Get shaders already), desktop first, if one runs well enough to be worth it
 
 ### 3.6 Polish and distribution
 
@@ -257,7 +260,7 @@ disassembly). Decide before building the debugger.
 - [ ] GB-specific viewers via the extension trait: tiles, tile maps, OAM, palettes, I/O registers
 - [ ] Input recording and playback (deterministic movies), useful for regression tests too
 - [ ] RetroAchievements (stretch) via `MemoryMap`
-- [ ] Link cable / netplay (stretch)
+- [ ] Link cable / netplay: see Multiple users and players below
 
 ---
 
@@ -355,6 +358,28 @@ gives. The DS and 3DS need two screens, and a touch screen. Planned
 - [ ] Android dual-screen handhelds (the AYN Thor, for one): the second display through Android's own API, which needs the small Java activity (see 3.7) and a second Slint window there. Needs a device to test on
 - [ ] What the second screen shows outside two-screen games: the pause menu, save states or controls while playing, a game's details in the library; laid out by the skin like its other screens
 
+## Multiple users and players (before Phase 6)
+
+Today Tessera is one person with one controller: one config, one set of
+saves, states and screenshots (`Paths`), and one `InputState` per frame.
+Planned 2026-12-11 in three parts, each usable without the next:
+
+**1. User profiles** (several people on one device, like a family console)
+- [ ] Profiles, each with its own saves, save states, screenshots, recent games, favorites and play time, and its own settings on top of shared ones (game folders, BIOS, shaders and the library are shared). A `profiles/<name>/` folder per profile, picked by `Paths`; with one profile nothing moves, so today's layout is that profile
+- [ ] Choosing a profile: at start when there's more than one (skippable, remembering the last), and from the library. A name, a color and a picture; no passwords (a lock for a child's profile is a separate question)
+- [ ] Copy a save or state to another profile, and add, rename and remove profiles in Settings (removing asks, and says what goes with it)
+- [ ] TV mode: the profile picker as its own screen, controller-first
+
+**2. Local multiplayer** (several controllers on one device)
+- [ ] The core: an `InputState` per player, and `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
+- [ ] Controllers assigned to players: in order of connection, changed from the pause menu (press a button to take a player); the keyboard and on-screen gamepad are player 1. Each player's controller keeps its own input profile
+- [ ] Two Game Boys linked on one device (trades and battles): two cores side by side over an emulated link cable, each with its own player and save; uses the screen layouts from Multiple screens
+
+**3. Online play**
+- [ ] Netplay: rollback, which Tessera's save states and deterministic cores allow (input recording in Phase 5 tests the determinism); two players first, then the system's maximum
+- [ ] Link cable over the network for the Game Boy (trades and battles between two devices); its timing needs care, as in other emulators
+- [ ] Finding each other: a direct address and a room code first; a relay server only if direct connections fail too often
+
 ## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
@@ -364,6 +389,12 @@ skins and on-screen gamepad pick it up from those.
 What the GPU-heavy systems (Xbox 360, PS3, Wii U, PS2, GameCube/Wii,
 Switch, Vita) will take, and the architecture changes Tessera needs first:
 [heavy-systems-research.md](heavy-systems-research.md) (2026-12-10).
+
+Internal resolution (2026-12-11): 3D systems (N64 and PS1 onward) draw at
+1x to 4x their native resolution, picked per system on its settings page,
+which is what makes 3D games sharp; pixel-art upscaling (3.5) still applies
+to 2D systems. It belongs in each GPU renderer from the start, not added
+later (see the research above).
 
 First, with the Game Boy finished: delete `prototypes/` and the old SDL3 +
 ash frontend code, and drop CI's `--exclude` lists for them.

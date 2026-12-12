@@ -3236,7 +3236,7 @@ fn current_page(st: &State) -> SettingsPage {
 }
 
 /// A system's own options, for all its games or for the one being played,
-/// then its shader and the shader's parameters.
+/// then its upscaler, its shader and the shader's parameters.
 struct SystemPage {
     id: &'static str,
     name: &'static str,
@@ -3256,6 +3256,7 @@ enum SystemRow {
     /// "Applies to": every game of the system, or the one being played.
     AppliesTo,
     Option(&'static tessera_core::SettingDef),
+    Upscaler,
     Shader,
     Param(usize),
 }
@@ -3268,7 +3269,7 @@ impl SystemPage {
     }
 
     fn len(&self) -> usize {
-        self.first() + self.defs.len() + 1 + self.params.len()
+        self.first() + self.defs.len() + 2 + self.params.len()
     }
 
     fn row(&self, row: usize) -> Option<SystemRow> {
@@ -3279,8 +3280,9 @@ impl SystemPage {
             return Some(SystemRow::Option(def));
         }
         match i - self.defs.len() {
-            0 => Some(SystemRow::Shader),
-            p if p - 1 < self.params.len() => Some(SystemRow::Param(p - 1)),
+            0 => Some(SystemRow::Upscaler),
+            1 => Some(SystemRow::Shader),
+            p if p - 2 < self.params.len() => Some(SystemRow::Param(p - 2)),
             _ => None,
         }
     }
@@ -3391,6 +3393,15 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
                     help = def.description.to_string() + whose(own);
                 }
             }
+            Some(SystemRow::Upscaler) => {
+                let (name, own) = shaders::upscaler(&st.config, page.id, for_game);
+                let shown = if name.is_empty() { "Off" } else { &name };
+                rows.push(skin::setting_row("Upscaling", shown, true));
+                if selected {
+                    help = "Smooths the picture's pixel edges as it's enlarged, before the shader below draws it.".to_string()
+                        + whose(own);
+                }
+            }
             Some(SystemRow::Shader) => {
                 let own = shaders::preset(&st.config, page.id, for_game).1;
                 rows.push(skin::setting_row(
@@ -3449,6 +3460,10 @@ fn change_system_row(st: &mut State, page: &SystemPage, row: usize, forward: boo
             system_setting_changed(st, page, def);
         }
         Some(SystemRow::AppliesTo) => st.settings_for_game = !st.settings_for_game,
+        Some(SystemRow::Upscaler) => {
+            shaders::step_upscaler(&mut st.config, page.id, for_game, forward);
+            save_config(st);
+        }
         Some(SystemRow::Shader) => {
             let names = st.shader_names.clone();
             shaders::step_preset(&mut st.config, page.id, for_game, &names, forward);
@@ -3475,6 +3490,10 @@ fn reset_system_row(st: &mut State, page: &SystemPage, row: usize) {
         Some(SystemRow::Option(def)) => {
             system_page::reset(&mut st.config, page.scope(st.settings_for_game), def);
             system_setting_changed(st, page, def);
+        }
+        Some(SystemRow::Upscaler) => {
+            shaders::reset_upscaler(&mut st.config, page.id, for_game);
+            save_config(st);
         }
         Some(SystemRow::Shader) => {
             shaders::reset_preset(&mut st.config, page.id, for_game);
@@ -4721,7 +4740,12 @@ fn previewing_shader(st: &State) -> bool {
     system_settings_page(st)
         .filter(|p| p.game.is_some())
         .and_then(|p| p.row(st.settings_item))
-        .is_some_and(|r| matches!(r, SystemRow::Shader | SystemRow::Param(_)))
+        .is_some_and(|r| {
+            matches!(
+                r,
+                SystemRow::Upscaler | SystemRow::Shader | SystemRow::Param(_)
+            )
+        })
 }
 
 /// The settings screen's input: Up and Down pick an entry, Left and Right
@@ -5651,8 +5675,10 @@ fn sync_shader(st: &mut State, pass: &mut GamePass) {
     let system = session.info().id;
     let game = session.game().to_string();
     let rel = shaders::preset(&st.config, system, Some(&game)).0;
+    let up = shaders::upscaler(&st.config, system, Some(&game)).0;
+    let given = format!("{up}\n{rel}");
     let now = Instant::now();
-    let same = st.shader_given.as_ref().is_some_and(|(r, _)| *r == rel);
+    let same = st.shader_given.as_ref().is_some_and(|(r, _)| *r == given);
     // Someone editing the preset: look for changes once a second.
     let edited = same && now.duration_since(st.shader_checked) >= FOLDER_CHECK_INTERVAL && {
         st.shader_checked = now;
@@ -5662,13 +5688,16 @@ fn sync_shader(st: &mut State, pass: &mut GamePass) {
     if !same || edited {
         let path = shaders::path(&st.paths.shaders, &rel);
         let modified = path.as_deref().and_then(shaders::modified);
-        if let Err(e) = pass.load_preset(path.as_deref()) {
+        let up_path = shaders::upscaler_path(&st.paths.shaders, &up);
+        let loaded = shaders::chain(up_path.as_deref(), path.as_deref())
+            .and_then(|p| pass.load_preset(p, given.trim().replace('\n', " + ").as_str()));
+        if let Err(e) = loaded {
             log::error!("shader: {e}");
         }
         if edited {
             st.shader_params.borrow_mut().remove(&rel);
         }
-        st.shader_given = Some((rel.clone(), modified));
+        st.shader_given = Some((given, modified));
         st.shader_values.clear();
     }
     if pass.has_preset() {
