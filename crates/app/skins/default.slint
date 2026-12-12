@@ -934,7 +934,9 @@ export component App inherits Window {
     in property <[Game]> tv-games;            // the TV home: the games played last, `detail` "Played 2 days ago"
     in property <int> tv-item;                // the one in focus
     callback tv-clicked(int);                 // a game of the row tapped, or -1 for Systems
-    in property <int> search-key;             // the search screen's on-screen key in focus
+    in property <int> search-key;             // the search screen's on-screen key in focus (-1 while a result has it)
+    in property <int> search-result: -1;      // the search result in focus, or -1 while the keys have it
+    in property <int> search-first;           // the first result the row shows: it scrolls to keep search-result in view
     in property <string> search-scope;        // what it searches: "All systems", or a system
     in property <bool> system-keyboard;       // search types with the system's keyboard: no on-screen keys
     callback search-key-clicked(int);         // an on-screen key was tapped (40 Space, 41 Delete, 42 Clear, 43 Done)
@@ -1128,13 +1130,16 @@ export component App inherits Window {
                     spacing: 16px;
                     alignment: start;
                     // Only the cards shown exist: the library can hold thousands.
-                    for i in min(games.length, root.lib-compact ? 4 : 7) : Rectangle {
-                        property <Game> game: games[i];
+                    // The same counts as SEARCH_CARDS in Tessera.
+                    for i in max(0, min(games.length - search-first, root.lib-compact ? 4 : 7)) : Rectangle {
+                        property <int> n: search-first + i;
+                        property <Game> game: games[n];
+                        property <bool> focused: n == search-result;
                         width: root.lib-compact ? 116px : 160px;
                         border-radius: 16px;
-                        background: Theme.surface;
-                        border-width: 1px;
-                        border-color: Theme.line;
+                        background: focused ? Theme.selected : Theme.surface;
+                        border-width: focused ? Theme.ring-width : 1px;
+                        border-color: focused ? Theme.focus : Theme.line;
                         VerticalLayout {
                             padding: 8px;
                             padding-bottom: 10px;
@@ -1155,10 +1160,10 @@ export component App inherits Window {
                                     label-size: root.lib-compact ? 22px : 40px;
                                 }
                             }
-                            Text { text: game.title; color: Theme.text; font-size: root.hh ? 18px : 15px; font-weight: 600; overflow: elide; }
+                            Text { text: game.title; color: focused ? Theme.selected-text : Theme.text; font-size: root.hh ? 18px : 15px; font-weight: 600; overflow: elide; }
                             if !root.lib-compact : Text { text: game.color ? game.system + " · Color" : game.system; color: Theme.muted; font-size: root.hh ? 16px : 13px; overflow: elide; }
                         }
-                        TouchArea { clicked => { root.tile-clicked(i); } }
+                        TouchArea { clicked => { root.tile-clicked(n); } }
                     }
                 }
             }
@@ -1216,12 +1221,16 @@ export component App inherits Window {
             height: 52px;
             // A keyboard types straight in: no A to type with.
             // The system's keyboard has its own keys: A goes to the results.
-            if Theme.glyphs != "keyboard" && !root.system-keyboard : Hint { button: "A"; label: "Type"; }
-            if !root.system-keyboard : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
-            if !root.system-keyboard : Hint { button: "Y"; key: "Space"; label: "Space"; }
+            // In the results, A plays and B goes back to the keys.
+            if search-result >= 0 : Hint { button: "A"; label: "Play"; }
+            if search-result >= 0 : Hint { button: "B"; label: root.system-keyboard ? "Typing" : "Keys"; }
+            if search-result < 0 && games.length > 0 : Hint { button: "↑"; label: "Results"; }
+            if search-result < 0 && Theme.glyphs != "keyboard" && !root.system-keyboard : Hint { button: "A"; label: "Type"; }
+            if search-result < 0 && !root.system-keyboard : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
+            if search-result < 0 && !root.system-keyboard : Hint { button: "Y"; key: "Space"; label: "Space"; }
             Hint { button: "Start"; key: "Enter"; label: "Go to results"; }
             if !root.lib-compact : Hint { button: "LB / RB"; label: "Scope"; }
-            Hint { button: "B"; label: "Back"; }
+            if search-result < 0 : Hint { button: "B"; label: "Back"; }
             if !root.lib-compact && root.can-open-files : Text {
                 horizontal-stretch: 1;
                 text: "A keyboard types straight into the field.";

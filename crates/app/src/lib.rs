@@ -468,6 +468,9 @@ struct State {
     /// The search screen: the on-screen key in focus, a tapped key, and the
     /// screen to go back to.
     search_key: usize,
+    /// The search result in focus, when the controller moved up into them
+    /// from the keys; `None` while on the keys.
+    search_result: Option<usize>,
     search_key_clicked: Option<usize>,
     search_from: Screen,
     /// The TV home: the game in focus in its row.
@@ -697,6 +700,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         tv_clicked: None,
         search_scope_clicked: false,
         search_key: 0,
+        search_result: None,
         search_key_clicked: None,
         search_from: Screen::Systems,
         tv_item: 0,
@@ -2311,6 +2315,10 @@ const KEY_DONE: usize = 43;
 
 /// The on-screen key a direction moves to. The last row's keys span
 /// columns: Space 0-3, Delete 4-5, Clear 6-7, Done 8-9.
+/// The result cards the search screen shows at once: usually, and on 4:3.
+/// The skin draws the same numbers.
+const SEARCH_CARDS: [usize; 2] = [7, 4];
+
 fn search_key_move(key: usize, a: NavAction) -> usize {
     let span = |k: usize| match k {
         KEY_SPACE => (0, 3),
@@ -2354,6 +2362,7 @@ fn open_search(st: &mut State, ui: &ComponentInstance) {
         skin::set(ui, "library-system", Value::String("".into()));
     }
     st.search_key = 0;
+    st.search_result = None;
     st.selected = 0;
     st.browse.searching = true;
     st.screen = Screen::Search;
@@ -2374,6 +2383,9 @@ fn system_keyboard(st: &State) -> bool {
 
 fn show_search(st: &mut State, ui: &ComponentInstance) {
     refresh_library(st, ui, None);
+    // A new query can leave fewer results than the one in focus.
+    let count = st.browse.shown.len();
+    st.search_result = st.search_result.filter(|_| count > 0).map(|i| i.min(count - 1));
     skin::set_if_changed(ui, "system-keyboard", Value::Bool(system_keyboard(st)));
     let scope = st
         .browse
@@ -2381,7 +2393,14 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
         .clone()
         .unwrap_or_else(|| "All systems".into());
     skin::set(ui, "search-scope", Value::String(scope.into()));
-    skin::set(ui, "search-key", Value::Number(st.search_key as f64));
+    // No key has focus while a result does. The row shows the result in
+    // focus, scrolling once it passes the last card.
+    let key = if st.search_result.is_some() { -1.0 } else { st.search_key as f64 };
+    skin::set(ui, "search-key", Value::Number(key));
+    let result = st.search_result.map_or(-1.0, |i| i as f64);
+    let first = st.search_result.map_or(0, |i| (i + 1).saturating_sub(SEARCH_CARDS[usize::from(st.form_factor == 3)]));
+    skin::set(ui, "search-result", Value::Number(result));
+    skin::set(ui, "search-first", Value::Number(first as f64));
     skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
     skin::set_if_changed(ui, "searching", Value::Bool(true));
 }
@@ -2426,6 +2445,10 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     }
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
     let mut typed: Option<usize> = st.search_key_clicked.take();
+    // A tapped key brings the focus back to the keys.
+    if typed.is_some() {
+        st.search_result = None;
+    }
     let mut edited = false;
     for ev in std::mem::take(&mut st.library_events) {
         if let LibraryEvent::SearchEdited(text) = ev {
@@ -2440,9 +2463,38 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     let back_tapped = std::mem::take(&mut st.back_clicked);
     let mut moved = false;
     let tapped = [NavAction::Back];
+    let results = st.browse.shown.len();
     let actions = if back_tapped { &tapped[..] } else { actions };
     for &a in actions {
         match a {
+            // In the results: Left and Right move, A plays, Down or B goes
+            // back to the keys (or the field, with the system's keyboard).
+            NavAction::Left if st.search_result.is_some() => {
+                st.search_result = st.search_result.map(|i| i.saturating_sub(1));
+                moved = true;
+            }
+            NavAction::Right if st.search_result.is_some() => {
+                st.search_result = st.search_result.map(|i| (i + 1).min(results.saturating_sub(1)));
+                moved = true;
+            }
+            NavAction::Up if st.search_result.is_some() => {}
+            NavAction::Down if st.search_result.is_some() => {
+                st.search_result = None;
+                moved = true;
+            }
+            NavAction::Accept if st.search_result.is_some() => st.clicked = st.search_result,
+            NavAction::Back if st.search_result.is_some() && !back_tapped && !fresh("Key:Backspace") => {
+                st.search_result = None;
+                moved = true;
+            }
+            // Up from the top row of keys goes into the results; with the
+            // system's keyboard, Up or Down does.
+            NavAction::Up | NavAction::Down
+                if results > 0 && (system || (a == NavAction::Up && st.search_key < 10)) =>
+            {
+                st.search_result = Some(0);
+                moved = true;
+            }
             NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right if system => {}
             NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right => {
                 st.search_key = search_key_move(st.search_key, a);
