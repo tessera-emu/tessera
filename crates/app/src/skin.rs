@@ -531,6 +531,12 @@ fn compiler() -> slint_interpreter::Compiler {
 /// for the user about problems that leave parts of the UI not working (the
 /// log has the details).
 pub fn load(source: &SkinSource) -> Result<(ComponentInstance, Vec<String>)> {
+    let (def, problems) = compile(source)?;
+    create(&def, problems, None)
+}
+
+/// Compile a skin, for [`create`]: the notes so far for the user.
+pub fn compile(source: &SkinSource) -> Result<(ComponentDefinition, Vec<String>)> {
     let t = Instant::now();
     FAILED.with_borrow_mut(|f| f.clear());
     let compiler = compiler();
@@ -552,8 +558,27 @@ pub fn load(source: &SkinSource) -> Result<(ComponentInstance, Vec<String>)> {
     let def = result
         .component("App")
         .context("the skin has no exported `App` component")?;
-    let mut problems: Vec<String> = log_report(&check(&def)).into_iter().collect();
-    let ui = def.create()?;
+    let problems: Vec<String> = log_report(&check(&def)).into_iter().collect();
+    log::info!(
+        "skin {source:?} compiled in {:.0} ms",
+        t.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok((def, problems))
+}
+
+/// Create a compiled skin's `App`. With a `window`, the skin is made in it
+/// in place of the one there (a skin change, without a new window) — even
+/// when it's then turned down for an old contract: the caller puts the one
+/// in use back.
+pub fn create(
+    def: &ComponentDefinition,
+    mut problems: Vec<String>,
+    window: Option<&slint::Window>,
+) -> Result<(ComponentInstance, Vec<String>)> {
+    let ui = match window {
+        Some(w) => def.create_with_existing_window(w)?,
+        None => def.create()?,
+    };
     // Skins for an older contract aren't loaded: their structs don't fit.
     if let Ok(Value::Number(v)) = ui.get_property("skin-contract")
         && (v as i32) < CONTRACT_VERSION
@@ -566,10 +591,6 @@ pub fn load(source: &SkinSource) -> Result<(ComponentInstance, Vec<String>)> {
     }
     problems.extend(check_version(&ui));
     problems.extend(check_game_struct(&ui));
-    log::info!(
-        "skin {source:?} compiled and created in {:.0} ms",
-        t.elapsed().as_secs_f64() * 1000.0
-    );
     Ok((ui, problems))
 }
 
