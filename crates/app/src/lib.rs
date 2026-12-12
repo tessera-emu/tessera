@@ -2507,6 +2507,7 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
             skin::game(
                 &e.title,
                 e.system,
+                e.id.as_ref().is_some_and(|id| id.color),
                 thumb,
                 &monogram(&e.title),
                 &detail,
@@ -5416,6 +5417,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
             skin::game(
                 &e.title,
                 e.system,
+                e.id.as_ref().is_some_and(|id| id.color),
                 thumb,
                 &monogram(&e.title),
                 "",
@@ -5429,6 +5431,13 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         "games",
         Value::Model(ModelRc::new(VecModel::from(games))),
     );
+    // For the color mark's key in the hint bar.
+    let in_color = st
+        .browse
+        .shown
+        .iter()
+        .any(|&i| st.entries[i].id.as_ref().is_some_and(|id| id.color));
+    skin::set_if_changed(ui, "games-in-color", Value::Bool(in_color));
     let counts: Vec<Value> = filter_counts(st)
         .into_iter()
         .map(|n| Value::Number(n as f64))
