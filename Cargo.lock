@@ -5462,6 +5462,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ash",
+ "flate2",
  "i-slint-backend-testing",
  "librashader",
  "log",
@@ -5471,6 +5472,7 @@ dependencies = [
  "spin_on",
  "tempfile",
  "tessera-core",
+ "tessera-gb",
  "tessera-gpu",
  "tessera-loader",
  "tessera-platform",

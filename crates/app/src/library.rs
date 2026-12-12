@@ -816,6 +816,12 @@ pub fn cached(paths: &Paths) -> Option<Vec<Entry>> {
     Some(known_games(files, &load_ids(&paths.library_ids)))
 }
 
+/// The games in `folders` as they are now, with what earlier reads of them
+/// found. Nothing is read, and nothing is kept.
+pub fn listed(folders: &dyn GameFolders, paths: &Paths) -> Vec<Entry> {
+    known_games(folders.list(&mut |_| {}), &load_ids(&paths.library_ids))
+}
+
 /// What [`save_list`] kept; `None` if there's nothing.
 fn load_list(path: &Path) -> Option<Vec<FoundFile>> {
     let text = std::fs::read_to_string(path).ok()?;

@@ -38,6 +38,7 @@ mod game_pass;
 pub mod gpu;
 pub mod input;
 pub mod library;
+pub mod save_transfer;
 mod pacing;
 mod played;
 mod settings;

@@ -136,6 +136,20 @@ impl Huc3 {
         self.set_nibbles(0x13, (days & 0xFFF) as u32);
     }
 
+    /// The clock: minutes into the day, and days.
+    pub fn time(&self) -> (u32, u32) {
+        (self.nibbles(0x10), self.nibbles(0x13))
+    }
+
+    /// Set the clock to `minutes` and `days` as they were `ago` seconds
+    /// ago, so it carries on from there.
+    pub fn set_time(&mut self, minutes: u32, days: u32, ago: u64) {
+        self.set_nibbles(0x10, minutes % MINUTES_PER_DAY);
+        self.set_nibbles(0x13, days & 0xFFF);
+        self.sub_minute = 0;
+        self.add_minutes(ago / 60);
+    }
+
     pub fn tick(&mut self, cycles: u64) {
         self.sub_minute += cycles;
         if self.sub_minute >= MINUTE {
