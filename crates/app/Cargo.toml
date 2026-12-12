@@ -17,7 +17,10 @@ log.workspace = true
 # Android) and turn on its features; the app only needs the wgpu hooks.
 slint = { version = "~1.19", features = ["unstable-wgpu-30", "unstable-fontique-012"] }
 # Skins are `.slint` files compiled at runtime.
-slint-interpreter = "~1.19"
+# `internal`: a new skin is made in the window the old one is in
+# (`create_with_existing_window`), which isn't a stable API: exactly this
+# version, as for the testing backend.
+slint-interpreter = { version = "=1.19.1", features = ["internal"] }
 spin_on = "0.1"
 # No-Intro DATs, for proper titles.
 roxmltree = "0.21"
