@@ -111,6 +111,12 @@ impl Header {
         self.cgb_flag & 0x80 != 0
     }
 
+    /// Made only for the Game Boy Color (`0xC0`): it won't start on an
+    /// original Game Boy.
+    pub fn is_color_only(&self) -> bool {
+        self.cgb_flag & 0xC0 == 0xC0
+    }
+
     pub fn mapper_name(&self) -> &'static str {
         match self.cartridge_type {
             0x00 | 0x08 | 0x09 => "ROM only",

@@ -42,7 +42,7 @@ pub enum SkinSource {
 /// The skin contract version this build implements. Within a version, new
 /// names are only ever added as optional, so older skins keep working; a
 /// name removed, renamed, retyped or made required means a new version.
-pub const CONTRACT_VERSION: i32 = 2;
+pub const CONTRACT_VERSION: i32 = 3;
 
 /// What the skin's `App` declares for a contract name.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,6 +97,7 @@ pub const CONTRACT: &[Item] = &[
     req("frame-height", NUMBER),
     req("menu", MODEL),
     req("menu-item", NUMBER),
+    opt("games-in-color", BOOL),
     opt("game-title", STRING),
     opt("game-system", STRING),
     opt("toasts", MODEL),
@@ -301,13 +302,17 @@ fn check_version(ui: &ComponentInstance) -> Option<String> {
     ))
 }
 
-/// A library entry as the skin's `Game` struct: `monogram` is its initials,
-/// for a placeholder when it has no picture; `detail` a line about it where
-/// a screen wants one ("Played yesterday"), or ""; `favorite` if it's
-/// starred; `played` when it was last played ("3 days ago", "—" for never).
+/// A library entry as the skin's `Game` struct: `color` for a game that
+/// also plays in color on a newer system (a Game Boy game made for the Game
+/// Boy Color too); `monogram` is its initials, for a placeholder when it has
+/// no picture; `detail` a line about it where a screen wants one ("Played
+/// yesterday"), or ""; `favorite` if it's starred; `played` when it was last
+/// played ("3 days ago", "—" for never).
+#[allow(clippy::too_many_arguments)]
 pub fn game(
     title: &str,
     system: &str,
+    color: bool,
     thumb: Image,
     monogram: &str,
     detail: &str,
@@ -317,6 +322,7 @@ pub fn game(
     Value::Struct(Struct::from_iter([
         ("title".to_string(), Value::String(title.into())),
         ("system".to_string(), Value::String(system.into())),
+        ("color".to_string(), Value::Bool(color)),
         ("thumb".to_string(), Value::Image(thumb)),
         ("monogram".to_string(), Value::String(monogram.into())),
         ("detail".to_string(), Value::String(detail.into())),
@@ -414,6 +420,7 @@ fn game_struct_matches(ui: &ComponentInstance) -> bool {
     let sample = Value::Model(ModelRc::new(VecModel::from(vec![game(
         "",
         "",
+        false,
         Image::default(),
         "",
         "",
@@ -434,7 +441,7 @@ fn check_game_struct(ui: &ComponentInstance) -> Option<String> {
     }
     log::warn!(
         "skin: `games` must be `[Game]` with `struct Game {{ title: string, \
-             system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }}` (exactly these fields); the library \
+             system: string, color: bool, thumb: image, monogram: string, detail: string, favorite: bool, played: string }}` (exactly these fields); the library \
              will be empty"
     );
     Some("The skin's Game struct doesn't match the skin contract: the library will be empty".into())
@@ -816,6 +823,7 @@ mod tests {
         assert_eq!(
             r.missing_optional,
             [
+                "games-in-color",
                 "game-title",
                 "game-system",
                 "toasts",

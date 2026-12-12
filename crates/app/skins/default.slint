@@ -12,7 +12,7 @@ import { Theme } from "tokens.slint";
 import { Glyphs, Hint, HintBar, StatusPill, Card, Logo, Icon, Button, Segmented, Toggle, Stepper, Slider, Placeholder, Tabs, Wordmark } from "design.slint";
 export { Theme }
 
-export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }
+export struct Game { title: string, system: string, color: bool, thumb: image, monogram: string, detail: string, favorite: bool, played: string }
 export struct SaveSlot { title: string, detail: string, thumb: image, used: bool }
 export struct TouchControl { kind: string, label: string, x: float, y: float, width: float, height: float, pressed: bool, dx: float, dy: float }
 // One key or controller button of a binding (`pad` for a controller's), or
@@ -322,9 +322,21 @@ component Mosaic inherits Rectangle {
     }
 }
 
-// The system tag on a card: GB, GBC.
+// The mark for a Game Boy game that also plays in color: in the system tag,
+// or on its own where a screen shows one system's games.
+component ColorMark inherits Rectangle {
+    in property <length> size: 7px;
+    width: size;
+    height: size;
+    border-radius: size * 2 / 7;
+    background: @linear-gradient(135deg, #ff6b9a 0%, #ffd166 50%, #4cd4c0 100%);
+}
+
+// The system tag on a card: GB, GBC. A Game Boy game that also plays in
+// color (`in-color`) gets a small color mark after its "GB".
 component SystemTag inherits Rectangle {
     in property <string> system;
+    in property <bool> in-color;
     property <string> code: Theme.system-code(system);
     horizontal-stretch: 0;
     width: tag.preferred-width;
@@ -336,11 +348,16 @@ component SystemTag inherits Rectangle {
         padding-right: 8px;
         padding-top: 3px;
         padding-bottom: 3px;
+        spacing: 4px;
         Text {
             text: root.code;
             color: root.code == "GBC" ? #c7bdff : #a9c6ee;
             font-weight: 600;
             font-size: 12px;
+        }
+        if root.in-color : VerticalLayout {
+            alignment: center;
+            ColorMark { }
         }
     }
 }
@@ -396,7 +413,9 @@ component GameCard inherits Card {
                 vertical-alignment: center;
             }
             // 4:3 screens leave the title the room; one system's games need no tag.
-            if Theme.form-factor != 3 && !root.purple : SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
+            if Theme.form-factor != 3 && !root.purple : VerticalLayout { alignment: center; SystemTag { system: game.system; in-color: game.color; } }
+            // There, a game that also plays in color still shows that.
+            if Theme.form-factor != 3 && root.purple && game.color : VerticalLayout { alignment: center; ColorMark { } }
         }
     }
     TouchArea { clicked => { root.clicked(); } }
@@ -458,8 +477,9 @@ component GameRow inherits Card {
         if !root.purple : HorizontalLayout {
             width: 44px;
             alignment: start;
-            SystemTag { system: game.system; y: (parent.height - self.height) / 2; }
+            SystemTag { system: game.system; in-color: game.color; y: (parent.height - self.height) / 2; }
         }
+        if root.purple && game.color : VerticalLayout { alignment: center; ColorMark { } }
         Text {
             width: Theme.form-factor == 3 ? 80px : 110px;
             text: game.played;
@@ -879,7 +899,7 @@ export component App inherits Window {
     default-font-family: Theme.body-font;
 
     // --- Skin contract v1 (docs/skins.md) ------------------------------
-    out property <int> skin-contract: 2;
+    out property <int> skin-contract: 3;
     // Where Tessera opens and where B goes back to: the systems, or every
     // game ("library", as the Library skin has it).
     in-out property <string> home: "systems";
@@ -887,6 +907,7 @@ export component App inherits Window {
     // sidebar) instead of this one's.
     in-out property <bool> own-library: true;
     in property <[Game]> games;
+    in property <bool> games-in-color;  // a game in `games` also plays in color: the mark's key in the hint bar
     in property <int> selected;
     in property <int> screen;              // 0 library, 1 playing, 2 paused, 3 settings
     in property <image> frame;             // the game, already scaled and shaded
@@ -1131,7 +1152,7 @@ export component App inherits Window {
                                 }
                             }
                             Text { text: game.title; color: Theme.text; font-size: root.hh ? 18px : 15px; font-weight: 600; overflow: elide; }
-                            if !root.lib-compact : Text { text: game.system; color: Theme.muted; font-size: root.hh ? 16px : 13px; overflow: elide; }
+                            if !root.lib-compact : Text { text: game.color ? game.system + " · Color" : game.system; color: Theme.muted; font-size: root.hh ? 16px : 13px; overflow: elide; }
                         }
                         TouchArea { clicked => { root.tile-clicked(i); } }
                     }
@@ -1797,6 +1818,12 @@ export component App inherits Window {
                 if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if can-add-folders && Theme.glyphs != "keyboard" && !root.hh : Hint { button: "Start"; label: "Add folder"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                // The key to the color mark on Game Boy games that also play in color.
+                if games-in-color && !root.lib-compact : HorizontalLayout {
+                    spacing: 8px * Theme.scale;
+                    VerticalLayout { alignment: center; ColorMark { size: 11px * Theme.scale; } }
+                    Text { text: "Also in color"; color: root.lib-label; font-family: Theme.body-font; font-weight: 500; font-size: 14px * Theme.scale; vertical-alignment: center; }
+                }
             }
         }
     }

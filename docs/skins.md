@@ -35,7 +35,7 @@ can edit it and see the result in a second or so. On desktop,
 
 Skins use the [Slint language](https://slint.dev/docs), edition 1.19.
 
-## Skin contract v2
+## Skin contract v3
 
 The skin must export a component named `App` (usually
 `export component App inherits Window`) that declares these properties and
@@ -45,7 +45,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Declaration | |
 |---|---|---|
-| `skin-contract` | `out property <int> skin-contract: 2;` | The contract version the skin was written for. Tessera doesn't load a skin written for an older one (it uses the built-in skin and says why). |
+| `skin-contract` | `out property <int> skin-contract: 3;` | The contract version the skin was written for. Tessera doesn't load a skin written for an older one (it uses the built-in skin and says why). |
 
 ### Set by Tessera (`in` properties)
 
@@ -54,6 +54,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
+| `games-in-color` | `bool` | no | A game in `games` has `color` set: show a key to the color mark (the built-in skin puts "Also in color" in the hint bar). |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
 | `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has sized it for the user's Scaling setting (a whole-pixel scale unless they chose Fit or Stretch), and any other size scales it twice. |
 | `menu` | `[MenuEntry]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop; on TV and 4:3, Picture with the scaling, "Integer", instead). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead (no Borderless on TV). |
@@ -92,13 +93,16 @@ rejects a value with fields the skin's struct lacks, so adding a field
 is a new contract version):
 
 ```slint
-export struct Game { title: string, system: string, thumb: image, monogram: string, detail: string, favorite: bool, played: string }
+export struct Game { title: string, system: string, color: bool, thumb: image, monogram: string, detail: string, favorite: bool, played: string }
 ```
 
-`system` is the system's name as No-Intro uses it, such as `Game Boy` or
+`system` is the name of the system the game needs, such as `Game Boy` or
 `Game Boy Color` (from the game's header), or empty when it isn't known
 yet: Tessera reads each new game once in the background, and a zip's
-system shows once it has been looked into. `thumb` is the game's
+system shows once it has been looked into. `Game Boy Color` is only for
+games that won't start on a Game Boy; a game made for both is a `Game Boy`
+game with `color` set, as GoodGB files them (it plays in color). Show
+`color` as a mark beside the system, not as another system. `thumb` is the game's
 newest picture: the one saved with a save state (the automatic state's
 shows where the game was left) or a screenshot; empty for a game with
 neither. Its size is the game's screen, 160 × 144 for the Game Boy.
@@ -348,3 +352,7 @@ version.
 **v2** (Phase 3.6, the new design): `Game` gains `monogram`; `SettingRow`
 gains `kind`, `choices` and `chips`; `menu` is `[MenuEntry]` and `toasts`
 `[Toast]`, with icons and details. v1 skins aren't loaded.
+
+**v3**: `Game` gains `color` (and `games-in-color` says when one has it), and a game made for both the Game Boy and the
+Game Boy Color is a `Game Boy` game (it was `Game Boy Color`). v2 skins
+aren't loaded.

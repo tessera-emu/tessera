@@ -45,7 +45,7 @@ component LibraryCard inherits Card {
             }
         }
         Text { text: game.title; color: Theme.text; font-size: root.hh ? 20px : root.q ? 16px : 15px; font-weight: 700; overflow: elide; }
-        Text { text: game.system; color: Theme.muted; font-size: root.hh ? 19px : root.q ? 15px : 12px; font-weight: 500; overflow: elide; }
+        Text { text: game.color ? game.system + " · Color" : game.system; color: Theme.muted; font-size: root.hh ? 19px : root.q ? 15px : 12px; font-weight: 500; overflow: elide; }
     }
     TouchArea { clicked => { root.clicked(); } }
 }
@@ -107,7 +107,7 @@ component LibraryRow inherits Card {
                 background: Theme.hsl(Theme.system-hue(root.code), 70%, 62%);
                 visible: game.system != "";
             }
-            Text { horizontal-stretch: 1; text: game.system; color: Theme.muted; font-size: root.hh ? 18px : 13px; font-weight: 500; overflow: elide; vertical-alignment: center; }
+            Text { horizontal-stretch: 1; text: game.color ? game.system + " · Color" : game.system; color: Theme.muted; font-size: root.hh ? 18px : 13px; font-weight: 500; overflow: elide; vertical-alignment: center; }
         }
         // When it was last played; "—" for never.
         Text { width: root.narrow ? 90px : root.hh ? 150px : 120px; text: game.played; color: Theme.muted; font-size: root.hh ? 18px : 13px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
