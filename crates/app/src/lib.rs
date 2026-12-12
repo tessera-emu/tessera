@@ -109,6 +109,10 @@ pub struct Platform {
     /// folder dialog). Blocks until they choose. Without one, the Folders
     /// settings can't add folders or move the game data.
     pub pick_folder: Option<Box<PickFolder>>,
+    /// Ask for another emulator's saves folder where the picker can't
+    /// block for an answer (Android). Without one, the RetroArch rows in
+    /// Settings › Folders use `pick_folder`.
+    pub pick_save_folder: Option<Box<dyn save_transfer::SaveFolderPicker>>,
     /// A desktop window's extras: with one, the pause menu offers
     /// fullscreen, borderless and window sizes, and F11 works.
     pub window: Option<Box<dyn DesktopWindow>>,
@@ -382,6 +386,16 @@ struct State {
     pick_folder: Option<Rc<PickFolder>>,
     /// A folder to ask for, and what it's for, when the state is free.
     want_folder: Option<FolderFor>,
+    /// See [`Platform::pick_save_folder`].
+    save_picker: Option<Box<dyn save_transfer::SaveFolderPicker>>,
+    /// The platform's picker was asked for a saves folder, for this.
+    awaiting_save_folder: Option<SaveDirection>,
+    /// The RetroArch core the export row writes saves for.
+    export_core: tessera_gb::retroarch::Core,
+    /// An import or export running on its own thread.
+    transfer: Option<(SaveDirection, std::sync::mpsc::Receiver<Result<save_transfer::Report, String>>)>,
+    /// What the last import or export did, for its row's help.
+    transfer_result: Option<(SaveDirection, String)>,
     /// See [`Platform::window`].
     window: Option<Box<dyn DesktopWindow>>,
     /// The saved window settings have been applied (once the window
@@ -658,6 +672,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
         pick_file: platform.pick_file.map(Rc::from),
         pick_folder: platform.pick_folder.map(Rc::from),
         want_folder: None,
+        save_picker: platform.pick_save_folder,
+        awaiting_save_folder: None,
+        export_core: tessera_gb::retroarch::Core::Gambatte,
+        transfer: None,
+        transfer_result: None,
         window: platform.window,
         window_applied: false,
         menu_window_size: (0, 0),
@@ -1476,6 +1495,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     {
         open_settings(st, ui, st.screen);
     }
+    poll_save_transfer(st, ui);
     match st.screen {
         Screen::Library => {
             if let Some(i) = library_input(st, ui, &actions, &frame, now) {
@@ -3586,6 +3606,8 @@ enum FolderFor {
     Games,
     Bios,
     GameData,
+    ImportSaves,
+    ExportSaves,
 }
 
 impl FolderFor {
@@ -3594,6 +3616,8 @@ impl FolderFor {
             FolderFor::Games => "Add a game folder",
             FolderFor::Bios => "Add a BIOS folder",
             FolderFor::GameData => "Move saves, states and screenshots to",
+            FolderFor::ImportSaves => "Import saves from RetroArch's saves folder",
+            FolderFor::ExportSaves => "Export saves for RetroArch to",
         }
     }
 }
@@ -3623,6 +3647,12 @@ enum FolderRow {
     Firmware(SystemKind, usize),
     /// Where saves, states and screenshots go.
     GameData,
+    /// Bring in RetroArch's saves.
+    ImportSaves,
+    /// The core exported saves are for.
+    ExportCore,
+    /// Write Tessera's saves for RetroArch.
+    ExportSaves,
 }
 
 fn folder_rows(st: &State) -> Vec<FolderRow> {
@@ -3655,6 +3685,9 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
         rows.extend((0..kind.bios_files().len()).map(|i| FolderRow::Firmware(kind, i)));
     }
     rows.push(FolderRow::GameData);
+    if st.pick_folder.is_some() || st.save_picker.is_some() {
+        rows.extend([FolderRow::ImportSaves, FolderRow::ExportCore, FolderRow::ExportSaves]);
+    }
     rows
 }
 
@@ -3935,6 +3968,159 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
             };
             ("Saves, states and screenshots".into(), value, help)
         }
+        FolderRow::ImportSaves => {
+            let help = if st.session.is_some() {
+                "Quit the game first: a save it uses could be replaced.".to_string()
+            } else {
+                match &st.transfer_result {
+                    Some((SaveDirection::Import, result)) => result.clone(),
+                    _ => "Pick RetroArch's saves folder, or one core's folder in it. Saves for games in the library come in; a newer Tessera save is kept, and one replaced is kept as .sav.bak.".into(),
+                }
+            };
+            ("Import saves from RetroArch".into(), transfer_value(st, SaveDirection::Import), help)
+        }
+        FolderRow::ExportCore => (
+            "RetroArch core".into(),
+            st.export_core.name().into(),
+            "The core Export writes saves for. Each keeps a game's clock its own way, so pick the one you play with.".into(),
+        ),
+        FolderRow::ExportSaves => {
+            let core = st.export_core.name();
+            let help = match &st.transfer_result {
+                Some((SaveDirection::Export, result)) => result.clone(),
+                _ => format!("Pick the folder RetroArch keeps {core}'s saves in (saves/{core}). Each save is written there as <game>.srm, with .rtc for a clock."),
+            };
+            ("Export saves for RetroArch".into(), transfer_value(st, SaveDirection::Export), help)
+        }
+    }
+}
+
+/// Importing saves from, or exporting them for, RetroArch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SaveDirection {
+    Import,
+    Export,
+}
+
+impl SaveDirection {
+    fn verb(self) -> &'static str {
+        match self {
+            SaveDirection::Import => "Imported",
+            SaveDirection::Export => "Exported",
+        }
+    }
+}
+
+/// A RetroArch row's value: whether it's working.
+fn transfer_value(st: &State, dir: SaveDirection) -> String {
+    match &st.transfer {
+        Some((d, _)) if *d == dir => "Working…".into(),
+        _ => String::new(),
+    }
+}
+
+/// Step the core the export row writes saves for.
+fn step_export_core(st: &mut State, forward: bool) {
+    use tessera_gb::retroarch::Core;
+    let n = Core::ALL.len();
+    let i = Core::ALL.iter().position(|c| *c == st.export_core).unwrap_or(0);
+    st.export_core = Core::ALL[if forward { (i + 1) % n } else { (i + n - 1) % n }];
+    if matches!(&st.transfer_result, Some((SaveDirection::Export, _))) {
+        st.transfer_result = None;
+    }
+}
+
+/// A on a RetroArch row: ask for the folder, with the system's dialog or
+/// (Android) its picker.
+fn ask_save_folder(st: &mut State, dir: SaveDirection) {
+    if st.transfer.is_some() {
+        toast(st, "Still moving saves".into());
+    } else if dir == SaveDirection::Import && st.session.is_some() {
+        toast(st, "Quit the game first: a save it uses could be replaced".into());
+    } else if st.pick_folder.is_some() {
+        st.want_folder = Some(match dir {
+            SaveDirection::Import => FolderFor::ImportSaves,
+            SaveDirection::Export => FolderFor::ExportSaves,
+        });
+    } else if let Some(picker) = &st.save_picker {
+        picker.ask();
+        st.awaiting_save_folder = Some(dir);
+    }
+}
+
+/// Import or export on a thread of its own: it reads games, and on
+/// Android every file goes through the system's storage.
+fn start_transfer(st: &mut State, dir: SaveDirection, folder: Box<dyn save_transfer::SaveFolder>) {
+    log::info!("saves: {dir:?} with {}", folder.name());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let folders = st.folders.clone();
+    let paths = st.paths.clone();
+    let opts = save_transfer::Options {
+        core: (dir == SaveDirection::Export).then_some(st.export_core),
+        ..Default::default()
+    };
+    let spawned = std::thread::Builder::new().name("saves".into()).spawn(move || {
+        let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let result = match dir {
+            SaveDirection::Import => save_transfer::import(&*folders, &paths, &*folder, &opts, now),
+            SaveDirection::Export => save_transfer::export(&*folders, &paths, &*folder, &opts, now),
+        };
+        let _ = tx.send(result.map_err(|e| format!("{e:#}")));
+    });
+    match spawned {
+        Ok(_) => {
+            st.transfer = Some((dir, rx));
+            st.transfer_result = None;
+        }
+        Err(e) => toast(st, format!("Couldn't move saves: {e}")),
+    }
+}
+
+/// A saves folder the platform's picker gave, and an import or export
+/// that finished: the toast says what it did, the row's help the details.
+fn poll_save_transfer(st: &mut State, ui: &ComponentInstance) {
+    let mut changed = false;
+    if let Some(dir) = st.awaiting_save_folder
+        && let Some(folder) = st.save_picker.as_ref().and_then(|p| p.picked())
+    {
+        st.awaiting_save_folder = None;
+        start_transfer(st, dir, folder);
+        changed = true;
+    }
+    if let Some((dir, rx)) = &st.transfer {
+        let dir = *dir;
+        match rx.try_recv() {
+            Ok(result) => {
+                st.transfer = None;
+                let text = match result {
+                    Ok(report) => {
+                        for line in &report.lines {
+                            log::info!("saves: {line}");
+                        }
+                        let summary = report.summary(dir.verb());
+                        toast(st, summary.clone());
+                        match report.lines.iter().find(|l| l.starts_with("skipped") || l.starts_with("kept") || l.starts_with("no ")) {
+                            Some(first) => format!("{summary}. First: {first}."),
+                            None => format!("{summary}."),
+                        }
+                    }
+                    Err(e) => {
+                        toast(st, format!("Couldn't move saves: {e}"));
+                        e
+                    }
+                };
+                st.transfer_result = Some((dir, text));
+                changed = true;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                st.transfer = None;
+                changed = true;
+            }
+        }
+    }
+    if changed && st.screen == Screen::Settings && current_page(st) == SettingsPage::Folders {
+        show_settings(st, ui);
     }
 }
 
@@ -3961,6 +4147,9 @@ fn change_folder_row(st: &mut State, row: FolderRow) {
                 st.want_folder = Some(FolderFor::GameData);
             }
         }
+        FolderRow::ImportSaves => ask_save_folder(st, SaveDirection::Import),
+        FolderRow::ExportSaves => ask_save_folder(st, SaveDirection::Export),
+        FolderRow::ExportCore => step_export_core(st, true),
         _ => {}
     }
 }
@@ -4025,6 +4214,8 @@ fn folder_picked(st: &mut State, ui: &ComponentInstance, what: FolderFor, path: 
             toast(st, format!("Added {}", path.display()));
         }
         FolderFor::GameData => move_game_data(st, ui, Some(path.clone())),
+        FolderFor::ImportSaves => start_transfer(st, SaveDirection::Import, Box::new(save_transfer::DirSaveFolder(path.clone()))),
+        FolderFor::ExportSaves => start_transfer(st, SaveDirection::Export, Box::new(save_transfer::DirSaveFolder(path.clone()))),
     }
     // The new folder's row is the one selected.
     let added = match what {
@@ -4042,7 +4233,7 @@ fn folder_picked(st: &mut State, ui: &ComponentInstance, what: FolderFor, path: 
             .iter()
             .position(|p| *p == path)
             .map(FolderRow::Bios),
-        FolderFor::GameData => None,
+        FolderFor::GameData | FolderFor::ImportSaves | FolderFor::ExportSaves => None,
     };
     if let Some(i) = added.and_then(|row| folder_rows(st).iter().position(|r| *r == row)) {
         st.settings_item = i;
@@ -4392,7 +4583,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
                     if selected {
                         help = row_help;
                     }
-                    skin::setting_row(&label, &value, false)
+                    skin::setting_row(&label, &value, row == FolderRow::ExportCore)
                 })
                 .collect();
             (rows, help)
@@ -4828,10 +5019,12 @@ fn settings_input(
                 Some(BindRow::Profile | BindRow::Device)
             ),
             None => {
-                !matches!(
+(                !matches!(
                     current_page(st),
                     SettingsPage::Folders | SettingsPage::GetShaders | SettingsPage::Systems
-                ) && settings_sub_page(st, st.settings_item).is_none()
+                ) && settings_sub_page(st, st.settings_item).is_none())
+                    || (current_page(st) == SettingsPage::Folders
+                        && folder_rows(st).get(st.settings_item) == Some(&FolderRow::ExportCore))
             }
         };
         // Side by side, arrows cross between a system's options and its
@@ -5015,7 +5208,11 @@ fn settings_input(
                 None if current_page(st) == SettingsPage::Folders => {
                     if let Some(row) = folder_rows(st).get(i).copied() {
                         st.settings_item = i;
-                        change_folder_row(st, row);
+                        if row == FolderRow::ExportCore {
+                            step_export_core(st, forward);
+                        } else {
+                            change_folder_row(st, row);
+                        }
                     }
                 }
                 None if current_page(st) == SettingsPage::GetShaders => {

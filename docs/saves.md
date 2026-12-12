@@ -24,6 +24,24 @@ the game's own save.
 
 ## Moving saves to and from RetroArch
 
+Settings › Folders has three rows for it, the only way on Android:
+
+- **Import saves from RetroArch:** pick RetroArch's saves folder, or one
+  core's folder in it. A newer Tessera save is kept (the command line's
+  `--replace-newer` isn't offered here).
+- **RetroArch core:** the core Export writes for.
+- **Export saves for RetroArch:** pick the folder to write into, such as
+  `RetroArch/saves/mGBA`.
+
+On Android the folder comes from the system's picker, which opens at
+`RetroArch/saves`. Tessera gets write access to that folder for the
+one import or export, and doesn't keep it or add it to the game folders.
+Import is refused while a game is running, since it could replace that
+game's save. The row's help says what happened, and the log has a line
+per save.
+
+On desktop there are also commands:
+
 ```
 tessera import-saves <RetroArch saves folder> [--core <core>] [--replace-newer] [--dry-run]
 tessera export-saves <folder> --core <core> [--dry-run]

@@ -26,11 +26,16 @@ import java.util.Set;
 public class TesseraActivity extends NativeActivity {
     private static final String TAG = "tessera";
     private static final int PICK_FOLDER = 1;
+    private static final int PICK_SAVE_FOLDER = 2;
 
     /** Bumped whenever the game folders may have changed: a folder was
      *  picked, or the app came back to the screen (files may have been
      *  copied meanwhile). Read from Rust's threads. */
     private volatile int foldersVersion;
+
+    /** The folder picked with pickSaveFolder, as "tree uri\tdocument id",
+     *  until Rust takes it with takeSaveFolder. */
+    private volatile String savePicked;
 
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
@@ -122,6 +127,14 @@ public class TesseraActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_SAVE_FOLDER) {
+            Uri tree = data == null ? null : data.getData();
+            if (resultCode == RESULT_OK && tree != null) {
+                Log.i(TAG, "saves folder picked: " + tree);
+                savePicked = tree + "\t" + DocumentsContract.getTreeDocumentId(tree);
+            }
+            return;
+        }
         if (requestCode != PICK_FOLDER) {
             return;
         }
@@ -280,6 +293,81 @@ public class TesseraActivity extends NativeActivity {
             return pfd == null ? -1 : pfd.detachFd();
         } catch (Exception e) {
             Log.w(TAG, "cannot open " + uri + ": " + e);
+            return -1;
+        }
+    }
+
+    // --- Another emulator's saves folder, for importing and exporting ------
+    //
+    // Picked for one import or export, with write access, and not kept: it
+    // isn't a game folder. The grant lasts while the app runs.
+
+    /** Show the system's folder picker for a saves folder, starting at
+     *  RetroArch's. The answer is kept for takeSaveFolder. */
+    public void pickSaveFolder() {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents", "primary:RetroArch/saves"));
+            }
+            try {
+                startActivityForResult(intent, PICK_SAVE_FOLDER);
+            } catch (ActivityNotFoundException e) {
+                Log.w(TAG, "no folder picker: " + e);
+            }
+        });
+    }
+
+    /** The saves folder picked since the last call, as "tree uri\tdocument
+     *  id"; empty if none. */
+    public String takeSaveFolder() {
+        String picked = savePicked;
+        savePicked = null;
+        return picked == null ? "" : picked;
+    }
+
+    /** The files in a saves folder and in the folders directly in it, as
+     *  listFiles gives them. */
+    public String listSaveFolder(String tree) {
+        StringBuilder out = new StringBuilder();
+        Uri uri = Uri.parse(tree);
+        walk(uri, DocumentsContract.getTreeDocumentId(uri), "", 1, new HashSet<>(), new HashSet<>(), out);
+        return out.toString();
+    }
+
+    /** A file descriptor for writing `name` directly in the saves folder
+     *  `tree`, made empty first (made, if there's no file of that name),
+     *  which the caller owns and closes; -1 if it can't be. */
+    public int createFile(String tree, String name) {
+        try {
+            Uri uri = Uri.parse(tree);
+            String dir = DocumentsContract.getTreeDocumentId(uri);
+            Uri doc = null;
+            String[] columns = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME};
+            try (Cursor c = getContentResolver().query(
+                    DocumentsContract.buildChildDocumentsUriUsingTree(uri, dir), columns, null, null, null)) {
+                while (c != null && c.moveToNext()) {
+                    if (name.equals(c.getString(1))) {
+                        doc = DocumentsContract.buildDocumentUriUsingTree(uri, c.getString(0));
+                        break;
+                    }
+                }
+            }
+            if (doc == null) {
+                doc = DocumentsContract.createDocument(getContentResolver(),
+                        DocumentsContract.buildDocumentUriUsingTree(uri, dir), "application/octet-stream", name);
+            }
+            if (doc == null) {
+                return -1;
+            }
+            try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(doc, "wt")) {
+                return pfd == null ? -1 : pfd.detachFd();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "cannot write " + name + " in " + tree + ": " + e);
             return -1;
         }
     }
