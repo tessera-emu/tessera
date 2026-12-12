@@ -122,6 +122,12 @@ impl Browse {
         (self.filter + 1) % self.systems.len().max(1)
     }
 
+    /// The filter before this one, wrapping to the last.
+    pub fn prev_filter(&self) -> usize {
+        let n = self.systems.len().max(1);
+        (self.filter + n - 1) % n
+    }
+
     /// Where a jump by letter from shown game `from` lands: forward, the
     /// first game of the next letter; back, the first of this letter, or of
     /// the one before when already there. Digits and symbols count as one
@@ -227,6 +233,9 @@ mod tests {
         b.filter = b.next_filter();
         b.refresh(&entries, &Played::default());
         assert_eq!(b.filter, 0, "round to All");
+        assert_eq!(b.prev_filter(), 2, "back round to the last");
+        b.filter = 2;
+        assert_eq!(b.prev_filter(), 1);
     }
 
     #[test]
