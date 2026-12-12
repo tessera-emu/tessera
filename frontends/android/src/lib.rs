@@ -100,6 +100,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         // Games come from the picked folders.
         pick_file: None,
         pick_folder: None,
+        pick_save_folder: Some(Box::new(folders::SafSavePicker::new(app.clone()))),
         window: None,
     })
 }

@@ -80,6 +80,7 @@ fn main() -> Result<()> {
         audio,
         pick_file: Some(Box::new(pick_game_file)),
         pick_folder: Some(Box::new(|title: &str| rfd::FileDialog::new().set_title(title).pick_folder())),
+        pick_save_folder: None,
         window: Some(Box::new(window::WinitWindow)),
     })
 }
