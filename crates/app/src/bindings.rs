@@ -14,6 +14,9 @@ use tessera_session::{Action, Config, default_bindings};
 
 /// How long a capture waits for the first press before giving up.
 pub const CAPTURE_WAIT: Duration = Duration::from_secs(5);
+/// Holding one button (or key) this long, alone, cancels a capture: a
+/// controller has no Esc, and any of its buttons can be a binding.
+pub const CAPTURE_HOLD: Duration = Duration::from_secs(2);
 
 /// One rebindable row: the action and what to call it.
 #[derive(Clone, Debug, PartialEq)]
@@ -300,6 +303,8 @@ pub struct Capture {
     ignore: HashSet<String>,
     /// What's been pressed since, in order.
     pressed: Vec<String>,
+    /// When the first of them went down.
+    first_at: Option<Instant>,
 }
 
 /// How a capture ended.
@@ -318,6 +323,7 @@ impl Capture {
             started: now,
             ignore: held.into_iter().map(str::to_string).collect(),
             pressed: Vec::new(),
+            first_at: None,
         }
     }
 
@@ -349,7 +355,14 @@ impl Capture {
                     return Some(Captured::Canceled);
                 }
                 self.pressed.push(code.to_string());
+                self.first_at.get_or_insert(now);
             }
+        }
+        // One button held alone, long enough: a way out with a controller.
+        if self.pressed.len() == 1
+            && self.first_at.is_some_and(|t| now - t >= CAPTURE_HOLD)
+        {
+            return Some(Captured::Canceled);
         }
         if !self.pressed.is_empty() && !self.pressed.iter().any(|p| held.contains(&p.as_str())) {
             return Some(Captured::Bound(self.pressed.join("+")));
@@ -486,6 +499,20 @@ mod tests {
         assert_eq!(
             cap.update(["Key:Escape"], at(100)),
             Some(Captured::Canceled)
+        );
+
+        // One button held for 2 s backs out; a combo held as long still binds.
+        let mut cap = Capture::new(0, [], t0);
+        assert_eq!(cap.update(["Pad:East"], at(100)), None);
+        assert_eq!(cap.update(["Pad:East"], at(2000)), None);
+        assert_eq!(cap.update(["Pad:East"], at(2100)), Some(Captured::Canceled));
+        let mut cap = Capture::new(0, [], t0);
+        assert_eq!(cap.update(["Pad:Back"], at(100)), None);
+        assert_eq!(cap.update(["Pad:Back", "Pad:North"], at(500)), None);
+        assert_eq!(cap.update(["Pad:Back", "Pad:North"], at(3000)), None);
+        assert_eq!(
+            cap.update([], at(3100)),
+            Some(Captured::Bound("Pad:Back+Pad:North".into()))
         );
     }
 }

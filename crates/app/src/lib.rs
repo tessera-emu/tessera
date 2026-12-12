@@ -1628,9 +1628,12 @@ fn library_input(
             LibraryView::List => LibraryView::Grid,
         }));
     }
-    if fresh("Pad:West") || fresh("Key:F") {
-        let next = st.browse.next_filter();
-        events.push(LibraryEvent::System(next));
+    // X or F steps to the next filter; LT or Shift+F back to the one before.
+    let shift = frame.codes.iter().any(|c| c == "Key:Left Shift" || c == "Key:Right Shift");
+    if fresh("Pad:LeftTrigger") || (shift && fresh("Key:F")) {
+        events.push(LibraryEvent::System(st.browse.prev_filter()));
+    } else if fresh("Pad:West") || fresh("Key:F") {
+        events.push(LibraryEvent::System(st.browse.next_filter()));
     }
     if fresh("Pad:North") || fresh("Key:/") {
         events.push(LibraryEvent::Search);
@@ -4525,7 +4528,7 @@ fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (Strin
                 Some(cap) => format!(
                     "Press a key to change {}'s keyboard binding, or a controller button to \
                      change the controller's; the other one stays. Two together make a combo. \
-                     Esc cancels; so does pressing nothing for {} s.",
+                     Esc or holding a button for 2 s cancels; so does pressing nothing for {} s.",
                     row.label,
                     cap.seconds_left(now)
                 ),
