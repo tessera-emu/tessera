@@ -8,23 +8,9 @@ zlib license), dmg-acid2 (Matt Currie, MIT) and made-up test entries
 
 ## The screenshots
 
-Desktop, 1280×720:
-
-| File | Screen |
-|---|---|
-| `01-library-grid.png` | Library, grid view: search, filter chips, cards with box art or the title screen |
-| `02-library-list.png` | Library, list view |
-| `03-playing.png` | A game playing (libbet's title screen) |
-| `04-pause-menu.png` | Pause menu over the dimmed game |
-| `05-playing-fps-counter.png` | In game, with the frame-rate counter on |
-| `06-load-state.png` | Save slots, with pictures of where each was saved |
-| `07-settings-general.png` … `12-settings-hotkeys.png` | Settings: General, Video, Audio, Game Boy, Controls, Hotkeys |
-
-Android handheld (Retroid Pocket, 1920×1080):
-
-| File | Screen |
-|---|---|
-| `13-android-hotkeys.png` | Settings, Hotkeys page, showing controller bindings only |
+The screenshots of the 3.4 skin were removed once the new design was built;
+they are in the git history (`git show ea5e56a:docs/design/screenshots/`).
+Screenshots of the current app are in [`docs/images/ui/`](../images/ui/).
 
 ## Things to know before designing
 

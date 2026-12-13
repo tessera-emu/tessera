@@ -843,12 +843,32 @@ component SettingsColumn inherits Rectangle {
 // The TV's top bar (TvHome.dc.html): Tessera, the Home / Systems / All
 // games tabs and the search and settings buttons, sized by `u` (the
 // window's width over 1920 px). The TV home and the systems share it.
+// A bumper's glyph beside the TV bar's tabs, in the controller in use's
+// names (L / R on a Nintendo pad, PgUp / PgDn on a keyboard).
+component TvBumper inherits Rectangle {
+    in property <float> u;
+    in property <string> button;
+    height: 44px * u;
+    width: max(self.height, bumper-text.preferred-width + 24px * u);
+    border-radius: self.height / 2;
+    background: Theme.glyph;
+    bumper-text := Text {
+        text: Glyphs.name(root.button, "");
+        color: Theme.glyph-text;
+        font-size: 22px * root.u;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+}
+
+// The bar at the top of the TV layout's screens: Home, Systems and All
+// games, with the bumpers that step along it at either end. `focused`
+// while the caret is in it (`nav-row` 2): its tab gets the focus ring.
 component TvBar inherits HorizontalLayout {
     in property <float> u;
-    in property <int> current;   // 0 Home, 1 Systems
-    callback home;
-    callback systems;
-    callback all-games;
+    in property <int> current;   // 0 Home, 1 Systems (a system's games too), 2 All games
+    in property <bool> focused;
+    callback tab(int);
     callback search;
     callback settings;
     height: 80px * u;
@@ -871,26 +891,24 @@ component TvBar inherits HorizontalLayout {
     HorizontalLayout {
         horizontal-stretch: 0;
         spacing: 12px * root.u;
+        TvBumper { u: root.u; button: "LB"; y: (parent.height - self.height) / 2; }
         for tab[i] in ["Home", "Systems", "All games"] : Rectangle {
             y: (parent.height - self.height) / 2;
             height: 64px * root.u;
             width: tv-tab-text.preferred-width + 56px * root.u;
             border-radius: self.height / 2;
             background: i == root.current ? Theme.text : transparent;
+            border-width: root.focused && i == root.current ? Theme.ring-width : 0px;
+            border-color: Theme.focus;
             tv-tab-text := Text {
                 text: tab;
                 color: i == root.current ? Theme.base : Theme.help;
                 font-size: 34px * root.u;
                 font-weight: i == root.current ? 700 : 600;
             }
-            TouchArea {
-                clicked => {
-                    if (i == 0) { root.home(); }
-                    if (i == 1) { root.systems(); }
-                    if (i == 2) { root.all-games(); }
-                }
-            }
+            TouchArea { clicked => { root.tab(i); } }
         }
+        TvBumper { u: root.u; button: "RB"; y: (parent.height - self.height) / 2; }
     }
     Rectangle { horizontal-stretch: 1; }
     for b[i] in ["search", "sliders"] : Rectangle {
@@ -950,6 +968,8 @@ export component App inherits Window {
     in property <[Game]> tv-games;            // the TV home: the games played last, `detail` "Played 2 days ago"
     in property <int> tv-item;                // the one in focus
     callback tv-clicked(int);                 // a game of the row tapped, or -1 for Systems
+    callback tv-tab-clicked(int);             // a tab of the TV bar tapped: 0 Home, 1 Systems, 2 All games
+    in property <int> nav-row;                // TV: where the caret is: 0 the screen, 1 its tabs, 2 the bar
     in property <int> search-key;             // the search screen's on-screen key in focus (-1 while a result has it)
     in property <int> search-result: -1;      // the search result in focus, or -1 while the keys have it
     in property <int> search-first;           // the first result the row shows: it scrolls to keep search-result in view
@@ -1294,8 +1314,8 @@ export component App inherits Window {
             alignment: start;
             TvBar {
                 u: u;
-                systems => { root.tv-clicked(-1); }
-                all-games => { root.all-games-clicked(); }
+                focused: nav-row == 2;
+                tab(i) => { root.tv-tab-clicked(i); }
                 search => { root.search-clicked(); }
                 settings => { root.settings-clicked(); }
             }
@@ -1369,7 +1389,7 @@ export component App inherits Window {
                     y: 14px * u;
                     width: 300px * u;
                     height: 280px * u * 0.9 + 70px * u;
-                    selected: i == tv-item;
+                    selected: i == tv-item && nav-row == 0;
                     VerticalLayout {
                         padding: 10px * u;
                         Rectangle {
@@ -1426,8 +1446,8 @@ export component App inherits Window {
                 u: tv-u;
                 padding-right: 0;
                 current: 1;
-                home => { root.back-clicked(); }
-                all-games => { root.all-games-clicked(); }
+                focused: nav-row == 2;
+                tab(i) => { root.tv-tab-clicked(i); }
                 search => { root.all-games-clicked(); root.search-clicked(); }
                 settings => { root.settings-clicked(); }
             }
@@ -1435,6 +1455,7 @@ export component App inherits Window {
                 height: 44px * Theme.scale;
                 options: makers;
                 selected: maker;
+                focused: nav-row == 1;
                 picked(i) => { root.maker-clicked(i); }
             }
             if Theme.form-factor != 2 : HorizontalLayout {
@@ -1556,7 +1577,7 @@ export component App inherits Window {
                     y: 10px;
                     width: strip.card-w;
                     height: strip.art-h + (root.hh ? 74px : 66px);
-                    selected: i == system-item;
+                    selected: i == system-item && (Theme.form-factor != 2 || nav-row == 0);
                     VerticalLayout {
                         padding: 8px;
                         padding-bottom: 10px;
@@ -1589,8 +1610,10 @@ export component App inherits Window {
             width: parent.width - 2 * root.lib-pad;
             height: 52px;
             Hint { button: "A"; label: "Open"; }
-            Hint { button: "LB / RB"; label: "Maker"; }
-            Hint { button: "X"; key: "F"; label: "All games"; }
+            // On TV the bumpers step along the bar, which shows them; the
+            // triggers step the makers, and RB goes to All games.
+            Hint { button: Theme.form-factor == 2 ? "L2 / R2" : "LB / RB"; label: "Maker"; }
+            if Theme.form-factor != 2 : Hint { button: "X"; key: "F"; label: "All games"; }
             Hint { button: "Y"; key: "/"; label: "Search"; }
             // O is a key: its hint shows only to the keyboard.
             if can-open-files && !root.lib-compact && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
@@ -1605,12 +1628,63 @@ export component App inherits Window {
         property <bool> one-system: library-system != "";
         background: Theme.background;
         VerticalLayout {
+            // Placed, so the TV bar's scale doesn't size the screen.
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
             padding-left: root.lib-pad;
             padding-right: root.lib-pad;
             padding-top: root.lib-compact ? 16px : 24px;
             padding-bottom: 20px;
             spacing: 16px;
-            if parent.one-system : HorizontalLayout {
+            // On TV: the bar, Systems lit for a system's games; then the
+            // system, and the filters as tabs.
+            if Theme.form-factor == 2 : TvBar {
+                u: root.width / 1920px;
+                padding-right: 0;
+                current: library-system != "" ? 1 : 2;
+                focused: nav-row == 2;
+                tab(i) => { root.tv-tab-clicked(i); }
+                search => { root.search-clicked(); }
+                settings => { root.settings-clicked(); }
+            }
+            if Theme.form-factor == 2 && library-system != "" : HorizontalLayout {
+                height: 44px;
+                spacing: 14px;
+                alignment: start;
+                Placeholder {
+                    width: 40px;
+                    height: 40px;
+                    y: 2px;
+                    border-radius: 10px;
+                    hue: Theme.system-hue(Theme.system-code(library-system));
+                    label: Theme.system-code(library-system);
+                    icon: Theme.system-icon(library-system);
+                    label-size: 14px;
+                    label-lightness: 66%;
+                }
+                Text {
+                    text: library-system;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-weight: 700;
+                    font-size: 28px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: library-system-detail;
+                    color: Theme.muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+            }
+            if Theme.form-factor == 2 : Tabs {
+                options: systems;
+                selected: system-filter;
+                focused: nav-row == 1;
+                picked(i) => { root.system-clicked(i); }
+            }
+            if parent.one-system && Theme.form-factor != 2 : HorizontalLayout {
                 height: 44px;
                 spacing: 18px;
                 Button { label: root.lib-compact ? "" : "Systems"; icon: "chevron-left"; clicked => { root.back-clicked(); } }
@@ -1645,12 +1719,12 @@ export component App inherits Window {
                 Button { icon: library-view == 0 ? "list" : "grid"; clicked => { root.view-clicked(library-view == 0 ? 1 : 0); } }
                 if !root.lib-compact : Button { icon: "sliders"; clicked => { root.settings-clicked(); } }
             }
-            if parent.one-system : Tabs {
+            if parent.one-system && Theme.form-factor != 2 : Tabs {
                 options: systems;
                 selected: system-filter;
                 picked(i) => { root.system-clicked(i); }
             }
-            if !parent.one-system : HorizontalLayout {
+            if !parent.one-system && Theme.form-factor != 2 : HorizontalLayout {
                 height: 44px;
                 spacing: root.lib-compact ? 12px : 20px;
                 HorizontalLayout {
@@ -1750,7 +1824,7 @@ export component App inherits Window {
                 }
                 LibraryButton { icon: "gear"; clicked => { root.settings-clicked(); } }
             }
-            if !parent.one-system : HorizontalLayout {
+            if !parent.one-system && Theme.form-factor != 2 : HorizontalLayout {
                 height: 36px;
                 spacing: 10px;
                 alignment: start;
@@ -1807,7 +1881,7 @@ export component App inherits Window {
                             height: parent.height - 10px;
                             game: games[r];
                             purple: library-system != "";
-                            selected: r == root.selected;
+                            selected: r == root.selected && (Theme.form-factor != 2 || nav-row == 0);
                             clicked => { root.tile-clicked(r); }
                         }
                         if library-view != 1 : Rectangle {
@@ -1822,7 +1896,7 @@ export component App inherits Window {
                                 purple: library-system != "";
                                 monogram: games[i].monogram;
                                 index: i;
-                                selected: i == root.selected;
+                                selected: i == root.selected && (Theme.form-factor != 2 || nav-row == 0);
                                 clicked => { root.tile-clicked(i); }
                             }
                         }
@@ -1843,13 +1917,13 @@ export component App inherits Window {
                 if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 // With no games there are no systems (or TV home) to go back to.
                 // With search results showing, B clears them first.
-                if library-back || search != "" : Hint { button: "B"; label: search != "" ? "Clear search" : Theme.form-factor == 2 ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if library-back || search != "" : Hint { button: "B"; label: search != "" ? "Clear search" : Theme.form-factor == 2 && library-system == "" ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 Hint { button: "Y"; key: "/"; label: "Search"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 // Only what does something: no filter choices or games, no hint.
-                if systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if systems.length > 1 && Theme.form-factor != 2 : Hint { button: "X"; key: "F"; label: "System"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if games.length > 0 && !root.lib-compact && !root.hh : Hint { button: "L / R"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if games.length > 0 && !root.lib-compact : Hint { button: "R2"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact && !root.hh : Hint { button: Theme.form-factor == 2 ? "L2 / R2" : "L / R"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+                if games.length > 0 && !root.lib-compact : Hint { button: Theme.form-factor == 2 ? "X" : "R2"; key: "Space"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if !root.lib-compact : Hint { button: "Start"; key: "S"; label: "Settings"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
                 // The key to the color mark on Game Boy games that also play in color.

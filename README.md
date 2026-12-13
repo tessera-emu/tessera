@@ -12,6 +12,8 @@ the PS3 and Xbox 360.
 > app, one Slint UI for desktop and Android, then Game Boy Color. See the
 > [roadmap](docs/ROADMAP.md).
 
+![Tessera's Systems screen: the Game Boy and Game Boy Color, with the Home, Systems and All games bar along the top](docs/images/ui/02-systems.png)
+
 | dmg-acid2 (pixel-perfect against the reference) | Libbet and the Magic Floor |
 |---|---|
 | ![dmg-acid2 test ROM rendered by Tessera](docs/images/dmg-acid2.png) | ![Libbet and the Magic Floor running in Tessera](docs/images/libbet.png) |

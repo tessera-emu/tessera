@@ -66,7 +66,7 @@ export global Glyphs {
             : xbox(button)
     }
     pure function xbox(b: string) -> string {
-        b == "R2" ? "RT" : b == "L2" ? "LT" : b == "L / R" ? "LB / RB"
+        b == "R2" ? "RT" : b == "L2" ? "LT" : b == "L2 / R2" ? "LT / RT" : b == "L / R" ? "LB / RB"
             : b == "L3" ? "LS" : b == "R3" ? "RS" : b == "Menu" ? "Guide" : b
     }
     pure function playstation(b: string) -> string {
@@ -76,14 +76,14 @@ export global Glyphs {
     }
     pure function nintendo(b: string) -> string {
         b == "A" ? "B" : b == "B" ? "A" : b == "X" ? "Y" : b == "Y" ? "X"
-            : b == "LB / RB" ? "L / R" : b == "LB" ? "L" : b == "RB" ? "R" : b == "R2" ? "ZR" : b == "L2" ? "ZL"
+            : b == "LB / RB" ? "L / R" : b == "LB" ? "L" : b == "RB" ? "R" : b == "R2" ? "ZR" : b == "L2" ? "ZL" : b == "L2 / R2" ? "ZL / ZR"
             : b == "L3" ? "LS" : b == "R3" ? "RS"
             : b == "Select" ? "−" : b == "Start" ? "+" : b == "Menu" ? "Home" : b
     }
     pure function keyboard(b: string) -> string {
         b == "A" ? "Enter" : b == "B" ? "Esc"
             : b == "LB / RB" || b == "L / R" ? "PgUp / PgDn" : b == "LB" ? "PgUp" : b == "RB" ? "PgDn"
-            : b == "R2" ? "Space" : b == "Select" ? "V" : b == "‹ ›" ? "← →" : b == "Up / Down" ? "↑ ↓"
+            : b == "R2" ? "Space" : b == "L2 / R2" ? "[ / ]" : b == "Select" ? "V" : b == "‹ ›" ? "← →" : b == "Up / Down" ? "↑ ↓"
             : b == "Menu" ? "Esc" : b
     }
 }
@@ -490,6 +490,9 @@ export component Card inherits Rectangle {
 export component Tabs inherits Rectangle {
     in property <[string]> options;
     in property <int> selected;
+    // The caret is in the row (the TV layout's `nav-row`): the selected tab
+    // gets the focus ring.
+    in property <bool> focused;
     callback picked(int);
     // 6 px on TV; handhelds get the board's 6 px at 1.5×.
     property <length> underline: Theme.form-factor == 2 ? 6px : Theme.form-factor == 1 ? 4px : 3px;
@@ -503,6 +506,16 @@ export component Tabs inherits Rectangle {
         alignment: start;
         spacing: 28px * Theme.scale;
         for option[i] in root.options : Rectangle {
+            // A pill around the text, centered on it as the text is on the tab.
+            Rectangle {
+                x: -12px * Theme.scale;
+                width: parent.width + 24px * Theme.scale;
+                height: 30px * Theme.scale;
+                y: (parent.height - self.height) / 2;
+                border-radius: self.height / 2;
+                border-width: root.focused && i == root.selected ? Theme.ring-width : 0px;
+                border-color: Theme.focus;
+            }
             Text {
                 text: option;
                 color: i == root.selected ? Theme.text : Theme.muted;

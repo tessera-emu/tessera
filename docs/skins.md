@@ -186,7 +186,7 @@ to slot 2"), `pause` for "Paused", or empty.
 |---|---|---|---|
 | `columns` | `int` | no | How many games fit in a row of the library grid, so Up and Down move by a row. Without it, the library moves as a single column. A skin with a list view sets it to 1 when `library-view` is 1. |
 | `home` | `string` | no | Read: where Tessera opens and where B goes back to. `"systems"` (the default) opens on the systems; `"library"` opens on every game, and B in the library has nowhere further back. |
-| `library-back` | `bool` | no | B in the library goes somewhere: to the systems, or the TV home on a TV. False when there are no games (nothing to go back to), so the skin hides that hint. |
+| `library-back` | `bool` | no | B in the library goes somewhere: to the systems, or from every game to the TV home in the TV layout. False when there are no games (nothing to go back to), so the skin hides that hint. |
 | `system-cards` | `[SystemCard]` | no | The systems screen's systems under the chosen maker tab: `struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }` ("Game Boy", "GB", "Nintendo", "1038 games", and pictures of up to three games played on it last). Left and Right move through them, A opens one. |
 | `system-item` | `int` | no | The focused system, shown large above the strip. It starts on the system played last. |
 | `makers` | `[string]` | no | The systems screen's tabs: "All", each maker in the library, and "Recently played" once anything has been played. LB / RB switch. |
@@ -195,9 +195,11 @@ to slot 2"), `pause` for "Paused", or empty.
 | `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
 | `theme` | `string` | no | General › Theme: `"dark"`, `"light"` or `"system"` (the OS's choice). The built-in skin sets `Theme.light` from it, using Slint's `Palette.color-scheme` for `"system"`. |
 | `system-counts` | `[int]` | no | How many games each of `systems` holds (ignoring the search), for a sidebar's counts. |
-| `tv-games` | `[Game]` | no | The TV home's row (`screen` 6): the games played last, the last first, each with `detail` "Played 2 days ago". Tessera opens on it when the layout is TV and something has been played; B on the systems or the library comes back to it. |
-| `tv-item` | `int` | no | The one in focus: Left and Right move, A plays it, LB goes to the systems, RB to every game, Y searches, Start (or S on a keyboard) opens the settings. |
-| `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped, or `-1` for its Systems tab. |
+| `tv-games` | `[Game]` | no | The TV home's row (`screen` 6): the games played last, the last first, each with `detail` "Played 2 days ago". Tessera opens on it in the TV layout (the one Automatic picks everywhere but on a small 4:3 screen); B on the systems or every game comes back to it, and B in a system's games goes to the systems. |
+| `tv-item` | `int` | no | The one in focus: Left and Right move, A plays it, Up goes to the bar, Y searches, Start (or S on a keyboard) opens the settings. |
+| `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped (`-1` for its Systems tab still works, from before `tv-tab-clicked`). |
+| `tv-tab-clicked(int)` | callback | no | A tab of the TV layout's bar was tapped: `0` Home, `1` Systems, `2` All games. The bar is on all three screens; a system's games are under Systems. |
+| `nav-row` | `int` | no | In the TV layout, where the caret is: `0` the screen (its games or systems), `1` its tab row (the systems' makers, the library's filters), `2` the bar. Up from the top of the screen goes into the tab row, then the bar; Down comes back. LB and RB step along the bar from anywhere (PgUp and PgDn on a keyboard); LT and RT step the makers on the systems and jump by letter in the library (`[` and `]`), and X marks a favorite. Draw the focus ring in the row it names, and not on the screen's selection while it's 1 or 2. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done; -1 while a result has the focus. |
 | `search-result` | `int` | no | The search result in focus, an index into `games`, or -1 while the keys (or the system's keyboard) have it. Up from the top row of keys moves into the results; Left and Right move, A plays, Down or B goes back. |
 | `search-first` | `int` | no | The first result the search screen's row shows: 0 until `search-result` passes the last card, then it scrolls to keep it in view. Tessera counts 7 cards, 4 on 4:3. |
@@ -297,11 +299,10 @@ Two more files work the same way:
   "TESSERA").
 
 Tessera sets `Theme.form-factor` while the skin runs: 0 desktop, 1 handheld,
-2 TV, 3 4:3. It follows the window (a small landscape window near 4:3 is 4:3;
-Android is handheld) unless Settings › General › Layout picks TV or 4:3,
-or `layout = "desktop"` or `"handheld"` under `[general]` in `config.toml`
-says otherwise. The ring width,
-lift, underline, TV safe area and `Button`'s round TV icons follow it.
+2 TV, 3 4:3. It's TV, on desktops and handhelds too, but for a small
+landscape window near 4:3 (4:3) and a phone held upright (handheld), unless
+Settings › General › Layout picks TV or 4:3, or `layout = "desktop"` or
+`"handheld"` under `[general]` in `config.toml` says otherwise. The lift, underline, TV safe area and `Button`'s round TV icons follow it.
 
 It sets `Theme.glyphs` to whose button names the hints use: `"xbox"`,
 `"playstation"` or `"nintendo"` for the controller pressed last (by its
