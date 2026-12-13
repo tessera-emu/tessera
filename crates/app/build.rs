@@ -1,5 +1,6 @@
 //! Embed the bundled shaders (`shaders/`) in the app: a list of every file
 //! with its bytes, and a hash of them all that says when the set changed.
+//! Also note the git commit the app is built from, for About.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -58,4 +59,38 @@ fn main() {
     );
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("bundled_shaders.rs");
     std::fs::write(out, code).unwrap();
+    commit();
+}
+
+/// `TESSERA_COMMIT` (the short hash, with "+" for uncommitted changes) and
+/// `TESSERA_COMMIT_DATE` (YYYY-MM-DD), empty outside a git checkout.
+fn commit() {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+    let mut hash = git(&["rev-parse", "--short=7", "HEAD"]);
+    let date = git(&["log", "-1", "--format=%cs"]);
+    if !hash.is_empty() && !git(&["status", "--porcelain", "--untracked-files=no"]).is_empty() {
+        hash.push('+');
+    }
+    println!("cargo:rustc-env=TESSERA_COMMIT={hash}");
+    println!("cargo:rustc-env=TESSERA_COMMIT_DATE={date}");
+    // Again when HEAD moves or the branch it's on does.
+    let dir = git(&["rev-parse", "--absolute-git-dir"]);
+    if !dir.is_empty() {
+        let dir = Path::new(&dir);
+        println!("cargo:rerun-if-changed={}", dir.join("HEAD").display());
+        println!("cargo:rerun-if-changed={}", dir.join("index").display());
+        let head = git(&["symbolic-ref", "-q", "HEAD"]);
+        if !head.is_empty() {
+            println!("cargo:rerun-if-changed={}", dir.join(head).display());
+        }
+    }
 }

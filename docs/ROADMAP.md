@@ -200,6 +200,7 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [x] Where Open file goes on handhelds and TV: nowhere, since a controller can't use the system's file dialog, and the library starts games there (decided 2026-12-12; Borderless window stays hidden there too). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
 - [x] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
 - [x] Settings › Button names: pick Xbox, PlayStation or Nintendo names when Automatic guesses wrong (a page of drawn controllers, 2026-12-10)
+- [x] Settings › About: the version and the commit it was built from, when, the license, where the source is, and the fonts; the version also sits in a corner of the TV home (2026-12-12)
 - [x] System icons: each system drawn as its console or its controller (General › System icons), on the systems screen, Settings › Systems and the Library skin's sidebar; one-color SVGs by ES-DE folder name in `crates/app/systems`, drawn for 12 systems so far; a folder skin can bring its own (2026-12-11)
 
 Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes with `prototypes/` at the start of Phase 6.

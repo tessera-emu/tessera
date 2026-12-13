@@ -4,6 +4,7 @@ description = "The Tessera app: library, menus and skins on Slint, shared by the
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 tessera-core.workspace = true
