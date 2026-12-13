@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=@NAME@
+GenericName=Game emulator
+Comment=Play Game Boy and Game Boy Color games
+Exec=@BIN@ %f
+Icon=@APP_ID@
+Terminal=false
+Categories=Game;Emulator;
+Keywords=emulator;Game Boy;Game Boy Color;GB;GBC;retro;
+MimeType=application/x-gameboy-rom;application/x-gameboy-color-rom;
+StartupWMClass=@APP_ID@
+StartupNotify=true
+PrefersNonDefaultGPU=true

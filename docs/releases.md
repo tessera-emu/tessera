@@ -60,16 +60,16 @@ channel:
 - `.icns` (macOS, on Apple's grid: the square 824 of 1024 px; written by
   the tool itself, so no Mac is needed)
 - Android: launcher PNGs per density
-- Later, with step 2: an Android adaptive icon (the tiles as the
-  foreground, the dark square as the background, with the ring on the
-  background so masks keep it), and a one-color themed icon for Android 13+
+- Android's adaptive icon: the tiles as the foreground, the dark square
+  with the ring (a circle, so every mask shape keeps it) as the
+  background, and the tiles in one color for Android 13's themed icons
 - a scalable SVG (Linux `scalable/apps`)
 
 The outputs are committed (`assets/icons/<channel>/…`), so a local build
 needs nothing extra, and CI checks they match the SVG
-(`cargo run -p tessera-icons -- --check`). Step 1 below is done: the
-`.exe`, the window and the APK use their channel's icon, and About says
-Beta or Dev.
+(`cargo run -p tessera-icons -- --check`). Steps 1 and 2 below are done: the
+`.exe`, the window and the APK use their channel's icon (adaptive on
+Android), and About says Beta or Dev.
 
 ## What each platform needs
 
@@ -221,7 +221,25 @@ KDE and the rest, on X11 and Wayland:
 2. **Native fit:** no console on Windows, version resource and
    AppUserModelID; the Linux app id, desktop entry, hicolor icons and
    metainfo; the macOS bundle layout and Info.plist; Android ids, icons
-   and versionCode.
+   and versionCode. Done (2026-12-13):
+   - Windows: release builds have no console (`import-saves`,
+     `export-saves` and `bench` attach to the terminal they run from); the
+     `.exe` carries a version resource with the channel's name and a
+     manifest; the taskbar id is set at start.
+   - Linux: the window carries the channel's app id (Wayland `app_id`, X11
+     `WM_CLASS`). `packaging/stage.sh linux` lays out the command
+     (`tessera`, `tessera-beta`, `tessera-dev`), the desktop entry, hicolor
+     icons and metainfo (`packaging/linux/`), which pass
+     `desktop-file-validate` and `appstreamcli validate`.
+   - Desktop: a game file on the command line starts at once, so the
+     desktop entry's "Open with" works. Not on macOS yet: it hands files
+     to an app through an event winit 0.30 doesn't pass on.
+   - macOS: `packaging/stage.sh macos` makes the `.app` with its
+     `Info.plist` (`packaging/macos/`); not yet tried on a Mac.
+   - Android: the app id, name and icons follow the channel; the icons
+     are adaptive (a round ring, since the launcher picks the mask's
+     shape) with a themed layer; `versionCode` follows the version
+     (`packaging/stage.sh version` prints it).
 3. **The workflow** with the portable formats: Windows zip, macOS
    dmg/zip, Linux AppImage and tar.gz, Android APK; checksums,
    attestations, notes.

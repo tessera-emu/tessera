@@ -94,6 +94,9 @@ pub struct Platform {
     /// Part of a game's title (any case) to start at launch, for hands-off
     /// test runs.
     pub autostart: Option<String>,
+    /// A game file to start at launch: one the system opened Tessera with
+    /// ("Open with", a file given on the command line).
+    pub open: Option<PathBuf>,
     /// Run the benchmark on a made-up library of this many games, then
     /// quit (see [`bench`]). Its library and config replace `folders` and
     /// `paths`; `skin` is measured.
@@ -354,6 +357,8 @@ struct State {
     folders_checked: Instant,
     /// Part of a title to start once the first scan is done (lower case).
     autostart: Option<String>,
+    /// A game file to start once the window is up ([`Platform::open`]).
+    open_at_start: Option<PathBuf>,
     /// The benchmark, while it runs.
     bench: Option<bench::Bench>,
     /// What the library shows: filter, search, and which games pass.
@@ -687,6 +692,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         scan: Some(scan),
         folders_checked: Instant::now(),
         autostart: platform.autostart.map(|s| s.to_lowercase()),
+        open_at_start: platform.open,
         bench,
         browse: Browse::default(),
         pictures: None,
@@ -866,6 +872,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
                         .filter(|_| std::mem::take(&mut s.want_file))
                 };
                 if let Some(path) = pick.and_then(|pick| pick()) {
+                    open_file(&mut st.borrow_mut(), &ui, &path);
+                }
+                // A file Tessera was opened with starts on the first tick.
+                let opened = st.borrow_mut().open_at_start.take();
+                if let Some(path) = opened {
                     open_file(&mut st.borrow_mut(), &ui, &path);
                 }
                 let folder = {
@@ -1357,6 +1368,17 @@ const BUTTON_NAMES: [(ButtonNames, &str, &str, &str); 4] = [
 /// release, `"dev"` for every other build (`TESSERA_CHANNEL` when it was
 /// built; see docs/releases.md).
 pub const CHANNEL: &str = env!("TESSERA_CHANNEL");
+
+/// The app id of this build's channel: what Linux desktops match windows,
+/// menu entries and icons by, and macOS's bundle id. Channels have their
+/// own, so they install side by side.
+pub fn app_id() -> &'static str {
+    match CHANNEL {
+        "stable" => "io.github.tessera_emu.Tessera",
+        "beta" => "io.github.tessera_emu.Tessera.Beta",
+        _ => "io.github.tessera_emu.Tessera.Dev",
+    }
+}
 
 /// The version, the commit it's built from when known, and the channel
 /// unless it's Stable: "0.1.0 (60ecf15) · Dev", with "+" after the hash

@@ -95,6 +95,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         ))),
         paths,
         autostart,
+        open: None,
         bench,
         vsync: Some(vsync::Choreographer::get()),
         input: Box::new(input),

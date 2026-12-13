@@ -44,7 +44,31 @@ $env:JAVA_HOME = $env:JAVA_HOME.TrimEnd('\')
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 $keytool = "$env:JAVA_HOME\bin\keytool.exe"
 
-$package = 'io.github.tessera_emu.tessera'
+# The release channel (TESSERA_CHANNEL, which the Rust build reads too:
+# stable, beta, or dev by default; see docs/releases.md) picks the app id,
+# name and icons, so channels install side by side.
+$channel = if ($env:TESSERA_CHANNEL) { $env:TESSERA_CHANNEL } else { "dev" }
+$package, $label = switch ($channel) {
+    "stable" { 'io.github.tessera_emu.tessera', 'Tessera' }
+    "beta" { 'io.github.tessera_emu.tessera.beta', 'Tessera Beta' }
+    "dev" { 'io.github.tessera_emu.tessera.dev', 'Tessera Dev' }
+    default { throw "TESSERA_CHANNEL is '$channel'; it can be stable, beta or dev" }
+}
+# The activity keeps its Java package whatever the app id.
+$activity = 'io.github.tessera_emu.tessera.TesseraActivity'
+# The version is the workspace's; versionCode always rises, by the rule
+# packaging/stage.sh uses: major, minor and patch in steps of 10^6, 10^4
+# and 10^2, then a beta's number, a release candidate's plus 50, 99 for
+# a release, 0 for dev builds.
+$version = (Select-String -Path "$repo\Cargo.toml" -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$numbers = ($version -split '[-+]')[0]
+$major, $minor, $patch = $numbers.Split('.') | ForEach-Object { [int]$_ }
+$pre = $version.Substring($numbers.Length)
+$step = if ($channel -eq 'stable') { 99 }
+    elseif ($channel -eq 'beta' -and $pre -match '^-beta\.(\d+)$') { [int]$Matches[1] }
+    elseif ($channel -eq 'beta' -and $pre -match '^-rc\.(\d+)$') { 50 + [int]$Matches[1] }
+    else { 0 }
+$versionCode = $major * 1000000 + $minor * 10000 + $patch * 100 + $step
 $lib = 'libtessera_android.so'
 $profile = if ($Release) { 'release' } else { 'debug' }
 $out = "$repo\target\android-app"
@@ -81,16 +105,22 @@ New-Item -ItemType Directory -Force "$out\dex" | Out-Null
 $classes = Get-ChildItem "$out\classes" -Recurse -Filter *.class | ForEach-Object FullName
 & "$buildTools\d8.bat" --release --min-api 29 --lib "$platform\android.jar" --output "$out\dex" $classes
 if ($LASTEXITCODE) { throw "d8 failed" }
-# The launcher icon at every density, in the release channel's colors
-# (TESSERA_CHANNEL, which the Rust build reads too: stable, beta, or dev by
-# default; see docs/releases.md).
-$channel = if ($env:TESSERA_CHANNEL) { $env:TESSERA_CHANNEL } else { "dev" }
-if ($channel -notin "stable", "beta", "dev") { throw "TESSERA_CHANNEL is '$channel'; it can be stable, beta or dev" }
+# The launcher icons in the channel's colors: PNGs at every density and
+# the adaptive icon made of layers.
 Remove-Item -Recurse -Force "$out\res" -ErrorAction SilentlyContinue
 Copy-Item -Recurse "$repo\assets\icons\$channel\android" "$out\res"
 & "$buildTools\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
 if ($LASTEXITCODE) { throw "aapt2 compile failed" }
-& "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$here\AndroidManifest.xml" -I "$platform\android.jar" "$out\res.zip"
+# The manifest with the channel's name and the version; aapt2 renames the
+# package to the app id and keeps the activity's class name whole.
+$manifest = (Get-Content -Raw "$here\AndroidManifest.xml") `
+    -replace 'android:label="Tessera"', "android:label=`"$label`"" `
+    -replace 'android:versionCode="\d+"', "android:versionCode=`"$versionCode`"" `
+    -replace 'android:versionName="[^"]*"', "android:versionName=`"$version`""
+# Without a byte-order mark, which Windows PowerShell's Set-Content adds.
+[IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)
+Write-Host "== $package $version ($versionCode)"
+& "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$out\AndroidManifest.xml" --rename-manifest-package $package -I "$platform\android.jar" "$out\res.zip"
 if ($LASTEXITCODE) { throw "aapt2 link failed" }
 
 # Native libraries must be stored uncompressed, so Android can map them
@@ -134,5 +164,5 @@ Write-Host "== install and start"
 & $adb install -r "$out\tessera.apk"
 if ($LASTEXITCODE) { throw "adb install failed" }
 & $adb logcat -c
-& $adb shell am start -n "$package/.TesseraActivity"
+& $adb shell am start -n "$package/$activity"
 Write-Host "Log: adb logcat -s tessera"

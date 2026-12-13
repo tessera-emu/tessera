@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@APP_ID@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>@NAME@</name>
+  <summary>Play Game Boy and Game Boy Color games</summary>
+  <developer id="io.github.tessera_emu">
+    <name>Tessera contributors</name>
+  </developer>
+  <description>
+    <p>
+      Tessera is a multi-system emulator, starting with the Game Boy and
+      Game Boy Color. It plays every licensed cartridge type, with sound,
+      battery saves, save states, rewind and fast-forward.
+    </p>
+    <ul>
+      <li>A library of your games, with search, favorites and recently played</li>
+      <li>Played with a controller, a keyboard or a touch screen</li>
+      <li>RetroArch shaders, and saves moved to and from RetroArch</li>
+      <li>Skins that change the whole look</li>
+    </ul>
+    <p>Tessera comes with no games.</p>
+  </description>
+  <launchable type="desktop-id">@APP_ID@.desktop</launchable>
+  <url type="homepage">https://github.com/tessera-emu/tessera</url>
+  <url type="bugtracker">https://github.com/tessera-emu/tessera/issues</url>
+  <url type="vcs-browser">https://github.com/tessera-emu/tessera</url>
+  <provides>
+    <binary>@BIN@</binary>
+    <mediatype>application/x-gameboy-rom</mediatype>
+    <mediatype>application/x-gameboy-color-rom</mediatype>
+  </provides>
+  <categories>
+    <category>Game</category>
+    <category>Emulator</category>
+  </categories>
+  <keywords>
+    <keyword>emulator</keyword>
+    <keyword>Game Boy</keyword>
+    <keyword>Game Boy Color</keyword>
+  </keywords>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/tessera-emu/tessera/main/docs/images/ui/02-systems.png</image>
+      <caption>Your systems, with a game count each</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/tessera-emu/tessera/main/docs/images/ui/04-all-games-grid.png</image>
+      <caption>Every game in one grid</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/tessera-emu/tessera/main/docs/images/ui/08-pause-menu.png</image>
+      <caption>The pause menu, with save states</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/tessera-emu/tessera/main/docs/images/ui/09-settings-general.png</image>
+      <caption>Settings</caption>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>gamepad</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
