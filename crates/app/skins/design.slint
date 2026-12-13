@@ -469,17 +469,18 @@ export component Card inherits Rectangle {
     in property <bool> edge: true;      // a 1 px edge while not selected
     property <length> up: selected && lift && !grow ? Theme.lift : 0px;
     property <float> big: selected && grow ? 1.04 : 1;
+    // Grown by a transform, not a bigger size: the face's contents (a
+    // mosaic of 20 tiles, say) aren't laid out again on every frame of
+    // the animation, which made scrolling a large library stutter.
     face := Rectangle {
-        width: root.width * big;
-        height: root.height * big;
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2 - up;
+        y: -up;
+        transform-scale: big;
         border-radius: root.radius;
         background: root.fill;
         border-width: root.selected ? Theme.ring-width : root.edge ? 1px : 0px;
         border-color: root.selected ? Theme.focus : Theme.line;
         clip: true;
-        animate y, width, height { duration: Theme.ease; easing: ease; }
+        animate y, transform-scale { duration: Theme.ease; easing: ease; }
         @children
     }
 }

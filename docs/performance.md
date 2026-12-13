@@ -20,6 +20,9 @@ target/release/tessera bench 20
 target/release/tessera bench 3000
 ```
 
+With `TESSERA_SKIN` set to a skin file, it measures that skin instead of
+the built-in one: a quick way to compare two versions of a change.
+
 Android (the device connected over adb, with a release build installed by
 `frontends/android/build-apk.ps1 -Release`):
 
@@ -132,7 +135,7 @@ Android 13, Vulkan.
   desktop half the frames take 15 ms to draw and it falls to 49 fps; on
   the Retroid half take 10 ms and the slowest 19-64 ms. With 20 games the
   same scroll is 1.3 ms (desktop) and 5 ms (Retroid), with some frames
-  over 17 ms on both: rows coming onto the screen cost the most.
+  over 17 ms on both. (Fixed the same day: see below.)
 - The systems screen on the Retroid takes 9.7 ms a frame with 20 games but
   3.2 ms with 3,000, run after run: something on it costs more with a
   small library.
@@ -146,3 +149,32 @@ Android 13, Vulkan.
   the entries themselves.
 - A first scan of 3,000 small files takes well under a second on both; the
   2,881-game SD card stays the real test of startup.
+
+### 2026-12-12, library scrolling
+
+The selected card grew by animating its size, so for a quarter of a second
+after each move its mosaic's 20 tiles were laid out again on every frame;
+holding a direction kept that going. It now grows by a transform
+(`transform-scale` in `Card`), which draws the same thing without a new
+layout. Before and after, library phases only:
+
+| Machine, games | Phase | fps | Late | Draw p50 | p95 | p99 |
+|---|---|--:|--:|--:|--:|--:|
+| Desktop, 20 | scrolling, before | 60.0 | 4 | 1.34 ms | 1.84 ms | 21.18 ms |
+| Desktop, 20 | scrolling, after | 60.8 | 0 | 1.36 ms | 1.73 ms | 1.85 ms |
+| Desktop, 3,000 | scrolling, before | 49.0 | 14 | 15.21 ms | 23.71 ms | 27.16 ms |
+| Desktop, 3,000 | scrolling, after | 59.3 | 0 | 1.37 ms | 9.49 ms | 10.71 ms |
+| Desktop, 3,000 | letters, before | 58.0 | 18 | 1.34 ms | 20.46 ms | 22.47 ms |
+| Desktop, 3,000 | letters, after | 56.7 | 19 | 1.42 ms | 24.90 ms | 28.52 ms |
+| Retroid, 3,000 | scrolling, before | 59.5 | 1 | 9.92 ms | 18.69 ms | 19.83 ms |
+| Retroid, 3,000 | scrolling, after | 59.7 | 1 | 6.40 ms | 13.25 ms | 13.53 ms |
+| Retroid, 3,000 | letters, before | 57.3 | 9 | 6.39 ms | 19.97 ms | 21.98 ms |
+| Retroid, 3,000 | letters, after | 56.7 | 9 | 6.47 ms | 20.93 ms | 22.53 ms |
+
+What's left is making rows: one scrolling in costs about 10 ms on the
+desktop, and a letter jump, which replaces every row on the screen, 20-28
+ms there and on the Retroid, a late frame each time. Ruled out on the way:
+the list's re-centering when its height changes, the mosaic's repeater
+(20 tiles written out cost the same), the cards' clipping, and rounded
+tiles. On the Retroid even cards without a mosaic draw no faster, so its
+6 ms is the rest of the screen.
