@@ -56,7 +56,7 @@ pub fn hotkey_rows(desktop: bool) -> Vec<Row> {
         (Action::Pause, "Pause"),
         (Action::FrameAdvance, "Next frame (while paused)"),
         (Action::Reset, "Reset"),
-        (Action::ShowFps, "Frame-rate counter"),
+        (Action::ShowFps, "FPS counter"),
         (Action::Fullscreen, "Fullscreen"),
     ];
     all.iter()
@@ -83,7 +83,7 @@ pub fn hotkey_help(action: Action) -> &'static str {
         Action::Pause => "Pauses without opening the menu.",
         Action::FrameAdvance => "Runs one frame while the game is paused.",
         Action::Reset => "Starts the game again.",
-        Action::ShowFps => "Shows or hides the frame-rate counter.",
+        Action::ShowFps => "Steps the FPS counter: off, simple, advanced.",
         Action::Fullscreen => "Switches the window to fullscreen and back.",
         _ => "",
     }

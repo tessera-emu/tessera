@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use slint::{Image, ModelRc, VecModel};
+use slint::{Image, Model, ModelRc, VecModel};
 use slint_interpreter::{ComponentDefinition, ComponentInstance, Struct, Value, ValueType};
 
 /// The built-in skin, used when no other is chosen or the chosen one fails.
@@ -104,6 +104,7 @@ pub const CONTRACT: &[Item] = &[
     opt("stats", STRING),
     opt("stats-fps", STRING),
     opt("stats-speed", STRING),
+    opt("stats-detail", MODEL),
     opt("fast-forward", BOOL),
     opt("columns", NUMBER),
     opt("tv-games", MODEL),
@@ -341,6 +342,23 @@ pub fn menu_entry(label: &str, detail: &str, icon: &str) -> Value {
         ("detail".to_string(), Value::String(detail.into())),
         ("icon".to_string(), Value::String(icon.into())),
     ]))
+}
+
+/// A line of the advanced FPS counter, as the skin's `StatLine`.
+pub fn stat_line(label: &str, value: &str) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("label".to_string(), Value::String(label.into())),
+        ("value".to_string(), Value::String(value.into())),
+    ]))
+}
+
+/// Whether the skin's model `name` has no rows (or the skin has no such
+/// model).
+pub fn model_is_empty(ui: &ComponentInstance, name: &str) -> bool {
+    match ui.get_property(name) {
+        Ok(Value::Model(m)) => m.row_count() == 0,
+        _ => true,
+    }
 }
 
 /// A notice as the skin's `Toast`: its words and icon ("check", "pause", "").
@@ -853,6 +871,7 @@ mod tests {
                 "stats",
                 "stats-fps",
                 "stats-speed",
+                "stats-detail",
                 "fast-forward",
                 "columns",
                 "tv-games",

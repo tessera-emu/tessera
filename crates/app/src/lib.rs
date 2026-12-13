@@ -26,7 +26,7 @@ use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{
-    ButtonNames, Config, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, SearchKeyboard,
+    ButtonNames, Config, FpsCounter, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, SearchKeyboard,
     Session, Status,
 };
 
@@ -45,6 +45,7 @@ mod played;
 mod settings;
 pub mod shader_get;
 mod shaders;
+mod stats;
 pub mod skin;
 mod system_page;
 mod touch;
@@ -364,8 +365,15 @@ struct State {
     pictures: Option<HashMap<String, slint::Image>>,
     /// When each game was last played, and favorites.
     played: Played,
-    /// When the frame-rate counter last measured, and the frame count then.
+    /// When the FPS counter last measured, and the frame count then.
     fps_since: Option<(Instant, u64)>,
+    /// What the FPS counter gathers between updates.
+    stats: stats::Stats,
+    /// The time since the frame before and the display's rate, from the
+    /// latest frame hook, for the counter.
+    frame_gap: Option<(Duration, Option<f64>)>,
+    /// The GPU and graphics API, for the advanced counter: looked up once.
+    gpu_name: Option<Option<String>>,
     /// The on-screen gamepad: shown after a touch, hidden on key or
     /// controller input.
     touch_visible: bool,
@@ -682,6 +690,9 @@ pub fn run(mut platform: Platform) -> Result<()> {
         pictures: None,
         played: Played::load(&platform.paths.played),
         fps_since: None,
+        stats: stats::Stats::default(),
+        frame_gap: None,
+        gpu_name: None,
         touch_visible: false,
         touch_controls: Vec::new(),
         touch_laid_out_for: None,
@@ -1101,10 +1112,15 @@ fn hook_rendering(
                         b.before_draw(from);
                     }
                     frame_hook(&mut st, &ui, pass);
-                    if st.screen == Screen::Playing
-                        && let Some(b) = st.bench.as_mut()
-                    {
-                        b.game_frame(from.elapsed());
+                    let took = from.elapsed();
+                    let gap = st.frame_gap.take();
+                    if st.screen == Screen::Playing {
+                        if let Some(b) = st.bench.as_mut() {
+                            b.game_frame(took);
+                        }
+                        if let Some((gap, hz)) = gap {
+                            st.stats.frame(took, gap, hz);
+                        }
                     }
                 }
             }
@@ -1574,8 +1590,20 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
                 }
             }
             if show_fps {
-                st.config.general.show_fps = !st.config.general.show_fps;
+                let next = st.config.general.fps_counter.next();
+                st.config.general.fps_counter = next;
                 save_config(st);
+                toast(
+                    st,
+                    format!(
+                        "FPS counter: {}",
+                        match next {
+                            FpsCounter::Off => "off",
+                            FpsCounter::Simple => "simple",
+                            FpsCounter::Advanced => "advanced",
+                        }
+                    ),
+                );
             }
             if open_menu {
                 pause(st, ui, now, &frame);
@@ -2058,7 +2086,7 @@ fn save_config(st: &State) {
     }
 }
 
-/// How often the frame-rate counter is worked out again.
+/// How often the FPS counter is worked out again.
 const FPS_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A game's monogram for its placeholder: the first letter or digit of each
@@ -2901,20 +2929,29 @@ pub fn handheld_scale(density: f32, width: u32, height: u32) -> f32 {
     density.min(long / 1280.0).min(short / 720.0).max(1.0)
 }
 
-/// The frame-rate counter: frames emulated per second, and the speed as a
-/// share of the system's own rate (fast-forward shows over 100%).
-fn fps_text(fps: f64, native: f64) -> String {
-    format!("{fps:.1} fps · {:.0}%", fps / native * 100.0)
-}
-
-/// Keep the skin's `stats` current while the counter is on and a game
-/// plays; empty otherwise.
+/// Keep the skin's FPS counter current while it's on and a game plays;
+/// empty otherwise. `stats-detail` holds the advanced panel's lines.
 fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
-    let shown = st.config.general.show_fps && st.screen == Screen::Playing;
-    let Some(s) = st.session.as_ref().filter(|_| shown) else {
+    let mode = st.config.general.fps_counter;
+    let shown = mode != FpsCounter::Off && st.screen == Screen::Playing;
+    if !shown || st.session.is_none() {
         st.fps_since = None;
         skin::set_if_changed(ui, "stats", Value::String("".into()));
         skin::set_if_changed(ui, "stats-fps", Value::String("".into()));
+        skin::set_if_changed(ui, "stats-speed", Value::String("".into()));
+        if !skin::model_is_empty(ui, "stats-detail") {
+            skin::set(ui, "stats-detail", skin::model(Vec::new()));
+        }
+        return;
+    }
+    let advanced = mode == FpsCounter::Advanced;
+    if advanced && st.gpu_name.is_none() {
+        st.gpu_name = Some(tessera_gpu::GpuDevice::get().ok().map(|d| {
+            let info = d.adapter.get_info();
+            format!("{} ({:?})", info.name, info.backend)
+        }));
+    }
+    let Some(s) = st.session.as_ref() else {
         return;
     };
     skin::set_if_changed(ui, "fast-forward", Value::Bool(s.fast_forwarding()));
@@ -2922,29 +2959,38 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
     match st.fps_since {
         Some((t0, f0)) if now.duration_since(t0) >= FPS_INTERVAL => {
             let secs = now.duration_since(t0).as_secs_f64();
-            let fps = frames.saturating_sub(f0) as f64 / secs;
-            // Frames run backwards aren't counted: say so rather than 0.
-            let text = if s.rewinding() {
-                "Rewinding".to_string()
-            } else {
-                fps_text(fps, s.info().frame_rate)
+            let info = s.info();
+            let fb = s.framebuffer();
+            let rate = st.audio.sample_rate().max(1);
+            let facts = stats::Facts {
+                fps: frames.saturating_sub(f0) as f64 / secs,
+                native: info.frame_rate,
+                fast_forward: s.fast_forwarding(),
+                rewinding: s.rewinding(),
+                game_size: (fb.width, fb.height),
+                shader: shaders::label(&shaders::preset(&st.config, info.id, Some(s.game())).0),
+                audio_rate: rate,
+                audio_buffered: Duration::from_secs_f64(st.audio.buffered_frames() as f64 / rate as f64),
+                gpu: st.gpu_name.clone().flatten(),
             };
-            skin::set_if_changed(ui, "stats", Value::String(text.into()));
+            let text = stats::show(&mut st.stats, &facts, advanced);
+            skin::set_if_changed(ui, "stats", Value::String(text.one_line().into()));
             // The counter's parts, for a skin that lays them out itself.
-            let (fps_part, speed) = if s.rewinding() {
-                ("Rewinding".to_string(), String::new())
-            } else {
-                (
-                    format!("{fps:.1} fps"),
-                    format!("{:.0}%", fps / s.info().frame_rate * 100.0),
-                )
-            };
-            skin::set_if_changed(ui, "stats-fps", Value::String(fps_part.into()));
-            skin::set_if_changed(ui, "stats-speed", Value::String(speed.into()));
+            skin::set_if_changed(ui, "stats-fps", Value::String(text.fps.as_str().into()));
+            skin::set_if_changed(ui, "stats-speed", Value::String(text.speed.as_str().into()));
+            let lines = text
+                .lines
+                .iter()
+                .map(|(label, value)| skin::stat_line(label, value))
+                .collect();
+            skin::set(ui, "stats-detail", skin::model(lines));
             st.fps_since = Some((now, frames));
         }
         Some(_) => {}
-        None => st.fps_since = Some((now, frames)),
+        None => {
+            st.stats.reset();
+            st.fps_since = Some((now, frames));
+        }
     }
 }
 
@@ -5928,6 +5974,7 @@ fn start_game(
     rebuild_mapper(st);
     st.screen = Screen::Playing;
     st.hold_until_release = true;
+    st.stats.reset();
     st.clock.start(ui);
     st.audio.resume();
     st.audio_fill.reset();
@@ -5942,6 +5989,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         return;
     };
     let tick = st.clock.tick();
+    st.frame_gap = Some((tick.elapsed, tick.display_hz));
     session.set_display_rate(tick.display_hz);
     let latency = st.config.audio.latency_ms;
     if st.screen == Screen::Playing {
@@ -5970,6 +6018,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
             1.0
         },
     ) {
+        st.stats.picture(p.w, p.h);
         if let Some(img) = p.new_image {
             log::info!("game image {}x{} at ({}, {})", p.w, p.h, p.x, p.y);
             skin::set(ui, "frame", Value::Image(img));
@@ -6249,12 +6298,6 @@ mod tests {
         // Always one; without a monitor, up to 6x.
         assert_eq!(window_presets(gb, Some((100, 100)), false), [(480, 432)]);
         assert_eq!(window_presets(gb, None, false).len(), 4);
-    }
-
-    #[test]
-    fn fps_counter_text() {
-        assert_eq!(fps_text(59.7275, 59.7275), "59.7 fps · 100%");
-        assert_eq!(fps_text(179.2, 59.7275), "179.2 fps · 300%");
     }
 
     #[test]

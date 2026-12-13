@@ -6,7 +6,7 @@
 
 use tessera_core::SettingKind;
 use tessera_session::{
-    Config, Layout, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice,
+    Config, FpsCounter, Layout, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice,
 };
 
 /// A page of the settings screen.
@@ -238,15 +238,25 @@ const VIDEO: &[Entry] = &[
         set: |c, v| c.video.aspect_correction = flag(v),
     },
     Entry {
-        key: "show_fps",
-        label: "Frame-rate counter",
-        help: "Show frames per second and the speed while a game plays (F3, or Select + Y).",
-        kind: ON_OFF,
+        key: "fps_counter",
+        label: "FPS counter",
+        help: "While a game plays: frames per second, or Advanced for its speed, frame time, picture, audio and more (F3, or Select + Y, steps through).",
+        kind: SettingKind::Choice(&[("off", "Off"), ("simple", "Simple"), ("advanced", "Advanced")]),
         desktop_only: false,
         step: 1,
         unit: "",
-        get: |c| c.general.show_fps.to_string(),
-        set: |c, v| c.general.show_fps = flag(v),
+        get: |c| match c.general.fps_counter {
+            FpsCounter::Off => "off".into(),
+            FpsCounter::Simple => "simple".into(),
+            FpsCounter::Advanced => "advanced".into(),
+        },
+        set: |c, v| {
+            c.general.fps_counter = match v {
+                "simple" => FpsCounter::Simple,
+                "advanced" => FpsCounter::Advanced,
+                _ => FpsCounter::Off,
+            }
+        },
     },
     Entry {
         key: "fullscreen",
@@ -445,10 +455,18 @@ mod tests {
         step(scaling, &mut c, false, &DESKTOP);
         assert_eq!(shown(scaling, &c, &DESKTOP), "Stretch", "wraps round");
 
-        let fps = find(Page::Video, "show_fps");
+        let fps = find(Page::Video, "fps_counter");
         assert_eq!(shown(fps, &c, &DESKTOP), "Off");
+        step(fps, &mut c, true, &DESKTOP);
+        assert_eq!(c.general.fps_counter, FpsCounter::Simple);
         step(fps, &mut c, false, &DESKTOP);
-        assert!(c.general.show_fps);
+        step(fps, &mut c, false, &DESKTOP);
+        assert_eq!(shown(fps, &c, &DESKTOP), "Advanced", "wraps round");
+
+        let aspect = find(Page::Video, "aspect_correction");
+        let was = c.video.aspect_correction;
+        step(aspect, &mut c, false, &DESKTOP);
+        assert_ne!(c.video.aspect_correction, was);
     }
 
     #[test]

@@ -61,8 +61,9 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
 | `toasts` | `[Toast]` | no | Short notices, oldest first: "Saved to slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
-| `stats` | `string` | no | The frame-rate counter ("59.7 fps · 100%": frames emulated per second, and the speed as a share of the system's own) while the user has it on (F3, or Select + Y) and a game plays; empty otherwise. |
-| `stats-fps`, `stats-speed` | `string` | no | The counter's parts: "60.0 fps" (or "Rewinding") and "100%". |
+| `stats` | `string` | no | The FPS counter ("59.7 fps", or "179.2 fps · 3×" while fast-forwarding: frames emulated per second) while the user has it on (Settings › Video › FPS counter; F3, or Select + Y, steps through Off, Simple and Advanced) and a game plays; empty otherwise. |
+| `stats-fps`, `stats-speed` | `string` | no | The counter's parts: "60.0 fps" (or "Rewinding"), and "3×" while fast-forwarding (else empty). |
+| `stats-detail` | `[StatLine]` | no | The Advanced counter's lines, `{label, value}`: Speed ("100% of full speed, 59.73 fps"), Frame time (the emulation and game pass), Display (refresh rate and late frames), Picture, Shader, Audio and GPU. Empty unless the counter is on Advanced. |
 | `fast-forward` | `bool` | no | Fast-forward is on (held or toggled), while the counter shows. |
 | `borderless` | `bool` | no | The user wants the desktop window without a title bar or border. Bind the window's `no-frame` to it (`no-frame: borderless;`); Slint takes the frame from there. Without it the pause menu doesn't offer Borderless. |
 | `touch-controls` | `[TouchControl]` | no | The on-screen gamepad's controls, placed in logical pixels for the window and the game picture (and as the player arranged them), with what's pressed. Draw each at its `x`, `y`, `width` and `height`: Tessera does the hit testing, so the skin needs no touch areas for them. |
