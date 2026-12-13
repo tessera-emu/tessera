@@ -1355,19 +1355,35 @@ const BUTTON_NAMES: [(ButtonNames, &str, &str, &str); 4] = [
     ),
 ];
 
-/// The version, and the commit it's built from when known: "0.1.0
-/// (60ecf15)", with "+" after the hash for uncommitted changes.
+/// The release channel this build is for: `"stable"` or `"beta"` for a
+/// release, `"dev"` for every other build (`TESSERA_CHANNEL` when it was
+/// built; see docs/releases.md).
+pub const CHANNEL: &str = env!("TESSERA_CHANNEL");
+
+/// The version, the commit it's built from when known, and the channel
+/// unless it's Stable: "0.1.0 (60ecf15) · Dev", with "+" after the hash
+/// for uncommitted changes.
 fn app_version() -> String {
     let version = env!("CARGO_PKG_VERSION");
-    match env!("TESSERA_COMMIT") {
+    let mut shown = match env!("TESSERA_COMMIT") {
         "" => version.to_string(),
         commit => format!("{version} ({commit})"),
+    };
+    match CHANNEL {
+        "beta" => shown.push_str(" · Beta"),
+        "dev" => shown.push_str(" · Dev"),
+        _ => {}
     }
+    shown
 }
 
 /// The About page's rows: label, value and help.
 const ABOUT: [(&str, &str); 5] = [
-    ("Version", "The version of Tessera, and the commit it was built from."),
+    (
+        "Version",
+        "The version of Tessera and the commit it was built from. Beta and Dev \
+         builds say so; Dev is any build that isn't a release.",
+    ),
     ("Built", "When that commit was made."),
     (
         "License",

@@ -1,6 +1,7 @@
 //! Embed the bundled shaders (`shaders/`) in the app: a list of every file
 //! with its bytes, and a hash of them all that says when the set changed.
-//! Also note the git commit the app is built from, for About.
+//! Also note the git commit the app is built from, for About, and the
+//! release channel the build is for.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -60,6 +61,7 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("bundled_shaders.rs");
     std::fs::write(out, code).unwrap();
     commit();
+    channel();
 }
 
 /// `TESSERA_COMMIT` (the short hash, with "+" for uncommitted changes) and
@@ -93,4 +95,17 @@ fn commit() {
             println!("cargo:rerun-if-changed={}", dir.join(head).display());
         }
     }
+}
+
+/// `TESSERA_CHANNEL`: `stable` or `beta` for a release, `dev` (the default)
+/// for every other build. See docs/releases.md.
+fn channel() {
+    println!("cargo:rerun-if-env-changed=TESSERA_CHANNEL");
+    let channel = std::env::var("TESSERA_CHANNEL").unwrap_or_default();
+    let channel = match channel.as_str() {
+        "" => "dev",
+        c @ ("stable" | "beta" | "dev") => c,
+        other => panic!("TESSERA_CHANNEL is {other:?}; it can be stable, beta or dev"),
+    };
+    println!("cargo:rustc-env=TESSERA_CHANNEL={channel}");
 }
