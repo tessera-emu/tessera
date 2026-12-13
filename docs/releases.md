@@ -107,10 +107,12 @@ Android), and About says Beta or Dev.
   installed. **Check** on a Mac before step 3: bundle MoltenVK in `Contents/Frameworks` (games
   keep the Vulkan path) or ship Metal-only (check the game pass and shaders
   on a Mac first).
-- **Signing:** ad-hoc for now, as Zorite does; Gatekeeper then needs a
-  right-click > Open the first time. Developer ID signing and notarization
-  need the Apple Developer Program ($99 a year): later, with Windows
-  signing.
+- **Signing:** ad-hoc for now, as Zorite does. Gatekeeper then refuses
+  the first launch of a downloaded copy ("Apple could not verify ..."),
+  with no Open button since macOS 15: the user allows it once in System
+  Settings > Privacy & Security > Open Anyway (the refusal was seen on
+  macOS 27). Developer ID signing and notarization need the Apple
+  Developer Program ($99 a year): later, with Windows signing.
 
 ### Linux (x86_64 and aarch64)
 
@@ -253,9 +255,11 @@ KDE and the rest, on X11 and Wayland:
    attestations, notes. Done (2026-12-13): `.github/workflows/release.yml`,
    as described above. Until step 4 the APK is signed with a key made on
    the runner, so each release's APK installs fresh rather than over the
-   last; the macOS app is ad-hoc signed (right-click > Open the first
-   time); Windows SmartScreen warns. Stable AppImages carry update
-   information, so AppImageUpdate can update them.
+   last; the macOS app is ad-hoc signed (Privacy & Security > Open
+   Anyway the first time); Windows SmartScreen warns. Stable AppImages
+   carry update information, so AppImageUpdate can update them. Tried
+   before merging: the Windows x64 build, the Linux tar.gz and AppImage
+   (Debian 12), the APK (Retroid), and the macOS app (Apple silicon).
 4. **Installers and keys:** the Windows installer, the Android release
    key, "Add to the app menu" for the AppImage.
 5. **Later:** signing and notarization, winget / Homebrew / Flathub /

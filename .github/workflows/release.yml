@@ -169,7 +169,8 @@ jobs:
           packaging/stage.sh macos tessera dist/app
           app="$(ls -d dist/app/*.app)"
           # Ad-hoc signed: Apple silicon runs nothing unsigned. Gatekeeper
-          # still asks the first time (right-click > Open) until the app
+          # refuses a downloaded copy until the user picks Open Anyway in
+          # System Settings > Privacy & Security, until the app
           # is signed with a Developer ID (docs/releases.md).
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
