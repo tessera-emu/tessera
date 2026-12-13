@@ -292,7 +292,8 @@ has to fit within them.
 **Known now**
 - [ ] The redesigned library takes about 60 MB more than the old skin whatever the library's size (190 MB against 125 MB on macOS); find where it goes
 - [ ] The mosaic and gradient placeholders cost the same (192 MB and 190 MB)
-- [ ] Scrolling a 3,000-game library: half the frames take 15 ms to draw on the desktop (49 fps) and 10 ms on the Retroid; rows coming onto the screen cost 17-22 ms even with 20 games
+- [x] Scrolling a 3,000-game library: half the frames took 15 ms to draw on the desktop (49 fps) and 10 ms on the Retroid. The selected card grew by animating its size, laying out its mosaic again every frame; it now grows by a transform (1.4 ms and 59 fps on the desktop, 6.4 ms on the Retroid, 2026-12-12)
+- [ ] A letter jump in a large library makes a screen of new rows at once: 20-28 ms, a late frame each time on the desktop and the Retroid; reusing rows instead of making new ones would avoid it
 - [ ] The systems screen on the Retroid: 9.7 ms a frame with 20 games, 3.2 ms with 3,000; find what a small library costs there
 - [ ] With 3,000 games the input tick on the systems screen reaches 7.4 ms on the Retroid while nothing is pressed (0.2 ms with 20)
 - [ ] Settings on the Retroid: 8 ms a frame, 15 ms at the 95th percentile, 8-9 late frames in 3 s

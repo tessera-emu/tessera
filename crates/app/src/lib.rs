@@ -95,8 +95,8 @@ pub struct Platform {
     /// test runs.
     pub autostart: Option<String>,
     /// Run the benchmark on a made-up library of this many games, then
-    /// quit (see [`bench`]). Its library and config replace `folders`,
-    /// `paths` and `skin`.
+    /// quit (see [`bench`]). Its library and config replace `folders` and
+    /// `paths`; `skin` is measured.
     pub bench: Option<usize>,
     /// Display vsync timestamps, where the platform has them (Android).
     /// Without one, frames are driven by continuous redraws.
@@ -581,7 +581,6 @@ pub fn run(mut platform: Platform) -> Result<()> {
             let setup = bench::set_up(&data, games).context("setting up the bench")?;
             platform.paths = Paths::new(&setup.config_dir, &setup.data_dir);
             platform.folders = Folders::Dirs(vec![setup.games_dir]);
-            platform.skin = SkinSource::BuiltIn;
             platform.autostart = None;
             Some(bench::Bench::new(&data, games))
         }
