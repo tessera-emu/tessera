@@ -1,0 +1,361 @@
+name: Release
+
+# Builds Tessera for every platform and, for a version tag, publishes a
+# GitHub release (docs/releases.md).
+#
+# - A tag v0.2.0 is a Stable release; v0.2.0-beta.1 or v0.2.0-rc.1 a Beta
+#   one, marked as a pre-release.
+# - "Run workflow" (any branch) builds everything as Dev and publishes
+#   nothing: the files stay on the run page, for trying the packaging.
+# - A pull request that changes the packaging does the same, so a broken
+#   package shows before it merges.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - frontends/android/build-apk.ps1
+      - frontends/desktop/build.rs
+
+# Read-only unless a job says otherwise; only `publish` writes.
+permissions:
+  contents: read
+
+# A second run for the same tag waits rather than cancelling one that's
+# half uploaded.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # What this run builds: the version and channel, from the tag or, for
+  # any other run, Dev at the workspace's version.
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      name: ${{ steps.meta.outputs.name }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+            version="${REF_NAME#v}"
+            case "$version" in
+              *-beta.*|*-rc.*) channel=beta ;;
+              *-*) echo "::error::$REF_NAME: a pre-release is -beta.N or -rc.N"; exit 1 ;;
+              *) channel=stable ;;
+            esac
+            # Checks the form.
+            packaging/stage.sh set-version "$version"
+            name="$version"
+            publish=true
+          else
+            channel=dev
+            version="$(packaging/stage.sh version | sed -n 's/^version=//p')"
+            # Files say which commit they're from.
+            name="$version-dev.${SHA::7}"
+            publish=false
+          fi
+          {
+            echo "version=$version"
+            echo "channel=$channel"
+            echo "name=$name"
+            echo "publish=$publish"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # The tests first, for a release. Pull requests already run CI.
+  ci:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    needs: [meta, ci]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TESSERA_CHANNEL: ${{ needs.meta.outputs.channel }}
+      FILE: tessera-${{ needs.meta.outputs.name }}-windows-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+      # The dependencies exactly as locked, before the version changes the
+      # lock's own entries.
+      - run: cargo fetch --locked
+      - name: Set the version
+        if: needs.meta.outputs.publish == 'true'
+        run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
+      - run: cargo build --release -p tessera-desktop
+      - name: Package
+        run: |
+          mkdir -p "dist/$FILE"
+          cp target/release/tessera.exe "dist/$FILE/"
+          cp README.md "dist/$FILE/"
+          powershell -NoProfile -Command "Compress-Archive -Path 'dist/$FILE' -DestinationPath 'dist/$FILE.zip'"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-windows-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # One universal app: arm64 natively and x86_64 cross-compiled on Apple
+  # silicon, joined with lipo (Zorite found the Intel runners flaky).
+  macos:
+    needs: [meta, ci]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: macos-26
+    env:
+      TESSERA_CHANNEL: ${{ needs.meta.outputs.channel }}
+      FILE: tessera-${{ needs.meta.outputs.name }}-macos-universal
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+      # The dependencies exactly as locked, before the version changes the
+      # lock's own entries.
+      - run: cargo fetch --locked
+      - name: Set the version
+        if: needs.meta.outputs.publish == 'true'
+        run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
+      - name: Build both architectures
+        run: |
+          cargo build --release -p tessera-desktop --target aarch64-apple-darwin
+          cargo build --release -p tessera-desktop --target x86_64-apple-darwin
+          lipo -create -output tessera \
+            target/aarch64-apple-darwin/release/tessera \
+            target/x86_64-apple-darwin/release/tessera
+          lipo -info tessera
+      - name: Package
+        run: |
+          packaging/stage.sh macos tessera dist/app
+          app="$(ls -d dist/app/*.app)"
+          # Ad-hoc signed: Apple silicon runs nothing unsigned. Gatekeeper
+          # still asks the first time (right-click > Open) until the app
+          # is signed with a Developer ID (docs/releases.md).
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "dist/$FILE.zip"
+          # The disk image: the app beside a link to Applications.
+          mkdir dist/dmg
+          cp -R "$app" dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname "$(basename "$app" .app)" -srcfolder dist/dmg \
+            -format UDZO -ov "dist/$FILE.dmg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-macos
+          path: |
+            dist/*.zip
+            dist/*.dmg
+          if-no-files-found: error
+
+  # Built on Ubuntu 22.04, so they run on distributions with an older glibc.
+  linux:
+    needs: [meta, ci]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TESSERA_CHANNEL: ${{ needs.meta.outputs.channel }}
+      FILE: tessera-${{ needs.meta.outputs.name }}-linux-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+      - name: Install the build dependencies
+        # As in ci.yml: SDL3's list for Ubuntu, and fontconfig for Slint.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev libdecor-0-dev \
+            libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
+            libdbus-1-dev libibus-1.0-dev libudev-dev \
+            libfontconfig1-dev
+      # The dependencies exactly as locked, before the version changes the
+      # lock's own entries.
+      - run: cargo fetch --locked
+      - name: Set the version
+        if: needs.meta.outputs.publish == 'true'
+        run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
+      - run: cargo build --release -p tessera-desktop
+      - name: The tar.gz
+        run: |
+          packaging/stage.sh linux target/release/tessera "dist/$FILE"
+          cp packaging/linux/install.sh README.md "dist/$FILE/"
+          tar -C dist -czf "dist/$FILE.tar.gz" "$FILE"
+      - name: The AppImage
+        env:
+          ARCH: ${{ matrix.arch }}
+          PUBLISH: ${{ needs.meta.outputs.publish }}
+        run: |
+          appdir=dist/AppDir
+          packaging/stage.sh linux target/release/tessera "$appdir/usr"
+          desktop="$(ls "$appdir"/usr/share/applications/*.desktop)"
+          id="$(basename "$desktop" .desktop)"
+          command="$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$desktop")"
+          # What appimagetool looks for at the top: the desktop entry, its
+          # icon, and AppRun, which starts the app.
+          cp "$desktop" "$appdir/"
+          cp "$appdir/usr/share/icons/hicolor/256x256/apps/$id.png" "$appdir/"
+          ln -s "$id.png" "$appdir/.DirIcon"
+          ln -s "usr/bin/$command" "$appdir/AppRun"
+          # Readable and runnable by everyone: a kernel squashfs mount
+          # (firejail, the AppImage catalog's tests) keeps the modes
+          # (Zorite's lesson).
+          chmod -R a+rX "$appdir"
+          curl -fsSL -o appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$ARCH.AppImage"
+          chmod +x appimagetool
+          # Stable AppImages can update themselves from the latest release
+          # (AppImageUpdate reads the .zsync beside it). Betas don't: the
+          # updater has no way to stay on pre-releases only.
+          update=()
+          if [ "$PUBLISH" = true ] && [ "$TESSERA_CHANNEL" = stable ]; then
+            update=(-u "gh-releases-zsync|tessera-emu|tessera|latest|tessera-*-linux-$ARCH.AppImage.zsync")
+          fi
+          (cd dist && APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" ../appimagetool "${update[@]}" AppDir "$FILE.AppImage")
+          if [ ${#update[@]} -gt 0 ]; then test -f "dist/$FILE.AppImage.zsync"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
+            dist/*.AppImage.zsync
+          if-no-files-found: error
+
+  android:
+    needs: [meta, ci]
+    if: ${{ !failure() && !cancelled() }}
+    # build-apk.ps1 drives the SDK's Windows tools, as in ci.yml.
+    runs-on: windows-latest
+    env:
+      TESSERA_CHANNEL: ${{ needs.meta.outputs.channel }}
+      FILE: tessera-${{ needs.meta.outputs.name }}-android-arm64
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install the NDK
+        run: |
+          echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
+      - run: cargo install cargo-ndk --locked
+      # The dependencies exactly as locked, before the version changes the
+      # lock's own entries.
+      - run: cargo fetch --locked
+      - name: Set the version
+        if: needs.meta.outputs.publish == 'true'
+        run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
+      # Signed with a debug key made on the runner for now; the release key
+      # comes with step 4 of docs/releases.md.
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File frontends/android/build-apk.ps1 -Release -NoRun
+      - run: mkdir dist && cp target/android-app/tessera.apk "dist/$FILE.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  # The one job that writes: checksums, provenance and the release.
+  publish:
+    needs: [meta, windows, macos, linux, android]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      # Anyone can check a file was built here, from this commit:
+      # gh attestation verify <file> --repo tessera-emu/tessera
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: The release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          # Notes: GitHub's list of what was merged since the last release.
+          if [ "$CHANNEL" = beta ]; then
+            flags=(--prerelease --latest=false)
+          else
+            flags=(--latest)
+          fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Tessera $VERSION" --generate-notes "${flags[@]}"

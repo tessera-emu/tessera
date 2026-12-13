@@ -2,11 +2,12 @@ name: CI
 
 # Pushes to main (merges) and pull requests. Feature branches are tested
 # through their PR, so a push to a branch with an open PR runs CI once, not
-# twice.
+# twice. The release workflow runs it first too (workflow_call).
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
