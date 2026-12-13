@@ -44,27 +44,32 @@ commit, to try the packaging, is the workflow's manual run.
 
 ## Icons per channel
 
-Yes, it's possible, and cheap: the mark is a flat SVG (a dark rounded
-square with tiles), so a channel's icon is the same SVG with a colored ring
-inset along the square's edge. Orange is the design's accent `#FF8A3D`,
+The mark is a flat SVG (a dark rounded square with tiles), so a channel's
+icon is the same SVG with a colored ring inset along the square's edge. Orange is the design's accent `#FF8A3D`,
 green the counter's `#5EE0A0`. The ring is about 5% of the icon's width,
-so it's still a colored pixel at 16 px.
+and never thinner than 1.6 px, so it still shows at 16 px.
 
 Every size and format comes from `assets/icons/tessera.svg` through one
-tool, `cargo xtask icons` (Rust, `resvg`, so it runs on Windows without
-ImageMagick or Inkscape). It writes, for each channel:
+tool, `cargo run -p tessera-icons` (`tools/icons`: Rust and `resvg`, so it
+runs anywhere without ImageMagick or Inkscape). It writes, for each
+channel:
 
 - PNGs at 16, 24, 32, 48, 64, 128, 256, 512 and 1024 px (Linux hicolor, the
   window icon, the Windows installer)
 - `.ico` with 16–256 px (the Windows `.exe`)
-- `.icns` (macOS; the `icns` crate, so no Mac is needed)
-- Android: launcher PNGs per density, an adaptive icon (the tiles as the
+- `.icns` (macOS, on Apple's grid: the square 824 of 1024 px; written by
+  the tool itself, so no Mac is needed)
+- Android: launcher PNGs per density
+- Later, with step 2: an Android adaptive icon (the tiles as the
   foreground, the dark square as the background, with the ring on the
   background so masks keep it), and a one-color themed icon for Android 13+
 - a scalable SVG (Linux `scalable/apps`)
 
 The outputs are committed (`assets/icons/<channel>/…`), so a local build
-needs nothing extra, and CI checks they match the SVG.
+needs nothing extra, and CI checks they match the SVG
+(`cargo run -p tessera-icons -- --check`). Step 1 below is done: the
+`.exe`, the window and the APK use their channel's icon, and About says
+Beta or Dev.
 
 ## What each platform needs
 

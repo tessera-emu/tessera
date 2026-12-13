@@ -23,11 +23,11 @@ pub fn with_app_icon(attributes: WindowAttributes) -> WindowAttributes {
     attributes.with_window_icon(app_icon())
 }
 
-/// The app icon (assets/icons/tessera-512.png), decoded once.
+/// The app icon of the build's release channel, decoded once.
 fn app_icon() -> Option<Icon> {
     static ICON: OnceLock<Option<Icon>> = OnceLock::new();
     ICON.get_or_init(|| {
-        decode(include_bytes!("../../../assets/icons/tessera-512.png"))
+        decode(icon_png(tessera_app::CHANNEL))
             .and_then(|(rgba, w, h)| Icon::from_rgba(rgba, w, h).ok())
             .or_else(|| {
                 log::warn!("the app icon doesn't decode");
@@ -35,6 +35,16 @@ fn app_icon() -> Option<Icon> {
             })
     })
     .clone()
+}
+
+/// A channel's icon, 256 px (`assets/icons/<channel>/`; Dev unless it's a
+/// release).
+fn icon_png(channel: &str) -> &'static [u8] {
+    match channel {
+        "stable" => include_bytes!("../../../assets/icons/stable/tessera-256.png"),
+        "beta" => include_bytes!("../../../assets/icons/beta/tessera-256.png"),
+        _ => include_bytes!("../../../assets/icons/dev/tessera-256.png"),
+    }
 }
 
 /// A PNG as 8-bit RGBA, with its width and height.
@@ -64,10 +74,11 @@ fn decode(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_app_icon_decodes() {
-        let (rgba, w, h) =
-            super::decode(include_bytes!("../../../assets/icons/tessera-512.png")).unwrap();
-        assert_eq!((w, h, rgba.len()), (512, 512, 512 * 512 * 4));
+    fn every_channel_icon_decodes() {
+        for channel in ["stable", "beta", "dev"] {
+            let (rgba, w, h) = super::decode(super::icon_png(channel)).unwrap();
+            assert_eq!((w, h, rgba.len()), (256, 256, 256 * 256 * 4));
+        }
         assert!(super::app_icon().is_some());
     }
 }

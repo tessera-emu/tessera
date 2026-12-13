@@ -12,6 +12,7 @@ members = [
     "crates/app",
     "frontends/desktop",
     "frontends/android",
+    "tools/icons",
     # Phase 3 GUI toolkit prototypes. Not built in CI.
     "prototypes/common",
     "prototypes/slint-spike",
