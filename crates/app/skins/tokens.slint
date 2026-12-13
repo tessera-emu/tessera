@@ -91,10 +91,9 @@ export global Theme {
     out property <length> target: 44px * scale;    // touch and click targets, at least
 
     // --- Selection and hints ------------------------------------------------
-    // The ring: 3 px on desktop, 4 px on light screens, 4:3 and handhelds
-    // (the boards' 6 px at 1.5×), 6 px on TV.
-    out property <length> ring-width: form-factor == 2 ? 6px
-        : light || form-factor == 3 || form-factor == 1 ? 4px : 3px;
+    // The ring: 3 px everywhere (decided 2026-12-12; the boards had 4 px on
+    // light screens, 4:3 and handhelds and 6 px on TV, which read as heavy).
+    out property <length> ring-width: 3px;
     // Handhelds: the board's 8 px at 1.5×.
     out property <length> lift: form-factor == 3 ? 3px : form-factor == 1 ? 5px
         : light ? 3px : 6px * scale;

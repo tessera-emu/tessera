@@ -90,7 +90,7 @@ const GENERAL: &[Entry] = &[
     Entry {
         key: "layout",
         label: "Layout",
-        help: "How the screens are laid out. Automatic follows the screen: a desktop window, a handheld, or a small 4:3 screen. TV is the big-screen layout for a TV across the room.",
+        help: "How the screens are laid out. Automatic uses the TV layout, with Home, Systems and All games along the top, everywhere but on a small 4:3 screen, which gets the 4:3 layout. TV uses it there too.",
         kind: SettingKind::Choice(&[("auto", "Automatic"), ("tv", "TV"), ("4:3", "4:3")]),
         desktop_only: false,
         step: 1,
