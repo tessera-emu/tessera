@@ -14,6 +14,10 @@
 #     <out>/<name>.app with Contents/Info.plist, MacOS/tessera and
 #     Resources/tessera.icns
 #
+#   packaging/stage.sh set-version <version>
+#     Writes a release's version (0.2.0, 0.2.0-beta.1, 0.2.0-rc.1) into
+#     Cargo.toml, as the release workflow does from the tag.
+#
 #   packaging/stage.sh version
 #     Prints the version, its numbers, and the build number Android's
 #     versionCode and macOS's CFBundleVersion use.
@@ -59,6 +63,17 @@ fill() {
 icons="$repo/assets/icons/$channel"
 
 case "${1:-}" in
+  set-version)
+    new="${2:-}"
+    if ! [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]]; then
+      echo "'$new' isn't a release version: 0.2.0, 0.2.0-beta.1 or 0.2.0-rc.1" >&2
+      exit 1
+    fi
+    awk -v v="$new" '/^\[workspace.package\]/ { w = 1 } /^\[/ && !/^\[workspace.package\]/ { w = 0 }
+      w && /^version *=/ { $0 = "version = \"" v "\"" } { print }' \
+      "$repo/Cargo.toml" > "$repo/Cargo.toml.new"
+    mv "$repo/Cargo.toml.new" "$repo/Cargo.toml"
+    ;;
   version)
     echo "version=$version"
     echo "numbers=$numbers"
@@ -80,8 +95,10 @@ case "${1:-}" in
   macos)
     binary="$2" out="$3"
     app="$out/$name.app/Contents"
-    install -Dm755 "$binary" "$app/MacOS/tessera"
-    install -Dm644 "$icons/tessera.icns" "$app/Resources/tessera.icns"
+    # macOS has BSD install, which has no -D: make the folders first.
+    mkdir -p "$app/MacOS" "$app/Resources"
+    install -m755 "$binary" "$app/MacOS/tessera"
+    install -m644 "$icons/tessera.icns" "$app/Resources/tessera.icns"
     fill "$here/macos/Info.plist.in" > "$app/Info.plist"
     printf 'APPL????' > "$app/PkgInfo"
     ;;

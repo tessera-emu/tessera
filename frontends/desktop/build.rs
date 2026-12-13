@@ -3,6 +3,8 @@
 //! (`TESSERA_CHANNEL`: stable, beta, or dev by default; see
 //! docs/releases.md), a version resource with the channel's name, and a
 //! manifest (per-monitor DPI, UTF-8, long paths).
+//!
+//! On macOS, link clang's runtime library (see `macos_clang_runtime`).
 
 fn main() {
     println!("cargo:rerun-if-env-changed=TESSERA_CHANNEL");
@@ -19,6 +21,28 @@ fn main() {
     println!("cargo:rerun-if-changed={}", icon.display());
     #[cfg(windows)]
     windows_resources(channel, &icon);
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        macos_clang_runtime();
+    }
+}
+
+/// SDL's Objective-C code checks the running macOS with `@available`. Built
+/// for an older macOS than the SDK's (`MACOSX_DEPLOYMENT_TARGET`, as
+/// releases are), those checks call `__isPlatformVersionAtLeast` from
+/// clang's runtime library, which rustc doesn't link on its own. The
+/// library is universal, so one path serves both Mac architectures.
+fn macos_clang_runtime() {
+    let Ok(out) = std::process::Command::new("clang").arg("--print-resource-dir").output() else {
+        println!("cargo:warning=clang not found: not linking its runtime library");
+        return;
+    };
+    let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let lib = std::path::Path::new(&dir).join("lib/darwin/libclang_rt.osx.a");
+    if lib.exists() {
+        println!("cargo:rustc-link-arg={}", lib.display());
+    } else {
+        println!("cargo:warning=no {}: not linking clang's runtime library", lib.display());
+    }
 }
 
 /// The resource script and manifest, written for this build (they name

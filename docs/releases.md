@@ -107,10 +107,12 @@ Android), and About says Beta or Dev.
   installed. **Check** on a Mac before step 3: bundle MoltenVK in `Contents/Frameworks` (games
   keep the Vulkan path) or ship Metal-only (check the game pass and shaders
   on a Mac first).
-- **Signing:** ad-hoc for now, as Zorite does; Gatekeeper then needs a
-  right-click > Open the first time. Developer ID signing and notarization
-  need the Apple Developer Program ($99 a year): later, with Windows
-  signing.
+- **Signing:** ad-hoc for now, as Zorite does. Gatekeeper then refuses
+  the first launch of a downloaded copy ("Apple could not verify ..."),
+  with no Open button since macOS 15: the user allows it once in System
+  Settings > Privacy & Security > Open Anyway (the refusal was seen on
+  macOS 27). Developer ID signing and notarization need the Apple
+  Developer Program ($99 a year): later, with Windows signing.
 
 ### Linux (x86_64 and aarch64)
 
@@ -170,18 +172,25 @@ KDE and the rest, on X11 and Wayland:
 
 `.github/workflows/release.yml`, separate from `ci.yml`:
 
-- **Triggers:** a tag `v*` (stable or beta, by the hyphen), and a manual
-  run that builds everything as Dev and publishes nothing (the files stay
-  on the run page), for trying the packaging. Merges to main don't
-  release; `ci.yml` keeps testing them.
-- **Gated on CI:** it calls `ci.yml` first, and every build needs it.
+- **Triggers:** a tag `v0.2.0` (Stable) or `v0.2.0-beta.N` / `v0.2.0-rc.N`
+  (Beta, a pre-release); any other pre-release tag fails. A manual run, or
+  a pull request that changes the packaging, builds everything as Dev and
+  publishes nothing (the files stay on the run page, named
+  `tessera-0.1.0-dev.<commit>-…`). Merges to main don't release; `ci.yml`
+  keeps testing them.
+- **Version:** the tag's, written into `Cargo.toml` on each runner by
+  `packaging/stage.sh set-version` after `cargo fetch --locked`, so the
+  app, the packages and the build numbers all agree. Main stays at the
+  version being worked on.
+- **Gated on CI:** a tag or manual run calls `ci.yml` first, and every
+  build needs it (pull requests already run it).
 - **Jobs**, each uploading its files:
 
   | Job | Runner | Produces |
   |---|---|---|
   | Windows x64 | `windows-latest` | zip, installer |
   | Windows arm64 | `windows-11-arm` | zip, installer |
-  | macOS | `macos-latest` | universal `.app` in a dmg and a zip |
+  | macOS | `macos-26` (x86_64 cross-compiled, joined with `lipo`) | universal `.app` in a dmg and a zip |
   | Linux x86_64 | `ubuntu-22.04` | AppImage + zsync, tar.gz |
   | Linux aarch64 | `ubuntu-22.04-arm` | AppImage + zsync, tar.gz |
   | Android | `windows-latest` (the build script drives the SDK's Windows tools) | APK |
@@ -190,14 +199,15 @@ KDE and the rest, on X11 and Wayland:
   file, write `SHA256SUMS`, add GitHub build attestations (provenance
   anyone can check with `gh attestation verify`), write the notes, and
   create the release from the tag.
-- **Release notes:** the version's section of a new `CHANGELOG.md`, then
-  the commits since the last release of that channel, then a compare
-  link (Zorite's approach).
+- **Release notes:** GitHub's generated list of what was merged since the
+  last release, while Tessera is alpha. A `CHANGELOG.md` section on top
+  (Zorite's approach) can come once there are users to tell.
 - **Names**, one pattern everywhere:
   `tessera-<version>-<os>-<arch>.<ext>` (`tessera-0.2.0-linux-x86_64.AppImage`,
   `tessera-0.2.0-windows-arm64-setup.exe`, `tessera-0.2.0-macos-universal.dmg`,
   `tessera-0.2.0-android-arm64.apk`); a beta's version names it
-  (`tessera-0.2.0-beta.1-…`).
+  (`tessera-0.2.0-beta.1-…`). The Linux tar.gz holds `install.sh`, which puts
+  Tessera in the app menu for one user (`~/.local`) or everyone.
 - **Hardening:** actions pinned by commit, write permission only on the
   publish job, `cargo fetch --locked` first, the release profile cached
   across tags, runs queued rather than cancelled.
@@ -242,7 +252,14 @@ KDE and the rest, on X11 and Wayland:
      (`packaging/stage.sh version` prints it).
 3. **The workflow** with the portable formats: Windows zip, macOS
    dmg/zip, Linux AppImage and tar.gz, Android APK; checksums,
-   attestations, notes.
+   attestations, notes. Done (2026-12-13): `.github/workflows/release.yml`,
+   as described above. Until step 4 the APK is signed with a key made on
+   the runner, so each release's APK installs fresh rather than over the
+   last; the macOS app is ad-hoc signed (Privacy & Security > Open
+   Anyway the first time); Windows SmartScreen warns. Stable AppImages
+   carry update information, so AppImageUpdate can update them. Tried
+   before merging: the Windows x64 build, the Linux tar.gz and AppImage
+   (Debian 12), the APK (Retroid), and the macOS app (Apple silicon).
 4. **Installers and keys:** the Windows installer, the Android release
    key, "Add to the app menu" for the AppImage.
 5. **Later:** signing and notarization, winget / Homebrew / Flathub /
