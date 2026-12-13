@@ -64,6 +64,9 @@ pub struct General {
     /// How the system screens draw each system (General › System icons):
     /// the console or its controller.
     pub system_icons: SystemIcons,
+    /// Ask GitHub at start whether a newer release of the channel is out
+    /// (General › Check for updates). Dev builds never ask.
+    pub check_updates: bool,
 }
 
 /// General > Theme.
@@ -273,7 +276,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles }
+        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true }
     }
 }
 
