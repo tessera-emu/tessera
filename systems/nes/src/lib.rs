@@ -36,7 +36,7 @@ pub const AUDIO_RATE: u32 = apu::AUDIO_RATE;
 const CYCLES_PER_FRAME: u64 = 29_781;
 
 const STATE_TAG: [u8; 4] = *b"NES ";
-const STATE_VERSION: u16 = 1;
+const STATE_VERSION: u16 = 2;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -181,7 +181,7 @@ impl Nes {
     pub fn soft_reset(&mut self) {
         self.bus.write8(0x2000, 0);
         self.bus.write8(0x2001, 0);
-        self.bus.write8(0x4015, 0);
+        self.bus.apu.reset();
         self.cpu.reset(&mut self.bus);
     }
 

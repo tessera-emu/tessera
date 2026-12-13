@@ -71,6 +71,29 @@ at the NES's 60.0988 Hz (the pacing log shows 60.00 frames/s against a
 mid-game (Crop overscan switches 256×240 to 256×224, and the window's
 picture follows).
 
+A real NROM game, Shiru's freeware [Alter Ego](https://shiru.untergrund.net/software.shtml),
+plays from the library the same way: title screens, music, its own pause
+menu, save and load.
+
+## Test ROMs
+
+From [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms),
+run by `systems/nes/tests/test_roms.rs` (put them under `test-roms/nes/`):
+
+- **nestest** matches its log for all 8,991 instructions, official and
+  unofficial, cycle counts included.
+- **Blargg's ROMs that report through cartridge RAM:** 84 pass, 18 fail,
+  and 187 others are skipped (they report on screen only, or need a board
+  the core lacks, mostly MMC3). The 84 are `MUST_PASS`. All of
+  `instr_test-v5`, `instr_misc`, `instr_timing`, `apu_test`, `apu_reset`,
+  `cpu_reset`, `cpu_dummy_writes` and `cpu_exec_space` pass.
+- **What fails is cycle-exact timing**, which this first core doesn't
+  attempt: when the 6502 polls for interrupts (`cpu_interrupts_v2`: the
+  instruction after CLI, NMI hijacking BRK), the PPU's vblank flag and NMI
+  to the exact dot (`ppu_vbl_nmi` 02, 04–08, 10), DMC DMA stealing cycles
+  (`sprdma_and_dmc_dma`), OAM decay (`oam_stress`) and open-bus decay
+  (`ppu_open_bus`).
+
 ## Speed
 
 A debug build of the headless example runs the demo cartridge at about

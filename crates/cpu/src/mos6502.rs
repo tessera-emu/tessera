@@ -82,13 +82,14 @@ enum Access {
 }
 
 impl Cpu {
-    /// The registers at power-on, before the reset sequence.
+    /// The registers at power-on, before the reset sequence (whose three
+    /// skipped pushes leave S at 0xFD).
     pub fn new() -> Self {
         Self {
             a: 0,
             x: 0,
             y: 0,
-            s: 0xFD,
+            s: 0,
             p: FLAG_I | FLAG_U,
             pc: 0,
             cycles: 0,
@@ -768,8 +769,10 @@ impl Cpu {
                 self.set_zn(self.a);
             }
             0xAB => {
+                // Unstable too, but on the NES it acts as LDA + TAX, which
+                // is what blargg's tests expect.
                 let v = self.load(bus, Imm);
-                self.a = (self.a | 0xEE) & v;
+                self.a = v;
                 self.x = self.a;
                 self.set_zn(self.a);
             }
@@ -930,7 +933,7 @@ mod tests {
         let (cpu, _) = run(&[], 0);
         assert_eq!(cpu.pc, 0x8000);
         assert_eq!(cpu.cycles, 7);
-        assert_eq!(cpu.s, 0xFA);
+        assert_eq!(cpu.s, 0xFD);
     }
 
     #[test]

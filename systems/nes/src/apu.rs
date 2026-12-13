@@ -5,7 +5,7 @@
 //!
 //! Each CPU cycle produces one mixed level; those are averaged down to
 //! [`AUDIO_RATE`] and passed through the console's high-pass filters.
-//! Not modeled: the DMC's CPU stalls, and the frame counter's write delay.
+//! Not modeled: the DMC's CPU stalls.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
@@ -629,6 +629,10 @@ pub struct Apu {
     frame_irq: bool,
     /// CPU cycles into the frame counter's sequence.
     frame_cycle: u32,
+    /// The last value written to 0x4017, which a reset writes again.
+    last_4017: u8,
+    /// CPU cycles until a 0x4017 write restarts the sequence (0: none due).
+    frame_reset_in: u8,
     odd_cycle: bool,
     // Resampling.
     phase: u64,
@@ -665,6 +669,10 @@ impl Apu {
             irq_inhibit: false,
             frame_irq: false,
             frame_cycle: 0,
+            last_4017: 0,
+            // At power-on the console acts as if 0x4017 had just been
+            // written with 0.
+            frame_reset_in: 3,
             odd_cycle: false,
             phase: 0,
             sum: 0.0,
@@ -715,16 +723,14 @@ impl Apu {
                 self.dmc.irq = false;
             }
             0x4017 => {
-                self.five_step = v & 0x80 != 0;
+                self.last_4017 = v;
                 self.irq_inhibit = v & 0x40 != 0;
                 if self.irq_inhibit {
                     self.frame_irq = false;
                 }
-                self.frame_cycle = 0;
-                if self.five_step {
-                    self.clock_quarter();
-                    self.clock_half();
-                }
+                // The sequence restarts 3 or 4 CPU cycles later, depending
+                // on where in the APU's two-cycle beat the write lands.
+                self.frame_reset_in = if self.odd_cycle { 4 } else { 3 };
             }
             _ => {}
         }
@@ -764,25 +770,43 @@ impl Apu {
         self.noise.clock_half();
     }
 
+    /// The Reset button: as if 0x4015 were written with 0 and 0x4017 with
+    /// what it last had, and the frame IRQ cleared.
+    pub fn reset(&mut self) {
+        self.write(0x4015, 0);
+        self.write(0x4017, self.last_4017);
+        self.frame_irq = false;
+    }
+
     fn clock_frame_counter(&mut self) {
+        if self.frame_reset_in > 0 {
+            self.frame_reset_in -= 1;
+            if self.frame_reset_in == 0 {
+                self.five_step = self.last_4017 & 0x80 != 0;
+                self.frame_cycle = 0;
+                if self.five_step {
+                    self.clock_quarter();
+                    self.clock_half();
+                }
+                return;
+            }
+        }
         self.frame_cycle += 1;
+        let irq = !self.irq_inhibit;
         match (self.frame_cycle, self.five_step) {
             (7457, _) | (22371, _) => self.clock_quarter(),
             (14913, _) => {
                 self.clock_quarter();
                 self.clock_half();
             }
+            (29828, false) => self.frame_irq |= irq,
             (29829, false) => {
                 self.clock_quarter();
                 self.clock_half();
-                if !self.irq_inhibit {
-                    self.frame_irq = true;
-                }
+                self.frame_irq |= irq;
             }
             (29830, false) => {
-                if !self.irq_inhibit {
-                    self.frame_irq = true;
-                }
+                self.frame_irq |= irq;
                 self.frame_cycle = 0;
             }
             (37281, true) => {
@@ -853,6 +877,8 @@ impl Apu {
             w.bool(v);
         }
         w.u32(self.frame_cycle);
+        w.u8(self.last_4017);
+        w.u8(self.frame_reset_in);
         w.u64(self.phase);
         // The resampler and filters, so sound after a load matches exactly.
         w.u32(self.sum.to_bits());
@@ -874,6 +900,8 @@ impl Apu {
         self.frame_irq = r.bool()?;
         self.odd_cycle = r.bool()?;
         self.frame_cycle = r.u32()?;
+        self.last_4017 = r.u8()?;
+        self.frame_reset_in = r.u8()?.min(4);
         self.phase = r.u64()? % CPU_HZ_NUM;
         self.sum = f32::from_bits(r.u32()?);
         self.count = r.u32()?;
