@@ -93,7 +93,7 @@ jobs:
         # tessera-icons makes from assets/icons/tessera.svg. One runner is
         # enough, and keeps float differences between CPUs out of it.
         if: needs.changes.outputs.code == 'true' && matrix.os == 'ubuntu-latest'
-        run: .github/scripts/annotate-on-failure.sh "Icons are out of date: run cargo run -p tessera-icons" cargo run -p tessera-icons -- --check
+        run: .github/scripts/annotate-on-failure.sh "Icons are out of date, run cargo run -p tessera-icons" cargo run -p tessera-icons -- --check
 
   android:
     name: android (APK)
