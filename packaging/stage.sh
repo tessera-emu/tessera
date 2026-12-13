@@ -95,8 +95,10 @@ case "${1:-}" in
   macos)
     binary="$2" out="$3"
     app="$out/$name.app/Contents"
-    install -Dm755 "$binary" "$app/MacOS/tessera"
-    install -Dm644 "$icons/tessera.icns" "$app/Resources/tessera.icns"
+    # macOS has BSD install, which has no -D: make the folders first.
+    mkdir -p "$app/MacOS" "$app/Resources"
+    install -m755 "$binary" "$app/MacOS/tessera"
+    install -m644 "$icons/tessera.icns" "$app/Resources/tessera.icns"
     fill "$here/macos/Info.plist.in" > "$app/Info.plist"
     printf 'APPL????' > "$app/PkgInfo"
     ;;
