@@ -31,6 +31,7 @@ use tessera_session::{
 };
 
 mod audio;
+pub mod bench;
 mod bindings;
 mod browse;
 mod fonts;
@@ -92,6 +93,10 @@ pub struct Platform {
     /// Part of a game's title (any case) to start at launch, for hands-off
     /// test runs.
     pub autostart: Option<String>,
+    /// Run the benchmark on a made-up library of this many games, then
+    /// quit (see [`bench`]). Its library and config replace `folders`,
+    /// `paths` and `skin`.
+    pub bench: Option<usize>,
     /// Display vsync timestamps, where the platform has them (Android).
     /// Without one, frames are driven by continuous redraws.
     pub vsync: Option<std::sync::Arc<dyn VsyncSource>>,
@@ -350,6 +355,8 @@ struct State {
     folders_checked: Instant,
     /// Part of a title to start once the first scan is done (lower case).
     autostart: Option<String>,
+    /// The benchmark, while it runs.
+    bench: Option<bench::Bench>,
     /// What the library shows: filter, search, and which games pass.
     browse: Browse,
     /// The newest picture of each game that has one, by
@@ -558,6 +565,20 @@ struct State {
 /// Run the app until its window closes. Slint's backend must already be set
 /// up by the shell.
 pub fn run(mut platform: Platform) -> Result<()> {
+    // A benchmark runs on its own library with a fresh config, next to the
+    // data folder.
+    let bench = match platform.bench {
+        Some(games) => {
+            let data = platform.paths.library_cache.parent().map(Path::to_path_buf).unwrap_or_default();
+            let setup = bench::set_up(&data, games).context("setting up the bench")?;
+            platform.paths = Paths::new(&setup.config_dir, &setup.data_dir);
+            platform.folders = Folders::Dirs(vec![setup.games_dir]);
+            platform.skin = SkinSource::BuiltIn;
+            platform.autostart = None;
+            Some(bench::Bench::new(&data, games))
+        }
+        None => None,
+    };
     let (config, config_ok) = match Config::load_or_create(&platform.paths.config_file) {
         Ok(c) => (c, true),
         Err(e) => {
@@ -656,6 +677,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         scan: Some(scan),
         folders_checked: Instant::now(),
         autostart: platform.autostart.map(|s| s.to_lowercase()),
+        bench,
         browse: Browse::default(),
         pictures: None,
         played: Played::load(&platform.paths.played),
@@ -809,7 +831,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
         input_timer.start(slint::TimerMode::Repeated, INPUT_INTERVAL, move || {
             let ui = current.borrow().clone_strong();
             {
+                let from = Instant::now();
                 input_tick(&mut st.borrow_mut(), &ui);
+                if let Some(b) = st.borrow_mut().bench.as_mut() {
+                    b.input_tick(from.elapsed());
+                }
                 let wanted = st.borrow_mut().skin_wanted.take();
                 if let Some(source) = wanted {
                     change_skin(&st, &current, source);
@@ -1070,7 +1096,23 @@ fn hook_rendering(
                 if let (Some(pass), Some(ui)) = (pass.as_mut(), ui)
                     && let Ok(mut st) = st.try_borrow_mut()
                 {
+                    let from = Instant::now();
+                    if let Some(b) = st.bench.as_mut() {
+                        b.before_draw(from);
+                    }
                     frame_hook(&mut st, &ui, pass);
+                    if st.screen == Screen::Playing
+                        && let Some(b) = st.bench.as_mut()
+                    {
+                        b.game_frame(from.elapsed());
+                    }
+                }
+            }
+            (slint::RenderingState::AfterRendering, _) => {
+                if let Ok(mut st) = st.try_borrow_mut()
+                    && let Some(b) = st.bench.as_mut()
+                {
+                    b.after_draw(Instant::now());
                 }
             }
             (slint::RenderingState::RenderingTeardown, _) => {
@@ -1379,7 +1421,19 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let now = Instant::now();
     check_skin_file(st, now);
     shader_downloads_finished(st, ui);
-    let frame = st.input.poll();
+    let mut frame = st.input.poll();
+    if let Some(b) = st.bench.as_mut() {
+        let t = b.tick(now, st.screen as i32, st.scan.is_none());
+        frame.codes.extend(t.codes);
+        if t.redraw {
+            ui.window().request_redraw();
+        }
+        if t.done {
+            b.finish();
+            st.bench = None;
+            let _ = slint::quit_event_loop();
+        }
+    }
     for name in &frame.connected {
         toast(st, format!("{name} connected"));
     }

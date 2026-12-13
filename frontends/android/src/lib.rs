@@ -67,6 +67,14 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         .and_then(|d| std::fs::read_to_string(d.join("autostart")).ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    // `files/bench` there, with a number of games, runs the benchmark once
+    // (see `tessera_app::bench`): the file is used up.
+    let bench = app.external_data_path().and_then(|d| {
+        let file = d.join("bench");
+        let text = std::fs::read_to_string(&file).ok()?;
+        let _ = std::fs::remove_file(&file);
+        Some(text.trim().parse().unwrap_or(tessera_app::bench::DEFAULT_GAMES))
+    });
     slint::android::init(app.clone()).map_err(|e| anyhow::anyhow!("slint::android::init: {e}"))?;
     let input = input::AndroidInput::install(&app)?;
     // The screens are laid out for at least 1280×720 logical pixels: scale
@@ -87,6 +95,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         ))),
         paths,
         autostart,
+        bench,
         vsync: Some(vsync::Choreographer::get()),
         input: Box::new(input),
         skin: tessera_app::SkinSource::BuiltIn,
