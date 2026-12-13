@@ -697,7 +697,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         folders_checked: Instant::now(),
         autostart: platform.autostart.map(|s| s.to_lowercase()),
         open_at_start: platform.open,
-        app_menu: app_menu::status(app_id()),
+        app_menu: app_menu::status_at_start(app_id()),
         bench,
         browse: Browse::default(),
         pictures: None,
@@ -1473,8 +1473,9 @@ fn app_menu_shown(status: app_menu::Status) -> (&'static str, &'static str, &'st
         app_menu::Status::Elsewhere => (
             "Starts another copy",
             "Use this one",
-            "The app menu's Tessera starts another copy of the AppImage (moved, or \
-             an older version). Choose it to start this one instead.",
+            "The app menu's Tessera starts another copy of the AppImage, one that's \
+             still there (an older version, say). Choose it to start this one \
+             instead.",
         ),
     }
 }

@@ -3,7 +3,9 @@
 //! `$XDG_DATA_HOME/applications` (`~/.local/share`), pointing at this
 //! AppImage, and copies its icons into the user's hicolor theme. Choosing
 //! again takes them out. Only shown when running from an AppImage (its
-//! runtime sets `APPIMAGE` and `APPDIR`).
+//! runtime sets `APPIMAGE` and `APPDIR`). When the AppImage an entry starts is
+//! gone (moved or deleted), the next AppImage of the channel to start takes
+//! the entry over, so opening a moved AppImage once mends the menu.
 
 use std::path::{Path, PathBuf};
 
@@ -41,11 +43,45 @@ fn data_home() -> Option<PathBuf> {
 /// The entry's marker: which AppImage it starts.
 const MARKER: &str = "X-Tessera-AppImage=";
 
-/// The menu entry's status, or None when not running from an AppImage.
-pub fn status(app_id: &str) -> Option<Status> {
-    let (image, _) = appimage()?;
+/// The menu entry's status at start, or None when not running from an
+/// AppImage. An entry whose AppImage is gone (moved or deleted) is pointed
+/// at this one first, so opening a moved AppImage once mends the menu.
+pub fn status_at_start(app_id: &str) -> Option<Status> {
+    let (image, dir) = appimage()?;
     let home = data_home()?;
-    Some(status_in(&home, app_id, &image))
+    Some(mend(&home, app_id, &image, &dir))
+}
+
+/// The entry's status, after pointing it here if its AppImage is gone.
+fn mend(home: &Path, app_id: &str, image: &Path, appdir: &Path) -> Status {
+    let status = status_in(home, app_id, image);
+    if status != Status::Elsewhere {
+        return status;
+    }
+    match recorded(home, app_id) {
+        Some(old) if !old.exists() => match add(home, app_id, image, appdir) {
+            Ok(()) => {
+                log::info!(
+                    "app menu: its AppImage {} is gone; now it starts {}",
+                    old.display(),
+                    image.display()
+                );
+                refresh_caches(home);
+                Status::Added
+            }
+            Err(e) => {
+                log::warn!("app menu: couldn't point it at {}: {e}", image.display());
+                status
+            }
+        },
+        _ => status,
+    }
+}
+
+/// The AppImage the entry says it starts.
+fn recorded(home: &Path, app_id: &str) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(entry_path(home, app_id)).ok()?;
+    text.lines().find_map(|l| l.strip_prefix(MARKER)).map(PathBuf::from)
 }
 
 fn entry_path(home: &Path, app_id: &str) -> PathBuf {
@@ -53,14 +89,13 @@ fn entry_path(home: &Path, app_id: &str) -> PathBuf {
 }
 
 fn status_in(home: &Path, app_id: &str, image: &Path) -> Status {
-    let Ok(text) = std::fs::read_to_string(entry_path(home, app_id)) else {
+    if !entry_path(home, app_id).is_file() {
         return Status::Absent;
-    };
-    let points_here = text
-        .lines()
-        .filter_map(|l| l.strip_prefix(MARKER))
-        .any(|p| Path::new(p) == image);
-    if points_here { Status::Added } else { Status::Elsewhere }
+    }
+    match recorded(home, app_id) {
+        Some(p) if p == image => Status::Added,
+        _ => Status::Elsewhere,
+    }
 }
 
 /// Add the entry (or point it at this AppImage), or take it out when it
@@ -237,6 +272,33 @@ mod tests {
         remove(&home, id).unwrap();
         assert_eq!(status_in(&home, id, &image), Status::Absent);
         assert!(!home.join(format!("icons/hicolor/256x256/apps/{id}.png")).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_moved_appimage_takes_over_the_entry_only_when_the_old_one_is_gone() {
+        let root = std::env::temp_dir().join(format!("tessera-app-menu-mend-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, appdir) = (root.join("home"), root.join("appdir"));
+        let id = "io.github.tessera_emu.Tessera.Dev";
+        std::fs::create_dir_all(&appdir).unwrap();
+        std::fs::write(appdir.join(format!("{id}.desktop")), TEMPLATE).unwrap();
+        let (old, new) = (root.join("old.AppImage"), root.join("new.AppImage"));
+        std::fs::write(&old, b"").unwrap();
+        add(&home, id, &old, &appdir).unwrap();
+
+        // The old copy is still there: the entry stays with it.
+        assert_eq!(mend(&home, id, &new, &appdir), Status::Elsewhere);
+        assert_eq!(recorded(&home, id), Some(old.clone()));
+
+        // It's gone: the copy that started takes the entry.
+        std::fs::remove_file(&old).unwrap();
+        assert_eq!(mend(&home, id, &new, &appdir), Status::Added);
+        assert_eq!(recorded(&home, id), Some(new.clone()));
+
+        // No entry: nothing is added on its own.
+        remove(&home, id).unwrap();
+        assert_eq!(mend(&home, id, &new, &appdir), Status::Absent);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

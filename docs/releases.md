@@ -284,7 +284,10 @@ KDE and the rest, on X11 and Wayland:
    - Linux: Settings > About has an App menu row when running from an
      AppImage: it writes the channel's desktop entry (starting that
      AppImage, with `TryExec` so menus drop it if the file goes) and icons
-     into `$XDG_DATA_HOME`, points it at a moved copy, or takes it out.
+     into `$XDG_DATA_HOME`, points it at another copy, or takes it out. If
+     the AppImage an entry starts is gone (moved or deleted), the next one
+     of the channel to start takes the entry over, so opening a moved
+     AppImage once mends the menu.
 5. **Later:** signing and notarization, winget / Homebrew / Flathub /
    F-Droid, the update check.
 
