@@ -6,11 +6,13 @@ One emulator, many systems: a single integrated Rust codebase (not a
 plugin-core host) aiming to cover consoles from the 8-bit era up through
 the PS3 and Xbox 360.
 
-> Status: early. The Game Boy (original, monochrome) is playable with sound,
-> battery saves, save states, rewind and fast-forward. ROM-only, MBC1/2/3/5
-> cartridges, real-time clock, rumble, optional boot ROM. Next: the Tessera
-> app, one Slint UI for desktop and Android, then Game Boy Color. See the
-> [roadmap](docs/ROADMAP.md).
+> Status: early. The Game Boy and Game Boy Color play with sound, battery
+> saves, save states, rewind and fast-forward, on every licensed cartridge
+> type (clocks, rumble and tilt included). The Tessera app runs them on
+> desktop and Android: one Slint UI for a controller, touch, mouse or
+> keyboard, with a game library, shaders and skins. There are no release
+> builds yet; next are those, then Game Boy and Game Boy Color accuracy.
+> See the [roadmap](docs/ROADMAP.md).
 
 ![Tessera's Systems screen: the Game Boy and Game Boy Color, with the Home, Systems and All games bar along the top](docs/images/ui/02-systems.png)
 
