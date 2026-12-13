@@ -38,7 +38,17 @@ fn main() -> Result<()> {
         return tessera_app::save_transfer::run(command, &args[1..], resolve_paths()?);
     }
 
-    let game_dirs: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    // `tessera bench [games]` measures the app on a made-up library (see
+    // `tessera_app::bench`), then exits.
+    let bench = (args.first().map(String::as_str) == Some("bench")).then(|| {
+        args.get(1)
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(tessera_app::bench::DEFAULT_GAMES)
+    });
+    let game_dirs: Vec<PathBuf> = match bench {
+        Some(_) => Vec::new(),
+        None => std::env::args_os().skip(1).map(PathBuf::from).collect(),
+    };
     let skin = match std::env::var_os("TESSERA_SKIN") {
         Some(path) => SkinSource::File(path.into()),
         None => SkinSource::BuiltIn,
@@ -72,6 +82,7 @@ fn main() -> Result<()> {
         paths: resolve_paths()?,
         skin,
         autostart: std::env::var("TESSERA_AUTOSTART").ok(),
+        bench,
         // Presenting waits for vsync, so continuous redraws track the display.
         vsync: None,
         input: Box::new(
