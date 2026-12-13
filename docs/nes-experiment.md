@@ -75,6 +75,13 @@ A real NROM game, Shiru's freeware [Alter Ego](https://shiru.untergrund.net/soft
 plays from the library the same way: title screens, music, its own pause
 menu, save and load.
 
+On the Retroid (release APK), with nothing Android-specific changed: the
+library found 3,668 NES games in the ES-DE `ROMs/nes` folder on the SD
+card (its Hacks, Homebrew and Translations subfolders included), the
+Systems page shows the NES beside the Game Boy and Game Boy Color, and
+Alter Ego plays at 60 frames/s with sound, saving and loading with Select
++ R1 and Select + L1 as a Game Boy game does.
+
 ## Test ROMs
 
 From [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms),
