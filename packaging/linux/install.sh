@@ -50,5 +50,9 @@ command -v gtk-update-icon-cache >/dev/null 2>&1 &&
 if [ "$mode" = uninstall ]; then
     echo "Removed Tessera from $prefix. Its settings and saves stay in ~/.config/tessera and ~/.local/share/tessera."
 else
-    echo "Installed Tessera in $prefix. It's in the app menu now."
+    case "$prefix" in
+        "$HOME/.local" | /usr/local | /usr) echo "Installed Tessera in $prefix. It's in the app menu now." ;;
+        # Menus only read the folders in XDG_DATA_DIRS (and ~/.local/share).
+        *) echo "Installed Tessera in $prefix. Run it as $prefix/bin/$(ls "$here/bin"); menus only show apps in ~/.local, /usr/local or /usr." ;;
+    esac
 fi
