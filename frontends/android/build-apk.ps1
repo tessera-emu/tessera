@@ -7,8 +7,14 @@
 #
 # Needs ANDROID_HOME (SDK with build-tools and a platform), ANDROID_NDK_HOME,
 # JDK 17+ (JAVA_HOME or on PATH), cargo-ndk and the aarch64-linux-android
-# Rust target. Signs with the standard debug keystore (~/.android/debug.keystore),
-# creating it if it is missing.
+# Rust target.
+#
+# Signs with Tessera's release key when TESSERA_ANDROID_KEYSTORE_FILE (a
+# PKCS12 keystore, alias "tessera") and TESSERA_ANDROID_KEYSTORE_PASSWORD are
+# set, as the release workflow does for a tag; the key was made once by
+# make-release-key.sh and is kept in 1Password. Otherwise it signs with the
+# standard debug keystore (~/.android/debug.keystore), creating it if it is
+# missing.
 
 param(
     [switch]$Release,
@@ -146,16 +152,26 @@ if ($LASTEXITCODE) { throw "zipalign failed" }
 & "$buildTools\zipalign.exe" -c -P 16 4 "$out\aligned.apk"
 if ($LASTEXITCODE) { throw "the native library is not page-aligned" }
 
-$keystore = "$env:USERPROFILE\.android\debug.keystore"
-if (-not (Test-Path $keystore)) {
-    Write-Host "== creating the debug keystore at $keystore"
-    New-Item -ItemType Directory -Force (Split-Path $keystore) | Out-Null
-    & $keytool -genkeypair -keystore $keystore -storepass android -alias androiddebugkey -keypass android `
-        -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
-    if ($LASTEXITCODE) { throw "keytool failed" }
+if ($env:TESSERA_ANDROID_KEYSTORE_FILE) {
+    if (-not $env:TESSERA_ANDROID_KEYSTORE_PASSWORD) { throw "TESSERA_ANDROID_KEYSTORE_PASSWORD isn't set" }
+    Write-Host "== signing with the release key"
+    # apksigner reads the password from the environment, so it's never on a
+    # command line.
+    & "$buildTools\apksigner.bat" sign --ks $env:TESSERA_ANDROID_KEYSTORE_FILE --ks-key-alias tessera `
+        --ks-pass env:TESSERA_ANDROID_KEYSTORE_PASSWORD --out "$out\tessera.apk" "$out\aligned.apk"
+    if ($LASTEXITCODE) { throw "apksigner failed" }
+} else {
+    $keystore = "$env:USERPROFILE\.android\debug.keystore"
+    if (-not (Test-Path $keystore)) {
+        Write-Host "== creating the debug keystore at $keystore"
+        New-Item -ItemType Directory -Force (Split-Path $keystore) | Out-Null
+        & $keytool -genkeypair -keystore $keystore -storepass android -alias androiddebugkey -keypass android `
+            -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+        if ($LASTEXITCODE) { throw "keytool failed" }
+    }
+    & "$buildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:android --out "$out\tessera.apk" "$out\aligned.apk"
+    if ($LASTEXITCODE) { throw "apksigner failed" }
 }
-& "$buildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:android --out "$out\tessera.apk" "$out\aligned.apk"
-if ($LASTEXITCODE) { throw "apksigner failed" }
 $size = (Get-Item "$out\tessera.apk").Length / 1MB
 Write-Host ("== {0:N1} MB  {1}" -f $size, "$out\tessera.apk")
 

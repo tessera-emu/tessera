@@ -125,10 +125,25 @@ jobs:
           cp target/release/tessera.exe "dist/$FILE/"
           cp README.md "dist/$FILE/"
           powershell -NoProfile -Command "Compress-Archive -Path 'dist/$FILE' -DestinationPath 'dist/$FILE.zip'"
+      # The installer: per user, no admin prompt (packaging/windows/tessera.iss).
+      - name: Installer
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          choco install innosetup -y --no-progress > /dev/null
+          numbers="$(packaging/stage.sh version | sed -n 's/^numbers=//p')"
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q \
+            "-DChannel=$TESSERA_CHANNEL" "-DVersion=$VERSION" "-DNumbers=$numbers" "-DArch=$ARCH" \
+            "-DExe=$(cygpath -w "$PWD/target/release/tessera.exe")" "-DOutputName=$FILE-setup" \
+            "-O$(cygpath -w "$PWD/dist")" packaging/windows/tessera.iss
+          ls -l "dist/$FILE-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-windows-${{ matrix.arch }}
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
           if-no-files-found: error
 
   # One universal app: arm64 natively and x86_64 cross-compiled on Apple
@@ -315,9 +330,26 @@ jobs:
       - name: Set the version
         if: needs.meta.outputs.publish == 'true'
         run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
-      # Signed with a debug key made on the runner for now; the release key
-      # comes with step 4 of docs/releases.md.
+      # A release is signed with Tessera's release key, so each one installs
+      # over the last. Only tag runs get it: code on a branch or pull request
+      # never sees the key, and signs with a debug key made on the runner.
+      - name: The release key
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          KEYSTORE: ${{ secrets.TESSERA_ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.TESSERA_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::The TESSERA_ANDROID_KEYSTORE secrets aren't set (frontends/android/make-release-key.sh)"
+            exit 1
+          fi
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/release.p12"
+          echo "TESSERA_ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          echo "TESSERA_ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File frontends/android/build-apk.ps1 -Release -NoRun
+      - name: Remove the release key
+        if: always() && needs.meta.outputs.publish == 'true'
+        run: rm -f "$RUNNER_TEMP/release.p12"
       - run: mkdir dist && cp target/android-app/tessera.apk "dist/$FILE.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
