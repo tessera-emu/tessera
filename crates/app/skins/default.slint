@@ -26,6 +26,8 @@ export struct SettingRow { label: string, value: string, steps: bool, kind: stri
 export struct MenuEntry { label: string, detail: string, icon: string }
 // A notice and its icon ("check", "pause", "").
 export struct Toast { text: string, icon: string }
+// A line of the advanced FPS counter: "Frame time", "0.6 ms average, 0.9 ms slowest".
+export struct StatLine { label: string, value: string }
 // A system on the systems screen: its name and short code, maker, "6 games",
 // and pictures of the games played on it last (up to three).
 export struct SystemCard { name: string, code: string, maker: string, count: string, recent: [image] }
@@ -959,9 +961,10 @@ export component App inherits Window {
     in property <string> game-title;
     in property <string> game-system;      // the game's system, as the library names it
     in property <[Toast]> toasts;
-    in property <string> stats;            // the frame-rate counter while on, else ""
+    in property <string> stats;            // the FPS counter while on, else ""
     in property <string> stats-fps;        // its parts: "60.0 fps" (or "Rewinding")
-    in property <string> stats-speed;      // "100%"
+    in property <string> stats-speed;      // "3×" while fast-forwarding, else ""
+    in property <[StatLine]> stats-detail; // the advanced counter's lines, else empty
     in property <bool> fast-forward;       // fast-forward is on
     in-out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
     callback tile-clicked(int);
@@ -2486,16 +2489,17 @@ export component App inherits Window {
         }
     }
 
-    // The frame-rate counter (PlayingFps.dc.html): a pill in the corner, over
-    // the black bars: a dot, the frame rate and the speed, orange with a
-    // fast-forward mark while fast-forwarding.
+    // The FPS counter (PlayingFps.dc.html): a pill in the corner, over the
+    // black bars: a dot, the frame rate, and while fast-forwarding how many
+    // times faster, in orange with a fast-forward mark. Under the gamepad's
+    // rewind tab and menu button when they're at the top (Tessera puts the
+    // menu button last).
+    property <TouchControl> stats-menu: touch-controls[touch-controls.length - 1];
+    property <length> stats-y: touch-visible && stats-menu.kind == "menu" && stats-menu.y * 1px < root.height / 2
+        ? (stats-menu.y + stats-menu.height) * 1px + 12px : 16px;
     if screen == 1 && stats != "" : Rectangle {
         x: 16px;
-        // Under the gamepad's rewind tab and menu button when they're at the
-        // top (Tessera puts the menu button last).
-        property <TouchControl> menu: touch-controls[touch-controls.length - 1];
-        property <bool> under-pad: touch-visible && menu.kind == "menu" && menu.y * 1px < root.height / 2;
-        y: under-pad ? (menu.y + menu.height) * 1px + 12px : 16px;
+        y: root.stats-y;
         width: fps-row.preferred-width;
         height: 34px;
         border-radius: 10px;
@@ -2535,6 +2539,37 @@ export component App inherits Window {
                 size: 14px;
                 tint: Theme.orange;
                 y: (parent.height - self.height) / 2;
+            }
+        }
+    }
+    // The advanced counter: what the game and the app are doing, a label
+    // and a value a line, under the pill.
+    if screen == 1 && stats != "" && stats-detail.length > 0 : Rectangle {
+        x: 16px;
+        y: root.stats-y + 34px + 8px;
+        width: detail.preferred-width;
+        height: detail.preferred-height;
+        border-radius: 10px;
+        background: #110c22d9;
+        border-width: 1px;
+        border-color: Theme.ring;
+        detail := VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            for line in stats-detail : HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    width: 76px;
+                    text: line.label;
+                    color: Theme.muted;
+                    font-size: 13px;
+                }
+                Text {
+                    text: line.value;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
             }
         }
     }

@@ -41,8 +41,9 @@ pub struct General {
     pub auto_resume: bool,
     /// How the library shows games: `"grid"` or `"list"`.
     pub library_view: LibraryView,
-    /// Show the frame rate and speed while a game plays.
-    pub show_fps: bool,
+    /// The FPS counter while a game plays: off, the frame rate, or that
+    /// with a panel of what the app is doing.
+    pub fps_counter: FpsCounter,
     /// Rewind and fast-forward buttons on the on-screen gamepad.
     pub touch_speed_buttons: bool,
     /// The skin, by name: a `.slint` file or a folder with `skin.slint` in
@@ -84,6 +85,30 @@ pub enum ButtonNames {
     Xbox,
     PlayStation,
     Nintendo,
+}
+
+/// General › FPS counter (in Video).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FpsCounter {
+    #[default]
+    Off,
+    /// Frames per second, and how many times faster while fast-forwarding.
+    Simple,
+    /// That, and a panel: speed, frame time, display, picture, shader,
+    /// audio and GPU.
+    Advanced,
+}
+
+impl FpsCounter {
+    /// The next one, for the hotkey: off, simple, advanced, off.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Simple,
+            Self::Simple => Self::Advanced,
+            Self::Advanced => Self::Off,
+        }
+    }
 }
 
 /// General › System icons.
@@ -248,7 +273,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, show_fps: false, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles }
+        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles }
     }
 }
 

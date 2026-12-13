@@ -43,7 +43,7 @@ pub enum Action {
     /// Held: rewind while pressed.
     Rewind,
     Quit,
-    /// Show or hide the frame rate and speed.
+    /// Step the FPS counter: off, simple, advanced.
     ShowFps,
     /// Fullscreen on or off (desktop).
     Fullscreen,
