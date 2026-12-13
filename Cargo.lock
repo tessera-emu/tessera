@@ -5546,6 +5546,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-nes"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
+ "tessera-cpu",
+]
+
+[[package]]
 name = "tessera-platform"
 version = "0.1.0"
 dependencies = [

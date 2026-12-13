@@ -1,0 +1,10 @@
+[package]
+name = "tessera-nes"
+description = "Nintendo Entertainment System"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tessera-core.workspace = true
+tessera-cpu.workspace = true
