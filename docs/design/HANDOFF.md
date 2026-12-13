@@ -6,7 +6,7 @@ private Claude Design canvas, "Tessera app design", in the maintainer's
 claude.ai account (sign in to open it):
 <https://claude.ai/artifact/TYY4KY1gHgCBCeNJnMnXDw>
 
-The brief and the screenshots of the old skin are in [README.md](README.md).
+The brief for the old skin is in [README.md](README.md).
 
 ## Direction
 
