@@ -86,6 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = unpack(&name, std::fs::read(&path)?)?;
     println!("file: {} ({} bytes)", file.name, file.data.len());
 
+    let opts = Opts { frames, presses, wav_out, png_out };
     match SystemKind::from_file_name(&file.name).ok_or("unknown system")? {
         SystemKind::GameBoy => {
             let cart = tessera_gb::Cartridge::from_bytes(file.data)?;
@@ -97,25 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 gb.load_bios(name, &std::fs::read(path)?)?;
                 println!("booting through {path}");
             }
-            let mut audio = Vec::new();
-            let start = Instant::now();
-            for frame in 0..frames {
-                let mut input = InputState::default();
-                for &(b, at) in &presses {
-                    if (at..at + 6).contains(&frame) {
-                        input.set(b, true);
-                    }
-                }
-                gb.run_frame(&input);
-                if wav_out.is_some() {
-                    gb.drain_audio(&mut audio);
-                } else {
-                    gb.drain_audio(&mut Vec::new());
-                }
-            }
-            let secs = start.elapsed().as_secs_f64();
-            let fps = gb.info().frame_rate;
-            println!("{frames} frames in {secs:.3}s = {:.0} fps ({:.1}x real time)", frames as f64 / secs, frames as f64 / secs / fps);
+            run(&mut gb, &opts)?;
             if !gb.serial_output().is_empty() {
                 println!("serial: {}", String::from_utf8_lossy(gb.serial_output()));
             }
@@ -123,16 +106,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(e) => println!("CPU LOCKED: {e:?}"),
                 None => println!("CPU still running"),
             }
-            if let Some(out) = wav_out {
-                save_wav(&audio, gb.info().audio_sample_rate, &out)?;
-                let peak = audio.iter().fold(0f32, |m, v| m.max(v.abs()));
-                println!("saved {out} ({:.1} s, peak {peak:.2})", audio.len() as f64 / 2.0 / gb.info().audio_sample_rate as f64);
-            }
-            if let Some(out) = png_out {
-                save_png(gb.framebuffer(), &out)?;
-                println!("saved {out}");
+        }
+        SystemKind::Nes => {
+            let cart = tessera_nes::Cartridge::from_bytes(&file.data)?;
+            let h = &cart.header;
+            println!(
+                "cart: mapper {} ({}), {} KiB PRG, {} KiB CHR{}, {:?} mirroring{}",
+                h.mapper,
+                cart.mapper_name(),
+                h.prg_rom / 1024,
+                h.chr_rom.max(h.chr_ram) / 1024,
+                if h.chr_rom == 0 { " RAM" } else { "" },
+                h.mirroring,
+                if h.battery { ", battery" } else { "" }
+            );
+            let mut nes = tessera_nes::Nes::new(cart);
+            run(&mut nes, &opts)?;
+            match nes.cpu_error() {
+                Some(e) => println!("CPU JAMMED: {e:?}"),
+                None => println!("CPU still running"),
             }
         }
+    }
+    Ok(())
+}
+
+struct Opts {
+    frames: u32,
+    presses: Vec<(Button, u32)>,
+    wav_out: Option<String>,
+    png_out: Option<String>,
+}
+
+/// The part that's the same for every system: run, time it, save the
+/// sound and the last frame.
+fn run(system: &mut dyn System, opts: &Opts) -> Result<(), Box<dyn std::error::Error>> {
+    let info = system.info();
+    let mut audio = Vec::new();
+    let start = Instant::now();
+    for frame in 0..opts.frames {
+        let mut input = InputState::default();
+        for &(b, at) in &opts.presses {
+            if (at..at + 6).contains(&frame) {
+                input.set(b, true);
+            }
+        }
+        system.run_frame(&input);
+        if opts.wav_out.is_some() {
+            system.drain_audio(&mut audio);
+        } else {
+            system.drain_audio(&mut Vec::new());
+        }
+    }
+    let secs = start.elapsed().as_secs_f64();
+    let frames = opts.frames as f64;
+    println!("{} frames in {secs:.3}s = {:.0} fps ({:.1}x real time)", opts.frames, frames / secs, frames / secs / info.frame_rate);
+    if let Some(out) = &opts.wav_out {
+        save_wav(&audio, info.audio_sample_rate, out)?;
+        let peak = audio.iter().fold(0f32, |m, v| m.max(v.abs()));
+        println!("saved {out} ({:.1} s, peak {peak:.2})", audio.len() as f64 / 2.0 / info.audio_sample_rate as f64);
+    }
+    if let Some(out) = &opts.png_out {
+        save_png(system.framebuffer(), out)?;
+        println!("saved {out}");
     }
     Ok(())
 }

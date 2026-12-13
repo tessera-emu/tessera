@@ -26,15 +26,17 @@ pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemKind {
     GameBoy,
+    Nes,
 }
 
 impl SystemKind {
-    pub const ALL: [SystemKind; 1] = [SystemKind::GameBoy];
+    pub const ALL: [SystemKind; 2] = [SystemKind::GameBoy, SystemKind::Nes];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).info(),
+            SystemKind::Nes => tessera_nes::Nes::without_game().info(),
         }
     }
 
@@ -43,6 +45,7 @@ impl SystemKind {
     pub fn label(self) -> &'static str {
         match self {
             SystemKind::GameBoy => "Game Boy",
+            SystemKind::Nes => "NES",
         }
     }
 
@@ -50,6 +53,7 @@ impl SystemKind {
     pub fn bios_files(self) -> &'static [tessera_core::BiosFile] {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).bios_files(),
+            SystemKind::Nes => tessera_nes::Nes::without_game().bios_files(),
         }
     }
 
@@ -57,18 +61,29 @@ impl SystemKind {
     pub fn settings(self) -> &'static [tessera_core::SettingDef] {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).settings(),
+            SystemKind::Nes => tessera_nes::Nes::without_game().settings(),
+        }
+    }
+
+    /// The file extensions of its games, lower case.
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            // .sgb = Super Game Boy-enhanced; plays as a regular Game Boy game.
+            SystemKind::GameBoy => &["gb", "gbc", "sgb"],
+            SystemKind::Nes => &["nes"],
         }
     }
 
     /// Identify a system from a file name's extension.
     pub fn from_file_name(name: &str) -> Option<Self> {
         let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
-        match ext.as_str() {
-            // .sgb = Super Game Boy-enhanced; plays as a regular Game Boy game.
-            "gb" | "gbc" | "sgb" => Some(Self::GameBoy),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|k| k.extensions().contains(&ext.as_str()))
     }
+}
+
+/// Every extension the loader opens: each system's, and zip.
+pub fn extensions() -> Vec<&'static str> {
+    SystemKind::ALL.iter().flat_map(|k| k.extensions()).copied().chain(["zip"]).collect()
 }
 
 #[derive(Debug)]
@@ -193,12 +208,21 @@ pub struct Identity {
 pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     let file = unpack(name, data)?;
     let kind = SystemKind::from_file_name(&file.name).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
+    // What DAT files hash: for the NES, the game without its iNES header.
+    let mut hashed: &[u8] = &file.data;
     let (system, color, header_title) = match kind {
         SystemKind::GameBoy => match tessera_gb::Header::parse(&file.data) {
             Some(h) if h.is_color_only() => ("Game Boy Color", false, h.title),
             Some(h) => ("Game Boy", h.is_color(), h.title),
             None => ("Game Boy", false, String::new()),
         },
+        SystemKind::Nes => {
+            if let Ok(h) = tessera_nes::Header::parse(&file.data) {
+                hashed = file.data.get(h.data_offset()..).unwrap_or_default();
+            }
+            // iNES headers have no title.
+            ("NES", false, String::new())
+        }
     };
     Ok(Identity {
         kind,
@@ -206,8 +230,8 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         system,
         color,
         header_title,
-        crc32: crc32fast::hash(&file.data),
-        sha1: sha1::sha1(&file.data),
+        crc32: crc32fast::hash(hashed),
+        sha1: sha1::sha1(hashed),
     })
 }
 
@@ -222,6 +246,13 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
                 .map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             let title = cart.header.title.clone();
             (Box::new(tessera_gb::GameBoy::new(Some(cart))), title)
+        }
+        SystemKind::Nes => {
+            let cart = tessera_nes::Cartridge::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            // No title in the header: the file's name, without tags.
+            let stem = Path::new(&file.name).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            let title = stem.split(['(', '[']).next().unwrap_or(stem).trim().to_string();
+            (Box::new(tessera_nes::Nes::new(cart)), title)
         }
     };
     Ok(Loaded { system, kind, title, file })
@@ -289,6 +320,25 @@ mod tests {
     #[test]
     fn extension_matching_is_case_insensitive() {
         assert_eq!(SystemKind::from_file_name("A.GBC"), Some(SystemKind::GameBoy));
+    }
+
+    /// A 16 KiB NROM game with 8 KiB of CHR, after an iNES header.
+    fn nes_rom() -> Vec<u8> {
+        let mut rom = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rom.extend((0..0x6000).map(|i| i as u8));
+        rom
+    }
+
+    #[test]
+    fn nes_games_load_and_hash_without_their_header() {
+        let l = load("Some Game (USA) [!].nes", nes_rom()).unwrap();
+        assert_eq!(l.kind, SystemKind::Nes);
+        assert_eq!(l.title, "Some Game");
+        assert_eq!(l.system.info().id, "nes");
+        let id = identify("Some Game.zip", make_zip(&[("Some Game.nes", &nes_rom())])).unwrap();
+        assert_eq!((id.system, id.color, id.header_title.as_str()), ("NES", false, ""));
+        assert_eq!(id.crc32, crc32fast::hash(&nes_rom()[16..]), "No-Intro hashes the game without the header");
+        assert!(matches!(load("broken.nes", vec![0; 64]), Err(LoadError::InvalidRom(_))));
     }
 
     #[test]

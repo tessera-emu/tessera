@@ -53,6 +53,8 @@ mod touch;
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource};
 pub use library::{DirFolders, FoundFile, GameFolders};
+/// The file extensions of every game Tessera opens, for file dialogs.
+pub use tessera_loader::extensions as game_extensions;
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
 pub use tessera_platform::AudioOutput;
@@ -2397,7 +2399,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 2] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -2407,6 +2409,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 2] = [
         "gbc",
         include_bytes!("../systems/consoles/gbc.svg"),
         include_bytes!("../systems/controllers/gbc.svg"),
+    ),
+    (
+        "nes",
+        include_bytes!("../systems/consoles/nes.svg"),
+        include_bytes!("../systems/controllers/nes.svg"),
     ),
 ];
 

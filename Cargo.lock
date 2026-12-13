@@ -5542,6 +5542,7 @@ dependencies = [
  "png",
  "tessera-core",
  "tessera-gb",
+ "tessera-nes",
  "zip",
 ]
 

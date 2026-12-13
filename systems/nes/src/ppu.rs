@@ -665,6 +665,55 @@ mod tests {
         assert_eq!(ppu.read_register(&c, 7), 0x2A, "0x3F10 mirrors 0x3F00");
     }
 
+    fn poke(ppu: &mut Ppu, c: &mut Cartridge, addr: u16, data: &[u8]) {
+        ppu.write_register(c, 6, (addr >> 8) as u8);
+        ppu.write_register(c, 6, addr as u8);
+        for &v in data {
+            ppu.write_register(c, 7, v);
+        }
+    }
+
+    #[test]
+    fn draws_tiles_and_sprites_and_sees_sprite_zero_hit() {
+        let mut c = cart(); // CHR RAM
+        let mut ppu = Ppu::new();
+        // Tile 1: solid color 1.
+        poke(&mut ppu, &mut c, 0x0010, &[0xFF; 8]);
+        // Top-left nametable entry is tile 1.
+        poke(&mut ppu, &mut c, 0x2000, &[1]);
+        // Backdrop black; background color 1 white; sprite palette 0 color 1 red.
+        poke(&mut ppu, &mut c, 0x3F00, &[0x0F, 0x30]);
+        poke(&mut ppu, &mut c, 0x3F11, &[0x16]);
+        // Sprite 0: y 8 (drawn from line 9), tile 1, x 4.
+        ppu.oam[..4].copy_from_slice(&[8, 1, 0, 4]);
+        ppu.write_register(&mut c, 0, 0);
+        ppu.write_register(&mut c, 5, 0);
+        ppu.write_register(&mut c, 5, 0);
+        ppu.write_register(&mut c, 1, 0x1E);
+        for _ in 0..2 {
+            while !ppu.take_frame_ready() {
+                ppu.tick(&c);
+            }
+        }
+        let px = |x: usize, y: usize| ppu.frame().pixels[(y * 256 + x) * 4..][..3].to_vec();
+        let white = ppu.colors[0x30][..3].to_vec();
+        let black = ppu.colors[0x0F][..3].to_vec();
+        let red = ppu.colors[0x16][..3].to_vec();
+        assert_eq!(px(0, 0), white, "tile 1 at the top left");
+        assert_eq!(px(8, 0), black, "tile 0 is empty: the backdrop");
+        assert_eq!(px(4, 9), red, "the sprite, over the background");
+        assert_eq!(px(11, 9), red, "the sprite runs to x 11 over the backdrop");
+        assert_eq!(px(12, 9), black);
+        assert_eq!(px(3, 9), black, "line 9 is outside tile 1's eight lines");
+        assert_eq!(ppu.read_register(&c, 2) & 0x40, 0, "the sprite never meets the background");
+        // Moved up onto the tile, it hits.
+        ppu.oam[0] = 2;
+        while !ppu.take_frame_ready() {
+            ppu.tick(&c);
+        }
+        assert_eq!(ppu.read_register(&c, 2) & 0x40, 0x40, "sprite 0 hit");
+    }
+
     #[test]
     fn scroll_writes_fill_t_and_fine_x() {
         let mut c = cart();

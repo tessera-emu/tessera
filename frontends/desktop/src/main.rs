@@ -100,7 +100,7 @@ fn main() -> Result<()> {
 fn pick_game_file() -> Option<std::path::PathBuf> {
     rfd::FileDialog::new()
         .set_title("Open a game")
-        .add_filter("Games", &["gb", "gbc", "zip"])
+        .add_filter("Games", &tessera_app::game_extensions())
         .add_filter("All files", &["*"])
         .pick_file()
 }

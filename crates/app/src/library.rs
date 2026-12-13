@@ -336,9 +336,10 @@ struct Known {
 /// code on badges, the maker, and the ES-DE folder name its icon goes by.
 /// The skins' `Theme.system-code`, `Theme.system-maker` and
 /// `Theme.system-icon` (tokens.slint) hold the same table for the skin.
-pub const SYSTEMS: [(&str, &str, &str, &str); 2] = [
+pub const SYSTEMS: [(&str, &str, &str, &str); 3] = [
     ("Game Boy", "GB", "Nintendo", "gb"),
     ("Game Boy Color", "GBC", "Nintendo", "gbc"),
+    ("NES", "NES", "Nintendo", "nes"),
 ];
 
 /// A system's short code, by the name the library gives it: the name itself
@@ -898,6 +899,7 @@ fn folder_system(folder: &str) -> Option<&'static str> {
         "gb" | "gbc" | "gameboy" | "gameboycolor" | "nintendogameboy" | "nintendogameboycolor" => {
             Some("Game Boy")
         }
+        "nes" | "famicom" | "nintendoentertainmentsystem" | "nintendonintendoentertainmentsystem" => Some("NES"),
         _ => None,
     }
 }
@@ -932,12 +934,12 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "atari800", "atarijaguar", "atarijaguarcd", "atarilynx", "atarist", "atarixe",
     "atomiswave", "bbcmicro", "c64", "cdimono1", "cdtv", "channelf", "coco", "colecovision",
     "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
-    "electron", "famicom", "fba", "fbneo", "fds", "fm7", "fmtowns", "gameandwatch", "gamecom",
+    "electron", "fba", "fbneo", "fds", "fm7", "fmtowns", "gameandwatch", "gamecom",
     "gamecube", "gamegear", "gba", "gc", "genesis", "gmaster", "gx4000", "intellivision",
     "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "mastersystem", "megacd",
     "megadrive", "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
-    "nes", "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
+    "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "psx", "pv1000", "samcoupe", "satellaview", "saturn", "scummvm",
     "scv", "sega32x", "segacd", "sfc", "sg1000", "snes", "solarus", "spectravideo", "stv",
@@ -1164,10 +1166,10 @@ mod tests {
 
     #[test]
     fn other_systems_folders_are_skipped() {
-        for name in ["nes", "ZX Spectrum", "Sega 32X", "sg-1000", "PSX"] {
+        for name in ["snes", "ZX Spectrum", "Sega 32X", "sg-1000", "PSX"] {
             assert!(skipped_folder(name), "{name}");
         }
-        for name in ["gb", "gbc", "Game Boy", "sgb", "Nintendo", "Homebrew", "roms"] {
+        for name in ["gb", "gbc", "Game Boy", "sgb", "nes", "famicom", "Nintendo", "Homebrew", "roms"] {
             assert!(!skipped_folder(name), "{name}");
         }
     }
@@ -1177,7 +1179,7 @@ mod tests {
         let dir = temp_dir("skip");
         make(
             &dir,
-            &["roms/gb/a.gb", "roms/nes/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
+            &["roms/gb/a.gb", "roms/snes/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
         );
         let folders = DirFolders::new(vec![dir.join("roms")]);
         let mut names: Vec<String> = folders

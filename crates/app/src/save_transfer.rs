@@ -292,6 +292,10 @@ fn split_name(name: &str) -> (&str, String) {
     }
 }
 
+/// RetroArch's NES cores, by the folders they sort saves into. Their `.srm`
+/// is the cartridge RAM as it is, like Tessera's `.sav`.
+const NES_CORES: [&str; 4] = ["FCEUmm", "Nestopia", "Mesen", "QuickNES"];
+
 /// Bring RetroArch's saves in `from` (`.srm` files in it, and in its
 /// folders named after a core) into Tessera's saves folder.
 pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, opts: &Options, now: u64) -> Result<Report> {
@@ -304,7 +308,9 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
         .filter(|f| split_name(&f.name).1 == "srm")
         .filter_map(|f| match f.folder.as_str() {
             "" => Some((f, own_core)),
-            folder => Core::from_name(folder).map(|core| (f, Some(core))),
+            folder => Core::from_name(folder)
+                .map(|core| (f, Some(core)))
+                .or_else(|| NES_CORES.iter().any(|c| c.eq_ignore_ascii_case(folder)).then_some((f, None))),
         })
         .collect();
     srms.sort_by(|a, b| (&a.0.folder, &a.0.name).cmp(&(&b.0.folder, &b.0.name)));
@@ -326,6 +332,10 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
         let result = (|| -> Result<(String, bool)> {
             let srm = read_retroarch(from, srm_file)?;
             let rtc = rtc_file.map(|f| read_retroarch(from, f)).transpose()?;
+            let (sav, notes, core_name) = if game.system == "NES" {
+                // The NES cores keep the cartridge RAM as it is, as Tessera does.
+                (srm, Vec::new(), "as it is")
+            } else {
             let core = match (folder_core.or(opts.core), &rtc) {
                 (Some(core), _) => core,
                 // Without a clock file, the save is the RAM whichever core.
@@ -340,8 +350,10 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
                 },
             };
             let (sav, notes) = retroarch::import(rom(folders, game)?, &CoreSave { srm, rtc, written: rtc_file.or(Some(srm_file)).map(|f| f.modified).filter(|t| *t > 0) }, core, now).map_err(anyhow::Error::msg)?;
+            (sav, notes, core.name())
+            };
             let target = paths.saves.join(format!("{game_stem}.sav"));
-            let mut line = format!("{shown} ({}) → {}", core.name(), target.display());
+            let mut line = format!("{shown} ({core_name}) → {}", target.display());
             if target.exists() {
                 if secs(std::fs::metadata(&target).and_then(|m| m.modified())) > srm_file.modified && !opts.replace_newer {
                     return Ok((format!("kept {}: it's newer than {shown}", target.display()), false));
@@ -403,7 +415,12 @@ pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opt
         };
         let result = (|| -> Result<String> {
             let sav = std::fs::read(&sav_path)?;
-            let (save, notes) = retroarch::export(rom(folders, game)?, &sav, core, now).map_err(anyhow::Error::msg)?;
+            let (save, notes) = if game.system == "NES" {
+                // The NES cores keep the cartridge RAM as it is, as Tessera does.
+                (retroarch::CoreSave { srm: sav, rtc: None, written: None }, Vec::new())
+            } else {
+                retroarch::export(rom(folders, game)?, &sav, core, now).map_err(anyhow::Error::msg)?
+            };
             let srm = format!("{stem}.srm");
             let mut line = format!("{stem}.sav → {}", srm);
             if !opts.dry_run {
@@ -626,6 +643,27 @@ mod tests {
         assert_eq!(report.summary("Imported"), "Imported 1 save; 1 skipped");
         let more = Report { moved: 2, kept: 1, ..Report::default() };
         assert_eq!(more.summary("Exported"), "Exported 2 saves; 1 newer kept");
+    }
+
+    #[test]
+    fn nes_saves_copy_both_ways_as_they_are() {
+        let s = setup();
+        let mut rom = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rom.resize(16 + 0x6000, 0);
+        std::fs::write(s.roms.join("Quest (USA).nes"), rom).unwrap();
+        let folders = DirFolders::new(vec![s.roms.clone()]);
+        let fceumm = s.retroarch.join("FCEUmm");
+        std::fs::create_dir_all(&fceumm).unwrap();
+        std::fs::write(fceumm.join("Quest (USA).srm"), vec![9; 0x2000]).unwrap();
+        let report = import(&folders, &s.paths, &DirSaveFolder(s.retroarch.clone()), &Options::default(), NOW).unwrap();
+        assert_eq!(report.moved, 1, "{report:?}");
+        assert_eq!(std::fs::read(s.paths.saves.join("Quest (USA).sav")).unwrap(), vec![9; 0x2000]);
+
+        let out = s.retroarch.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let opts = Options { core: Some(Core::Gambatte), ..Options::default() };
+        let report = export(&folders, &s.paths, &DirSaveFolder(out.clone()), &opts, NOW).unwrap();
+        assert_eq!(std::fs::read(out.join("Quest (USA).srm")).unwrap(), vec![9; 0x2000], "{report:?}");
     }
 
     /// Make `path` an hour older than now.
