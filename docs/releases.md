@@ -155,8 +155,9 @@ KDE and the rest, on X11 and Wayland:
 ### Android
 
 - **A release signing key**, made once and kept in GitHub secrets (and
-  backed up: a lost key means users must uninstall to update). Builds
-  without the secret (forks, PRs) keep signing with the debug key.
+  backed up in 1Password: a lost key means users must uninstall to update).
+  Only tag runs use it; everything else (forks, branches, PRs, local
+  builds) signs with a debug key.
 - **An application id per channel** (`io.github.tessera_emu.tessera`,
   `.beta`, `.dev`), with the channel's name and icons, so channels install
   side by side.
@@ -261,7 +262,32 @@ KDE and the rest, on X11 and Wayland:
    before merging: the Windows x64 build, the Linux tar.gz and AppImage
    (Debian 12), the APK (Retroid), and the macOS app (Apple silicon).
 4. **Installers and keys:** the Windows installer, the Android release
-   key, "Add to the app menu" for the AppImage.
+   key, "Add to the app menu" for the AppImage. In progress:
+   - Windows: `packaging/windows/tessera.iss` (Inno Setup), built by the
+     release workflow for x64 and arm64 as
+     `tessera-<version>-windows-<arch>-setup.exe`. It installs per user
+     into `%LOCALAPPDATA%\Programs\<name>` with no admin prompt, adds a
+     Start menu shortcut carrying the channel's AppUserModelID and an
+     uninstaller; each channel has its own installer id, so they sit side
+     by side and a newer version installs over the older.
+   - Android: `frontends/android/make-release-key.sh` makes the key once
+     (on a Mac, with the 1Password CLI): a PKCS12 keystore, alias
+     `tessera`, kept in the 1Password item "Tessera Android release key",
+     and the GitHub secrets `TESSERA_ANDROID_KEYSTORE` and
+     `TESSERA_ANDROID_KEYSTORE_PASSWORD`. `build-apk.ps1` signs with it
+     when `TESSERA_ANDROID_KEYSTORE_FILE` and the password are set; the
+     release workflow sets them only for a tag, so branch and pull request
+     code never sees the key. Made 2026-12-13 (RSA 4096, valid 10,000
+     days); its certificate's SHA-256 fingerprint, to check an APK with
+     `apksigner verify --print-certs`:
+     `A4:89:A0:99:A8:75:F6:66:EF:7B:7A:8A:11:82:A3:25:7D:D8:4A:93:CB:4C:56:30:79:9A:7B:95:82:99:3E:E7`.
+   - Linux: Settings > About has an App menu row when running from an
+     AppImage: it writes the channel's desktop entry (starting that
+     AppImage, with `TryExec` so menus drop it if the file goes) and icons
+     into `$XDG_DATA_HOME`, points it at another copy, or takes it out. If
+     the AppImage an entry starts is gone (moved or deleted), the next one
+     of the channel to start takes the entry over, so opening a moved
+     AppImage once mends the menu.
 5. **Later:** signing and notarization, winget / Homebrew / Flathub /
    F-Droid, the update check.
 
