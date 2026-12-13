@@ -668,6 +668,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         .collect();
     skin::set(&ui, "menu", skin::model(menu_entries));
     skin::set(&ui, "slot-action", Value::String("".into()));
+    skin::set(&ui, "app-version", Value::String(app_version().into()));
 
     let mut input = platform.input;
     input.attach(ui.window());
@@ -1240,6 +1241,7 @@ fn change_skin(
             ui.window().set_size(size);
             skin::set(&ui, "borderless", Value::Bool(st.config.window.borderless));
         }
+        skin::set(&ui, "app-version", Value::String(app_version().into()));
         show_state(&mut st, &ui);
         st.skin_modified = skin::modified(&source);
         st.skin = source;
@@ -1350,6 +1352,53 @@ const BUTTON_NAMES: [(ButtonNames, &str, &str, &str); 4] = [
         "A on the right, B at the bottom",
     ),
 ];
+
+/// The version, and the commit it's built from when known: "0.1.0
+/// (60ecf15)", with "+" after the hash for uncommitted changes.
+fn app_version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match env!("TESSERA_COMMIT") {
+        "" => version.to_string(),
+        commit => format!("{version} ({commit})"),
+    }
+}
+
+/// The About page's rows: label, value and help.
+const ABOUT: [(&str, &str); 5] = [
+    ("Version", "The version of Tessera, and the commit it was built from."),
+    ("Built", "When that commit was made."),
+    (
+        "License",
+        "Tessera is free software: you can share and change it under the GNU \
+         General Public License, version 3 or any later version.",
+    ),
+    ("Source code", "Where Tessera's code, issues and releases are."),
+    (
+        "Fonts",
+        "Chakra Petch, Inter and Space Grotesk, under the SIL Open Font License.",
+    ),
+];
+
+fn about_rows(st: &State) -> (Vec<Value>, String) {
+    let value = |label: &str| match label {
+        "Version" => app_version(),
+        "Built" => match env!("TESSERA_COMMIT_DATE") {
+            "" => "Unknown".into(),
+            date => date.into(),
+        },
+        "License" => "GPL-3.0 or later".into(),
+        "Source code" => env!("CARGO_PKG_REPOSITORY")
+            .trim_start_matches("https://")
+            .into(),
+        _ => "Chakra Petch, Inter, Space Grotesk".into(),
+    };
+    let rows = ABOUT
+        .iter()
+        .map(|&(label, _)| skin::setting_row(label, &value(label), false))
+        .collect();
+    let help = ABOUT.get(st.settings_item).map_or("", |&(_, help)| help);
+    (rows, help.to_string())
+}
 
 /// The Button names page: a card for each choice, of the "pad" kind, its
 /// `choices` the names it draws and "on" for the one chosen. Automatic
@@ -3556,6 +3605,8 @@ enum SettingsPage {
     Folders,
     /// Presets from libretro/slang-shaders to download.
     GetShaders,
+    /// The version, license and where the source is.
+    About,
 }
 
 fn settings_pages() -> Vec<SettingsPage> {
@@ -3567,6 +3618,7 @@ fn settings_pages() -> Vec<SettingsPage> {
         SettingsPage::Systems,
         SettingsPage::Hotkeys,
         SettingsPage::ButtonNames,
+        SettingsPage::About,
     ]);
     pages
 }
@@ -3632,6 +3684,7 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::Systems => "Systems".into(),
         SettingsPage::Folders => "Folders".into(),
         SettingsPage::GetShaders => "Get shaders".into(),
+        SettingsPage::About => "About".into(),
     }
 }
 
@@ -4720,6 +4773,7 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
         | SettingsPage::System(_)
         | SettingsPage::Systems
         | SettingsPage::ButtonNames
+        | SettingsPage::About
         | SettingsPage::Folders
         | SettingsPage::GetShaders => None,
     }
@@ -4731,6 +4785,9 @@ fn settings_rows_len(st: &State) -> usize {
     }
     if current_page(st) == SettingsPage::Systems {
         return SystemKind::ALL.len();
+    }
+    if current_page(st) == SettingsPage::About {
+        return ABOUT.len();
     }
     // General ends with Folders, a system's options with Get shaders.
     if current_page(st) == SettingsPage::Options(settings::Page::General) {
@@ -4915,6 +4972,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
             (rows, help)
         }
         None if current_page(st) == SettingsPage::ButtonNames => button_names_rows(st),
+        None if current_page(st) == SettingsPage::About => about_rows(st),
         None if current_page(st) == SettingsPage::Systems => {
             let rows = SystemKind::ALL
                 .iter()
@@ -5264,7 +5322,7 @@ fn settings_kinds(st: &State, rows: &[Value]) -> (Vec<String>, Vec<Vec<String>>)
     let general = binding_page(st).is_none()
         && !matches!(
             current_page(st),
-            SettingsPage::Folders | SettingsPage::GetShaders
+            SettingsPage::Folders | SettingsPage::GetShaders | SettingsPage::About
         )
         && system_settings_page(st).is_none();
     if general {
@@ -5332,7 +5390,10 @@ fn settings_input(
             None => {
 (                !matches!(
                     current_page(st),
-                    SettingsPage::Folders | SettingsPage::GetShaders | SettingsPage::Systems
+                    SettingsPage::Folders
+                        | SettingsPage::GetShaders
+                        | SettingsPage::Systems
+                        | SettingsPage::About
                 ) && settings_sub_page(st, st.settings_item).is_none())
                     || (current_page(st) == SettingsPage::Folders
                         && folder_rows(st).get(st.settings_item) == Some(&FolderRow::ExportCore))
