@@ -30,6 +30,7 @@ use tessera_session::{
     Session, Status,
 };
 
+mod app_menu;
 mod audio;
 pub mod bench;
 mod bindings;
@@ -359,6 +360,9 @@ struct State {
     autostart: Option<String>,
     /// A game file to start once the window is up ([`Platform::open`]).
     open_at_start: Option<PathBuf>,
+    /// The AppImage's app menu entry (Settings > About), or None when not
+    /// running from an AppImage.
+    app_menu: Option<app_menu::Status>,
     /// The benchmark, while it runs.
     bench: Option<bench::Bench>,
     /// What the library shows: filter, search, and which games pass.
@@ -693,6 +697,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         folders_checked: Instant::now(),
         autostart: platform.autostart.map(|s| s.to_lowercase()),
         open_at_start: platform.open,
+        app_menu: app_menu::status(app_id()),
         bench,
         browse: Browse::default(),
         pictures: None,
@@ -1430,12 +1435,81 @@ fn about_rows(st: &State) -> (Vec<Value>, String) {
             .into(),
         _ => "Chakra Petch, Inter, Space Grotesk".into(),
     };
-    let rows = ABOUT
+    let mut rows: Vec<Value> = ABOUT
         .iter()
         .map(|&(label, _)| skin::setting_row(label, &value(label), false))
         .collect();
-    let help = ABOUT.get(st.settings_item).map_or("", |&(_, help)| help);
+    let mut help = ABOUT.get(st.settings_item).map_or("", |&(_, help)| help);
+    if let Some(status) = st.app_menu {
+        let (value, _, row_help) = app_menu_shown(status);
+        rows.push(skin::setting_row("App menu", value, false));
+        if st.settings_item == ABOUT.len() {
+            help = row_help;
+        }
+    }
     (rows, help.to_string())
+}
+
+/// About's rows, with App menu after them when running from an AppImage.
+fn about_len(st: &State) -> usize {
+    ABOUT.len() + usize::from(st.app_menu.is_some())
+}
+
+/// The App menu row: its value, what A does, and its help.
+fn app_menu_shown(status: app_menu::Status) -> (&'static str, &'static str, &'static str) {
+    match status {
+        app_menu::Status::Absent => (
+            "Not added",
+            "Add",
+            "Put Tessera in your desktop's app menu, with its icon, starting this \
+             AppImage. Choose it again to take it out.",
+        ),
+        app_menu::Status::Added => (
+            "Added",
+            "Remove",
+            "Tessera is in your desktop's app menu, starting this AppImage. Choose \
+             it to take it out.",
+        ),
+        app_menu::Status::Elsewhere => (
+            "Starts another copy",
+            "Use this one",
+            "The app menu's Tessera starts another copy of the AppImage (moved, or \
+             an older version). Choose it to start this one instead.",
+        ),
+    }
+}
+
+/// What A does on the About page's current row: "" when nothing.
+fn about_action(st: &State) -> &'static str {
+    match st.app_menu {
+        Some(status)
+            if current_page(st) == SettingsPage::About && st.settings_item == ABOUT.len() =>
+        {
+            app_menu_shown(status).1
+        }
+        _ => "",
+    }
+}
+
+/// A on About's App menu row: add the entry, point it here, or take it out.
+fn toggle_app_menu(st: &mut State) {
+    match app_menu::toggle(app_id()) {
+        Ok(status) => {
+            st.app_menu = Some(status);
+            toast(
+                st,
+                match status {
+                    app_menu::Status::Absent => "Taken out of the app menu",
+                    _ => "Added to the app menu",
+                }
+                .into(),
+            );
+        }
+        Err(e) => {
+            log::warn!("app menu: {e}");
+            toast(st, format!("Couldn't change the app menu: {e}"));
+        }
+    }
 }
 
 /// The Button names page: a card for each choice, of the "pad" kind, its
@@ -4825,7 +4899,7 @@ fn settings_rows_len(st: &State) -> usize {
         return SystemKind::ALL.len();
     }
     if current_page(st) == SettingsPage::About {
-        return ABOUT.len();
+        return about_len(st);
     }
     // General ends with Folders, a system's options with Get shaders.
     if current_page(st) == SettingsPage::Options(settings::Page::General) {
@@ -5060,6 +5134,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     let (chips, bind_start, bind_count) =
         bind_layout(st, binding_page(st).as_ref(), &rows, &mut kinds);
     let rows = fold_kinds(rows, &kinds, &choices, chips);
+    skin::set(ui, "about-action", Value::String(about_action(st).into()));
     skin::set(ui, "settings-bind-start", Value::Number(bind_start as f64));
     skin::set(ui, "settings-bind-count", Value::Number(bind_count as f64));
     // A system's page shows its options and controls side by side: the
@@ -5629,6 +5704,13 @@ fn settings_input(
                     if let Some(row) = shader_get_rows(st).get(i).cloned() {
                         st.settings_item = i;
                         change_shader_get_row(st, row);
+                    }
+                }
+                // About's facts do nothing; its App menu row acts.
+                None if current_page(st) == SettingsPage::About => {
+                    if st.app_menu.is_some() && i == ABOUT.len() {
+                        st.settings_item = i;
+                        toggle_app_menu(st);
                     }
                 }
                 None if let Some(page) = system_settings_page(st) => {
