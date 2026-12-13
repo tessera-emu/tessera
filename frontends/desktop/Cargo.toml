@@ -28,6 +28,11 @@ png = "0.18"
 [dev-dependencies]
 tessera-session.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# The taskbar id, and a console for the command-line tools in release
+# builds (already in the tree through winit and others).
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_System_Console", "Win32_Foundation"] }
+
 [target.'cfg(windows)'.build-dependencies]
 # The app icon in tessera.exe, for Explorer and the taskbar.
 embed-resource = "3"

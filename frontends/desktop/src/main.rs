@@ -1,10 +1,16 @@
+// Release builds on Windows are GUI programs: no console window opens with
+// them. The command-line tools attach to the terminal they were run from
+// (`window::attach_console`).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! Tessera desktop shell (Windows / Linux / macOS): sets up Slint's winit
 //! backend with wgpu and runs the app from `crates/app`.
 //!
-//! Usage: `tessera [folder...]`. Games are listed from the folders given and
-//! those under `roms` in the config file, and the list follows changes to
-//! them. `TESSERA_SKIN=file.slint` starts with that skin instead of the
-//! built-in one; `TESSERA_AUTOSTART=title` starts the first game whose title
+//! Usage: `tessera [folder or game...]`. Games are listed from the folders
+//! given and those under `roms` in the config file, and the list follows
+//! changes to them. A game file given (as "Open with" does) starts at once.
+//! `TESSERA_SKIN=file.slint` starts with that skin instead of the built-in
+//! one; `TESSERA_AUTOSTART=title` starts the first game whose title
 //! contains it.
 //!
 //! `tessera import-saves` and `tessera export-saves` move battery saves to
@@ -29,6 +35,13 @@ use anyhow::{Context, Result};
 use tessera_app::{AudioOutput, Folders, NullAudio, Paths, Platform, SkinSource};
 
 fn main() -> Result<()> {
+    let first = std::env::args_os().nth(1).unwrap_or_default();
+    let first = first.to_string_lossy();
+    if tessera_app::save_transfer::is_command(&first) || first == "bench" {
+        window::attach_console();
+    }
+    // Before any window: the taskbar groups windows by it.
+    window::set_app_user_model_id();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     // `tessera import-saves` and `export-saves` move saves to and from
@@ -45,9 +58,10 @@ fn main() -> Result<()> {
             .and_then(|n| n.parse().ok())
             .unwrap_or(tessera_app::bench::DEFAULT_GAMES)
     });
-    let game_dirs: Vec<PathBuf> = match bench {
-        Some(_) => Vec::new(),
-        None => std::env::args_os().skip(1).map(PathBuf::from).collect(),
+    // Folders are listed; the first game file starts.
+    let (game_files, game_dirs): (Vec<PathBuf>, Vec<PathBuf>) = match bench {
+        Some(_) => Default::default(),
+        None => std::env::args_os().skip(1).map(PathBuf::from).partition(|p| p.is_file()),
     };
     let skin = match std::env::var_os("TESSERA_SKIN") {
         Some(path) => SkinSource::File(path.into()),
@@ -60,7 +74,7 @@ fn main() -> Result<()> {
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .require_wgpu_30(gpu)
-        .with_winit_window_attributes_hook(window::with_app_icon)
+        .with_winit_window_attributes_hook(window::with_app_identity)
         .select()
         .context("selecting Slint's winit backend with wgpu")?;
 
@@ -82,6 +96,7 @@ fn main() -> Result<()> {
         paths: resolve_paths()?,
         skin,
         autostart: std::env::var("TESSERA_AUTOSTART").ok(),
+        open: game_files.into_iter().next(),
         bench,
         // Presenting waits for vsync, so continuous redraws track the display.
         vsync: None,

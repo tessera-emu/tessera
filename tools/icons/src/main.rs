@@ -11,7 +11,9 @@
 //! - `tessera-<size>.png` at 16–1024 px: Linux's hicolor sizes, the window
 //! - `tessera.ico`: 16–256 px, for the Windows `.exe`
 //! - `tessera.icns`: macOS, the square on Apple's grid (824 of 1024 px)
-//! - `android/mipmap-<density>/ic_launcher.png`: the launcher icon
+//! - `android/mipmap-<density>/ic_launcher.png`: the launcher icon, and
+//!   `ic_launcher_{foreground,background,monochrome}.png` with
+//!   `mipmap-anydpi-v26/ic_launcher.xml`: the adaptive icon made of them
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -154,7 +156,111 @@ fn files(source: &str, channel: &Channel) -> Vec<(PathBuf, Vec<u8>)> {
             render(source, channel, size, size as f32),
         ));
     }
+    // Android's adaptive icon: layers 108 dp square (the launcher icon is
+    // 48 dp), of which the launcher's mask shows the middle 72 dp.
+    let layers = adaptive_layers(source, channel);
+    for (density, size) in ANDROID {
+        for (layer, svg) in &layers {
+            out.push((
+                PathBuf::from(format!("android/mipmap-{density}/ic_launcher_{layer}.png")),
+                render_svg(svg, size * 108 / 48),
+            ));
+        }
+    }
+    out.push((
+        PathBuf::from("android/mipmap-anydpi-v26/ic_launcher.xml"),
+        ADAPTIVE_ICON.as_bytes().to_vec(),
+    ));
     out
+}
+
+/// The adaptive icon, from its layers; `monochrome` is Android 13's themed
+/// icon, which the launcher tints (so it can't show the channel).
+const ADAPTIVE_ICON: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>
+"#;
+
+/// The adaptive icon's layers as SVGs 108 units square: the tiles
+/// (foreground); the dark square's color with the channel's ring
+/// (background), a circle, since the launcher picks the mask's shape and a
+/// circle shows whole in every one; and the tiles in one color
+/// (monochrome). The source's first element is the dark square; the rest
+/// are tiles.
+fn adaptive_layers(source: &str, channel: &Channel) -> [(&'static str, String); 3] {
+    let start = source.find("<rect").expect("the icon's dark square");
+    let end = start + source[start..].find("/>").expect("a closed element") + 2;
+    let color = attribute(&source[start..end], "fill").unwrap_or("#000000");
+    let tiles = &source[end..source.rfind("</svg>").expect("the end of the SVG")];
+    // The tiles span 92–420 of the 512 square. They're 42 dp here, so
+    // their corners (29.7 dp from the middle) stay inside the ring (32 dp)
+    // and the 66 dp circle every mask leaves.
+    let scale = 42.0 / 328.0;
+    let shift = 54.0 - 256.0 * scale;
+    let svg = |body: &str| {
+        format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 108 108\">{body}</svg>")
+    };
+    let group = |tiles: &str| {
+        svg(&format!(
+            "<g transform=\"translate({shift} {shift}) scale({scale})\">{tiles}</g>"
+        ))
+    };
+    // Along the edge of a round mask (radius 36), as wide as the square
+    // icon's ring is for its size.
+    let ring = channel.ring.map_or(String::new(), |color| {
+        format!(
+            "<circle cx=\"54\" cy=\"54\" r=\"34\" fill=\"none\" stroke=\"{color}\" stroke-width=\"4\"/>"
+        )
+    });
+    [
+        ("foreground", group(tiles)),
+        (
+            "background",
+            svg(&format!(
+                "<rect width=\"108\" height=\"108\" fill=\"{color}\"/>{ring}"
+            )),
+        ),
+        ("monochrome", group(&one_color(tiles))),
+    ]
+}
+
+/// The value of attribute `name` in one element's markup.
+fn attribute<'a>(element: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(" {name}=\"");
+    let start = element.find(&key)? + key.len();
+    let len = element[start..].find('"')?;
+    Some(&element[start..start + len])
+}
+
+/// The markup with every fill white.
+fn one_color(markup: &str) -> String {
+    let mut out = String::with_capacity(markup.len());
+    let mut rest = markup;
+    while let Some(at) = rest.find("fill=\"") {
+        let value = at + "fill=\"".len();
+        out.push_str(&rest[..value]);
+        out.push_str("#ffffff");
+        rest = &rest[value..];
+        rest = &rest[rest.find('"').unwrap_or(0)..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A PNG `size` pixels square of a square SVG.
+fn render_svg(svg: &str, size: u32) -> Vec<u8> {
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("the layer SVG parses");
+    let mut pixmap = tiny_skia::Pixmap::new(size, size).expect("a nonzero size");
+    let scale = size as f32 / tree.size().width();
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    pixmap.encode_png().expect("a PNG")
 }
 
 /// The SVG with the channel's ring along the square's edge, sized for
@@ -253,6 +359,18 @@ mod tests {
             data.len()
         );
         assert_eq!(&data[8..12], b"ic07");
+    }
+
+    #[test]
+    fn adaptive_layers_split_the_square_from_the_tiles() {
+        let svg = "<svg viewBox=\"0 0 512 512\"><rect width=\"512\" fill=\"#171a21\"/>\
+                   <rect x=\"92\" fill=\"#e2674a\"/></svg>";
+        let [(_, fg), (_, bg), (_, mono)] = adaptive_layers(svg, &CHANNELS[1]);
+        assert!(fg.contains("#e2674a") && !fg.contains("#171a21"));
+        assert!(bg.contains("fill=\"#171a21\"") && bg.contains("stroke=\"#FF8A3D\""));
+        assert!(mono.contains("fill=\"#ffffff\"") && !mono.contains("#e2674a"));
+        let [_, (_, stable_bg), _] = adaptive_layers(svg, &CHANNELS[0]);
+        assert!(!stable_bg.contains("circle"));
     }
 
     #[test]

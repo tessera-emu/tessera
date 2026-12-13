@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Lay out a built Tessera the way a platform expects it, for the release
+# channel in TESSERA_CHANNEL (stable, beta, or dev by default; see
+# docs/releases.md).
+#
+#   packaging/stage.sh linux <tessera binary> <out dir>
+#     <out>/bin/<command>                       tessera, tessera-beta, tessera-dev
+#     <out>/share/applications/<app id>.desktop
+#     <out>/share/icons/hicolor/<size>/apps/<app id>.png (and scalable .svg)
+#     <out>/share/metainfo/<app id>.metainfo.xml
+#   A prefix: copy it into /usr, /usr/local or ~/.local, or into an AppDir.
+#
+#   packaging/stage.sh macos <tessera binary> <out dir>
+#     <out>/<name>.app with Contents/Info.plist, MacOS/tessera and
+#     Resources/tessera.icns
+#
+#   packaging/stage.sh version
+#     Prints the version, its numbers, and the build number Android's
+#     versionCode and macOS's CFBundleVersion use.
+#
+# The version is the workspace's (Cargo.toml), which a release writes from
+# its tag first.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/.." && pwd)"
+
+channel="${TESSERA_CHANNEL:-dev}"
+case "$channel" in
+  stable) app_id="io.github.tessera_emu.Tessera";      name="Tessera";      command="tessera" ;;
+  beta)   app_id="io.github.tessera_emu.Tessera.Beta"; name="Tessera Beta"; command="tessera-beta" ;;
+  dev)    app_id="io.github.tessera_emu.Tessera.Dev";  name="Tessera Dev";  command="tessera-dev" ;;
+  *) echo "TESSERA_CHANNEL is '$channel'; it can be stable, beta or dev" >&2; exit 1 ;;
+esac
+
+# The [workspace.package] version.
+version="$(awk '/^\[workspace.package\]/ { w = 1; next } /^\[/ { w = 0 }
+  w && /^version *=/ { gsub(/.*= *"|".*/, ""); print; exit }' "$repo/Cargo.toml")"
+numbers="${version%%[-+]*}"
+IFS=. read -r major minor patch <<< "$numbers"
+# Where a build stands among those of one version, so builds always rise:
+# a beta's number (1-49), a release candidate's plus 50, 99 for the
+# release itself. Dev builds are 0; they never update a release.
+pre="${version#"$numbers"}"
+case "$channel/$pre" in
+  stable/*) step=99 ;;
+  beta/-beta.*) step="${pre#-beta.}" ;;
+  beta/-rc.*) step=$((50 + ${pre#-rc.})) ;;
+  *) step=0 ;;
+esac
+build=$((major * 1000000 + minor * 10000 + patch * 100 + step))
+
+fill() {
+  sed -e "s|@APP_ID@|$app_id|g" -e "s|@NAME@|$name|g" -e "s|@BIN@|$command|g" \
+      -e "s|@VERSION@|$version|g" -e "s|@VERSION_NUMBERS@|$numbers|g" \
+      -e "s|@BUILD_VERSION@|$numbers.$step|g" -e "s|@DATE@|$(date -u +%F)|g" "$1"
+}
+
+icons="$repo/assets/icons/$channel"
+
+case "${1:-}" in
+  version)
+    echo "version=$version"
+    echo "numbers=$numbers"
+    echo "build=$build"
+    ;;
+  linux)
+    binary="$2" out="$3"
+    install -Dm755 "$binary" "$out/bin/$command"
+    mkdir -p "$out/share/applications" "$out/share/metainfo"
+    fill "$here/linux/tessera.desktop.in" > "$out/share/applications/$app_id.desktop"
+    fill "$here/linux/tessera.metainfo.xml.in" > "$out/share/metainfo/$app_id.metainfo.xml"
+    # hicolor's sizes; 1024 isn't one.
+    for size in 16 24 32 48 64 128 256 512; do
+      install -Dm644 "$icons/tessera-$size.png" \
+        "$out/share/icons/hicolor/${size}x${size}/apps/$app_id.png"
+    done
+    install -Dm644 "$icons/tessera.svg" "$out/share/icons/hicolor/scalable/apps/$app_id.svg"
+    ;;
+  macos)
+    binary="$2" out="$3"
+    app="$out/$name.app/Contents"
+    install -Dm755 "$binary" "$app/MacOS/tessera"
+    install -Dm644 "$icons/tessera.icns" "$app/Resources/tessera.icns"
+    fill "$here/macos/Info.plist.in" > "$app/Info.plist"
+    printf 'APPL????' > "$app/PkgInfo"
+    ;;
+  *)
+    sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2
+    exit 1
+    ;;
+esac
