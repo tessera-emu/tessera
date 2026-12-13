@@ -44,4 +44,36 @@ experiment's branch; what's worth keeping moves into
 - **`Loaded.title` comes from the header.** The NES has no title in its
   header; the loader takes the file name, without its tags.
 
-(More below as the app is tried.)
+- **Aspect correction is one global switch, off by default.** Video ›
+  Aspect correction (`SystemInfo::pixel_aspect`) costs the Game Boy
+  nothing, its pixels being square; the NES's are 8:7, so by default every
+  NES game shows a little too narrow. The default probably wants to be on,
+  or the setting per system.
+- **Does `load_state` bring back the picture?** The trait doesn't say. The
+  Game Boy's PPU doesn't save its framebuffer, so until the next frame a
+  loaded state (or a rewind step while paused) shows the picture from
+  before. The NES saves its 240 KB of pixels, which makes up most of its
+  260 KB state and makes the rewind buffer's XOR deltas larger whenever
+  the screen scrolls. Either way the trait should say which.
+- **The header-less, title-less hash.** `Identity` has a Game Boy `color`
+  field and `header_title`; the NES fills them with `false` and `""`. No
+  harm, but they're Game Boy words in a shared type.
+- **Settings from the pause menu open at General**, not at the playing
+  system's page, where its options (Crop overscan, Sprite limit) and its
+  shader are. With one system that didn't matter.
+
+Things that just worked, unchanged: the library's tabs and icons, zipped
+games, the ES-DE folder, the Systems page (it lists the NES with its two
+options and the four buttons to map), save states, rewind, battery saves
+(`.sav`, written when the game writes its RAM), the pause menu, frame pacing
+at the NES's 60.0988 Hz (the pacing log shows 60.00 frames/s against a
+60 Hz display, as it should), 48 kHz sound, and the picture changing size
+mid-game (Crop overscan switches 256×240 to 256×224, and the window's
+picture follows).
+
+## Speed
+
+A debug build of the headless example runs the demo cartridge at about
+420 frames/s on the desktop (7× real time); the release build is far
+faster. The core steps the PPU and APU on every CPU bus access, so it
+needs no scheduler, and nothing in it is clever yet.

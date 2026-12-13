@@ -705,7 +705,11 @@ mod tests {
         assert_eq!(px(11, 9), red, "the sprite runs to x 11 over the backdrop");
         assert_eq!(px(12, 9), black);
         assert_eq!(px(3, 9), black, "line 9 is outside tile 1's eight lines");
-        assert_eq!(ppu.read_register(&c, 2) & 0x40, 0, "the sprite never meets the background");
+        assert_eq!(
+            ppu.read_register(&c, 2) & 0x40,
+            0,
+            "the sprite never meets the background"
+        );
         // Moved up onto the tile, it hits.
         ppu.oam[0] = 2;
         while !ppu.take_frame_ready() {
