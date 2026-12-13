@@ -5531,6 +5531,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-icons"
+version = "0.1.0"
+dependencies = [
+ "resvg",
+]
+
+[[package]]
 name = "tessera-jit"
 version = "0.1.0"
 

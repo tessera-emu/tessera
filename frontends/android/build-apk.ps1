@@ -81,10 +81,13 @@ New-Item -ItemType Directory -Force "$out\dex" | Out-Null
 $classes = Get-ChildItem "$out\classes" -Recurse -Filter *.class | ForEach-Object FullName
 & "$buildTools\d8.bat" --release --min-api 29 --lib "$platform\android.jar" --output "$out\dex" $classes
 if ($LASTEXITCODE) { throw "d8 failed" }
-# The launcher icon, from the shared app icon. One large density is enough:
-# the launcher scales it down.
-New-Item -ItemType Directory -Force "$out\res\mipmap-xxxhdpi" | Out-Null
-Copy-Item "$repo\assets\icons\tessera-512.png" "$out\res\mipmap-xxxhdpi\ic_launcher.png"
+# The launcher icon at every density, in the release channel's colors
+# (TESSERA_CHANNEL, which the Rust build reads too: stable, beta, or dev by
+# default; see docs/releases.md).
+$channel = if ($env:TESSERA_CHANNEL) { $env:TESSERA_CHANNEL } else { "dev" }
+if ($channel -notin "stable", "beta", "dev") { throw "TESSERA_CHANNEL is '$channel'; it can be stable, beta or dev" }
+Remove-Item -Recurse -Force "$out\res" -ErrorAction SilentlyContinue
+Copy-Item -Recurse "$repo\assets\icons\$channel\android" "$out\res"
 & "$buildTools\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
 if ($LASTEXITCODE) { throw "aapt2 compile failed" }
 & "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$here\AndroidManifest.xml" -I "$platform\android.jar" "$out\res.zip"
