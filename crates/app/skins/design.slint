@@ -201,19 +201,19 @@ export component Segmented inherits Rectangle {
     preferred-width: options-row.preferred-width;
     trough := Rectangle {
         y: (root.height - self.height) / 2;
-        height: 44px * Theme.scale;
+        height: (Theme.compact ? 36px : 44px) * Theme.scale;
         border-radius: 12px * Theme.scale;
         background: Theme.trough;
         options-row := HorizontalLayout {
-            padding: 4px * Theme.scale;
+            padding: (Theme.compact ? 3px : 4px) * Theme.scale;
             for option[i] in root.options : Rectangle {
-                height: 36px * Theme.scale;
+                height: (Theme.compact ? 30px : 36px) * Theme.scale;
                 border-radius: 9px * Theme.scale;
                 background: i == root.selected ? Theme.violet : transparent;
                 animate background { duration: Theme.ease; }
                 HorizontalLayout {
-                    padding-left: 16px * Theme.scale;
-                    padding-right: 16px * Theme.scale;
+                    padding-left: (Theme.compact ? 10px : 16px) * Theme.scale;
+                    padding-right: (Theme.compact ? 10px : 16px) * Theme.scale;
                     Text {
                         text: option;
                         color: i == root.selected ? #FFFFFF : Theme.muted;
@@ -649,7 +649,7 @@ export component Wordmark inherits HorizontalLayout {
     horizontal-stretch: 0;
     spacing: type * 0.4;
     Logo { size: root.type * 1.1; y: (parent.height - self.height) / 2; }
-    if Theme.form-factor != 3 : Text {
+    if !Theme.compact : Text {
         text: "TESSERA";
         color: Theme.text;
         font-family: Theme.display-font;

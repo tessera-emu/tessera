@@ -51,9 +51,6 @@ pub struct General {
     pub skin: Option<String>,
     /// Dark or light screens, or the system's choice (General > Theme).
     pub theme: ThemeChoice,
-    /// The screen layout skins draw for. Not in Settings: `auto` picks it
-    /// from the window, and this overrides it.
-    pub layout: Layout,
     /// Whose names the hints give a controller's buttons (Settings › Button
     /// names); `auto` goes by the controller's name.
     pub button_names: ButtonNames,
@@ -131,19 +128,6 @@ pub enum SearchKeyboard {
     Auto,
     System,
     Tessera,
-}
-
-/// The design's form factors (`Theme.form-factor` in a skin).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Layout {
-    #[default]
-    Auto,
-    Desktop,
-    Handheld,
-    Tv,
-    #[serde(rename = "4:3")]
-    FourThree,
 }
 
 /// The desktop window.
@@ -276,7 +260,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true }
+        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true }
     }
 }
 

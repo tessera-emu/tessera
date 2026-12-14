@@ -20,7 +20,7 @@ component LibraryCard inherits Card {
     callback clicked;
     // Handhelds: HandheldLibrary.dc.html at 1.5×; 4:3: QLibrary.dc.html.
     property <bool> hh: Theme.form-factor == 1;
-    property <bool> q: Theme.form-factor == 3;
+    property <bool> q: Theme.compact;
     radius: q ? 14px : 16px;
     property <string> code: Theme.system-code(game.system);
     VerticalLayout {
@@ -59,7 +59,7 @@ component LibraryRow inherits Card {
     radius: 14px;
     property <string> code: Theme.system-code(game.system);
     // 4:3 has less room: narrower system and played columns.
-    property <bool> narrow: Theme.form-factor == 3;
+    property <bool> narrow: Theme.compact;
     // Handhelds: not mocked; sized like the handheld cards.
     property <bool> hh: Theme.form-factor == 1;
     HorizontalLayout {
@@ -200,7 +200,7 @@ component RoundButton inherits Rectangle {
 
     // The sidebar takes 240 px (307 on handhelds, the board's 460 at 1.5×);
     // 4:3 screens drop it for a row of tabs.
-    property <bool> compact: Theme.form-factor == 3;
+    property <bool> compact: Theme.compact;
     property <length> side-w: compact ? 0px : hh ? 307px : 240px;
     property <length> pad: compact ? 20px : hh ? 37px : 28px;
     property <length> gap: compact ? 10px : 16px;
