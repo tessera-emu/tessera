@@ -5467,6 +5467,8 @@ dependencies = [
  "librashader",
  "log",
  "roxmltree",
+ "serde",
+ "serde_json",
  "slint",
  "slint-interpreter",
  "spin_on",

@@ -971,6 +971,7 @@ export component App inherits Window {
     callback tv-tab-clicked(int);             // a tab of the TV bar tapped: 0 Home, 1 Systems, 2 All games
     in property <int> nav-row;                // TV: where the caret is: 0 the screen, 1 its tabs, 2 the bar
     in property <string> app-version;         // "0.1.0 (60ecf15)": in the TV home's bottom corner
+    in property <string> update-notice;       // "0.2.0 is out": above the version, when the update check found one
     in property <int> search-key;             // the search screen's on-screen key in focus (-1 while a result has it)
     in property <int> search-result: -1;      // the search result in focus, or -1 while the keys have it
     in property <int> search-first;           // the first result the row shows: it scrolls to keep search-result in view
@@ -1432,6 +1433,14 @@ export component App inherits Window {
             font-size: 22px * u;
             x: parent.width - self.width - 64px * u;
             y: parent.height - self.height - 40px * u;
+        }
+        // A newer release, above it.
+        if app-version != "" && update-notice != "" : Text {
+            text: "Tessera " + update-notice;
+            color: Theme.orange;
+            font-size: 22px * u;
+            x: parent.width - self.width - 64px * u;
+            y: parent.height - self.height - 40px * u - 34px * u;
         }
     }
 
