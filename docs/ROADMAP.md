@@ -195,7 +195,7 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [x] Whole library (light): a sidebar with All games, Recently played, Favorites and the systems with counts; list view rows with a picture, favorite star, system and last played (the Library skin, dark or light)
 - [x] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in; LB / RB or the scope button pick the system
 - [x] New General settings: "Theme" (Dark, Light, System). "Start in" became the skin: Default opens on the systems, Library on every game (2026-12-10, docs/design/3.6-checklist.md); the empty library, error notices and window title restyled too
-- [ ] Scale per form factor: type and spacing tuned on the Retroid and a TV (`Theme.scale` is still 1; the layouts already change per form factor)
+- [ ] Scale every screen to the window: All games, Search, Settings, the pause menu and save states keep their 1280 × 720 sizes on a bigger window, where Home and Systems scale (`Theme.scale` is still 1)
 - [x] The Android touch controls restyled: the pressed control lights orange
 - [x] Where Open file goes on handhelds and TV: nowhere, since a controller can't use the system's file dialog, and the library starts games there (decided 2026-12-12; Borderless window stays hidden there too). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
 - [x] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
@@ -217,7 +217,7 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes wi
 - [x] The TV layout everywhere: Automatic picks it on desktops and handhelds too (the 4:3 layout stays for small 4:3 screens, which the TV screens don't fit yet, and handheld for a phone held upright), so Home, Systems and All games are the same three screens on every device, with the bar on all of them. A controller moves by rows: LB and RB step along the bar from anywhere, Up from the top of a screen goes to its tabs (the makers, the library's filters) and then the bar, Left and Right switch them there; LT and RT step the makers or jump by letter, X marks a favorite, and B goes back a step (a system's games to the systems, the systems and every game to Home). A window still gets Window size and Borderless (2026-12-12)
 - [x] The TV screens at 4:3 (640×480): the TV home, Systems and the TV bar scale by the height there (the bar drops the wordmark), and every other screen takes the 4:3 sizes (`Theme.compact`; 2026-12-13)
 - [x] One layout: the TV design on every device and screen, scaled to it, so Tessera looks the same everywhere; Settings › General › Layout and the `layout` config key are gone (decided 2026-12-13)
-- [ ] Remove the old Desktop, Handheld and 4:3 screens from the built-in skin, and the code that only they use
+- [x] Remove the old Desktop, Handheld and 4:3 screens from the built-in skin and the Library skin, and the code that only they used (2026-12-14)
 
 Distribution (moved from 3.6, 2026-12-10)
 
