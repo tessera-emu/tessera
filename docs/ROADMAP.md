@@ -211,7 +211,7 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes wi
 - [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
 - [ ] Android TV: leanback launcher entry, D-pad remote navigation (a remote's Back key is Guide now, so in the library it opens Settings instead of going back; its Menu key is Guide too)
 - [x] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (the activity keeps a view focused, 2026-12-12; checked on the Retroid with keyboard and D-pad key presses)
-- [ ] The TV home's shelf per system (moved from 3.6)
+- [x] The TV home's shelf per system: not doing it (decided 2026-12-13). The home keeps "Continue playing", and browsing by system stays in Systems; Favorites and Recently added rows come after Phase 6 instead
 - [x] The TV home always opens ("Ready to play" before anything is played) and the systems share its top bar, so Home is a tap away (2026-12-11)
 - [x] Settings › General › Layout: Automatic, TV or 4:3, until TV mode is detected (2026-12-11)
 - [x] The TV layout everywhere: Automatic picks it on desktops and handhelds too (the 4:3 layout stays for small 4:3 screens, which the TV screens don't fit yet, and handheld for a phone held upright), so Home, Systems and All games are the same three screens on every device, with the bar on all of them. A controller moves by rows: LB and RB step along the bar from anywhere, Up from the top of a screen goes to its tabs (the makers, the library's filters) and then the bar, Left and Right switch them there; LT and RT step the makers or jump by letter, X marks a favorite, and B goes back a step (a system's games to the systems, the systems and every game to Home). A window still gets Window size and Borderless (2026-12-12)
@@ -427,3 +427,7 @@ The **DS** and **3DS** wait for the multiple screens (above).
 - [ ] Save states and rewind verified deterministic
 - [ ] Headless test-ROM suite in CI
 - [ ] Appears correctly in the library, settings, input-mapping UIs and on-screen gamepad on desktop and Android
+
+## After Phase 6
+
+- [ ] TV home: a "Favorites" row and a "Recently added" row below "Continue playing", with the same cards, the hero following focus (decided 2026-12-13, in place of a shelf per system)
