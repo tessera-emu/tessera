@@ -232,9 +232,16 @@ KDE and the rest, on X11 and Wayland:
   put them beside `tessera.exe`, the macOS app in `Contents/Resources`,
   the tar.gz at its top and the AppImage in `usr/share/doc/<command>`,
   and the APK as assets.
-- **An update check** (later): like Zorite, ask GitHub for the newest
-  release of the running channel and show a notice in About and on Home;
-  never download on its own. The AppImage can update itself through zsync.
+- **An update check:** like Zorite, ask GitHub for the newest release of
+  the running channel and show a notice in About and on Home; never
+  download on its own. The AppImage can update itself through zsync.
+  Done in step 5 (`crates/app/src/update_check.rs`): one request to
+  api.github.com per start, in the background; Stable looks at releases,
+  Beta at releases and pre-releases, Dev doesn't check. Versions compare
+  as the build numbers do (beta.N, then rc.N, then the release). Offline
+  is the same as no update. General › Check for updates turns it off;
+  `TESSERA_UPDATE_REPO=owner/name` points it at another repository, to
+  try it before Tessera has releases.
 
 ## Order
 
@@ -273,7 +280,7 @@ KDE and the rest, on X11 and Wayland:
    before merging: the Windows x64 build, the Linux tar.gz and AppImage
    (Debian 12), the APK (Retroid), and the macOS app (Apple silicon).
 4. **Installers and keys:** the Windows installer, the Android release
-   key, "Add to the app menu" for the AppImage. In progress:
+   key, "Add to the app menu" for the AppImage. Done (2026-12-13):
    - Windows: `packaging/windows/tessera.iss` (Inno Setup), built by the
      release workflow for x64 and arm64 as
      `tessera-<version>-windows-<arch>-setup.exe`. It installs per user
@@ -299,8 +306,10 @@ KDE and the rest, on X11 and Wayland:
      the AppImage an entry starts is gone (moved or deleted), the next one
      of the channel to start takes the entry over, so opening a moved
      AppImage once mends the menu.
-5. **Later:** signing and notarization, winget / Homebrew / Flathub /
-   F-Droid, the update check.
+5. **Later:** the update check and the third-party licenses file (done),
+   binary size (from Also in this work), then signing and notarization
+   and winget / Homebrew / Flathub / F-Droid, which need a published
+   release and, for signing, paid accounts.
 
 Each step is a PR, checked on Windows, a Linux desktop (GNOME on Wayland,
 and X11), macOS, and the Retroid.

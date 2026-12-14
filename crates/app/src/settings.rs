@@ -198,6 +198,17 @@ const GENERAL: &[Entry] = &[
         get: |c| c.general.skin.clone().unwrap_or_default(),
         set: |c, v| c.general.skin = (!v.is_empty()).then(|| v.to_string()),
     },
+    Entry {
+        key: "check_updates",
+        label: "Check for updates",
+        help: "At start, ask GitHub whether a newer Tessera is out, and say so on Home and in About. Nothing is downloaded. Dev builds don't check.",
+        kind: ON_OFF,
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| c.general.check_updates.to_string(),
+        set: |c, v| c.general.check_updates = flag(v),
+    },
 ];
 
 const VIDEO: &[Entry] = &[

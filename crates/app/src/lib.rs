@@ -31,6 +31,7 @@ use tessera_session::{
 };
 
 mod app_menu;
+mod update_check;
 mod audio;
 pub mod bench;
 mod bindings;
@@ -363,6 +364,10 @@ struct State {
     /// The AppImage's app menu entry (Settings > About), or None when not
     /// running from an AppImage.
     app_menu: Option<app_menu::Status>,
+    /// The update check at start, until it answers.
+    update_check: update_check::Check,
+    /// A newer release, if the check found one (Home and Settings > About).
+    update: Option<update_check::Update>,
     /// The benchmark, while it runs.
     bench: Option<bench::Bench>,
     /// What the library shows: filter, search, and which games pass.
@@ -698,6 +703,13 @@ pub fn run(mut platform: Platform) -> Result<()> {
         autostart: platform.autostart.map(|s| s.to_lowercase()),
         open_at_start: platform.open,
         app_menu: app_menu::status_at_start(app_id()),
+        // Not for a benchmark, which runs on a fresh config.
+        update_check: if config.general.check_updates && bench.is_none() {
+            update_check::Check::start(CHANNEL)
+        } else {
+            update_check::Check::default()
+        },
+        update: None,
         bench,
         browse: Browse::default(),
         pictures: None,
@@ -1258,6 +1270,8 @@ fn change_skin(
             skin::set(&ui, "borderless", Value::Bool(st.config.window.borderless));
         }
         skin::set(&ui, "app-version", Value::String(app_version().into()));
+        let notice = st.update.as_ref().map(update_shown).unwrap_or_default();
+        skin::set(&ui, "update-notice", Value::String(notice.into()));
         show_state(&mut st, &ui);
         st.skin_modified = skin::modified(&source);
         st.skin = source;
@@ -1439,20 +1453,57 @@ fn about_rows(st: &State) -> (Vec<Value>, String) {
         .iter()
         .map(|&(label, _)| skin::setting_row(label, &value(label), false))
         .collect();
-    let mut help = ABOUT.get(st.settings_item).map_or("", |&(_, help)| help);
+    let mut help = ABOUT
+        .get(st.settings_item)
+        .map_or(String::new(), |&(_, help)| help.to_string());
+    if let Some(update) = &st.update {
+        rows.push(skin::setting_row("Update", &update_shown(update), false));
+        if st.settings_item == ABOUT.len() {
+            help = format!(
+                "Tessera {} is out. Get it where you got this one: an app store, or \
+                 the releases on {}. Nothing is downloaded for you.",
+                update.version,
+                env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://"),
+            );
+        }
+    }
     if let Some(status) = st.app_menu {
         let (value, _, row_help) = app_menu_shown(status);
         rows.push(skin::setting_row("App menu", value, false));
-        if st.settings_item == ABOUT.len() {
-            help = row_help;
+        if st.settings_item == app_menu_row(st) {
+            help = row_help.to_string();
         }
     }
-    (rows, help.to_string())
+    (rows, help)
 }
 
-/// About's rows, with App menu after them when running from an AppImage.
+/// "0.2.0 is out": the Update row's value and Home's notice.
+fn update_shown(update: &update_check::Update) -> String {
+    format!("{} is out", update.version)
+}
+
+/// About's rows: its facts, then Update when a newer release is out, then
+/// App menu when running from an AppImage.
 fn about_len(st: &State) -> usize {
-    ABOUT.len() + usize::from(st.app_menu.is_some())
+    app_menu_row(st) + usize::from(st.app_menu.is_some())
+}
+
+/// Where About's App menu row is (or would be).
+fn app_menu_row(st: &State) -> usize {
+    ABOUT.len() + usize::from(st.update.is_some())
+}
+
+/// The update check's answer, when it comes: note it for Home and About.
+fn update_check_finished(st: &mut State, ui: &ComponentInstance) {
+    let Some(found) = st.update_check.finished() else {
+        return;
+    };
+    st.update = found;
+    let notice = st.update.as_ref().map(update_shown).unwrap_or_default();
+    skin::set(ui, "update-notice", Value::String(notice.into()));
+    if st.screen == Screen::Settings && current_page(st) == SettingsPage::About {
+        show_settings(st, ui);
+    }
 }
 
 /// The App menu row: its value, what A does, and its help.
@@ -1484,7 +1535,7 @@ fn app_menu_shown(status: app_menu::Status) -> (&'static str, &'static str, &'st
 fn about_action(st: &State) -> &'static str {
     match st.app_menu {
         Some(status)
-            if current_page(st) == SettingsPage::About && st.settings_item == ABOUT.len() =>
+            if current_page(st) == SettingsPage::About && st.settings_item == app_menu_row(st) =>
         {
             app_menu_shown(status).1
         }
@@ -1609,6 +1660,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     let now = Instant::now();
     check_skin_file(st, now);
     shader_downloads_finished(st, ui);
+    update_check_finished(st, ui);
     let mut frame = st.input.poll();
     if let Some(b) = st.bench.as_mut() {
         let t = b.tick(now, st.screen as i32, st.scan.is_none());
@@ -5709,7 +5761,7 @@ fn settings_input(
                 }
                 // About's facts do nothing; its App menu row acts.
                 None if current_page(st) == SettingsPage::About => {
-                    if st.app_menu.is_some() && i == ABOUT.len() {
+                    if st.app_menu.is_some() && i == app_menu_row(st) {
                         st.settings_item = i;
                         toggle_app_menu(st);
                     }
