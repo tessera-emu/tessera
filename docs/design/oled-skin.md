@@ -226,9 +226,9 @@ current, brackets for selected, labels in Inter caps.
   filled tab, the hint glyphs' squares, the gray mosaic, the white logo
   (the mark as white tiles: one square, then 2 × 2, 4 × 4 and 8 × 8 tiles),
   and the gradient colors on Home.
-- **Strip what's unused** when copying `default.slint`: the Desktop,
-  Handheld and 4:3 screens are still in it but never shown
-  (`form-factor` is always 2).
+- **Nothing to strip** when copying `default.slint`: it has only the TV
+  screens (the Desktop, Handheld and 4:3 ones went in PR 63), with the
+  `Theme.compact` sizes for small 4:3 screens.
 
 ## Dimming idle menus
 
