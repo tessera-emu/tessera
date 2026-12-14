@@ -65,7 +65,10 @@ fn main() {
 }
 
 /// `TESSERA_COMMIT` (the short hash, with "+" for uncommitted changes) and
-/// `TESSERA_COMMIT_DATE` (YYYY-MM-DD), empty outside a git checkout.
+/// `TESSERA_COMMIT_DATE` (YYYY-MM-DD), empty outside a git checkout. A
+/// release (Stable or Beta) never gets the "+": the release workflow sets
+/// the version in Cargo.toml and Cargo.lock before it builds, and that is
+/// the only change it makes.
 fn commit() {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
@@ -79,7 +82,14 @@ fn commit() {
     };
     let mut hash = git(&["rev-parse", "--short=7", "HEAD"]);
     let date = git(&["log", "-1", "--format=%cs"]);
-    if !hash.is_empty() && !git(&["status", "--porcelain", "--untracked-files=no"]).is_empty() {
+    let release = matches!(
+        std::env::var("TESSERA_CHANNEL").as_deref(),
+        Ok("stable" | "beta")
+    );
+    if !hash.is_empty()
+        && !release
+        && !git(&["status", "--porcelain", "--untracked-files=no"]).is_empty()
+    {
         hash.push('+');
     }
     println!("cargo:rustc-env=TESSERA_COMMIT={hash}");
