@@ -26,7 +26,7 @@ use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{
-    ButtonNames, Config, FpsCounter, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, SearchKeyboard,
+    ButtonNames, Config, FpsCounter, InputMapper, LibraryView, Notice, SLOT_COUNT, SearchKeyboard,
     Session, Status,
 };
 
@@ -457,6 +457,9 @@ struct State {
     start_screen: Option<Screen>,
     /// The skin's `Theme.form-factor`, as last set.
     form_factor: i32,
+    /// The skin's `Theme.compact`: the 4:3 layout's sizes (also the TV
+    /// layout's on a small 4:3 screen), as last set.
+    compact: bool,
     /// A system's page changes the game being played, not all its games.
     settings_for_game: bool,
     settings_item: usize,
@@ -745,6 +748,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         game_title: String::new(),
         game_system: String::new(),
         form_factor: 0,
+        compact: false,
         keyboard_last: true,
         touch_last: false,
         start_screen: None,
@@ -848,12 +852,9 @@ pub fn run(mut platform: Platform) -> Result<()> {
                     .unwrap_or(0);
             }
             let size = ui.window().size().to_logical(ui.window().scale_factor());
-            st.form_factor = form_factor(st.config.general.layout, (size.width, size.height));
-            if st.form_factor == 2 {
-                show_tv_home_screen(&mut st, &ui);
-            } else {
-                show_systems_screen(&mut st, &ui);
-            }
+            st.form_factor = TV;
+            st.compact = small_four_three((size.width, size.height));
+            show_tv_home_screen(&mut st, &ui);
             skin::set(&ui, "screen", Value::Number(st.screen as i32 as f64));
         }
     }
@@ -1642,8 +1643,11 @@ fn glyphs_for(name: &str) -> &'static str {
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
     apply_window_settings(st, ui);
     let size = ui.window().size().to_logical(ui.window().scale_factor());
-    let ff = form_factor(st.config.general.layout, (size.width, size.height));
+    let ff = TV;
     skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(ff as f64));
+    // The 4:3 sizes, on a small 4:3 screen.
+    let compact = small_four_three((size.width, size.height));
+    skin::set_global_if_changed(ui, "Theme", "compact", Value::Bool(compact));
     // General > Theme; the skin works out "system" from the OS.
     let theme = match st.config.general.theme {
         tessera_session::ThemeChoice::Dark => "dark",
@@ -1655,6 +1659,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         leave_tv(st, ui);
     }
     st.form_factor = ff;
+    st.compact = compact;
     hold_window_size(st, ui);
     let was = st.screen;
     let now = Instant::now();
@@ -2762,7 +2767,7 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
     let key = if st.search_result.is_some() { -1.0 } else { st.search_key as f64 };
     skin::set(ui, "search-key", Value::Number(key));
     let result = st.search_result.map_or(-1.0, |i| i as f64);
-    let first = st.search_result.map_or(0, |i| (i + 1).saturating_sub(SEARCH_CARDS[usize::from(st.form_factor == 3)]));
+    let first = st.search_result.map_or(0, |i| (i + 1).saturating_sub(SEARCH_CARDS[usize::from(st.compact)]));
     skin::set(ui, "search-result", Value::Number(result));
     skin::set(ui, "search-first", Value::Number(first as f64));
     skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
@@ -3322,23 +3327,15 @@ fn systems_input(
     }
 }
 
-/// The design's form factor for the skin's `Theme.form-factor`: 0 desktop,
-/// 1 handheld, 2 TV, 3 4:3. `auto` picks it from the window's logical size:
-/// the TV layout (its home, and the bar on every screen) on desktops,
-/// handhelds and TVs alike, but 4:3 on a small landscape screen near 4:3,
-/// which the TV screens don't fit yet, and handheld on a phone held
-/// upright. TV and 4:3 can be picked in General › Layout (desktop and
-/// handheld, the layouts from before TV, in the config file only).
-fn form_factor(layout: Layout, (w, h): (f32, f32)) -> i32 {
-    match layout {
-        Layout::Desktop => 0,
-        Layout::Handheld => 1,
-        Layout::Tv => 2,
-        Layout::FourThree => 3,
-        Layout::Auto if w >= h && w <= 800.0 && w < h * 1.45 => 3,
-        Layout::Auto if h > w => 1,
-        Layout::Auto => 2,
-    }
+/// The skin's `Theme.form-factor`: always the TV design (2), scaled to the
+/// screen, on every device. (0 desktop, 1 handheld and 3 4:3 were the
+/// layouts from before it; the built-in skin still has their screens.)
+const TV: i32 = 2;
+
+/// A small landscape screen near 4:3 (640 × 480, 800 × 600), where the TV
+/// design takes the tighter sizes (`Theme.compact`).
+fn small_four_three((w, h): (f32, f32)) -> bool {
+    w >= h && w <= 800.0 && w < h * 1.45
 }
 
 /// The scale factor for an Android screen: the density's (`dpi / 160`), but
@@ -5567,7 +5564,7 @@ fn settings_input(
         };
         // Side by side, arrows cross between a system's options and its
         // controls where they don't change a value.
-        if st.form_factor != 3
+        if !st.compact
             && let Some((kind, controls)) = settings_system(st)
             && !kind.settings().is_empty()
             && column_cross(st, page.as_ref(), controls, steps, a)
@@ -5587,7 +5584,7 @@ fn settings_input(
         // A system's controls beside its options draw the bindings two to
         // a row: move through them as a grid.
         if let Some(page) = page.as_ref().filter(|_| {
-            st.form_factor != 3
+            !st.compact
                 && (settings_system(st).is_some() || current_page(st) == SettingsPage::Hotkeys)
         }) && let Some(next) = bind_grid_move(page, st.settings_item, a)
         {
@@ -5598,7 +5595,7 @@ fn settings_input(
         }
         // The Button names cards are a grid: two to a row, or one row on 4:3.
         if current_page(st) == SettingsPage::ButtonNames {
-            let cols = if st.form_factor == 3 { 4 } else { 2 };
+            let cols = if st.compact { 4 } else { 2 };
             let (i, n) = (st.settings_item, BUTTON_NAMES.len());
             let next = match a {
                 NavAction::Left if i % cols > 0 => Some(i - 1),
@@ -6227,7 +6224,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    let short = st.form_factor == 3;
+    let short = st.compact;
     let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
     let games: Vec<Value> = st
         .browse
@@ -6649,15 +6646,12 @@ mod tests {
     }
 
     #[test]
-    fn form_factor_follows_the_window_unless_the_config_says() {
-        let auto = |w, h| form_factor(Layout::Auto, (w, h));
-        assert_eq!(auto(1280.0, 720.0), 2, "the TV layout everywhere");
-        assert_eq!(auto(640.0, 480.0), 3);
-        assert_eq!(auto(1024.0, 768.0), 2, "4:3 but big");
-        assert_eq!(auto(800.0, 450.0), 2, "a 16:9 handheld");
-        assert_eq!(auto(412.0, 915.0), 1, "a phone held upright");
-        assert_eq!(form_factor(Layout::Tv, (640.0, 480.0)), 2);
-        assert_eq!(form_factor(Layout::Desktop, (640.0, 480.0)), 0);
+    fn small_four_three_screens_get_the_tighter_sizes() {
+        assert!(small_four_three((640.0, 480.0)));
+        assert!(small_four_three((800.0, 600.0)));
+        assert!(!small_four_three((1024.0, 768.0)), "4:3 but big");
+        assert!(!small_four_three((800.0, 450.0)), "a 16:9 handheld");
+        assert!(!small_four_three((480.0, 640.0)), "upright");
     }
 
     #[test]

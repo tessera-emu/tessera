@@ -13,6 +13,10 @@ export global Theme {
     // come out about 1.45 times the desktop's (60 px hint glyphs, 96 px
     // buttons) while the layout keeps the desktop's size.
     in property <float> scale: form-factor == 1 ? 1.45 : 1;
+    // Tighter sizes for a small screen near 4:3 (640 × 480), set by Tessera:
+    // the TV home and Systems scale by the height there, and every other
+    // screen takes the smaller sizes.
+    in property <bool> compact: form-factor == 3;
     // Whose names the hints give the buttons: "xbox", "playstation",
     // "nintendo" (the controller in use) or "keyboard" (keys, when it was
     // used last).
@@ -95,7 +99,7 @@ export global Theme {
     // light screens, 4:3 and handhelds and 6 px on TV, which read as heavy).
     out property <length> ring-width: 3px;
     // Handhelds: the board's 8 px at 1.5×.
-    out property <length> lift: form-factor == 3 ? 3px : form-factor == 1 ? 5px
+    out property <length> lift: compact ? 3px : form-factor == 1 ? 5px
         : light ? 3px : 6px * scale;
     out property <duration> ease: 150ms;
     out property <length> hint-glyph: 28px * scale;

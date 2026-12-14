@@ -301,11 +301,17 @@ Two more files work the same way:
   orange underline), `Logo` (Tessera's mark) and `Wordmark` (the mark and
   "TESSERA").
 
-Tessera sets `Theme.form-factor` while the skin runs: 0 desktop, 1 handheld,
-2 TV, 3 4:3. It's TV, on desktops and handhelds too, but for a small
-landscape window near 4:3 (4:3) and a phone held upright (handheld), unless
-Settings › General › Layout picks TV or 4:3, or `layout = "desktop"` or
-`"handheld"` under `[general]` in `config.toml` says otherwise. The lift, underline, TV safe area and `Button`'s round TV icons follow it.
+Tessera sets `Theme.form-factor` while the skin runs. It's always 2, the TV
+design, on every device and screen: Tessera looks the same everywhere,
+scaled to the screen. (0 desktop, 1 handheld and 3 4:3 were the layouts
+from before it, and the built-in skin still has their screens; they will
+go.) The lift, underline, TV safe area and `Button`'s round TV icons follow
+it.
+
+It sets `Theme.compact` on a small landscape screen near 4:3 (up to 800
+wide, under 1.45:1, such as 640 × 480), for tighter sizes there: the
+built-in skin scales the TV home and Systems by the height and gives every
+other screen the smaller sizes.
 
 It sets `Theme.glyphs` to whose button names the hints use: `"xbox"`,
 `"playstation"` or `"nintendo"` for the controller pressed last (by its
