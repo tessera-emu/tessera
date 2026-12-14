@@ -159,7 +159,7 @@ enum MenuItem {
     Settings,
     TouchControls,
     WindowSize,
-    /// The picture's scaling (Integer, Fit, Stretch), on TV and 4:3.
+    /// The picture's scaling (Integer, Fit, Stretch), without a window.
     Picture,
     Fullscreen,
     Borderless,
@@ -205,15 +205,13 @@ impl MenuItem {
 /// The pause menu for a skin: the save-state items only if it can show the
 /// slots, arranging the on-screen gamepad once the screen's been touched,
 /// and the window's size and kind on desktop. With a settings screen,
-/// fullscreen and borderless are found there instead. Without a window, on
-/// the TV and 4:3 layouts, the picture's scaling takes the window size's
-/// place.
+/// fullscreen and borderless are found there instead. Without a window, the
+/// picture's scaling takes the window size's place.
 fn menu_for(
     has_slots: bool,
     touch: bool,
     window: bool,
     settings: bool,
-    form_factor: i32,
 ) -> Vec<MenuItem> {
     use MenuItem::*;
     let mut menu = vec![Resume];
@@ -228,7 +226,7 @@ fn menu_for(
     }
     if window {
         menu.push(WindowSize);
-    } else if matches!(form_factor, 2 | 3) {
+    } else {
         menu.push(Picture);
     }
     if window && !settings {
@@ -245,7 +243,6 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         st.touch_used,
         st.window.is_some(),
         has_settings(ui),
-        st.form_factor,
     );
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
@@ -455,10 +452,8 @@ struct State {
     /// press that moved on (search's Go to results) doesn't open Settings
     /// on the next screen when it's let go.
     start_screen: Option<Screen>,
-    /// The skin's `Theme.form-factor`, as last set.
-    form_factor: i32,
-    /// The skin's `Theme.compact`: the 4:3 layout's sizes (also the TV
-    /// layout's on a small 4:3 screen), as last set.
+    /// The skin's `Theme.compact`: the tighter sizes on a small 4:3 screen,
+    /// as last set.
     compact: bool,
     /// A system's page changes the game being played, not all its games.
     settings_for_game: bool,
@@ -509,7 +504,7 @@ struct State {
     tv_clicked: Option<i32>,
     /// A tab of the TV bar tapped: 0 Home, 1 Systems, 2 All games.
     tv_tab_clicked: Option<usize>,
-    /// Where the caret is on TV: `ROW_CONTENT`, `ROW_TABS` or `ROW_BAR`.
+    /// Where the caret is: `ROW_CONTENT`, `ROW_TABS` or `ROW_BAR`.
     nav_row: u8,
     /// The search screen's scope button was tapped.
     search_scope_clicked: bool,
@@ -678,7 +673,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     // Skins without the slots screen get the menu without save states.
-    let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false, 0);
+    let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false);
     let menu_entries: Vec<Value> = menu
         .iter()
         .map(|m| skin::menu_entry(m.label(), "", m.icon()))
@@ -747,7 +742,6 @@ pub fn run(mut platform: Platform) -> Result<()> {
         settings_other_clicked: None,
         game_title: String::new(),
         game_system: String::new(),
-        form_factor: 0,
         compact: false,
         keyboard_last: true,
         touch_last: false,
@@ -852,7 +846,6 @@ pub fn run(mut platform: Platform) -> Result<()> {
                     .unwrap_or(0);
             }
             let size = ui.window().size().to_logical(ui.window().scale_factor());
-            st.form_factor = TV;
             st.compact = small_four_three((size.width, size.height));
             show_tv_home_screen(&mut st, &ui);
             skin::set(&ui, "screen", Value::Number(st.screen as i32 as f64));
@@ -1643,8 +1636,7 @@ fn glyphs_for(name: &str) -> &'static str {
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
     apply_window_settings(st, ui);
     let size = ui.window().size().to_logical(ui.window().scale_factor());
-    let ff = TV;
-    skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(ff as f64));
+    skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(TV as f64));
     // The 4:3 sizes, on a small 4:3 screen.
     let compact = small_four_three((size.width, size.height));
     skin::set_global_if_changed(ui, "Theme", "compact", Value::Bool(compact));
@@ -1655,10 +1647,6 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         tessera_session::ThemeChoice::System => "system",
     };
     skin::set_if_changed(ui, "theme", Value::String(theme.into()));
-    if ff != 2 && st.form_factor == 2 {
-        leave_tv(st, ui);
-    }
-    st.form_factor = ff;
     st.compact = compact;
     hold_window_size(st, ui);
     let was = st.screen;
@@ -1914,9 +1902,9 @@ fn library_input(
         && st.browse.query.is_empty()
         && !library_home(ui)
     {
-        // On TV, back one step: a system's games to the systems, every
-        // game to the home.
-        if st.form_factor == 2 && st.browse.system.is_none() {
+        // Back one step: a system's games to the systems, every game to
+        // Home.
+        if st.browse.system.is_none() {
             show_tv_home_screen(st, ui);
         } else {
             show_systems_screen(st, ui);
@@ -1929,7 +1917,6 @@ fn library_input(
     if tv_tab_clicked(st, ui) {
         return None;
     }
-    let tv = st.form_factor == 2;
     // Buttons fire once per press. Keyboard letters don't while typing.
     let typing = st.browse.searching;
     let fresh = |code: &str| {
@@ -1945,14 +1932,13 @@ fn library_input(
             LibraryView::List => LibraryView::Grid,
         }));
     }
-    // X or F steps to the next filter; LT or Shift+F back to the one before.
-    // On TV the filters are a tab row (Up from the top of the games), the
-    // bumpers step along the bar, the triggers jump by letter and X marks
-    // a favorite.
+    // F steps to the next filter, Shift+F back to the one before. The
+    // filters are a tab row (Up from the top of the games), the bumpers step
+    // along the bar, the triggers jump by letter and X marks a favorite.
     let shift = frame.codes.iter().any(|c| c == "Key:Left Shift" || c == "Key:Right Shift");
-    if (!tv && fresh("Pad:LeftTrigger")) || (shift && fresh("Key:F")) {
+    if shift && fresh("Key:F") {
         events.push(LibraryEvent::System(st.browse.prev_filter()));
-    } else if (!tv && fresh("Pad:West")) || fresh("Key:F") {
+    } else if fresh("Key:F") {
         events.push(LibraryEvent::System(st.browse.next_filter()));
     }
     if fresh("Pad:North") || fresh("Key:/") {
@@ -1961,18 +1947,13 @@ fn library_input(
     if fresh("Key:O") {
         events.push(LibraryEvent::OpenFile);
     }
-    let (back, forward) = if tv {
-        (fresh("Pad:LeftTrigger") || fresh("Key:["), fresh("Pad:RightTrigger") || fresh("Key:]"))
-    } else {
-        (fresh("Pad:LeftShoulder") || fresh("Key:PageUp"), fresh("Pad:RightShoulder") || fresh("Key:PageDown"))
-    };
-    if back {
+    if fresh("Pad:LeftTrigger") || fresh("Key:[") {
         jump = Some(false);
     }
-    if forward {
+    if fresh("Pad:RightTrigger") || fresh("Key:]") {
         jump = Some(true);
     }
-    if (tv && fresh("Pad:West")) || (!tv && fresh("Pad:RightTrigger")) || fresh("Key:Space") {
+    if fresh("Pad:West") || fresh("Key:Space") {
         events.push(LibraryEvent::Favorite);
     }
 
@@ -1981,7 +1962,7 @@ fn library_input(
     let mut open = None;
     let columns = skin::get_number(ui, "columns").max(1.0) as usize;
     for a in actions {
-        if tv && !st.browse.searching {
+        if !st.browse.searching {
             match tv_bar(st, ui, *a, true) {
                 Some(true) => return None,
                 Some(false) => continue,
@@ -2971,7 +2952,7 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
                 &monogram(&e.title),
                 &detail,
                 st.played.is_favorite(&stem),
-                &played_when(Some(when), now, st.form_factor == 3),
+                &played_when(Some(when), now, false),
             )
         })
         .collect();
@@ -3019,7 +3000,7 @@ fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
     show_tv_home(st, ui);
 }
 
-/// Where the caret is on TV: in the screen's content, in its tab row (the
+/// Where the caret is: in the screen's content, in its tab row (the
 /// systems' makers, the library's filters) or in the bar at the top (Home,
 /// Systems, All games). The skin's `nav-row`.
 const ROW_CONTENT: u8 = 0;
@@ -3029,29 +3010,6 @@ const ROW_BAR: u8 = 2;
 fn set_nav_row(st: &mut State, ui: &ComponentInstance, row: u8) {
     st.nav_row = row;
     skin::set_if_changed(ui, "nav-row", Value::Number(row as f64));
-}
-
-/// Out of the TV layout (a layout picked in Settings, or a window made
-/// small and 4:3): there's no TV home to be on or go back to, and no bar.
-fn leave_tv(st: &mut State, ui: &ComponentInstance) {
-    set_nav_row(st, ui, ROW_CONTENT);
-    let elsewhere = if library_home(ui) || no_systems(st) {
-        Screen::Library
-    } else {
-        Screen::Systems
-    };
-    if st.settings_from == Screen::TvHome {
-        st.settings_from = elsewhere;
-        if elsewhere == Screen::Systems {
-            show_systems(st, ui);
-        }
-    }
-    if st.search_from == Screen::TvHome {
-        st.search_from = elsewhere;
-    }
-    if st.screen == Screen::TvHome {
-        show_systems_screen(st, ui);
-    }
 }
 
 /// The TV bar's tab the screen is under: Home, Systems (a system's games
@@ -3215,9 +3173,9 @@ fn tv_home_input(
 }
 
 /// The systems screen's input: Left and Right pick a system, A opens it,
-/// LB / RB change the maker tab, X shows every game, Y searches them, O
-/// opens a file, Start the settings. On TV, LB / RB step along the bar
-/// instead, LT / RT change the maker tab, and Up goes to the makers.
+/// LB / RB step along the bar, LT / RT change the maker tab, Up goes to the
+/// makers, X shows every game, Y searches them, O opens a file, Start the
+/// settings.
 fn systems_input(
     st: &mut State,
     ui: &ComponentInstance,
@@ -3233,8 +3191,8 @@ fn systems_input(
         open_system(st, ui, i);
         return;
     }
-    // The Home button, there on a TV only.
-    if std::mem::take(&mut st.back_clicked) && st.form_factor == 2 {
+    // The bar's Home button.
+    if std::mem::take(&mut st.back_clicked) {
         show_tv_home_screen(st, ui);
         return;
     }
@@ -3254,10 +3212,9 @@ fn systems_input(
     if fresh("Key:O") {
         st.want_file = true;
     }
-    let tv = st.form_factor == 2;
-    // On TV the triggers step the makers, as the bumpers step the bar.
-    let lt = tv && (fresh("Pad:LeftTrigger") || fresh("Key:["));
-    let rt = tv && (fresh("Pad:RightTrigger") || fresh("Key:]"));
+    // The triggers step the makers, as the bumpers step the bar.
+    let lt = fresh("Pad:LeftTrigger") || fresh("Key:[");
+    let rt = fresh("Pad:RightTrigger") || fresh("Key:]");
     if tv_tab_clicked(st, ui) {
         return;
     }
@@ -3272,29 +3229,27 @@ fn systems_input(
         changed = true;
     }
     for &a in actions {
-        if tv {
-            match tv_bar(st, ui, a, true) {
-                Some(true) => return,
-                Some(false) => continue,
-                None => {}
+        match tv_bar(st, ui, a, true) {
+            Some(true) => return,
+            Some(false) => continue,
+            None => {}
+        }
+        match tv_tabs(st, ui, a) {
+            Some(Some(forward)) => {
+                st.maker = if forward { (st.maker + 1) % tabs } else { (st.maker + tabs - 1) % tabs };
+                st.system_item = 0;
+                changed = true;
+                continue;
             }
-            match tv_tabs(st, ui, a) {
-                Some(Some(forward)) => {
-                    st.maker = if forward { (st.maker + 1) % tabs } else { (st.maker + tabs - 1) % tabs };
-                    st.system_item = 0;
-                    changed = true;
-                    continue;
-                }
-                Some(None) => continue,
-                None => {}
-            }
+            Some(None) => continue,
+            None => {}
         }
         match a {
-            // On TV the systems are a row under the makers: Up goes to them.
-            NavAction::Up if tv => set_nav_row(st, ui, ROW_TABS),
-            NavAction::Down if tv => continue,
-            NavAction::Left | NavAction::Up => st.system_item = st.system_item.saturating_sub(1),
-            NavAction::Right | NavAction::Down => {
+            // The systems are a row under the makers: Up goes to them.
+            NavAction::Up => set_nav_row(st, ui, ROW_TABS),
+            NavAction::Down => continue,
+            NavAction::Left => st.system_item = st.system_item.saturating_sub(1),
+            NavAction::Right => {
                 st.system_item = (st.system_item + 1).min(count.saturating_sub(1))
             }
             NavAction::Accept if count > 0 => {
@@ -3313,8 +3268,8 @@ fn systems_input(
                 open_settings(st, ui, Screen::Systems);
                 return;
             }
-            // On a TV, the systems are a step from its home.
-            NavAction::Back if st.form_factor == 2 => {
+            // The systems are a step from Home.
+            NavAction::Back => {
                 show_tv_home_screen(st, ui);
                 return;
             }
@@ -3329,7 +3284,7 @@ fn systems_input(
 
 /// The skin's `Theme.form-factor`: always the TV design (2), scaled to the
 /// screen, on every device. (0 desktop, 1 handheld and 3 4:3 were the
-/// layouts from before it; the built-in skin still has their screens.)
+/// layouts before it.)
 const TV: i32 = 2;
 
 /// A small landscape screen near 4:3 (640 × 480, 800 × 600), where the TV
@@ -4972,7 +4927,7 @@ fn settings_rows_len(st: &State) -> usize {
 fn settings_context(st: &State) -> settings::Context<'_> {
     settings::Context {
         desktop: st.window.is_some(),
-        tv: st.form_factor == 2 && st.window.is_none(),
+        tv: st.window.is_none(),
         devices: &st.audio_devices,
         skins: &st.skin_names,
     }
@@ -6007,7 +5962,7 @@ fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entr
         _ => {
             let ctx = settings::Context {
                 desktop: st.window.is_some(),
-                tv: st.form_factor == 2 && st.window.is_none(),
+                tv: st.window.is_none(),
                 devices: &st.audio_devices,
                 skins: &st.skin_names,
             };
@@ -6655,57 +6610,45 @@ mod tests {
     }
 
     #[test]
-    fn the_window_items_follow_the_layout() {
+    fn the_window_items_follow_the_window() {
         use MenuItem::*;
-        let window_items = |settings, ff| -> Vec<MenuItem> {
-            menu_for(false, false, true, settings, ff)
+        let window_items = |settings| -> Vec<MenuItem> {
+            menu_for(false, false, true, settings)
                 .into_iter()
                 .filter(|m| matches!(m, WindowSize | Picture | Fullscreen | Borderless))
                 .collect()
         };
-        // Desktop: the window's size; the rest is in Settings.
-        assert_eq!(window_items(true, 0), [WindowSize]);
-        assert_eq!(window_items(false, 0), [WindowSize, Fullscreen, Borderless]);
-        // A window in the TV or 4:3 layout is still a window.
-        assert_eq!(window_items(true, 2), [WindowSize]);
-        assert_eq!(window_items(false, 2), [WindowSize, Fullscreen, Borderless]);
-        // Without one (Android), TV and 4:3 get the picture's scaling.
-        assert_eq!(
-            menu_for(false, false, false, true, 2),
-            [Resume, Settings, Picture, Reset, Quit]
-        );
-        assert_eq!(
-            menu_for(false, false, false, true, 3),
-            [Resume, Settings, Picture, Reset, Quit]
-        );
-        assert_eq!(
-            menu_for(false, false, false, true, 1),
-            [Resume, Settings, Reset, Quit]
-        );
+        // A window: its size; the rest is in Settings.
+        assert_eq!(window_items(true), [WindowSize]);
+        assert_eq!(window_items(false), [WindowSize, Fullscreen, Borderless]);
+        // Without one (Android), the picture's scaling.
+        assert_eq!(menu_for(false, false, false, true), [Resume, Settings, Picture, Reset, Quit]);
     }
 
     #[test]
     fn save_states_only_with_a_slots_screen() {
         assert_eq!(
-            menu_for(true, false, false, false, 0),
+            menu_for(true, false, false, false),
             [
                 MenuItem::Resume,
                 MenuItem::SaveState,
                 MenuItem::LoadState,
+                MenuItem::Picture,
                 MenuItem::Reset,
                 MenuItem::Quit
             ]
         );
         assert_eq!(
-            menu_for(false, false, false, false, 0),
-            [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
+            menu_for(false, false, false, false),
+            [MenuItem::Resume, MenuItem::Picture, MenuItem::Reset, MenuItem::Quit]
         );
         // Arranging the on-screen gamepad, once the screen's been touched.
         assert_eq!(
-            menu_for(false, true, false, false, 0),
+            menu_for(false, true, false, false),
             [
                 MenuItem::Resume,
                 MenuItem::TouchControls,
+                MenuItem::Picture,
                 MenuItem::Reset,
                 MenuItem::Quit
             ]

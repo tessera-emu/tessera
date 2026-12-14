@@ -388,7 +388,7 @@ export component NewBadge inherits Rectangle {
 }
 
 // A raised button: a back button ("‹ Systems"), "Open file", "All games".
-// With no label it's a square icon button; on a TV, a round one.
+// With no label it's a round icon button.
 export component Button inherits Rectangle {
     in property <string> label;
     in property <string> icon;        // an icons.slint name, or ""
@@ -396,11 +396,10 @@ export component Button inherits Rectangle {
     in property <bool> selected;      // ringed in the focus color (chosen with a controller)
     callback clicked;
     property <bool> square: label == "";
-    property <bool> tv: Theme.form-factor == 2;
-    height: (tv && square ? 72px : 44px) * Theme.scale;
+    height: (square ? 72px : 44px) * Theme.scale;
     min-width: self.height;
     horizontal-stretch: 0;
-    border-radius: tv && square ? self.height / 2 : 12px * Theme.scale;
+    border-radius: square ? self.height / 2 : 12px * Theme.scale;
     background: primary ? Theme.violet : ta.has-hover ? Theme.selected : Theme.raised;
     border-width: selected ? Theme.ring-width : Theme.light && !primary ? 1px : 0px;
     border-color: selected ? Theme.focus : Theme.line;
@@ -412,7 +411,7 @@ export component Button inherits Rectangle {
         alignment: center;
         if root.icon != "" : Icon {
             name: root.icon;
-            size: (tv && square ? 36px : 18px) * Theme.scale;
+            size: (square ? 36px : 18px) * Theme.scale;
             tint: root.primary ? #FFFFFF : Theme.text;
             y: (parent.height - self.height) / 2;
         }
@@ -494,8 +493,7 @@ export component Tabs inherits Rectangle {
     // gets the focus ring.
     in property <bool> focused;
     callback picked(int);
-    // 6 px on TV; handhelds get the board's 6 px at 1.5×.
-    property <length> underline: Theme.form-factor == 2 ? 6px : Theme.form-factor == 1 ? 4px : 3px;
+    property <length> underline: 6px;
     min-height: 44px * Theme.scale;
     Rectangle {
         y: root.height - 1px;
@@ -641,11 +639,9 @@ export component Logo inherits Rectangle {
     }
 }
 
-// The logo with "TESSERA" beside it (32 px on desktop, 56 on TV). 4:3 screens
-// show only the logo.
+// The logo with "TESSERA" beside it, 56 px.
 export component Wordmark inherits HorizontalLayout {
-    // Handhelds: the board's 44 px at 1.5×, unscaled.
-    property <length> type: Theme.form-factor == 1 ? 29px : (Theme.form-factor == 2 ? 56px : 32px) * Theme.scale;
+    property <length> type: 56px * Theme.scale;
     horizontal-stretch: 0;
     spacing: type * 0.4;
     Logo { size: root.type * 1.1; y: (parent.height - self.height) / 2; }

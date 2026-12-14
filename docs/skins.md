@@ -304,9 +304,8 @@ Two more files work the same way:
 Tessera sets `Theme.form-factor` while the skin runs. It's always 2, the TV
 design, on every device and screen: Tessera looks the same everywhere,
 scaled to the screen. (0 desktop, 1 handheld and 3 4:3 were the layouts
-from before it, and the built-in skin still has their screens; they will
-go.) The lift, underline, TV safe area and `Button`'s round TV icons follow
-it.
+from before it; the built-in skin no longer has their screens.) A skin
+written for those can still read it, but needs nothing but 2.
 
 It sets `Theme.compact` on a small landscape screen near 4:3 (up to 800
 wide, under 1.45:1, such as 640 × 480), for tighter sizes there: the
