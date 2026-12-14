@@ -153,7 +153,10 @@ Copy-Item $so "$out\stage\lib\arm64-v8a\$lib"
 $cxx = "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\aarch64-linux-android\libc++_shared.so"
 if (& $readelf -dW $so | Select-String 'libc\+\+_shared\.so') {
     if (-not (Test-Path $cxx)) { throw "the library needs libc++_shared.so, and it isn't at $cxx" }
-    Copy-Item $cxx "$out\stage\lib\arm64-v8a\libc++_shared.so"
+    # The NDK's copy keeps its symbol tables: 8.9 MB, 1.3 MB without them.
+    & "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe" --strip-unneeded `
+        -o "$out\stage\lib\arm64-v8a\libc++_shared.so" $cxx
+    if ($LASTEXITCODE) { throw "llvm-strip failed" }
 }
 & "$env:JAVA_HOME\bin\jar.exe" --update --no-compress --file "$out\base.apk" -C "$out\stage" lib
 if ($LASTEXITCODE) { throw "adding the native library failed" }

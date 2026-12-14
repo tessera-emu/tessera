@@ -73,3 +73,7 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# No symbol tables in what ships: about 10 MB off the Linux binary and 11 MB
+# off Android's library (Windows keeps them in a .pdb beside the .exe
+# anyway). Panics still say where; backtraces lose function names.
+strip = true

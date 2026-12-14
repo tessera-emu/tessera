@@ -218,6 +218,13 @@ KDE and the rest, on X11 and Wayland:
 - **Binary size** (roadmap 3.7): `lto = "fat"`, `strip = true`, trim
   Slint's features, keep only the font weights used. Measure before and
   after; the skin interpreter question stays separate.
+  Done in step 5: `strip = true` in the release profile, Slint's default
+  features off (no OpenGL or software renderer, no tray, no winit on
+  Android) and the APK's `libc++_shared.so` stripped: the APK went from
+  57.6 to 39.0 MB and the Windows exe from 47.2 to 45.0 MB. Fat LTO was
+  left out: its link ran over an hour and needed 17 GB of memory, more
+  than GitHub's runners have. The fonts are already variable fonts or the
+  weights in use, about 780 KB together.
 - **Third-party licenses:** `cargo about` writes the dependencies' licenses
   into a file each package carries (GPL-3.0 needs the source offer too:
   the release links the tag's source).
@@ -306,8 +313,8 @@ KDE and the rest, on X11 and Wayland:
      the AppImage an entry starts is gone (moved or deleted), the next one
      of the channel to start takes the entry over, so opening a moved
      AppImage once mends the menu.
-5. **Later:** the update check and the third-party licenses file (done),
-   binary size (from Also in this work), then signing and notarization
+5. **Later:** the update check, the third-party licenses file and binary
+   size (done), then signing and notarization
    and winget / Homebrew / Flathub / F-Droid, which need a published
    release and, for signing, paid accounts.
 
