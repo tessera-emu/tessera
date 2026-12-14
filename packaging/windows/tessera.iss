@@ -2,6 +2,7 @@
 ;
 ;   iscc /DChannel=stable /DVersion=0.2.0 /DNumbers=0.2.0 /DArch=x64 ^
 ;        /DExe=target\release\tessera.exe /DOutputName=tessera-0.2.0-windows-x64-setup ^
+;        /DLicenses=dist\licenses\desktop ^
 ;        /Odist packaging\windows\tessera.iss
 ;
 ; It installs for the current user only (no admin prompt) into
@@ -30,6 +31,8 @@
 #ifndef OutputName
   #define OutputName "tessera-setup"
 #endif
+; LICENSE.txt and THIRD-PARTY-LICENSES.txt go beside tessera.exe when
+; /DLicenses names their folder (packaging/stage.sh licenses).
 
 #if Channel == "stable"
   #define Name "Tessera"
@@ -88,6 +91,9 @@ MinVersion=10.0
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; DestName: "tessera.exe"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef Licenses
+Source: "{#Licenses}\*.txt"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\tessera.exe"; AppUserModelID: "{#AumId}"; Comment: "Play your games"
