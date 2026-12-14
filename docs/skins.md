@@ -200,7 +200,8 @@ to slot 2"), `pause` for "Paused", or empty.
 | `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped (`-1` for its Systems tab still works, from before `tv-tab-clicked`). |
 | `tv-tab-clicked(int)` | callback | no | A tab of the TV layout's bar was tapped: `0` Home, `1` Systems, `2` All games. The bar is on all three screens; a system's games are under Systems. |
 | `nav-row` | `int` | no | In the TV layout, where the caret is: `0` the screen (its games or systems), `1` its tab row (the systems' makers, the library's filters), `2` the bar. Up from the top of the screen goes into the tab row, then the bar; Down comes back. LB and RB step along the bar from anywhere (PgUp and PgDn on a keyboard); LT and RT step the makers on the systems and jump by letter in the library (`[` and `]`), and X marks a favorite. Draw the focus ring in the row it names, and not on the screen's selection while it's 1 or 2. |
-| `app-version` | `string` | no | The version and the commit it was built from, `"0.1.0 (60ecf15) · Dev"`: a `+` after the hash for uncommitted changes, no hash without git, and the channel unless it's Stable. The built-in skin shows it alone in a corner of the TV home; Settings › About lists it too. |
+| `app-version` | `string` | no | The version and the commit it was built from, `"0.1.0 (60ecf15) · Dev"`: a `+` after the hash for uncommitted changes, no hash without git, and the channel unless it's Stable. The built-in skin shows it in a corner of the TV home; Settings › About lists it too. |
+| `update-notice` | `string` | no | `"0.2.0 is out"` when the update check found a newer release of the channel, else empty. The built-in skin shows it above the version on the TV home; Settings › About has an Update row. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done; -1 while a result has the focus. |
 | `search-result` | `int` | no | The search result in focus, an index into `games`, or -1 while the keys (or the system's keyboard) have it. Up from the top row of keys moves into the results; Left and Right move, A plays, Down or B goes back. |
 | `search-first` | `int` | no | The first result the search screen's row shows: 0 until `search-result` passes the last card, then it scrolls to keep it in view. Tessera counts 7 cards, 4 on 4:3. |
@@ -218,6 +219,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Folders"); "" on the tabs' own pages. |
 | `settings-subtitle` | `string` | no | Under or beside the title: "Settings · playing Tetris" on a system's page while one of its games plays. |
 | `settings-back-label` | `string` | no | What Back goes back to: the parent page ("Systems", "General") or "Back". |
+| `about-action` | `string` | no | What A does on the About page's current row ("Add", "Remove" or "Use this one" on an AppImage's App menu row), or "" when it does nothing. |
 | `settings-section` | `int` | no | On a system's page, `0` while its options show and `1` while its controls do; `-1` elsewhere. Y (Tab) switches. |
 | `settings-section-clicked(int)` | callback | no | The Options (0) / Controls (1) switch was tapped. |
 | `settings-set(int, float)` | callback | no | A `"slider"` row's track was tapped or dragged: set it near that value (0-100); Tessera rounds it to the setting's step. |

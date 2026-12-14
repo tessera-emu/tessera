@@ -21,6 +21,7 @@ on:
       - packaging/**
       - frontends/android/build-apk.ps1
       - frontends/desktop/build.rs
+      - about.toml
 
 # Read-only unless a job says otherwise; only `publish` writes.
 permissions:
@@ -89,8 +90,33 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/ci.yml
 
+  # Tessera's license and the third-party licenses every package carries
+  # (packaging/stage.sh licenses): one set for the desktop app, one for
+  # Android. A crate under a license about.toml doesn't list fails here.
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: licenses
+      - run: cargo fetch --locked
+      - run: cargo install cargo-about --locked --features cli --version 0.9.3
+      - run: |
+          packaging/stage.sh licenses desktop dist/licenses/desktop
+          packaging/stage.sh licenses android dist/licenses/android
+          ls -l dist/licenses/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licenses
+          path: dist/licenses
+          if-no-files-found: error
+
   windows:
-    needs: [meta, ci]
+    needs: [meta, ci, licenses]
     if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
@@ -115,6 +141,10 @@ jobs:
       # The dependencies exactly as locked, before the version changes the
       # lock's own entries.
       - run: cargo fetch --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licenses
+          path: licenses
       - name: Set the version
         if: needs.meta.outputs.publish == 'true'
         run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
@@ -124,17 +154,34 @@ jobs:
           mkdir -p "dist/$FILE"
           cp target/release/tessera.exe "dist/$FILE/"
           cp README.md "dist/$FILE/"
+          cp licenses/desktop/* "dist/$FILE/"
           powershell -NoProfile -Command "Compress-Archive -Path 'dist/$FILE' -DestinationPath 'dist/$FILE.zip'"
+      # The installer: per user, no admin prompt (packaging/windows/tessera.iss).
+      - name: Installer
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          choco install innosetup -y --no-progress > /dev/null
+          numbers="$(packaging/stage.sh version | sed -n 's/^numbers=//p')"
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q \
+            "-DChannel=$TESSERA_CHANNEL" "-DVersion=$VERSION" "-DNumbers=$numbers" "-DArch=$ARCH" \
+            "-DExe=$(cygpath -w "$PWD/target/release/tessera.exe")" "-DOutputName=$FILE-setup" \
+            "-DLicenses=$(cygpath -w "$PWD/licenses/desktop")" \
+            "-O$(cygpath -w "$PWD/dist")" packaging/windows/tessera.iss
+          ls -l "dist/$FILE-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-windows-${{ matrix.arch }}
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
           if-no-files-found: error
 
   # One universal app: arm64 natively and x86_64 cross-compiled on Apple
   # silicon, joined with lipo (Zorite found the Intel runners flaky).
   macos:
-    needs: [meta, ci]
+    needs: [meta, ci, licenses]
     if: ${{ !failure() && !cancelled() }}
     runs-on: macos-26
     env:
@@ -153,6 +200,10 @@ jobs:
       # The dependencies exactly as locked, before the version changes the
       # lock's own entries.
       - run: cargo fetch --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licenses
+          path: licenses
       - name: Set the version
         if: needs.meta.outputs.publish == 'true'
         run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
@@ -168,6 +219,7 @@ jobs:
         run: |
           packaging/stage.sh macos tessera dist/app
           app="$(ls -d dist/app/*.app)"
+          cp licenses/desktop/* "$app/Contents/Resources/"
           # Ad-hoc signed: Apple silicon runs nothing unsigned. Gatekeeper
           # refuses a downloaded copy until the user picks Open Anyway in
           # System Settings > Privacy & Security, until the app
@@ -195,7 +247,7 @@ jobs:
 
   # Built on Ubuntu 22.04, so they run on distributions with an older glibc.
   linux:
-    needs: [meta, ci]
+    needs: [meta, ci, licenses]
     if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
@@ -232,6 +284,10 @@ jobs:
       # The dependencies exactly as locked, before the version changes the
       # lock's own entries.
       - run: cargo fetch --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licenses
+          path: licenses
       - name: Set the version
         if: needs.meta.outputs.publish == 'true'
         run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
@@ -239,7 +295,7 @@ jobs:
       - name: The tar.gz
         run: |
           packaging/stage.sh linux target/release/tessera "dist/$FILE"
-          cp packaging/linux/install.sh README.md "dist/$FILE/"
+          cp packaging/linux/install.sh README.md licenses/desktop/* "dist/$FILE/"
           tar -C dist -czf "dist/$FILE.tar.gz" "$FILE"
       - name: The AppImage
         env:
@@ -251,6 +307,8 @@ jobs:
           desktop="$(ls "$appdir"/usr/share/applications/*.desktop)"
           id="$(basename "$desktop" .desktop)"
           command="$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$desktop")"
+          mkdir -p "$appdir/usr/share/doc/$command"
+          cp licenses/desktop/* "$appdir/usr/share/doc/$command/"
           # What appimagetool looks for at the top: the desktop entry, its
           # icon, and AppRun, which starts the app.
           cp "$desktop" "$appdir/"
@@ -283,7 +341,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    needs: [meta, ci]
+    needs: [meta, ci, licenses]
     if: ${{ !failure() && !cancelled() }}
     # build-apk.ps1 drives the SDK's Windows tools, as in ci.yml.
     runs-on: windows-latest
@@ -312,12 +370,33 @@ jobs:
       # The dependencies exactly as locked, before the version changes the
       # lock's own entries.
       - run: cargo fetch --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licenses
+          path: licenses
       - name: Set the version
         if: needs.meta.outputs.publish == 'true'
         run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
-      # Signed with a debug key made on the runner for now; the release key
-      # comes with step 4 of docs/releases.md.
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File frontends/android/build-apk.ps1 -Release -NoRun
+      # A release is signed with Tessera's release key, so each one installs
+      # over the last. Only tag runs get it: code on a branch or pull request
+      # never sees the key, and signs with a debug key made on the runner.
+      - name: The release key
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          KEYSTORE: ${{ secrets.TESSERA_ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.TESSERA_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::The TESSERA_ANDROID_KEYSTORE secrets aren't set (frontends/android/make-release-key.sh)"
+            exit 1
+          fi
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/release.p12"
+          echo "TESSERA_ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          echo "TESSERA_ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File frontends/android/build-apk.ps1 -Release -NoRun -Licenses licenses/android
+      - name: Remove the release key
+        if: always() && needs.meta.outputs.publish == 'true'
+        run: rm -f "$RUNNER_TEMP/release.p12"
       - run: mkdir dist && cp target/android-app/tessera.apk "dist/$FILE.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

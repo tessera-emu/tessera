@@ -147,6 +147,12 @@ If you'd like to support Tessera's development, you can do so on
 
 ## Legal
 
+Tessera is free software: you can redistribute it and change it under the
+terms of the GNU General Public License, version 3 or (at your option) any
+later version; see [LICENSE](LICENSE). Every release package also carries
+`THIRD-PARTY-LICENSES.txt`, the licenses of the crates and other code
+built into it (`packaging/stage.sh licenses`, from `about.toml`).
+
 Tessera ships no BIOS, firmware, keys or games. Users supply dumps of
 hardware and software they own.
 

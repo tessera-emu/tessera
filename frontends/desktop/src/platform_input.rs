@@ -11,14 +11,14 @@ use anyhow::Result;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use tessera_app::{InputFrame, InputSource};
 use winit::event::{MouseButton, TouchPhase, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 
 use crate::input::SdlInput;
 
 #[derive(Default)]
 struct Keys {
     /// Keys held, as input codes.
-    held: HashMap<KeyCode, String>,
+    held: HashMap<PhysicalKey, String>,
     /// Keys pressed since the last poll, so a quick tap still counts.
     pressed: BTreeSet<String>,
     /// Files dropped on the window since the last poll.
@@ -73,16 +73,20 @@ impl InputSource for DesktopInput {
             };
             match event {
                 WindowEvent::KeyboardInput { event, .. } => {
-                    if let PhysicalKey::Code(code) = event.physical_key {
-                        if event.state.is_pressed() {
-                            if let Some(name) = sdl_key_name(code) {
-                                let c = format!("Key:{name}");
-                                keys.pressed.insert(c.clone());
-                                keys.held.insert(code, c);
-                            }
-                        } else {
-                            keys.held.remove(&code);
+                    if event.state.is_pressed() {
+                        let name = key_by_meaning(&event.logical_key, event.location)
+                            .map(str::to_string)
+                            .or(match event.physical_key {
+                                PhysicalKey::Code(code) => sdl_key_name(code),
+                                PhysicalKey::Unidentified(_) => None,
+                            });
+                        if let Some(name) = name {
+                            let c = format!("Key:{name}");
+                            keys.pressed.insert(c.clone());
+                            keys.held.insert(event.physical_key, c);
                         }
+                    } else {
+                        keys.held.remove(&event.physical_key);
                     }
                 }
                 // Keys released while the window is in the background never
@@ -175,6 +179,36 @@ impl InputSource for DesktopInput {
     }
 }
 
+/// The SDL name of a key whose meaning says where it is, whatever code the
+/// system gave it: the arrows, the editing keys and the right-hand
+/// modifiers, outside the number pad. A remote desktop's X server (xrdp)
+/// numbers keys the old xfree86 way, where those keys' codes differ from
+/// the evdev ones winit expects (Up is 98, not 111), so their physical
+/// codes come out as other keys; their meaning is still right. Letters and
+/// digits keep going by position, so layouts other than US play the same.
+fn key_by_meaning(key: &Key, location: KeyLocation) -> Option<&'static str> {
+    use NamedKey as N;
+    let Key::Named(named) = key else {
+        return None;
+    };
+    Some(match (named, location) {
+        (N::ArrowUp, KeyLocation::Standard) => "Up",
+        (N::ArrowDown, KeyLocation::Standard) => "Down",
+        (N::ArrowLeft, KeyLocation::Standard) => "Left",
+        (N::ArrowRight, KeyLocation::Standard) => "Right",
+        (N::Home, KeyLocation::Standard) => "Home",
+        (N::End, KeyLocation::Standard) => "End",
+        (N::PageUp, KeyLocation::Standard) => "PageUp",
+        (N::PageDown, KeyLocation::Standard) => "PageDown",
+        (N::Insert, KeyLocation::Standard) => "Insert",
+        (N::Delete, KeyLocation::Standard) => "Delete",
+        (N::Enter, KeyLocation::Numpad) => "Keypad Enter",
+        (N::Control, KeyLocation::Right) => "Right Ctrl",
+        (N::Alt | N::AltGraph, KeyLocation::Right) => "Right Alt",
+        _ => return None,
+    })
+}
+
 /// winit physical key → SDL scancode name, as used in the input bindings.
 fn sdl_key_name(code: KeyCode) -> Option<String> {
     use KeyCode as K;
@@ -245,6 +279,21 @@ mod tests {
     #[test]
     fn delete_resets_settings() {
         assert_eq!(sdl_key_name(KeyCode::Delete).as_deref(), Some("Delete"));
+    }
+
+    /// Over xrdp, Up's physical code is another key's; its meaning says Up.
+    #[test]
+    fn arrows_and_editing_keys_go_by_meaning() {
+        let named = |k| Key::Named(k);
+        assert_eq!(key_by_meaning(&named(NamedKey::ArrowUp), KeyLocation::Standard), Some("Up"));
+        assert_eq!(key_by_meaning(&named(NamedKey::Delete), KeyLocation::Standard), Some("Delete"));
+        assert_eq!(key_by_meaning(&named(NamedKey::Control), KeyLocation::Right), Some("Right Ctrl"));
+        assert_eq!(key_by_meaning(&named(NamedKey::Enter), KeyLocation::Numpad), Some("Keypad Enter"));
+        // The number pad's 8 with Num Lock off means Up, but stays the pad's key.
+        assert_eq!(key_by_meaning(&named(NamedKey::ArrowUp), KeyLocation::Numpad), None);
+        // Left Ctrl and letters go by position.
+        assert_eq!(key_by_meaning(&named(NamedKey::Control), KeyLocation::Left), None);
+        assert_eq!(key_by_meaning(&Key::Character("z".into()), KeyLocation::Standard), None);
     }
 
     #[test]

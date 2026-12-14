@@ -1,0 +1,24 @@
+Third-party licenses
+====================
+
+Tessera is free software under the GNU General Public License, version 3
+or later (LICENSE). It's built with the open-source Rust crates below,
+each under its own license, grouped by license with the crates that use
+it. Tessera's source code, which these notices come with, is at
+https://github.com/tessera-emu/tessera.
+
+{{#each overview}}
+  {{{name}}} ({{count}})
+{{/each}}
+{{#each licenses}}
+
+--------------------------------------------------------------------------------
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

@@ -27,6 +27,9 @@ exclude = ["vendor"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+# Tessera's crates aren't published to crates.io (and so aren't third party
+# for cargo-about).
+publish = false
 repository = "https://github.com/tessera-emu/tessera"
 rust-version = "1.88"
 
