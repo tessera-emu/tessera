@@ -4,6 +4,7 @@ description = "Desktop shell (Windows / Linux / macOS) for the Tessera app, on S
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "tessera"

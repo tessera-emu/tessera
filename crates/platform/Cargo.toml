@@ -4,6 +4,7 @@ description = "Traits that frontends implement: video, audio, input, storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 tessera-core.workspace = true

@@ -1,0 +1,27 @@
+# cargo-about: the licenses of the crates Tessera ships, for the
+# THIRD-PARTY-LICENSES.txt in every package (packaging/stage.sh licenses).
+# Every license here is compatible with Tessera's GPL-3.0-or-later; a new
+# one fails the release workflow until it's checked and added.
+accepted = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "GPL-3.0-only",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Tessera's own crates (GPL-3.0-or-later, in LICENSE) aren't third party.
+private = { ignore = true }

@@ -221,6 +221,17 @@ KDE and the rest, on X11 and Wayland:
 - **Third-party licenses:** `cargo about` writes the dependencies' licenses
   into a file each package carries (GPL-3.0 needs the source offer too:
   the release links the tag's source).
+  Done in step 5: `packaging/stage.sh licenses desktop|android <dir>`
+  writes `LICENSE.txt` (Tessera's GPL-3.0, now also `LICENSE` in the
+  repository) and `THIRD-PARTY-LICENSES.txt`: cargo-about's list for
+  that app's targets (`about.toml` names the accepted licenses; a new one
+  fails the release until it's checked), then the code built in from
+  other projects (SDL with HIDAPI, glslang, SPIRV-Cross, Android's
+  libc++), the fonts' OFL and the shaders' credits. The release
+  workflow's `licenses` job makes both; the Windows zip and installer
+  put them beside `tessera.exe`, the macOS app in `Contents/Resources`,
+  the tar.gz at its top and the AppImage in `usr/share/doc/<command>`,
+  and the APK as assets.
 - **An update check:** like Zorite, ask GitHub for the newest release of
   the running channel and show a notice in About and on Home; never
   download on its own. The AppImage can update itself through zsync.
@@ -295,7 +306,7 @@ KDE and the rest, on X11 and Wayland:
      the AppImage an entry starts is gone (moved or deleted), the next one
      of the channel to start takes the entry over, so opening a moved
      AppImage once mends the menu.
-5. **Later:** the update check (done), the third-party licenses file and
+5. **Later:** the update check and the third-party licenses file (done),
    binary size (from Also in this work), then signing and notarization
    and winget / Homebrew / Flathub / F-Droid, which need a published
    release and, for signing, paid accounts.

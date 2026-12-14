@@ -4,6 +4,9 @@
 #   frontends/android/build-apk.ps1            # debug build
 #   frontends/android/build-apk.ps1 -Release
 #   frontends/android/build-apk.ps1 -NoRun     # build and package only
+#   frontends/android/build-apk.ps1 -Licenses <folder>  # with LICENSE.txt and
+#       THIRD-PARTY-LICENSES.txt (packaging/stage.sh licenses android) as
+#       assets, as the release workflow builds it
 #
 # Needs ANDROID_HOME (SDK with build-tools and a platform), ANDROID_NDK_HOME,
 # JDK 17+ (JAVA_HOME or on PATH), cargo-ndk and the aarch64-linux-android
@@ -18,7 +21,8 @@
 
 param(
     [switch]$Release,
-    [switch]$NoRun
+    [switch]$NoRun,
+    [string]$Licenses
 )
 $ErrorActionPreference = 'Stop'
 
@@ -126,7 +130,16 @@ $manifest = (Get-Content -Raw "$here\AndroidManifest.xml") `
 # Without a byte-order mark, which Windows PowerShell's Set-Content adds.
 [IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)
 Write-Host "== $package $version ($versionCode)"
-& "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$out\AndroidManifest.xml" --rename-manifest-package $package -I "$platform\android.jar" "$out\res.zip"
+# The licenses, as assets in the APK, when given.
+$assets = @()
+Remove-Item -Recurse -Force "$out\assets" -ErrorAction SilentlyContinue
+if ($Licenses) {
+    New-Item -ItemType Directory -Force "$out\assets" | Out-Null
+    Copy-Item "$Licenses\*.txt" "$out\assets"
+    if (-not (Test-Path "$out\assets\THIRD-PARTY-LICENSES.txt")) { throw "no THIRD-PARTY-LICENSES.txt in $Licenses" }
+    $assets = @("-A", "$out\assets")
+}
+& "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$out\AndroidManifest.xml" --rename-manifest-package $package -I "$platform\android.jar" "$out\res.zip" @assets
 if ($LASTEXITCODE) { throw "aapt2 link failed" }
 
 # Native libraries must be stored uncompressed, so Android can map them
