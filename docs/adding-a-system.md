@@ -216,11 +216,15 @@ the Library skin:
   `systems/gb/tests/test_roms.rs`.
   - **Where ROMs come from:** `test-roms/<id>/` (ignored by git) or a
     `TESSERA_<ID>_TEST_ROMS` folder. With none present, the test says so and
-    passes.
+    passes. A script like `tools/fetch-gb-test-roms.sh`
+    downloads them, pinned by SHA-256.
+  - **Not in CI:** suites run locally; with many systems, CI would take too
+    long.
   - **Results:** read from where each suite reports them (the serial port,
     memory, or a screenshot compared with its reference picture).
   - **In the PR:** a table of what passes and fails, and what's known to be
-    missing.
+    missing. Known failures go in a list the test reads, like
+    `systems/gb/tests/known-failures.txt`, so a new failure stands out.
 - [ ] **Determinism test:**
   - **Save states:** run, save a state, run on and note the frame and sound;
     load the state, run the same frames again, and get the same frame and

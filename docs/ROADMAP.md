@@ -250,8 +250,10 @@ set aside until there's a device to test on.
 - [ ] CPU: memory accesses on M-cycle boundaries (`mem_timing`)
 - [ ] Timer: TIMA overflow reload delay
 - [ ] Super Game Boy borders and palettes (stretch)
-- [ ] Test-ROM suites downloaded and run in CI, with a published pass/fail table:
-  Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset
+- [x] Test-ROM suites downloaded and run, with a published pass/fail table:
+  Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset.
+  Run locally, not in CI: too much CI time with many systems. `tools/fetch-gb-test-roms.sh`;
+  results and known failures in [gb-test-roms.md](gb-test-roms.md) (2026-12-14)
 
 **Exit criteria:** all listed test ROMs pass, and a compatibility list of
 50+ popular GB/GBC titles plays without known issues, on desktop and

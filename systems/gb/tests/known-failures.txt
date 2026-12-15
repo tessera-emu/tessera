@@ -1,0 +1,61 @@
+# Game Boy test ROMs Tessera doesn't pass yet, by their path under
+# test-roms/gb. Written by TESSERA_GB_UPDATE=1 (systems/gb/tests/test_roms.rs).
+blargg/cgb_sound/cgb_sound.gb
+blargg/cgb_sound/rom_singles/08-len ctr during power.gb
+blargg/cgb_sound/rom_singles/09-wave read while on.gb
+blargg/cgb_sound/rom_singles/11-regs after power.gb
+blargg/cgb_sound/rom_singles/12-wave.gb
+blargg/dmg_sound/dmg_sound.gb
+blargg/dmg_sound/rom_singles/09-wave read while on.gb
+blargg/dmg_sound/rom_singles/10-wave trigger while on.gb
+blargg/dmg_sound/rom_singles/12-wave write while on.gb
+blargg/mem_timing-2/mem_timing.gb
+blargg/mem_timing-2/rom_singles/01-read_timing.gb
+blargg/mem_timing-2/rom_singles/02-write_timing.gb
+blargg/mem_timing-2/rom_singles/03-modify_timing.gb
+blargg/mem_timing/individual/01-read_timing.gb
+blargg/mem_timing/individual/02-write_timing.gb
+blargg/mem_timing/individual/03-modify_timing.gb
+blargg/mem_timing/mem_timing.gb
+blargg/oam_bug/oam_bug.gb
+blargg/oam_bug/rom_singles/1-lcd_sync.gb
+blargg/oam_bug/rom_singles/2-causes.gb
+blargg/oam_bug/rom_singles/4-scanline_timing.gb
+blargg/oam_bug/rom_singles/5-timing_bug.gb
+blargg/oam_bug/rom_singles/7-timing_effect.gb
+blargg/oam_bug/rom_singles/8-instr_effect.gb
+mooneye/acceptance/add_sp_e_timing.gb
+mooneye/acceptance/bits/unused_hwio-GS.gb
+mooneye/acceptance/boot_div-dmgABCmgb.gb
+mooneye/acceptance/boot_hwio-dmgABCmgb.gb
+mooneye/acceptance/call_cc_timing.gb
+mooneye/acceptance/call_cc_timing2.gb
+mooneye/acceptance/call_timing.gb
+mooneye/acceptance/call_timing2.gb
+mooneye/acceptance/interrupts/ie_push.gb
+mooneye/acceptance/jp_cc_timing.gb
+mooneye/acceptance/jp_timing.gb
+mooneye/acceptance/ld_hl_sp_e_timing.gb
+mooneye/acceptance/oam_dma/sources-GS.gb
+mooneye/acceptance/oam_dma_restart.gb
+mooneye/acceptance/oam_dma_start.gb
+mooneye/acceptance/oam_dma_timing.gb
+mooneye/acceptance/pop_timing.gb
+mooneye/acceptance/ppu/hblank_ly_scx_timing-GS.gb
+mooneye/acceptance/ppu/intr_2_mode0_timing.gb
+mooneye/acceptance/ppu/intr_2_mode0_timing_sprites.gb
+mooneye/acceptance/ppu/intr_2_mode3_timing.gb
+mooneye/acceptance/ppu/intr_2_oam_ok_timing.gb
+mooneye/acceptance/ppu/lcdon_timing-GS.gb
+mooneye/acceptance/ppu/lcdon_write_timing-GS.gb
+mooneye/acceptance/ppu/stat_lyc_onoff.gb
+mooneye/acceptance/ppu/vblank_stat_intr-GS.gb
+mooneye/acceptance/push_timing.gb
+mooneye/acceptance/ret_cc_timing.gb
+mooneye/acceptance/ret_timing.gb
+mooneye/acceptance/reti_timing.gb
+mooneye/acceptance/rst_timing.gb
+mooneye/acceptance/serial/boot_sclk_align-dmgABCmgb.gb
+mooneye/acceptance/timer/tima_reload.gb
+mooneye/acceptance/timer/tima_write_reloading.gb
+mooneye/acceptance/timer/tma_write_reloading.gb

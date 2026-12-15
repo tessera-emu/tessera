@@ -57,9 +57,10 @@ cargo run -- path/to/games  # the library: games in the folder and two levels be
 cargo test --workspace --exclude tessera-desktop
 ```
 
-Test ROMs (e.g. Blargg's `cpu_instrs`) are not included. Drop `.gb` files
-anywhere under `test-roms/gb/` and run
-`cargo test -p tessera-gb --test test_roms -- --nocapture`.
+Test ROMs (Blargg's, Mooneye's and the acid2 tests) are not included.
+`tools/fetch-gb-test-roms.sh` downloads them into `test-roms/gb/`; then run
+`cargo test --release -p tessera-gb --test test_roms -- --nocapture`. See
+[docs/gb-test-roms.md](docs/gb-test-roms.md) for the results.
 
 Default keys (remap them in `config.toml`):
 
