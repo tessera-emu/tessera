@@ -85,6 +85,8 @@ Code is about 22.6 MB (`__text`) and constant data 7.5 MB (`__const`); the rest 
 - `librashader` without `librashader-cache` (persy), if the shader cache isn't worth 0.3 MB plus its files on disk.
 - Built-in skin compiled ahead of time with `slint-build`, keeping the interpreter only for folder skins. Worth it only if size becomes pressing on Android; it would also cut start-up time.
 
+**Decided 2026-12-14:** the interpreter ships in every build, since folder skins and the planned skins repo need it, and the fonts stay whole: Chakra Petch is already only its 600 and 700 weights, and Inter and Space Grotesk are one variable file each (a static file per weight would be larger). Subsetting them to the characters used isn't safe, since game titles can hold any character.
+
 ## How the numbers were taken
 
 Sizes are of `target/release/tessera` after each build. Sections from `size -m`. Code per crate from `nm -n --defined-only`, taking each symbol's size as the distance to the next one, and the crate from the Rust v0 mangled name. The trimmed binary was run with a sandboxed `HOME` on Link's Awakening DX and the library screen.
