@@ -75,8 +75,8 @@ don't feel finished.
 
 - [x] APU: 2 pulse channels with sweep and envelope, wave channel, noise channel, frame sequencer clocked from DIV, length/sweep/power-off quirks (the DMG's; the Color's are below), output capacitor high-pass
 - [~] Synthesis: event-stepped channels, each sample the exact average over its time slice (box filter). A windowed-sinc band-limited synthesizer can replace it if aliasing is audible on high notes
-- [ ] Wave-RAM access glitches and envelope "zombie mode" (needed for full `dmg_sound` passes: `09`, `10` and `12` fail, as of 2026-12-14)
-- [ ] The Color's APU differences: length counters and registers across power-off (`cgb_sound` `08` and `11` fail; `09` and `12` are the wave-RAM item above)
+- [x] Wave-RAM access while the wave channel plays (the DMG reaches it only as the channel reads it, the Color always), the DMG's wave-RAM corruption on a retrigger, and envelope "zombie mode" (writes to NRx2 while a channel plays), after SameBoy. `dmg_sound` passes 13 of 13 (2026-12-14)
+- [x] The Color's APU differences: length counters and registers across power-off. `cgb_sound` passes 13 of 13 (2026-12-14)
 - [x] MBC2, MBC3 + real-time clock (runs on emulated time; `.sav` uses the VBA-M/BGB/mGBA 48-byte clock block and catches up on real time since the save), MBC30, MBC5 + rumble (wired to gamepad motors)
 - [x] MBC1 multicart detection
 - [x] Any header checksum loads (only the boot ROM checks it, as on hardware), and dumps with an old copier's 512-byte header in front load too (2026-12-11)

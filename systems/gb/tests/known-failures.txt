@@ -1,14 +1,5 @@
 # Game Boy test ROMs Tessera doesn't pass yet, by their path under
 # test-roms/gb. Written by TESSERA_GB_UPDATE=1 (systems/gb/tests/test_roms.rs).
-blargg/cgb_sound/cgb_sound.gb
-blargg/cgb_sound/rom_singles/08-len ctr during power.gb
-blargg/cgb_sound/rom_singles/09-wave read while on.gb
-blargg/cgb_sound/rom_singles/11-regs after power.gb
-blargg/cgb_sound/rom_singles/12-wave.gb
-blargg/dmg_sound/dmg_sound.gb
-blargg/dmg_sound/rom_singles/09-wave read while on.gb
-blargg/dmg_sound/rom_singles/10-wave trigger while on.gb
-blargg/dmg_sound/rom_singles/12-wave write while on.gb
 blargg/oam_bug/rom_singles/7-timing_effect.gb
 mealybug/m3_bgp_change.gb
 mealybug/m3_bgp_change_sprites.gb

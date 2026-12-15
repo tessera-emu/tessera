@@ -66,8 +66,8 @@ As of 2026-12-14:
 | Blargg `halt_bug` | 1 of 1 | |
 | Blargg `interrupt_time` | 1 of 1 | |
 | Blargg `mem_timing`, `mem_timing-2` | 8 of 8 | |
-| Blargg `dmg_sound` | 9 of 13 | Wave channel reads and writes while it's playing |
-| Blargg `cgb_sound` | 8 of 13 | The same, and the length counters and registers across power-off |
+| Blargg `dmg_sound` | 13 of 13 | |
+| Blargg `cgb_sound` | 13 of 13 | |
 | Blargg `oam_bug` | 8 of 9 | `7-timing_effect` on its own; the combined `oam_bug.gb` passes the same check (below) |
 | Mealybug Tearoom | 1 of 24 | Register changes in the middle of a line show at the wrong pixel: Tessera draws a line in spans, not pixel by pixel |
 | Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 28 of 28 | |
@@ -78,6 +78,5 @@ corrupted OAM for each of about 19 timings, some 10 KB of text, into 8 KB of
 cartridge RAM, and the text runs on into its own code at 0xC000. The
 combined ROM runs the same check and passes.
 
-What still fails is on the [roadmap](ROADMAP.md) as open items: wave-RAM
-access while the wave channel plays and the Color's APU differences (Phase
-2), and a pixel-by-pixel PPU for Mealybug Tearoom's tests (Phase 4).
+What still fails is on the [roadmap](ROADMAP.md) as an open item: a
+pixel-by-pixel PPU for Mealybug Tearoom's tests (Phase 4).

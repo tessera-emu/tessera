@@ -137,6 +137,7 @@ impl Memory {
     pub fn set_cgb(&mut self, on: bool) {
         self.cgb = on;
         self.ppu.cgb = on;
+        self.apu.cgb = on;
     }
 
     /// The CPU ran STOP: on a Color with KEY1 armed, switch speed.
@@ -386,6 +387,7 @@ impl Memory {
         self.joyp_select = r.u8()?;
         self.timer.load(r, version)?;
         self.apu.load(r)?;
+        self.apu.cgb = self.cgb;
         self.apu_pending = 0;
         self.boot_mapped = r.bool()? && self.boot_rom.is_some();
         self.cycle = r.u64()?;
