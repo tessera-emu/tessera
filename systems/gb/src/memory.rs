@@ -29,6 +29,7 @@ pub(crate) struct Memory {
     half_cycle: u64,
     /// APU cycles not run yet (see `flush_apu`).
     apu_pending: u64,
+    oam_dma: OamDma,
     /// HDMA: source, destination (in VRAM), blocks left minus one, and
     /// whether an HBlank transfer is running.
     hdma_src: u16,
@@ -68,6 +69,7 @@ impl Memory {
             speed_armed: false,
             half_cycle: 0,
             apu_pending: 0,
+            oam_dma: OamDma::default(),
             hdma_src: 0,
             hdma_dst: 0,
             hdma_left: 0x7F,
@@ -123,6 +125,12 @@ impl Memory {
 
     /// Advance hardware that runs alongside the CPU by `cycles` CPU clocks.
     pub fn tick(&mut self, cycles: u64) {
+        // OAM DMA runs at CPU speed, a byte per M-cycle.
+        if self.oam_dma.busy() {
+            for _ in 0..cycles / 4 {
+                self.oam_dma_cycle();
+            }
+        }
         if self.timer.tick(cycles) {
             self.request_interrupt(irq::TIMER);
         }
@@ -208,13 +216,23 @@ impl Memory {
         }
     }
 
-    /// OAM DMA: copy 160 bytes from `page << 8` into OAM. Done instantly;
-    /// the real transfer takes 640 cycles and blocks most of the bus, which
-    /// games work around by running from HRAM, so instant is safe.
-    fn oam_dma(&mut self, page: u8) {
-        let base = (page as u64) << 8;
-        for i in 0..0xA0 {
-            self.ppu.oam[i] = self.peek8(base + i as u64);
+    /// One M-cycle of OAM DMA: copy a byte, then start a transfer whose
+    /// setup cycle is over.
+    fn oam_dma_cycle(&mut self) {
+        let dma = self.oam_dma;
+        if dma.active {
+            let i = dma.index as u16;
+            self.ppu.oam[i as usize] = self.peek8((dma.source + i) as u64);
+            self.oam_dma.index += 1;
+            self.oam_dma.active = self.oam_dma.index < 0xA0;
+        }
+        if dma.start_in > 0 {
+            self.oam_dma.start_in -= 1;
+            if self.oam_dma.start_in == 0 {
+                self.oam_dma.active = true;
+                self.oam_dma.source = dma.start_source;
+                self.oam_dma.index = 0;
+            }
         }
     }
 
@@ -253,6 +271,12 @@ impl Memory {
         if let Some(c) = &self.cart {
             c.save(w);
         }
+        let dma = &self.oam_dma;
+        w.bool(dma.active);
+        w.u16(dma.source);
+        w.u8(dma.index);
+        w.u8(dma.start_in);
+        w.u16(dma.start_source);
     }
 
     /// `version` 4 states are from before CGB support.
@@ -297,7 +321,38 @@ impl Memory {
         if let Some(c) = &mut self.cart {
             c.load(r, version)?;
         }
+        self.oam_dma = OamDma::default();
+        if version >= 7 {
+            let dma = &mut self.oam_dma;
+            dma.active = r.bool()?;
+            dma.source = r.u16()?;
+            dma.index = r.u8()?.min(0x9F);
+            dma.start_in = r.u8()?.min(2);
+            dma.start_source = r.u16()?;
+        }
         Ok(())
+    }
+}
+
+/// OAM DMA (FF46): 160 bytes into OAM, one per M-cycle, starting two
+/// M-cycles after the write (Mooneye's `oam_dma_start`). While it runs, the CPU reads 0xFF from OAM and
+/// its writes there are lost. Writing FF46 again restarts it; the old
+/// transfer goes on until the new one starts.
+#[derive(Debug, Clone, Copy, Default)]
+struct OamDma {
+    active: bool,
+    source: u16,
+    /// The next byte to copy.
+    index: u8,
+    /// M-cycles until a new transfer, from `start_source`, takes over (0:
+    /// none coming).
+    start_in: u8,
+    start_source: u16,
+}
+
+impl OamDma {
+    fn busy(&self) -> bool {
+        self.active || self.start_in > 0
     }
 }
 
@@ -325,6 +380,7 @@ impl Bus for Memory {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => self.cart.as_ref().map_or(0xFF, |c| c.read(a)),
             0x8000..=0x9FFF => self.ppu.vram[self.ppu.vram_index(a)],
             0xC000..=0xFDFF => self.wram[self.wram_index(a)], // 0xE000 up: echo RAM
+            0xFE00..=0xFE9F if self.oam_dma.active => 0xFF,
             0xFE00..=0xFE9F => self.ppu.oam[(a - 0xFE00) as usize],
             0xFEA0..=0xFEFF => 0xFF,
             0xFF00 => self.read_joyp(),
@@ -364,6 +420,7 @@ impl Bus for Memory {
                 let at = self.wram_index(a);
                 self.wram[at] = value;
             }
+            0xFE00..=0xFE9F if self.oam_dma.active => {}
             0xFE00..=0xFE9F => self.ppu.oam[(a - 0xFE00) as usize] = value,
             0xFEA0..=0xFEFF => {}
             0xFF00 => self.joyp_select = value & 0x30,
@@ -399,7 +456,10 @@ impl Bus for Memory {
             }
             0xFF46 => {
                 self.io[0x46] = value;
-                self.oam_dma(value);
+                // Pages 0xE0 up read the RAM 0x2000 below, as the echo does.
+                let page = if value >= 0xE0 { value - 0x20 } else { value };
+                self.oam_dma.start_source = (page as u16) << 8;
+                self.oam_dma.start_in = 2;
             }
             0xFF4C..=0xFF7F if !self.cgb => {}
             0xFF4D => self.speed_armed = value & 1 != 0,
@@ -538,7 +598,15 @@ mod tests {
         for i in 0..0xA0 {
             m.write8(0xC100 + i, i as u8);
         }
+        m.write8(0xFE00, 0x55);
         m.write8(0xFF46, 0xC1);
+        // Two setup M-cycles, then 160 M-cycles with OAM blocked.
+        m.tick(4);
+        assert_eq!(m.read8(0xFE00), 0x55, "OAM is still open in the second");
+        m.tick(4);
+        m.tick(4 * 159);
+        assert_eq!(m.read8(0xFE00), 0xFF);
+        m.tick(4);
         assert_eq!(m.read8(0xFE00), 0);
         assert_eq!(m.read8(0xFE9F), 0x9F);
     }
