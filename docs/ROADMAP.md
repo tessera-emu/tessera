@@ -208,8 +208,8 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes wi
 ### 3.7 Couch mode and TV
 
 - [x] Fully controller-navigable everywhere (no dead ends that need touch or a mouse) (2026-12-12: Start alone opens and closes Settings outside a game, as the hints said, and S on a keyboard, where only Guide or Start + Select did; search takes Tessera's keys on Android after a button press, since a controller can't type on the system's keyboard; a skin whose home is the library opens there on TV too, which had no way back to the TV home; with search results showing, the B hint says Clear search, which is what B does first, where it said Systems. On the search screen, Up from the top row of keys moves into the results: Left and Right go along them (the row scrolls past its last card), A plays, and Down or B goes back to the keys; with the system's keyboard, Up or Down moves into them. Checked on desktop with a virtual SDL gamepad and on the Retroid. Holding one button alone for 2 s cancels a binding capture, as Esc does on a keyboard, since any button can be a binding; LT, or Shift + F, steps the library filter back where X and F step it forward. Open file stays keyboard and mouse: the system's file dialog needs them, and the library is the way to start a game with a controller)
-- [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
-- [ ] Android TV: leanback launcher entry, D-pad remote navigation (a remote's Back key is Guide now, so in the library it opens Settings instead of going back; its Menu key is Guide too)
+- [x] Large-text "big picture" layout; launch straight into fullscreen: the TV design is the one layout, scaled to every screen (2026-12-13 and 14), and Settings › Video › Fullscreen is remembered, so Tessera opens straight into fullscreen (checked 2026-12-14)
+- [ ] Android TV: leanback launcher entry, D-pad remote navigation (a remote's Back key is Guide now, so in the library it opens Settings instead of going back; its Menu key is Guide too). Set aside 2026-12-13: no Android TV to test on
 - [x] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (the activity keeps a view focused, 2026-12-12; checked on the Retroid with keyboard and D-pad key presses)
 - [x] The TV home's shelf per system: not doing it (decided 2026-12-13). The home keeps "Continue playing", and browsing by system stays in Systems; Favorites and Recently added rows come after Phase 6 instead
 - [x] The TV home always opens ("Ready to play" before anything is played) and the systems share its top bar, so Home is a tap away (2026-12-11)
@@ -221,13 +221,15 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes wi
 
 Distribution (moved from 3.6, 2026-12-10)
 
-- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (measured: about 3.5 MB); keep only the font weights used. Done 2026-12-13: Slint's unused features off and `strip`, APK 57.6 → 39.0 MB; fat LTO and `panic = "abort"` not in ([binary-size.md](binary-size.md))
-- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
-- [ ] Android TV banner (320×180) with the launcher entry
+- [x] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (measured: about 3.5 MB); keep only the font weights used. Done 2026-12-13: Slint's unused features off and `strip`, APK 57.6 → 39.0 MB; fat LTO and `panic = "abort"` not in ([binary-size.md](binary-size.md)). Decided 2026-12-14: the skin interpreter ships in every build, since folder skins (and a skins repo) need it; the fonts stay as they are, already only the weights used (Chakra Petch 600 and 700) or one variable file (Inter, Space Grotesk), 0.8 MB in all
+- [x] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later. Done with v0.1.0-beta.1 (2026-12-14): every platform's files from a tag, with checksums and attestations; the Windows x64 installer and the APK were tested, the macOS dmg, Linux AppImage and Windows arm64 installer not yet
+- [ ] Android TV banner (320×180) with the launcher entry (set aside with Android TV)
 
 **Exit criteria:** a new user can install from GitHub Releases on desktop
 or Android, point the app at a ROM folder, pick a game with a controller
 or by touch, and play, save and rewind without touching a config file.
+Met with v0.1.0-beta.1 (2026-12-14); Android TV is the one part left,
+set aside until there's a device to test on.
 
 **Open questions** (decide during Phase 3)
 - **macOS:** our own Vulkan device means MoltenVK; or let wgpu use Metal there and keep raw Vulkan renderers off macOS. Check the winit hook too
