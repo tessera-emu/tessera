@@ -28,17 +28,21 @@ The test (`systems/gb/tests/test_roms.rs`) runs every ROM it finds, on
 every core, in a few seconds. It prints PASS or FAIL for each and a table
 by suite. Without the ROMs, it says so and passes.
 
-**Which ROMs run:** all of Blargg's and both acid2 ROMs. Blargg's `oam_bug`
-ROMs are marked as Color games too, but the bug is the DMG's: they run with
-the `model` setting on "dmg", as on an original Game Boy. Mealybug
-Tearoom's ROMs are compared with the DMG's reference screenshots (DMG-CPU
-B's where it differs from the earlier DMGs); the seven with only CGB
-screenshots test a Color running an original game, which Tessera doesn't
-do, and don't run. From Mooneye, the `acceptance` and `emulator-only`
-ROMs, less those for another model: Tessera runs original games as a DMG
-(revisions A to C) and Color games as a CGB. ROMs named `-GS` or
-`-dmgABC…` run; `-dmg0`, `-S`, `-mgb`, `-sgb` and `-C` don't. Mooneye's `misc` (CGB and AGB), `madness`, `manual-only`
-and `utils` ROMs don't run either.
+**Which ROMs run:** all of Blargg's and both acid2 ROMs, on the hardware
+their header asks for: original games on an original Game Boy (a DMG),
+Color games on a Color. Blargg's `oam_bug` ROMs are marked as Color games
+too, but the bug is the DMG's: they run with the `model` setting on "dmg".
+Mealybug Tearoom's ROMs run on both, each against that model's reference
+screenshots: the DMG's (DMG-CPU B's where it differs from the earlier
+DMGs) and CPU CGB C's, which show a Color running an original game in its
+DMG compatibility mode (the `model` setting on "cgb"); a ROM with no
+screenshot for a model doesn't run on it. From Mooneye, the `acceptance`,
+`emulator-only` and `misc` ROMs, on the models they name after the last
+hyphen: `-GS` and `-dmgABC…` on a DMG (revisions A to C), `-C`, `-cgb` and
+`-cgbABCDE` on a Color (revision C and later); untagged ones on both.
+`-dmg0`, `-cgb0`, `-S`, `-mgb`, `-sgb` and `-A` are other models and don't
+run, nor do the `madness`, `manual-only` and `utils` ROMs. A ROM run on
+both shows " [cgb]" after its name for its Color run.
 
 ## Known failures
 
@@ -69,9 +73,10 @@ As of 2026-12-14:
 | Blargg `dmg_sound` | 13 of 13 | |
 | Blargg `cgb_sound` | 13 of 13 | |
 | Blargg `oam_bug` | 8 of 9 | `7-timing_effect` on its own; the combined `oam_bug.gb` passes the same check (below) |
-| Mealybug Tearoom | 1 of 24 | Register changes in the middle of a line show at the wrong pixel: Tessera draws a line in spans, not pixel by pixel |
-| Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 28 of 28 | |
-| Mooneye `acceptance` | 66 of 66 | |
+| Mealybug Tearoom | 1 of 24 on a DMG, 1 of 31 on a Color | Register changes in the middle of a line show at the wrong pixel: Tessera draws a line in spans, not pixel by pixel |
+| Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 56 of 56 (28 on each) | |
+| Mooneye `acceptance` | 119 of 119 (66 on a DMG, 53 on a Color) | |
+| Mooneye `misc` (the Color's boot state and registers) | 5 of 5 | |
 
 `oam_bug`'s `7-timing_effect` can't pass as a single ROM: it prints the
 corrupted OAM for each of about 19 timings, some 10 KB of text, into 8 KB of
@@ -80,3 +85,8 @@ combined ROM runs the same check and passes.
 
 What still fails is on the [roadmap](ROADMAP.md) as an open item: a
 pixel-by-pixel PPU for Mealybug Tearoom's tests (Phase 4).
+
+The runs start each game as its model's boot ROM leaves it, without the
+boot ROM. Running the real boot ROMs (`dmg_boot.bin`, `cgb_boot.bin`) hands
+off a cycle or two away from those states, which `boot_div` notices; that
+is on the roadmap too.

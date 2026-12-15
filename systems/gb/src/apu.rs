@@ -663,6 +663,16 @@ impl Apu {
         trigger
     }
 
+    /// PCM12 and PCM34 (0xFF76, 0xFF77 on the Color): the four channels'
+    /// digital outputs, two to a byte.
+    pub fn pcm12(&self) -> u8 {
+        self.ch2.output() << 4 | self.ch1.output()
+    }
+
+    pub fn pcm34(&self) -> u8 {
+        self.ch4.output() << 4 | self.ch3.output()
+    }
+
     // ----- registers -----------------------------------------------------------
 
     /// Which wave RAM byte the CPU reaches at `addr`: while channel 3 plays,

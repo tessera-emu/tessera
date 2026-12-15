@@ -51,6 +51,29 @@ const BUTTONS: &[(Button, &str)] = &[
     (Button::Start, "Start"),
 ];
 
+/// Which hardware runs the game: the `model` setting.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Model {
+    /// Color games on a Color, original games on an original Game Boy.
+    Auto,
+    Dmg,
+    Cgb,
+}
+
+/// The colors a Color's boot ROM gives an original game it doesn't know
+/// (BG palette 0, OBJ palettes 0 and 1, as BGR555): white, green, blue and
+/// black, with salmon and brown objects. Mealybug Tearoom's CGB screenshots
+/// show them.
+const COMPAT_DEFAULT_COLORS: [u8; 24] = [
+    0xFF, 0x7F, 0xEF, 0x1B, 0x80, 0x61, 0x00, 0x00, // BG
+    0xFF, 0x7F, 0x1F, 0x42, 0xF2, 0x1C, 0x00, 0x00, // OBJ 0
+    0xFF, 0x7F, 0x1F, 0x42, 0xF2, 0x1C, 0x00, 0x00, // OBJ 1
+];
+
+/// The timer's counter as the Color's boot ROM leaves it for an original
+/// game (Mooneye's `boot_div-cgbABCDE`).
+const COMPAT_DIV_COUNTER: u16 = 0x2678;
+
 const SETTINGS: &[SettingDef] = &[
     SettingDef {
     key: "palette",
@@ -94,8 +117,8 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "model",
         label: "Hardware",
-        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game on the original, as if a Color game that also works there were put in one. Changing it restarts the game.",
-        kind: SettingKind::Choice(&[("auto", "Automatic"), ("dmg", "Original Game Boy")]),
+        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game on the original, as if a Color game that also works there were put in one. Game Boy Color: every game on a Color, original games in the colors it picks for them (with cgb_boot.bin; else its default colors), over the screen palette. Changing it restarts the game.",
+        kind: SettingKind::Choice(&[("auto", "Automatic"), ("dmg", "Original Game Boy"), ("cgb", "Game Boy Color")]),
         default: "auto",
     },
 ];
@@ -170,10 +193,8 @@ pub struct GameBoy {
     rumble: f32,
     /// The Color's screen look for Color games; kept across resets.
     color_correction: bool,
-    /// Run every game on an original Game Boy (the `model` setting's
-    /// "dmg"), as a DMG runs Color games that also work on it; else Color
-    /// games on a Color. Kept across resets.
-    dmg_only: bool,
+    /// Which hardware runs the game (the `model` setting). Kept across resets.
+    model: Model,
 }
 
 impl GameBoy {
@@ -197,7 +218,7 @@ impl GameBoy {
             use_boot_rom: true,
             rumble: 0.0,
             color_correction: true,
-            dmg_only: false,
+            model: Model::Auto,
         };
         if cgb {
             gb.power_on_cgb();
@@ -210,7 +231,14 @@ impl GameBoy {
     fn update_colors(&mut self) {
         self.mem.ppu.set_shades(self.shades());
         let original = self.mem.cart.is_some() && !self.mem.cgb;
-        let colors = if self.colorize && original { self.boot_colors() } else { None };
+        let colors = if self.mem.dmg_compat() {
+            // A Color shows original games in the colors in its palette RAM.
+            Some(self.mem.ppu.boot_palettes())
+        } else if self.colorize && original {
+            self.boot_colors()
+        } else {
+            None
+        };
         self.mem.ppu.set_boot_colors(colors);
     }
 
@@ -244,6 +272,26 @@ impl GameBoy {
             cpu.step(&mut mem).ok()?;
         }
         (!mem.boot_mapped()).then(|| mem.ppu.boot_palettes())
+    }
+
+    /// An original game on a Color starts as the Color's boot ROM leaves it:
+    /// DMG compatibility mode, the colors it picks for the game (from the
+    /// boot ROM if installed, else its default ones), and its registers
+    /// (Pan Docs, Power Up Sequence; Mooneye's `boot_regs-cgb`).
+    fn power_on_dmg_compat(&mut self) {
+        let palettes = self.run_cgb_boot_for_colors().unwrap_or(COMPAT_DEFAULT_COLORS);
+        self.mem.set_cgb(true);
+        self.mem.ppu.set_compat_palettes(palettes);
+        self.mem.set_dmg_compat();
+        self.mem.set_div_counter(COMPAT_DIV_COUNTER);
+        let header = |a: u16| self.mem.cart.as_ref().map_or(0, |c| c.read(a));
+        // B is the title's checksum for Nintendo's games, which the boot ROM
+        // looked up for colors; HL is where it left off.
+        let nintendo = header(0x14B) == 0x01 || (header(0x14B) == 0x33 && header(0x144) == b'0' && header(0x145) == b'1');
+        let b = if nintendo { (0x134..0x144).fold(0u8, |s, a| s.wrapping_add(header(a))) } else { 0 };
+        let hl: u16 = if b == 0x43 || b == 0x58 { 0x991A } else { 0x007C };
+        let [h, l] = hl.to_be_bytes();
+        self.cpu.regs = tessera_cpu::sm83::Registers { b, c: 0, d: 0, e: 0x08, h, l, ..tessera_cpu::sm83::Registers::post_boot_cgb() };
     }
 
     /// Color games start as the CGB boot ROM leaves things.
@@ -414,6 +462,7 @@ impl System for GameBoy {
         self.mem.load(rd, version)?;
         self.cpu = cpu;
         self.frame_count = frame_count;
+        self.update_colors();
         Ok(())
     }
 
@@ -431,22 +480,30 @@ impl System for GameBoy {
         self.dmg_boot = old.dmg_boot;
         self.cgb_boot = old.cgb_boot;
         self.color_correction = old.color_correction;
-        self.dmg_only = old.dmg_only;
-        let cgb = cart.as_ref().is_some_and(|c| c.header.is_color()) && !self.dmg_only;
-        // Original games get the DMG's boot ROM and Color games the
-        // Color's; without one, a game starts as its boot ROM leaves things.
-        let boot = if cgb { &self.cgb_boot } else { &self.dmg_boot };
+        self.model = old.model;
+        let color_game = cart.as_ref().is_some_and(|c| c.header.is_color());
+        let color_hw = match self.model {
+            Model::Auto => color_game,
+            Model::Dmg => false,
+            Model::Cgb => true,
+        };
+        // An original Game Boy runs the DMG's boot ROM and a Color the
+        // Color's (which puts an original game in DMG compatibility mode);
+        // without one, a game starts as its boot ROM leaves things.
+        let boot = if color_hw { &self.cgb_boot } else { &self.dmg_boot };
         match boot.clone().filter(|_| self.use_boot_rom) {
             Some(boot) => {
                 self.mem = Memory::with_boot_rom(cart, boot);
-                self.mem.set_cgb(cgb);
+                self.mem.set_cgb(color_hw);
                 // The boot ROM starts from all-zero registers at 0x0000.
                 self.cpu = Cpu::default();
             }
             None => {
                 self.mem = Memory::new(cart);
-                if cgb {
+                if color_hw && color_game {
                     self.power_on_cgb();
+                } else if color_hw {
+                    self.power_on_dmg_compat();
                 }
             }
         }
@@ -558,14 +615,15 @@ impl System for GameBoy {
                 Ok(())
             }
             "model" => {
-                let dmg_only = match value {
-                    "auto" => false,
-                    "dmg" => true,
+                let model = match value {
+                    "auto" => Model::Auto,
+                    "dmg" => Model::Dmg,
+                    "cgb" => Model::Cgb,
                     _ => return Err(format!("unknown model {value:?}")),
                 };
                 // Other hardware is a power cycle.
-                if dmg_only != self.dmg_only {
-                    self.dmg_only = dmg_only;
+                if model != self.model {
+                    self.model = model;
                     self.reset();
                 }
                 Ok(())
@@ -862,6 +920,36 @@ mod tests {
         gb.apply_setting("model", "auto").unwrap();
         assert!(gb.is_color());
         assert!(gb.apply_setting("model", "gba").is_err());
+    }
+
+    #[test]
+    fn model_setting_runs_original_games_on_a_color() {
+        use tessera_core::Bus;
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x134..0x138].copy_from_slice(b"TEST");
+        let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom.clone()).unwrap()));
+        gb.apply_setting("model", "cgb").unwrap();
+        assert!(!gb.is_color(), "in DMG compatibility mode");
+        assert!(gb.mem.dmg_compat());
+        let r = &gb.cpu.regs;
+        assert_eq!((r.a, r.b, r.e, r.h, r.l), (0x11, 0, 0x08, 0x00, 0x7C), "the Color's registers");
+        // Its registers are locked, but for a few.
+        assert_eq!(gb.mem.read8(0xFF4F), 0xFE);
+        assert_eq!(gb.mem.read8(0xFF4D), 0xFF);
+        gb.mem.write8(0xFF70, 3);
+        assert_eq!(gb.mem.read8(0xFF70), 0xFF);
+        gb.mem.write8(0xFF72, 0x5A);
+        assert_eq!(gb.mem.read8(0xFF72), 0x5A);
+        assert_eq!(gb.mem.read8(0xFF00), 0xFF, "no button row selected");
+        // The default colors: white, green, blue, black.
+        assert_eq!(gb.mem.ppu.boot_palettes(), COMPAT_DEFAULT_COLORS);
+
+        // Nintendo's games leave the title's checksum in B.
+        rom[0x14B] = 0x01;
+        let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()));
+        gb.apply_setting("model", "cgb").unwrap();
+        let sum = b"TEST".iter().fold(0u8, |s, &c| s.wrapping_add(c));
+        assert_eq!(gb.cpu.regs.b, sum);
     }
 
     #[test]

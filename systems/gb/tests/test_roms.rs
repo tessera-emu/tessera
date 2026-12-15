@@ -56,66 +56,94 @@ fn find_roms(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Whether a ROM tests hardware Tessera emulates: original games run as a
-/// DMG (revisions A to C), Color games as a CGB. Mooneye's `acceptance` and
-/// `emulator-only` ROMs, less those for one other model, named by a tag
-/// after the last hyphen: `-GS` is the DMG and the Super Game Boy, `-dmg0`
-/// the first DMG, `-S`, `-mgb`, `-sgb` and `-C` other models. Its `misc`
-/// ROMs are for the CGB and AGB, `madness`, `manual-only` and `utils`
-/// aren't pass/fail tests.
-fn applies(rel: &str) -> bool {
-    let Some(rest) = rel.strip_prefix("mooneye/") else { return true };
-    if !(rest.starts_with("acceptance/") || rest.starts_with("emulator-only/")) {
-        return false;
+/// A ROM to run, on which hardware: the `model` setting ("auto", "dmg" or
+/// "cgb"). A ROM run on a Color as well as its usual model is named with
+/// " [cgb]" after its path.
+struct Rom {
+    name: String,
+    path: PathBuf,
+    model: &'static str,
+}
+
+/// Which hardware a ROM tests, of what Tessera emulates: an original Game
+/// Boy (a DMG, revisions A to C) and a Color (revision C and later).
+///
+/// Mooneye's ROMs name the models they're for in a tag after the last
+/// hyphen: `-GS` and `-dmgABC…` the DMG, `-C`, `-cgb` and `-cgbABCDE` the
+/// Color, `-dmg0`, `-cgb0`, `-S`, `-mgb`, `-sgb` and `-A` other models.
+/// Untagged ones pass on every model, so they run on both. Its
+/// `acceptance`, `emulator-only` and `misc` ROMs run; `madness`,
+/// `manual-only` and `utils` aren't pass/fail tests.
+///
+/// Blargg's `oam_bug` ROMs are marked as Color games too, but the bug is
+/// the DMG's. Mealybug Tearoom's run on both, each against its own
+/// screenshots; the rest run as their header says ("auto").
+fn models(rel: &str) -> Vec<&'static str> {
+    if rel.contains("/oam_bug/") {
+        return vec!["dmg"];
+    }
+    if rel.starts_with("mealybug/") {
+        return vec!["dmg", "cgb"];
+    }
+    let Some(rest) = rel.strip_prefix("mooneye/") else { return vec!["auto"] };
+    if !["acceptance/", "emulator-only/", "misc/"].iter().any(|d| rest.starts_with(d)) {
+        return vec![];
     }
     let stem = Path::new(rest).file_stem().unwrap_or_default().to_string_lossy();
-    match stem.rsplit_once('-') {
-        None => true,
-        Some((_, tag)) => {
-            tag.contains("dmgABC") || (tag.chars().all(|c| c.is_ascii_uppercase()) && tag.contains('G'))
-        }
+    let Some((_, tag)) = stem.rsplit_once('-') else { return vec!["dmg", "cgb"] };
+    let upper = tag.chars().all(|c| c.is_ascii_uppercase());
+    let mut models = vec![];
+    if tag.contains("dmgABC") || (upper && tag.contains('G')) {
+        models.push("dmg");
     }
+    if (upper && tag.contains('C')) || tag == "cgb" || tag.starts_with("cgbABC") {
+        models.push("cgb");
+    }
+    models
 }
 
 /// The screenshot a ROM should end on: the PNG of the same name beside it
-/// (acid2), or for Mealybug Tearoom's ROMs, the DMG's in `expected/`
-/// (DMG-CPU B's where it differs from the earlier DMGs, else DMG-blob's).
-fn reference_path(rom: &Path) -> Option<PathBuf> {
+/// (acid2), or for Mealybug Tearoom's ROMs, the one in `expected/` for the
+/// hardware (DMG-CPU B's where it differs from the earlier DMGs, else
+/// DMG-blob's; CPU CGB C's on a Color).
+fn reference_path(rom: &Path, model: &str) -> Option<PathBuf> {
     let beside = rom.with_extension("png");
     if beside.exists() {
         return Some(beside);
     }
     let name = rom.with_extension("png").file_name()?.to_owned();
     let expected = rom.parent()?.join("expected");
-    ["DMG-CPU B", "DMG-blob"].iter().map(|model| expected.join(model).join(&name)).find(|p| p.exists())
+    let folders: &[&str] = if model == "cgb" { &["CPU CGB C"] } else { &["DMG-CPU B", "DMG-blob"] };
+    folders.iter().map(|folder| expected.join(folder).join(&name)).find(|p| p.exists())
 }
 
-/// Whether a ROM is from Mealybug Tearoom (all screenshot tests).
-fn mealybug(rel: &str) -> bool {
-    rel.starts_with("mealybug/")
-}
-
-/// The ROMs under the test folder, by their path in it (with `/`).
-/// Mealybug Tearoom's ROMs with only CGB screenshots test a Color running
-/// an original game, which Tessera runs as a DMG instead: they don't run.
-fn roms(screenshots: bool) -> Vec<(String, PathBuf)> {
+/// The ROMs under the test folder that report through the screen against
+/// a reference (`screenshots`) or otherwise, on each model they test, by
+/// their path in it (with `/`). Mealybug Tearoom's are all screenshot
+/// tests: one with no reference for a model doesn't run on it.
+fn roms(screenshots: bool) -> Vec<Rom> {
     let dir = rom_dir();
     let mut found = Vec::new();
     find_roms(&dir, &mut found);
-    let mut roms: Vec<(String, PathBuf)> = found
-        .into_iter()
-        .map(|p| (p.strip_prefix(&dir).unwrap_or(&p).to_string_lossy().replace('\\', "/"), p))
-        .filter(|(rel, p)| {
-            let has_reference = reference_path(p).is_some();
-            applies(rel) && has_reference == screenshots && (has_reference || !mealybug(rel))
-        })
-        .collect();
-    roms.sort();
+    let mut roms = Vec::new();
+    for path in found {
+        let rel = path.strip_prefix(&dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        let all = models(&rel);
+        for &model in &all {
+            let has_reference = reference_path(&path, model).is_some();
+            if has_reference != screenshots || (!has_reference && rel.starts_with("mealybug/")) {
+                continue;
+            }
+            let name = if model == "cgb" && all.len() > 1 { format!("{rel} [cgb]") } else { rel.clone() };
+            roms.push(Rom { name, path: path.clone(), model });
+        }
+    }
+    roms.sort_by(|a, b| a.name.cmp(&b.name));
     roms
 }
 
 /// Run `test` on every ROM, on every core.
-fn run_all(roms: &[(String, PathBuf)], test: impl Fn(&Path) -> Result<(), String> + Sync) -> Vec<(String, Result<(), String>)> {
+fn run_all(roms: &[Rom], test: impl Fn(&Path, &str) -> Result<(), String> + Sync) -> Vec<(String, Result<(), String>)> {
     let next = AtomicUsize::new(0);
     let results = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -124,9 +152,9 @@ fn run_all(roms: &[(String, PathBuf)], test: impl Fn(&Path) -> Result<(), String
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((name, path)) = roms.get(i) else { break };
-                    let result = test(path);
-                    results.lock().unwrap().push((name.clone(), result));
+                    let Some(rom) = roms.get(i) else { break };
+                    let result = test(&rom.path, rom.model);
+                    results.lock().unwrap().push((rom.name.clone(), result));
                 }
             });
         }
@@ -244,19 +272,13 @@ fn screen_result(gb: &GameBoy) -> Option<Result<(), String>> {
     }
 }
 
-/// The hardware a ROM tests. Blargg's `oam_bug` ROMs are marked as Color
-/// games too, but the bug is the original Game Boy's: they run on one.
-fn model(path: &Path) -> &'static str {
-    if path.to_string_lossy().replace('\\', "/").contains("/oam_bug/") { "dmg" } else { "auto" }
-}
-
 /// Run a ROM that reports through serial, cartridge RAM or the screen.
 /// With `TESSERA_SCREENSHOT_OUT` set, the screen of each failing ROM is
 /// saved there (Mooneye's show the registers they checked).
-fn run(path: &Path) -> Result<(), String> {
+fn run(path: &Path, model: &str) -> Result<(), String> {
     let cart = Cartridge::from_bytes(std::fs::read(path).unwrap()).map_err(|e| format!("bad cartridge: {e}"))?;
     let mut gb = GameBoy::new(Some(cart));
-    gb.apply_setting("model", model(path)).unwrap();
+    gb.apply_setting("model", model).unwrap();
     let result = outcome(&mut gb, path);
     if result.is_err()
         && let Ok(out) = std::env::var("TESSERA_SCREENSHOT_OUT")
@@ -265,7 +287,7 @@ fn run(path: &Path) -> Result<(), String> {
         for _ in 0..30 {
             gb.run_frame(&InputState::default());
         }
-        write_png(&format!("{out}/{}.png", path.file_stem().unwrap().to_string_lossy()), &gb.framebuffer().pixels);
+        write_png(&format!("{out}/{}-{model}.png", path.file_stem().unwrap().to_string_lossy()), &gb.framebuffer().pixels);
     }
     result
 }
@@ -340,10 +362,11 @@ fn reference(path: &Path) -> Option<Vec<[u8; 3]>> {
 /// Run a screenshot ROM and compare it with the PNG beside it: CGB ones
 /// with color correction off, at the Color's 5 bits per channel; DMG ones
 /// in the gray palette the references use.
-fn screenshot(rom: &Path) -> Result<(), String> {
-    let want = reference(&reference_path(rom).ok_or("no reference PNG")?).ok_or("unreadable reference PNG")?;
+fn screenshot(rom: &Path, model: &str) -> Result<(), String> {
+    let want = reference(&reference_path(rom, model).ok_or("no reference PNG")?).ok_or("unreadable reference PNG")?;
     let cart = Cartridge::from_bytes(std::fs::read(rom).unwrap()).map_err(|e| format!("bad cartridge: {e}"))?;
     let mut gb = GameBoy::new(Some(cart));
+    gb.apply_setting("model", model).unwrap();
     gb.apply_setting("color_correction", "false").unwrap();
     gb.apply_setting("palette", "gray").unwrap();
     for _ in 0..120 {
@@ -357,7 +380,7 @@ fn screenshot(rom: &Path) -> Result<(), String> {
     }
     let first = want.iter().enumerate().position(|p| differs(&p)).unwrap();
     if let Ok(out) = std::env::var("TESSERA_SCREENSHOT_OUT") {
-        write_png(&format!("{out}/{}.png", rom.file_stem().unwrap().to_string_lossy()), got);
+        write_png(&format!("{out}/{}-{model}.png", rom.file_stem().unwrap().to_string_lossy()), got);
     }
     Err(format!("{bad} pixels differ, first at ({}, {})", first % 160, first / 160))
 }

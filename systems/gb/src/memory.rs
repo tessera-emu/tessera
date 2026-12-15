@@ -28,6 +28,10 @@ pub(crate) struct Memory {
     /// CGB mode, and its double speed (CPU and timer run twice as fast as
     /// the PPU and APU).
     pub cgb: bool,
+    /// Game Boy Color hardware: in CGB mode, or running an original game in
+    /// its DMG compatibility mode (`cgb` off). The OAM bug, the APU's quirks
+    /// and the locked Color registers go by the hardware.
+    pub color_hw: bool,
     pub double_speed: bool,
     /// KEY1 bit 0: the next STOP switches speed.
     speed_armed: bool,
@@ -81,6 +85,7 @@ impl Memory {
             wram: Box::new([0; 0x8000]),
             wram_bank: 1,
             cgb: false,
+            color_hw: false,
             double_speed: false,
             speed_armed: false,
             half_cycle: 0,
@@ -133,11 +138,65 @@ impl Memory {
         self.iflag |= mask;
     }
 
-    /// Put the system in CGB mode (a Color game).
+    /// Put the system in CGB mode (a Color game, on a Color), or not (an
+    /// original game on an original Game Boy).
     pub fn set_cgb(&mut self, on: bool) {
         self.cgb = on;
         self.ppu.cgb = on;
+        self.color_hw = on;
         self.apu.cgb = on;
+        self.ppu.color_hw = on;
+    }
+
+    /// A Color running an original game: its DMG compatibility mode, as the
+    /// Color's boot ROM leaves it (KEY0 bit 2). The Color's banks stay at
+    /// their first, its palette RAM is locked and colors the four shades.
+    pub fn set_dmg_compat(&mut self) {
+        // It leaves neither button row selected: P1 reads 0xFF.
+        self.joyp_select = 0x30;
+        self.set_cgb(false);
+        self.color_hw = true;
+        self.apu.cgb = true;
+        self.ppu.color_hw = true;
+        self.wram_bank = 1;
+        self.ppu.vram_bank = 0;
+        self.ppu.set_boot_colors(Some(self.ppu.boot_palettes()));
+    }
+
+    /// Set the timer's internal counter (DIV is its high byte).
+    pub fn set_div_counter(&mut self, counter: u16) {
+        self.timer.set_counter(counter);
+    }
+
+    /// Whether this is a Color in DMG compatibility mode.
+    pub fn dmg_compat(&self) -> bool {
+        self.color_hw && !self.cgb
+    }
+
+    /// 0xFF4C-0xFF7F outside CGB mode. An original Game Boy has nothing
+    /// there. A Color in DMG compatibility mode locks most of its registers
+    /// (Mooneye's `boot_hwio-C` and `unused_hwio-C`): VBK reads 0xFE, the
+    /// palette index registers read back, and 0xFF72-0xFF77 work as in CGB
+    /// mode except 0xFF74.
+    fn read_compat(&self, a: u16) -> u8 {
+        if !self.color_hw {
+            return 0xFF;
+        }
+        match a {
+            0xFF4F => 0xFE,
+            0xFF68 | 0xFF6A => self.ppu.compat_palette_index(a),
+            0xFF72 | 0xFF73 => self.io[(a - 0xFF00) as usize],
+            0xFF75 => 0x8F | self.io[0x75] & 0x70,
+            0xFF76 => self.apu.pcm12(),
+            0xFF77 => self.apu.pcm34(),
+            _ => 0xFF,
+        }
+    }
+
+    fn write_compat(&mut self, a: u16, value: u8) {
+        if self.color_hw && matches!(a, 0xFF72 | 0xFF73 | 0xFF75) {
+            self.io[(a - 0xFF00) as usize] = value;
+        }
     }
 
     /// The CPU ran STOP: on a Color with KEY1 armed, switch speed.
@@ -155,7 +214,7 @@ impl Memory {
         // corrupts the row the PPU is reading. A Color doesn't have the bug.
         if self.oam_bug != 0 {
             let touched = std::mem::take(&mut self.oam_bug);
-            if !self.cgb {
+            if !self.color_hw {
                 self.ppu.oam_bug(touched & OAM_BUG_READ != 0);
             }
         }
@@ -349,6 +408,7 @@ impl Memory {
         w.u8(dma.start_in);
         w.u16(dma.start_source);
         w.u8(self.serial_bits);
+        w.bool(self.color_hw);
     }
 
     /// `version` 4 states are from before CGB support.
@@ -387,7 +447,6 @@ impl Memory {
         self.joyp_select = r.u8()?;
         self.timer.load(r, version)?;
         self.apu.load(r)?;
-        self.apu.cgb = self.cgb;
         self.apu_pending = 0;
         self.boot_mapped = r.bool()? && self.boot_rom.is_some();
         self.cycle = r.u64()?;
@@ -403,7 +462,12 @@ impl Memory {
             dma.start_in = r.u8()?.min(2);
             dma.start_source = r.u16()?;
             self.serial_bits = r.u8()?.min(8);
+            self.color_hw = r.bool()? || self.cgb;
+        } else {
+            self.color_hw = self.cgb;
         }
+        self.ppu.color_hw = self.color_hw;
+        self.apu.cgb = self.color_hw;
         Ok(())
     }
 }
@@ -477,7 +541,9 @@ impl Bus for Memory {
             0xFF10..=0xFF3F => self.apu.read(a),
             0xFF40..=0xFF45 | 0xFF47..=0xFF4B => self.ppu.read(a),
             // The Color's registers; a DMG reads 0xFF there.
-            0xFF4C..=0xFF7F if !self.cgb => 0xFF,
+            0xFF4C..=0xFF7F if !self.cgb => self.read_compat(a),
+            // KEY0: written by the boot ROM, then locked.
+            0xFF4C => 0xFF,
             0xFF4D => 0x7E | (self.double_speed as u8) << 7 | self.speed_armed as u8,
             0xFF4F | 0xFF68..=0xFF6C => self.ppu.read(a),
             0xFF51..=0xFF54 => 0xFF,
@@ -485,6 +551,9 @@ impl Bus for Memory {
             // Infrared: no light received.
             0xFF56 => self.io[0x56] & 0xC1 | 0x3E,
             0xFF70 => 0xF8 | self.wram_bank,
+            0xFF75 => 0x8F | self.io[0x75] & 0x70,
+            0xFF76 => self.apu.pcm12(),
+            0xFF77 => self.apu.pcm34(),
             0xFF01..=0xFF7F => self.io[(a - 0xFF00) as usize],
             0xFF80..=0xFFFE => self.hram[(a - 0xFF80) as usize],
             0xFFFF => self.ie,
@@ -536,8 +605,12 @@ impl Bus for Memory {
                 self.apu.write(a, value);
             }
             0xFF50 => {
-                if value != 0 {
+                if value != 0 && self.boot_mapped {
                     self.boot_mapped = false;
+                    // The Color's boot ROM set KEY0 for an original game.
+                    if self.cgb && self.io[0x4C] & 0x04 != 0 {
+                        self.set_dmg_compat();
+                    }
                 }
             }
             0xFF40..=0xFF45 | 0xFF47..=0xFF4B => {
@@ -551,7 +624,8 @@ impl Bus for Memory {
                 self.oam_dma.start_source = (page as u16) << 8;
                 self.oam_dma.start_in = 2;
             }
-            0xFF4C..=0xFF7F if !self.cgb => {}
+            0xFF4C..=0xFF7F if !self.cgb => self.write_compat(a, value),
+            0xFF4C if !self.boot_mapped => {}
             0xFF4D => self.speed_armed = value & 1 != 0,
             0xFF4F | 0xFF68..=0xFF6C => {
                 self.ppu.write(a, value);

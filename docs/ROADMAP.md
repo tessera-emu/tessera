@@ -248,10 +248,11 @@ set aside until there's a device to test on.
 - [x] GBC: original games colorized the way the Color does (its per-title palettes), as a screen palette choice.
   Needs `cgb_boot.bin`, which picks the colors (2026-12-14)
 - [x] GBC: HDMA and GDMA stall the CPU as on hardware (2026-12-14)
-- [ ] GBC: the other CGB timing differences (Mooneye's CGB-only `misc` tests don't run yet)
+- [x] GBC: original games on a Color, in its DMG compatibility mode: its boot state and colors (with or without `cgb_boot.bin`), its locked registers, and the timing differences Mooneye's `misc` tests check (all 5 pass). The `model` setting's "Game Boy Color" runs every game on one; the test ROMs run on each model they test (2026-12-14)
+- [ ] Boot ROMs: running the real `dmg_boot.bin` or `cgb_boot.bin` hands off a cycle or two away from the post-boot state the tests check (Mooneye's `boot_div` fails through them, by about 2 M-cycles on a DMG and 1 on a Color)
 - [x] PPU: variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing,
   and mid-line register changes, drawn by catching up to the current column (2026-12-14)
-- [ ] PPU: a cycle-exact pixel FIFO. Mealybug Tearoom's tests (mid-line register changes, pixel by pixel) pass 1 of 24 with drawing in spans
+- [ ] PPU: a cycle-exact pixel FIFO. Mealybug Tearoom's tests (mid-line register changes, pixel by pixel) pass 1 of 24 on a DMG and 1 of 31 on a Color with drawing in spans
 - [x] DMG: the OAM corruption bug (reads, writes and 16-bit increments of an address in OAM during mode 2 scramble it), with SameBoy's patterns, and a `model` setting to run any game on an original Game Boy. Blargg's `oam_bug` passes 8 of 9; the ninth overflows its own text buffer (docs/gb-test-roms.md) (2026-12-14)
 - [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
 - [x] Timer: TIMA overflow reload delay (2026-12-14)

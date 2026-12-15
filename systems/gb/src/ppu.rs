@@ -38,6 +38,9 @@ const VBLANK_START: u8 = 144;
 const LCD_ON_DOT: u32 = 3;
 /// LY reads the next line this many dots before the line ends.
 const LY_EARLY: u32 = 4;
+/// On a Color, the dot of line 143 where the mode 2 STAT source fires for
+/// line 144: an M-cycle before VBlank.
+const COLOR_LINE_144_OAM: u32 = DOTS_PER_LINE - 4;
 /// Line 153 reads as LY 153 for this many dots, then as 0 (the LY=153 quirk).
 const LY_153_DOTS: u32 = 4;
 const LINES: u8 = 154;
@@ -98,6 +101,8 @@ pub struct Ppu {
     pub oam: [u8; 0xA0],
     /// CGB mode: a Color game on a Color.
     pub cgb: bool,
+    /// Game Boy Color hardware, in CGB mode or running an original game.
+    pub color_hw: bool,
     /// VBK (0xFF4F): the bank the CPU sees at 0x8000.
     pub vram_bank: u8,
     /// Palette RAM: 8 palettes x 4 colors x 2 bytes (RGB555, low byte
@@ -166,6 +171,7 @@ impl Ppu {
             vram: Box::new([0; 0x4000]),
             oam: [0; 0xA0],
             cgb: false,
+            color_hw: false,
             vram_bank: 0,
             // The CGB boot ROM leaves the palettes white.
             bg_pal: [0xFF; 64],
@@ -229,6 +235,23 @@ impl Ppu {
 
     /// The palettes the Color's boot ROM sets up for an original game:
     /// background palette 0, then OBJ palettes 0 and 1.
+    /// Put BG palette 0 and OBJ palettes 0 and 1 (24 bytes, as
+    /// `boot_palettes` returns them) in palette RAM, with the palette index
+    /// registers where the Color's boot ROM leaves them for an original
+    /// game (BCPS 0x88, OCPS 0x90: it wrote 8 and 16 bytes).
+    pub fn set_compat_palettes(&mut self, palettes: [u8; 24]) {
+        self.bg_pal[..8].copy_from_slice(&palettes[..8]);
+        self.obj_pal[..16].copy_from_slice(&palettes[8..]);
+        self.bcps = 0x88;
+        self.ocps = 0x90;
+    }
+
+    /// BCPS or OCPS as a Color in DMG compatibility mode reads them: their
+    /// data registers are locked, but the index registers still read back.
+    pub fn compat_palette_index(&self, addr: u16) -> u8 {
+        0x40 | if addr == 0xFF68 { self.bcps } else { self.ocps }
+    }
+
     pub fn boot_palettes(&self) -> [u8; 24] {
         let mut out = [0; 24];
         out[..8].copy_from_slice(&self.bg_pal[..8]);
@@ -443,7 +466,7 @@ impl Ppu {
             self.dot += step;
             cycles -= step as u64;
             if self.dot == boundary {
-                irqs |= if self.mode == Mode::VBlank && boundary == LY_153_DOTS {
+                irqs |= if matches!(self.mode, Mode::HBlank | Mode::VBlank) && boundary < DOTS_PER_LINE {
                     self.update_stat_line()
                 } else {
                     self.advance()
@@ -461,6 +484,7 @@ impl Ppu {
             Mode::OamScan => MODE2_END,
             Mode::Drawing => self.mode3_end,
             Mode::VBlank if self.ly == LINES - 1 && self.dot < LY_153_DOTS => LY_153_DOTS,
+            Mode::HBlank if self.color_hw && self.ly == VBLANK_START - 1 && self.dot < COLOR_LINE_144_OAM => COLOR_LINE_144_OAM,
             Mode::HBlank | Mode::VBlank => DOTS_PER_LINE,
         }
     }
@@ -589,9 +613,15 @@ impl Ppu {
         if !self.lcd_on() {
             return 0;
         }
-        // The mode 2 source also fires as line 144 starts, with VBlank
-        // (Mooneye's `vblank_stat_intr`).
-        let oam = (self.mode == Mode::OamScan && !self.first_line) || (self.ly == VBLANK_START && self.dot == 0);
+        // The mode 2 source also fires as line 144 starts, with VBlank, or on
+        // a Color an M-cycle before it (Mooneye's `vblank_stat_intr-GS` and
+        // `-C`).
+        let line_144 = if self.color_hw {
+            self.ly == VBLANK_START - 1 && self.dot >= COLOR_LINE_144_OAM
+        } else {
+            self.ly == VBLANK_START && self.dot == 0
+        };
+        let oam = (self.mode == Mode::OamScan && !self.first_line) || line_144;
         let line = (self.stat & STAT_LYC != 0 && self.ly_compared() == self.lyc)
             || (self.stat & STAT_HBLANK != 0 && self.mode == Mode::HBlank)
             || (self.stat & STAT_VBLANK != 0 && self.mode == Mode::VBlank)
@@ -1013,6 +1043,26 @@ mod tests {
         assert_eq!(p.read(0xFF41) & 3, Mode::VBlank as u8);
         assert_eq!(p.tick(FRAME - 1) & irq::VBLANK, 0);
         assert_eq!(p.tick(1) & irq::VBLANK, irq::VBLANK);
+    }
+
+    #[test]
+    fn line_144s_mode_2_stat_comes_an_m_cycle_early_on_a_color() {
+        for color_hw in [false, true] {
+            let mut p = Ppu::new();
+            p.color_hw = color_hw;
+            p.write(0xFF41, STAT_OAM);
+            // Past line 143's own mode 2 interrupt.
+            p.tick(DOTS_PER_LINE as u64 * 143 + MODE2_END as u64);
+            let early = p.tick(DOTS_PER_LINE as u64 - 4 - MODE2_END as u64);
+            let at_vblank = p.tick(4);
+            assert_eq!(at_vblank & irq::VBLANK, irq::VBLANK);
+            let stat = if color_hw { early } else { at_vblank };
+            assert_eq!(stat & irq::STAT, irq::STAT, "color_hw {color_hw}");
+            assert_eq!((early | at_vblank) & irq::STAT, irq::STAT, "once");
+            if color_hw {
+                assert_eq!(at_vblank & irq::STAT, 0, "not again at VBlank");
+            }
+        }
     }
 
     #[test]

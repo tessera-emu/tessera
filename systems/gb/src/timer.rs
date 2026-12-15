@@ -53,6 +53,11 @@ impl Timer {
         Self { counter: 0xABCC, ..Self::default() }
     }
 
+    /// Set the internal counter (DIV is its high byte), as a boot ROM leaves it.
+    pub fn set_counter(&mut self, counter: u16) {
+        self.counter = counter;
+    }
+
     /// The counter bit TAC currently watches, if the timer is enabled.
     fn signal(&self) -> bool {
         if self.tac & 0b100 == 0 {
