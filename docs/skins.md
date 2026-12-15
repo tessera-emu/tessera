@@ -307,6 +307,15 @@ scaled to the screen. (0 desktop, 1 handheld and 3 4:3 were the layouts
 from before it; the built-in skin no longer has their screens.) A skin
 written for those can still read it, but needs nothing but 2.
 
+The window is scaled for the skin: on every device, Tessera picks the
+scale factor that fits 1280 × 720 logical pixels to the window or screen
+(1.5 at 1080p, 2 at 1440p, 3 at 4K, 0.75 at 960 × 540, never less), so a
+skin lays out every screen for 1280 × 720 and it looks the same at any
+size. The OS's own scale (Windows' display scale, Android's density)
+doesn't count. A wider or taller window gives the skin more logical
+pixels in that direction (an ultrawide 2560 × 1080 is 1707 × 720). A
+small 4:3 screen keeps a scale of 1 and gets `Theme.compact` instead.
+
 It sets `Theme.compact` on a small landscape screen near 4:3 (up to 800
 wide, under 1.45:1, such as 640 × 480), for tighter sizes there: the
 built-in skin scales the TV home and Systems by the height and gives every

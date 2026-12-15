@@ -195,7 +195,7 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [x] Whole library (light): a sidebar with All games, Recently played, Favorites and the systems with counts; list view rows with a picture, favorite star, system and last played (the Library skin, dark or light)
 - [x] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in; LB / RB or the scope button pick the system
 - [x] New General settings: "Theme" (Dark, Light, System). "Start in" became the skin: Default opens on the systems, Library on every game (2026-12-10, docs/design/3.6-checklist.md); the empty library, error notices and window title restyled too
-- [ ] Scale every screen to the window: All games, Search, Settings, the pause menu and save states keep their 1280 × 720 sizes on a bigger window, where Home and Systems scale (`Theme.scale` is still 1)
+- [x] Scale every screen to the window: Tessera sets the scale factor that fits the design's 1280 × 720 to the window or screen, on desktop and Android alike (down to 0.75 for a smaller window; a small 4:3 screen keeps 1 and the compact sizes), so every screen looks the same at any size (2026-12-14)
 - [x] The Android touch controls restyled: the pressed control lights orange
 - [x] Where Open file goes on handhelds and TV: nowhere, since a controller can't use the system's file dialog, and the library starts games there (decided 2026-12-12; Borderless window stays hidden there too). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
 - [x] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
