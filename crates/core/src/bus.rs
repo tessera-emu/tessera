@@ -10,6 +10,12 @@ pub trait Bus {
     fn read8(&mut self, addr: u64) -> u8;
     fn write8(&mut self, addr: u64, value: u8);
 
+    /// Run the hardware around the CPU for `cycles` clocks. A CPU that
+    /// times its own memory accesses calls this between them, so the rest
+    /// of the machine sees each access at the right moment. Defaults to
+    /// nothing, for systems that advance time per instruction instead.
+    fn tick(&mut self, _cycles: u32) {}
+
     /// Side-effect-free read for debuggers. Defaults to `0xFF` (open bus).
     fn peek8(&self, _addr: u64) -> u8 {
         0xFF

@@ -27,6 +27,8 @@ pub(crate) struct Memory {
     speed_armed: bool,
     /// A CPU cycle left over from halving in double speed.
     half_cycle: u64,
+    /// APU cycles not run yet (see `flush_apu`).
+    apu_pending: u64,
     /// HDMA: source, destination (in VRAM), blocks left minus one, and
     /// whether an HBlank transfer is running.
     hdma_src: u16,
@@ -65,6 +67,7 @@ impl Memory {
             double_speed: false,
             speed_armed: false,
             half_cycle: 0,
+            apu_pending: 0,
             hdma_src: 0,
             hdma_dst: 0,
             hdma_left: 0x7F,
@@ -132,8 +135,18 @@ impl Memory {
             cycles
         };
         self.cycle += real;
+        // The APU runs in batches: its output only has to be exact where
+        // the CPU can see it (flush_apu), and at frame-sequencer steps.
         let frame_steps = self.timer.take_apu_events();
-        self.apu.tick(real, frame_steps);
+        if frame_steps > 0 {
+            self.flush_apu();
+            self.apu.tick(real, frame_steps);
+        } else {
+            self.apu_pending += real;
+            if self.apu_pending >= 128 {
+                self.flush_apu();
+            }
+        }
         let irqs = self.ppu.tick(real);
         self.request_interrupt(irqs);
         if self.ppu.take_hblank() && self.hdma_active {
@@ -141,6 +154,15 @@ impl Memory {
         }
         if let Some(cart) = &mut self.cart {
             cart.tick(real);
+        }
+    }
+
+    /// Run the APU cycles held back by `tick`. Called before the CPU
+    /// touches a sound register and at the end of each frame.
+    pub fn flush_apu(&mut self) {
+        let cycles = std::mem::take(&mut self.apu_pending);
+        if cycles > 0 {
+            self.apu.tick(cycles, 0);
         }
     }
 
@@ -269,6 +291,7 @@ impl Memory {
         self.joyp_select = r.u8()?;
         self.timer.load(r)?;
         self.apu.load(r)?;
+        self.apu_pending = 0;
         self.boot_mapped = r.bool()? && self.boot_rom.is_some();
         self.cycle = r.u64()?;
         if let Some(c) = &mut self.cart {
@@ -280,7 +303,14 @@ impl Memory {
 
 impl Bus for Memory {
     fn read8(&mut self, addr: u64) -> u8 {
+        if (0xFF10..=0xFF3F).contains(&addr) {
+            self.flush_apu();
+        }
         self.peek8(addr)
+    }
+
+    fn tick(&mut self, cycles: u32) {
+        Memory::tick(self, cycles as u64);
     }
 
     fn peek8(&self, addr: u64) -> u8 {
@@ -356,7 +386,10 @@ impl Bus for Memory {
                 }
             }
             0xFF0F => self.iflag = value & 0x1F,
-            0xFF10..=0xFF3F => self.apu.write(a, value),
+            0xFF10..=0xFF3F => {
+                self.flush_apu();
+                self.apu.write(a, value);
+            }
             0xFF50 => {
                 if value != 0 {
                     self.boot_mapped = false;

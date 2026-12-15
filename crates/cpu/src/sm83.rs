@@ -4,10 +4,11 @@
 //! `CB`-prefixed opcodes, interrupt dispatch, `HALT` (including the HALT
 //! bug), the one-instruction `EI` delay, and illegal-opcode lockup.
 //!
-//! Timing is per instruction (each `step` returns the instruction's total
-//! T-cycles, including the taken/not-taken difference for branches). Memory
-//! accesses are not yet spread across the instruction's M-cycles, which is
-//! what Blargg's `mem_timing` tests check; that refinement comes later.
+//! Timing is per M-cycle: each memory access takes one, at its start, and
+//! the CPU calls `Bus::tick(4)` after it, as it does for each internal
+//! M-cycle. So the timer, PPU and DMA see every access at the cycle it
+//! happens on (what Blargg's `mem_timing` tests check). `step` returns the
+//! T-cycles the instruction took; the hardware has already run them.
 //!
 //! Interrupt registers live on the bus at the hardware addresses
 //! (`IF` = `0xFF0F`, `IE` = `0xFFFF`), so the CPU reads and acknowledges them
@@ -117,6 +118,8 @@ pub struct Cpu {
     pub locked: Option<StepError>,
     /// STOP ran; the system takes it (the CGB switches speed on it).
     pub stopped: bool,
+    /// T-cycles of the current `step` so far.
+    elapsed: u32,
 }
 
 impl Cpu {
@@ -124,10 +127,31 @@ impl Cpu {
         Self { regs: Registers::post_boot_dmg(), ..Self::default() }
     }
 
+    // ----- M-cycles ---------------------------------------------------------
+
+    /// One M-cycle passes: the hardware around the CPU runs 4 T-cycles.
+    fn cycle(&mut self, bus: &mut impl Bus) {
+        bus.tick(4);
+        self.elapsed += 4;
+    }
+
+    /// A read, at the start of its M-cycle.
+    fn read(&mut self, bus: &mut impl Bus, addr: u16) -> u8 {
+        let v = bus.read8(addr as u64);
+        self.cycle(bus);
+        v
+    }
+
+    /// A write, at the start of its M-cycle.
+    fn write(&mut self, bus: &mut impl Bus, addr: u16, v: u8) {
+        bus.write8(addr as u64, v);
+        self.cycle(bus);
+    }
+
     // ----- fetch / stack helpers ------------------------------------------
 
     fn fetch8(&mut self, bus: &mut impl Bus) -> u8 {
-        let v = bus.read8(self.regs.pc as u64);
+        let v = self.read(bus, self.regs.pc);
         if self.halt_bug {
             self.halt_bug = false;
         } else {
@@ -142,18 +166,21 @@ impl Cpu {
         u16::from_le_bytes([lo, hi])
     }
 
+    /// PUSH, CALL and RST: an internal M-cycle (SP goes down), then the
+    /// high byte and the low byte.
     fn push(&mut self, bus: &mut impl Bus, v: u16) {
         let [hi, lo] = v.to_be_bytes();
+        self.cycle(bus);
         self.regs.sp = self.regs.sp.wrapping_sub(1);
-        bus.write8(self.regs.sp as u64, hi);
+        self.write(bus, self.regs.sp, hi);
         self.regs.sp = self.regs.sp.wrapping_sub(1);
-        bus.write8(self.regs.sp as u64, lo);
+        self.write(bus, self.regs.sp, lo);
     }
 
     fn pop(&mut self, bus: &mut impl Bus) -> u16 {
-        let lo = bus.read8(self.regs.sp as u64);
+        let lo = self.read(bus, self.regs.sp);
         self.regs.sp = self.regs.sp.wrapping_add(1);
-        let hi = bus.read8(self.regs.sp as u64);
+        let hi = self.read(bus, self.regs.sp);
         self.regs.sp = self.regs.sp.wrapping_add(1);
         u16::from_le_bytes([lo, hi])
     }
@@ -170,7 +197,10 @@ impl Cpu {
             3 => r.e,
             4 => r.h,
             5 => r.l,
-            6 => bus.read8(r.hl() as u64),
+            6 => {
+                let hl = r.hl();
+                self.read(bus, hl)
+            }
             _ => r.a,
         }
     }
@@ -184,7 +214,10 @@ impl Cpu {
             3 => r.e = v,
             4 => r.h = v,
             5 => r.l = v,
-            6 => bus.write8(r.hl() as u64, v),
+            6 => {
+                let hl = r.hl();
+                self.write(bus, hl, v)
+            }
             _ => r.a = v,
         }
     }
@@ -338,30 +371,27 @@ impl Cpu {
     }
 
     /// Execute one instruction (or service one interrupt, or idle one
-    /// M-cycle while halted), returning the T-cycles consumed.
+    /// M-cycle while halted), returning the T-cycles consumed. The hardware
+    /// on the bus has run them already, through `Bus::tick`.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<u32, StepError> {
         if let Some(e) = self.locked {
             return Err(e);
         }
+        self.elapsed = 0;
 
         let pending = Self::pending_interrupts(bus);
         if self.halted {
             if pending == 0 {
-                return Ok(4);
+                self.cycle(bus);
+                return Ok(self.elapsed);
             }
             // Any pending interrupt wakes the CPU, even with IME off.
             self.halted = false;
         }
 
         if self.ime && pending != 0 {
-            self.ime = false;
-            let bit = pending.trailing_zeros() as u8;
-            let iflag = bus.read8(REG_IF);
-            bus.write8(REG_IF, iflag & !(1 << bit));
-            let pc = self.regs.pc;
-            self.push(bus, pc);
-            self.regs.pc = 0x0040 + 8 * bit as u16;
-            return Ok(20);
+            self.dispatch(bus);
+            return Ok(self.elapsed);
         }
 
         if self.ei_pending {
@@ -371,67 +401,86 @@ impl Cpu {
 
         let pc = self.regs.pc;
         let op = self.fetch8(bus);
-        self.execute(bus, op, pc)
+        self.execute(bus, op, pc)?;
+        Ok(self.elapsed)
     }
 
-    fn execute(&mut self, bus: &mut impl Bus, op: u8, pc: u16) -> Result<u32, StepError> {
+    /// Interrupt dispatch, 5 M-cycles: two internal, the push of PC (high
+    /// byte, then low) and the jump. Which interrupt is taken is decided
+    /// after the high byte is pushed, so a push onto IE (SP at 0x0000) can
+    /// cancel it, and the CPU jumps to 0x0000 instead (Mooneye's `ie_push`).
+    fn dispatch(&mut self, bus: &mut impl Bus) {
+        self.ime = false;
+        self.cycle(bus);
+        self.cycle(bus);
+        let [hi, lo] = self.regs.pc.to_be_bytes();
+        self.regs.sp = self.regs.sp.wrapping_sub(1);
+        self.write(bus, self.regs.sp, hi);
+        let pending = Self::pending_interrupts(bus);
+        self.regs.sp = self.regs.sp.wrapping_sub(1);
+        self.write(bus, self.regs.sp, lo);
+        self.regs.pc = if pending == 0 {
+            0x0000
+        } else {
+            let bit = pending.trailing_zeros() as u8;
+            let iflag = bus.read8(REG_IF);
+            bus.write8(REG_IF, iflag & !(1 << bit));
+            0x0040 + 8 * bit as u16
+        };
+        self.cycle(bus);
+    }
+
+    fn execute(&mut self, bus: &mut impl Bus, op: u8, pc: u16) -> Result<(), StepError> {
         // Field decoding per the standard x/y/z/p/q opcode layout.
         let x = op >> 6;
         let y = (op >> 3) & 7;
         let z = op & 7;
         let p = y >> 1;
 
-        let cycles = match x {
+        match x {
             // LD r, r' / HALT
             1 => {
                 if op == 0x76 {
                     self.halt(bus);
-                    4
                 } else {
                     let v = self.r8(bus, z);
                     self.set_r8(bus, y, v);
-                    if y == 6 || z == 6 { 8 } else { 4 }
                 }
             }
             // ALU A, r
             2 => {
                 let v = self.r8(bus, z);
                 self.alu(y, v);
-                if z == 6 { 8 } else { 4 }
             }
             0 => match z {
                 0 => match y {
-                    0 => 4, // NOP
+                    0 => {} // NOP
                     1 => {
                         // LD (nn), SP
-                        let addr = self.fetch16(bus) as u64;
+                        let addr = self.fetch16(bus);
                         let [hi, lo] = self.regs.sp.to_be_bytes();
-                        bus.write8(addr, lo);
-                        bus.write8((addr + 1) & 0xFFFF, hi);
-                        20
+                        self.write(bus, addr, lo);
+                        self.write(bus, addr.wrapping_add(1), hi);
                     }
                     2 => {
-                        // STOP: consumes a padding byte. The system acts on
-                        // it (the CGB speed switch); low-power mode isn't
+                        // STOP: skips a padding byte. The system acts on it
+                        // (the CGB speed switch); low-power mode isn't
                         // modeled.
-                        self.fetch8(bus);
+                        self.regs.pc = self.regs.pc.wrapping_add(1);
                         self.stopped = true;
-                        4
                     }
                     3 => {
                         // JR e
                         let e = self.fetch8(bus) as i8;
                         self.regs.pc = self.regs.pc.wrapping_add(e as u16);
-                        12
+                        self.cycle(bus);
                     }
                     _ => {
                         // JR cc, e
                         let e = self.fetch8(bus) as i8;
                         if self.cond(y - 4) {
                             self.regs.pc = self.regs.pc.wrapping_add(e as u16);
-                            12
-                        } else {
-                            8
+                            self.cycle(bus);
                         }
                     }
                 },
@@ -440,11 +489,10 @@ impl Cpu {
                         // LD rr, nn
                         let v = self.fetch16(bus);
                         self.set_r16(p, v);
-                        12
                     } else {
                         // ADD HL, rr
                         self.add_hl(self.r16(p));
-                        8
+                        self.cycle(bus);
                     }
                 }
                 2 => {
@@ -457,98 +505,89 @@ impl Cpu {
                             self.regs.set_hl(if p == 2 { hl.wrapping_add(1) } else { hl.wrapping_sub(1) });
                             hl
                         }
-                    } as u64;
+                    };
                     if y & 1 == 0 {
-                        bus.write8(addr, self.regs.a);
+                        self.write(bus, addr, self.regs.a);
                     } else {
-                        self.regs.a = bus.read8(addr);
+                        self.regs.a = self.read(bus, addr);
                     }
-                    8
                 }
                 3 => {
                     // INC rr / DEC rr (no flags)
                     let v = self.r16(p);
                     self.set_r16(p, if y & 1 == 0 { v.wrapping_add(1) } else { v.wrapping_sub(1) });
-                    8
+                    self.cycle(bus);
                 }
                 4 => {
                     let v = self.r8(bus, y);
                     let r = self.inc8(v);
                     self.set_r8(bus, y, r);
-                    if y == 6 { 12 } else { 4 }
                 }
                 5 => {
                     let v = self.r8(bus, y);
                     let r = self.dec8(v);
                     self.set_r8(bus, y, r);
-                    if y == 6 { 12 } else { 4 }
                 }
                 6 => {
                     // LD r, n
                     let v = self.fetch8(bus);
                     self.set_r8(bus, y, v);
-                    if y == 6 { 12 } else { 8 }
                 }
-                _ => {
-                    match y {
-                        0..=3 => {
-                            // RLCA RRCA RLA RRA: like the CB versions but Z is always clear.
-                            self.regs.a = self.rot(y, self.regs.a);
-                            self.regs.f &= !FLAG_Z;
-                        }
-                        4 => self.daa(),
-                        5 => {
-                            // CPL
-                            self.regs.a = !self.regs.a;
-                            self.regs.f |= FLAG_N | FLAG_H;
-                        }
-                        6 => {
-                            // SCF
-                            self.regs.f = (self.regs.f & FLAG_Z) | FLAG_C;
-                        }
-                        _ => {
-                            // CCF
-                            self.regs.f = (self.regs.f & (FLAG_Z | FLAG_C)) ^ FLAG_C;
-                        }
+                _ => match y {
+                    0..=3 => {
+                        // RLCA RRCA RLA RRA: like the CB versions but Z is always clear.
+                        self.regs.a = self.rot(y, self.regs.a);
+                        self.regs.f &= !FLAG_Z;
                     }
-                    4
-                }
+                    4 => self.daa(),
+                    5 => {
+                        // CPL
+                        self.regs.a = !self.regs.a;
+                        self.regs.f |= FLAG_N | FLAG_H;
+                    }
+                    6 => {
+                        // SCF
+                        self.regs.f = (self.regs.f & FLAG_Z) | FLAG_C;
+                    }
+                    _ => {
+                        // CCF
+                        self.regs.f = (self.regs.f & (FLAG_Z | FLAG_C)) ^ FLAG_C;
+                    }
+                },
             },
             // x == 3
             _ => match op {
-                // RET cc
+                // RET cc: an internal M-cycle for the condition, then as RET.
                 0xC0 | 0xC8 | 0xD0 | 0xD8 => {
+                    self.cycle(bus);
                     if self.cond(y) {
                         self.regs.pc = self.pop(bus);
-                        20
-                    } else {
-                        8
+                        self.cycle(bus);
                     }
                 }
                 0xE0 => {
                     // LDH (n), A
                     let n = self.fetch8(bus);
-                    bus.write8(0xFF00 | n as u64, self.regs.a);
-                    12
+                    self.write(bus, 0xFF00 | n as u16, self.regs.a);
                 }
                 0xF0 => {
                     // LDH A, (n)
                     let n = self.fetch8(bus);
-                    self.regs.a = bus.read8(0xFF00 | n as u64);
-                    12
+                    self.regs.a = self.read(bus, 0xFF00 | n as u16);
                 }
                 0xE8 => {
                     // ADD SP, e
                     let e = self.fetch8(bus);
                     self.regs.sp = self.sp_plus_e8(e);
-                    16
+                    self.cycle(bus);
+                    self.cycle(bus);
                 }
                 0xF8 => {
                     // LD HL, SP+e
                     let e = self.fetch8(bus);
                     let v = self.sp_plus_e8(e);
                     self.regs.set_hl(v);
-                    12
+                    self.cycle(bus);
                 }
                 // POP rr
                 0xC1 | 0xD1 | 0xE1 | 0xF1 => {
@@ -558,80 +597,70 @@ impl Cpu {
                     } else {
                         self.set_r16(p, v);
                     }
-                    12
                 }
                 0xC9 => {
                     // RET
                     self.regs.pc = self.pop(bus);
-                    16
+                    self.cycle(bus);
                 }
                 0xD9 => {
                     // RETI: IME is enabled immediately, no EI-style delay.
                     self.regs.pc = self.pop(bus);
                     self.ime = true;
-                    16
+                    self.cycle(bus);
                 }
                 0xE9 => {
                     // JP HL
                     self.regs.pc = self.regs.hl();
-                    4
                 }
                 0xF9 => {
                     // LD SP, HL
                     self.regs.sp = self.regs.hl();
-                    8
+                    self.cycle(bus);
                 }
                 // JP cc, nn
                 0xC2 | 0xCA | 0xD2 | 0xDA => {
                     let addr = self.fetch16(bus);
                     if self.cond(y) {
                         self.regs.pc = addr;
-                        16
-                    } else {
-                        12
+                        self.cycle(bus);
                     }
                 }
                 0xE2 => {
                     // LD (C), A
-                    bus.write8(0xFF00 | self.regs.c as u64, self.regs.a);
-                    8
+                    self.write(bus, 0xFF00 | self.regs.c as u16, self.regs.a);
                 }
                 0xF2 => {
                     // LD A, (C)
-                    self.regs.a = bus.read8(0xFF00 | self.regs.c as u64);
-                    8
+                    self.regs.a = self.read(bus, 0xFF00 | self.regs.c as u16);
                 }
                 0xEA => {
                     // LD (nn), A
-                    let addr = self.fetch16(bus) as u64;
-                    bus.write8(addr, self.regs.a);
-                    16
+                    let addr = self.fetch16(bus);
+                    self.write(bus, addr, self.regs.a);
                 }
                 0xFA => {
                     // LD A, (nn)
-                    let addr = self.fetch16(bus) as u64;
-                    self.regs.a = bus.read8(addr);
-                    16
+                    let addr = self.fetch16(bus);
+                    self.regs.a = self.read(bus, addr);
                 }
                 0xC3 => {
                     // JP nn
                     self.regs.pc = self.fetch16(bus);
-                    16
+                    self.cycle(bus);
                 }
                 0xCB => {
                     let cb = self.fetch8(bus);
-                    self.execute_cb(bus, cb)
+                    self.execute_cb(bus, cb);
                 }
                 0xF3 => {
                     // DI (also cancels a pending EI)
                     self.ime = false;
                     self.ei_pending = false;
-                    4
                 }
                 0xFB => {
                     // EI
                     self.ei_pending = true;
-                    4
                 }
                 // CALL cc, nn
                 0xC4 | 0xCC | 0xD4 | 0xDC => {
@@ -640,16 +669,12 @@ impl Cpu {
                         let ret = self.regs.pc;
                         self.push(bus, ret);
                         self.regs.pc = addr;
-                        24
-                    } else {
-                        12
                     }
                 }
                 // PUSH rr
                 0xC5 | 0xD5 | 0xE5 | 0xF5 => {
                     let v = if p == 3 { self.regs.af() } else { self.r16(p) };
                     self.push(bus, v);
-                    16
                 }
                 0xCD => {
                     // CALL nn
@@ -657,20 +682,17 @@ impl Cpu {
                     let ret = self.regs.pc;
                     self.push(bus, ret);
                     self.regs.pc = addr;
-                    24
                 }
                 // ALU A, n
                 0xC6 | 0xCE | 0xD6 | 0xDE | 0xE6 | 0xEE | 0xF6 | 0xFE => {
                     let n = self.fetch8(bus);
                     self.alu(y, n);
-                    8
                 }
                 // RST
                 0xC7 | 0xCF | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF => {
                     let ret = self.regs.pc;
                     self.push(bus, ret);
                     self.regs.pc = (y as u16) * 8;
-                    16
                 }
                 // D3 DB DD E3 E4 EB EC ED F4 FC FD
                 _ => {
@@ -679,11 +701,11 @@ impl Cpu {
                     return Err(e);
                 }
             },
-        };
-        Ok(cycles)
+        }
+        Ok(())
     }
 
-    fn execute_cb(&mut self, bus: &mut impl Bus, op: u8) -> u32 {
+    fn execute_cb(&mut self, bus: &mut impl Bus, op: u8) {
         let x = op >> 6;
         let y = (op >> 3) & 7;
         let z = op & 7;
@@ -697,12 +719,10 @@ impl Cpu {
                 // BIT y, r: Z from the bit, N=0, H=1, C unchanged.
                 let c = self.regs.flag(FLAG_C);
                 self.regs.set_flags(v & (1 << y) == 0, false, true, c);
-                return if z == 6 { 12 } else { 8 };
             }
             2 => self.set_r8(bus, z, v & !(1 << y)), // RES
             _ => self.set_r8(bus, z, v | (1 << y)),  // SET
         }
-        if z == 6 { 16 } else { 8 }
     }
 
     fn halt(&mut self, bus: &mut impl Bus) {

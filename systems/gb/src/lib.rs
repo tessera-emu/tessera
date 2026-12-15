@@ -256,12 +256,14 @@ impl System for GameBoy {
 
         let start = self.mem.cycle;
         loop {
-            // A locked CPU idles; time (and the PPU) keep running.
-            let cycles = self.cpu.step(&mut self.mem).unwrap_or(4) as u64;
+            // The CPU runs the hardware as it goes (Bus::tick). A locked CPU
+            // idles; time (and the PPU) keep running.
+            if self.cpu.step(&mut self.mem).is_err() {
+                self.mem.tick(4);
+            }
             if std::mem::take(&mut self.cpu.stopped) {
                 self.mem.stop();
             }
-            self.mem.tick(cycles);
 
             let elapsed = self.mem.cycle - start;
             if self.mem.ppu.take_frame_ready()
@@ -271,6 +273,7 @@ impl System for GameBoy {
                 break;
             }
         }
+        self.mem.flush_apu();
         self.rumble = self.mem.cart.as_mut().map_or(0.0, Cartridge::take_rumble);
         self.frame_count += 1;
     }
