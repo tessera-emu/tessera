@@ -74,16 +74,18 @@ As of 2026-12-15:
 | Blargg `mem_timing`, `mem_timing-2` | 8 of 8 | |
 | Blargg `dmg_sound` | 13 of 13 | |
 | Blargg `cgb_sound` | 13 of 13 | |
-| Blargg `oam_bug` | 8 of 9 | `7-timing_effect` on its own; the combined `oam_bug.gb` passes the same check (below) |
+| Blargg `oam_bug` | 9 of 9 (`7-timing_effect` patched, below) | |
 | Mealybug Tearoom | 51 of 51 (24 on a DMG, 27 on a Color) | |
 | Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 56 of 56 (28 on each) | |
 | Mooneye `acceptance` | 119 of 119 (66 on a DMG, 53 on a Color) | |
 | Mooneye `misc` (the Color's boot state and registers) | 5 of 5 | |
 
-`oam_bug`'s `7-timing_effect` can't pass as a single ROM: it prints the
-corrupted OAM for each of about 19 timings, some 10 KB of text, into 8 KB of
-cartridge RAM, and the text runs on into its own code at 0xC000. The
-combined ROM runs the same check and passes.
+`oam_bug`'s `7-timing_effect` can't finish as a single ROM: it logs the
+corrupted OAM for each of about 19 timings, some 10 KB of text, to 8 KB of
+cartridge RAM, and the text runs on into its own code at 0xC000. So the test
+changes one byte of it in memory, which switches that log off; the check
+itself is untouched. The combined ROM runs the same check unpatched, and
+passes.
 
 The runs start each game as its model's boot ROM leaves it, without the
 boot ROM. Running the real boot ROMs (`dmg_boot.bin`, `cgb_boot.bin`) hands
