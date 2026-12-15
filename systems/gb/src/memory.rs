@@ -289,7 +289,7 @@ impl Memory {
         self.ie = r.u8()?;
         self.iflag = r.u8()?;
         self.joyp_select = r.u8()?;
-        self.timer.load(r)?;
+        self.timer.load(r, version)?;
         self.apu.load(r)?;
         self.apu_pending = 0;
         self.boot_mapped = r.bool()? && self.boot_rom.is_some();
@@ -381,9 +381,7 @@ impl Bus for Memory {
                 }
             }
             0xFF04..=0xFF07 => {
-                if self.timer.write(a, value) {
-                    self.request_interrupt(irq::TIMER);
-                }
+                self.timer.write(a, value);
             }
             0xFF0F => self.iflag = value & 0x1F,
             0xFF10..=0xFF3F => {

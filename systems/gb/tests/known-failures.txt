@@ -43,6 +43,3 @@ mooneye/acceptance/ret_timing.gb
 mooneye/acceptance/reti_timing.gb
 mooneye/acceptance/rst_timing.gb
 mooneye/acceptance/serial/boot_sclk_align-dmgABCmgb.gb
-mooneye/acceptance/timer/tima_reload.gb
-mooneye/acceptance/timer/tima_write_reloading.gb
-mooneye/acceptance/timer/tma_write_reloading.gb

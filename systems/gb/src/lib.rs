@@ -37,7 +37,7 @@ pub const CYCLES_PER_FRAME: u64 = CYCLES_PER_LINE * 154;
 pub const AUDIO_RATE: u32 = 48_000;
 
 const STATE_TAG: [u8; 4] = *b"GB  ";
-const STATE_VERSION: u16 = 6;
+const STATE_VERSION: u16 = 7;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
