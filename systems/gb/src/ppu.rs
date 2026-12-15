@@ -676,7 +676,10 @@ impl Ppu {
                 self.run_mode3(d.saturating_sub(1));
                 self.set_register(addr, value);
             }
-            // DMG LCDC: for a dot, only the background can turn on.
+            // DMG LCDC: it lands 2 dots early, but for the first of them the
+            // background can only turn on, and objects and the window don't
+            // change (fitted to Mealybug Tearoom's tests; SameBoy holds the
+            // other bits for that dot too).
             0xFF40 if dmg => {
                 let mut old = self.lcdc;
                 self.run_mode3(d.saturating_sub(2));
@@ -684,24 +687,28 @@ impl Ppu {
                 if objects_off && (self.m3.at_line_start() || self.m3.during_obj_fetch) {
                     old &= !LCDC_OBJ_ON;
                 }
-                self.set_register(addr, old | value & LCDC_BG_ON);
+                let held = LCDC_OBJ_ON | LCDC_BG_ON | LCDC_WIN_ON;
+                self.set_register(addr, (old & held) | (value & !(LCDC_OBJ_ON | LCDC_WIN_ON)));
                 self.run_mode3(d.saturating_sub(1));
                 self.set_register(addr, value);
                 if old & LCDC_WIN_ON != 0 && value & LCDC_WIN_ON == 0 && self.m3.window_fetching() {
                     self.m3.no_window_insertion = true;
                 }
             }
-            // A Color turning LCDC bit 4 off: the fetcher reads glitched data
-            // for a dot.
-            0xFF40 if self.lcdc & !value & LCDC_TILES_LO != 0 => {
+            // A Color changing LCDC bit 4: the fetcher reads glitched data for
+            // a dot. SameBoy has it for turning the bit off; Matt Currie's
+            // notes (Mealybug Tearoom) have it for turning it on too.
+            0xFF40 if (self.lcdc ^ value) & LCDC_TILES_LO != 0 => {
                 self.run_mode3(d);
                 self.set_register(addr, value);
                 self.m3.tile_sel_glitch = true;
                 self.run_mode3(d + 1);
                 self.m3.tile_sel_glitch = false;
             }
+            // DMG SCY: 2 dots early (fitted to Mealybug's m3_scy_change;
+            // SameBoy has 1).
             0xFF42 if dmg => {
-                self.run_mode3(d.saturating_sub(1));
+                self.run_mode3(d.saturating_sub(2));
                 self.set_register(addr, value);
             }
             0xFF43 if dmg => {

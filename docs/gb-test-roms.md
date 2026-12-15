@@ -75,7 +75,7 @@ As of 2026-12-15:
 | Blargg `dmg_sound` | 13 of 13 | |
 | Blargg `cgb_sound` | 13 of 13 | |
 | Blargg `oam_bug` | 8 of 9 | `7-timing_effect` on its own; the combined `oam_bug.gb` passes the same check (below) |
-| Mealybug Tearoom | 15 of 24 on a DMG, 21 of 27 on a Color | Some changes to LCDC (tile data, maps, object size, window), SCY and WX land a fetch away from hardware's, mostly on lines with an object at a particular X |
+| Mealybug Tearoom | 22 of 24 on a DMG, 21 of 27 on a Color | On a DMG, the background and window turned off and on mid-line (`m3_lcdc_bg_en_change` by 4 pixels, `m3_lcdc_win_en_change_multiple_wx`). On a Color, what the fetcher reads as LCDC bit 4 changes (the four `tile_sel` tests), and `m3_lcdc_obj_size_change_scx` and `m3_wx_4_change_sprites` by 15 and 10 pixels |
 | Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 56 of 56 (28 on each) | |
 | Mooneye `acceptance` | 119 of 119 (66 on a DMG, 53 on a Color) | |
 | Mooneye `misc` (the Color's boot state and registers) | 5 of 5 | |

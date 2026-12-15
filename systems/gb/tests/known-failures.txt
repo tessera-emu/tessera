@@ -2,17 +2,10 @@
 # test-roms/gb. Written by TESSERA_GB_UPDATE=1 (systems/gb/tests/test_roms.rs).
 blargg/oam_bug/rom_singles/7-timing_effect.gb
 mealybug/m3_lcdc_bg_en_change.gb
-mealybug/m3_lcdc_bg_map_change.gb
-mealybug/m3_lcdc_obj_size_change.gb
-mealybug/m3_lcdc_obj_size_change_scx.gb
 mealybug/m3_lcdc_obj_size_change_scx.gb [cgb]
-mealybug/m3_lcdc_tile_sel_change.gb
 mealybug/m3_lcdc_tile_sel_change.gb [cgb]
 mealybug/m3_lcdc_tile_sel_change2.gb [cgb]
-mealybug/m3_lcdc_tile_sel_win_change.gb
 mealybug/m3_lcdc_tile_sel_win_change.gb [cgb]
 mealybug/m3_lcdc_tile_sel_win_change2.gb [cgb]
 mealybug/m3_lcdc_win_en_change_multiple_wx.gb
-mealybug/m3_lcdc_win_map_change.gb
-mealybug/m3_scy_change.gb
 mealybug/m3_wx_4_change_sprites.gb [cgb]
