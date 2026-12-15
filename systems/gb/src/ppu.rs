@@ -127,6 +127,9 @@ pub struct Ppu {
     mode3_end: u32,
     /// The first line after the LCD was switched on, which has no OAM scan.
     first_line: bool,
+    /// STAT's LY=LYC bit as it stood when the LCD was switched off; it
+    /// holds until the LCD is back on.
+    lyc_flag_off: bool,
     /// Internal window line counter: only advances on lines where the
     /// window was actually drawn.
     window_line: u8,
@@ -169,6 +172,7 @@ impl Ppu {
             dot: 0,
             mode3_end: MODE3_END,
             first_line: false,
+            lyc_flag_off: false,
             window_line: 0,
             stat_line: false,
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
@@ -249,7 +253,10 @@ impl Ppu {
     /// STAT's LY=LYC bit, which reads 0 while LY changes (the last 4 dots
     /// of a line).
     fn coincidence(&self) -> bool {
-        self.ly == self.lyc && !(self.lcd_on() && self.dot >= DOTS_PER_LINE - LY_EARLY)
+        if !self.lcd_on() {
+            return self.lyc_flag_off;
+        }
+        self.ly == self.lyc && self.dot < DOTS_PER_LINE - LY_EARLY
     }
 
     pub fn lcd_on(&self) -> bool {
@@ -398,14 +405,19 @@ impl Ppu {
 
     /// Recompute the STAT interrupt line; request STAT on a rising edge.
     fn update_stat_line(&mut self) -> u8 {
+        // With the LCD off the line holds where it was, so switching it
+        // back on only interrupts if the line rises then (Mooneye's
+        // `stat_lyc_onoff`).
+        if !self.lcd_on() {
+            return 0;
+        }
         // The mode 2 source also fires as line 144 starts, with VBlank
         // (Mooneye's `vblank_stat_intr`).
         let oam = (self.mode == Mode::OamScan && !self.first_line) || (self.ly == VBLANK_START && self.dot == 0);
-        let line = self.lcd_on()
-            && ((self.stat & STAT_LYC != 0 && self.ly == self.lyc)
-                || (self.stat & STAT_HBLANK != 0 && self.mode == Mode::HBlank)
-                || (self.stat & STAT_VBLANK != 0 && self.mode == Mode::VBlank)
-                || (self.stat & STAT_OAM != 0 && oam));
+        let line = (self.stat & STAT_LYC != 0 && self.ly == self.lyc)
+            || (self.stat & STAT_HBLANK != 0 && self.mode == Mode::HBlank)
+            || (self.stat & STAT_VBLANK != 0 && self.mode == Mode::VBlank)
+            || (self.stat & STAT_OAM != 0 && oam);
         let rising = line && !self.stat_line;
         self.stat_line = line;
         if rising { irq::STAT } else { 0 }
@@ -447,8 +459,10 @@ impl Ppu {
         match addr {
             0xFF40 => {
                 let was_on = self.lcd_on();
+                let lyc_flag = self.coincidence();
                 self.lcdc = value;
                 if was_on && !self.lcd_on() {
+                    self.lyc_flag_off = lyc_flag;
                     self.ly = 0;
                     self.dot = 0;
                     self.mode = Mode::HBlank;
@@ -717,6 +731,7 @@ impl Ppu {
         w.bool(self.stat_line);
         w.u32(self.mode3_end);
         w.bool(self.first_line);
+        w.bool(self.lyc_flag_off);
     }
 
     /// `version` 4 states are from before CGB support: one VRAM bank.
@@ -765,6 +780,7 @@ impl Ppu {
         let end = if version >= 7 { r.u32()? } else { MODE3_END };
         self.mode3_end = end.clamp(MODE3_END, DOTS_PER_LINE - 1);
         self.first_line = version >= 7 && r.bool()?;
+        self.lyc_flag_off = version >= 7 && r.bool()?;
         if self.mode == Mode::Drawing {
             self.mode3_end = self.mode3_end.max(self.dot);
         }

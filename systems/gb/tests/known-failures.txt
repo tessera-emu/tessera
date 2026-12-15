@@ -15,4 +15,3 @@ blargg/oam_bug/rom_singles/4-scanline_timing.gb
 blargg/oam_bug/rom_singles/5-timing_bug.gb
 blargg/oam_bug/rom_singles/7-timing_effect.gb
 blargg/oam_bug/rom_singles/8-instr_effect.gb
-mooneye/acceptance/ppu/stat_lyc_onoff.gb
