@@ -647,7 +647,8 @@ impl Ppu {
     /// Returns interrupt bits to request (writes can trigger STAT).
     pub fn write(&mut self, addr: u16, value: u8) -> u8 {
         let draws = matches!(addr, 0xFF40 | 0xFF42 | 0xFF43 | 0xFF47..=0xFF4B | 0xFF69 | 0xFF6B);
-        if draws && self.lcd_on() && self.mode == Mode::Drawing && !self.m3.done() {
+        let lcd_off = addr == 0xFF40 && value & LCDC_LCD_ON == 0;
+        if draws && !lcd_off && self.lcd_on() && self.mode == Mode::Drawing && !self.m3.done() {
             self.write_in_mode3(addr, value);
         } else {
             self.set_register(addr, value);
@@ -677,9 +678,9 @@ impl Ppu {
                 self.set_register(addr, value);
             }
             // DMG LCDC: it lands 2 dots early, but for the first of them the
-            // background can only turn on, and objects and the window don't
-            // change (fitted to Mealybug Tearoom's tests; SameBoy holds the
-            // other bits for that dot too).
+            // background can only turn on, the window can only turn off, and
+            // objects don't change (fitted to Mealybug Tearoom's tests;
+            // SameBoy holds all bits but the background's for that dot).
             0xFF40 if dmg => {
                 let mut old = self.lcdc;
                 self.run_mode3(d.saturating_sub(2));
@@ -687,23 +688,32 @@ impl Ppu {
                 if objects_off && (self.m3.at_line_start() || self.m3.during_obj_fetch) {
                     old &= !LCDC_OBJ_ON;
                 }
-                let held = LCDC_OBJ_ON | LCDC_BG_ON | LCDC_WIN_ON;
-                self.set_register(addr, (old & held) | (value & !(LCDC_OBJ_ON | LCDC_WIN_ON)));
-                self.run_mode3(d.saturating_sub(1));
-                self.set_register(addr, value);
+                // The line's first pixel sees the background bit at once.
+                if self.m3.at_line_start() {
+                    old = (old & !LCDC_BG_ON) | (value & LCDC_BG_ON);
+                }
+                let first = (value & !(LCDC_OBJ_ON | LCDC_WIN_ON))
+                    | (old & (LCDC_OBJ_ON | LCDC_BG_ON))
+                    | (old & value & LCDC_WIN_ON);
                 if old & LCDC_WIN_ON != 0 && value & LCDC_WIN_ON == 0 && self.m3.window_fetching() {
                     self.m3.no_window_insertion = true;
                 }
-            }
-            // A Color changing LCDC bit 4: the fetcher reads glitched data for
-            // a dot. SameBoy has it for turning the bit off; Matt Currie's
-            // notes (Mealybug Tearoom) have it for turning it on too.
-            0xFF40 if (self.lcdc ^ value) & LCDC_TILES_LO != 0 => {
-                self.run_mode3(d);
+                self.set_register(addr, first);
+                self.run_mode3(d.saturating_sub(1));
                 self.set_register(addr, value);
-                self.m3.tile_sel_glitch = true;
+            }
+            // A Color's LCDC: while bit 4 changes, the fetcher reads
+            // glitched data for a dot (`tile_sel_glitch`), and the object
+            // size lands a dot after the rest (fitted to Mealybug Tearoom's
+            // m3_lcdc_obj_size_change_scx).
+            0xFF40 => {
+                let old = self.lcdc;
+                self.run_mode3(d);
+                self.set_register(addr, (value & !LCDC_OBJ_TALL) | (old & LCDC_OBJ_TALL));
+                self.m3.tile_sel_glitch = (old ^ value) & LCDC_TILES_LO != 0;
                 self.run_mode3(d + 1);
                 self.m3.tile_sel_glitch = false;
+                self.set_register(addr, value);
             }
             // DMG SCY: 2 dots early (fitted to Mealybug's m3_scy_change;
             // SameBoy has 1).

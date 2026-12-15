@@ -1,9 +1,10 @@
 //! Mode 3 dot by dot: the background fetcher, the background and object
 //! pixel FIFOs, and object fetches.
 //!
-//! A port of SameBoy's (Lior Halphon, MIT: `Core/display.c`), which passes
-//! Mealybug Tearoom's tests: which register each step reads, and on which
-//! dot. The pipeline runs behind the rest of the PPU, caught up to the
+//! A port of SameBoy's (Lior Halphon, MIT: `Core/display.c`): which
+//! register each step reads, and on which dot. SameBoy fails 9 of Mealybug
+//! Tearoom's 24 tests on a DMG; where this differs from it, it's to pass
+//! them, partly after DocBoy (Docheinstein, MIT: `ppu.cpp`), which does. The pipeline runs behind the rest of the PPU, caught up to the
 //! current dot only when the CPU writes a register it reads (see
 //! `Ppu::write`), and to its end when mode 3 ends.
 
@@ -108,8 +109,8 @@ pub(super) struct Mode3 {
     data: [u8; 2],
     map_addr: u16,
     data_addr: u16,
-    /// LCDC bit 4 at the last tile data fetch, and the last byte fetched:
-    /// what a Color's fetcher reads as LCDC bit 4 turns off.
+    /// LCDC bit 4 at the last tile data fetch, and the last byte fetched
+    /// with it on or for an object (`tile_sel_glitch`).
     last_tileset: bool,
     glitch_data: u8,
     /// The window has started on this line (SameBoy's `wx_triggered`).
@@ -401,13 +402,14 @@ impl Ppu {
             Step::Insert => {
                 let m = &mut self.m3;
                 if self.wx == m.pos.wrapping_add(7)
-                    && (!self.color_hw || self.wx == 0)
                     && m.window
                     && !m.window_fetching
                     && m.fetcher == TILE_T1
                     && m.bg_len == 8
                 {
-                    // A pixel slips in at the FIFO's end.
+                    // A pixel of color 0 slips in at the FIFO's end. SameBoy
+                    // has it on a Color only for WX 0; Mealybug's
+                    // m3_wx_4_change_sprites shows it for others.
                     m.insert_bg_pixel = true;
                 }
                 let x = m.obj_match_x();
@@ -579,8 +581,11 @@ impl Ppu {
         addr + ((y & 7) ^ flip) as u16 * 2
     }
 
-    /// What a Color's fetcher reads as LCDC bit 4 turns off (Matt Currie's
-    /// research, as SameBoy models the CGB C): `None` to read VRAM.
+    /// What a Color's fetcher reads as LCDC bit 4 changes: `None` to read
+    /// VRAM. Turning off, the tile's index (Matt Currie's research, as
+    /// SameBoy models the CGB C). Turning on, the last byte read from
+    /// 0x8000-0x8FFF, an object's or a tile's, unless the tile is in
+    /// 0x8800-0x8FFF, which both settings share (DocBoy's rule).
     fn tile_sel_glitch(&self) -> Option<u8> {
         let m = &self.m3;
         if !m.tile_sel_glitch {
@@ -589,7 +594,7 @@ impl Ppu {
         if m.last_tileset {
             (m.tile & 0x80 == 0).then_some(m.tile)
         } else {
-            Some(m.glitch_data)
+            (m.data_addr & 0x800 == 0).then_some(m.glitch_data)
         }
     }
 
@@ -636,7 +641,7 @@ impl Ppu {
                     let glitch = self.tile_sel_glitch();
                     let read = self.vram[self.m3.data_addr as usize];
                     self.m3.data[0] = glitch.unwrap_or(read);
-                    if self.m3.last_tileset && self.m3.tile_sel_glitch {
+                    if self.m3.last_tileset {
                         self.m3.glitch_data = read;
                     }
                 }
@@ -655,7 +660,7 @@ impl Ppu {
                     let glitch = self.tile_sel_glitch();
                     let read = self.vram[self.m3.data_addr as usize];
                     self.m3.data[1] = glitch.unwrap_or(read);
-                    if glitch.is_none() || (self.m3.last_tileset && self.m3.tile_sel_glitch) {
+                    if self.m3.last_tileset {
                         self.m3.glitch_data = read;
                     }
                 }
