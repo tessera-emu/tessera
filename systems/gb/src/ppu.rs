@@ -11,13 +11,9 @@
 //! VBlank (mode 1). STAT interrupts fire on the rising edge of the combined
 //! STAT line, which reproduces the "STAT blocking" behavior games rely on.
 //!
-//! Rendering catches up rather than running a pixel FIFO: a line is drawn
-//! when mode 3 ends, and when a register that changes the picture (LCDC,
-//! scroll, palettes, window position) is written during mode 3, the line is
-//! first drawn up to the column mode 3 has reached. So mid-line palette and
-//! scroll changes show where they happen, give or take a few pixels; effects
-//! that depend on the fetcher's exact steps don't. Not modeled yet: the
-//! blank first frame after enabling the LCD.
+//! Mode 3 runs a pixel FIFO dot by dot (`fifo`), so registers changed in
+//! the middle of a line show where hardware shows them. Not modeled yet:
+//! the blank first frame after enabling the LCD.
 //!
 //! The CPU is kept out of VRAM and OAM while the PPU uses them, to the dot
 //! (`vram_read_blocked` and the rest).
@@ -47,7 +43,7 @@ const COLOR_LINE_144_OAM: u32 = DOTS_PER_LINE - 4;
 /// The dot of a line where the next line's mode 2 STAT interrupt fires, for
 /// lines 1-143: a dot before mode 2 (SameBoy's timing; Mealybug Tearoom's
 /// tests make up for line 0's coming later).
-fn early_oam() -> u32 { DOTS_PER_LINE - std::env::var("EOAM").ok().and_then(|v| v.parse().ok()).unwrap_or(1u32) }
+const EARLY_OAM: u32 = DOTS_PER_LINE - 1;
 /// Line 153 reads as LY 153 for this many dots, then as 0 (the LY=153 quirk).
 const LY_153_DOTS: u32 = 4;
 const LINES: u8 = 154;
@@ -156,6 +152,9 @@ pub struct Ppu {
     window_line: u8,
     /// Previous state of the combined STAT interrupt line.
     stat_line: bool,
+    /// The CPU is halted (set by the system before each CPU step): it sees
+    /// the mode 2 interrupt later (`update_stat_line`).
+    pub cpu_halted: bool,
     frame: Framebuffer,
     frame_ready: bool,
     /// Colors for the four shades (a user setting, not saved in states).
@@ -207,6 +206,7 @@ impl Ppu {
             next_boundary: MODE2_END,
             window_line: 0xFF,
             stat_line: false,
+            cpu_halted: false,
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
             frame_ready: false,
             shades: DMG_SHADES,
@@ -469,13 +469,12 @@ impl Ppu {
             if self.mode == Mode::Drawing {
                 // Mode 3 lasts until its pipeline has put out the line.
                 let to = self.dot + cycles as u32;
-                let c: i32 = std::env::var("M0C").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-                self.run_mode3(to + (-c).max(0) as u32);
+                self.run_mode3_to(to);
                 if !self.m3.done() {
                     self.dot = to;
                     break;
                 }
-                let end = (self.m3.at as i32 + c).max(self.dot as i32) as u32;
+                let end = self.m3.at.max(self.dot);
                 if end > to {
                     self.dot = to;
                     break;
@@ -515,7 +514,7 @@ impl Ppu {
             Mode::Drawing => self.dot,
             Mode::VBlank if self.ly == LINES - 1 && self.dot < LY_153_DOTS => LY_153_DOTS,
             Mode::HBlank if self.color_hw && self.ly == VBLANK_START - 1 && self.dot < COLOR_LINE_144_OAM => COLOR_LINE_144_OAM,
-            Mode::HBlank if self.ly + 1 < VBLANK_START && self.dot < early_oam() => early_oam(),
+            Mode::HBlank if self.ly + 1 < VBLANK_START && self.dot < EARLY_OAM => EARLY_OAM,
             Mode::HBlank | Mode::VBlank => DOTS_PER_LINE,
         }
     }
@@ -598,8 +597,12 @@ impl Ppu {
             self.ly == VBLANK_START && self.dot == 0
         };
         // On lines 1-143 it fires a dot before mode 2 shows, at the end of
-        // the line before; line 0's fires as it starts.
-        let early = self.mode == Mode::HBlank && self.ly + 1 < VBLANK_START && self.dot >= early_oam();
+        // the line before; line 0's fires as it starts. A halted CPU sees
+        // the early one an M-cycle later, as if it fired with line 0's
+        // timing: a DMG samples interrupts halfway through each M-cycle
+        // while halted, and a Color takes an M-cycle to wake (SameBoy's
+        // CPU; Mooneye's `intr_2_mode0_timing_sprites` checks it).
+        let early = self.mode == Mode::HBlank && self.ly + 1 < VBLANK_START && self.dot >= EARLY_OAM && !self.cpu_halted;
         let oam = (self.mode == Mode::OamScan && !self.first_line) || early || line_144;
         let line = (self.stat & STAT_LYC != 0 && self.ly_compared() == self.lyc)
             || (self.stat & STAT_HBLANK != 0 && self.mode == Mode::HBlank)
@@ -972,12 +975,13 @@ mod tests {
     fn palette_change_in_mode_3_shows_from_that_column() {
         let mut p = ppu_with_tiles();
         p.vram[0x1800..0x1C00].fill(1); // every map tile solid color 3
-        // Mode 3 is 172 dots here; its last 160 put out pixels.
+        // Pixel x goes out on dot 92 + x, and a DMG takes a palette write
+        // a dot before the M-cycle it's made in.
         p.tick(80 + 12 + 100);
         p.write(0xFF47, 0); // every color now shade 0
         p.tick(DOTS_PER_LINE as u64);
-        assert_eq!(shade_at(&p, 99, 0), 3);
-        assert_eq!(shade_at(&p, 100, 0), 0);
+        assert_eq!(shade_at(&p, 98, 0), 3);
+        assert_eq!(shade_at(&p, 99, 0), 0);
         assert_eq!(shade_at(&p, 159, 0), 0);
     }
 
@@ -1143,37 +1147,5 @@ mod tests {
         assert_eq!(p.read(0xFF41) & 3, 0);
         assert_eq!(p.tick(FRAME), 0);
         assert_eq!(p.read(0xFF44), 0);
-    }
-}
-
-#[cfg(test)]
-mod zz_probe {
-    use super::*;
-    fn mode3_len(xs: &[u8], scx: u8) -> u32 {
-        let mut p = Ppu::new();
-        p.write(0xFF40, 0x93);
-        p.scx = scx;
-        for (i, &x) in xs.iter().enumerate() {
-            p.oam[i * 4] = 16 + 1;
-            p.oam[i * 4 + 1] = x;
-        }
-        // To line 1's mode 3.
-        while !(p.ly == 1 && p.mode == Mode::Drawing) {
-            p.tick(1);
-        }
-        let start = p.dot;
-        while p.mode == Mode::Drawing {
-            p.tick(1);
-        }
-        p.dot - start
-    }
-    #[test]
-    fn probe() {
-        for xs in [&[][..], &[0], &[0, 0], &[1], &[4], &[8], &[160], &[167], &[168]] {
-            eprintln!("{xs:?}: {}", mode3_len(xs, 0));
-        }
-        for scx in 0..8 {
-            eprintln!("scx {scx}: {}", mode3_len(&[], scx));
-        }
     }
 }

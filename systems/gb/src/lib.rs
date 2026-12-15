@@ -389,6 +389,7 @@ impl System for GameBoy {
         loop {
             // The CPU runs the hardware as it goes (Bus::tick). A locked CPU
             // idles; time (and the PPU) keep running.
+            self.mem.ppu.cpu_halted = self.cpu.halted;
             if self.cpu.step(&mut self.mem).is_err() {
                 self.mem.tick(4);
             }
@@ -500,6 +501,9 @@ impl System for GameBoy {
             }
             None => {
                 self.mem = Memory::new(cart);
+                if !color_game {
+                    self.mem.boot_logo();
+                }
                 if color_hw && color_game {
                     self.power_on_cgb();
                 } else if color_hw {

@@ -30,6 +30,8 @@ files=(
 )
 
 # Mealybug Tearoom's reference screenshots, by path in its repository | SHA-256.
+# Not the CGB C's for m3_lcdc_win_en_change_multiple_wx and m3_wx_4/5/6_change:
+# those are an "Expected result not currently available" placeholder.
 mealybug_expected=(
   "expected/CPU CGB C/m2_win_en_toggle.png|7221dbcf11a0a889ad46abe703f6289239faa198795f1421ac1d1178eabca10d"
   "expected/CPU CGB C/m3_bgp_change.png|49cc69a7cef55c61aac122aa6e9a3ac7e760812d7f88036c9e25502ae40db942"
@@ -47,7 +49,6 @@ mealybug_expected=(
   "expected/CPU CGB C/m3_lcdc_tile_sel_win_change.png|cb1e1723dc52d0257fabe8dee605406caf33e8da01f6c92d5c15b0104f7c5a1f"
   "expected/CPU CGB C/m3_lcdc_tile_sel_win_change2.png|28f93e5fc53046a6a0d6d86fa3e0cdb804f306d7cc6468f10d9ccbd728fa04f5"
   "expected/CPU CGB C/m3_lcdc_win_en_change_multiple.png|215628a9de9e2ef62fc63106e027098b922ae297b901781523aeac9cd113d5e3"
-  "expected/CPU CGB C/m3_lcdc_win_en_change_multiple_wx.png|3f0d4c1721e8260b32deafc5efaf28ed20617931971265f9742390526a334180"
   "expected/CPU CGB C/m3_lcdc_win_map_change.png|e56c3e8abec587b89c517826d7d5dbc1ce0b6166b767ea7abd0622e8510fc23b"
   "expected/CPU CGB C/m3_lcdc_win_map_change2.png|9511cffde950aacb5c56705f320397c5d178dc6cfaaf48de2915e034a21e9a2f"
   "expected/CPU CGB C/m3_obp0_change.png|190c65c2c5706b2a67c47b05f866301da017a4cdc91f8dbe9081838ed6897c6d"
@@ -58,10 +59,7 @@ mealybug_expected=(
   "expected/CPU CGB C/m3_scy_change2.png|f2f37f6e9e2508dd4ab762cf7fda29162fd93c87bf2ba16b3fd689cd13ef12af"
   "expected/CPU CGB C/m3_window_timing.png|e98da2850a6f51dccc2e8dbd678c7e6e31efe7f241ccbf3e65acd28c305e71eb"
   "expected/CPU CGB C/m3_window_timing_wx_0.png|d30c2c8665b952683933525d7b6e4b28c56fdf35ceedf592b0b520b248d0124c"
-  "expected/CPU CGB C/m3_wx_4_change.png|3f0d4c1721e8260b32deafc5efaf28ed20617931971265f9742390526a334180"
   "expected/CPU CGB C/m3_wx_4_change_sprites.png|45a9eafca1e9cce7e3a8ddca84358f8e4ea4457abb52de489d275d085567d395"
-  "expected/CPU CGB C/m3_wx_5_change.png|3f0d4c1721e8260b32deafc5efaf28ed20617931971265f9742390526a334180"
-  "expected/CPU CGB C/m3_wx_6_change.png|3f0d4c1721e8260b32deafc5efaf28ed20617931971265f9742390526a334180"
   "expected/CPU CGB D/m2_win_en_toggle.png|e58a920ffefa7d4a865e1b94134f1c908e9414d6d465100b1eca3d70205288dd"
   "expected/CPU CGB D/m3_bgp_change.png|777f0d2c6a8af51d9565277a839735f434684a9e99132630a27ae0822a884ab9"
   "expected/CPU CGB D/m3_bgp_change_sprites.png|7888b0d4cb9d20e27c99dd6ed158a080ee3562ec8c31e3cf1f2b1d8404462ff5"

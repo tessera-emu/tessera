@@ -113,6 +113,33 @@ impl Memory {
         }
     }
 
+    /// The Nintendo logo and the ® as the boot ROM leaves them in VRAM:
+    /// tiles 1-24 from the cartridge header's logo, each bit doubled across
+    /// and down, tile 0x19 the ®, and the map rows that showed them. Some
+    /// games and Mealybug Tearoom's tests draw them.
+    pub fn boot_logo(&mut self) {
+        const REGISTERED: [u8; 8] = [0x3C, 0x42, 0xB9, 0xA5, 0xB9, 0xA5, 0x42, 0x3C];
+        let Some(cart) = &self.cart else { return };
+        let vram = &mut self.ppu.vram;
+        let double = |n: u8| (0..4).fold(0u8, |a, i| a | ((n >> i & 1) * 3) << (2 * i));
+        for i in 0..48 {
+            let byte = cart.read(0x104 + i as u16);
+            for (j, n) in [byte >> 4, byte & 0xF].into_iter().enumerate() {
+                let at = 0x10 + i * 8 + j * 4;
+                vram[at] = double(n);
+                vram[at + 2] = double(n);
+            }
+        }
+        for (i, b) in REGISTERED.into_iter().enumerate() {
+            vram[0x190 + i * 2] = b;
+        }
+        for i in 0..12 {
+            vram[0x1904 + i] = 1 + i as u8;
+            vram[0x1924 + i] = 13 + i as u8;
+        }
+        vram[0x1910] = 0x19;
+    }
+
     /// Power-on state for running a boot ROM: everything off and zeroed, as
     /// the boot ROM expects to find it.
     pub fn with_boot_rom(cart: Option<Cartridge>, boot: Box<[u8]>) -> Self {
@@ -657,6 +684,20 @@ mod tests {
         assert_eq!(m.read8(0xFF00) & 0x0F, 0b1110);
         m.write8(0xFF00, 0x30); // neither row
         assert_eq!(m.read8(0xFF00) & 0x0F, 0x0F);
+    }
+
+    #[test]
+    fn boot_logo_doubles_the_header_logo() {
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x104..0x108].copy_from_slice(&[0xCE, 0xED, 0x66, 0x66]); // the logo's start
+        rom[0x14D] = rom[0x134..0x14D].iter().fold(0u8, |a, &b| a.wrapping_sub(b).wrapping_sub(1));
+        let mut m = Memory::new(Some(Cartridge::from_bytes(rom).unwrap()));
+        m.boot_logo();
+        // Tile 1 as the DMG's boot ROM leaves it: each nibble's bits doubled,
+        // each row twice, low plane only.
+        assert_eq!(m.ppu.vram[0x10..0x18], [0xF0, 0, 0xF0, 0, 0xFC, 0, 0xFC, 0]);
+        assert_eq!(m.ppu.vram[0x190..0x194], [0x3C, 0, 0x42, 0]);
+        assert_eq!(m.ppu.vram[0x1904..0x1911], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0x19]);
     }
 
     /// Fill OAM with 0..160, wait for a line's OAM scan, put 0xFE00 on the

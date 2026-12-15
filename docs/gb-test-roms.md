@@ -36,7 +36,9 @@ Mealybug Tearoom's ROMs run on both, each against that model's reference
 screenshots: the DMG's (DMG-CPU B's where it differs from the earlier
 DMGs) and CPU CGB C's, which show a Color running an original game in its
 DMG compatibility mode (the `model` setting on "cgb"); a ROM with no
-screenshot for a model doesn't run on it. From Mooneye, the `acceptance`,
+screenshot for a model doesn't run on it. The fetch script leaves out four
+CGB C references that are a "not currently available" placeholder
+(`m3_lcdc_win_en_change_multiple_wx` and `m3_wx_4/5/6_change`). From Mooneye, the `acceptance`,
 `emulator-only` and `misc` ROMs, on the models they name after the last
 hyphen: `-GS` and `-dmgABC…` on a DMG (revisions A to C), `-C`, `-cgb` and
 `-cgbABCDE` on a Color (revision C and later); untagged ones on both.
@@ -60,7 +62,7 @@ differs from its reference, and of each ROM that times out.
 
 ## Results
 
-As of 2026-12-14:
+As of 2026-12-15:
 
 | Suite | Passed | What fails |
 |---|---|---|
@@ -73,7 +75,7 @@ As of 2026-12-14:
 | Blargg `dmg_sound` | 13 of 13 | |
 | Blargg `cgb_sound` | 13 of 13 | |
 | Blargg `oam_bug` | 8 of 9 | `7-timing_effect` on its own; the combined `oam_bug.gb` passes the same check (below) |
-| Mealybug Tearoom | 1 of 24 on a DMG, 1 of 31 on a Color | Register changes in the middle of a line show at the wrong pixel: Tessera draws a line in spans, not pixel by pixel |
+| Mealybug Tearoom | 15 of 24 on a DMG, 21 of 27 on a Color | Some changes to LCDC (tile data, maps, object size, window), SCY and WX land a fetch away from hardware's, mostly on lines with an object at a particular X |
 | Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 56 of 56 (28 on each) | |
 | Mooneye `acceptance` | 119 of 119 (66 on a DMG, 53 on a Color) | |
 | Mooneye `misc` (the Color's boot state and registers) | 5 of 5 | |
@@ -83,8 +85,8 @@ corrupted OAM for each of about 19 timings, some 10 KB of text, into 8 KB of
 cartridge RAM, and the text runs on into its own code at 0xC000. The
 combined ROM runs the same check and passes.
 
-What still fails is on the [roadmap](ROADMAP.md) as an open item: a
-pixel-by-pixel PPU for Mealybug Tearoom's tests (Phase 4).
+What still fails is on the [roadmap](ROADMAP.md) as an open item: the
+rest of Mealybug Tearoom's tests (Phase 4).
 
 The runs start each game as its model's boot ROM leaves it, without the
 boot ROM. Running the real boot ROMs (`dmg_boot.bin`, `cgb_boot.bin`) hands

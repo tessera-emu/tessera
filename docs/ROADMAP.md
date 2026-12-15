@@ -252,7 +252,8 @@ set aside until there's a device to test on.
 - [ ] Boot ROMs: running the real `dmg_boot.bin` or `cgb_boot.bin` hands off a cycle or two away from the post-boot state the tests check (Mooneye's `boot_div` fails through them, by about 2 M-cycles on a DMG and 1 on a Color)
 - [x] PPU: variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing,
   and mid-line register changes, drawn by catching up to the current column (2026-12-14)
-- [ ] PPU: a cycle-exact pixel FIFO. Mealybug Tearoom's tests (mid-line register changes, pixel by pixel) pass 1 of 24 on a DMG and 1 of 31 on a Color with drawing in spans
+- [x] PPU: a pixel FIFO, mode 3 dot by dot after SameBoy's. Mealybug Tearoom's tests (mid-line register changes, pixel by pixel) pass 15 of 24 on a DMG and 21 of 27 on a Color, up from 1 and 1 with drawing in spans; acid2 and every Mooneye test still pass (2026-12-15)
+- [ ] PPU: the rest of Mealybug Tearoom's tests: some LCDC (tile data, maps, object size, window), SCY and WX changes land a fetch off, mostly on lines with an object at a particular X (`systems/gb/tests/known-failures.txt`)
 - [x] DMG: the OAM corruption bug (reads, writes and 16-bit increments of an address in OAM during mode 2 scramble it), with SameBoy's patterns, and a `model` setting to run any game on an original Game Boy. Blargg's `oam_bug` passes 8 of 9; the ninth overflows its own text buffer (docs/gb-test-roms.md) (2026-12-14)
 - [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
 - [x] Timer: TIMA overflow reload delay (2026-12-14)

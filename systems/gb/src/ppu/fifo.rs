@@ -15,9 +15,12 @@ use super::{
     SCREEN_W,
 };
 
-/// The line dot mode 3's pipeline starts on: 8 dots into mode 3 as STAT
-/// shows it.
-pub(super) const START: u32 = MODE2_END + 8;
+/// The line dot mode 3's pipeline starts on: 4 dots into mode 3 as STAT
+/// shows it (fitted to Mooneye's mode 3 timing and Mealybug Tearoom's).
+pub(super) const START: u32 = MODE2_END + 4;
+
+/// How far before the M-cycle it's made in a register write can land.
+const WRITE_LAG: u32 = 2;
 
 /// Fetcher steps. A VRAM read takes 2 dots: the address on the first, the
 /// byte on the second.
@@ -330,9 +333,7 @@ impl Ppu {
         m.no_window_insertion = false;
         m.step = Step::Window;
         m.sleep = 0;
-        let start: u32 = std::env::var("M3K").ok().and_then(|v| v.parse().ok()).unwrap_or(START);
-        let first: u32 = std::env::var("M3F").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-        m.at = if self.first_line { start + first } else { start };
+        m.at = START;
     }
 
     /// Run mode 3 up to line dot `to`, or to its end.
@@ -350,6 +351,25 @@ impl Ppu {
                 return;
             }
             self.mode3_step();
+        }
+    }
+
+    /// Run mode 3 as time reaches line dot `to`. The pipeline stays
+    /// `WRITE_LAG` dots behind, because a register write can land up to
+    /// that many dots before the M-cycle it's made in (`Ppu::write`). Near
+    /// the line's end it looks ahead, so mode 3 ends on its dot: if the
+    /// pipeline finishes by `to`, that run stands.
+    pub(super) fn run_mode3_to(&mut self, to: u32) {
+        self.run_mode3(to.saturating_sub(WRITE_LAG));
+        let near_end = (SCREEN_W as u8 - WRITE_LAG as u8..POS_START).contains(&self.m3.pos);
+        if self.m3.done() || !near_end {
+            return;
+        }
+        let (m3, window_line) = ((*self.m3).clone(), self.window_line);
+        self.run_mode3(to);
+        if !self.m3.done() {
+            *self.m3 = m3;
+            self.window_line = window_line;
         }
     }
 
@@ -752,9 +772,7 @@ impl Ppu {
             }
         }
         if m.pos.wrapping_add(16) < 8 {
-            if m.pos & 7 == self.scx & 7 {
-                m.pos = (-8i8) as u8;
-            } else if m.window_fetching && m.pos & 7 == 6 && self.scx & 7 == 7 {
+            if m.pos & 7 == self.scx & 7 || (m.window_fetching && m.pos & 7 == 6 && self.scx & 7 == 7) {
                 m.pos = (-8i8) as u8;
             } else if m.pos == (-9i8) as u8 {
                 m.pos = POS_START;
