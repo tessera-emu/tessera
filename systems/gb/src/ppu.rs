@@ -328,7 +328,8 @@ impl Ppu {
     }
 
     /// Advance by `cycles` dots. Returns interrupt bits to request.
-    pub fn tick(&mut self, mut cycles: u64) -> u8 {
+    #[inline]
+    pub fn tick(&mut self, cycles: u64) -> u8 {
         if !self.lcd_on() {
             return 0;
         }
@@ -338,6 +339,11 @@ impl Ppu {
             self.dot += cycles as u32;
             return 0;
         }
+        self.tick_to_boundaries(cycles)
+    }
+
+    #[inline(never)]
+    fn tick_to_boundaries(&mut self, mut cycles: u64) -> u8 {
         let mut irqs = 0;
         while cycles > 0 {
             let boundary = self.boundary();
@@ -716,15 +722,14 @@ impl Ppu {
 
         let obj = self.sprite_pixels(x0, x1, true);
         for x in x0..x1 {
-            let (colors, shade) = match obj[x] {
+            let (colors, pal, c) = match obj[x] {
                 Some((c, attr)) if attr & ATTR_BEHIND_BG == 0 || bg[x] == 0 => {
-                    let one = attr & ATTR_PALETTE1 != 0;
-                    let pal = if one { self.obp1 } else { self.obp0 };
-                    (1 + one as usize, (pal >> (c * 2)) & 3)
+                    if attr & ATTR_PALETTE1 != 0 { (&self.dmg_colors[2], self.obp1, c) } else { (&self.dmg_colors[1], self.obp0, c) }
                 }
-                _ => (0, (self.bgp >> (bg[x] * 2)) & 3),
+                _ => (&self.dmg_colors[0], self.bgp, bg[x]),
             };
-            self.frame.set_pixel(x as u32, ly as u32, self.dmg_colors[colors][shade as usize]);
+            let shade = (pal >> ((c & 3) * 2)) & 3;
+            self.frame.set_pixel(x as u32, ly as u32, colors[shade as usize]);
         }
     }
 

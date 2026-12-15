@@ -217,6 +217,12 @@ impl Memory {
         std::mem::take(&mut self.cpu_stall)
     }
 
+    /// Whether an HDMA or GDMA copy left CPU clocks to sit out.
+    #[inline]
+    pub fn cpu_stalled(&self) -> bool {
+        self.cpu_stall != 0
+    }
+
     /// Move one 16-byte block of an HDMA or GDMA into VRAM. The CPU is
     /// stopped meanwhile: 8 M-cycles in normal speed, and the same real
     /// time (16 M-cycles) in double speed. The copy itself happens at once.

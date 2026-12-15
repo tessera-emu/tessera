@@ -333,9 +333,10 @@ impl System for GameBoy {
                 self.mem.tick(4);
             }
             // HDMA and GDMA copies stop the CPU; time keeps running.
-            let stall = self.mem.take_cpu_stall();
-            for _ in 0..stall / 4 {
-                self.mem.tick(4);
+            if self.mem.cpu_stalled() {
+                for _ in 0..self.mem.take_cpu_stall() / 4 {
+                    self.mem.tick(4);
+                }
             }
             if std::mem::take(&mut self.cpu.stopped) {
                 self.mem.stop();
