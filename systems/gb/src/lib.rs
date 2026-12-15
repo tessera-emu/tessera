@@ -7,8 +7,9 @@
 //! ROM, save states.
 //! Game Boy Color: Color games (header flag 0x80 or 0xC0) run in CGB mode
 //! (double speed, WRAM and VRAM banks, color palettes, tile attributes,
-//! HDMA); original games run as on a DMG, in the chosen screen palette.
-//! Not yet: the CGB boot ROM, and the Color's colorizing of original games.
+//! HDMA); original games run as on a DMG, in the chosen screen palette, or
+//! colorized the way the Color does it (with its boot ROM, cgb_boot.bin).
+//! The DMG and CGB boot ROMs run when installed.
 
 mod apu;
 mod cartridge;
@@ -54,7 +55,7 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
     key: "palette",
     label: "Screen palette",
-    description: "Colors used for the four shades of original Game Boy games. Color games use their own colors.",
+    description: "Colors used for the four shades of original Game Boy games. Game Boy Color: the colors a Color picks for each game, which needs cgb_boot.bin (without it, Original). Color games use their own colors.",
     kind: SettingKind::Choice(&[
         ("dmg", "Original (green)"),
         ("pocket", "Pocket (gray)"),
@@ -64,6 +65,7 @@ const SETTINGS: &[SettingDef] = &[
         ("amber", "Amber"),
         ("blue", "Blue"),
         ("inverted", "Inverted (dark)"),
+        ("color", "Game Boy Color"),
         ("custom", "Custom"),
     ]),
     default: "dmg",
@@ -85,22 +87,35 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "boot_rom",
         label: "Startup animation",
-        description: "Run the boot ROM (the scrolling logo) before the game, if dmg_boot.bin is installed.",
+        description: "Run the boot ROM (the startup logo) before the game, if installed: dmg_boot.bin for original games, cgb_boot.bin for Color games.",
         kind: SettingKind::Toggle,
         default: "true",
     },
 ];
 
+const DMG_BOOT: &str = "dmg_boot.bin";
+const CGB_BOOT: &str = "cgb_boot.bin";
+const CAMERA_PICTURE: &str = "camera.png";
+const DMG_BOOT_SIZE: usize = 256;
+const CGB_BOOT_SIZE: usize = 0x900;
+
 const BIOS: &[BiosFile] = &[
     BiosFile {
-        file_name: "dmg_boot.bin",
+        file_name: DMG_BOOT,
         alt_names: &["gb_bios.bin", "dmg0_boot.bin", "dmg_rom.bin"],
         description: "Game Boy boot ROM (startup logo). Optional.",
-        size: 256,
+        size: DMG_BOOT_SIZE,
         required: false,
     },
     BiosFile {
-        file_name: "camera.png",
+        file_name: CGB_BOOT,
+        alt_names: &["gbc_bios.bin", "cgb_bios.bin", "cgb_rom.bin"],
+        description: "Game Boy Color boot ROM (startup logo; colors for original games). Optional.",
+        size: CGB_BOOT_SIZE,
+        required: false,
+    },
+    BiosFile {
+        file_name: CAMERA_PICTURE,
         alt_names: &[],
         description: "The picture the Game Boy Camera takes, any size. Optional: without it, a built-in picture.",
         size: 0,
@@ -135,7 +150,14 @@ pub struct GameBoy {
     /// across resets, as is the custom palette.
     palette: usize,
     custom: [[u8; 4]; 4],
-    boot_rom: Option<Box<[u8; 256]>>,
+    /// The Game Boy Color palette choice: original games in the colors the
+    /// Color's boot ROM picks for them.
+    colorize: bool,
+    /// Those colors for this game once worked out (`Some(None)`: the boot
+    /// ROM isn't installed or didn't finish); kept across resets.
+    boot_colors: Option<Option<[u8; 24]>>,
+    dmg_boot: Option<Box<[u8]>>,
+    cgb_boot: Option<Box<[u8]>>,
     use_boot_rom: bool,
     /// Rumble motor duty over the last frame.
     rumble: f32,
@@ -157,7 +179,10 @@ impl GameBoy {
             frame_count: 0,
             palette: 0,
             custom: DMG_SHADES,
-            boot_rom: None,
+            colorize: false,
+            boot_colors: None,
+            dmg_boot: None,
+            cgb_boot: None,
             use_boot_rom: true,
             rumble: 0.0,
             color_correction: true,
@@ -166,6 +191,47 @@ impl GameBoy {
             gb.power_on_cgb();
         }
         gb
+    }
+
+    /// Give the PPU the screen palette and, for an original game with the
+    /// Game Boy Color choice, the colors the Color's boot ROM picks.
+    fn update_colors(&mut self) {
+        self.mem.ppu.set_shades(self.shades());
+        let original = self.mem.cart.as_ref().is_some_and(|c| !c.header.is_color());
+        let colors = if self.colorize && original { self.boot_colors() } else { None };
+        self.mem.ppu.set_boot_colors(colors);
+    }
+
+    fn boot_colors(&mut self) -> Option<[u8; 24]> {
+        if self.boot_colors.is_none() {
+            self.boot_colors = Some(self.run_cgb_boot_for_colors());
+        }
+        self.boot_colors.flatten()
+    }
+
+    /// Run the Color's boot ROM on the side, over a copy of this game's
+    /// header, and take the palettes it leaves for an original game. It
+    /// picks them from the header (by title, for Nintendo's games), as a
+    /// Color does at power-on. `None` without the boot ROM, or if it
+    /// doesn't finish (it locks up on a bad logo).
+    fn run_cgb_boot_for_colors(&self) -> Option<[u8; 24]> {
+        let boot = self.cgb_boot.clone()?;
+        let cart = self.mem.cart.as_ref()?;
+        // A 32 KiB ROM-only cartridge with the game's header.
+        let mut rom = vec![0xFF; 0x8000];
+        for (a, byte) in rom.iter_mut().enumerate().take(0x150).skip(0x100) {
+            *byte = cart.read(a as u16);
+        }
+        rom[0x147..0x14A].fill(0);
+        rom[0x14D] = rom[0x134..0x14D].iter().fold(0u8, |x, b| x.wrapping_sub(*b).wrapping_sub(1));
+        let mut mem = Memory::with_boot_rom(Some(Cartridge::from_bytes(rom).ok()?), boot);
+        mem.set_cgb(true);
+        let mut cpu = Cpu::default();
+        // It takes about 3 seconds; give up after 6.
+        while mem.boot_mapped() && mem.cycle < 6 * CLOCK_HZ {
+            cpu.step(&mut mem).ok()?;
+        }
+        (!mem.boot_mapped()).then(|| mem.ppu.boot_palettes())
     }
 
     /// Color games start as the CGB boot ROM leaves things.
@@ -346,25 +412,32 @@ impl System for GameBoy {
         let old = std::mem::replace(self, fresh);
         self.palette = old.palette;
         self.custom = old.custom;
+        self.colorize = old.colorize;
+        self.boot_colors = old.boot_colors;
         self.use_boot_rom = old.use_boot_rom;
-        self.boot_rom = old.boot_rom;
+        self.dmg_boot = old.dmg_boot;
+        self.cgb_boot = old.cgb_boot;
         self.color_correction = old.color_correction;
         let cgb = cart.as_ref().is_some_and(|c| c.header.is_color());
-        match &self.boot_rom {
-            // The DMG boot ROM is for original games; Color games skip to
-            // the state the CGB boot ROM leaves.
-            Some(boot) if self.use_boot_rom && !cgb => {
-                self.mem = Memory::with_boot_rom(cart, boot.clone());
+        // Original games get the DMG's boot ROM and Color games the
+        // Color's; without one, a game starts as its boot ROM leaves things.
+        let boot = if cgb { &self.cgb_boot } else { &self.dmg_boot };
+        match boot.clone().filter(|_| self.use_boot_rom) {
+            Some(boot) => {
+                self.mem = Memory::with_boot_rom(cart, boot);
+                self.mem.set_cgb(cgb);
                 // The boot ROM starts from all-zero registers at 0x0000.
                 self.cpu = Cpu::default();
             }
-            _ => self.mem = Memory::new(cart),
+            None => {
+                self.mem = Memory::new(cart);
+                if cgb {
+                    self.power_on_cgb();
+                }
+            }
         }
-        if cgb {
-            self.power_on_cgb();
-        }
-        self.mem.ppu.set_shades(self.shades());
         self.mem.ppu.set_color_correction(self.color_correction);
+        self.update_colors();
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
@@ -448,11 +521,14 @@ impl System for GameBoy {
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
             "palette" => {
+                // Game Boy Color falls back to Original without the boot ROM.
+                self.colorize = value == "color";
                 self.palette = match value {
                     "custom" => PALETTES.len(),
+                    "color" => 0,
                     _ => PALETTES.iter().position(|(id, _, _)| *id == value).ok_or_else(|| format!("unknown palette {value:?}"))?,
                 };
-                self.mem.ppu.set_shades(self.shades());
+                self.update_colors();
                 Ok(())
             }
             "palette_colors" => {
@@ -460,7 +536,7 @@ impl System for GameBoy {
                 for (shade, [r, g, b]) in self.custom.iter_mut().zip(colors) {
                     *shade = [r, g, b, 0xFF];
                 }
-                self.mem.ppu.set_shades(self.shades());
+                self.update_colors();
                 Ok(())
             }
             "boot_rom" => {
@@ -481,22 +557,28 @@ impl System for GameBoy {
     }
 
     fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
-        if file_name == BIOS[1].file_name {
-            let picture = camera_picture(data).map_err(|e| format!("{file_name}: {e}"))?;
-            if let Some(cart) = self.mem.cart.as_mut() {
-                cart.set_camera_picture(picture);
+        let (name, size) = match file_name {
+            CAMERA_PICTURE => {
+                let picture = camera_picture(data).map_err(|e| format!("{file_name}: {e}"))?;
+                if let Some(cart) = self.mem.cart.as_mut() {
+                    cart.set_camera_picture(picture);
+                }
+                return Ok(());
             }
-            return Ok(());
+            DMG_BOOT => ("DMG", DMG_BOOT_SIZE),
+            CGB_BOOT => ("CGB", CGB_BOOT_SIZE),
+            _ => return Err(format!("{file_name} is not a Game Boy firmware file")),
+        };
+        if data.len() != size {
+            return Err(format!("{file_name} is {} bytes; the {name} boot ROM is {size} bytes", data.len()));
         }
-        if file_name != BIOS[0].file_name {
-            return Err(format!("{file_name} is not a Game Boy firmware file"));
+        let boot = Some(data.into());
+        if file_name == CGB_BOOT {
+            self.cgb_boot = boot;
+            self.boot_colors = None;
+        } else {
+            self.dmg_boot = boot;
         }
-        let boot: Box<[u8; 256]> = data
-            .to_vec()
-            .into_boxed_slice()
-            .try_into()
-            .map_err(|_| format!("{file_name} is {} bytes; the DMG boot ROM is 256 bytes", data.len()))?;
-        self.boot_rom = Some(boot);
         self.reset();
         Ok(())
     }
@@ -599,9 +681,10 @@ mod tests {
     #[test]
     fn every_palette_choice_has_shades() {
         let SettingKind::Choice(choices) = SETTINGS[0].kind else { panic!() };
-        let ids: Vec<&str> = PALETTES.iter().map(|p| p.0).chain(["custom"]).collect();
+        // Game Boy Color and Custom have no fixed shades.
+        let ids: Vec<&str> = PALETTES.iter().map(|p| p.0).chain(["color", "custom"]).collect();
         assert_eq!(choices.iter().map(|c| c.0).collect::<Vec<_>>(), ids);
-        for (id, label) in choices.iter().filter(|c| c.0 != "custom") {
+        for (id, label) in choices.iter().filter(|c| !["color", "custom"].contains(&c.0)) {
             assert_eq!(PALETTES.iter().find(|p| p.0 == *id).unwrap().1, *label);
         }
     }
@@ -666,13 +749,76 @@ mod tests {
         use tessera_core::Bus;
         let mut gb = GameBoy::new(Some(battery_cart()));
         assert!(gb.load_bios("dmg_boot.bin", &[0; 10]).is_err(), "wrong size");
-        assert!(gb.load_bios("cgb_boot.bin", &fake_boot_rom()).is_err(), "wrong name");
+        assert!(gb.load_bios("bios.bin", &fake_boot_rom()).is_err(), "wrong name");
         gb.load_bios("dmg_boot.bin", &fake_boot_rom()).unwrap();
         assert_eq!(gb.cpu.regs.pc, 0);
         assert_eq!(gb.mem.peek8(0x0000), 0x3E, "boot ROM overlays the cartridge");
         gb.run_frame(&InputState::default());
         assert_eq!(gb.mem.peek8(0x0000), 0x00, "unmapped after the write to 0xFF50");
         assert!(gb.cpu.regs.pc >= 0x100);
+    }
+
+    /// A stand-in CGB boot ROM: copies the 24 bytes at 0x0200 (its upper
+    /// part) into background palette 0 and OBJ palettes 0 and 1, then
+    /// unmaps itself at 0x00FE, falling through to 0x0100.
+    fn fake_cgb_boot_rom(palettes: [u8; 24]) -> Vec<u8> {
+        let mut boot = vec![0u8; CGB_BOOT_SIZE];
+        #[rustfmt::skip]
+        let prog: &[u8] = &[
+            0x3E, 0x80, 0xE0, 0x68, // BCPS: index 0, auto-increment
+            0x21, 0x00, 0x02, // HL = 0x0200
+            0x06, 0x08, // B = 8
+            0x2A, 0xE0, 0x69, 0x05, 0x20, 0xFA, // copy B bytes to BCPD
+            0x3E, 0x80, 0xE0, 0x6A, // OCPS: index 0, auto-increment
+            0x06, 0x10, // B = 16
+            0x2A, 0xE0, 0x6B, 0x05, 0x20, 0xFA, // copy B bytes to OCPD
+            0xC3, 0xFC, 0x00, // JP 0x00FC
+        ];
+        boot[..prog.len()].copy_from_slice(prog);
+        boot[0xFC..0x100].copy_from_slice(&[0x3E, 0x11, 0xE0, 0x50]);
+        boot[0x200..0x218].copy_from_slice(&palettes);
+        boot
+    }
+
+    /// Red, then 23 bytes counting up.
+    fn test_palettes() -> [u8; 24] {
+        std::array::from_fn(|i| if i < 2 { [0x1F, 0x00][i] } else { i as u8 })
+    }
+
+    #[test]
+    fn cgb_boot_rom_runs_for_color_games() {
+        use tessera_core::Bus;
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x143] = 0x80;
+        let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()));
+        assert!(gb.load_bios("cgb_boot.bin", &fake_boot_rom()).is_err(), "wrong size");
+        gb.load_bios("cgb_boot.bin", &fake_cgb_boot_rom(test_palettes())).unwrap();
+        assert_eq!(gb.cpu.regs.pc, 0);
+        assert_eq!(gb.mem.peek8(0x0000), 0x3E, "boot ROM below the header");
+        assert_eq!(gb.mem.peek8(0x0143), 0x80, "the header shows through");
+        assert_eq!(gb.mem.peek8(0x0200), 0x1F, "boot ROM above the header");
+        gb.run_frame(&InputState::default());
+        assert_eq!(gb.mem.peek8(0x0000), 0x00, "unmapped after the write to 0xFF50");
+        assert!(gb.cpu.regs.pc >= 0x100);
+        assert_eq!(gb.mem.ppu.boot_palettes(), test_palettes(), "it ran in CGB mode");
+    }
+
+    #[test]
+    fn game_boy_color_palette_takes_the_cgb_boot_roms_colors() {
+        let mut gb = GameBoy::new(Some(battery_cart()));
+        gb.apply_setting("color_correction", "false").unwrap();
+        gb.apply_setting("palette", "color").unwrap();
+        let top_left = |gb: &mut GameBoy| {
+            gb.run_frame(&InputState::default());
+            gb.framebuffer().pixels[..4].to_vec()
+        };
+        // A blank screen is background color 0, shade 0.
+        assert_eq!(top_left(&mut gb), DMG_SHADES[0], "Original without cgb_boot.bin");
+        gb.load_bios("cgb_boot.bin", &fake_cgb_boot_rom(test_palettes())).unwrap();
+        assert_eq!(gb.cpu.regs.pc, 0x100, "an original game doesn't run it");
+        assert_eq!(top_left(&mut gb), [0xFF, 0, 0, 0xFF], "background palette 0, color 0");
+        gb.apply_setting("palette", "gray").unwrap();
+        assert_ne!(top_left(&mut gb), [0xFF, 0, 0, 0xFF]);
     }
 
     #[test]

@@ -149,6 +149,14 @@ pub struct Ppu {
     frame_ready: bool,
     /// Colors for the four shades (a user setting, not saved in states).
     shades: [[u8; 4]; 4],
+    /// Colors the Color's boot ROM picked for an original game, as palette
+    /// RAM bytes: background palette 0, then OBJ palettes 0 and 1 (see
+    /// `set_boot_colors`; not saved in states).
+    boot_colors: Option<[u8; 24]>,
+    /// What original games are drawn in: the four colors for the
+    /// background, OBJ palette 0 and OBJ palette 1. Worked out from
+    /// `shades` or `boot_colors`.
+    dmg_colors: [[[u8; 4]; 4]; 3],
 }
 
 impl Ppu {
@@ -191,6 +199,8 @@ impl Ppu {
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
             frame_ready: false,
             shades: DMG_SHADES,
+            boot_colors: None,
+            dmg_colors: [DMG_SHADES; 3],
         };
         ppu.clear_frame();
         ppu
@@ -202,10 +212,39 @@ impl Ppu {
 
     pub fn set_shades(&mut self, shades: [[u8; 4]; 4]) {
         self.shades = shades;
+        self.update_dmg_colors();
     }
 
     pub fn set_color_correction(&mut self, on: bool) {
         self.color_correction = on;
+        self.update_dmg_colors();
+    }
+
+    /// Draw original games in the colors the Color's boot ROM picked
+    /// (`boot_palettes` from a run of it), or in the screen palette (`None`).
+    pub fn set_boot_colors(&mut self, colors: Option<[u8; 24]>) {
+        self.boot_colors = colors;
+        self.update_dmg_colors();
+    }
+
+    /// The palettes the Color's boot ROM sets up for an original game:
+    /// background palette 0, then OBJ palettes 0 and 1.
+    pub fn boot_palettes(&self) -> [u8; 24] {
+        let mut out = [0; 24];
+        out[..8].copy_from_slice(&self.bg_pal[..8]);
+        out[8..].copy_from_slice(&self.obj_pal[..16]);
+        out
+    }
+
+    fn update_dmg_colors(&mut self) {
+        self.dmg_colors = match self.boot_colors {
+            Some(raw) => {
+                let mut ram = [0u8; 64];
+                ram[..24].copy_from_slice(&raw);
+                std::array::from_fn(|p| std::array::from_fn(|i| self.color(&ram, p as u8, i as u8)))
+            }
+            None => [self.shades; 3],
+        };
     }
 
     /// True once after each visible line's drawing ends; clears the flag.
@@ -282,7 +321,7 @@ impl Ppu {
     }
 
     fn clear_frame(&mut self) {
-        let blank = if self.cgb { [0xFF; 4] } else { self.shades[0] };
+        let blank = if self.cgb { [0xFF; 4] } else { self.dmg_colors[0][0] };
         for px in self.frame.pixels.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&blank);
         }
@@ -677,14 +716,15 @@ impl Ppu {
 
         let obj = self.sprite_pixels(x0, x1, true);
         for x in x0..x1 {
-            let shade = match obj[x] {
+            let (colors, shade) = match obj[x] {
                 Some((c, attr)) if attr & ATTR_BEHIND_BG == 0 || bg[x] == 0 => {
-                    let pal = if attr & ATTR_PALETTE1 != 0 { self.obp1 } else { self.obp0 };
-                    (pal >> (c * 2)) & 3
+                    let one = attr & ATTR_PALETTE1 != 0;
+                    let pal = if one { self.obp1 } else { self.obp0 };
+                    (1 + one as usize, (pal >> (c * 2)) & 3)
                 }
-                _ => (self.bgp >> (bg[x] * 2)) & 3,
+                _ => (0, (self.bgp >> (bg[x] * 2)) & 3),
             };
-            self.frame.set_pixel(x as u32, ly as u32, self.shades[shade as usize]);
+            self.frame.set_pixel(x as u32, ly as u32, self.dmg_colors[colors][shade as usize]);
         }
     }
 

@@ -56,8 +56,10 @@ pub(crate) struct Memory {
     serial_bits: u8,
     /// Total T-cycles elapsed; mirrors the scheduler's clock.
     pub cycle: u64,
-    /// Boot ROM overlaid on 0x0000-0x00FF until the game writes 0xFF50.
-    boot_rom: Option<Box<[u8; 256]>>,
+    /// Boot ROM overlaid on the cartridge until the game writes 0xFF50: the
+    /// DMG's 256 bytes at 0x0000-0x00FF, or the Color's 2,304 at
+    /// 0x0000-0x00FF and 0x0200-0x08FF (the header shows through between).
+    boot_rom: Option<Box<[u8]>>,
     boot_mapped: bool,
 }
 
@@ -98,7 +100,7 @@ impl Memory {
 
     /// Power-on state for running a boot ROM: everything off and zeroed, as
     /// the boot ROM expects to find it.
-    pub fn with_boot_rom(cart: Option<Cartridge>, boot: Box<[u8; 256]>) -> Self {
+    pub fn with_boot_rom(cart: Option<Cartridge>, boot: Box<[u8]>) -> Self {
         let mut m = Self::new(cart);
         m.apu = Apu::new();
         m.timer = Timer::default();
@@ -110,6 +112,11 @@ impl Memory {
         m.boot_rom = Some(boot);
         m.boot_mapped = true;
         m
+    }
+
+    /// Whether the boot ROM is still mapped (the game hasn't started).
+    pub fn boot_mapped(&self) -> bool {
+        self.boot_mapped
     }
 
     pub fn request_interrupt(&mut self, mask: u8) {
@@ -412,8 +419,8 @@ impl Bus for Memory {
     fn peek8(&self, addr: u64) -> u8 {
         let a = addr as u16;
         if self.boot_mapped
-            && a < 0x100
             && let Some(boot) = &self.boot_rom
+            && (a < 0x100 || (0x200..boot.len() as u16).contains(&a))
         {
             return boot[a as usize];
         }
