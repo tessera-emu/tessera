@@ -11,10 +11,12 @@
 //! VBlank (mode 1). STAT interrupts fire on the rising edge of the combined
 //! STAT line, which reproduces the "STAT blocking" behavior games rely on.
 //!
-//! Rendering is per scanline: the whole line is drawn when mode 3 ends,
-//! using register values at that moment. That handles nearly every game,
-//! including mid-frame scroll and window effects done from HBlank or LYC
-//! interrupts. Not modeled yet: mid-scanline register changes and the
+//! Rendering catches up rather than running a pixel FIFO: a line is drawn
+//! when mode 3 ends, and when a register that changes the picture (LCDC,
+//! scroll, palettes, window position) is written during mode 3, the line is
+//! first drawn up to the column mode 3 has reached. So mid-line palette and
+//! scroll changes show where they happen, give or take a few pixels; effects
+//! that depend on the fetcher's exact steps don't. Not modeled yet: the
 //! blank first frame after enabling the LCD.
 //!
 //! The CPU is kept out of VRAM and OAM while the PPU uses them, to the dot
@@ -132,6 +134,12 @@ pub struct Ppu {
     /// STAT's LY=LYC bit as it stood when the LCD was switched off; it
     /// holds until the LCD is back on.
     lyc_flag_off: bool,
+    /// Pixels of the current line drawn so far in mode 3.
+    line_x: u8,
+    /// Whether the window has drawn on the current line.
+    window_drawn: bool,
+    /// `boundary()`, cached for `tick`'s fast path.
+    next_boundary: u32,
     /// Internal window line counter: only advances on lines where the
     /// window was actually drawn.
     window_line: u8,
@@ -175,6 +183,9 @@ impl Ppu {
             mode3_end: MODE3_END,
             first_line: false,
             lyc_flag_off: false,
+            line_x: 0,
+            window_drawn: false,
+            next_boundary: MODE2_END,
             window_line: 0,
             stat_line: false,
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
@@ -282,23 +293,39 @@ impl Ppu {
         if !self.lcd_on() {
             return 0;
         }
+        // Most ticks fall between boundaries, where nothing but the dot
+        // counter changes.
+        if self.dot as u64 + cycles < self.next_boundary as u64 {
+            self.dot += cycles as u32;
+            return 0;
+        }
         let mut irqs = 0;
         while cycles > 0 {
-            let ly_to_zero = self.ly == LINES - 1 && self.dot < LY_153_DOTS;
-            let boundary = match self.mode {
-                Mode::OamScan => MODE2_END,
-                Mode::Drawing => self.mode3_end,
-                Mode::VBlank if ly_to_zero => LY_153_DOTS,
-                Mode::HBlank | Mode::VBlank => DOTS_PER_LINE,
-            };
+            let boundary = self.boundary();
             let step = (boundary - self.dot).min(cycles as u32);
             self.dot += step;
             cycles -= step as u64;
             if self.dot == boundary {
-                irqs |= if ly_to_zero { self.update_stat_line() } else { self.advance() };
+                irqs |= if self.mode == Mode::VBlank && boundary == LY_153_DOTS {
+                    self.update_stat_line()
+                } else {
+                    self.advance()
+                };
             }
         }
+        self.next_boundary = self.boundary();
         irqs
+    }
+
+    /// The next dot where `tick` has work: a mode change, a new line, or
+    /// line 153's LY turning to 0.
+    fn boundary(&self) -> u32 {
+        match self.mode {
+            Mode::OamScan => MODE2_END,
+            Mode::Drawing => self.mode3_end,
+            Mode::VBlank if self.ly == LINES - 1 && self.dot < LY_153_DOTS => LY_153_DOTS,
+            Mode::HBlank | Mode::VBlank => DOTS_PER_LINE,
+        }
     }
 
     /// LY as the CPU reads it: the next line's number from `LY_EARLY` dots
@@ -386,12 +413,13 @@ impl Ppu {
             Mode::OamScan => {
                 self.mode = Mode::Drawing;
                 self.mode3_end = MODE2_END + self.mode3_length();
+                self.line_x = 0;
+                self.window_drawn = false;
             }
             Mode::Drawing => {
-                if self.cgb {
-                    self.render_line_cgb();
-                } else {
-                    self.render_line();
+                self.draw_to(SCREEN_W as usize);
+                if self.window_drawn {
+                    self.window_line += 1;
                 }
                 self.mode = Mode::HBlank;
                 self.hblank_started = true;
@@ -469,6 +497,12 @@ impl Ppu {
 
     /// Returns interrupt bits to request (writes can trigger STAT).
     pub fn write(&mut self, addr: u16, value: u8) -> u8 {
+        // A change to what's drawn in the middle of mode 3 shows from the
+        // current column on: draw the line up to here first.
+        let draws = matches!(addr, 0xFF40 | 0xFF42 | 0xFF43 | 0xFF47..=0xFF4B | 0xFF69 | 0xFF6B);
+        if draws && self.lcd_on() && self.mode == Mode::Drawing {
+            self.draw_to(self.drawing_x());
+        }
         match addr {
             0xFF40 => {
                 let was_on = self.lcd_on();
@@ -507,6 +541,7 @@ impl Ppu {
             0xFF6C if self.cgb => self.opri = value & 1,
             _ => {}
         }
+        self.next_boundary = self.boundary();
         self.update_stat_line()
     }
 
@@ -535,72 +570,113 @@ impl Ppu {
         self.tile_pixel(self.bg_tile_addr(index), y as usize % 8, x as usize % 8)
     }
 
-    fn render_line(&mut self) {
+    /// Draw the current line's pixels up to `x1` (exclusive) with the
+    /// registers as they are now.
+    fn draw_to(&mut self, x1: usize) {
+        let x0 = self.line_x as usize;
+        if x1 <= x0 {
+            return;
+        }
+        if self.cgb {
+            self.render_span_cgb(x0, x1);
+        } else {
+            self.render_span(x0, x1);
+        }
+        self.line_x = x1 as u8;
+    }
+
+    /// The column mode 3 has reached: pixels go out over the last 160 dots
+    /// of mode 3, one per dot.
+    fn drawing_x(&self) -> usize {
+        let left = self.mode3_end.saturating_sub(self.dot);
+        SCREEN_W.saturating_sub(left) as usize
+    }
+
+    /// The sprites on this line, in drawing priority order:
+    /// (OAM index, screen x, screen y). `dmg_order` puts smaller X first,
+    /// ties to the lower OAM index; otherwise OAM order.
+    fn line_sprites(&self, dmg_order: bool) -> Vec<(usize, i32, i32)> {
+        let height: i32 = if self.lcdc & LCDC_OBJ_TALL != 0 { 16 } else { 8 };
+        let ly = self.ly as i32;
+        // First 10 sprites in OAM order that overlap this line.
+        let mut chosen: Vec<(usize, i32, i32)> = (0..40)
+            .filter_map(|i| {
+                let y = self.oam[i * 4] as i32 - 16;
+                let x = self.oam[i * 4 + 1] as i32 - 8;
+                (ly >= y && ly < y + height).then_some((i, x, y))
+            })
+            .take(MAX_SPRITES_PER_LINE)
+            .collect();
+        if dmg_order {
+            chosen.sort_by_key(|&(i, x, _)| (x, i));
+        }
+        chosen
+    }
+
+    /// The winning sprite pixel per column in `x0..x1`: `None`, or
+    /// (color index, attributes).
+    fn sprite_pixels(&self, x0: usize, x1: usize, dmg_order: bool) -> [Option<(u8, u8)>; SCREEN_W as usize] {
+        let mut obj = [None; SCREEN_W as usize];
+        if self.lcdc & LCDC_OBJ_ON == 0 {
+            return obj;
+        }
+        let height: i32 = if self.lcdc & LCDC_OBJ_TALL != 0 { 16 } else { 8 };
+        for (i, sx, sy) in self.line_sprites(dmg_order) {
+            let mut tile = self.oam[i * 4 + 2];
+            let attr = self.oam[i * 4 + 3];
+            let mut row = self.ly as i32 - sy;
+            if attr & ATTR_YFLIP != 0 {
+                row = height - 1 - row;
+            }
+            if height == 16 {
+                tile = (tile & 0xFE) + (row / 8) as u8;
+            }
+            let bank = if self.cgb && attr & ATTR_CGB_BANK != 0 { 0x2000 } else { 0 };
+            for col in 0..8 {
+                let x = sx + col;
+                if !(x0 as i32..x1 as i32).contains(&x) || obj[x as usize].is_some() {
+                    continue;
+                }
+                let tx = if attr & ATTR_XFLIP != 0 { 7 - col } else { col };
+                let c = self.tile_pixel(bank + tile as usize * 16, (row % 8) as usize, tx as usize);
+                if c != 0 {
+                    obj[x as usize] = Some((c, attr));
+                }
+            }
+        }
+        obj
+    }
+
+    /// Where the window starts on this line, if it's on: the screen x of
+    /// its first column (negative when WX < 7).
+    fn window_start(&self) -> Option<i32> {
+        let on = self.lcdc & LCDC_WIN_ON != 0 && self.ly >= self.wy && self.wx <= 166;
+        on.then_some(self.wx as i32 - 7)
+    }
+
+    fn render_span(&mut self, x0: usize, x1: usize) {
         let ly = self.ly;
-        let width = SCREEN_W as usize;
         // Color indices before palette mapping; sprites need raw BG index 0.
         let mut bg = [0u8; SCREEN_W as usize];
 
         // On DMG, LCDC bit 0 turns off both background and window.
         if self.lcdc & LCDC_BG_ON != 0 {
             let y = self.scy.wrapping_add(ly);
-            for (x, px) in bg.iter_mut().enumerate() {
+            for (x, px) in bg.iter_mut().enumerate().take(x1).skip(x0) {
                 *px = self.map_pixel(self.lcdc & LCDC_BG_MAP_HI != 0, self.scx.wrapping_add(x as u8), y);
             }
-
-            let window_visible = self.lcdc & LCDC_WIN_ON != 0 && ly >= self.wy && self.wx <= 166;
-            if window_visible {
-                let start = self.wx as i32 - 7;
-                for (x, px) in bg.iter_mut().enumerate().skip(start.max(0) as usize) {
+            if let Some(start) = self.window_start() {
+                let from = x0.max(start.max(0) as usize);
+                for (x, px) in bg.iter_mut().enumerate().take(x1).skip(from) {
                     let wx = (x as i32 - start) as u8;
                     *px = self.map_pixel(self.lcdc & LCDC_WIN_MAP_HI != 0, wx, self.window_line);
                 }
-                self.window_line += 1;
+                self.window_drawn |= from < x1;
             }
         }
 
-        // Sprites: one pass collecting the winning sprite pixel per column.
-        // `None` = no sprite pixel; otherwise (color index, attributes).
-        let mut obj: [Option<(u8, u8)>; SCREEN_W as usize] = [None; SCREEN_W as usize];
-        if self.lcdc & LCDC_OBJ_ON != 0 {
-            let height: i32 = if self.lcdc & LCDC_OBJ_TALL != 0 { 16 } else { 8 };
-            // First 10 sprites in OAM order that overlap this line.
-            let mut chosen: Vec<(usize, i32, i32)> = (0..40)
-                .filter_map(|i| {
-                    let y = self.oam[i * 4] as i32 - 16;
-                    let x = self.oam[i * 4 + 1] as i32 - 8;
-                    (ly as i32 >= y && (ly as i32) < y + height).then_some((i, x, y))
-                })
-                .take(MAX_SPRITES_PER_LINE)
-                .collect();
-            // DMG priority: smaller X wins, ties go to lower OAM index.
-            chosen.sort_by_key(|&(i, x, _)| (x, i));
-
-            for (i, sx, sy) in chosen {
-                let mut tile = self.oam[i * 4 + 2];
-                let attr = self.oam[i * 4 + 3];
-                let mut row = ly as i32 - sy;
-                if attr & ATTR_YFLIP != 0 {
-                    row = height - 1 - row;
-                }
-                if height == 16 {
-                    tile = (tile & 0xFE) + (row / 8) as u8;
-                }
-                for col in 0..8 {
-                    let x = sx + col;
-                    if !(0..width as i32).contains(&x) || obj[x as usize].is_some() {
-                        continue;
-                    }
-                    let tx = if attr & ATTR_XFLIP != 0 { 7 - col } else { col };
-                    let c = self.tile_pixel(tile as usize * 16, (row % 8) as usize, tx as usize);
-                    if c != 0 {
-                        obj[x as usize] = Some((c, attr));
-                    }
-                }
-            }
-        }
-
-        for x in 0..width {
+        let obj = self.sprite_pixels(x0, x1, true);
+        for x in x0..x1 {
             let shade = match obj[x] {
                 Some((c, attr)) if attr & ATTR_BEHIND_BG == 0 || bg[x] == 0 => {
                     let pal = if attr & ATTR_PALETTE1 != 0 { self.obp1 } else { self.obp0 };
@@ -640,65 +716,26 @@ impl Ppu {
         (c, attr & ATTR_CGB_PALETTE, attr & ATTR_BEHIND_BG != 0)
     }
 
-    fn render_line_cgb(&mut self) {
+    fn render_span_cgb(&mut self, x0: usize, x1: usize) {
         let ly = self.ly;
-        let width = SCREEN_W as usize;
         let mut bg = [(0u8, 0u8, false); SCREEN_W as usize];
         let y = self.scy.wrapping_add(ly);
-        for (x, px) in bg.iter_mut().enumerate() {
+        for (x, px) in bg.iter_mut().enumerate().take(x1).skip(x0) {
             *px = self.cgb_map_pixel(self.lcdc & LCDC_BG_MAP_HI != 0, self.scx.wrapping_add(x as u8), y);
         }
-        if self.lcdc & LCDC_WIN_ON != 0 && ly >= self.wy && self.wx <= 166 {
-            let start = self.wx as i32 - 7;
-            for (x, px) in bg.iter_mut().enumerate().skip(start.max(0) as usize) {
+        if let Some(start) = self.window_start() {
+            let from = x0.max(start.max(0) as usize);
+            for (x, px) in bg.iter_mut().enumerate().take(x1).skip(from) {
                 let wx = (x as i32 - start) as u8;
                 *px = self.cgb_map_pixel(self.lcdc & LCDC_WIN_MAP_HI != 0, wx, self.window_line);
             }
-            self.window_line += 1;
+            self.window_drawn |= from < x1;
         }
 
-        let mut obj: [Option<(u8, u8)>; SCREEN_W as usize] = [None; SCREEN_W as usize];
-        if self.lcdc & LCDC_OBJ_ON != 0 {
-            let height: i32 = if self.lcdc & LCDC_OBJ_TALL != 0 { 16 } else { 8 };
-            let mut chosen: Vec<(usize, i32, i32)> = (0..40)
-                .filter_map(|i| {
-                    let y = self.oam[i * 4] as i32 - 16;
-                    let x = self.oam[i * 4 + 1] as i32 - 8;
-                    (ly as i32 >= y && (ly as i32) < y + height).then_some((i, x, y))
-                })
-                .take(MAX_SPRITES_PER_LINE)
-                .collect();
-            // CGB priority is OAM order unless OPRI asks for the DMG's.
-            if self.opri & 1 != 0 {
-                chosen.sort_by_key(|&(i, x, _)| (x, i));
-            }
-            for (i, sx, sy) in chosen {
-                let mut tile = self.oam[i * 4 + 2];
-                let attr = self.oam[i * 4 + 3];
-                let mut row = ly as i32 - sy;
-                if attr & ATTR_YFLIP != 0 {
-                    row = height - 1 - row;
-                }
-                if height == 16 {
-                    tile = (tile & 0xFE) + (row / 8) as u8;
-                }
-                let bank = if attr & ATTR_CGB_BANK != 0 { 0x2000 } else { 0 };
-                for col in 0..8 {
-                    let x = sx + col;
-                    if !(0..width as i32).contains(&x) || obj[x as usize].is_some() {
-                        continue;
-                    }
-                    let tx = if attr & ATTR_XFLIP != 0 { 7 - col } else { col };
-                    let c = self.tile_pixel(bank + tile as usize * 16, (row % 8) as usize, tx as usize);
-                    if c != 0 {
-                        obj[x as usize] = Some((c, attr));
-                    }
-                }
-            }
-        }
-
+        // CGB priority is OAM order unless OPRI asks for the DMG's.
+        let obj = self.sprite_pixels(x0, x1, self.opri & 1 != 0);
         let master = self.lcdc & LCDC_BG_ON != 0;
-        for x in 0..width {
+        for x in x0..x1 {
             let (bc, bpal, bprio) = bg[x];
             let rgba = match obj[x] {
                 // With LCDC bit 0 clear, sprites are always on top.
@@ -745,6 +782,8 @@ impl Ppu {
         w.u32(self.mode3_end);
         w.bool(self.first_line);
         w.bool(self.lyc_flag_off);
+        w.u8(self.line_x);
+        w.bool(self.window_drawn);
     }
 
     /// `version` 4 states are from before CGB support: one VRAM bank.
@@ -794,6 +833,9 @@ impl Ppu {
         self.mode3_end = end.clamp(MODE3_END, DOTS_PER_LINE - 1);
         self.first_line = version >= 7 && r.bool()?;
         self.lyc_flag_off = version >= 7 && r.bool()?;
+        self.line_x = if version >= 7 { r.u8()?.min(SCREEN_W as u8) } else { 0 };
+        self.window_drawn = version >= 7 && r.bool()?;
+        self.next_boundary = self.boundary();
         if self.mode == Mode::Drawing {
             self.mode3_end = self.mode3_end.max(self.dot);
         }
@@ -857,6 +899,19 @@ mod tests {
         let irqs = p.tick(DOTS_PER_LINE as u64 * 10);
         assert_eq!(irqs & irq::STAT, irq::STAT);
         assert_eq!(p.read(0xFF41) & 0x04, 0x04);
+    }
+
+    #[test]
+    fn palette_change_in_mode_3_shows_from_that_column() {
+        let mut p = ppu_with_tiles();
+        p.vram[0x1800..0x1C00].fill(1); // every map tile solid color 3
+        // Mode 3 is 172 dots here; its last 160 put out pixels.
+        p.tick(80 + 12 + 100);
+        p.write(0xFF47, 0); // every color now shade 0
+        p.tick(DOTS_PER_LINE as u64);
+        assert_eq!(shade_at(&p, 99, 0), 3);
+        assert_eq!(shade_at(&p, 100, 0), 0);
+        assert_eq!(shade_at(&p, 159, 0), 0);
     }
 
     #[test]
