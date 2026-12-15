@@ -6,17 +6,17 @@
 //! RGB, and LCDC bit 0 becomes the background's master priority.
 //!
 //! Timing: each of the 154 lines is 456 dots (T-cycles). Visible lines 0-143
-//! go OAM scan (mode 2, 80 dots) → drawing (mode 3, fixed 172 dots here) →
-//! HBlank (mode 0); lines 144-153 are VBlank (mode 1). STAT interrupts fire
-//! on the rising edge of the combined STAT line, which reproduces the
-//! "STAT blocking" behavior games rely on.
+//! go OAM scan (mode 2, 80 dots) → drawing (mode 3, 172 dots plus the
+//! scroll, window and sprite penalties) → HBlank (mode 0); lines 144-153 are
+//! VBlank (mode 1). STAT interrupts fire on the rising edge of the combined
+//! STAT line, which reproduces the "STAT blocking" behavior games rely on.
 //!
 //! Rendering is per scanline: the whole line is drawn when mode 3 ends,
 //! using register values at that moment. That handles nearly every game,
 //! including mid-frame scroll and window effects done from HBlank or LYC
-//! interrupts. Not modeled yet: variable mode 3 length (sprite/scroll
-//! penalties), mid-scanline register changes, VRAM/OAM access blocking,
-//! the LY=153 quirk, and the blank first frame after enabling the LCD.
+//! interrupts. Not modeled yet: mid-scanline register changes, VRAM/OAM
+//! access blocking, the LY=153 quirk, and the blank first frame after
+//! enabling the LCD.
 
 use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 use tessera_cpu::sm83::irq;
@@ -25,8 +25,15 @@ use crate::{SCREEN_H, SCREEN_W};
 
 const DOTS_PER_LINE: u32 = 456;
 const MODE2_END: u32 = 80;
+/// Where mode 3 ends with no scroll, window or sprites.
 const MODE3_END: u32 = MODE2_END + 172;
 const VBLANK_START: u8 = 144;
+/// Where the dot counter starts when the LCD is switched on. Starting at 3
+/// puts the CPU's accesses 3 dots into each 4-dot step of a line, where
+/// Mooneye's `intr_2_mode0_timing_sprites` says they fall.
+const LCD_ON_DOT: u32 = 3;
+/// LY reads the next line this many dots before the line ends.
+const LY_EARLY: u32 = 4;
 const LINES: u8 = 154;
 const MAX_SPRITES_PER_LINE: usize = 10;
 
@@ -114,6 +121,8 @@ pub struct Ppu {
     mode: Mode,
     /// Position within the current line, 0..456.
     dot: u32,
+    /// Where mode 3 ends on this line (`mode3_length`).
+    mode3_end: u32,
     /// Internal window line counter: only advances on lines where the
     /// window was actually drawn.
     window_line: u8,
@@ -154,6 +163,7 @@ impl Ppu {
             wx: 0,
             mode: Mode::OamScan,
             dot: 0,
+            mode3_end: MODE3_END,
             window_line: 0,
             stat_line: false,
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
@@ -211,7 +221,7 @@ impl Ppu {
         while cycles > 0 {
             let boundary = match self.mode {
                 Mode::OamScan => MODE2_END,
-                Mode::Drawing => MODE3_END,
+                Mode::Drawing => self.mode3_end,
                 Mode::HBlank | Mode::VBlank => DOTS_PER_LINE,
             };
             let step = (boundary - self.dot).min(cycles as u32);
@@ -224,11 +234,83 @@ impl Ppu {
         irqs
     }
 
+    /// LY as the CPU reads it: the next line's number from `LY_EARLY` dots
+    /// before the line ends (Mooneye's `hblank_ly_scx_timing`).
+    fn ly_read(&self) -> u8 {
+        if !self.lcd_on() || self.dot < DOTS_PER_LINE - LY_EARLY {
+            return self.ly;
+        }
+        if self.ly + 1 == LINES { 0 } else { self.ly + 1 }
+    }
+
+    /// Whether the window starts on the current line.
+    fn window_on_line(&self) -> bool {
+        let shown = if self.cgb { true } else { self.lcdc & LCDC_BG_ON != 0 };
+        shown && self.lcdc & LCDC_WIN_ON != 0 && self.ly >= self.wy && self.wx <= 166
+    }
+
+    /// OAM X of the first 10 sprites in OAM order that overlap the current
+    /// line, as OAM scan finds them.
+    fn line_sprite_xs(&self) -> Vec<u8> {
+        let height: i32 = if self.lcdc & LCDC_OBJ_TALL != 0 { 16 } else { 8 };
+        (0..40)
+            .filter(|&i| {
+                let y = self.oam[i * 4] as i32 - 16;
+                (y..y + height).contains(&(self.ly as i32))
+            })
+            .take(MAX_SPRITES_PER_LINE)
+            .map(|i| self.oam[i * 4 + 1])
+            .collect()
+    }
+
+    /// Mode 3's length on the current line (Pan Docs' rules): 172 dots, plus
+    /// the fine scroll the fetcher discards (SCX mod 8), 6 if the window
+    /// starts, and 6 per sprite, plus (5 - the sprite's offset into its
+    /// background or window tile) for the first sprite in each tile.
+    fn mode3_length(&self) -> u32 {
+        let mut dots = 172 + (self.scx & 7) as u32;
+        let window = self.window_on_line();
+        if window {
+            dots += 6;
+        }
+        if self.lcdc & LCDC_OBJ_ON == 0 {
+            return dots;
+        }
+        let mut xs = self.line_sprite_xs();
+        xs.sort_unstable();
+        // Tiles already waited on: background tiles 0-20 by bit, then the
+        // window's from bit 32.
+        let mut seen = 0u64;
+        for x in xs {
+            if x >= 168 {
+                continue; // Off the right edge: never fetched.
+            }
+            let screen_x = x as i32 - 8;
+            let in_window = window && screen_x >= self.wx as i32 - 7;
+            let (tile, offset) = if in_window {
+                let wx = screen_x - (self.wx as i32 - 7);
+                (32 + wx / 8, wx % 8)
+            } else {
+                let bx = screen_x + (self.scx & 7) as i32;
+                (bx.div_euclid(8) + 1, bx.rem_euclid(8))
+            };
+            dots += 6;
+            if seen & 1 << tile == 0 {
+                seen |= 1 << tile;
+                dots += (5 - offset).max(0) as u32;
+            }
+        }
+        dots
+    }
+
     /// Handle reaching the end of the current mode.
     fn advance(&mut self) -> u8 {
         let mut irqs = 0;
         match self.mode {
-            Mode::OamScan => self.mode = Mode::Drawing,
+            Mode::OamScan => {
+                self.mode = Mode::Drawing;
+                self.mode3_end = MODE2_END + self.mode3_length();
+            }
             Mode::Drawing => {
                 if self.cgb {
                     self.render_line_cgb();
@@ -279,7 +361,7 @@ impl Ppu {
             }
             0xFF42 => self.scy,
             0xFF43 => self.scx,
-            0xFF44 => self.ly,
+            0xFF44 => self.ly_read(),
             0xFF45 => self.lyc,
             0xFF47 => self.bgp,
             0xFF48 => self.obp0,
@@ -318,7 +400,7 @@ impl Ppu {
                     self.frame_ready = true;
                 } else if !was_on && self.lcd_on() {
                     self.ly = 0;
-                    self.dot = 0;
+                    self.dot = LCD_ON_DOT;
                     self.window_line = 0;
                     self.mode = Mode::OamScan;
                 }
@@ -576,6 +658,7 @@ impl Ppu {
         }
         w.u32(self.dot);
         w.bool(self.stat_line);
+        w.u32(self.mode3_end);
     }
 
     /// `version` 4 states are from before CGB support: one VRAM bank.
@@ -618,8 +701,14 @@ impl Ppu {
             _ => Mode::Drawing,
         };
         self.window_line = r.u8()?;
-        self.dot = r.u32()?;
+        self.dot = r.u32()?.min(DOTS_PER_LINE - 1);
         self.stat_line = r.bool()?;
+        // Version 7 added mode 3's length.
+        let end = if version >= 7 { r.u32()? } else { MODE3_END };
+        self.mode3_end = end.clamp(MODE3_END, DOTS_PER_LINE - 1);
+        if self.mode == Mode::Drawing {
+            self.mode3_end = self.mode3_end.max(self.dot);
+        }
         Ok(())
     }
 }
