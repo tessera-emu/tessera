@@ -14,8 +14,9 @@ addition, marked `TESSERA PATCH` in the source:
 
 Why the scale policy: Slint scales by the density alone (`dpi / 160`), so a
 1080p handheld at 360 dpi gets 2.25× and an 853×480 logical screen, smaller
-than the 1280×720 the screens are designed for. Tessera caps the scale so
-the logical screen stays at least that size (`tessera_app::handheld_scale`).
+than the 1280×720 the screens are designed for. Tessera scales the 1280×720
+design to fill the screen instead (`tessera_app::screen_scale`), as it does
+on desktop.
 
 Why the input filter: on desktop the app reads raw physical keys (and, later, multi-touch)
 through Slint's winit hook. The Android backend has no such hook; it handles

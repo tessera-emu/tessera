@@ -1635,6 +1635,7 @@ fn glyphs_for(name: &str) -> &'static str {
 /// Input, menus and screen changes. Runs every few milliseconds.
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
     apply_window_settings(st, ui);
+    fit_window_scale(st, ui);
     let size = ui.window().size().to_logical(ui.window().scale_factor());
     skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(TV as f64));
     // The 4:3 sizes, on a small 4:3 screen.
@@ -3293,14 +3294,40 @@ fn small_four_three((w, h): (f32, f32)) -> bool {
     w >= h && w <= 800.0 && w < h * 1.45
 }
 
-/// The scale factor for an Android screen: the density's (`dpi / 160`), but
-/// no more than keeps the screen at least 1280×720 logical pixels, the size
-/// the design lays the screens out for (its handheld boards are 1920×1080 at
-/// 1.5×). A 1080p handheld at 360 dpi gets 1.5 rather than 2.25. Never
-/// below 1, so a small screen doesn't get smaller text than a desktop's.
-pub fn handheld_scale(density: f32, width: u32, height: u32) -> f32 {
+/// The scale factor for a screen or window of `width` × `height` physical
+/// pixels, on every device: the design's 1280×720 logical pixels scaled up
+/// to fill it, so every screen looks the same on a phone, a 4K monitor or a
+/// TV. A 1080p screen gets 1.5, 4K gets 3, an ultrawide 2560×1080 gets 1.5
+/// (and the extra width), a 960×540 window 0.75. The OS's own scale
+/// (Windows' display scale, Android's density) doesn't count. Never below
+/// 0.75, where text gets too small; and a small 4:3 screen (640×480) keeps
+/// 1, taking `Theme.compact`'s tighter sizes instead.
+pub fn screen_scale(width: u32, height: u32) -> f32 {
+    if small_four_three((width as f32, height as f32)) {
+        return 1.0;
+    }
     let (long, short) = (width.max(height) as f32, width.min(height) as f32);
-    density.min(long / 1280.0).min(short / 720.0).max(1.0)
+    (long / 1280.0).min(short / 720.0).max(0.75)
+}
+
+/// Scale a desktop window's screens to it ([`screen_scale`]). The winit
+/// backend takes its scale from the OS; this replaces it whenever the window
+/// changes size or moves to another monitor. Android sets it through the
+/// backend's scale policy instead.
+fn fit_window_scale(st: &State, ui: &ComponentInstance) {
+    if st.window.is_none() {
+        return;
+    }
+    let window = ui.window();
+    let size = window.size();
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let scale = screen_scale(size.width, size.height);
+    if (window.scale_factor() - scale).abs() > 0.001 {
+        window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        window.dispatch_event(slint::platform::WindowEvent::Resized { size: size.to_logical(scale) });
+    }
 }
 
 /// Keep the skin's FPS counter current while it's on and a game plays;
@@ -6588,16 +6615,25 @@ mod tests {
     }
 
     #[test]
-    fn handheld_screens_keep_the_design_size() {
-        // The Retroid Pocket 5: 1080p at 360 dpi.
-        assert_eq!(handheld_scale(2.25, 1920, 1080), 1.5);
-        assert_eq!(handheld_scale(2.25, 1080, 1920), 1.5);
-        // A phone: 2400×1080 at 2.75.
-        assert_eq!(handheld_scale(2.75, 2400, 1080), 1.5);
-        // A low-density screen keeps its density.
-        assert_eq!(handheld_scale(1.0, 1920, 1080), 1.0);
-        // A small screen doesn't go below 1.
-        assert_eq!(handheld_scale(1.5, 960, 540), 1.0);
+    fn screens_scale_the_design_to_fit() {
+        // The Retroid Pocket 5 and a 1080p monitor: 1080p, upright or not.
+        assert_eq!(screen_scale(1920, 1080), 1.5);
+        assert_eq!(screen_scale(1080, 1920), 1.5);
+        // A phone, and an ultrawide: the height decides, the rest is width.
+        assert_eq!(screen_scale(2400, 1080), 1.5);
+        assert_eq!(screen_scale(2560, 1080), 1.5);
+        // 1440p and 4K.
+        assert_eq!(screen_scale(2560, 1440), 2.0);
+        assert_eq!(screen_scale(3840, 2160), 3.0);
+        // A 4:3 screen: the width decides.
+        assert_eq!(screen_scale(1600, 1200), 1.25);
+        // Smaller than the design: scaled down, but never below 0.75.
+        assert_eq!(screen_scale(960, 540), 0.75);
+        assert_eq!(screen_scale(1024, 768), 0.8);
+        assert_eq!(screen_scale(640, 360), 0.75);
+        // A small 4:3 screen keeps 1 and takes the compact sizes.
+        assert_eq!(screen_scale(640, 480), 1.0);
+        assert_eq!(screen_scale(800, 600), 1.0);
     }
 
     #[test]
