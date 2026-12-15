@@ -36,6 +36,9 @@ pub(crate) struct Memory {
     hdma_dst: u16,
     hdma_left: u8,
     hdma_active: bool,
+    /// CPU clocks the CPU must sit out for HDMA and GDMA copies (see
+    /// `take_cpu_stall`).
+    cpu_stall: u64,
     /// Backing store for I/O registers without dedicated logic yet.
     io: [u8; 0x80],
     pub hram: [u8; 0x7F],
@@ -76,6 +79,7 @@ impl Memory {
             hdma_dst: 0,
             hdma_left: 0x7F,
             hdma_active: false,
+            cpu_stall: 0,
             io: [0; 0x80],
             hram: [0; 0x7F],
             ie: 0,
@@ -200,8 +204,17 @@ impl Memory {
         }
     }
 
-    /// Move one 16-byte block of an HDMA or GDMA into VRAM.
+    /// CPU clocks to sit out for HDMA and GDMA copies since the last call.
+    /// The run loop spends them after the current instruction.
+    pub fn take_cpu_stall(&mut self) -> u64 {
+        std::mem::take(&mut self.cpu_stall)
+    }
+
+    /// Move one 16-byte block of an HDMA or GDMA into VRAM. The CPU is
+    /// stopped meanwhile: 8 M-cycles in normal speed, and the same real
+    /// time (16 M-cycles) in double speed. The copy itself happens at once.
     fn hdma_block(&mut self) {
+        self.cpu_stall += if self.double_speed { 64 } else { 32 };
         for _ in 0..16 {
             let v = self.peek8(self.hdma_src as u64);
             let at = self.ppu.vram_bank as usize * 0x2000 + (self.hdma_dst & 0x1FFF) as usize;
@@ -614,6 +627,7 @@ mod tests {
         m.write8(0xFF55, 0x01); // GDMA, 2 blocks
         assert_eq!((m.read8(0x8100), m.read8(0x811F), m.read8(0x8120)), (0, 0x1F, 0));
         assert_eq!(m.read8(0xFF55), 0xFF, "done");
+        assert_eq!(m.take_cpu_stall(), 2 * 32, "8 M-cycles per block");
 
         m.write8(0xFF51, 0xC0);
         m.write8(0xFF52, 0x20);
@@ -624,6 +638,7 @@ mod tests {
         m.tick(crate::CYCLES_PER_LINE);
         assert_eq!((m.read8(0x8200), m.read8(0x8210)), (0x20, 0));
         assert_eq!(m.read8(0xFF55), 0x00);
+        assert_eq!(m.take_cpu_stall(), 32, "one block per HBlank");
         m.tick(crate::CYCLES_PER_LINE);
         assert_eq!(m.read8(0x8210), 0x30);
         assert_eq!(m.read8(0xFF55), 0xFF);
