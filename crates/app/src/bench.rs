@@ -1,6 +1,6 @@
 //! A fixed, hands-off run that measures the app: frame times on the
-//! systems, the library, Settings, a game and the pause menu, and the
-//! process's memory after each. It plays itself with injected button
+//! systems, the library, Settings, a game, the pause menu and Home, and
+//! the process's memory after each. It plays itself with injected button
 //! presses, on a made-up library of Game Boy files it writes once, with a
 //! fresh config, so runs compare across builds and machines.
 //!
@@ -62,13 +62,17 @@ const PLAYING: i32 = 1;
 const PAUSED: i32 = 2;
 const SETTINGS: i32 = 3;
 const SYSTEMS: i32 = 4;
+const HOME: i32 = 6;
 
 const SCRIPT: &[Step] = &[
     Step::Scan,
-    // A first run opens on all the games (the library was empty): back
-    // out to the systems.
+    // A first run opens on all the games (the library was empty): B goes
+    // back to Home, and RB steps along the top bar to the systems.
     Step::Wait(ms(500)),
-    Step::TapUnless(SYSTEMS, "Pad:East"),
+    Step::TapUnless(HOME, "Pad:East"),
+    Step::Screen(HOME, "Home"),
+    Step::Wait(ms(500)),
+    Step::Tap("Pad:RightShoulder"),
     Step::Screen(SYSTEMS, "the systems"),
     Step::WarmUp(ms(3000)),
     Step::Measure { name: "systems, still", time: ms(2000), press: Press::Nothing },
@@ -81,10 +85,11 @@ const SCRIPT: &[Step] = &[
     Step::Screen(LIBRARY, "the library"),
     Step::Wait(ms(1000)),
     Step::Measure { name: "library, scrolling", time: ms(6000), press: Press::Hold("Pad:DPadDown") },
+    // The triggers jump by letter (the bumpers step along the top bar).
     Step::Measure {
         name: "library, letters",
         time: ms(3000),
-        press: Press::Taps(&["Pad:RightShoulder"], ms(300)),
+        press: Press::Taps(&["Pad:RightTrigger"], ms(300)),
     },
     Step::Tap("Pad:Start"),
     Step::Screen(SETTINGS, "Settings"),
@@ -109,6 +114,24 @@ const SCRIPT: &[Step] = &[
         time: ms(3000),
         press: Press::Taps(&["Pad:DPadDown", "Pad:DPadUp"], ms(300)),
     },
+    // Back to the game and pause again, so the caret is on Resume; Up wraps
+    // to the last item, Quit to library. LB then steps to Home, which now
+    // shows the game just played.
+    Step::Tap("Pad:Guide"),
+    Step::Screen(PLAYING, "the game again"),
+    Step::Wait(ms(500)),
+    Step::Tap("Pad:Guide"),
+    Step::Screen(PAUSED, "the pause menu"),
+    Step::Wait(ms(500)),
+    Step::Tap("Pad:DPadUp"),
+    Step::Wait(ms(300)),
+    Step::Tap("Pad:South"),
+    Step::Screen(LIBRARY, "the library"),
+    Step::Wait(ms(500)),
+    Step::Tap("Pad:LeftShoulder"),
+    Step::Screen(HOME, "Home"),
+    Step::Wait(ms(1000)),
+    Step::Measure { name: "home", time: ms(3000), press: Press::Nothing },
 ];
 
 /// One phase's samples.
@@ -611,8 +634,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut b = Bench::new(dir.path(), 20);
         let mut now = Instant::now();
+        // A first run opens on all the games.
         let mut screen = LIBRARY;
         let mut taps = Vec::new();
+        let mut menu_item = 0;
         for _ in 0..20_000 {
             now += ms(4);
             let t = b.tick(now, screen, true);
@@ -621,26 +646,56 @@ mod tests {
             }
             b.before_draw(now);
             b.after_draw(now + ms(1));
+            if b.measuring {
+                continue;
+            }
             for c in t.codes {
-                if !c.starts_with("Pad:DPad") && c != "Pad:RightShoulder" {
-                    taps.push(c.clone());
-                    screen = match (screen, c.as_str()) {
-                        (LIBRARY, "Pad:East") => SYSTEMS,
-                        (SYSTEMS, "Pad:South") => LIBRARY,
-                        (LIBRARY, "Pad:Start") => SETTINGS,
-                        (SETTINGS, "Pad:East") => LIBRARY,
-                        (LIBRARY, "Pad:South") => PLAYING,
-                        (PLAYING, "Pad:Guide") => PAUSED,
-                        (s, _) => s,
-                    };
-                }
+                taps.push(c.clone());
+                screen = match (screen, c.as_str()) {
+                    (LIBRARY, "Pad:East") => HOME,
+                    (HOME, "Pad:RightShoulder") => SYSTEMS,
+                    (SYSTEMS, "Pad:South") => LIBRARY,
+                    (LIBRARY, "Pad:Start") => SETTINGS,
+                    (SETTINGS, "Pad:East") => LIBRARY,
+                    (LIBRARY, "Pad:South") => PLAYING,
+                    (PLAYING, "Pad:Guide") => {
+                        menu_item = 0;
+                        PAUSED
+                    }
+                    (PAUSED, "Pad:Guide") => PLAYING,
+                    (PAUSED, "Pad:DPadUp") => {
+                        // Resume, Picture, Reset, Quit: Up wraps to Quit.
+                        menu_item = (menu_item + 3) % 4;
+                        PAUSED
+                    }
+                    (PAUSED, "Pad:South") if menu_item == 3 => LIBRARY,
+                    (LIBRARY, "Pad:LeftShoulder") => HOME,
+                    (s, _) => s,
+                };
             }
         }
-        assert_eq!(taps, ["Pad:East", "Pad:South", "Pad:Start", "Pad:East", "Pad:South", "Pad:Guide"]);
-        assert!(b.failed.is_none());
+        assert_eq!(
+            taps,
+            [
+                "Pad:East",
+                "Pad:RightShoulder",
+                "Pad:South",
+                "Pad:Start",
+                "Pad:East",
+                "Pad:South",
+                "Pad:Guide",
+                "Pad:Guide",
+                "Pad:Guide",
+                "Pad:DPadUp",
+                "Pad:South",
+                "Pad:LeftShoulder"
+            ]
+        );
+        assert!(b.failed.is_none(), "{:?}", b.failed);
         let report = b.report();
-        assert_eq!(report.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| Phase")).count(), 7);
+        assert_eq!(report.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| Phase")).count(), 8);
         assert!(report.contains("| playing |"), "{report}");
+        assert!(report.contains("| home |"), "{report}");
     }
 
     #[test]
@@ -657,7 +712,7 @@ mod tests {
             }
         }
         assert!(done);
-        assert!(b.report().contains("Stopped early: the systems didn't show"));
+        assert!(b.report().contains("Stopped early: Home didn't show"));
     }
 
     #[test]

@@ -32,15 +32,17 @@ frontends/android/bench.ps1 -Games 3000
 ```
 
 On Android the app is started with `files/bench` under
-`/sdcard/Android/data/io.github.tessera_emu.tessera/` holding the number of
-games; the file is used up, and the results go to the log. Everywhere they
+`/sdcard/Android/data/<app id>/` (Tessera Dev's,
+`io.github.tessera_emu.tessera.dev`, unless `TESSERA_CHANNEL` says
+otherwise) holding the number of games; the file is used up, and the results go to the log. Everywhere they
 are also kept in `bench/results-<games>.md` in the data folder, next to the
 made-up games.
 
 ## What it does
 
-After the library is listed and every game read, it draws the systems
-screen for 3 s unmeasured (phones keep the GPU slow until it has work), then
+After the library is listed and every game read, it goes from all the
+games back to Home (B) and along the top bar to the systems (RB), draws
+them for 3 s unmeasured (phones keep the GPU slow until it has work), then
 measures these phases, drawing every frame throughout:
 
 | Phase | What happens |
@@ -48,10 +50,15 @@ measures these phases, drawing every frame throughout:
 | systems, still | The systems screen, 2 s, nothing pressed |
 | systems, moving | Right and Left in turn, every 0.4 s, for 3 s |
 | library, scrolling | The first system's games, Down held for 6 s |
-| library, letters | R1 (next letter) every 0.3 s, for 3 s |
+| library, letters | R2 (next letter) every 0.3 s, for 3 s |
 | settings | Settings, Down Down Up Up every 0.25 s, for 3 s |
 | playing | A made-up game for 10 s: its program keeps the CPU busy and moves the background every line, so a real game costs no more |
 | pause menu | Down and Up in turn, every 0.3 s, for 3 s |
+| home | Quit to the library, LB to Home, which shows the game just played: 3 s, nothing pressed |
+
+Until 2026-12-15 the letters were R1; since the one TV layout (#63) the
+bumpers step along the top bar and the triggers jump by letter. The home
+phase is new then too.
 
 The columns:
 
@@ -178,3 +185,81 @@ the list's re-centering when its height changes, the mosaic's repeater
 (20 tiles written out cost the same), the cards' clipping, and rounded
 tiles. On the Retroid even cards without a mosaic draw no faster, so its
 6 ms is the rest of the screen.
+
+### 2026-12-15, on e1185a1 with the benchmark following the TV layout
+
+The same machines, release builds, after the one TV layout (#63) and its
+home screen. Desktop:
+
+20 games (first frame 0.4 s, library listed and read 0.6 s):
+
+| Phase | fps | Late | Draw p50 | p95 | p99 | Max | Game p50 | p99 | Tick p99 | Max | Memory |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| systems, still | 60.5 | 0 | 1.71 ms | 1.84 ms | 1.96 ms | 2.04 ms | - | - | 0.11 ms | 0.11 ms | 457 MB |
+| systems, moving | 60.0 | 0 | 1.50 ms | 2.18 ms | 6.67 ms | 6.88 ms | - | - | 0.12 ms | 0.14 ms | 458 MB |
+| library, scrolling | 60.7 | 0 | 1.83 ms | 2.24 ms | 2.39 ms | 8.93 ms | - | - | 0.12 ms | 0.15 ms | 465 MB |
+| library, letters | 60.3 | 0 | 1.75 ms | 2.11 ms | 2.46 ms | 2.58 ms | - | - | 0.07 ms | 0.10 ms | 465 MB |
+| settings | 61.7 | 0 | 1.10 ms | 3.66 ms | 4.38 ms | 4.56 ms | - | - | 0.20 ms | 0.26 ms | 465 MB |
+| playing | 60.0 | 1 | 0.78 ms | 0.89 ms | 1.12 ms | 1.44 ms | 0.63 ms | 0.86 ms | 0.13 ms | 0.53 ms | 469 MB |
+| pause menu | 61.7 | 0 | 0.92 ms | 1.46 ms | 1.97 ms | 2.06 ms | - | - | 0.09 ms | 0.14 ms | 469 MB |
+| home | 61.7 | 0 | 1.39 ms | 1.81 ms | 2.09 ms | 2.72 ms | - | - | 0.11 ms | 0.47 ms | 476 MB |
+
+3,000 games (first frame 0.4 s, library listed and read 5.1 s):
+
+| Phase | fps | Late | Draw p50 | p95 | p99 | Max | Game p50 | p99 | Tick p99 | Max | Memory |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| systems, still | 61.0 | 0 | 1.53 ms | 1.79 ms | 2.16 ms | 4.12 ms | - | - | 1.35 ms | 1.37 ms | 477 MB |
+| systems, moving | 60.0 | 0 | 1.48 ms | 2.13 ms | 6.14 ms | 6.26 ms | - | - | 2.32 ms | 2.37 ms | 478 MB |
+| library, scrolling | 59.3 | 0 | 2.00 ms | 10.19 ms | 11.41 ms | 13.34 ms | - | - | 0.10 ms | 0.16 ms | 485 MB |
+| library, letters | 56.7 | 19 | 2.18 ms | 22.72 ms | 25.33 ms | 28.55 ms | - | - | 0.12 ms | 0.16 ms | 492 MB |
+| settings | 61.7 | 0 | 1.11 ms | 3.68 ms | 4.88 ms | 5.02 ms | - | - | 0.21 ms | 0.27 ms | 492 MB |
+| playing | 60.0 | 1 | 0.79 ms | 0.90 ms | 1.11 ms | 1.25 ms | 0.63 ms | 0.87 ms | 0.10 ms | 0.17 ms | 493 MB |
+| pause menu | 61.7 | 0 | 0.91 ms | 1.42 ms | 1.74 ms | 2.02 ms | - | - | 0.08 ms | 0.17 ms | 493 MB |
+| home | 61.7 | 0 | 1.48 ms | 1.67 ms | 1.89 ms | 1.92 ms | - | - | 1.02 ms | 1.15 ms | 502 MB |
+
+Retroid Pocket 5, 20 games (first frame 0.2 s, library listed and read 0.2 s):
+
+| Phase | fps | Late | Draw p50 | p95 | p99 | Max | Game p50 | p99 | Tick p99 | Max | Memory |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| systems, still | 60.0 | 0 | 9.82 ms | 10.75 ms | 10.88 ms | 11.01 ms | - | - | 0.38 ms | 0.38 ms | 132 MB |
+| systems, moving | 60.3 | 0 | 9.78 ms | 10.70 ms | 20.86 ms | 20.89 ms | - | - | 0.39 ms | 12.28 ms | 133 MB |
+| library, scrolling | 60.0 | 1 | 5.42 ms | 6.61 ms | 7.02 ms | 35.79 ms | - | - | 0.13 ms | 0.19 ms | 138 MB |
+| library, letters | 60.0 | 0 | 5.43 ms | 5.75 ms | 5.90 ms | 5.96 ms | - | - | 0.13 ms | 3.70 ms | 138 MB |
+| settings | 60.3 | 1 | 6.92 ms | 12.34 ms | 15.08 ms | 15.50 ms | - | - | 0.58 ms | 0.84 ms | 137 MB |
+| playing | 60.1 | 0 | 3.43 ms | 3.96 ms | 4.28 ms | 5.72 ms | 3.09 ms | 3.78 ms | 0.21 ms | 0.29 ms | 138 MB |
+| pause menu | 60.7 | 0 | 4.71 ms | 6.66 ms | 9.18 ms | 9.87 ms | - | - | 0.24 ms | 0.32 ms | 139 MB |
+| home | 60.7 | 0 | 6.15 ms | 6.91 ms | 7.98 ms | 8.57 ms | - | - | 0.43 ms | 4.39 ms | 137 MB |
+
+3,000 games (first frame 0.2 s, library listed and read 0.2 s):
+
+| Phase | fps | Late | Draw p50 | p95 | p99 | Max | Game p50 | p99 | Tick p99 | Max | Memory |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| systems, still | 60.0 | 0 | 3.21 ms | 11.21 ms | 11.42 ms | 11.64 ms | - | - | 7.81 ms | 7.97 ms | 146 MB |
+| systems, moving | 60.3 | 0 | 3.20 ms | 3.90 ms | 7.69 ms | 7.90 ms | - | - | 3.73 ms | 12.76 ms | 146 MB |
+| library, scrolling | 60.0 | 1 | 7.22 ms | 14.04 ms | 14.22 ms | 28.33 ms | - | - | 0.13 ms | 0.16 ms | 152 MB |
+| library, letters | 56.7 | 9 | 7.29 ms | 19.99 ms | 21.42 ms | 21.63 ms | - | - | 0.15 ms | 3.85 ms | 152 MB |
+| settings | 60.3 | 1 | 7.04 ms | 12.50 ms | 14.75 ms | 14.85 ms | - | - | 0.50 ms | 0.63 ms | 152 MB |
+| playing | 60.1 | 0 | 3.46 ms | 3.98 ms | 4.23 ms | 5.03 ms | 3.13 ms | 3.67 ms | 0.21 ms | 0.26 ms | 152 MB |
+| pause menu | 60.7 | 0 | 4.94 ms | 6.63 ms | 8.12 ms | 8.60 ms | - | - | 0.23 ms | 0.44 ms | 153 MB |
+| home | 61.0 | 0 | 5.99 ms | 6.77 ms | 8.37 ms | 11.14 ms | - | - | 5.59 ms | 5.90 ms | 147 MB |
+
+**What they show**, against the 2026-12-12 run:
+
+- Playing on the Retroid: 3.1 ms a frame for the emulation and game pass
+  (3.8 ms before), inside the 5 ms budget; on the desktop 0.6 ms, as
+  before.
+- Home, new: 6 ms a frame on the Retroid and 1.4-1.5 ms on the desktop,
+  no late frames. With 3,000 games its input tick reaches 5.6 ms on the
+  Retroid (1 ms on the desktop) against 0.4 ms with 20: like the systems
+  screen's (7.8 ms there), work that grows with the library runs while
+  nothing is pressed.
+- Scrolling 20 games on the Retroid is steadier: 6.6 ms at the 95th
+  percentile, against 17.5 ms.
+- Settings on the Retroid: 6.9 ms a frame and 1 late frame, against 8 ms
+  and 8-9.
+- Letter jumps in a 3,000-game library still cost a late frame each, as
+  before: 9 in 3 s on the Retroid, 19 on the desktop.
+- The desktop's first scan of 3,000 games took 5.1 s this time, against
+  0.5 s: the made-up games were written on 2026-12-12 and that run read
+  them minutes later, this one from disk. The Retroid's took 0.2 s, as
+  before.
