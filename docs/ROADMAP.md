@@ -73,9 +73,10 @@ battery saves, state slots, rewind and fast-forward working from hotkeys.
 Needed before the app is worth polishing: games without sound or saves
 don't feel finished.
 
-- [x] APU: 2 pulse channels with sweep and envelope, wave channel, noise channel, frame sequencer clocked from DIV, length/sweep/power-off quirks, output capacitor high-pass
+- [x] APU: 2 pulse channels with sweep and envelope, wave channel, noise channel, frame sequencer clocked from DIV, length/sweep/power-off quirks (the DMG's; the Color's are below), output capacitor high-pass
 - [~] Synthesis: event-stepped channels, each sample the exact average over its time slice (box filter). A windowed-sinc band-limited synthesizer can replace it if aliasing is audible on high notes
-- [ ] Wave-RAM access glitches and envelope "zombie mode" (needed for full `dmg_sound` passes)
+- [ ] Wave-RAM access glitches and envelope "zombie mode" (needed for full `dmg_sound` passes: `09`, `10` and `12` fail, as of 2026-12-14)
+- [ ] The Color's APU differences: length counters and registers across power-off (`cgb_sound` `08` and `11` fail; `09` and `12` are the wave-RAM item above)
 - [x] MBC2, MBC3 + real-time clock (runs on emulated time; `.sav` uses the VBA-M/BGB/mGBA 48-byte clock block and catches up on real time since the save), MBC30, MBC5 + rumble (wired to gamepad motors)
 - [x] MBC1 multicart detection
 - [x] Any header checksum loads (only the boot ROM checks it, as on hardware), and dumps with an old copier's 512-byte header in front load too (2026-12-11)
@@ -251,6 +252,7 @@ set aside until there's a device to test on.
 - [x] PPU: variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing,
   and mid-line register changes, drawn by catching up to the current column (2026-12-14)
 - [ ] PPU: a cycle-exact pixel FIFO, if a game turns out to need one (Mealybug Tearoom's tests would show it)
+- [ ] DMG: the OAM corruption bug (16-bit increments and decrements of an address in OAM during mode 2 scramble it). Few games trigger it; Blargg's `oam_bug` passes 3 of 9
 - [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
 - [x] Timer: TIMA overflow reload delay (2026-12-14)
 - [ ] Super Game Boy borders and palettes (stretch)
@@ -262,6 +264,12 @@ set aside until there's a device to test on.
 **Exit criteria:** all listed test ROMs pass, and a compatibility list of
 50+ popular GB/GBC titles plays without known issues, on desktop and
 Android.
+
+- [x] The listed test ROMs pass (2026-12-14)
+- [ ] The compatibility list. A start, 2026-12-14: 17 games ran headless on desktop for 25 seconds each, through the
+  real DMG and CGB boot ROMs, with no lockups and screens that looked right: 6 original games (also with the
+  Game Boy Color palette, 5 of them) and 6 Color games, including Alone in the Dark's HDMA-heavy title. They
+  still need real play, and the Retroid
 
 ---
 

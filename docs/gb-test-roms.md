@@ -66,6 +66,6 @@ As of 2026-12-14:
 | Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 28 of 28 | |
 | Mooneye `acceptance` | 66 of 66 | |
 
-What still fails is outside the roadmap's Phase 4 list: the wave channel's
-behavior while it plays, and the OAM corruption bug, which few games
-trigger.
+What still fails is on the [roadmap](ROADMAP.md) as open items: wave-RAM
+access while the wave channel plays and the Color's APU differences (Phase
+2), and the OAM corruption bug, which few games trigger (Phase 4).
