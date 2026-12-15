@@ -198,6 +198,11 @@ impl GameBoy {
         self.cpu.locked
     }
 
+    /// The CPU registers. Mooneye's test ROMs leave their result in them.
+    pub fn cpu_registers(&self) -> &tessera_cpu::sm83::Registers {
+        &self.cpu.regs
+    }
+
     /// Everything written to the serial port so far. Blargg-style test ROMs
     /// report their results here.
     pub fn serial_output(&self) -> &[u8] {

@@ -1,9 +1,9 @@
 //! Runs the Game Boy test-ROM suites headlessly (docs/gb-test-roms.md).
-//! Results are read from the serial port (Blargg's `cpu_instrs` and
-//! `instr_timing` print "Passed"; Mooneye's ROMs send 3 5 8 13 21 34, or six
-//! 0x42 on failure), from the signature block in cartridge RAM at 0xA000
-//! (`dmg_sound`, `mem_timing-2`), or from the screen (`halt_bug`,
-//! `interrupt_time`). Screenshot tests (`dmg-acid2`,
+//! Results are read from the CPU registers (Mooneye's ROMs leave 3 5 8 13
+//! 21 34 in B to L, or six 0x42 on failure), the serial port (Blargg's
+//! `cpu_instrs` and `instr_timing` print "Passed"), the signature block in
+//! cartridge RAM at 0xA000 (`dmg_sound`, `mem_timing-2`), or the screen
+//! (`halt_bug`, `interrupt_time`). Screenshot tests (`dmg-acid2`,
 //! `cgb-acid2`) are compared with a reference PNG of the same name beside
 //! the ROM.
 //!
@@ -32,9 +32,10 @@ const MAX_FRAMES: usize = 60 * 120;
 /// Mooneye's ROMs finish in a few seconds.
 const MOONEYE_FRAMES: usize = 60 * 20;
 
-/// What Mooneye's ROMs send over serial when they pass.
+/// Mooneye's ROMs pass with these in B, C, D, E, H and L (and send them
+/// over serial).
 const MOONEYE_PASSED: [u8; 6] = [3, 5, 8, 13, 21, 34];
-/// And when they fail.
+/// And fail with these.
 const MOONEYE_FAILED: [u8; 6] = [0x42; 6];
 
 fn rom_dir() -> PathBuf {
@@ -221,14 +222,39 @@ fn screen_result(gb: &GameBoy) -> Option<Result<(), String>> {
 }
 
 /// Run a ROM that reports through serial, cartridge RAM or the screen.
+/// With `TESSERA_SCREENSHOT_OUT` set, the screen of each failing ROM is
+/// saved there (Mooneye's show the registers they checked).
 fn run(path: &Path) -> Result<(), String> {
     let cart = Cartridge::from_bytes(std::fs::read(path).unwrap()).map_err(|e| format!("bad cartridge: {e}"))?;
     let mut gb = GameBoy::new(Some(cart));
+    let result = outcome(&mut gb, path);
+    if result.is_err()
+        && let Ok(out) = std::env::var("TESSERA_SCREENSHOT_OUT")
+    {
+        // Let the ROM finish drawing.
+        for _ in 0..30 {
+            gb.run_frame(&InputState::default());
+        }
+        write_png(&format!("{out}/{}.png", path.file_stem().unwrap().to_string_lossy()), &gb.framebuffer().pixels);
+    }
+    result
+}
+
+fn outcome(gb: &mut GameBoy, path: &Path) -> Result<(), String> {
     let input = InputState::default();
     let mooneye = path.to_string_lossy().replace('\\', "/").contains("/mooneye/");
     let frames = if mooneye { MOONEYE_FRAMES } else { MAX_FRAMES };
     for _ in 0..frames {
         gb.run_frame(&input);
+        // Mooneye's result, in B C D E H L once it has finished.
+        let r = gb.cpu_registers();
+        let regs = [r.b, r.c, r.d, r.e, r.h, r.l];
+        if regs == MOONEYE_PASSED {
+            return Ok(());
+        }
+        if regs == MOONEYE_FAILED {
+            return Err("failed (Mooneye)".into());
+        }
         let serial = gb.serial_output();
         if serial.windows(6).any(|w| w == MOONEYE_PASSED) {
             return Ok(());
@@ -247,20 +273,17 @@ fn run(path: &Path) -> Result<(), String> {
             }
             return Err(String::from_utf8_lossy(gb.serial_output()).into_owned());
         }
-        if let Some((code, text)) = ram_result(&gb) {
+        if let Some((code, text)) = ram_result(gb) {
             return if code == 0 { Ok(()) } else { Err(format!("result {code}\n{text}")) };
         }
-        if let Some(result) = screen_result(&gb) {
+        if let Some(result) = screen_result(gb) {
             return result;
         }
         if let Some(e) = gb.cpu_error() {
             return Err(format!("CPU locked: {e:?}\nserial: {out}"));
         }
     }
-    if let Ok(out) = std::env::var("TESSERA_SCREENSHOT_OUT") {
-        write_png(&format!("{out}/{}.png", path.file_stem().unwrap().to_string_lossy()), &gb.framebuffer().pixels);
-    }
-    Err(format!("timed out after {frames} frames\nserial: {}", String::from_utf8_lossy(gb.serial_output())))
+    Err(format!("timed out after {frames} frames\nserial: {:02X?}", gb.serial_output()))
 }
 
 #[test]

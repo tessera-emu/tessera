@@ -28,6 +28,9 @@ pub struct Timer {
     /// Falling edges of counter bit 12 (DIV bit 4) not yet passed on to the
     /// APU, which clocks its frame sequencer from them.
     apu_events: u32,
+    /// Falling edges of counter bits 8 and 3 (the serial clock, normal and
+    /// the Color's fast) not yet taken.
+    serial_edges: (u32, u32),
     /// Where `TIMA` is in an overflow.
     reload: Reload,
     /// CGB double speed (the counter runs at CPU speed).
@@ -90,11 +93,9 @@ impl Timer {
             }
             let before = self.signal();
             let mask = if self.double_speed { APU_BIT_DOUBLE } else { APU_BIT };
-            let apu_bit = self.counter & mask != 0;
+            let old = self.counter;
             self.counter = self.counter.wrapping_add(4);
-            if apu_bit && self.counter & mask == 0 {
-                self.apu_events += 1;
-            }
+            self.count_edges(old, self.counter, mask);
             if before && !self.signal() {
                 self.increment_tima();
             }
@@ -102,9 +103,29 @@ impl Timer {
         irq
     }
 
+    /// Note the falling edges the APU and serial port clock from as the
+    /// counter goes from `old` to `new`.
+    fn count_edges(&mut self, old: u16, new: u16, apu_bit: u16) {
+        let fell = old & !new;
+        if fell & apu_bit != 0 {
+            self.apu_events += 1;
+        }
+        if fell & 1 << 8 != 0 {
+            self.serial_edges.0 += 1;
+        }
+        if fell & 1 << 3 != 0 {
+            self.serial_edges.1 += 1;
+        }
+    }
+
     /// Frame-sequencer clocks for the APU since the last call.
     pub fn take_apu_events(&mut self) -> u32 {
         std::mem::take(&mut self.apu_events)
+    }
+
+    /// Serial clock edges since the last call: (8192 Hz, 262144 Hz).
+    pub fn take_serial_edges(&mut self) -> (u32, u32) {
+        std::mem::take(&mut self.serial_edges)
     }
 
     pub fn read(&self, addr: u16) -> u8 {
@@ -120,9 +141,8 @@ impl Timer {
         let before = self.signal();
         match addr {
             0xFF04 => {
-                if self.counter & APU_BIT != 0 {
-                    self.apu_events += 1;
-                }
+                let mask = if self.double_speed { APU_BIT_DOUBLE } else { APU_BIT };
+                self.count_edges(self.counter, 0, mask);
                 self.counter = 0;
             }
             0xFF05 => match self.reload {

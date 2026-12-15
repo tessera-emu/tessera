@@ -16,8 +16,6 @@ blargg/oam_bug/rom_singles/4-scanline_timing.gb
 blargg/oam_bug/rom_singles/5-timing_bug.gb
 blargg/oam_bug/rom_singles/7-timing_effect.gb
 blargg/oam_bug/rom_singles/8-instr_effect.gb
-mooneye/acceptance/bits/unused_hwio-GS.gb
-mooneye/acceptance/boot_hwio-dmgABCmgb.gb
 mooneye/acceptance/ppu/hblank_ly_scx_timing-GS.gb
 mooneye/acceptance/ppu/intr_2_mode0_timing_sprites.gb
 mooneye/acceptance/ppu/intr_2_oam_ok_timing.gb
@@ -25,4 +23,3 @@ mooneye/acceptance/ppu/lcdon_timing-GS.gb
 mooneye/acceptance/ppu/lcdon_write_timing-GS.gb
 mooneye/acceptance/ppu/stat_lyc_onoff.gb
 mooneye/acceptance/ppu/vblank_stat_intr-GS.gb
-mooneye/acceptance/serial/boot_sclk_align-dmgABCmgb.gb

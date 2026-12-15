@@ -49,6 +49,8 @@ pub(crate) struct Memory {
     pub joypad: u8,
     /// Bytes the game sent over the link cable. Test ROMs print results here.
     pub serial_out: Vec<u8>,
+    /// Bits left in a serial transfer on the internal clock (0: none).
+    serial_bits: u8,
     /// Total T-cycles elapsed; mirrors the scheduler's clock.
     pub cycle: u64,
     /// Boot ROM overlaid on 0x0000-0x00FF until the game writes 0xFF50.
@@ -79,9 +81,11 @@ impl Memory {
             ie: 0,
             iflag: 0xE1,
             timer: Timer::post_boot(),
-            joyp_select: 0x30,
+            // Both rows selected, as the boot ROM leaves P1 (it reads 0xCF).
+            joyp_select: 0x00,
             joypad: 0,
             serial_out: Vec::new(),
+            serial_bits: 0,
             cycle: 0,
             boot_rom: None,
             boot_mapped: false,
@@ -134,6 +138,7 @@ impl Memory {
         if self.timer.tick(cycles) {
             self.request_interrupt(irq::TIMER);
         }
+        self.serial_clock();
         // Everything else runs on real time, which double speed halves.
         let real = if self.double_speed {
             let t = cycles + self.half_cycle;
@@ -171,6 +176,27 @@ impl Memory {
         let cycles = std::mem::take(&mut self.apu_pending);
         if cycles > 0 {
             self.apu.tick(cycles, 0);
+        }
+    }
+
+    /// Shift a running serial transfer by the clock edges since the last
+    /// call: 8192 Hz, or 262144 Hz with the Color's fast clock (SC bit 1).
+    /// Both come from the counter DIV is part of, so they line up with it
+    /// (Mooneye's `boot_sclk_align`).
+    fn serial_clock(&mut self) {
+        let (slow, fast) = self.timer.take_serial_edges();
+        if self.serial_bits == 0 {
+            return;
+        }
+        let edges = if self.cgb && self.io[0x02] & 0x02 != 0 { fast } else { slow };
+        for _ in 0..edges {
+            self.io[0x01] = self.io[0x01] << 1 | 1;
+            self.serial_bits -= 1;
+            if self.serial_bits == 0 {
+                self.io[0x02] &= 0x7F;
+                self.request_interrupt(irq::SERIAL);
+                return;
+            }
         }
     }
 
@@ -277,6 +303,7 @@ impl Memory {
         w.u8(dma.index);
         w.u8(dma.start_in);
         w.u16(dma.start_source);
+        w.u8(self.serial_bits);
     }
 
     /// `version` 4 states are from before CGB support.
@@ -329,6 +356,7 @@ impl Memory {
             dma.index = r.u8()?.min(0x9F);
             dma.start_in = r.u8()?.min(2);
             dma.start_source = r.u16()?;
+            self.serial_bits = r.u8()?.min(8);
         }
         Ok(())
     }
@@ -385,6 +413,8 @@ impl Bus for Memory {
             0xFEA0..=0xFEFF => 0xFF,
             0xFF00 => self.read_joyp(),
             0xFF02 => self.io[0x02] | 0x7E,
+            // Unused on every model.
+            0xFF03 | 0xFF08..=0xFF0E => 0xFF,
             0xFF04..=0xFF07 => self.timer.read(a),
             0xFF0F => self.iflag | 0xE0,
             0xFF10..=0xFF3F => self.apu.read(a),
@@ -425,16 +455,15 @@ impl Bus for Memory {
             0xFEA0..=0xFEFF => {}
             0xFF00 => self.joyp_select = value & 0x30,
             0xFF02 => {
-                // Transfer requested with the internal clock. With no link
-                // partner the transfer "completes" instantly; the byte is
-                // captured and the received byte reads 0xFF.
+                // A transfer on the internal clock shifts a bit out at each
+                // serial clock edge (serial_clock). The byte is captured as
+                // it starts; with no link partner, 1s shift in.
+                self.io[0x02] = value;
                 if value & 0x81 == 0x81 {
                     self.serial_out.push(self.io[0x01]);
-                    self.io[0x01] = 0xFF;
-                    self.io[0x02] = value & 0x7F;
-                    self.request_interrupt(irq::SERIAL);
+                    self.serial_bits = 8;
                 } else {
-                    self.io[0x02] = value;
+                    self.serial_bits = 0;
                 }
             }
             0xFF04..=0xFF07 => {
@@ -502,7 +531,13 @@ mod tests {
         m.write8(0xFF01, b'P');
         m.write8(0xFF02, 0x81);
         assert_eq!(m.serial_out, b"P");
+        // 8 bits at 8192 Hz: 4096 clocks, give or take where the clock is.
+        m.tick(4096 - 512);
+        assert_eq!(m.read8(0xFF02) & 0x80, 0x80);
+        assert_eq!(m.read8(0xFF0F) & irq::SERIAL, 0);
+        m.tick(512);
         assert_eq!(m.read8(0xFF02) & 0x80, 0);
+        assert_eq!(m.read8(0xFF01), 0xFF);
         assert_eq!(m.read8(0xFF0F) & irq::SERIAL, irq::SERIAL);
     }
 
