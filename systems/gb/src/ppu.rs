@@ -14,9 +14,11 @@
 //! Rendering is per scanline: the whole line is drawn when mode 3 ends,
 //! using register values at that moment. That handles nearly every game,
 //! including mid-frame scroll and window effects done from HBlank or LYC
-//! interrupts. Not modeled yet: mid-scanline register changes, VRAM/OAM
-//! access blocking, the LY=153 quirk, and the blank first frame after
-//! enabling the LCD.
+//! interrupts. Not modeled yet: mid-scanline register changes, the LY=153
+//! quirk, and the blank first frame after enabling the LCD.
+//!
+//! The CPU is kept out of VRAM and OAM while the PPU uses them, to the dot
+//! (`vram_read_blocked` and the rest).
 
 use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 use tessera_cpu::sm83::irq;
@@ -123,6 +125,8 @@ pub struct Ppu {
     dot: u32,
     /// Where mode 3 ends on this line (`mode3_length`).
     mode3_end: u32,
+    /// The first line after the LCD was switched on, which has no OAM scan.
+    first_line: bool,
     /// Internal window line counter: only advances on lines where the
     /// window was actually drawn.
     window_line: u8,
@@ -164,6 +168,7 @@ impl Ppu {
             mode: Mode::OamScan,
             dot: 0,
             mode3_end: MODE3_END,
+            first_line: false,
             window_line: 0,
             stat_line: false,
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
@@ -194,6 +199,57 @@ impl Ppu {
     /// The VRAM byte the CPU sees at `addr` (0x8000-0x9FFF).
     pub fn vram_index(&self, addr: u16) -> usize {
         self.vram_bank as usize * 0x2000 + (addr - 0x8000) as usize
+    }
+
+    /// Where the CPU can't reach VRAM and OAM (blocked reads give 0xFF and
+    /// blocked writes are lost), as Mooneye's `lcdon_timing` and
+    /// `lcdon_write_timing` map it. The first line after the LCD is switched
+    /// on has no OAM scan, so nothing is blocked before its mode 3.
+    ///
+    /// VRAM reads: mode 3, and the last 4 dots of the scan before it.
+    pub fn vram_read_blocked(&self) -> bool {
+        self.vram_write_blocked() || (self.scanning() && self.dot >= MODE2_END - 4)
+    }
+
+    /// VRAM writes: mode 3.
+    pub fn vram_write_blocked(&self) -> bool {
+        self.lcd_on() && self.mode == Mode::Drawing
+    }
+
+    /// OAM reads: the scan, mode 3, and the last 4 dots of a line whose
+    /// next line scans (as LY changes).
+    pub fn oam_read_blocked(&self) -> bool {
+        let next_scan = self.lcd_on()
+            && self.mode == Mode::HBlank
+            && self.ly + 1 < VBLANK_START
+            && self.dot >= DOTS_PER_LINE - LY_EARLY;
+        self.vram_write_blocked() || self.scanning() || next_scan
+    }
+
+    /// OAM writes: the scan but its last 4 dots, and mode 3.
+    pub fn oam_write_blocked(&self) -> bool {
+        self.vram_write_blocked() || (self.scanning() && self.dot < MODE2_END - 4)
+    }
+
+    /// In a line's OAM scan, with the LCD on.
+    fn scanning(&self) -> bool {
+        self.lcd_on() && self.mode == Mode::OamScan && !self.first_line
+    }
+
+    /// STAT's mode bits. The first line after the LCD is switched on reads
+    /// mode 0 where its scan would be (Mooneye's `lcdon_timing`).
+    fn stat_mode(&self) -> u8 {
+        match self.mode {
+            _ if !self.lcd_on() => 0,
+            Mode::OamScan if self.first_line => 0,
+            mode => mode as u8,
+        }
+    }
+
+    /// STAT's LY=LYC bit, which reads 0 while LY changes (the last 4 dots
+    /// of a line).
+    fn coincidence(&self) -> bool {
+        self.ly == self.lyc && !(self.lcd_on() && self.dot >= DOTS_PER_LINE - LY_EARLY)
     }
 
     pub fn lcd_on(&self) -> bool {
@@ -323,6 +379,7 @@ impl Ppu {
             Mode::HBlank | Mode::VBlank => {
                 self.dot = 0;
                 self.ly += 1;
+                self.first_line = false;
                 if self.ly == VBLANK_START {
                     self.mode = Mode::VBlank;
                     self.frame_ready = true;
@@ -341,11 +398,14 @@ impl Ppu {
 
     /// Recompute the STAT interrupt line; request STAT on a rising edge.
     fn update_stat_line(&mut self) -> u8 {
+        // The mode 2 source also fires as line 144 starts, with VBlank
+        // (Mooneye's `vblank_stat_intr`).
+        let oam = (self.mode == Mode::OamScan && !self.first_line) || (self.ly == VBLANK_START && self.dot == 0);
         let line = self.lcd_on()
             && ((self.stat & STAT_LYC != 0 && self.ly == self.lyc)
                 || (self.stat & STAT_HBLANK != 0 && self.mode == Mode::HBlank)
                 || (self.stat & STAT_VBLANK != 0 && self.mode == Mode::VBlank)
-                || (self.stat & STAT_OAM != 0 && self.mode == Mode::OamScan));
+                || (self.stat & STAT_OAM != 0 && oam));
         let rising = line && !self.stat_line;
         self.stat_line = line;
         if rising { irq::STAT } else { 0 }
@@ -354,11 +414,7 @@ impl Ppu {
     pub fn read(&self, addr: u16) -> u8 {
         match addr {
             0xFF40 => self.lcdc,
-            0xFF41 => {
-                let mode = if self.lcd_on() { self.mode as u8 } else { 0 };
-                let coincidence = ((self.ly == self.lyc) as u8) << 2;
-                0x80 | self.stat | coincidence | mode
-            }
+            0xFF41 => 0x80 | self.stat | (self.coincidence() as u8) << 2 | self.stat_mode(),
             0xFF42 => self.scy,
             0xFF43 => self.scx,
             0xFF44 => self.ly_read(),
@@ -403,6 +459,7 @@ impl Ppu {
                     self.dot = LCD_ON_DOT;
                     self.window_line = 0;
                     self.mode = Mode::OamScan;
+                    self.first_line = true;
                 }
             }
             0xFF41 => self.stat = value & 0x78,
@@ -659,6 +716,7 @@ impl Ppu {
         w.u32(self.dot);
         w.bool(self.stat_line);
         w.u32(self.mode3_end);
+        w.bool(self.first_line);
     }
 
     /// `version` 4 states are from before CGB support: one VRAM bank.
@@ -706,6 +764,7 @@ impl Ppu {
         // Version 7 added mode 3's length.
         let end = if version >= 7 { r.u32()? } else { MODE3_END };
         self.mode3_end = end.clamp(MODE3_END, DOTS_PER_LINE - 1);
+        self.first_line = version >= 7 && r.bool()?;
         if self.mode == Mode::Drawing {
             self.mode3_end = self.mode3_end.max(self.dot);
         }

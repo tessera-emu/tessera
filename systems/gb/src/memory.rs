@@ -406,9 +406,10 @@ impl Bus for Memory {
         }
         match a {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => self.cart.as_ref().map_or(0xFF, |c| c.read(a)),
+            0x8000..=0x9FFF if self.ppu.vram_read_blocked() => 0xFF,
             0x8000..=0x9FFF => self.ppu.vram[self.ppu.vram_index(a)],
             0xC000..=0xFDFF => self.wram[self.wram_index(a)], // 0xE000 up: echo RAM
-            0xFE00..=0xFE9F if self.oam_dma.active => 0xFF,
+            0xFE00..=0xFE9F if self.oam_dma.active || self.ppu.oam_read_blocked() => 0xFF,
             0xFE00..=0xFE9F => self.ppu.oam[(a - 0xFE00) as usize],
             0xFEA0..=0xFEFF => 0xFF,
             0xFF00 => self.read_joyp(),
@@ -442,6 +443,7 @@ impl Bus for Memory {
                     c.write(a, value)
                 }
             }
+            0x8000..=0x9FFF if self.ppu.vram_write_blocked() => {}
             0x8000..=0x9FFF => {
                 let at = self.ppu.vram_index(a);
                 self.ppu.vram[at] = value;
@@ -450,7 +452,7 @@ impl Bus for Memory {
                 let at = self.wram_index(a);
                 self.wram[at] = value;
             }
-            0xFE00..=0xFE9F if self.oam_dma.active => {}
+            0xFE00..=0xFE9F if self.oam_dma.active || self.ppu.oam_write_blocked() => {}
             0xFE00..=0xFE9F => self.ppu.oam[(a - 0xFE00) as usize] = value,
             0xFEA0..=0xFEFF => {}
             0xFF00 => self.joyp_select = value & 0x30,
@@ -630,6 +632,8 @@ mod tests {
     #[test]
     fn oam_dma_copies_160_bytes() {
         let mut m = Memory::new(None);
+        // LCD off, so the PPU doesn't block OAM.
+        m.write8(0xFF40, 0);
         for i in 0..0xA0 {
             m.write8(0xC100 + i, i as u8);
         }
