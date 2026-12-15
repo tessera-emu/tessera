@@ -243,12 +243,16 @@ set aside until there's a device to test on.
 ## Phase 4: Game Boy Color & accuracy
 
 - [x] GBC: double-speed mode, VRAM/WRAM banking, color palettes, HDMA/GDMA, CGB tile attributes and priority, color-correction option (on by default). Color games run in CGB mode; original games as on a DMG (2026-12-11)
-- [ ] GBC: the CGB boot ROM (`cgb_boot.bin`) when installed
-- [ ] GBC: original games colorized the way the Color does (its per-title palettes), as a screen palette choice
-- [ ] GBC: HDMA and GDMA stall the CPU as on hardware (they copy at once now), and the other CGB timing differences
-- [ ] PPU: pixel FIFO with variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing
-- [ ] CPU: memory accesses on M-cycle boundaries (`mem_timing`)
-- [ ] Timer: TIMA overflow reload delay
+- [x] GBC: the CGB boot ROM (`cgb_boot.bin`) when installed (2026-12-14)
+- [x] GBC: original games colorized the way the Color does (its per-title palettes), as a screen palette choice.
+  Needs `cgb_boot.bin`, which picks the colors (2026-12-14)
+- [x] GBC: HDMA and GDMA stall the CPU as on hardware (2026-12-14)
+- [ ] GBC: the other CGB timing differences (Mooneye's CGB-only `misc` tests don't run yet)
+- [x] PPU: variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing,
+  and mid-line register changes, drawn by catching up to the current column (2026-12-14)
+- [ ] PPU: a cycle-exact pixel FIFO, if a game turns out to need one (Mealybug Tearoom's tests would show it)
+- [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
+- [x] Timer: TIMA overflow reload delay (2026-12-14)
 - [ ] Super Game Boy borders and palettes (stretch)
 - [x] Test-ROM suites downloaded and run, with a published pass/fail table:
   Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset.

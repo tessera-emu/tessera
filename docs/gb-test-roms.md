@@ -59,13 +59,13 @@ As of 2026-12-14:
 | Blargg `instr_timing` | 1 of 1 | |
 | Blargg `halt_bug` | 1 of 1 | |
 | Blargg `interrupt_time` | 1 of 1 | |
-| Blargg `mem_timing`, `mem_timing-2` | 0 of 8 | Memory accesses aren't on M-cycle boundaries yet |
+| Blargg `mem_timing`, `mem_timing-2` | 8 of 8 | |
 | Blargg `dmg_sound` | 9 of 13 | Wave channel reads and writes while it's playing |
 | Blargg `cgb_sound` | 8 of 13 | The same, and the length counters and registers across power-off |
-| Blargg `oam_bug` | 2 of 9 | The DMG's OAM corruption bug isn't emulated |
+| Blargg `oam_bug` | 3 of 9 | The DMG's OAM corruption bug isn't emulated |
 | Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 28 of 28 | |
-| Mooneye `acceptance` | 31 of 66 | Instruction timing (`call`, `ret`, `jp`, `push`, `pop`, `rst` and others), OAM DMA timing, PPU mode and LCD-on timing, TIMA reload, DIV and I/O registers after the boot ROM, unused I/O bits, and `ie_push` |
+| Mooneye `acceptance` | 66 of 66 | |
 
-Most of what fails is listed in Phase 4 of the [roadmap](ROADMAP.md): memory
-accesses on M-cycle boundaries, the pixel FIFO and PPU timing, OAM DMA
-timing and the TIMA reload delay.
+What still fails is outside the roadmap's Phase 4 list: the wave channel's
+behavior while it plays, and the OAM corruption bug, which few games
+trigger.

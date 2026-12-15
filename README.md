@@ -133,8 +133,10 @@ folder's `dats` folder or alongside the games: a game the DAT lists by
 its SHA-1 gets the DAT's name. Each game is read once, in the
 background, and what was found is kept until the file changes.
 
-The Game Boy boot ROM (`dmg_boot.bin` or `gb_bios.bin`) is optional and
-plays the startup logo.
+The Game Boy boot ROMs are optional. `dmg_boot.bin` (or `gb_bios.bin`)
+plays the startup logo before original games, and `cgb_boot.bin` before
+Color games. `cgb_boot.bin` also gives original games the colors a Game
+Boy Color picks for them: choose the Game Boy Color screen palette.
 
 ## Targets
 
