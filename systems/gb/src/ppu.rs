@@ -292,6 +292,98 @@ impl Ppu {
         self.lcd_on() && self.mode == Mode::OamScan && !self.first_line
     }
 
+    /// The DMG's OAM corruption bug: an M-cycle in which the CPU reads OAM
+    /// (`read`), or writes it or puts an OAM address on the bus from its
+    /// increment/decrement unit (otherwise), during the OAM scan scrambles
+    /// the rows around the one the scan reads then, a row of 8 bytes per
+    /// M-cycle. Only the pattern depends on what the CPU did, not the
+    /// address or the value. The patterns are SameBoy's, from hardware (Pan
+    /// Docs describes the write one and a simpler read one); reads differ
+    /// between DMG revisions, and these are the DMG-CPU B's.
+    pub fn oam_bug(&mut self, read: bool) {
+        if !self.scanning() {
+            return;
+        }
+        // The scan reads row 1 in the first M-cycle (row 0, objects 0 and
+        // 1, is never corrupted) and row 20, past the end, in the last.
+        let row = (self.dot / 4) as usize + 1;
+        if row >= 20 {
+            return;
+        }
+        if read { self.oam_bug_read(row * 8) } else { self.oam_bug_write(row * 8) }
+    }
+
+    /// The 16-bit word `i` words from byte `at` of OAM.
+    fn oam_word(&self, at: usize, i: isize) -> u16 {
+        let a = at.wrapping_add_signed(2 * i);
+        u16::from_le_bytes([self.oam[a], self.oam[a + 1]])
+    }
+
+    fn set_oam_word(&mut self, at: usize, i: isize, v: u16) {
+        let a = at.wrapping_add_signed(2 * i);
+        self.oam[a..a + 2].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// Copy the 8-byte row at byte `from` to byte `to`.
+    fn copy_oam_row(&mut self, from: usize, to: usize) {
+        self.oam.copy_within(from..from + 8, to);
+    }
+
+    /// A write (or an increment): the row at byte `r` gets a scrambled
+    /// first word and the preceding row's other three.
+    fn oam_bug_write(&mut self, r: usize) {
+        let w = |i| self.oam_word(r, i);
+        let (a, b, c) = (w(0), w(-4), w(-2));
+        self.set_oam_word(r, 0, ((a ^ c) & (b ^ c)) ^ c);
+        self.oam.copy_within(r - 6..r, r + 2);
+    }
+
+    /// A read: the preceding row is scrambled, how depending on where the
+    /// row is, and copied over this one (and, for some rows, the ones
+    /// before it).
+    fn oam_bug_read(&mut self, r: usize) {
+        let w = |s: &Self, i| s.oam_word(r, i);
+        match r & 0x18 {
+            0x10 => {
+                if r < 0x98 {
+                    let (a, b, c, d) = (w(self, -8), w(self, -4), w(self, 0), w(self, -2));
+                    self.set_oam_word(r, -4, (b & (a | c | d)) | (a & c & d));
+                    self.copy_oam_row(r - 8, r - 16);
+                }
+            }
+            0x00 => {
+                if r < 0x98 {
+                    let v = if r == 0x40 {
+                        // SameBoy's DMG that reads zeros where others vary.
+                        let (b, c, d, e) = (w(self, 0), w(self, -2), w(self, -3), w(self, -4));
+                        let (f, g, h) = (w(self, -7), w(self, -8), w(self, -16));
+                        (e & (h | g | (!d & f) | c | b)) | (c & g & h)
+                    } else {
+                        let (a, b, c, d, e) = (w(self, 0), w(self, -2), w(self, -4), w(self, -8), w(self, -16));
+                        match r {
+                            0x20 => (c & (a | b | d | e)) | (a & b & d & e),
+                            0x60 => (c & (a | b | d | e)) | (b & d & e),
+                            _ => c | (a & b & d & e),
+                        }
+                    };
+                    self.set_oam_word(r, -4, v);
+                    self.copy_oam_row(r - 8, r - 16);
+                    self.copy_oam_row(r - 8, r - 32);
+                }
+            }
+            _ => {
+                let (a, b, c) = (w(self, 0), w(self, -4), w(self, -2));
+                let v = b | (a & c);
+                self.set_oam_word(r, -4, v);
+                self.set_oam_word(r, 0, v);
+            }
+        }
+        self.copy_oam_row(r - 8, r);
+        if r == 0x80 {
+            self.copy_oam_row(r, 0);
+        }
+    }
+
     /// STAT's mode bits. The first line after the LCD is switched on reads
     /// mode 0 where its scan would be (Mooneye's `lcdon_timing`).
     fn stat_mode(&self) -> u8 {

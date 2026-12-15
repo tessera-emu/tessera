@@ -91,6 +91,13 @@ const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Toggle,
         default: "true",
     },
+    SettingDef {
+        key: "model",
+        label: "Hardware",
+        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game on the original, as if a Color game that also works there were put in one. Changing it restarts the game.",
+        kind: SettingKind::Choice(&[("auto", "Automatic"), ("dmg", "Original Game Boy")]),
+        default: "auto",
+    },
 ];
 
 const DMG_BOOT: &str = "dmg_boot.bin";
@@ -163,6 +170,10 @@ pub struct GameBoy {
     rumble: f32,
     /// The Color's screen look for Color games; kept across resets.
     color_correction: bool,
+    /// Run every game on an original Game Boy (the `model` setting's
+    /// "dmg"), as a DMG runs Color games that also work on it; else Color
+    /// games on a Color. Kept across resets.
+    dmg_only: bool,
 }
 
 impl GameBoy {
@@ -186,6 +197,7 @@ impl GameBoy {
             use_boot_rom: true,
             rumble: 0.0,
             color_correction: true,
+            dmg_only: false,
         };
         if cgb {
             gb.power_on_cgb();
@@ -197,7 +209,7 @@ impl GameBoy {
     /// Game Boy Color choice, the colors the Color's boot ROM picks.
     fn update_colors(&mut self) {
         self.mem.ppu.set_shades(self.shades());
-        let original = self.mem.cart.as_ref().is_some_and(|c| !c.header.is_color());
+        let original = self.mem.cart.is_some() && !self.mem.cgb;
         let colors = if self.colorize && original { self.boot_colors() } else { None };
         self.mem.ppu.set_boot_colors(colors);
     }
@@ -319,7 +331,7 @@ impl System for GameBoy {
         }
         self.mem.joypad = pad;
         // An MBC7's tilt sensor follows the right stick, or the left one
-        // while the right is centred.
+        // while the right is centered.
         if let Some(cart) = self.mem.cart.as_mut().filter(|c| c.has_tilt()) {
             let (x, y) = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
             cart.set_tilt(x, y);
@@ -419,7 +431,8 @@ impl System for GameBoy {
         self.dmg_boot = old.dmg_boot;
         self.cgb_boot = old.cgb_boot;
         self.color_correction = old.color_correction;
-        let cgb = cart.as_ref().is_some_and(|c| c.header.is_color());
+        self.dmg_only = old.dmg_only;
+        let cgb = cart.as_ref().is_some_and(|c| c.header.is_color()) && !self.dmg_only;
         // Original games get the DMG's boot ROM and Color games the
         // Color's; without one, a game starts as its boot ROM leaves things.
         let boot = if cgb { &self.cgb_boot } else { &self.dmg_boot };
@@ -542,6 +555,19 @@ impl System for GameBoy {
             }
             "boot_rom" => {
                 self.use_boot_rom = value == "true";
+                Ok(())
+            }
+            "model" => {
+                let dmg_only = match value {
+                    "auto" => false,
+                    "dmg" => true,
+                    _ => return Err(format!("unknown model {value:?}")),
+                };
+                // Other hardware is a power cycle.
+                if dmg_only != self.dmg_only {
+                    self.dmg_only = dmg_only;
+                    self.reset();
+                }
                 Ok(())
             }
             "color_correction" => {
@@ -820,6 +846,22 @@ mod tests {
         assert_eq!(top_left(&mut gb), [0xFF, 0, 0, 0xFF], "background palette 0, color 0");
         gb.apply_setting("palette", "gray").unwrap();
         assert_ne!(top_left(&mut gb), [0xFF, 0, 0, 0xFF]);
+    }
+
+    #[test]
+    fn model_setting_runs_color_games_on_an_original_game_boy() {
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x143] = 0x80;
+        let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()));
+        assert!(gb.is_color());
+        gb.apply_setting("model", "dmg").unwrap();
+        assert!(!gb.is_color(), "restarted as a DMG");
+        assert_eq!(gb.cpu.regs.a, 0x01, "with the DMG's registers");
+        gb.reset();
+        assert!(!gb.is_color(), "kept across resets");
+        gb.apply_setting("model", "auto").unwrap();
+        assert!(gb.is_color());
+        assert!(gb.apply_setting("model", "gba").is_err());
     }
 
     #[test]

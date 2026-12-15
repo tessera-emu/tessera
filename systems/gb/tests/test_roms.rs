@@ -4,8 +4,8 @@
 //! `cpu_instrs` and `instr_timing` print "Passed"), the signature block in
 //! cartridge RAM at 0xA000 (`dmg_sound`, `mem_timing-2`), or the screen
 //! (`halt_bug`, `interrupt_time`). Screenshot tests (`dmg-acid2`,
-//! `cgb-acid2`) are compared with a reference PNG of the same name beside
-//! the ROM.
+//! `cgb-acid2`, Mealybug Tearoom's) are compared with a reference PNG: the
+//! one of the same name beside the ROM, or Mealybug's in `expected/`.
 //!
 //! Test ROMs are not redistributed with Tessera, and they run locally, not
 //! in CI. `tools/fetch-gb-test-roms.sh` puts them under `test-roms/gb/`;
@@ -77,16 +77,38 @@ fn applies(rel: &str) -> bool {
     }
 }
 
+/// The screenshot a ROM should end on: the PNG of the same name beside it
+/// (acid2), or for Mealybug Tearoom's ROMs, the DMG's in `expected/`
+/// (DMG-CPU B's where it differs from the earlier DMGs, else DMG-blob's).
+fn reference_path(rom: &Path) -> Option<PathBuf> {
+    let beside = rom.with_extension("png");
+    if beside.exists() {
+        return Some(beside);
+    }
+    let name = rom.with_extension("png").file_name()?.to_owned();
+    let expected = rom.parent()?.join("expected");
+    ["DMG-CPU B", "DMG-blob"].iter().map(|model| expected.join(model).join(&name)).find(|p| p.exists())
+}
+
+/// Whether a ROM is from Mealybug Tearoom (all screenshot tests).
+fn mealybug(rel: &str) -> bool {
+    rel.starts_with("mealybug/")
+}
+
 /// The ROMs under the test folder, by their path in it (with `/`).
+/// Mealybug Tearoom's ROMs with only CGB screenshots test a Color running
+/// an original game, which Tessera runs as a DMG instead: they don't run.
 fn roms(screenshots: bool) -> Vec<(String, PathBuf)> {
     let dir = rom_dir();
     let mut found = Vec::new();
     find_roms(&dir, &mut found);
     let mut roms: Vec<(String, PathBuf)> = found
         .into_iter()
-        .filter(|p| p.with_extension("png").exists() == screenshots)
         .map(|p| (p.strip_prefix(&dir).unwrap_or(&p).to_string_lossy().replace('\\', "/"), p))
-        .filter(|(rel, _)| applies(rel))
+        .filter(|(rel, p)| {
+            let has_reference = reference_path(p).is_some();
+            applies(rel) && has_reference == screenshots && (has_reference || !mealybug(rel))
+        })
         .collect();
     roms.sort();
     roms
@@ -140,8 +162,9 @@ fn grade(results: Vec<(String, Result<(), String>)>) {
     let mut new_failures = Vec::new();
     let mut now_pass = Vec::new();
     for (name, result) in &results {
-        let suite = name.split('/').take(2).collect::<Vec<_>>().join("/");
-        let suite = suite.trim_end_matches(".gbc").trim_end_matches(".gb").to_string();
+        // By folder, two deep: blargg/cpu_instrs, mooneye/acceptance, mealybug.
+        let folders: Vec<&str> = name.split('/').collect();
+        let suite = folders[..(folders.len() - 1).min(2)].join("/");
         let counts = per_suite.entry(suite).or_default();
         counts.1 += 1;
         match result {
@@ -221,12 +244,19 @@ fn screen_result(gb: &GameBoy) -> Option<Result<(), String>> {
     }
 }
 
+/// The hardware a ROM tests. Blargg's `oam_bug` ROMs are marked as Color
+/// games too, but the bug is the original Game Boy's: they run on one.
+fn model(path: &Path) -> &'static str {
+    if path.to_string_lossy().replace('\\', "/").contains("/oam_bug/") { "dmg" } else { "auto" }
+}
+
 /// Run a ROM that reports through serial, cartridge RAM or the screen.
 /// With `TESSERA_SCREENSHOT_OUT` set, the screen of each failing ROM is
 /// saved there (Mooneye's show the registers they checked).
 fn run(path: &Path) -> Result<(), String> {
     let cart = Cartridge::from_bytes(std::fs::read(path).unwrap()).map_err(|e| format!("bad cartridge: {e}"))?;
     let mut gb = GameBoy::new(Some(cart));
+    gb.apply_setting("model", model(path)).unwrap();
     let result = outcome(&mut gb, path);
     if result.is_err()
         && let Ok(out) = std::env::var("TESSERA_SCREENSHOT_OUT")
@@ -283,7 +313,7 @@ fn outcome(gb: &mut GameBoy, path: &Path) -> Result<(), String> {
             return Err(format!("CPU locked: {e:?}\nserial: {out}"));
         }
     }
-    Err(format!("timed out after {frames} frames\nserial: {:02X?}", gb.serial_output()))
+    Err(format!("timed out after {frames} frames at PC {:04X}\nserial: {:02X?}", gb.cpu_registers().pc, gb.serial_output()))
 }
 
 #[test]
@@ -311,7 +341,7 @@ fn reference(path: &Path) -> Option<Vec<[u8; 3]>> {
 /// with color correction off, at the Color's 5 bits per channel; DMG ones
 /// in the gray palette the references use.
 fn screenshot(rom: &Path) -> Result<(), String> {
-    let want = reference(&rom.with_extension("png")).ok_or("no reference PNG")?;
+    let want = reference(&reference_path(rom).ok_or("no reference PNG")?).ok_or("unreadable reference PNG")?;
     let cart = Cartridge::from_bytes(std::fs::read(rom).unwrap()).map_err(|e| format!("bad cartridge: {e}"))?;
     let mut gb = GameBoy::new(Some(cart));
     gb.apply_setting("color_correction", "false").unwrap();

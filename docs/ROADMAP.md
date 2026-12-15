@@ -251,8 +251,8 @@ set aside until there's a device to test on.
 - [ ] GBC: the other CGB timing differences (Mooneye's CGB-only `misc` tests don't run yet)
 - [x] PPU: variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing,
   and mid-line register changes, drawn by catching up to the current column (2026-12-14)
-- [ ] PPU: a cycle-exact pixel FIFO, if a game turns out to need one (Mealybug Tearoom's tests would show it)
-- [ ] DMG: the OAM corruption bug (16-bit increments and decrements of an address in OAM during mode 2 scramble it). Few games trigger it; Blargg's `oam_bug` passes 3 of 9
+- [ ] PPU: a cycle-exact pixel FIFO. Mealybug Tearoom's tests (mid-line register changes, pixel by pixel) pass 1 of 24 with drawing in spans
+- [x] DMG: the OAM corruption bug (reads, writes and 16-bit increments of an address in OAM during mode 2 scramble it), with SameBoy's patterns, and a `model` setting to run any game on an original Game Boy. Blargg's `oam_bug` passes 8 of 9; the ninth overflows its own text buffer (docs/gb-test-roms.md) (2026-12-14)
 - [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
 - [x] Timer: TIMA overflow reload delay (2026-12-14)
 - [ ] Super Game Boy borders and palettes (stretch)

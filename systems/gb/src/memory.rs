@@ -11,6 +11,12 @@ use crate::cartridge::Cartridge;
 use crate::ppu::Ppu;
 use crate::timer::Timer;
 
+// What touched OAM (0xFE00-0xFEFF) in an M-cycle, for the OAM corruption
+// bug: a read, or a write or an address from the CPU's increment/decrement
+// unit (which act alike). A read in the same M-cycle wins.
+const OAM_BUG_READ: u8 = 1;
+const OAM_BUG_WRITE: u8 = 2;
+
 pub(crate) struct Memory {
     pub cart: Option<Cartridge>,
     pub ppu: Ppu,
@@ -39,6 +45,9 @@ pub(crate) struct Memory {
     /// CPU clocks the CPU must sit out for HDMA and GDMA copies (see
     /// `take_cpu_stall`).
     cpu_stall: u64,
+    /// What touched OAM in the current M-cycle (`OAM_BUG_*`), for the DMG's
+    /// OAM corruption bug; applied when the M-cycle ends.
+    oam_bug: u8,
     /// Backing store for I/O registers without dedicated logic yet.
     io: [u8; 0x80],
     pub hram: [u8; 0x7F],
@@ -82,6 +91,7 @@ impl Memory {
             hdma_left: 0x7F,
             hdma_active: false,
             cpu_stall: 0,
+            oam_bug: 0,
             io: [0; 0x80],
             hram: [0; 0x7F],
             ie: 0,
@@ -140,6 +150,14 @@ impl Memory {
 
     /// Advance hardware that runs alongside the CPU by `cycles` CPU clocks.
     pub fn tick(&mut self, cycles: u64) {
+        // The M-cycle that just ran touched OAM: on a DMG in mode 2, that
+        // corrupts the row the PPU is reading. A Color doesn't have the bug.
+        if self.oam_bug != 0 {
+            let touched = std::mem::take(&mut self.oam_bug);
+            if !self.cgb {
+                self.ppu.oam_bug(touched & OAM_BUG_READ != 0);
+            }
+        }
         // OAM DMA runs at CPU speed, a byte per M-cycle.
         if self.oam_dma.busy() {
             for _ in 0..cycles / 4 {
@@ -415,11 +433,21 @@ impl Bus for Memory {
         if (0xFF10..=0xFF3F).contains(&addr) {
             self.flush_apu();
         }
+        if addr & 0xFF00 == 0xFE00 {
+            self.oam_bug |= OAM_BUG_READ;
+        }
         self.peek8(addr)
     }
 
     fn tick(&mut self, cycles: u32) {
         Memory::tick(self, cycles as u64);
+    }
+
+    #[inline]
+    fn idu(&mut self, addr: u16) {
+        if addr & 0xFF00 == 0xFE00 {
+            self.oam_bug |= OAM_BUG_WRITE;
+        }
     }
 
     fn peek8(&self, addr: u64) -> u8 {
@@ -463,6 +491,9 @@ impl Bus for Memory {
 
     fn write8(&mut self, addr: u64, value: u8) {
         let a = addr as u16;
+        if a & 0xFF00 == 0xFE00 {
+            self.oam_bug |= OAM_BUG_WRITE;
+        }
         match a {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => {
                 if let Some(c) = self.cart.as_mut() {
@@ -550,6 +581,35 @@ mod tests {
         assert_eq!(m.read8(0xFF00) & 0x0F, 0b1110);
         m.write8(0xFF00, 0x30); // neither row
         assert_eq!(m.read8(0xFF00) & 0x0F, 0x0F);
+    }
+
+    /// Fill OAM with 0..160, wait for a line's OAM scan, put 0xFE00 on the
+    /// bus from the increment unit (INC DE with DE = 0xFE00) and return OAM.
+    fn oam_after_inc_de(cgb: bool) -> Vec<u8> {
+        let mut m = Memory::new(None);
+        m.set_cgb(cgb);
+        for (i, b) in m.ppu.oam.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        while !(m.read8(0xFF44) == 2 && m.read8(0xFF41) & 3 == 2) {
+            m.tick(4);
+        }
+        m.idu(0xFE00);
+        m.tick(4);
+        m.ppu.oam.to_vec()
+    }
+
+    #[test]
+    fn oam_bug_corrupts_the_row_being_scanned_on_a_dmg() {
+        let oam = oam_after_inc_de(false);
+        let changed: Vec<usize> = (0..20).filter(|r| (0..8).any(|i| oam[r * 8 + i] != (r * 8 + i) as u8)).collect();
+        let [row] = changed[..] else { panic!("one row changes, not {changed:?}") };
+        assert!(row >= 1, "never row 0");
+        // Its last three words are the preceding row's.
+        let prev: Vec<u8> = (2..8).map(|i| ((row - 1) * 8 + i) as u8).collect();
+        assert_eq!(oam[row * 8 + 2..row * 8 + 8], prev[..]);
+        let untouched: Vec<u8> = (0..160).map(|i| i as u8).collect();
+        assert_eq!(oam_after_inc_de(true), untouched, "the Color doesn't have the bug");
     }
 
     #[test]

@@ -151,6 +151,9 @@ impl Cpu {
     // ----- fetch / stack helpers ------------------------------------------
 
     fn fetch8(&mut self, bus: &mut impl Bus) -> u8 {
+        if !self.halt_bug {
+            bus.idu(self.regs.pc);
+        }
         let v = self.read(bus, self.regs.pc);
         if self.halt_bug {
             self.halt_bug = false;
@@ -167,17 +170,23 @@ impl Cpu {
     }
 
     /// PUSH, CALL and RST: an internal M-cycle (SP goes down), then the
-    /// high byte and the low byte.
+    /// high byte (SP goes down again) and the low byte.
     fn push(&mut self, bus: &mut impl Bus, v: u16) {
         let [hi, lo] = v.to_be_bytes();
+        bus.idu(self.regs.sp);
         self.cycle(bus);
         self.regs.sp = self.regs.sp.wrapping_sub(1);
+        bus.idu(self.regs.sp);
         self.write(bus, self.regs.sp, hi);
         self.regs.sp = self.regs.sp.wrapping_sub(1);
         self.write(bus, self.regs.sp, lo);
     }
 
+    /// POP and RET: the low byte (SP goes up) and the high byte. The second
+    /// step up doesn't reach the address bus (Pan Docs: three OAM bug
+    /// triggers, not four).
     fn pop(&mut self, bus: &mut impl Bus) -> u16 {
+        bus.idu(self.regs.sp);
         let lo = self.read(bus, self.regs.sp);
         self.regs.sp = self.regs.sp.wrapping_add(1);
         let hi = self.read(bus, self.regs.sp);
@@ -412,9 +421,11 @@ impl Cpu {
     fn dispatch(&mut self, bus: &mut impl Bus) {
         self.ime = false;
         self.cycle(bus);
+        bus.idu(self.regs.sp);
         self.cycle(bus);
         let [hi, lo] = self.regs.pc.to_be_bytes();
         self.regs.sp = self.regs.sp.wrapping_sub(1);
+        bus.idu(self.regs.sp);
         self.write(bus, self.regs.sp, hi);
         let pending = Self::pending_interrupts(bus);
         self.regs.sp = self.regs.sp.wrapping_sub(1);
@@ -502,6 +513,7 @@ impl Cpu {
                         1 => self.regs.de(),
                         _ => {
                             let hl = self.regs.hl();
+                            bus.idu(hl);
                             self.regs.set_hl(if p == 2 { hl.wrapping_add(1) } else { hl.wrapping_sub(1) });
                             hl
                         }
@@ -516,6 +528,7 @@ impl Cpu {
                     // INC rr / DEC rr (no flags)
                     let v = self.r16(p);
                     self.set_r16(p, if y & 1 == 0 { v.wrapping_add(1) } else { v.wrapping_sub(1) });
+                    bus.idu(v);
                     self.cycle(bus);
                 }
                 4 => {
