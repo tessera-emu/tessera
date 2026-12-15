@@ -14,8 +14,8 @@
 //! Rendering is per scanline: the whole line is drawn when mode 3 ends,
 //! using register values at that moment. That handles nearly every game,
 //! including mid-frame scroll and window effects done from HBlank or LYC
-//! interrupts. Not modeled yet: mid-scanline register changes, the LY=153
-//! quirk, and the blank first frame after enabling the LCD.
+//! interrupts. Not modeled yet: mid-scanline register changes and the
+//! blank first frame after enabling the LCD.
 //!
 //! The CPU is kept out of VRAM and OAM while the PPU uses them, to the dot
 //! (`vram_read_blocked` and the rest).
@@ -36,6 +36,8 @@ const VBLANK_START: u8 = 144;
 const LCD_ON_DOT: u32 = 3;
 /// LY reads the next line this many dots before the line ends.
 const LY_EARLY: u32 = 4;
+/// Line 153 reads as LY 153 for this many dots, then as 0 (the LY=153 quirk).
+const LY_153_DOTS: u32 = 4;
 const LINES: u8 = 154;
 const MAX_SPRITES_PER_LINE: usize = 10;
 
@@ -256,7 +258,7 @@ impl Ppu {
         if !self.lcd_on() {
             return self.lyc_flag_off;
         }
-        self.ly == self.lyc && self.dot < DOTS_PER_LINE - LY_EARLY
+        self.ly_compared() == self.lyc && self.dot < DOTS_PER_LINE - LY_EARLY
     }
 
     pub fn lcd_on(&self) -> bool {
@@ -282,16 +284,18 @@ impl Ppu {
         }
         let mut irqs = 0;
         while cycles > 0 {
+            let ly_to_zero = self.ly == LINES - 1 && self.dot < LY_153_DOTS;
             let boundary = match self.mode {
                 Mode::OamScan => MODE2_END,
                 Mode::Drawing => self.mode3_end,
+                Mode::VBlank if ly_to_zero => LY_153_DOTS,
                 Mode::HBlank | Mode::VBlank => DOTS_PER_LINE,
             };
             let step = (boundary - self.dot).min(cycles as u32);
             self.dot += step;
             cycles -= step as u64;
             if self.dot == boundary {
-                irqs |= self.advance();
+                irqs |= if ly_to_zero { self.update_stat_line() } else { self.advance() };
             }
         }
         irqs
@@ -300,10 +304,19 @@ impl Ppu {
     /// LY as the CPU reads it: the next line's number from `LY_EARLY` dots
     /// before the line ends (Mooneye's `hblank_ly_scx_timing`).
     fn ly_read(&self) -> u8 {
-        if !self.lcd_on() || self.dot < DOTS_PER_LINE - LY_EARLY {
+        if !self.lcd_on() {
             return self.ly;
         }
-        if self.ly + 1 == LINES { 0 } else { self.ly + 1 }
+        if self.dot >= DOTS_PER_LINE - LY_EARLY {
+            return if self.ly + 1 == LINES { 0 } else { self.ly + 1 };
+        }
+        self.ly_compared()
+    }
+
+    /// LY as LYC sees it: line 153 reads as 0 after its first
+    /// `LY_153_DOTS` dots, so LYC=0 matches there, a line early.
+    fn ly_compared(&self) -> u8 {
+        if self.ly == LINES - 1 && self.dot >= LY_153_DOTS { 0 } else { self.ly }
     }
 
     /// Whether the window starts on the current line.
@@ -414,7 +427,7 @@ impl Ppu {
         // The mode 2 source also fires as line 144 starts, with VBlank
         // (Mooneye's `vblank_stat_intr`).
         let oam = (self.mode == Mode::OamScan && !self.first_line) || (self.ly == VBLANK_START && self.dot == 0);
-        let line = (self.stat & STAT_LYC != 0 && self.ly == self.lyc)
+        let line = (self.stat & STAT_LYC != 0 && self.ly_compared() == self.lyc)
             || (self.stat & STAT_HBLANK != 0 && self.mode == Mode::HBlank)
             || (self.stat & STAT_VBLANK != 0 && self.mode == Mode::VBlank)
             || (self.stat & STAT_OAM != 0 && oam);
@@ -844,6 +857,24 @@ mod tests {
         let irqs = p.tick(DOTS_PER_LINE as u64 * 10);
         assert_eq!(irqs & irq::STAT, irq::STAT);
         assert_eq!(p.read(0xFF41) & 0x04, 0x04);
+    }
+
+    #[test]
+    fn line_153_reads_as_0_after_4_dots() {
+        let mut p = Ppu::new();
+        p.write(0xFF45, 0);
+        p.write(0xFF41, STAT_LYC);
+        // `Ppu::new` starts on line 0 with LY=LYC, so the line is already high.
+        p.tick(DOTS_PER_LINE as u64 * 153);
+        assert_eq!(p.read(0xFF44), 153);
+        assert_eq!(p.read(0xFF41) & 0x04, 0);
+        let irqs = p.tick(LY_153_DOTS as u64);
+        assert_eq!(p.read(0xFF44), 0);
+        assert_eq!(p.read(0xFF41) & 0x04, 0x04);
+        assert_eq!(irqs & irq::STAT, irq::STAT);
+        // Line 0 itself doesn't interrupt again: the line stays high.
+        assert_eq!(p.tick((DOTS_PER_LINE - LY_153_DOTS) as u64 + 8) & irq::STAT, 0);
+        assert_eq!(p.read(0xFF44), 0);
     }
 
     #[test]
