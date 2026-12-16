@@ -343,6 +343,38 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// Copy a game's own save (with `save`) and states from one player to
+/// another: each of `states` is the slot it's in and the empty one it goes
+/// to. A save they had becomes `.sav.bak`, and so does where they left off,
+/// which would otherwise be resumed instead of the save.
+pub fn copy_game(files: &GameFiles, from: &Paths, to: &Paths, save: bool, states: &[(u8, u8)]) -> std::io::Result<()> {
+    for &(slot, empty) in states {
+        let [slot, empty] = [slot, empty].map(Slot::Numbered);
+        let target = files.state(to, empty);
+        if target.exists() {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "the slot isn't empty"));
+        }
+        write_atomic(&target, &std::fs::read(files.state(from, slot))?)?;
+        // A state without its picture is still a state.
+        if let Ok(picture) = std::fs::read(files.thumbnail(from, slot)) {
+            write_atomic(&files.thumbnail(to, empty), &picture)?;
+        }
+    }
+    if save {
+        let data = std::fs::read(files.battery(from))?;
+        for old in [files.battery(to), files.state(to, Slot::Auto)] {
+            let mut bak = old.clone().into_os_string();
+            bak.push(".bak");
+            match std::fs::rename(&old, bak) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        write_atomic(&files.battery(to), &data)?;
+    }
+    Ok(())
+}
+
 pub fn encode_png(fb: &Framebuffer) -> Result<Vec<u8>, png::EncodingError> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, fb.width, fb.height);
@@ -409,6 +441,31 @@ mod tests {
         at(2, 2_000);
         std::fs::write(files.state(&paths, Slot::Auto), "").unwrap();
         assert_eq!(files.last_slot(&paths), Some((7, UNIX_EPOCH + std::time::Duration::from_secs(3_000))));
+    }
+
+    #[test]
+    fn a_game_is_copied_to_another_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let sam = Paths::new(dir.path(), dir.path());
+        let robin = sam.for_player(1);
+        let files = GameFiles::new("Red.gb");
+        let read = |p: PathBuf| std::fs::read_to_string(p).ok();
+        write_atomic(&files.battery(&sam), b"sam's").unwrap();
+        write_atomic(&files.state(&sam, Slot::Numbered(2)), b"state").unwrap();
+        write_atomic(&files.thumbnail(&sam, Slot::Numbered(2)), b"png").unwrap();
+        write_atomic(&files.battery(&robin), b"robin's").unwrap();
+        write_atomic(&files.state(&robin, Slot::Auto), b"left off").unwrap();
+
+        copy_game(&files, &sam, &robin, true, &[(2, 1)]).unwrap();
+        assert_eq!(read(files.battery(&robin)).unwrap(), "sam's");
+        assert_eq!(read(robin.saves.join("Red.sav.bak")).unwrap(), "robin's");
+        assert!(!files.state(&robin, Slot::Auto).exists(), "it would hide the save");
+        assert_eq!(read(robin.states.join("Red.auto.state.bak")).unwrap(), "left off");
+        assert_eq!(read(files.state(&robin, Slot::Numbered(1))).unwrap(), "state");
+        assert_eq!(read(files.thumbnail(&robin, Slot::Numbered(1))).unwrap(), "png");
+        assert_eq!(read(files.battery(&sam)).unwrap(), "sam's", "kept");
+        // Never over a state of theirs.
+        assert!(copy_game(&files, &sam, &robin, true, &[(2, 1)]).is_err());
     }
 
     #[test]

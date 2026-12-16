@@ -231,6 +231,12 @@ to slot 2"), `pause` for "Paused", or empty.
 | `search-scope-clicked` | callback | no | The scope control was tapped: the next scope. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
+| `can-copy` | `bool` | no | There's another player to copy a save to: on the slots, X (C on a keyboard) opens the page that does. Only with `copy-what`. |
+| `copy-item` | `int` | no | That page, over the slots: what's in focus, a row of `copy-what` and then of `copy-to`, or -1 while it isn't open. A ticks a row of the first, and copies to a player of the second. |
+| `copy-what` | `[SaveSlot]` | no | What there is to copy: the game's own save (no `thumb`) and the save states. `used` is whether it's ticked. |
+| `copy-to` | `[Player]` | no | Who could get it; `detail` says whether they have a save in the game. |
+| `copy-note` | `string` | no | What copying will do, in words: what it replaces and which slots are filled. |
+| `copy-clicked(int)` | callback | no | A row was tapped, numbered as `copy-item`. While the page isn't open, any number opens it. |
 | `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |
 | `system-opened(int)` | callback | no | A system on the systems screen was tapped: open its games. |
 | `maker-clicked(int)` | callback | no | A maker tab was tapped. |

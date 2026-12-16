@@ -36,6 +36,7 @@ mod audio;
 pub mod bench;
 mod bindings;
 mod browse;
+mod copy_save;
 mod fonts;
 mod link;
 mod game_pass;
@@ -592,6 +593,10 @@ struct State {
     slot_clicked: Option<usize>,
     /// The skin's Save / Load switch on the slots screen: "save" or "load".
     slot_mode_clicked: Option<String>,
+    /// The page that copies a save to another player, over the slots, and a
+    /// tap on it (or on the slots, to open it).
+    copying: Option<copy_save::Copying>,
+    copy_clicked: Option<usize>,
     /// The skin's back button.
     back_clicked: bool,
     input: Box<dyn InputSource>,
@@ -856,6 +861,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         slot_item: 0,
         slot_clicked: None,
         slot_mode_clicked: None,
+        copying: None,
+        copy_clicked: None,
         back_clicked: false,
         input,
         nav: NavInput::new(),
@@ -1132,6 +1139,13 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
     let st = state.clone();
     let _ = ui.set_callback("back-clicked", move |_| {
         st.borrow_mut().back_clicked = true;
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("copy-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().copy_clicked = Some(*i as usize);
+        }
         Value::Void
     });
     let st = state.clone();
@@ -1937,7 +1951,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
                 pause(st, ui, now, &frame);
             }
         }
-        Screen::Paused => paused_input(st, ui, &mut actions),
+        Screen::Paused => paused_input(st, ui, &mut actions, &frame),
         Screen::Settings => {
             // A folder the platform's picker added shows at once.
             if current_page(st) == SettingsPage::Folders
@@ -2482,7 +2496,7 @@ fn monogram(title: &str) -> String {
 /// failed"), none for the rest (a controller connected).
 // ponytail: by the notice's words; contract v2's toast kinds replace this.
 fn toast_icon(text: &str) -> &'static str {
-    if text.starts_with("Saved to slot")
+    if text.starts_with("Saved to slot") || text.starts_with("Copied to")
         || text.starts_with("Loaded slot")
         || text.starts_with("Screenshot saved")
         || text.starts_with("Deleted ")
@@ -3802,7 +3816,10 @@ fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFram
 }
 
 /// The pause menu's input, and the save slots' when they're shown over it.
-fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAction>) {
+fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAction>, frame: &InputFrame) {
+    if st.copying.is_some() {
+        return copy_save::input(st, ui, actions);
+    }
     if st.arranging {
         let clicked = st.arrange_clicked.take();
         let done = clicked.as_deref() == Some("done")
@@ -3826,6 +3843,10 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
     }
     if let Some(action) = st.slot_action {
         let mut moved = false;
+        let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+        if fresh("Pad:West") || fresh("Key:C") || st.copy_clicked.take().is_some() {
+            return copy_save::open(st, ui);
+        }
         // LB / RB, or the skin's switch, turn saving into loading and back.
         let mut switch = match st.slot_mode_clicked.take().as_deref() {
             Some("save") => Some(SlotAction::Save),
@@ -6573,6 +6594,7 @@ fn open_slots(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
         return;
     };
     st.slot_item = usize::from(s.slot().max(1) - 1);
+    skin::set(ui, "can-copy", Value::Bool(copy_save::can_copy(st, ui)));
     show_slots(st, ui);
     set_slot_action(st, ui, action);
 }
@@ -6620,6 +6642,7 @@ fn slot_move(st: &State, action: SlotAction, a: NavAction) -> usize {
 }
 
 fn close_slots(st: &mut State, ui: &ComponentInstance) {
+    copy_save::close(st, ui);
     st.slot_action = None;
     skin::set(ui, "slot-action", Value::String("".into()));
     // The pictures aren't needed until the slots are shown again.

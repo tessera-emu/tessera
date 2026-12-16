@@ -32,6 +32,11 @@ above, and everyone else's in `players/<number>/saves`, `states` and so on
 beside them. Importing and exporting in Settings is for whoever is playing;
 the command line's is for the first player.
 
+**Copying to another player** (X on the save states screen) puts the game's
+own save and the save states ticked in that player's folders. States only go
+in empty slots. A save they had is kept as `<game>.sav.bak`, and where they
+left off as `<game>.auto.state.bak`, since resuming that would undo the copy.
+
 **With two Game Boys linked** (the pause menu's Link cable), each player's
 save and resume state go to their own folders, as if they had played alone,
 so a trade stays made. They're written together whenever either game saves,

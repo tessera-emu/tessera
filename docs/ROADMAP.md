@@ -289,7 +289,7 @@ needs.
 - [ ] A button layout and picture scaling for one game: left until someone needs them, so player profiles come next
 
 **3. Player profiles**
-- [x] Separate saves, states, favorites and settings for each person: part 1 of Multiple users and players, below (2026-12-16; copying a save to another player is still to come)
+- [x] Separate saves, states, favorites and settings for each person: part 1 of Multiple users and players, below (2026-12-16)
 
 **4. Input recording and playback**
 - [x] Recordings of play, from the pause menu: they start anywhere, play back exactly, and leave the player's own game and save alone. Each game's are in `recordings/`, and last while the emulation stays the same; a checksum each second says when one strays (2026-12-16)
@@ -416,7 +416,7 @@ Planned 2026-12-11 in three parts, each usable without the next:
 - [x] Players, each with their own saves, save states, screenshots, cheats, recent games, favorites and play time, and their own settings. The game folders, BIOS, shaders, library, window and audio device are shared. Each has a `players/<number>/` folder beside the shared ones (a number, so renaming moves nothing), picked by `Paths::for_player`; the first player's folders are today's, so with one player nothing moves (2026-12-16)
 - [x] Choosing a player: "Who's playing?" at start when there's more than one (Settings › Players turns it off), and Select on Home and Systems, or the player in the top bar. A name, a color and a picture; no passwords (a lock for a child's is a separate question) (2026-12-16)
 - [x] Adding, renaming and removing players in Settings › Players or from the picker. Removing asks, and says what goes with them; the first player can't be removed (2026-12-16)
-- [ ] Copying a save or state to another player, from the save states screen (mocked up)
+- [x] Copying a save and save states to another player, from the save states screen (2026-12-16)
 - [x] TV mode: the picker is its own screen, controller-first (2026-12-16)
 
 **2. Local multiplayer** (several controllers on one device)
