@@ -88,6 +88,9 @@ itself is untouched. The combined ROM runs the same check unpatched, and
 passes.
 
 The runs start each game as its model's boot ROM leaves it, without the
-boot ROM. Running the real boot ROMs (`dmg_boot.bin`, `cgb_boot.bin`) hands
-off a cycle or two away from those states, which `boot_div` notices; that
-is on the roadmap too.
+boot ROM. Put the real ones (`dmg_boot.bin`, `cgb_boot.bin`) in
+`test-roms/gb/boot/`, or point `TESSERA_GB_BOOT_ROMS` at a folder with them,
+and two more tests run: Mooneye's `boot_*` ROMs pass through them too (7 of
+7), and a game starts with the same registers, I/O, video RAM and place in
+the frame either way. Without the files both tests pass without checking
+anything.

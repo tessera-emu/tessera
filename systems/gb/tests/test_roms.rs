@@ -411,3 +411,31 @@ fn write_png(path: &str, rgba: &[u8]) {
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(rgba).unwrap();
 }
+
+/// A boot ROM from `TESSERA_GB_BOOT_ROMS`, or `boot/` in the test folder.
+fn boot_rom(name: &str) -> Option<Vec<u8>> {
+    let dir = std::env::var_os("TESSERA_GB_BOOT_ROMS").map_or_else(|| rom_dir().join("boot"), PathBuf::from);
+    std::fs::read(dir.join(name)).ok()
+}
+
+/// Mooneye's tests of the state a boot ROM leaves (`boot_div`, `boot_regs`,
+/// `boot_hwio`, `boot_sclk_align`), through the real boot ROMs.
+#[test]
+fn boot_state_through_the_real_boot_roms() {
+    let mut roms = roms(false);
+    roms.retain(|r| r.path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("boot_")));
+    let boots = BTreeMap::from([("dmg", "dmg_boot.bin"), ("cgb", "cgb_boot.bin")].map(|(model, file)| (model, (file, boot_rom(file)))));
+    roms.retain(|r| boots[r.model].1.is_some());
+    if roms.is_empty() {
+        eprintln!("no boot ROMs or no Mooneye tests; skipping (docs/gb-test-roms.md)");
+        return;
+    }
+    grade(run_all(&roms, |path, model| {
+        let cart = Cartridge::from_bytes(std::fs::read(path).unwrap()).map_err(|e| format!("bad cartridge: {e}"))?;
+        let mut gb = GameBoy::new(Some(cart));
+        gb.apply_setting("model", model).unwrap();
+        let (file, boot) = &boots[model];
+        gb.load_bios(file, boot.as_ref().unwrap())?;
+        outcome(&mut gb, path)
+    }));
+}

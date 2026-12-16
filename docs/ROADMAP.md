@@ -249,7 +249,7 @@ set aside until there's a device to test on.
   Needs `cgb_boot.bin`, which picks the colors (2026-12-14)
 - [x] GBC: HDMA and GDMA stall the CPU as on hardware (2026-12-14)
 - [x] GBC: original games on a Color, in its DMG compatibility mode: its boot state and colors (with or without `cgb_boot.bin`), its locked registers, and the timing differences Mooneye's `misc` tests check (all 5 pass). The `model` setting's "Game Boy Color" runs every game on one; the test ROMs run on each model they test (2026-12-14)
-- [ ] Boot ROMs: running the real `dmg_boot.bin` or `cgb_boot.bin` hands off a cycle or two away from the post-boot state the tests check (Mooneye's `boot_div` fails through them, by about 2 M-cycles on a DMG and 1 on a Color)
+- [x] Boot ROMs: the real `dmg_boot.bin` and `cgb_boot.bin` hand off on the cycle Mooneye's `boot_div` expects, and starting without one leaves the same state, down to the dot of the frame. Getting there fixed the divider's start at power-on, an M-cycle each HDMA or GDMA takes to set up, and the mode 0 STAT interrupt (a dot after STAT shows mode 0, seen late by a halted DMG) (2026-12-15)
 - [x] PPU: variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing,
   and mid-line register changes, drawn by catching up to the current column (2026-12-14)
 - [x] PPU: a pixel FIFO, mode 3 dot by dot after SameBoy's. Mealybug Tearoom's tests (mid-line register changes, pixel by pixel) all pass, 24 on a DMG and 27 on a Color, up from 1 and 1 with drawing in spans; acid2 and every Mooneye test still pass (2026-12-15)

@@ -70,9 +70,13 @@ const COMPAT_DEFAULT_COLORS: [u8; 24] = [
     0xFF, 0x7F, 0x1F, 0x42, 0xF2, 0x1C, 0x00, 0x00, // OBJ 1
 ];
 
-/// The timer's counter as the Color's boot ROM leaves it for an original
-/// game (Mooneye's `boot_div-cgbABCDE`).
-const COMPAT_DIV_COUNTER: u16 = 0x2678;
+/// Where the boot ROMs leave the timer's counter and the PPU (its line and
+/// dot) as the game starts: the real ones end here, and the counters are the
+/// ones Mooneye's `boot_div` expects. For an original game on a Color it
+/// depends a little on the game, by the colors it gets.
+const DMG_HAND_OFF: (u16, u8, u32) = (0xABCC, 153, 399);
+const CGB_HAND_OFF: (u16, u8, u32) = (0x1EA0, 144, 167);
+const COMPAT_HAND_OFF: (u16, u8, u32) = (0x2678, 148, 355);
 
 const SETTINGS: &[SettingDef] = &[
     SettingDef {
@@ -220,9 +224,7 @@ impl GameBoy {
             color_correction: true,
             model: Model::Auto,
         };
-        if cgb {
-            gb.power_on_cgb();
-        }
+        gb.start_without_boot_rom(cgb, cgb);
         gb
     }
 
@@ -264,14 +266,37 @@ impl GameBoy {
         }
         rom[0x147..0x14A].fill(0);
         rom[0x14D] = rom[0x134..0x14D].iter().fold(0u8, |x, b| x.wrapping_sub(*b).wrapping_sub(1));
-        let mut mem = Memory::with_boot_rom(Some(Cartridge::from_bytes(rom).ok()?), boot);
-        mem.set_cgb(true);
+        let mut mem = Memory::with_boot_rom(Some(Cartridge::from_bytes(rom).ok()?), boot, true);
         let mut cpu = Cpu::default();
         // It takes about 3 seconds; give up after 6.
         while mem.boot_mapped() && mem.cycle < 6 * CLOCK_HZ {
             cpu.step(&mut mem).ok()?;
         }
         (!mem.boot_mapped()).then(|| mem.ppu.boot_palettes())
+    }
+
+    /// Start the game as its boot ROM would leave things, without running it.
+    fn start_without_boot_rom(&mut self, color_game: bool, color_hw: bool) {
+        let (counter, ly, dot) = match (color_hw, color_game) {
+            (false, _) => DMG_HAND_OFF,
+            (true, true) => {
+                self.power_on_cgb();
+                CGB_HAND_OFF
+            }
+            (true, false) => {
+                self.power_on_dmg_compat();
+                COMPAT_HAND_OFF
+            }
+        };
+        self.mem.boot_logo();
+        if color_hw {
+            // The Color's boot ROM fills wave RAM; a DMG's is random.
+            for i in 0..16 {
+                self.mem.apu.write(0xFF30 + i, if i % 2 == 0 { 0x00 } else { 0xFF });
+            }
+        }
+        self.mem.set_div_counter(counter);
+        self.mem.ppu.hand_off(ly, dot);
     }
 
     /// An original game on a Color starts as the Color's boot ROM leaves it:
@@ -283,7 +308,6 @@ impl GameBoy {
         self.mem.set_cgb(true);
         self.mem.ppu.set_compat_palettes(palettes);
         self.mem.set_dmg_compat();
-        self.mem.set_div_counter(COMPAT_DIV_COUNTER);
         let header = |a: u16| self.mem.cart.as_ref().map_or(0, |c| c.read(a));
         // B is the title's checksum for Nintendo's games, which the boot ROM
         // looked up for colors; HL is where it left off.
@@ -298,6 +322,10 @@ impl GameBoy {
     fn power_on_cgb(&mut self) {
         self.mem.set_cgb(true);
         self.cpu.regs = tessera_cpu::sm83::Registers::post_boot_cgb();
+        // It set up the palettes: 64 bytes of background, one of objects.
+        self.mem.ppu.write(0xFF68, 0x80);
+        self.mem.ppu.write(0xFF6A, 0x80);
+        self.mem.ppu.write(0xFF6B, 0x00);
     }
 
     /// Work RAM and video RAM as this mode has them: the Color's banks only
@@ -494,21 +522,13 @@ impl System for GameBoy {
         let boot = if color_hw { &self.cgb_boot } else { &self.dmg_boot };
         match boot.clone().filter(|_| self.use_boot_rom) {
             Some(boot) => {
-                self.mem = Memory::with_boot_rom(cart, boot);
-                self.mem.set_cgb(color_hw);
+                self.mem = Memory::with_boot_rom(cart, boot, color_hw);
                 // The boot ROM starts from all-zero registers at 0x0000.
                 self.cpu = Cpu::default();
             }
             None => {
                 self.mem = Memory::new(cart);
-                if !color_game {
-                    self.mem.boot_logo();
-                }
-                if color_hw && color_game {
-                    self.power_on_cgb();
-                } else if color_hw {
-                    self.power_on_dmg_compat();
-                }
+                self.start_without_boot_rom(color_game, color_hw);
             }
         }
         self.mem.ppu.set_color_correction(self.color_correction);
@@ -680,6 +700,7 @@ impl System for GameBoy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tessera_core::Bus;
 
     #[test]
     fn camera_picture_loads_any_png() {
@@ -1007,5 +1028,45 @@ mod tests {
         let mut other = GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()));
         other.load_state(&mut StateReader::new(&bytes)).unwrap();
         assert_eq!(other.battery_save().unwrap()[..0x2000 + 40], gb.battery_save().unwrap()[..0x2000 + 40]);
+    }
+
+    /// The real boot ROMs, where there are any, leave what starting without
+    /// one does (docs/gb-test-roms.md says where they go).
+    #[test]
+    fn real_boot_roms_hand_off_as_the_built_in_start_does() {
+        let dir = std::env::var("TESSERA_GB_BOOT_ROMS").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../test-roms/gb/boot").into());
+        let dir = std::path::Path::new(&dir);
+        for (file, model, color_game) in [(DMG_BOOT, "dmg", false), (CGB_BOOT, "cgb", false), (CGB_BOOT, "cgb", true)] {
+            let Ok(boot) = std::fs::read(dir.join(file)) else { continue };
+            // A blank game with the logo the boot ROM checks for, its own copy.
+            let logo = boot.windows(4).position(|w| w == [0xCE, 0xED, 0x66, 0x66]).expect("a logo");
+            let mut rom = vec![0u8; 0x8000];
+            rom[0x104..0x134].copy_from_slice(&boot[logo..logo + 48]);
+            rom[0x143] = if color_game { 0xC0 } else { 0 };
+            rom[0x14D] = rom[0x134..0x14D].iter().fold(0u8, |a, &b| a.wrapping_sub(b).wrapping_sub(1));
+            let start = |boot_rom: &str| {
+                let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom.clone()).unwrap()));
+                gb.apply_setting("model", model).unwrap();
+                gb.load_bios(file, &boot).unwrap();
+                gb.apply_setting("boot_rom", boot_rom).unwrap();
+                gb.reset();
+                gb
+            };
+            let (mut real, built_in) = (start("true"), start("false"));
+            while real.mem.boot_mapped() {
+                assert!(real.mem.cycle < 8 * CLOCK_HZ, "{file} never finished");
+                real.cpu.step(&mut real.mem).unwrap();
+                for _ in 0..real.mem.take_cpu_stall() / 4 {
+                    real.mem.tick(4);
+                }
+            }
+            let case = format!("{file}, color game: {color_game}");
+            assert_eq!(format!("{:02X?}", real.cpu.regs), format!("{:02X?}", built_in.cpu.regs), "{case}");
+            assert_eq!(real.mem.ppu.position(), built_in.mem.ppu.position(), "{case}");
+            for a in (0xFF00..=0xFF7F).chain([0xFFFF]) {
+                assert_eq!(real.mem.peek8(a), built_in.mem.peek8(a), "{case}: {a:04X}");
+            }
+            assert!(real.mem.ppu.vram[..] == built_in.mem.ppu.vram[..], "{case}: VRAM");
+        }
     }
 }

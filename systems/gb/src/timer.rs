@@ -53,6 +53,13 @@ impl Timer {
         Self { counter: 0xABCC, ..Self::default() }
     }
 
+    /// The timer as the CPU runs its first instruction. The counter has been
+    /// running for 2 M-cycles by then: with that the real boot ROMs hand off
+    /// with the counter Mooneye's `boot_div` expects.
+    pub fn power_on() -> Self {
+        Self { counter: 8, ..Self::default() }
+    }
+
     /// Set the internal counter (DIV is its high byte), as a boot ROM leaves it.
     pub fn set_counter(&mut self, counter: u16) {
         self.counter = counter;

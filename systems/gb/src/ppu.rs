@@ -44,6 +44,12 @@ const COLOR_LINE_144_OAM: u32 = DOTS_PER_LINE - 4;
 /// lines 1-143: a dot before mode 2 (SameBoy's timing; Mealybug Tearoom's
 /// tests make up for line 0's coming later).
 const EARLY_OAM: u32 = DOTS_PER_LINE - 1;
+/// The mode 0 STAT interrupt fires this many dots after STAT shows mode 0
+/// (SameBoy's timing; Mooneye's `hblank_ly_scx_timing` checks it).
+const HBLANK_IRQ_DELAY: u32 = 1;
+/// A halted DMG samples interrupts this many dots into each M-cycle, and
+/// sees later ones an M-cycle later (SameBoy's CPU).
+const HALT_SAMPLE: u32 = 2;
 /// Line 153 reads as LY 153 for this many dots, then as 0 (the LY=153 quirk).
 const LY_153_DOTS: u32 = 4;
 const LINES: u8 = 154;
@@ -153,8 +159,12 @@ pub struct Ppu {
     /// Previous state of the combined STAT interrupt line.
     stat_line: bool,
     /// The CPU is halted (set by the system before each CPU step): it sees
-    /// the mode 2 interrupt later (`update_stat_line`).
+    /// some interrupts later (`sample_irqs`, `update_stat_line`).
     pub cpu_halted: bool,
+    /// The first dot of this line's HBlank, the one after mode 3's last.
+    hblank_dot: u32,
+    /// Interrupts a halted DMG sees an M-cycle late (`HALT_SAMPLE`).
+    late_irqs: u8,
     frame: Framebuffer,
     frame_ready: bool,
     /// Colors for the four shades (a user setting, not saved in states).
@@ -178,8 +188,8 @@ impl Ppu {
             cgb: false,
             color_hw: false,
             vram_bank: 0,
-            // The CGB boot ROM leaves the palettes white.
-            bg_pal: [0xFF; 64],
+            // The CGB boot ROM leaves the background palettes white.
+            bg_pal: std::array::from_fn(|i| if i % 2 == 0 { 0xFF } else { 0x7F }),
             obj_pal: [0xFF; 64],
             bcps: 0,
             ocps: 0,
@@ -207,6 +217,8 @@ impl Ppu {
             window_line: 0xFF,
             stat_line: false,
             cpu_halted: false,
+            hblank_dot: 0,
+            late_irqs: 0,
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
             frame_ready: false,
             shades: DMG_SHADES,
@@ -215,6 +227,21 @@ impl Ppu {
         };
         ppu.clear_frame();
         ppu
+    }
+
+    /// Put the PPU at `dot` of line `ly`, in VBlank, where a boot ROM leaves
+    /// it as the game starts.
+    pub fn hand_off(&mut self, ly: u8, dot: u32) {
+        self.mode = Mode::VBlank;
+        self.ly = ly;
+        self.dot = dot;
+        self.next_boundary = self.next_work();
+    }
+
+    /// The line and the dot in it.
+    #[cfg(test)]
+    pub fn position(&self) -> (u8, u32) {
+        (self.ly, self.dot)
     }
 
     pub fn frame(&self) -> &Framebuffer {
@@ -463,12 +490,13 @@ impl Ppu {
     }
 
     #[inline(never)]
-    fn tick_to_boundaries(&mut self, mut cycles: u64) -> u8 {
-        let mut irqs = 0;
-        while cycles > 0 {
-            if self.mode == Mode::Drawing {
+    fn tick_to_boundaries(&mut self, cycles: u64) -> u8 {
+        let mut irqs = std::mem::take(&mut self.late_irqs);
+        let mut left = cycles;
+        while left > 0 {
+            let raised = if self.mode == Mode::Drawing {
                 // Mode 3 lasts until its pipeline has put out the line.
-                let to = self.dot + cycles as u32;
+                let to = self.dot + left as u32;
                 self.run_mode3_to(to);
                 if !self.m3.done() {
                     self.dot = to;
@@ -479,30 +507,40 @@ impl Ppu {
                     self.dot = to;
                     break;
                 }
-                cycles -= (end - self.dot) as u64;
+                left -= (end - self.dot) as u64;
                 self.dot = end;
-                irqs |= self.advance();
-                continue;
-            }
-            let boundary = self.boundary();
-            let step = (boundary - self.dot).min(cycles as u32);
-            self.dot += step;
-            cycles -= step as u64;
-            if self.dot == boundary {
-                let mode_end = match self.mode {
-                    Mode::OamScan => MODE2_END,
-                    Mode::HBlank | Mode::VBlank => DOTS_PER_LINE,
-                    Mode::Drawing => boundary,
-                };
-                irqs |= if boundary < mode_end {
-                    self.update_stat_line()
-                } else {
-                    self.advance()
-                };
-            }
+                self.advance()
+            } else {
+                let boundary = self.boundary();
+                let step = (boundary - self.dot).min(left as u32);
+                self.dot += step;
+                left -= step as u64;
+                if self.dot < boundary {
+                    break;
+                }
+                let mode_end = if self.mode == Mode::OamScan { MODE2_END } else { DOTS_PER_LINE };
+                if boundary < mode_end { self.update_stat_line() } else { self.advance() }
+            };
+            irqs |= self.sample_irqs(raised, cycles - left);
         }
-        self.next_boundary = self.boundary();
+        self.next_boundary = self.next_work();
         irqs
+    }
+
+    /// Which of the interrupts raised `at` dots into this tick the CPU sees
+    /// now; a halted DMG's late ones wait for the next tick.
+    fn sample_irqs(&mut self, raised: u8, at: u64) -> u8 {
+        if self.cpu_halted && !self.color_hw && at > HALT_SAMPLE as u64 {
+            self.late_irqs |= raised;
+            return 0;
+        }
+        raised
+    }
+
+    /// Where `tick` has to stop next: at once with interrupts to deliver,
+    /// else at the next boundary.
+    fn next_work(&self) -> u32 {
+        if self.late_irqs != 0 { self.dot } else { self.boundary() }
     }
 
     /// The next dot where `tick` has work: a mode change, a new line, or
@@ -513,6 +551,7 @@ impl Ppu {
             // Every tick: mode 3 runs its pipeline as it goes.
             Mode::Drawing => self.dot,
             Mode::VBlank if self.ly == LINES - 1 && self.dot < LY_153_DOTS => LY_153_DOTS,
+            Mode::HBlank if self.dot < self.hblank_dot + HBLANK_IRQ_DELAY => self.hblank_dot + HBLANK_IRQ_DELAY,
             Mode::HBlank if self.color_hw && self.ly == VBLANK_START - 1 && self.dot < COLOR_LINE_144_OAM => COLOR_LINE_144_OAM,
             Mode::HBlank if self.ly + 1 < VBLANK_START && self.dot < EARLY_OAM => EARLY_OAM,
             Mode::HBlank | Mode::VBlank => DOTS_PER_LINE,
@@ -549,6 +588,7 @@ impl Ppu {
                 self.finish_mode3();
                 self.mode = Mode::HBlank;
                 self.hblank_started = true;
+                self.hblank_dot = self.dot + 1;
             }
             Mode::HBlank | Mode::VBlank => {
                 self.dot = 0;
@@ -599,13 +639,13 @@ impl Ppu {
         // On lines 1-143 it fires a dot before mode 2 shows, at the end of
         // the line before; line 0's fires as it starts. A halted CPU sees
         // the early one an M-cycle later, as if it fired with line 0's
-        // timing: a DMG samples interrupts halfway through each M-cycle
-        // while halted, and a Color takes an M-cycle to wake (SameBoy's
-        // CPU; Mooneye's `intr_2_mode0_timing_sprites` checks it).
-        let early = self.mode == Mode::HBlank && self.ly + 1 < VBLANK_START && self.dot >= EARLY_OAM && !self.cpu_halted;
+        // timing: a DMG by `HALT_SAMPLE`, and a Color because it takes an
+        // M-cycle to wake (SameBoy's CPU; Mooneye's
+        // `intr_2_mode0_timing_sprites` checks it).
+        let early = self.mode == Mode::HBlank && self.ly + 1 < VBLANK_START && self.dot >= EARLY_OAM && !(self.color_hw && self.cpu_halted);
         let oam = (self.mode == Mode::OamScan && !self.first_line) || early || line_144;
         let line = (self.stat & STAT_LYC != 0 && self.ly_compared() == self.lyc)
-            || (self.stat & STAT_HBLANK != 0 && self.mode == Mode::HBlank)
+            || (self.stat & STAT_HBLANK != 0 && self.mode == Mode::HBlank && self.dot >= self.hblank_dot + HBLANK_IRQ_DELAY)
             || (self.stat & STAT_VBLANK != 0 && self.mode == Mode::VBlank)
             || (self.stat & STAT_OAM != 0 && oam);
         let rising = line && !self.stat_line;
@@ -653,7 +693,7 @@ impl Ppu {
         } else {
             self.set_register(addr, value);
         }
-        self.next_boundary = self.boundary();
+        self.next_boundary = self.next_work();
         self.update_stat_line()
     }
 
@@ -905,7 +945,7 @@ impl Ppu {
                 self.run_mode3(self.dot);
             }
         }
-        self.next_boundary = self.boundary();
+        self.next_boundary = self.next_work();
         Ok(())
     }
 }

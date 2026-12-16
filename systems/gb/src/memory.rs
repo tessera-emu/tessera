@@ -11,6 +11,10 @@ use crate::cartridge::Cartridge;
 use crate::ppu::Ppu;
 use crate::timer::Timer;
 
+/// CPU clocks an HDMA or GDMA transfer takes besides its blocks: an M-cycle,
+/// at either speed. The Color's boot ROM hands off when it should with it.
+const HDMA_SETUP: u64 = 4;
+
 // What touched OAM (0xFE00-0xFEFF) in an M-cycle, for the OAM corruption
 // bug: a read, or a write or an address from the CPU's increment/decrement
 // unit (which act alike). A read in the same M-cycle wins.
@@ -115,8 +119,9 @@ impl Memory {
 
     /// The Nintendo logo and the ® as the boot ROM leaves them in VRAM:
     /// tiles 1-24 from the cartridge header's logo, each bit doubled across
-    /// and down, tile 0x19 the ®, and the map rows that showed them. Some
-    /// games and Mealybug Tearoom's tests draw them.
+    /// and down, tile 0x19 the ®, and on a DMG the map rows that showed them
+    /// (a Color's boot ROM clears its map). Some games and Mealybug Tearoom's
+    /// tests draw them.
     pub fn boot_logo(&mut self) {
         const REGISTERED: [u8; 8] = [0x3C, 0x42, 0xB9, 0xA5, 0xB9, 0xA5, 0x42, 0x3C];
         let Some(cart) = &self.cart else { return };
@@ -133,6 +138,9 @@ impl Memory {
         for (i, b) in REGISTERED.into_iter().enumerate() {
             vram[0x190 + i * 2] = b;
         }
+        if self.color_hw {
+            return;
+        }
         for i in 0..12 {
             vram[0x1904 + i] = 1 + i as u8;
             vram[0x1924 + i] = 13 + i as u8;
@@ -140,12 +148,14 @@ impl Memory {
         vram[0x1910] = 0x19;
     }
 
-    /// Power-on state for running a boot ROM: everything off and zeroed, as
-    /// the boot ROM expects to find it.
-    pub fn with_boot_rom(cart: Option<Cartridge>, boot: Box<[u8]>) -> Self {
+    /// Power-on state for running a boot ROM, on a Color (`color`) or a DMG:
+    /// everything off and zeroed, as the boot ROM expects to find it.
+    pub fn with_boot_rom(cart: Option<Cartridge>, boot: Box<[u8]>, color: bool) -> Self {
         let mut m = Self::new(cart);
+        m.set_cgb(color);
         m.apu = Apu::new();
-        m.timer = Timer::default();
+        m.apu.cgb = color;
+        m.timer = Timer::power_on();
         m.ppu.write(0xFF40, 0);
         m.ppu.write(0xFF47, 0);
         // Turning the LCD off presents a blank frame; not wanted at power-on.
@@ -279,6 +289,7 @@ impl Memory {
         let irqs = self.ppu.tick(real);
         self.request_interrupt(irqs);
         if self.ppu.take_hblank() && self.hdma_active {
+            self.cpu_stall += HDMA_SETUP;
             self.hdma_block();
         }
         if let Some(cart) = &mut self.cart {
@@ -330,7 +341,8 @@ impl Memory {
 
     /// Move one 16-byte block of an HDMA or GDMA into VRAM. The CPU is
     /// stopped meanwhile: 8 M-cycles in normal speed, and the same real
-    /// time (16 M-cycles) in double speed. The copy itself happens at once.
+    /// time (16 M-cycles) in double speed. Each transfer (a whole GDMA, or
+    /// an HDMA's block) adds `HDMA_SETUP`. The copy itself happens at once.
     fn hdma_block(&mut self) {
         self.cpu_stall += if self.double_speed { 64 } else { 32 };
         for _ in 0..16 {
@@ -359,6 +371,7 @@ impl Memory {
             self.hdma_active = true;
         } else {
             // General-purpose DMA: all at once.
+            self.cpu_stall += HDMA_SETUP;
             let blocks = self.hdma_left as usize + 1;
             for _ in 0..blocks {
                 self.hdma_block();
@@ -817,7 +830,7 @@ mod tests {
         m.write8(0xFF55, 0x01); // GDMA, 2 blocks
         assert_eq!((m.read8(0x8100), m.read8(0x811F), m.read8(0x8120)), (0, 0x1F, 0));
         assert_eq!(m.read8(0xFF55), 0xFF, "done");
-        assert_eq!(m.take_cpu_stall(), 2 * 32, "8 M-cycles per block");
+        assert_eq!(m.take_cpu_stall(), HDMA_SETUP + 2 * 32, "8 M-cycles per block, and one to set up");
 
         m.write8(0xFF51, 0xC0);
         m.write8(0xFF52, 0x20);
@@ -828,7 +841,7 @@ mod tests {
         m.tick(crate::CYCLES_PER_LINE);
         assert_eq!((m.read8(0x8200), m.read8(0x8210)), (0x20, 0));
         assert_eq!(m.read8(0xFF55), 0x00);
-        assert_eq!(m.take_cpu_stall(), 32, "one block per HBlank");
+        assert_eq!(m.take_cpu_stall(), HDMA_SETUP + 32, "one block per HBlank");
         m.tick(crate::CYCLES_PER_LINE);
         assert_eq!(m.read8(0x8210), 0x30);
         assert_eq!(m.read8(0xFF55), 0xFF);
