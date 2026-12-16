@@ -1,7 +1,14 @@
+// Ported in part from mGBA's src/gb/mbc/tama5.c,
+// Copyright (c) 2013-2016 Jeffrey Pfau.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
 //! Bandai TAMA5 (Game de Hakken!! Tamagotchi Osucchi to Mesucchi): a 4-bit
 //! register interface at 0xA000-0xA001 in front of ROM banking, 32 bytes of
-//! RAM and a TAMA6 clock chip. Pan Docs doesn't cover it; this follows
-//! mGBA's `tama5.c`, including its save layout.
+//! RAM and a TAMA6 clock chip. Pan Docs doesn't cover it; this is a
+//! port of mGBA's `tama5.c`, including its save layout.
 //!
 //! The clock runs on emulated time and catches up on real time when a save
 //! is loaded, like the MBC3 clock.
