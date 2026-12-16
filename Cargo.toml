@@ -62,6 +62,12 @@ tempfile = "3"
 # Android spike); see
 # vendor/i-slint-backend-android-activity/TESSERA-PATCH.md.
 i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
+# Slint's interpreter without the compiler state it keeps for editors, see
+# vendor/slint-interpreter/TESSERA-PATCH.md.
+slint-interpreter = { path = "vendor/slint-interpreter" }
+# The 2D renderer, with a limit on the text it keeps drawn, see
+# vendor/femtovg/TESSERA-PATCH.md.
+femtovg = { path = "vendor/femtovg" }
 
 [profile.dev]
 # Emulators are unusably slow at opt-level 0; keep debug info but optimize.

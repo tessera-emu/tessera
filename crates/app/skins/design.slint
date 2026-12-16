@@ -21,7 +21,6 @@ export component Placeholder inherits Rectangle {
     in property <float> label-lightness: light ? 52% : 64%;
     // A system's icon (Theme.system-icon), drawn in place of the label.
     in property <image> icon;
-    clip: true;
     background: light
         ? @linear-gradient(145deg, Theme.hsl(hue, 50%, 95%) 0%, Theme.hsl(hue, 38%, 87%) 100%)
         : @linear-gradient(145deg, Theme.hsl(hue, 30%, 30%) 0%, Theme.hsl(hue, 28%, 21%) 100%);
@@ -541,7 +540,8 @@ export component Card inherits Rectangle {
         background: root.fill;
         border-width: root.selected ? Theme.ring-width : root.edge ? 1px : 0px;
         border-color: root.selected ? Theme.focus : Theme.line;
-        clip: true;
+        // Not clipped: each clip with round corners is a picture of its own on
+        // the GPU, every frame it changes. What's in a card stays inside it.
         animate y, transform-scale { duration: Theme.ease; easing: ease; }
         @children
     }
