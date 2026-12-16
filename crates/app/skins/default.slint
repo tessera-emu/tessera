@@ -123,7 +123,7 @@ component SlotCard inherits Card {
             background: Theme.trough;
             border-width: 1px;
             border-color: Theme.line;
-            clip: true;
+            clip: slot.used;
             if slot.used : Image {
                 width: parent.width;
                 height: parent.height;
@@ -221,6 +221,7 @@ component Mosaic inherits Rectangle {
     property <{h: float, s: float}> hue: system-hue >= 0 ? {h: system-hue, s: 45%} : hues[mod(index, 5)];
     // 3px gaps and corners on a card; finer on a small one (a list row).
     property <length> gap: max(1px, min(3px, min(self.width, self.height) * 0.016));
+    property <length> corner: max(gap, root.border-radius - gap);
     property <length> tile-w: (self.width - 2 * gap - 4 * gap) / 5;
     property <length> tile-h: (self.height - 2 * gap - 3 * gap) / 4;
     for k in 20 : Rectangle {
@@ -229,6 +230,11 @@ component Mosaic inherits Rectangle {
         width: root.tile-w;
         height: root.tile-h;
         border-radius: root.gap;
+        // The corners follow the mosaic's, so it needs no clip (see Card).
+        border-top-left-radius: k == 0 ? root.corner : root.gap;
+        border-top-right-radius: k == 4 ? root.corner : root.gap;
+        border-bottom-left-radius: k == 15 ? root.corner : root.gap;
+        border-bottom-right-radius: k == 19 ? root.corner : root.gap;
         background: Theme.hsl(root.hue.h, root.hue.s, [22%, 30%, 38%, 46%][mod(k * 7 + root.index * 3 + floor(k / 4), 4)]);
     }
     // The icon as large as on a Placeholder, in a light tint of the hue,
@@ -324,7 +330,7 @@ component GameCard inherits Card {
             height: (self.width) * 0.9;
             border-radius: 10px;
             background: root.purple ? Theme.raised : Theme.library-raised;
-            clip: true;
+            clip: game.thumb.width > 0;
             if game.thumb.width > 0 : Image {
                 width: parent.width;
                 height: parent.height;
@@ -333,7 +339,7 @@ component GameCard inherits Card {
                 image-rendering: pixelated;
             }
             // No picture: a mosaic with the system's icon.
-            if game.thumb.width == 0 : Mosaic { index: game.title.character-count; monogram: root.monogram; icon: Theme.system-icon(root.code); }
+            if game.thumb.width == 0 : Mosaic { border-radius: 10px; index: game.title.character-count; monogram: root.monogram; icon: Theme.system-icon(root.code); }
         }
         HorizontalLayout {
             padding-top: 10px;
@@ -379,7 +385,7 @@ component GameRow inherits Card {
             y: (parent.height - self.height) / 2;
             border-radius: 8px;
             background: Theme.trough;
-            clip: true;
+            clip: game.thumb.width > 0;
             if game.thumb.width > 0 : Image {
                 width: parent.width;
                 height: parent.height;
@@ -387,7 +393,7 @@ component GameRow inherits Card {
                 image-fit: cover;
                 image-rendering: pixelated;
             }
-            if game.thumb.width == 0 : Mosaic { index: game.title.character-count; monogram: game.monogram; icon: Theme.system-icon(game.system); }
+            if game.thumb.width == 0 : Mosaic { border-radius: 8px; index: game.title.character-count; monogram: game.monogram; icon: Theme.system-icon(game.system); }
         }
         HorizontalLayout {
             horizontal-stretch: 1;
@@ -1113,7 +1119,7 @@ export component App inherits Window {
                             Rectangle {
                                 height: root.lib-compact ? 56px : (parent.width - 16px) * 0.9;
                                 border-radius: 10px;
-                                clip: true;
+                                clip: game.thumb.width > 0;
                                 if game.thumb.width > 0 : Image {
                                     width: parent.width;
                                     height: parent.height;
@@ -1121,7 +1127,7 @@ export component App inherits Window {
                                     image-fit: cover;
                                     image-rendering: pixelated;
                                 }
-                                if game.thumb.width == 0 : Mosaic { index: game.title.character-count; monogram: game.monogram; icon: Theme.system-icon(game.system); }
+                                if game.thumb.width == 0 : Mosaic { border-radius: 10px; index: game.title.character-count; monogram: game.monogram; icon: Theme.system-icon(game.system); }
                             }
                             Text { text: game.title; color: focused ? Theme.selected-text : Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
                             if !root.lib-compact : Text { text: game.color ? game.system + " · Color" : game.system; color: Theme.muted; font-size: 13px; overflow: elide; }
@@ -1325,7 +1331,7 @@ export component App inherits Window {
                         Rectangle {
                             height: 280px * u * 0.9;
                             border-radius: 16px * u;
-                            clip: true;
+                            clip: g.thumb.width > 0;
                             if g.thumb.width > 0 : Image {
                                 width: parent.width;
                                 height: parent.height;
@@ -1333,7 +1339,7 @@ export component App inherits Window {
                                 image-fit: cover;
                                 image-rendering: pixelated;
                             }
-                            if g.thumb.width == 0 : Mosaic { index: g.title.character-count; monogram: g.monogram; icon: Theme.system-icon(g.system); }
+                            if g.thumb.width == 0 : Mosaic { border-radius: 16px * u; index: g.title.character-count; monogram: g.monogram; icon: Theme.system-icon(g.system); }
                         }
                         Text {
                             text: g.title;
@@ -1412,7 +1418,6 @@ export component App inherits Window {
                 Mosaic {
                     width: root.lib-compact ? 131px : 261px;
                     border-radius: 18px;
-                    clip: true;
                     background: Theme.library-raised;
                     index: system-item;
                     system-hue: Theme.system-hue(hero.code);
@@ -1450,7 +1455,7 @@ export component App inherits Window {
                             border-radius: 10px;
                             border-width: 1px;
                             border-color: Theme.ring;
-                            clip: true;
+                            clip: picture.width > 0;
                             background: Theme.raised;
                             if picture.width > 0 : Image {
                                 width: parent.width;
@@ -1459,7 +1464,7 @@ export component App inherits Window {
                                 image-fit: cover;
                                 image-rendering: pixelated;
                             }
-                            if picture.width == 0 : Mosaic { index: 3; system-hue: Theme.system-hue(hero.code); icon: Theme.system-icon(hero.code); }
+                            if picture.width == 0 : Mosaic { border-radius: 10px; index: 3; system-hue: Theme.system-hue(hero.code); icon: Theme.system-icon(hero.code); }
                         }
                     }
                 }
@@ -1498,7 +1503,6 @@ export component App inherits Window {
                         Mosaic {
                             height: strip.art-h;
                             border-radius: 10px;
-                            clip: true;
                             background: Theme.library-raised;
                             index: i;
                             system-hue: Theme.system-hue(card.code);
