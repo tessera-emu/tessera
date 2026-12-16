@@ -13,6 +13,7 @@
 
 mod apu;
 mod cartridge;
+pub mod cheats;
 mod memory;
 mod ppu;
 pub mod retroarch;
@@ -24,7 +25,7 @@ pub use ppu::{DMG_SHADES, PALETTES};
 
 use memory::Memory;
 use tessera_core::{
-    BiosFile, Button, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System,
+    BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System,
     SystemInfo,
 };
 use tessera_cpu::sm83::{Cpu, StepError, irq};
@@ -220,6 +221,9 @@ pub struct GameBoy {
     model: Model,
     /// Show a Super Game Boy game's border. Kept across resets.
     sgb_border: bool,
+    /// GameShark codes in effect: bank, address and value. Kept across
+    /// resets (the cartridge keeps the Game Genie's).
+    ram_cheats: Vec<(u8, u16, u8)>,
 }
 
 impl GameBoy {
@@ -246,6 +250,7 @@ impl GameBoy {
             color_correction: true,
             model: Model::Auto,
             sgb_border: true,
+            ram_cheats: Vec::new(),
         };
         gb.start_without_boot_rom(cgb, cgb, false);
         gb
@@ -358,6 +363,31 @@ impl GameBoy {
 
     /// Work RAM and video RAM as this mode has them: the Color's banks only
     /// in CGB mode.
+    fn write_ram_cheats(&mut self) {
+        for &(bank, addr, value) in &self.ram_cheats {
+            let a = addr as usize;
+            match addr {
+                0xA000..=0xBFFF => {
+                    // An MBC7 has an EEPROM here, not RAM.
+                    if let Some(cart) = self.mem.cart.as_mut().filter(|c| !c.has_tilt() && !c.ram().is_empty()) {
+                        let ram = cart.ram_mut();
+                        let at = (bank as usize * 0x2000 + a - 0xA000) % ram.len();
+                        ram[at] = value;
+                    }
+                }
+                // 0xE000 up is echo RAM.
+                0xC000..=0xFDFF => {
+                    let offset = (a - 0xC000) & 0x1FFF;
+                    let bank = if self.mem.cgb { (bank as usize & 7).max(1) } else { 1 };
+                    let at = if offset < 0x1000 { offset } else { bank * 0x1000 + offset - 0x1000 };
+                    self.mem.wram[at] = value;
+                }
+                0xFF80..=0xFFFE => self.mem.hram[a - 0xFF80] = value,
+                _ => {}
+            }
+        }
+    }
+
     fn wram_size(&self) -> usize {
         if self.mem.cgb { 0x8000 } else { 0x2000 }
     }
@@ -440,6 +470,9 @@ impl System for GameBoy {
             let (x, y) = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
             cart.set_tilt(x, y);
         }
+
+        // Frames end as VBlank starts, when a GameShark writes.
+        self.write_ram_cheats();
 
         let start = self.mem.cycle;
         let drawn = loop {
@@ -546,6 +579,7 @@ impl System for GameBoy {
         self.color_correction = old.color_correction;
         self.model = old.model;
         self.sgb_border = old.sgb_border;
+        self.ram_cheats = old.ram_cheats;
         let color_game = cart.as_ref().is_some_and(|c| c.header.is_color());
         let color_hw = match self.model {
             Model::Auto => color_game,
@@ -659,6 +693,32 @@ impl System for GameBoy {
 
     fn settings(&self) -> &'static [SettingDef] {
         SETTINGS
+    }
+
+    fn cheat_formats(&self) -> &'static [CheatFormat] {
+        &[
+            CheatFormat { name: "Game Genie", example: "ABC-DEF-GHI" },
+            CheatFormat { name: "GameShark", example: "01AABBCC" },
+        ]
+    }
+
+    fn check_cheat(&self, code: &str) -> Result<(), String> {
+        cheats::parse(code).map(|_| ())
+    }
+
+    fn set_cheats(&mut self, codes: &[String]) -> Result<(), String> {
+        let (mut rom, mut ram) = (Vec::new(), Vec::new());
+        for code in codes {
+            match cheats::parse(code)? {
+                cheats::Cheat::Rom(patch) => rom.push(patch),
+                cheats::Cheat::Ram { bank, addr, value } => ram.push((bank, addr, value)),
+            }
+        }
+        if let Some(cart) = &mut self.mem.cart {
+            cart.set_rom_patches(rom);
+        }
+        self.ram_cheats = ram;
+        Ok(())
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -775,6 +835,64 @@ mod tests {
         assert_eq!(picture.len(), cartridge::SENSOR_W * cartridge::SENSOR_H);
         assert!(picture[0] < picture[cartridge::SENSOR_W - 1], "the red ramp survives as gray");
         assert!(camera_picture(b"not a png").is_err());
+    }
+
+    /// A 64 KiB MBC1 game of nothing but a jump to itself, in which 0x4123
+    /// holds 0x11 in bank 1, 0x22 in bank 2.
+    fn cheat_game(color: bool) -> GameBoy {
+        let mut rom = vec![0u8; 0x1_0000];
+        rom[0x100..0x102].copy_from_slice(&[0x18, 0xFE]);
+        rom[0x143] = if color { 0x80 } else { 0 };
+        rom[0x147] = 0x03;
+        rom[0x148] = 0x01;
+        rom[0x149] = 0x02;
+        rom[0x4123] = 0x11;
+        rom[0x8123] = 0x22;
+        GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()))
+    }
+
+    #[test]
+    fn game_genie_codes_change_what_the_rom_reads_as() {
+        use tessera_core::Bus;
+        let mut gb = cheat_game(false);
+        // 0x4123 reads as 0x99 where it holds 0x11: FCDE = 0xB123, GI =
+        // (0x11 ^ 0xBA) rotated left 2.
+        let gi = (0x11u8 ^ 0xBA).rotate_left(2);
+        let code = format!("991-23B-{:X}0{:X}", gi >> 4, gi & 0xF);
+        gb.set_cheats(&[code]).unwrap();
+        assert_eq!(gb.mem.peek8(0x4123), 0x99);
+        gb.mem.write8(0x2000, 2);
+        assert_eq!(gb.mem.peek8(0x4123), 0x22, "another bank is left alone");
+        gb.reset();
+        gb.mem.write8(0x2000, 1);
+        assert_eq!(gb.mem.peek8(0x4123), 0x99, "a reset keeps it");
+        gb.set_cheats(&[]).unwrap();
+        assert_eq!(gb.mem.peek8(0x4123), 0x11);
+    }
+
+    #[test]
+    fn gameshark_codes_write_ram_every_frame() {
+        let at = |gb: &GameBoy, region: &str, offset: usize| {
+            let mut b = [0];
+            assert!(gb.read_memory(region, offset, &mut b));
+            b[0]
+        };
+        let mut gb = cheat_game(true);
+        let codes = ["0142 00C1", "0143 00D1", "9344 00D1", "0145 10A0", "0146 90FF"].map(String::from);
+        gb.set_cheats(&codes).unwrap();
+        gb.reset();
+        for _ in 0..2 {
+            gb.run_frame(&InputState::default());
+            assert_eq!(at(&gb, "wram", 0x0100), 0x42);
+            assert_eq!(at(&gb, "wram", 0x1100), 0x43, "0xD100 in bank 1");
+            assert_eq!(at(&gb, "wram", 0x3100), 0x44, "0xD100 in bank 3");
+            assert_eq!(at(&gb, "cart_ram", 0x0010), 0x45, "bank 1 of a cartridge with one");
+            assert_eq!(at(&gb, "hram", 0x10), 0x46);
+            gb.write_memory("wram", 0x0100, &[0]);
+        }
+        assert!(gb.set_cheats(&["nonsense".into()]).is_err());
+        gb.run_frame(&InputState::default());
+        assert_eq!(at(&gb, "wram", 0x0100), 0x42, "a bad code changes nothing");
     }
 
     fn battery_cart() -> Cartridge {

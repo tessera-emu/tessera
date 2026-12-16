@@ -16,6 +16,8 @@ pub struct Paths {
     pub saves: PathBuf,
     pub states: PathBuf,
     pub screenshots: PathBuf,
+    /// Cheat files, one per game, as RetroArch writes them (`.cht`).
+    pub cheats: PathBuf,
     /// Firmware, one folder per system: `bios/gb/dmg_boot.bin`.
     pub bios: PathBuf,
     /// The last library listing, shown at start while the folders are
@@ -44,6 +46,7 @@ impl Paths {
             saves: data_dir.join("saves"),
             states: data_dir.join("states"),
             screenshots: data_dir.join("screenshots"),
+            cheats: data_dir.join("cheats"),
             bios: data_dir.join("bios"),
             library_cache: data_dir.join("library.tsv"),
             library_ids: data_dir.join("library-ids.tsv"),
@@ -56,15 +59,16 @@ impl Paths {
 }
 
 impl Paths {
-    /// Keep saves, states and screenshots in `dir` (in `saves`, `states`
-    /// and `screenshots` folders there) instead of the data folder.
+    /// Keep saves, states, screenshots and cheats in `dir` (in `saves`,
+    /// `states`, `screenshots` and `cheats` folders there) instead of the data folder.
     pub fn use_game_data_folder(&mut self, dir: &Path) {
         self.saves = dir.join("saves");
         self.states = dir.join("states");
         self.screenshots = dir.join("screenshots");
+        self.cheats = dir.join("cheats");
     }
 
-    /// The folder holding saves, states and screenshots.
+    /// The folder holding saves, states, screenshots and cheats.
     pub fn game_data_folder(&self) -> PathBuf {
         self.saves.parent().map_or_else(|| self.saves.clone(), Path::to_path_buf)
     }
@@ -86,7 +90,12 @@ pub struct Moved {
 /// were (and the copies made so far are removed again). A file already in
 /// the new folder wins: the old one stays where it was.
 pub fn move_game_data(from: &Paths, to: &Paths) -> std::io::Result<Moved> {
-    let pairs = [(&from.saves, &to.saves), (&from.states, &to.states), (&from.screenshots, &to.screenshots)];
+    let pairs = [
+        (&from.saves, &to.saves),
+        (&from.states, &to.states),
+        (&from.screenshots, &to.screenshots),
+        (&from.cheats, &to.cheats),
+    ];
     let mut copied: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut kept = 0;
     let mut result = Ok(());
@@ -211,6 +220,10 @@ impl GameFiles {
 
     pub fn battery(&self, paths: &Paths) -> PathBuf {
         paths.saves.join(format!("{}.sav", self.stem))
+    }
+
+    pub fn cheats(&self, paths: &Paths) -> PathBuf {
+        paths.cheats.join(format!("{}.cht", self.stem))
     }
 
     pub fn state(&self, paths: &Paths, slot: Slot) -> PathBuf {

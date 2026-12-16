@@ -51,7 +51,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`). |
+| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`), `7` typing a cheat (`text-title`, `text-help`, and the search's field and keyboard). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `games-in-color` | `bool` | no | A game in `games` has `color` set: show a key to the color mark (the built-in skin puts "Also in color" in the hint bar). |
@@ -83,7 +83,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
 | `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
 | `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Hotkeys", "Button names"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
-| `settings-page` | `int` | no | Index of the page shown. |
+| `settings-page` | `int` | no | Index of the page shown, or -1 on the Cheats page, which opens from the pause menu and isn't one of them: hide the tabs. |
 | `settings-rows` | `[SettingRow]` | no | The page's rows: settings, each with its value as the user reads it ("On", "Integer", "64 ms"), or bindings ("Z · Pad South") on the Controls and Hotkeys pages. Up and Down pick one. Left and Right (or A) change a setting a step, wrapping round a list of choices; A on a binding waits for the new key or button (the row's value says "Press…" meanwhile), and X puts it back to its default. Show the rows in a list that scrolls to keep `settings-item` in view: pages can be longer than a handheld's screen. |
 | `settings-item` | `int` | no | Index of the selected row. |
 | `settings-help` | `string` | no | A sentence on what the selected setting does. |
@@ -175,9 +175,10 @@ export struct Toast { text: string, icon: string }
 ```
 
 A menu entry's `detail` is the setting it shows ("Slot 1" beside Save
-state, "5×" beside Window size, "Integer" beside Picture, "On" / "Off"), and its `icon` an
+state, "2 on" beside Cheats, "5×" beside Window size, "Integer" beside
+Picture, "On" / "Off"), and its `icon` an
 `icons.slint` name: `play`, `floppy`, `load`, `settings`, `grid`, `expand`,
-`reset` or `exit`. A toast's `icon` is `check` for something done ("Saved
+`bolt`, `reset` or `exit`. A toast's `icon` is `check` for something done ("Saved
 to slot 2"), `pause` for "Paused", or empty.
 
 ### Read by Tessera (`out` properties)
@@ -207,6 +208,9 @@ to slot 2"), `pause` for "Paused", or empty.
 | `search-first` | `int` | no | The first result the search screen's row shows: 0 until `search-result` passes the last card, then it scrolls to keep it in view. Tessera counts 7 cards, 4 on 4:3. |
 | `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. LB / RB step through All systems and each system the library holds. |
 | `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android after a touch, Tessera's after a button press and elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
+| `text-title` | `string` | no | While `screen` is 7: what's being typed, "Cheat code" and then "Name". `search`, `search-key` and `system-keyboard` work as on the search screen, with `+` for key 29 and `=` for key 39. Without this property cheats can be turned on and off, but not added. |
+| `text-help` | `string` | no | What to type there, or what's wrong with it. |
+| `text-error` | `bool` | no | `text-help` says what's wrong. |
 | `search-scope-clicked` | callback | no | The scope control was tapped: the next scope. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
@@ -285,7 +289,7 @@ Two more files work the same way:
 - `icons.slint`: `Icon { name: "search"; size: 18px; tint: Theme.text; }`
   draws one of the design's icons: `chevron-left`, `chevron-right`,
   `chevron-down`, `check`, `plus`, `search`, `sliders`, `gear`, `grid`,
-  `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `exit`,
+  `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `bolt`, `exit`,
   `star`, `pause`, `fast-forward`, `rewind`, `up`, `down`, `left` and
   `right`;
 - `design.slint`: shared components: `Hint` (a button glyph and its label),

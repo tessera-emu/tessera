@@ -21,6 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tessera_core::{StateError, StateReader, StateWriter};
 
 use crate::CLOCK_HZ;
+use crate::cheats::RomPatch;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CartridgeError {
@@ -336,6 +337,10 @@ pub struct Cartridge {
     rumble: Option<Rumble>,
     /// Something on the board runs with time: a clock, a camera or a motor.
     timed: bool,
+    /// Game Genie codes in effect.
+    rom_patches: Vec<RomPatch>,
+    /// ROM reads take [`Self::read_rom_slow`]: an MBC6, or Game Genie codes.
+    slow_rom: bool,
 }
 
 impl Cartridge {
@@ -383,6 +388,8 @@ impl Cartridge {
             timed: header.has_rtc()
                 || header.has_rumble()
                 || matches!(mapper, Mapper::Huc3(_) | Mapper::Tama5(_) | Mapper::Camera(_)),
+            rom_patches: Vec::new(),
+            slow_rom: matches!(mapper, Mapper::Mbc6(_)),
             header,
             rom,
             mapper,
@@ -448,6 +455,12 @@ impl Cartridge {
         if let Mapper::Camera(c) = &mut self.mapper {
             c.set_picture(picture);
         }
+    }
+
+    /// Game Genie codes: these ROM addresses read as something else.
+    pub fn set_rom_patches(&mut self, patches: Vec<RomPatch>) {
+        self.slow_rom = !patches.is_empty() || matches!(self.mapper, Mapper::Mbc6(_));
+        self.rom_patches = patches;
     }
 
     /// Cartridge RAM (battery-backed on some carts).
@@ -682,12 +695,22 @@ impl Cartridge {
         bank * 0x4000 + (a - 0x4000)
     }
 
+    /// A ROM read from an MBC6, or with Game Genie codes on. Kept out of
+    /// [`Self::read`]: inlined there it slows every other game by 7%.
+    #[cold]
+    #[inline(never)]
+    fn read_rom_slow(&self, addr: u16) -> u8 {
+        let value = match &self.mapper {
+            Mapper::Mbc6(m) if addr >= 0x4000 => m.read_rom(addr, &self.rom),
+            _ => self.rom_at(self.rom_offset(addr)),
+        };
+        let patch = self.rom_patches.iter().find(|p| p.addr == addr && p.old.is_none_or(|old| old == value));
+        patch.map_or(value, |p| p.value)
+    }
+
     pub fn read(&self, addr: u16) -> u8 {
         match addr {
-            0x4000..=0x7FFF if matches!(self.mapper, Mapper::Mbc6(_)) => match &self.mapper {
-                Mapper::Mbc6(m) => m.read_rom(addr, &self.rom),
-                _ => unreachable!(),
-            },
+            0x0000..=0x7FFF if self.slow_rom => self.read_rom_slow(addr),
             0x0000..=0x7FFF => self.rom_at(self.rom_offset(addr)),
             0xA000..=0xBFFF => {
                 match &self.mapper {

@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use tessera_core::{Framebuffer, InputState, StateReader, StateWriter, System, SystemInfo};
+use tessera_core::{Framebuffer, InputState, RamPatch, StateReader, StateWriter, System, SystemInfo};
 use tessera_loader::Loaded;
 use tessera_platform::AudioOutput;
 
+use crate::cheats::{self, Cheat};
 use crate::config::Config;
 use crate::input::Action;
 use crate::rewind::RewindBuffer;
@@ -73,6 +74,14 @@ pub struct Session {
 
     last_battery: Option<Vec<u8>>,
     frames_since_battery_check: u32,
+
+    cheats: Vec<Cheat>,
+    /// Why the cheat file couldn't be read: it's left alone then.
+    cheats_broken: Option<String>,
+    /// The memory cheats in effect: region, offset and bytes, written
+    /// before every frame.
+    ram_patches: Vec<(&'static str, usize, Vec<u8>)>,
+
     notices: Vec<Notice>,
 }
 
@@ -131,10 +140,14 @@ impl Session {
             frames_run: 0,
             last_battery: None,
             frames_since_battery_check: 0,
+            cheats: Vec::new(),
+            cheats_broken: None,
+            ram_patches: Vec::new(),
             notices: Vec::new(),
             config,
         };
         session.load_battery();
+        session.load_cheats();
         if session.config.general.auto_resume && session.files.state(&session.paths, Slot::Auto).exists() {
             match session.load_from(Slot::Auto) {
                 Ok(()) => session.notify("Resumed where you left off"),
@@ -276,6 +289,9 @@ impl Session {
     }
 
     fn run_frame(&mut self, input: &InputState, audio: Option<&mut dyn AudioOutput>) {
+        for (region, offset, bytes) in &self.ram_patches {
+            self.system.write_memory(region, *offset, bytes);
+        }
         self.system.run_frame(input);
         self.frames_run += 1;
 
@@ -486,6 +502,109 @@ impl Session {
                 self.last_battery = Some(data);
             }
             Err(e) => self.notify(format!("Could not write save file: {e}")),
+        }
+    }
+
+    // ----- cheats -----------------------------------------------------------------
+
+    fn load_cheats(&mut self) {
+        match cheats::read(&self.files.cheats(&self.paths)) {
+            Ok(cheats) => self.cheats = cheats,
+            Err(e) => {
+                self.notify(format!("Could not read the cheat file: {e}"));
+                self.cheats_broken = Some(e);
+            }
+        }
+        self.apply_cheats();
+        match self.cheats_on() {
+            0 => {}
+            1 => self.notify("1 cheat on"),
+            n => self.notify(format!("{n} cheats on")),
+        }
+    }
+
+    pub fn cheats(&self) -> &[Cheat] {
+        &self.cheats
+    }
+
+    /// How many cheats are in effect.
+    pub fn cheats_on(&self) -> usize {
+        self.cheats.iter().filter(|c| c.on && self.check_cheat(&c.code).is_ok()).count()
+    }
+
+    /// Whether this game's system can use `code` (or codes, joined with
+    /// `+`), or what's wrong with it.
+    pub fn check_cheat(&self, code: &str) -> Result<(), String> {
+        let cheat = Cheat::new("", code);
+        if cheat.codes().next().is_none() {
+            return Err("There's no code".into());
+        }
+        cheat.codes().try_for_each(|c| match RamPatch::parse(c) {
+            Some(patch) => {
+                let patch = patch?;
+                patch.place(self.system()).map(|_| ()).ok_or_else(|| format!("{:X} isn't in this game's memory", patch.addr))
+            }
+            None => self.system.check_cheat(c),
+        })
+    }
+
+    /// Add a cheat, turned on.
+    pub fn add_cheat(&mut self, name: &str, code: &str) -> Result<(), String> {
+        self.check_cheat(code)?;
+        self.change_cheats(|cheats| cheats.push(Cheat::new(name, code)))
+    }
+
+    pub fn set_cheat(&mut self, i: usize, on: bool) -> Result<(), String> {
+        let cheat = self.cheats.get(i).ok_or("no such cheat")?;
+        if on {
+            self.check_cheat(&cheat.code)?;
+        }
+        self.change_cheats(|cheats| cheats[i].on = on)
+    }
+
+    pub fn remove_cheat(&mut self, i: usize) -> Result<(), String> {
+        if i >= self.cheats.len() {
+            return Err("no such cheat".into());
+        }
+        self.change_cheats(|cheats| {
+            cheats.remove(i);
+        })
+    }
+
+    /// Change the cheats, keeping the change only if the file can be
+    /// written, and put them in effect.
+    fn change_cheats(&mut self, change: impl FnOnce(&mut Vec<Cheat>)) -> Result<(), String> {
+        if let Some(e) = &self.cheats_broken {
+            return Err(format!("Could not read the cheat file: {e}"));
+        }
+        let mut cheats = self.cheats.clone();
+        change(&mut cheats);
+        storage::write_atomic(&self.files.cheats(&self.paths), cheats::format(&cheats).as_bytes())
+            .map_err(|e| format!("Could not write the cheat file: {e}"))?;
+        self.cheats = cheats;
+        self.apply_cheats();
+        Ok(())
+    }
+
+    /// Put the cheats that are on in effect, without those this system
+    /// can't use.
+    fn apply_cheats(&mut self) {
+        let (mut patches, mut codes) = (Vec::new(), Vec::new());
+        for cheat in self.cheats.iter().filter(|c| c.on) {
+            if let Err(e) = self.check_cheat(&cheat.code) {
+                log::warn!("cheat {:?}: {e}", cheat.name);
+                continue;
+            }
+            for code in cheat.codes() {
+                match RamPatch::parse(code) {
+                    Some(Ok(p)) => patches.extend(p.place(self.system()).map(|(region, at)| (region, at, p.bytes))),
+                    _ => codes.push(code.to_string()),
+                }
+            }
+        }
+        self.ram_patches = patches;
+        if let Err(e) = self.system.set_cheats(&codes) {
+            log::warn!("cheats: {e}");
         }
     }
 

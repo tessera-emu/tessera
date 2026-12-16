@@ -5,6 +5,7 @@
 //! else: pacing, audio rate control, input mapping, hotkeys, save states,
 //! rewind, battery saves, screenshots and configuration.
 
+pub mod cheats;
 pub mod config;
 pub mod input;
 pub mod nav;
@@ -13,6 +14,7 @@ pub mod session;
 pub mod storage;
 pub mod timing;
 
+pub use cheats::Cheat;
 pub use config::{ButtonNames, Config, FpsCounter, LibraryView, Profile, Scaling, SearchKeyboard, SystemIcons, ThemeChoice};
 pub use input::{Action, HotkeyEvent, InputMapper, default_bindings};
 pub use nav::{NavAction, NavInput};

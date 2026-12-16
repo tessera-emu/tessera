@@ -10,6 +10,7 @@
 //! that implements it gets them for free.
 
 pub mod bus;
+pub mod cheats;
 pub mod input;
 pub mod memory;
 pub mod scheduler;
@@ -18,6 +19,7 @@ pub mod state;
 pub mod video;
 
 pub use bus::Bus;
+pub use cheats::{CheatFormat, RamPatch};
 pub use input::{Button, InputState};
 pub use memory::MemoryRegion;
 pub use scheduler::Scheduler;
@@ -98,6 +100,25 @@ pub trait System {
     /// is read-only, or the range is out of bounds.
     fn write_memory(&mut self, _region: &str, _offset: usize, _data: &[u8]) -> bool {
         false
+    }
+
+    // ----- cheats ------------------------------------------------------------
+
+    /// The code formats this system reads, besides the RAM patches every
+    /// system has ([`RamPatch`]).
+    fn cheat_formats(&self) -> &'static [CheatFormat] {
+        &[]
+    }
+
+    /// Whether `code` is one this system can use, or what's wrong with it.
+    fn check_cheat(&self, _code: &str) -> Result<(), String> {
+        Err("This system has no cheat codes of its own".into())
+    }
+
+    /// Put these codes in effect in place of the ones before. They outlast
+    /// a reset and aren't in save states. With a bad code, nothing changes.
+    fn set_cheats(&mut self, codes: &[String]) -> Result<(), String> {
+        codes.iter().try_for_each(|c| self.check_cheat(c))
     }
 
     // ----- per-system settings ----------------------------------------------

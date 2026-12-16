@@ -148,6 +148,8 @@ enum Screen {
     Search = 5,
     /// The TV's home: the games played last, one large.
     TvHome = 6,
+    /// Typing a cheat's code and name, on the search screen's keyboard.
+    Typing = 7,
 }
 
 /// The pause menu's items. Settings come with milestone 3.4.
@@ -156,6 +158,7 @@ enum MenuItem {
     Resume,
     SaveState,
     LoadState,
+    Cheats,
     Settings,
     TouchControls,
     WindowSize,
@@ -173,6 +176,7 @@ impl MenuItem {
             MenuItem::Resume => "Resume",
             MenuItem::SaveState => "Save state",
             MenuItem::LoadState => "Load state",
+            MenuItem::Cheats => "Cheats",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
@@ -190,6 +194,7 @@ impl MenuItem {
             MenuItem::Resume => "play",
             MenuItem::SaveState => "floppy",
             MenuItem::LoadState => "load",
+            MenuItem::Cheats => "bolt",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
             MenuItem::WindowSize
@@ -204,8 +209,8 @@ impl MenuItem {
 
 /// The pause menu for a skin: the save-state items only if it can show the
 /// slots, arranging the on-screen gamepad once the screen's been touched,
-/// and the window's size and kind on desktop. With a settings screen,
-/// fullscreen and borderless are found there instead. Without a window, the
+/// and the window's size and kind on desktop. With a settings screen, the
+/// cheats, and fullscreen and borderless are found there instead. Without a window, the
 /// picture's scaling takes the window size's place.
 fn menu_for(
     has_slots: bool,
@@ -219,7 +224,7 @@ fn menu_for(
         menu.extend([SaveState, LoadState]);
     }
     if settings {
-        menu.push(Settings);
+        menu.extend([Cheats, Settings]);
     }
     if touch {
         menu.push(TouchControls);
@@ -264,6 +269,10 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
             .session
             .as_ref()
             .map_or_else(String::new, |s| format!("Slot {}", s.slot().max(1))),
+        MenuItem::Cheats => match st.session.as_ref().map_or(0, |s| s.cheats_on()) {
+            0 => String::new(),
+            n => format!("{n} on"),
+        },
         MenuItem::Fullscreen => on_off(st.config.window.fullscreen),
         MenuItem::Borderless => on_off(st.config.window.borderless),
         MenuItem::WindowSize => {
@@ -516,6 +525,8 @@ struct State {
     search_result: Option<usize>,
     search_key_clicked: Option<usize>,
     search_from: Screen,
+    /// The cheat being typed, on the typing screen.
+    typing: Option<Typing>,
     /// The TV home: the game in focus in its row.
     tv_item: usize,
     /// The pause menu, for this skin.
@@ -780,6 +791,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         search_result: None,
         search_key_clicked: None,
         search_from: Screen::Systems,
+        typing: None,
         tv_item: 0,
         menu,
         menu_item: 0,
@@ -1351,6 +1363,7 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
             show_settings(st, ui);
         }
         Screen::Settings => st.screen = st.settings_from,
+        Screen::Typing => show_typing(st, ui),
         _ => {}
     }
     skin::set(ui, "screen", Value::Number(st.screen as i32 as f64));
@@ -1792,6 +1805,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         }
         Screen::Systems => systems_input(st, ui, &actions, &frame, now),
         Screen::Search => search_input(st, ui, &actions, &frame),
+        Screen::Typing => typing_input(st, ui, &actions, &frame, now),
         Screen::TvHome => tv_home_input(st, ui, &actions, &frame, now),
         Screen::Playing => {
             let mut open_menu = actions.contains(&NavAction::Menu);
@@ -2912,6 +2926,216 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     }
 }
 
+/// The typing screen's keys: the search's, with what joins codes and gives
+/// memory its value in place of two it has no use for.
+const TYPING_KEYS: &str = "1234567890qwertyuiopasdfghjkl+zxcvbnm-.=";
+
+/// A cheat being typed: its code, then its name.
+struct Typing {
+    /// The code, once it's typed and the name is being typed.
+    code: Option<String>,
+    text: String,
+    /// Why the code can't be used.
+    error: String,
+    key: usize,
+    /// When this step began. Enter can arrive twice, as a key and from the
+    /// field, and must not finish the next step as well.
+    since: Instant,
+}
+
+impl Typing {
+    fn new() -> Self {
+        Typing { code: None, text: String::new(), error: String::new(), key: 0, since: Instant::now() }
+    }
+
+    /// Type on-screen key `k`: codes in capitals, names starting with one.
+    fn press(&mut self, k: usize) {
+        match k {
+            KEY_SPACE => self.text.push(' '),
+            KEY_DELETE => {
+                self.text.pop();
+            }
+            KEY_CLEAR => self.text.clear(),
+            _ => {
+                if let Some(c) = TYPING_KEYS.chars().nth(k) {
+                    let capital = self.code.is_none() || self.text.is_empty();
+                    self.text.push(if capital { c.to_ascii_uppercase() } else { c });
+                    self.key = k;
+                }
+            }
+        }
+        self.error.clear();
+    }
+}
+
+/// The cheats of the game being played.
+fn cheats(st: &State) -> &[tessera_session::Cheat] {
+    st.session.as_ref().map_or(&[], |s| s.cheats())
+}
+
+/// Change the cheats, or say why they can't be.
+fn change_cheats(st: &mut State, change: impl FnOnce(&mut Session) -> Result<(), String>) {
+    if let Some(Err(e)) = st.session.as_mut().map(change) {
+        toast(st, e);
+    }
+}
+
+/// The kinds of code the game's system takes, each with an example.
+fn cheat_kinds(st: &State) -> String {
+    let mut kinds: Vec<String> = st.session.iter().flat_map(|s| s.system().cheat_formats()).map(|f| format!("{} ({})", f.name, f.example)).collect();
+    kinds.push("an address and its value (C123=05)".into());
+    let last = kinds.pop().unwrap_or_default();
+    if kinds.is_empty() { last } else { format!("{} or {last}", kinds.join(", ")) }
+}
+
+/// The Cheats page's rows, a switch each and then Add a cheat, and the
+/// selected one's help.
+fn cheat_rows(st: &State) -> (Vec<Value>, String) {
+    let Some(session) = &st.session else {
+        return (Vec::new(), String::new());
+    };
+    let mut help = format!("Codes for this game: {}.", cheat_kinds(st));
+    let mut rows: Vec<Value> = session
+        .cheats()
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let usable = session.check_cheat(&c.code);
+            if i == st.settings_item {
+                let remove = if st.confirm_delete { ". Remove it? Press the button again." } else { "" };
+                help = match &usable {
+                    Ok(()) => format!("{}{remove}", c.code),
+                    Err(e) => format!("{}: {e}{remove}", c.code),
+                };
+            }
+            let name = if c.name.is_empty() { &c.code } else { &c.name };
+            match usable {
+                Ok(()) => {
+                    let row = skin::setting_row(name, if c.on { "On" } else { "Off" }, true);
+                    skin::with_kind(row, "toggle", &[], Vec::new())
+                }
+                Err(_) => skin::setting_row(name, "Can't be used", false),
+            }
+        })
+        .collect();
+    rows.push(skin::setting_row("Add a cheat", "", false));
+    (rows, help)
+}
+
+/// Type a new cheat, coming back to the Cheats page.
+fn open_typing(st: &mut State, ui: &ComponentInstance) {
+    if ui.get_property("text-title").is_err() {
+        toast(st, "This skin has no screen to type a cheat on".into());
+        return;
+    }
+    st.typing = Some(Typing::new());
+    st.search_key_clicked = None;
+    st.library_events.clear();
+    st.back_clicked = false;
+    st.screen = Screen::Typing;
+    show_typing(st, ui);
+}
+
+fn show_typing(st: &State, ui: &ComponentInstance) {
+    let Some(t) = &st.typing else { return };
+    let (title, help) = match &t.code {
+        None => ("Cheat code", format!("{}. Join codes that belong together with +.", cheat_kinds(st))),
+        Some(code) => ("Name", format!("What {code} does. Leave it empty to show the code.")),
+    };
+    // A kind's name starts the sentence; on a system with none, "an" does.
+    let help = help.replacen("an address", if help.starts_with("an ") { "An address" } else { "an address" }, 1);
+    let help = if t.error.is_empty() { help } else { t.error.clone() };
+    skin::set(ui, "text-title", Value::String(title.into()));
+    skin::set(ui, "text-help", Value::String(help.into()));
+    skin::set(ui, "text-error", Value::Bool(!t.error.is_empty()));
+    skin::set_if_changed(ui, "system-keyboard", Value::Bool(system_keyboard(st)));
+    skin::set(ui, "search-key", Value::Number(t.key as f64));
+    skin::set(ui, "search", Value::String(t.text.as_str().into()));
+}
+
+/// The typing screen's input: the search screen's, without results. Start,
+/// Enter or Done goes from the code to the name, and then adds the cheat;
+/// B goes back a step.
+fn typing_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], frame: &InputFrame, now: Instant) {
+    let Some(mut t) = st.typing.take() else {
+        st.screen = Screen::Settings;
+        return;
+    };
+    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    let typing_key = frame.codes.iter().any(|c| c.starts_with("Key:"));
+    let system = system_keyboard(st);
+    let mut changed = false;
+    for ev in std::mem::take(&mut st.library_events) {
+        if let LibraryEvent::SearchEdited(text) = ev {
+            t.text = if t.code.is_none() { text.to_ascii_uppercase() } else { text };
+            t.error.clear();
+            changed = true;
+        }
+    }
+    let mut typed = st.search_key_clicked.take();
+    let mut back = std::mem::take(&mut st.back_clicked);
+    for &a in actions {
+        match a {
+            NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right if !system => {
+                t.key = search_key_move(t.key, a);
+                changed = true;
+            }
+            NavAction::Accept if typing_key || system => typed = Some(KEY_DONE),
+            NavAction::Accept => typed = Some(t.key),
+            // Backspace edits the field.
+            NavAction::Back if !fresh("Key:Backspace") => back = true,
+            _ => {}
+        }
+    }
+    for (button, key) in [("Pad:West", KEY_DELETE), ("Pad:North", KEY_SPACE), ("Pad:Start", KEY_DONE)] {
+        if fresh(button) {
+            typed = Some(key);
+        }
+    }
+    let mut close = false;
+    if back {
+        match t.code.take() {
+            Some(code) => t = Typing { text: code, ..Typing::new() },
+            None => close = true,
+        }
+        changed = true;
+    } else if typed == Some(KEY_DONE) {
+        if now.saturating_duration_since(t.since) > Duration::from_millis(300)
+            && let Some(session) = &mut st.session
+        {
+            let text = t.text.trim().to_string();
+            match &t.code {
+                None => match session.check_cheat(&text) {
+                    Ok(()) => t = Typing { code: Some(text), ..Typing::new() },
+                    Err(e) => t.error = e,
+                },
+                Some(code) => match session.add_cheat(&text, code) {
+                    Ok(()) => {
+                        st.settings_item = session.cheats().len() - 1;
+                        close = true;
+                    }
+                    Err(e) => t.error = e,
+                },
+            }
+            changed = true;
+        }
+    } else if let Some(k) = typed {
+        t.press(k);
+        changed = true;
+    }
+    if close {
+        // The library's search has its own text.
+        skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
+        st.screen = Screen::Settings;
+        show_settings(st, ui);
+        return;
+    }
+    st.typing = Some(t);
+    if changed {
+        show_typing(st, ui);
+    }
+}
+
 /// The games played last, the last first, as library indices: the TV home's
 /// row.
 fn recent_entries(st: &State) -> Vec<usize> {
@@ -3524,6 +3748,12 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                     open_slots(st, ui, SlotAction::Load);
                     return;
                 }
+                MenuItem::Cheats => {
+                    open_settings(st, ui, Screen::Paused);
+                    st.settings_sub.push((SettingsPage::Cheats, 0));
+                    show_settings(st, ui);
+                    return;
+                }
                 MenuItem::Settings => {
                     open_settings(st, ui, Screen::Paused);
                     return;
@@ -3751,6 +3981,8 @@ enum SettingsPage {
     GetShaders,
     /// The version, license and where the source is.
     About,
+    /// The game's cheats, opened from the pause menu.
+    Cheats,
 }
 
 fn settings_pages() -> Vec<SettingsPage> {
@@ -3829,6 +4061,7 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::Folders => "Folders".into(),
         SettingsPage::GetShaders => "Get shaders".into(),
         SettingsPage::About => "About".into(),
+        SettingsPage::Cheats => "Cheats".into(),
     }
 }
 
@@ -4919,7 +5152,8 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
         | SettingsPage::ButtonNames
         | SettingsPage::About
         | SettingsPage::Folders
-        | SettingsPage::GetShaders => None,
+        | SettingsPage::GetShaders
+        | SettingsPage::Cheats => None,
     }
 }
 
@@ -4942,6 +5176,10 @@ fn settings_rows_len(st: &State) -> usize {
     }
     if current_page(st) == SettingsPage::GetShaders {
         return shader_get_rows(st).len();
+    }
+    if current_page(st) == SettingsPage::Cheats {
+        // Adding one comes last.
+        return cheats(st).len() + 1;
     }
     match (binding_page(st), system_settings_page(st)) {
         (Some(p), _) => p.rows.len(),
@@ -5117,6 +5355,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
         }
         None if current_page(st) == SettingsPage::ButtonNames => button_names_rows(st),
         None if current_page(st) == SettingsPage::About => about_rows(st),
+        None if current_page(st) == SettingsPage::Cheats => cheat_rows(st),
         None if current_page(st) == SettingsPage::Systems => {
             let rows = SystemKind::ALL
                 .iter()
@@ -5190,7 +5429,9 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     skin::set(ui, "settings-subtitle", Value::String(subtitle.into()));
     skin::set(ui, "settings-back-label", Value::String(back.into()));
     skin::set(ui, "settings-section", Value::Number(section as f64));
-    skin::set(ui, "settings-page", Value::Number(st.settings_page as f64));
+    // The cheats aren't one of the settings' pages: no tab is theirs.
+    let page = if current_page(st) == SettingsPage::Cheats { -1.0 } else { st.settings_page as f64 };
+    skin::set(ui, "settings-page", Value::Number(page));
     skin::set(
         ui,
         "settings-rows",
@@ -5207,6 +5448,9 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
 /// options (0) or controls (1) show (-1 elsewhere). The tabs' own pages
 /// have no title: the screen is just "Settings".
 fn settings_header(st: &State) -> (String, String, String, i32) {
+    if current_page(st) == SettingsPage::Cheats {
+        return ("Cheats".into(), st.game_title.clone(), "Back".into(), -1);
+    }
     let parent = match st.settings_sub.len() {
         0 => return (String::new(), String::new(), "Back".into(), -1),
         1 => page_title(settings_pages()[st.settings_page.min(settings_pages().len() - 1)]),
@@ -5540,6 +5784,7 @@ fn settings_input(
                         | SettingsPage::Systems
                         | SettingsPage::About
                 ) && settings_sub_page(st, st.settings_item).is_none())
+                    && (current_page(st) != SettingsPage::Cheats || st.settings_item < cheats(st).len())
                     || (current_page(st) == SettingsPage::Folders
                         && folder_rows(st).get(st.settings_item) == Some(&FolderRow::ExportCore))
             }
@@ -5641,6 +5886,16 @@ fn settings_input(
         reset_folder_row(st, ui, row);
         changed = true;
     }
+    if reset && current_page(st) == SettingsPage::Cheats && st.settings_item < cheats(st).len() {
+        // Asks twice.
+        if std::mem::take(&mut st.confirm_delete) {
+            let i = st.settings_item;
+            change_cheats(st, |s| s.remove_cheat(i));
+        } else {
+            st.confirm_delete = true;
+        }
+        changed = true;
+    }
     if reset && current_page(st) == SettingsPage::ButtonNames {
         st.config.general.button_names = ButtonNames::Auto;
         save_config(st);
@@ -5676,6 +5931,13 @@ fn settings_input(
             {
                 shader_get_up(st);
             }
+            // The cheats go back to the pause menu they opened from.
+            SettingsEvent::Back if current_page(st) == SettingsPage::Cheats => {
+                st.settings_sub.clear();
+                st.screen = st.settings_from;
+                set_menu(st, ui);
+                return;
+            }
             // B in a page opened from a row goes back to that row.
             SettingsEvent::Back if !st.settings_sub.is_empty() => {
                 if let Some((_, item)) = st.settings_sub.pop() {
@@ -5687,6 +5949,7 @@ fn settings_input(
                 st.screen = st.settings_from;
                 return;
             }
+            SettingsEvent::Page(_) if current_page(st) == SettingsPage::Cheats => {}
             SettingsEvent::Page(p) => {
                 st.settings_page = p.min(pages - 1);
                 st.settings_sub.clear();
@@ -5703,6 +5966,12 @@ fn settings_input(
                 st.settings_sub.push((page, i));
                 st.settings_item = 0;
                 st.confirm_delete = false;
+            }
+            // So does one on Add a cheat.
+            SettingsEvent::Select(i) if current_page(st) == SettingsPage::Cheats && i == cheats(st).len() => {
+                st.settings_item = i;
+                open_typing(st, ui);
+                return;
             }
             SettingsEvent::Select(i) => {
                 st.settings_item = i.min(settings_rows_len(st).saturating_sub(1));
@@ -5736,6 +6005,17 @@ fn settings_input(
                     if let Some(row) = shader_get_rows(st).get(i).cloned() {
                         st.settings_item = i;
                         change_shader_get_row(st, row);
+                    }
+                }
+                None if current_page(st) == SettingsPage::Cheats => {
+                    st.settings_item = i;
+                    st.confirm_delete = false;
+                    match cheats(st).get(i).map(|c| c.on) {
+                        Some(on) => change_cheats(st, |s| s.set_cheat(i, !on)),
+                        None => {
+                            open_typing(st, ui);
+                            return;
+                        }
                     }
                 }
                 // About's facts do nothing; its App menu row acts.
@@ -6658,7 +6938,7 @@ mod tests {
         assert_eq!(window_items(true), [WindowSize]);
         assert_eq!(window_items(false), [WindowSize, Fullscreen, Borderless]);
         // Without one (Android), the picture's scaling.
-        assert_eq!(menu_for(false, false, false, true), [Resume, Settings, Picture, Reset, Quit]);
+        assert_eq!(menu_for(false, false, false, true), [Resume, Cheats, Settings, Picture, Reset, Quit]);
     }
 
     #[test]
@@ -6690,6 +6970,25 @@ mod tests {
             ]
         );
         assert_eq!(SLOT_COUNT as usize % SLOT_COLUMNS, 0, "full rows of slots");
+    }
+
+    #[test]
+    fn cheats_are_typed_on_the_search_keys() {
+        assert_eq!(TYPING_KEYS.len(), SEARCH_KEYS.len(), "the same keyboard");
+        let mut t = Typing::new();
+        for c in "00a-17b+c123=05".chars() {
+            t.press(TYPING_KEYS.find(c).unwrap());
+        }
+        assert_eq!(t.text, "00A-17B+C123=05", "codes are in capitals");
+        t.press(KEY_DELETE);
+        assert_eq!(t.text, "00A-17B+C123=0");
+        let mut t = Typing { code: Some(t.text), ..Typing::new() };
+        for k in [17, KEY_SPACE, 17] {
+            t.press(k);
+        }
+        assert_eq!(t.text, "I i", "names start with one");
+        t.press(KEY_CLEAR);
+        assert_eq!(t.text, "");
     }
 
     #[test]

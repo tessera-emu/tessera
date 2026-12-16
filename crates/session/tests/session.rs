@@ -246,3 +246,50 @@ fn boot_rom_is_found_in_an_existing_collection() {
     assert!(s.system().read_memory("wram", 0, &mut b));
     assert_eq!(b[0], 0x42, "the boot ROM from the collection ran");
 }
+
+#[test]
+fn cheats_come_from_the_games_file_and_changes_go_back_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cheats/Test Game.cht");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        "cheats = 2\n\ncheat0_desc = \"GameShark\"\ncheat0_code = \"014200C1\"\ncheat0_enable = true\n\n\
+         cheat1_desc = \"Another system's\"\ncheat1_code = \"7E0DBE05FF\"\ncheat1_enable = true\n",
+    )
+    .unwrap();
+    let wram = |s: &Session, at: usize| {
+        let mut b = [0];
+        assert!(s.system().read_memory("wram", at, &mut b));
+        b[0]
+    };
+    let mut audio = NullAudio::default();
+    {
+        let mut s = open(dir.path(), no_resume());
+        assert_eq!((s.cheats().len(), s.cheats_on()), (2, 1), "the second isn't a Game Boy code");
+        assert!(s.take_notices().iter().any(|n| n.text == "1 cheat on"));
+        // An address and a value work on every system.
+        s.add_cheat("Memory", "C200=1234").unwrap();
+        assert!(s.add_cheat("ROM", "0100=00").is_err());
+        assert!(s.add_cheat("Nothing", " ").is_err());
+        run_frames(&mut s, &mut audio, 2);
+        assert_eq!([wram(&s, 0x100), wram(&s, 0x200), wram(&s, 0x201)], [0x42, 0x12, 0x34]);
+        assert!(s.set_cheat(1, true).is_err());
+        s.set_cheat(0, false).unwrap();
+        s.remove_cheat(1).unwrap();
+    }
+    let s = open(dir.path(), no_resume());
+    let shown: Vec<_> = s.cheats().iter().map(|c| (c.name.as_str(), c.code.as_str(), c.on)).collect();
+    assert_eq!(shown, [("GameShark", "014200C1", false), ("Memory", "C200=1234", true)]);
+}
+
+#[test]
+fn a_file_that_isnt_a_cheat_file_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cheats/Test Game.cht");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "<html>").unwrap();
+    let mut s = open(dir.path(), no_resume());
+    assert!(s.add_cheat("Memory", "C200=12").is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "<html>");
+}
