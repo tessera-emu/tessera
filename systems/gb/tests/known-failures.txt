@@ -1,0 +1,2 @@
+# Game Boy test ROMs Tessera doesn't pass yet, by their path under
+# test-roms/gb. Written by TESSERA_GB_UPDATE=1 (systems/gb/tests/test_roms.rs).

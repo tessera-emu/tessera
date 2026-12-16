@@ -334,6 +334,8 @@ pub struct Cartridge {
     mapper: Mapper,
     rtc: Option<Rtc>,
     rumble: Option<Rumble>,
+    /// Something on the board runs with time: a clock, a camera or a motor.
+    timed: bool,
 }
 
 impl Cartridge {
@@ -378,6 +380,9 @@ impl Cartridge {
             ram: vec![0xFF; ram_bytes as usize],
             rtc: header.has_rtc().then(Rtc::default),
             rumble: header.has_rumble().then(Rumble::default),
+            timed: header.has_rtc()
+                || header.has_rumble()
+                || matches!(mapper, Mapper::Huc3(_) | Mapper::Tama5(_) | Mapper::Camera(_)),
             header,
             rom,
             mapper,
@@ -556,7 +561,14 @@ impl Cartridge {
 
     /// Advance time-based cartridge hardware (clocks, the camera, rumble
     /// duty).
+    #[inline]
     pub fn tick(&mut self, cycles: u64) {
+        if self.timed {
+            self.tick_parts(cycles);
+        }
+    }
+
+    fn tick_parts(&mut self, cycles: u64) {
         match &mut self.mapper {
             Mapper::Huc3(h) => h.tick(cycles),
             Mapper::Tama5(t) => t.tick(cycles),
@@ -586,7 +598,10 @@ impl Cartridge {
 
     fn rom_at(&self, offset: usize) -> u8 {
         // ROM sizes are powers of two, so bank numbers wrap like address lines.
-        self.rom[offset % self.rom.len()]
+        match self.rom.get(offset) {
+            Some(&v) => v,
+            None => self.rom[offset % self.rom.len()],
+        }
     }
 
     /// Offset into cart RAM for `addr`, or `None` if RAM is absent, disabled

@@ -263,3 +263,44 @@ Retroid Pocket 5, 20 games (first frame 0.2 s, library listed and read 0.2 s):
   0.5 s: the made-up games were written on 2026-12-12 and that run read
   them minutes later, this one from disk. The Retroid's took 0.2 s, as
   before.
+
+### 2026-12-15, the Game Boy's dot-by-dot pixel pipeline
+
+The pixel FIFO draws a line the way the hardware does, a dot at a time, in
+place of a whole line at once. Retroid, 20 games, the playing phase; main
+and the branch were run in turn, twice each, the same evening:
+
+| Build | fps | Late | Draw p50 | p95 | p99 | Game p50 | p99 |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| main, f3e4b9a (no pixel FIFO) | 60.1 | 0 | 4.21 ms | 4.70 ms | 4.96 ms | 3.86 ms | 4.44 ms |
+| the FIFO as first written | 60.1 | 0 | 8.49 ms | 9.15 ms | 9.48 ms | 8.20 ms | 9.09 ms |
+| the FIFO, sped up | 60.1 | 0 | 4.93 ms | 5.47 ms | 5.69 ms | 4.59 ms | 5.29 ms |
+
+Inside the 5 ms budget, though the slowest 1% of frames aren't. What made
+the difference, each with the same picture and sound in every frame of 147
+one-minute runs, and all test ROMs passing:
+
+- The pipeline ran on every CPU cycle of mode 3. Nothing outside can see
+  how far it is until a register it reads changes or the line could end,
+  so it now runs only then.
+- Eight dots with nothing in them but a tile (no object or window edge
+  near, no write) are done in one go.
+- The Color's palettes are kept as RGBA, not converted for each pixel.
+- Outside the PPU: reading a ROM byte no longer divides, and a cartridge
+  with no clock, camera or motor has nothing to do each cycle.
+
+At full clock, headless on the desktop, for 3,000 frames:
+
+| Game | main | FIFO, first | FIFO, sped up |
+|---|--:|--:|--:|
+| the benchmark's | 2,370 fps | 960 fps | 1,630 fps |
+| Kirby's Dream Land 2 | 1,790 fps | 920 fps | 1,760 fps |
+| Donkey Kong Country (Color) | 1,000 fps | 580 fps | 1,060 fps |
+
+The benchmark's game writes the scroll register all through every line,
+the worst case for this; real games run about as fast as before the FIFO.
+
+The other phases match between the two builds. Both draw home (7.3 ms),
+the pause menu (5.5 ms) and settings (8.1 ms, 6-9 late frames) about 1 ms
+slower than the earlier run that day, so that's the device, not the code:
+compare builds run side by side.
