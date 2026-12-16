@@ -156,6 +156,8 @@ case "${1:-}" in
         "$here/licenses/sameboy.txt"
       section "DocBoy (MIT License): parts of the Game Boy's pixel pipeline follow it" \
         "$here/licenses/docboy.txt"
+      section "mGBA (Mozilla Public License 2.0): the MBC7's EEPROM and the TAMA5 cartridge are ported from it" \
+        "$here/licenses/mgba.txt"
       glslang="$(source_of glslang-sys)"
       section "glslang (BSD-3-Clause and others, as listed), built into librashader" \
         "$glslang/native/glslang/LICENSE.txt"
