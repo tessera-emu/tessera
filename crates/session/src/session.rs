@@ -67,8 +67,6 @@ pub struct Seat {
     pub paths: Paths,
     pub config: Config,
     pub state: Option<Vec<u8>>,
-    /// False for a guest: they start afresh, and nothing of theirs is kept.
-    pub keep: bool,
 }
 
 /// The second machine of a linked pair: its game, and its player's files.
@@ -76,7 +74,6 @@ struct Partner {
     files: GameFiles,
     paths: Paths,
     auto_resume: bool,
-    keep: bool,
     last_battery: Option<Vec<u8>>,
 }
 
@@ -165,9 +162,7 @@ impl Session {
         for (i, (files, seat)) in sides.into_iter().enumerate() {
             let Some(machine) = system.machine_mut(i) else { continue };
             set_up(machine, files, &seat.config, &seat.paths);
-            if seat.keep
-                && let Err(e) = carry_on(machine, files, seat)
-            {
+            if let Err(e) = carry_on(machine, files, seat) {
                 warnings.push(format!("{}: {e}", files.stem));
             }
         }
@@ -180,7 +175,6 @@ impl Session {
             files: their_files,
             paths: theirs.paths,
             auto_resume: theirs.config.general.auto_resume,
-            keep: theirs.keep,
             last_battery: session.machine(1).battery_save(),
         });
         session.load_cheats();
@@ -641,9 +635,7 @@ impl Session {
             result = write_battery(data, &self.files.battery(&self.paths), &mut self.last_battery);
         }
         let theirs = self.partner.is_some().then(|| self.machine(1).battery_save()).flatten();
-        if let (Some(data), Some(p)) = (theirs, &mut self.partner)
-            && p.keep
-        {
+        if let (Some(data), Some(p)) = (theirs, &mut self.partner) {
             let wrote = write_battery(data, &p.files.battery(&p.paths), &mut p.last_battery);
             result = result.and_then(|mine| Ok(mine | wrote?));
         }
@@ -943,7 +935,7 @@ impl Session {
         if self.config.general.auto_resume {
             result = save_machine(self.machine(0), &self.files, &self.paths, Slot::Auto);
         }
-        if let Some(p) = self.partner.as_ref().filter(|p| p.keep && p.auto_resume) {
+        if let Some(p) = self.partner.as_ref().filter(|p| p.auto_resume) {
             result = result.and(save_machine(self.machine(1), &p.files, &p.paths, Slot::Auto));
         }
         if let Err(e) = result {

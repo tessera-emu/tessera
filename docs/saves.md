@@ -35,7 +35,9 @@ the command line's is for the first player.
 **With two Game Boys linked** (the pause menu's Link cable), each player's
 save and resume state go to their own folders, as if they had played alone,
 so a trade stays made. They're written together whenever either game saves,
-and when the cable is unplugged or the game is quit. A guest's aren't kept.
+and when the cable is unplugged or the game is quit. A second
+player without a profile has theirs in `players/guest`, shared by anyone who
+joins that way.
 The save states made while linked hold both games, and are the first
 player's, under both games' names. Loading one puts both games back.
 

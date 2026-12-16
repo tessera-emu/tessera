@@ -4,7 +4,6 @@
 //! both players' saves are the session's ([`Session::linked`]).
 
 use tessera_session::Seat;
-use tessera_session::players::FIRST;
 
 use super::*;
 
@@ -62,7 +61,7 @@ pub enum Held {
 
 #[derive(Default)]
 pub struct Link {
-    /// The page's choices: the second player (`None`: a guest), and their
+    /// The page's choices: the second player (`None`: no profile), and their
     /// game, if it isn't the same as the first's.
     player: Option<u32>,
     game: Option<Game>,
@@ -74,7 +73,7 @@ pub struct Link {
     mapper: Option<InputMapper>,
     pub input: InputState,
     /// Whose play time to count too, and their game's name.
-    partner: Option<(u32, String)>,
+    partner: Option<(Option<u32>, String)>,
 }
 
 /// Whether the game being played can be linked: its system has a cable.
@@ -91,17 +90,35 @@ pub fn is_linked(st: &State) -> bool {
 
 /// Whether player `id` is one of the two playing.
 pub fn plays(st: &State, id: u32) -> bool {
-    is_linked(st) && st.link.partner.as_ref().is_some_and(|(p, _)| *p == id)
+    is_linked(st)
+        && st
+            .link
+            .partner
+            .as_ref()
+            .is_some_and(|(p, _)| *p == Some(id))
 }
 
 /// Count the second player's time too.
 pub fn add_time(st: &State, seconds: u64) {
     if let Some((id, stem)) = &st.link.partner {
-        Played::load(&st.shared.for_player(*id).played).add_time(stem, seconds);
+        Played::load(&paths(st, *id).played).add_time(stem, seconds);
     }
 }
 
-/// Who else could play: the other players, then a guest.
+/// Where the second player's files are.
+fn paths(st: &State, id: Option<u32>) -> Paths {
+    id.map_or_else(|| st.shared.for_guest(), |id| st.shared.for_player(id))
+}
+
+/// Their settings; without a profile, the first player's.
+fn config(st: &State, id: Option<u32>) -> Config {
+    id.map_or_else(
+        || st.config.clone(),
+        |id| players::load_config(&st.shared, id).0,
+    )
+}
+
+/// Who else could play: someone without a profile, or the other players.
 fn others(st: &State) -> Vec<Option<u32>> {
     let all = st
         .players
@@ -109,29 +126,32 @@ fn others(st: &State) -> Vec<Option<u32>> {
         .iter()
         .map(|p| p.id)
         .filter(|id| *id != st.players.current);
-    all.map(Some).chain([None]).collect()
+    [None].into_iter().chain(all.map(Some)).collect()
 }
 
 fn name(st: &State, id: Option<u32>) -> String {
     id.and_then(|id| st.players.get(id))
-        .map_or_else(|| "Guest".into(), |p| p.name.clone())
+        .map_or_else(|| "Player 2".into(), |p| p.name.clone())
 }
 
-/// Open the page, on the first other player and the same game.
+/// Open the page, ready to connect: it needs no choices.
 pub fn open(st: &mut State, ui: &ComponentInstance) {
-    let who = others(st);
-    if !who.contains(&st.link.player) || st.link.player.is_none() {
-        st.link.player = who[0];
+    if !others(st).contains(&st.link.player) {
+        st.link.player = None;
     }
     st.link.query.clear();
     open_settings(st, ui, Screen::Paused);
     st.settings_sub.push((SettingsPage::Link, 0));
+    st.settings_item = ROWS - 1;
     show_settings(st, ui);
 }
 
 /// The page's rows: the player, their game, and Connect.
 pub fn rows(st: &State) -> (Vec<Value>, String) {
-    let who = name(st, st.link.player);
+    let who = st
+        .link
+        .player
+        .map_or_else(|| "No profile".into(), |id| name(st, Some(id)));
     let game = st
         .link
         .game
@@ -149,7 +169,7 @@ pub fn rows(st: &State) -> (Vec<Value>, String) {
     ];
     let help = match st.settings_item {
         0 if st.link.player.is_none() => {
-            "A guest starts the game afresh, and nothing of theirs is kept. Add a player in Settings › Players to keep their save.".into()
+            "Anyone can join. Their save is kept for the next one without a profile. For their own, pick a player, or add one in Settings › Players.".into()
         }
         0 => format!("{who} plays with their own save, from where they left off."),
         1 => "The same game, or another that links with it.".into(),
@@ -189,14 +209,12 @@ fn games(st: &State) -> Vec<Entry> {
         return found.take(LISTED).cloned().collect();
     }
     let mut list: Vec<Entry> = Vec::new();
-    if let Some(id) = st.link.player {
-        let played = Played::load(&st.shared.for_player(id).played);
-        let mut recent: Vec<_> = all()
-            .filter_map(|e| Some((played.last_played(&e.files_stem())?, e)))
-            .collect();
-        recent.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
-        list.extend(recent.into_iter().take(RECENT).map(|(_, e)| e.clone()));
-    }
+    let played = Played::load(&paths(st, st.link.player).played);
+    let mut recent: Vec<_> = all()
+        .filter_map(|e| Some((played.last_played(&e.files_stem())?, e)))
+        .collect();
+    recent.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    list.extend(recent.into_iter().take(RECENT).map(|(_, e)| e.clone()));
     // "Pokemon" for Pokemon Red: games that link tend to share a name.
     let word = st
         .game_title
@@ -294,13 +312,8 @@ fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
     let [a, b] = data;
     let pair = tessera_loader::load_linked([(&game.name, a), (&other.name, b)])?;
 
-    let keep = st.link.player.is_some();
-    let id = st.link.player.unwrap_or(FIRST);
-    let theirs = if keep {
-        players::load_config(&st.shared, id).0
-    } else {
-        Config::default()
-    };
+    let who = st.link.player;
+    let (their_paths, theirs) = (paths(st, who), config(st, who));
     let their_stem = tessera_session::storage::GameFiles::new(&pair.files[1].name).stem;
     players::count_time(st, false);
     let Some(mut session) = st.session.take() else {
@@ -312,25 +325,21 @@ fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
             paths: st.paths.clone(),
             config: st.config.clone(),
             state: Some(session.own_state()),
-            keep: true,
         },
         Seat {
-            paths: st.shared.for_player(id),
+            paths: their_paths.clone(),
             config: theirs,
             state: None,
-            keep,
         },
     ];
     st.session = Some(Session::linked(pair, seats));
-    st.link.partner = keep.then_some((id, their_stem.clone()));
-    if keep {
-        Played::load(&st.shared.for_player(id).played).started(&their_stem);
-    }
+    Played::load(&their_paths.played).started(&their_stem);
+    st.link.partner = Some((who, their_stem));
     st.link.held = None;
     hand_out(st);
     rebuild_mapper(st);
     let (left, right) = (name(st, Some(st.players.current)), name(st, st.link.player));
-    toast(st, format!("{left} on the left, {right} on the right"));
+    toast(st, format!("Left: {left}, right: {right}"));
     if st.link.held.is_none() {
         toast(st, format!("Connect a controller for {right}"));
     }
@@ -348,7 +357,7 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
     players::count_time(st, false);
     pair.shutdown();
     let state = pair.own_state();
-    let who = name(st, st.link.partner.as_ref().map(|(id, _)| *id));
+    let who = name(st, st.link.partner.as_ref().and_then(|(id, _)| *id));
     st.link.partner = None;
     st.link.held = None;
     st.link.input = InputState::default();
@@ -359,14 +368,7 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
             log::error!("after the link: {e}");
         }
         s.take_notices();
-        toast(
-            st,
-            if who == "Guest" {
-                "Unplugged".into()
-            } else {
-                format!("Unplugged: {who}'s game is kept for them")
-            },
-        );
+        toast(st, format!("Unplugged: {who}'s game is kept for them"));
     } else {
         quit_to_library(st);
         refresh_library(st, ui, None);
@@ -406,13 +408,7 @@ fn map(st: &mut State) {
         st.link.mapper = None;
         return;
     };
-    let config = st
-        .link
-        .partner
-        .as_ref()
-        .map_or_else(Config::default, |(id, _)| {
-            players::load_config(&st.shared, *id).0
-        });
+    let config = config(st, st.link.partner.as_ref().and_then(|(id, _)| *id));
     let pad: Vec<String> = st
         .pads
         .iter()

@@ -5189,7 +5189,8 @@ fn move_game_data(st: &mut State, ui: &ComponentInstance, dir: Option<PathBuf>) 
         return;
     }
     // Everyone's move together.
-    let moves: Vec<_> = st.players.players.iter().map(|p| (st.shared.for_player(p.id), to.for_player(p.id))).collect();
+    let players = st.players.players.iter().map(|p| (st.shared.for_player(p.id), to.for_player(p.id)));
+    let moves: Vec<_> = players.chain([(st.shared.for_guest(), to.for_guest())]).collect();
     match tessera_session::move_game_data(&moves) {
         Ok(moved) => {
             st.paths = to.for_player(st.players.current);

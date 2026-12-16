@@ -26,8 +26,8 @@ pub struct Linked {
     /// Clocks each ran past the end of the last frame.
     over: [u64; 2],
     frame: Framebuffer,
-    /// Each one's sound, until the other has as much.
-    sound: [Vec<f32>; 2],
+    /// The second's sound, to throw away.
+    unheard: Vec<f32>,
 }
 
 impl Linked {
@@ -38,7 +38,7 @@ impl Linked {
             machines: [first, second],
             over: [0; 2],
             frame: Framebuffer::new(0, 0),
-            sound: Default::default(),
+            unheard: Vec::new(),
         };
         pair.draw(0);
         pair.draw(1);
@@ -145,18 +145,11 @@ impl System for Linked {
         &self.frame
     }
 
-    /// Both at once.
+    /// The first's only: two games' music at once is a muddle.
     fn drain_audio(&mut self, out: &mut Vec<f32>) {
-        for (m, sound) in self.machines.iter_mut().zip(&mut self.sound) {
-            m.drain_audio(sound);
-        }
-        let [a, b] = &mut self.sound;
-        let n = a.len().min(b.len());
-        out.extend(
-            a.drain(..n)
-                .zip(b.drain(..n))
-                .map(|(a, b)| ((a + b) * 0.7).clamp(-1.0, 1.0)),
-        );
+        self.machines[0].drain_audio(out);
+        self.machines[1].drain_audio(&mut self.unheard);
+        self.unheard.clear();
     }
 
     fn save_state(&self, w: &mut StateWriter) {

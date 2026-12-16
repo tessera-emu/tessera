@@ -75,6 +75,16 @@ impl Paths {
         self.recordings = dir.join("recordings");
     }
 
+    /// The paths of whoever joins a linked game without a profile, in
+    /// `players/guest`: they have a game to carry on with too.
+    pub fn for_guest(&self) -> Self {
+        let own = Path::new("players/guest");
+        let mut paths = self.clone();
+        paths.use_game_data_folder(&self.game_data_folder().join(own));
+        paths.played = self.played.with_file_name(own).join("played.tsv");
+        paths
+    }
+
     /// The paths a player's games use: their own saves, states, screenshots,
     /// cheats, played times and config, in `players/<id>` folders beside the
     /// shared ones. The first player's are these themselves.

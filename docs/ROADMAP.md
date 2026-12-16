@@ -297,7 +297,7 @@ needs.
 - [ ] Rewind or load a state while recording, cutting the recording back to there: left until someone needs it
 
 **5. Two Game Boys linked on one device**
-- [x] Two Game Boys side by side over an emulated link cable, from the pause menu's Link cable: each player has their own controller, save and game (the same or another), and the first's goes on from where it is. Checked with the two-player games of Tetris and Dr. Mario (2026-12-16)
+- [x] Two Game Boys side by side over an emulated link cable, from the pause menu's Link cable: each player has their own controller, save and game (the same or another), and the first's goes on from where it is. The second player needs no profile, only something to hold. The sound is the first's. Checked with the two-player games of Tetris and Dr. Mario (2026-12-16)
 - [ ] A Pokémon trade and a battle tried by hand, and linked play on a handheld
 - [ ] Recording linked play, the second player's rumble, infrared, and one picture above the other on an upright screen: left until someone needs them
 
