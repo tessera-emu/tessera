@@ -443,6 +443,38 @@ impl GameBoy {
     }
 }
 
+impl GameBoy {
+    /// Load a state; with `as_saved`, as if no time had passed since.
+    fn load(&mut self, rd: &mut StateReader, as_saved: bool) -> Result<(), StateError> {
+        let version = rd.section(STATE_TAG)?;
+        // Version 4 states (before Game Boy Color) and 5 (before states
+        // recorded when they were saved) still load.
+        if !(4..=STATE_VERSION).contains(&version) {
+            return Err(StateError::UnsupportedVersion { section: STATE_TAG, version });
+        }
+        let mut cpu = Cpu::new();
+        let r = &mut cpu.regs;
+        for v in [&mut r.a, &mut r.f, &mut r.b, &mut r.c, &mut r.d, &mut r.e, &mut r.h, &mut r.l] {
+            *v = rd.u8()?;
+        }
+        r.sp = rd.u16()?;
+        r.pc = rd.u16()?;
+        cpu.ime = rd.bool()?;
+        cpu.ei_pending = rd.bool()?;
+        cpu.halted = rd.bool()?;
+        cpu.halt_bug = rd.bool()?;
+        let frame_count = rd.u64()?;
+        self.mem.load(rd, version, as_saved)?;
+        self.cpu = cpu;
+        self.frame_count = frame_count;
+        self.update_colors();
+        if let Some(sgb) = &mut self.mem.sgb {
+            sgb.draw(self.sgb_border);
+        }
+        Ok(())
+    }
+}
+
 impl System for GameBoy {
     fn info(&self) -> SystemInfo {
         SystemInfo {
@@ -534,32 +566,11 @@ impl System for GameBoy {
     }
 
     fn load_state(&mut self, rd: &mut StateReader) -> Result<(), StateError> {
-        let version = rd.section(STATE_TAG)?;
-        // Version 4 states (before Game Boy Color) and 5 (before states
-        // recorded when they were saved) still load.
-        if !(4..=STATE_VERSION).contains(&version) {
-            return Err(StateError::UnsupportedVersion { section: STATE_TAG, version });
-        }
-        let mut cpu = Cpu::new();
-        let r = &mut cpu.regs;
-        for v in [&mut r.a, &mut r.f, &mut r.b, &mut r.c, &mut r.d, &mut r.e, &mut r.h, &mut r.l] {
-            *v = rd.u8()?;
-        }
-        r.sp = rd.u16()?;
-        r.pc = rd.u16()?;
-        cpu.ime = rd.bool()?;
-        cpu.ei_pending = rd.bool()?;
-        cpu.halted = rd.bool()?;
-        cpu.halt_bug = rd.bool()?;
-        let frame_count = rd.u64()?;
-        self.mem.load(rd, version)?;
-        self.cpu = cpu;
-        self.frame_count = frame_count;
-        self.update_colors();
-        if let Some(sgb) = &mut self.mem.sgb {
-            sgb.draw(self.sgb_border);
-        }
-        Ok(())
+        self.load(rd, false)
+    }
+
+    fn load_state_as_saved(&mut self, rd: &mut StateReader) -> Result<(), StateError> {
+        self.load(rd, true)
     }
 
     fn reset(&mut self) {

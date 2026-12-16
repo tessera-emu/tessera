@@ -66,6 +66,13 @@ pub trait System {
     /// Restore state previously written by [`System::save_state`].
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError>;
 
+    /// [`System::load_state`], with no time passed since the state was
+    /// saved: a clock in the game goes on from where it was rather than
+    /// catching up. A recording must start the same way every time.
+    fn load_state_as_saved(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        self.load_state(r)
+    }
+
     /// Reset as if the power button were cycled.
     fn reset(&mut self);
 

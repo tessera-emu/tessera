@@ -3,9 +3,9 @@
 
 use std::time::Duration;
 
-use tessera_core::InputState;
+use tessera_core::{Button, InputState};
 use tessera_platform::AudioOutput;
-use tessera_session::{Action, Config, Paths, Session, Status};
+use tessera_session::{Action, Config, Paths, Recording, Session, Status};
 
 /// Collects queued audio instead of playing it.
 #[derive(Default)]
@@ -292,4 +292,123 @@ fn a_file_that_isnt_a_cheat_file_is_left_alone() {
     let mut s = open(dir.path(), no_resume());
     assert!(s.add_cheat("Memory", "C200=12").is_err());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "<html>");
+}
+
+/// A cartridge whose RAM depends on every button held at every moment:
+///
+///   0155: LD HL,0xA000
+///   0158: LD A,0x10 ; LDH (0x00),A ; LDH A,(0x00)   read the buttons
+///   015E: ADD A,(HL) ; RLCA ; INC A ; LD (HL),A ; INC L ; JR -14
+fn button_rom() -> Vec<u8> {
+    let mut rom = rom();
+    rom[0x158..0x165].copy_from_slice(&[0x3E, 0x10, 0xE0, 0x00, 0xF0, 0x00, 0x86, 0x07, 0x3C, 0x77, 0x2C, 0x18, 0xF3]);
+    rom
+}
+
+fn open_buttons(dir: &std::path::Path, config: Config) -> Session {
+    let loaded = tessera_loader::load("Test Game.gb", button_rom()).unwrap();
+    Session::new(loaded, Paths::new(dir, dir), config)
+}
+
+fn cart_ram(s: &Session) -> Vec<u8> {
+    let mut b = vec![0; 0x100];
+    assert!(s.system().read_memory("cart_ram", 0, &mut b));
+    b
+}
+
+/// Run `n` frames, pressing buttons by `seed`.
+fn press(s: &mut Session, n: u32, mut seed: u32) {
+    let frame = Duration::from_secs_f64(1.0 / s.info().frame_rate);
+    for _ in 0..n {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let mut input = InputState::default();
+        input.set(Button::Start, seed >> 16 & 3 == 0);
+        input.set(Button::East, seed >> 18 & 3 == 0);
+        s.update(frame + Duration::from_micros(10), &input, &mut NullAudio::default());
+    }
+}
+
+#[test]
+fn a_recording_plays_back_exactly_and_leaves_the_game_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open_buttons(dir.path(), no_resume());
+    press(&mut s, 40, 1);
+    s.record().unwrap();
+    assert!(s.record().is_err(), "one at a time");
+    press(&mut s, 200, 2);
+    let recorded = cart_ram(&s);
+    s.stop_movie();
+    assert_eq!(s.movie(), None);
+    let files = s.recordings();
+    assert_eq!(files.len(), 1);
+    assert!(files[0].1.ends_with("Test Game-001.trec"));
+
+    // Play on, somewhere else, and save there.
+    press(&mut s, 100, 3);
+    s.flush_battery();
+    let (here, sav) = (cart_ram(&s), std::fs::read(dir.path().join("saves/Test Game.sav")).unwrap());
+    assert_ne!(here, recorded);
+
+    // Other buttons held meanwhile don't count.
+    let rec = Recording::read(&files[0].1).unwrap();
+    s.play(rec.clone()).unwrap();
+    press(&mut s, 200, 99);
+    assert_eq!(cart_ram(&s), recorded, "the same game again");
+    assert_eq!(std::fs::read(dir.path().join("saves/Test Game.sav")).unwrap(), sav, "its save isn't written");
+    assert!(!s.take_playback_ended());
+    press(&mut s, 5, 99);
+    assert!(s.take_playback_ended());
+    assert_eq!((s.status(), s.movie()), (Status::Paused, None));
+    assert_eq!(cart_ram(&s), here, "back where it was");
+    assert!(!s.take_notices().iter().any(|n| n.text.contains("no longer")));
+
+    // Closing in the middle of one keeps the player's game, not it.
+    s.toggle_pause();
+    s.play(rec).unwrap();
+    press(&mut s, 30, 99);
+    s.shutdown();
+    assert_eq!(std::fs::read(dir.path().join("saves/Test Game.sav")).unwrap(), sav);
+}
+
+#[test]
+fn a_recording_is_of_one_game_and_says_when_it_strays() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open_buttons(dir.path(), no_resume());
+    s.record().unwrap();
+    press(&mut s, 130, 5);
+    // What would break it waits; the app closing keeps it.
+    s.load_slot(1);
+    s.hotkey(Action::Rewind, true);
+    s.reset();
+    assert!(s.add_cheat("", "C200=12").is_err());
+    assert_eq!(s.status(), Status::Running);
+    s.shutdown();
+    let rec = Recording::read(&s.recordings()[0].1).unwrap();
+    assert_eq!(rec.frames(), 130);
+    s.stop_movie();
+
+    let mut other = open(tempfile::tempdir().unwrap().path(), no_resume());
+    assert!(other.play(rec.clone()).unwrap_err().contains("another game"));
+
+    // The same recording with a cheat it wasn't made with.
+    let mut changed = rec;
+    changed.cheats.push("A000=00".into());
+    s.play(changed).unwrap();
+    press(&mut s, 131, 0);
+    assert!(s.take_notices().iter().any(|n| n.text.contains("no longer plays back exactly")));
+    assert_eq!(s.cheats_on(), 0);
+}
+
+#[test]
+fn a_setting_that_changes_the_machine_ends_a_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open_buttons(dir.path(), no_resume());
+    press(&mut s, 10, 1);
+    s.record().unwrap();
+    press(&mut s, 10, 1);
+    s.apply_setting("palette", "gray").unwrap();
+    assert!(s.movie().is_some(), "only the picture");
+    s.apply_setting("model", "cgb").unwrap();
+    assert_eq!(s.movie(), None);
+    assert_eq!(s.recordings().len(), 1);
 }

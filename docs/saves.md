@@ -22,6 +22,11 @@ the whole machine. They don't move to or from other emulators. RetroArch's
 states don't even move between its own cores. To carry progress across, use
 the game's own save.
 
+**Recordings** (`recordings/<game>-001.trec`) are the machine as it was and
+the buttons pressed after, so a few KB a minute past the first 50 KB. They
+play only on the same game, and only exactly while Tessera's emulation is
+unchanged: a later version may say one no longer plays back exactly.
+
 **With more than one player**, the first player's files are in the folders
 above, and everyone else's in `players/<number>/saves`, `states` and so on
 beside them. Importing and exporting in Settings is for whoever is playing;

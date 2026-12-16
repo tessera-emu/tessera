@@ -44,6 +44,16 @@ impl InputState {
         self.buttons & (1 << b as u32) != 0
     }
 
+    /// The buttons held, a bit each in [`Button`]'s order, for recordings.
+    pub fn bits(&self) -> u32 {
+        self.buttons
+    }
+
+    /// The buttons [`InputState::bits`] gave, with the sticks centered.
+    pub fn from_bits(buttons: u32) -> Self {
+        Self { buttons, ..Self::default() }
+    }
+
     pub fn set(&mut self, b: Button, pressed: bool) {
         if pressed {
             self.buttons |= 1 << b as u32;

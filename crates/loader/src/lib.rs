@@ -211,6 +211,11 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     })
 }
 
+/// The CRC-32 a game is known by ([`Identity::crc32`]).
+pub fn crc32(data: &[u8]) -> u32 {
+    crc32fast::hash(data)
+}
+
 /// Unpack, identify and build in one step.
 pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
     let file = unpack(name, data)?;

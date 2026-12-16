@@ -923,8 +923,9 @@ impl Cartridge {
     /// A real-time clock follows real time, so a state's clock is moved on by
     /// the time since the state was saved, as a `.sav` file's is. `version`
     /// 4 and 5 states have no save time; their clocks resume where they were.
-    pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
-        self.load_at(r, version, unix_now())
+    /// With `as_saved` no time has passed: a clock goes on from where it was.
+    pub fn load(&mut self, r: &mut StateReader, version: u16, as_saved: bool) -> Result<(), StateError> {
+        self.load_at(r, version, if as_saved { 0 } else { unix_now() })
     }
 
     fn load_at(&mut self, r: &mut StateReader, version: u16, now: u64) -> Result<(), StateError> {
@@ -1196,6 +1197,22 @@ mod tests {
         assert_eq!(reload(&cart, 6, 2 * 3600).rtc.unwrap().regs[2], 7);
         // A state from before save times resumes the clock where it was.
         assert_eq!(reload(&cart, 5, 2 * 3600).rtc.unwrap().regs[2], 5);
+    }
+
+    /// For recordings, which start the same way whenever they're played.
+    #[test]
+    fn a_state_loaded_as_saved_keeps_its_clock() {
+        let mut cart = banked(0x10, 4, 0x02);
+        let mut w = StateWriter::new();
+        cart.save(&mut w);
+        let mut state = w.into_bytes();
+        // Saved two hours ago: the time is the last thing in it.
+        let n = state.len();
+        state[n - 8..].copy_from_slice(&(unix_now() - 2 * 3600).to_le_bytes());
+        cart.load(&mut StateReader::new(&state), 6, true).unwrap();
+        assert_eq!(cart.rtc.as_ref().unwrap().regs[2], 0);
+        cart.load(&mut StateReader::new(&state), 6, false).unwrap();
+        assert_eq!(cart.rtc.as_ref().unwrap().regs[2], 2);
     }
 
     #[test]

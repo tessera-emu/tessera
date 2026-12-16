@@ -294,7 +294,7 @@ pub fn show_players(st: &State, ui: &ComponentInstance) {
             ("Games with a save", f.saves.to_string()),
             ("Save states", f.states.to_string()),
             ("Screenshots", f.screenshots.to_string()),
-            ("Favorites, time played, cheats and settings", "All".into()),
+            ("Favorites, time played, cheats, recordings and settings", "All".into()),
         ];
         skin::set(
             ui,

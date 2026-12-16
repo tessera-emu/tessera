@@ -18,6 +18,8 @@ pub struct Paths {
     pub screenshots: PathBuf,
     /// Cheat files, one per game, as RetroArch writes them (`.cht`).
     pub cheats: PathBuf,
+    /// Recordings of play (`<game>-001.trec`).
+    pub recordings: PathBuf,
     /// Firmware, one folder per system: `bios/gb/dmg_boot.bin`.
     pub bios: PathBuf,
     /// The last library listing, shown at start while the folders are
@@ -49,6 +51,7 @@ impl Paths {
             states: data_dir.join("states"),
             screenshots: data_dir.join("screenshots"),
             cheats: data_dir.join("cheats"),
+            recordings: data_dir.join("recordings"),
             bios: data_dir.join("bios"),
             library_cache: data_dir.join("library.tsv"),
             library_ids: data_dir.join("library-ids.tsv"),
@@ -62,13 +65,14 @@ impl Paths {
 }
 
 impl Paths {
-    /// Keep saves, states, screenshots and cheats in `dir` (in `saves`,
-    /// `states`, `screenshots` and `cheats` folders there) instead of the data folder.
+    /// Keep saves, states, screenshots, cheats and recordings in `dir` (in
+    /// folders of those names there) instead of the data folder.
     pub fn use_game_data_folder(&mut self, dir: &Path) {
         self.saves = dir.join("saves");
         self.states = dir.join("states");
         self.screenshots = dir.join("screenshots");
         self.cheats = dir.join("cheats");
+        self.recordings = dir.join("recordings");
     }
 
     /// The paths a player's games use: their own saves, states, screenshots,
@@ -92,7 +96,7 @@ impl Paths {
         [self.game_data_folder().join(&own), self.config_file.with_file_name(&own), self.played.with_file_name(&own)]
     }
 
-    /// The folder holding saves, states, screenshots and cheats.
+    /// The folder holding saves, states, screenshots, cheats and recordings.
     pub fn game_data_folder(&self) -> PathBuf {
         self.saves.parent().map_or_else(|| self.saves.clone(), Path::to_path_buf)
     }
@@ -108,7 +112,7 @@ pub struct Moved {
     pub kept: usize,
 }
 
-/// Move saves, states, screenshots and cheats from each first paths' folders
+/// Move saves, states, screenshots, cheats and recordings from each first paths' folders
 /// to the second's (a pair for each player).
 /// Everything is copied first; only when every copy has worked are the
 /// originals removed, so a failure part way leaves them all where they
@@ -120,6 +124,7 @@ pub fn move_game_data(moves: &[(Paths, Paths)]) -> std::io::Result<Moved> {
         (&from.states, &to.states),
         (&from.screenshots, &to.screenshots),
         (&from.cheats, &to.cheats),
+        (&from.recordings, &to.recordings),
     ]).collect();
     let mut copied: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut kept = 0;
@@ -268,6 +273,28 @@ impl GameFiles {
                 Some((n, saved))
             })
             .max_by_key(|&(_, saved)| saved)
+    }
+
+    /// Next unused recording path, past every one so far: `<stem>-001.trec`.
+    pub fn next_recording(&self, paths: &Paths) -> PathBuf {
+        let last = self.recordings(paths).last().map_or(0, |(n, _)| *n);
+        paths.recordings.join(format!("{}-{:03}.trec", self.stem, last + 1))
+    }
+
+    /// The game's recordings, with their numbers, oldest first.
+    pub fn recordings(&self, paths: &Paths) -> Vec<(u32, PathBuf)> {
+        let number = |p: &Path| {
+            let name = p.file_name()?.to_str()?.strip_suffix(".trec")?;
+            name.strip_prefix(&self.stem)?.strip_prefix('-')?.parse().ok()
+        };
+        let mut found: Vec<_> = std::fs::read_dir(&paths.recordings)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| number(&e.path()).map(|n| (n, e.path())))
+            .collect();
+        found.sort();
+        found
     }
 
     /// Next unused screenshot path: `<stem>-001.png`, `<stem>-002.png`...

@@ -10,6 +10,7 @@ use tessera_platform::AudioOutput;
 use crate::cheats::{self, Cheat};
 use crate::config::Config;
 use crate::input::Action;
+use crate::recording::{self, Frame, Playback, Recording};
 use crate::rewind::RewindBuffer;
 use crate::storage::{self, GameFiles, Paths, Slot};
 use crate::timing::{AudioResampler, FramePacer};
@@ -47,6 +48,19 @@ pub struct Notice {
     pub at: Instant,
 }
 
+/// What the session is recording or playing back, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Movie {
+    Recording { at: u32 },
+    Playing { at: u32, of: u32 },
+}
+
+enum MovieState {
+    Recording { rec: Recording, path: PathBuf },
+    /// `back` is the machine as it was before, put back at the end.
+    Playing { play: Box<Playback>, back: Vec<u8> },
+}
+
 pub struct Session {
     system: Box<dyn System>,
     info: SystemInfo,
@@ -82,6 +96,12 @@ pub struct Session {
     /// before every frame.
     ram_patches: Vec<(&'static str, usize, Vec<u8>)>,
 
+    /// The game's CRC-32.
+    game_crc: u32,
+    movie: Option<MovieState>,
+    /// A playback reached its end since [`Session::take_playback_ended`].
+    playback_ended: bool,
+
     notices: Vec<Notice>,
 }
 
@@ -92,6 +112,7 @@ impl Session {
         let Loaded { mut system, title, file, .. } = loaded;
         let info = system.info();
         let files = GameFiles::new(&file.name);
+        let game_crc = tessera_loader::crc32(&file.data);
 
         {
             for (key, value) in &config.game_settings(info.id, &files.stem) {
@@ -143,6 +164,9 @@ impl Session {
             cheats: Vec::new(),
             cheats_broken: None,
             ram_patches: Vec::new(),
+            game_crc,
+            movie: None,
+            playback_ended: false,
             notices: Vec::new(),
             config,
         };
@@ -168,7 +192,14 @@ impl Session {
     pub fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
         let def = self.system.settings().iter().find(|d| d.key == key).ok_or_else(|| format!("unknown setting {key:?}"))?;
         def.validate(value)?;
-        self.system.apply_setting(key, value)
+        // Most settings only change the picture. One that changes the
+        // machine (its model) ends a recording, which couldn't follow it.
+        let before = self.movie.is_some().then(|| recording::checksum(self.system()));
+        let result = self.system.apply_setting(key, value);
+        if before.is_some_and(|b| b != recording::checksum(self.system())) {
+            self.stop_movie();
+        }
+        result
     }
 
     pub fn title(&self) -> &str {
@@ -273,7 +304,7 @@ impl Session {
             let start = Instant::now();
             loop {
                 self.run_frame(input, None);
-                if start.elapsed() >= UNCAPPED_BUDGET {
+                if self.paused || start.elapsed() >= UNCAPPED_BUDGET {
                     break;
                 }
             }
@@ -284,16 +315,41 @@ impl Session {
         for _ in 0..due {
             // Audio is muted while fast-forwarding.
             self.run_frame(input, if ff { None } else { Some(&mut *audio) });
+            // A playback's end pauses.
+            if self.paused {
+                break;
+            }
         }
         due > 0
     }
 
     fn run_frame(&mut self, input: &InputState, audio: Option<&mut dyn AudioOutput>) {
-        for (region, offset, bytes) in &self.ram_patches {
-            self.system.write_memory(region, *offset, bytes);
-        }
-        self.system.run_frame(input);
+        let playing = matches!(self.movie, Some(MovieState::Playing { .. }));
+        let input = match &mut self.movie {
+            None => *input,
+            Some(MovieState::Recording { rec, .. }) => {
+                let frame = Frame::of(input);
+                rec.push(frame);
+                frame.input()
+            }
+            Some(MovieState::Playing { play, .. }) => match play.advance() {
+                Some(input) => input,
+                None => return self.end_playback(),
+            },
+        };
+        self.run_system(&input);
         self.frames_run += 1;
+        let strayed = match &mut self.movie {
+            Some(MovieState::Recording { rec, .. }) => {
+                rec.check(self.system.as_ref());
+                false
+            }
+            Some(MovieState::Playing { play, .. }) => play.check(self.system.as_ref()),
+            None => false,
+        };
+        if strayed {
+            self.notify("This recording no longer plays back exactly");
+        }
 
         self.samples.clear();
         self.system.drain_audio(&mut self.samples);
@@ -307,6 +363,10 @@ impl Session {
             audio.queue(out);
         }
 
+        // A playback isn't the player's game: nothing of it is kept.
+        if playing {
+            return;
+        }
         self.frames_since_rewind += 1;
         if self.frames_since_rewind >= self.config.emulation.rewind_interval.max(1) {
             self.frames_since_rewind = 0;
@@ -320,6 +380,14 @@ impl Session {
             self.frames_since_battery_check = 0;
             self.flush_battery();
         }
+    }
+
+    /// Run one frame, with the memory cheats in effect.
+    fn run_system(&mut self, input: &InputState) {
+        for (region, offset, bytes) in &self.ram_patches {
+            self.system.write_memory(region, *offset, bytes);
+        }
+        self.system.run_frame(input);
     }
 
     /// Rewind plays back captured states at the native frame rate.
@@ -390,6 +458,9 @@ impl Session {
     }
 
     pub fn set_rewinding(&mut self, on: bool) {
+        if on && self.movie_blocks("rewind") {
+            return;
+        }
         if on && self.rewind.len() <= 1 {
             if self.config.emulation.rewind_seconds == 0 {
                 self.notify("Rewind is disabled in settings");
@@ -401,6 +472,9 @@ impl Session {
     }
 
     pub fn reset(&mut self) {
+        if self.movie_blocks("reset") {
+            return;
+        }
         self.system.reset();
         self.rewind.clear();
         self.notify("Reset");
@@ -416,6 +490,9 @@ impl Session {
 
     /// Save to `slot`, which becomes the current slot. True if it worked.
     pub fn save_slot(&mut self, slot: u8) -> bool {
+        if matches!(self.movie, Some(MovieState::Playing { .. })) && self.movie_blocks("save") {
+            return false;
+        }
         self.slot = slot.clamp(1, SLOT_COUNT);
         match self.save_to(Slot::Numbered(self.slot)) {
             Ok(()) => { self.notify(format!("Saved to slot {}", self.slot)); true }
@@ -425,6 +502,9 @@ impl Session {
 
     /// Load from `slot`, which becomes the current slot. True if it worked.
     pub fn load_slot(&mut self, slot: u8) -> bool {
+        if self.movie_blocks("load a state") {
+            return false;
+        }
         self.slot = slot.clamp(1, SLOT_COUNT);
         match self.load_from(Slot::Numbered(self.slot)) {
             Ok(()) => { self.notify(format!("Loaded slot {}", self.slot)); true }
@@ -491,6 +571,9 @@ impl Session {
 
     /// Write the battery save if it changed since the last write.
     pub fn flush_battery(&mut self) {
+        if matches!(self.movie, Some(MovieState::Playing { .. })) {
+            return;
+        }
         let Some(data) = self.system.battery_save() else { return };
         if self.last_battery.as_ref() == Some(&data) {
             return;
@@ -577,6 +660,9 @@ impl Session {
         if let Some(e) = &self.cheats_broken {
             return Err(format!("Could not read the cheat file: {e}"));
         }
+        if self.movie.is_some() {
+            return Err("Stop the recording first to change cheats".into());
+        }
         let mut cheats = self.cheats.clone();
         change(&mut cheats);
         storage::write_atomic(&self.files.cheats(&self.paths), cheats::format(&cheats).as_bytes())
@@ -589,23 +675,166 @@ impl Session {
     /// Put the cheats that are on in effect, without those this system
     /// can't use.
     fn apply_cheats(&mut self) {
-        let (mut patches, mut codes) = (Vec::new(), Vec::new());
+        self.apply_codes(&self.codes_on());
+    }
+
+    /// The codes of the cheats that are on and that this system can use.
+    fn codes_on(&self) -> Vec<String> {
+        let mut codes = Vec::new();
         for cheat in self.cheats.iter().filter(|c| c.on) {
-            if let Err(e) = self.check_cheat(&cheat.code) {
-                log::warn!("cheat {:?}: {e}", cheat.name);
-                continue;
+            match self.check_cheat(&cheat.code) {
+                Ok(()) => codes.extend(cheat.codes().map(str::to_string)),
+                Err(e) => log::warn!("cheat {:?}: {e}", cheat.name),
             }
-            for code in cheat.codes() {
-                match RamPatch::parse(code) {
-                    Some(Ok(p)) => patches.extend(p.place(self.system()).map(|(region, at)| (region, at, p.bytes))),
-                    _ => codes.push(code.to_string()),
-                }
+        }
+        codes
+    }
+
+    /// Put these codes in effect, and no others.
+    fn apply_codes(&mut self, all: &[String]) {
+        let (mut patches, mut codes) = (Vec::new(), Vec::new());
+        for code in all {
+            match RamPatch::parse(code) {
+                Some(Ok(p)) => patches.extend(p.place(self.system()).map(|(region, at)| (region, at, p.bytes))),
+                _ => codes.push(code.to_string()),
             }
         }
         self.ram_patches = patches;
         if let Err(e) = self.system.set_cheats(&codes) {
             log::warn!("cheats: {e}");
         }
+    }
+
+    // ----- recordings -------------------------------------------------------------
+
+    /// What's being recorded or played back.
+    pub fn movie(&self) -> Option<Movie> {
+        let seconds = |frames: u32| (f64::from(frames) / self.info.frame_rate) as u32;
+        Some(match self.movie.as_ref()? {
+            MovieState::Recording { rec, .. } => Movie::Recording { at: seconds(rec.frames()) },
+            MovieState::Playing { play, .. } => {
+                Movie::Playing { at: seconds(play.played()), of: seconds(play.recording().frames()) }
+            }
+        })
+    }
+
+    /// The game's recordings, oldest first, with their numbers.
+    pub fn recordings(&self) -> Vec<(u32, PathBuf)> {
+        self.files.recordings(&self.paths)
+    }
+
+    /// Record play from here on, until [`Session::stop_movie`].
+    pub fn record(&mut self) -> Result<(), String> {
+        if self.movie.is_some() {
+            return Err("Stop the recording first".into());
+        }
+        let state = self.state();
+        // Start from the saved state, as a playback will.
+        self.load_as_saved(&state)?;
+        let rec = Recording::new(self.info.id, self.game_crc, self.codes_on(), state);
+        let path = self.files.next_recording(&self.paths);
+        self.movie = Some(MovieState::Recording { rec, path });
+        log::info!("recording");
+        Ok(())
+    }
+
+    /// Play a recording of this game back. The game waits as it was, and
+    /// comes back at the end: none of the playback is saved.
+    pub fn play(&mut self, rec: Recording) -> Result<(), String> {
+        if self.movie.is_some() {
+            return Err("Stop the recording first".into());
+        }
+        if rec.system != self.info.id || rec.game != self.game_crc {
+            return Err("It's of another game, or another version of this one".into());
+        }
+        self.flush_battery();
+        let back = self.state();
+        if let Err(e) = self.load_as_saved(&rec.state) {
+            self.load_as_saved(&back)?;
+            return Err(e);
+        }
+        self.apply_codes(&rec.cheats);
+        self.rewinding = false;
+        self.playback_ended = false;
+        self.movie = Some(MovieState::Playing { play: Box::new(Playback::new(rec)), back });
+        self.pacer.reset();
+        Ok(())
+    }
+
+    /// Stop recording, keeping what was recorded, or stop playing back.
+    pub fn stop_movie(&mut self) {
+        match self.movie {
+            Some(MovieState::Recording { .. }) => {
+                let kept = self.keep_recording();
+                self.movie = None;
+                match kept {
+                    Ok(()) => self.notify("Recording saved"),
+                    Err(e) => self.notify(format!("Recording failed: {e}")),
+                }
+            }
+            Some(MovieState::Playing { .. }) => self.put_back(),
+            None => {}
+        }
+    }
+
+    /// Whether a playback has come to its end since the last call. The game
+    /// is paused then, back where it was.
+    pub fn take_playback_ended(&mut self) -> bool {
+        std::mem::take(&mut self.playback_ended)
+    }
+
+    /// Write the recording so far to its file.
+    fn keep_recording(&self) -> Result<(), String> {
+        match &self.movie {
+            Some(MovieState::Recording { rec, path }) if rec.frames() > 0 => {
+                storage::write_atomic(path, &rec.to_bytes()).map_err(|e| e.to_string())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn end_playback(&mut self) {
+        self.put_back();
+        self.paused = true;
+        self.playback_ended = true;
+        self.notify("The recording is over");
+    }
+
+    /// End a playback: the machine as it was before it, and its cheats.
+    fn put_back(&mut self) {
+        let Some(MovieState::Playing { back, .. }) = self.movie.take() else { return };
+        self.apply_cheats();
+        // A state has no picture: run a frame to draw it, then go back.
+        let result = self.load_as_saved(&back).and_then(|()| {
+            self.run_system(&InputState::default());
+            // Its clock, if it has one, catches up on the time since.
+            self.system.load_state(&mut StateReader::new(&back)).map_err(|e| e.to_string())
+        });
+        self.samples.clear();
+        self.system.drain_audio(&mut self.samples);
+        if let Err(e) = result {
+            log::error!("after the recording: {e}");
+        }
+        self.pacer.reset();
+    }
+
+    /// While recording or playing back, say that `what` has to wait.
+    fn movie_blocks(&mut self, what: &str) -> bool {
+        let blocks = self.movie.is_some();
+        if blocks {
+            self.notify(format!("Stop the recording first to {what}"));
+        }
+        blocks
+    }
+
+    fn state(&self) -> Vec<u8> {
+        let mut w = StateWriter::new();
+        self.system.save_state(&mut w);
+        w.into_bytes()
+    }
+
+    fn load_as_saved(&mut self, state: &[u8]) -> Result<(), String> {
+        self.system.load_state_as_saved(&mut StateReader::new(state)).map_err(|e| e.to_string())
     }
 
     // ----- screenshots ------------------------------------------------------------
@@ -625,6 +854,13 @@ impl Session {
     /// exit, and whenever the process may be killed (an Android app leaving
     /// the screen). Safe to call more than once.
     pub fn shutdown(&mut self) {
+        // A playback ends; a recording goes on, if the app does.
+        if matches!(self.movie, Some(MovieState::Playing { .. })) {
+            self.put_back();
+        }
+        if let Err(e) = self.keep_recording() {
+            log::error!("saving the recording failed: {e}");
+        }
         self.flush_battery();
         if self.config.general.auto_resume
             && let Err(e) = self.save_to(Slot::Auto)

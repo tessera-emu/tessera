@@ -10,6 +10,7 @@ pub mod config;
 pub mod input;
 pub mod nav;
 pub mod players;
+pub mod recording;
 pub mod rewind;
 pub mod session;
 pub mod storage;
@@ -20,5 +21,6 @@ pub use config::{ButtonNames, Config, FpsCounter, LibraryView, Profile, Scaling,
 pub use input::{Action, HotkeyEvent, InputMapper, default_bindings};
 pub use nav::{NavAction, NavInput};
 pub use players::{Player, Players};
-pub use session::{Notice, SLOT_COUNT, Session, SlotInfo, Status, bios_roots, find_bios};
+pub use recording::Recording;
+pub use session::{Movie, Notice, SLOT_COUNT, Session, SlotInfo, Status, bios_roots, find_bios};
 pub use storage::{GameFiles, Moved, Paths, Slot, move_game_data};

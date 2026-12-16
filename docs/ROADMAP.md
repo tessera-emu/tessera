@@ -292,7 +292,9 @@ needs.
 - [x] Separate saves, states, favorites and settings for each person: part 1 of Multiple users and players, below (2026-12-16; copying a save to another player is still to come)
 
 **4. Input recording and playback**
-- [ ] Deterministic movies: useful for regression tests, and a check of the determinism netplay needs
+- [x] Recordings of play, from the pause menu: they start anywhere, play back exactly, and leave the player's own game and save alone. Each game's are in `recordings/`, and last while the emulation stays the same; a checksum each second says when one strays (2026-12-16)
+- [x] The check of determinism netplay needs: `cargo run --release -p tessera-session --example replay -- <games>` plays each with random buttons and compares memory, picture and sound between playbacks. All 206 of the Game Boy's test ROMs replay exactly, and so do 81 games, the Pokémon with a clock and Kirby's tilt cartridge among them (2026-12-16)
+- [ ] Rewind or load a state while recording, cutting the recording back to there: left until someone needs it
 
 **5. Two Game Boys linked on one device**
 - [ ] An `InputState` per player, controllers assigned to players, and the emulated link cable (trades and battles): part 2 of Multiple users and players, below
@@ -458,7 +460,7 @@ The **DS** and **3DS** wait for the multiple screens (above).
 - [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
 - [ ] Its console and controller icons in `crates/app/systems`, wired in `SYSTEM_ICONS` (lib.rs) and `Theme.system-icon` (tokens.slint)
 - [ ] The `System` trait implemented in full: its info and buttons, settings, memory regions, firmware files and battery saves
-- [ ] Save states and rewind verified deterministic
+- [ ] Save states and rewind verified deterministic (the `replay` example)
 - [ ] Headless test-ROM suite in CI
 - [ ] Appears correctly in the library, settings, input-mapping UIs and on-screen gamepad on desktop and Android
 

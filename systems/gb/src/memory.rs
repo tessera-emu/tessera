@@ -482,7 +482,7 @@ impl Memory {
     }
 
     /// `version` 4 states are from before CGB support.
-    pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
+    pub fn load(&mut self, r: &mut StateReader, version: u16, as_saved: bool) -> Result<(), StateError> {
         self.ppu.load(r, version)?;
         if version < 5 {
             r.bytes_into(&mut self.wram[..0x2000])?;
@@ -521,7 +521,7 @@ impl Memory {
         self.boot_mapped = r.bool()? && self.boot_rom.is_some();
         self.cycle = r.u64()?;
         if let Some(c) = &mut self.cart {
-            c.load(r, version)?;
+            c.load(r, version, as_saved)?;
         }
         self.oam_dma = OamDma::default();
         if version >= 7 {

@@ -45,6 +45,7 @@ pub mod save_transfer;
 mod pacing;
 mod played;
 mod players;
+mod recordings;
 mod settings;
 pub mod shader_get;
 mod shaders;
@@ -165,6 +166,7 @@ enum MenuItem {
     SaveState,
     LoadState,
     Cheats,
+    Recordings,
     Settings,
     TouchControls,
     WindowSize,
@@ -183,6 +185,7 @@ impl MenuItem {
             MenuItem::SaveState => "Save state",
             MenuItem::LoadState => "Load state",
             MenuItem::Cheats => "Cheats",
+            MenuItem::Recordings => "Recordings",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
@@ -201,6 +204,7 @@ impl MenuItem {
             MenuItem::SaveState => "floppy",
             MenuItem::LoadState => "load",
             MenuItem::Cheats => "bolt",
+            MenuItem::Recordings => "record",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
             MenuItem::WindowSize
@@ -216,7 +220,7 @@ impl MenuItem {
 /// The pause menu for a skin: the save-state items only if it can show the
 /// slots, arranging the on-screen gamepad once the screen's been touched,
 /// and the window's size and kind on desktop. With a settings screen, the
-/// cheats, and fullscreen and borderless are found there instead. Without a window, the
+/// cheats and recordings, and fullscreen and borderless are found there instead. Without a window, the
 /// picture's scaling takes the window size's place.
 fn menu_for(
     has_slots: bool,
@@ -230,7 +234,7 @@ fn menu_for(
         menu.extend([SaveState, LoadState]);
     }
     if settings {
-        menu.extend([Cheats, Settings]);
+        menu.extend([Cheats, Recordings, Settings]);
     }
     if touch {
         menu.push(TouchControls);
@@ -279,6 +283,7 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
             0 => String::new(),
             n => format!("{n} on"),
         },
+        MenuItem::Recordings => recordings::menu_detail(st),
         MenuItem::Fullscreen => on_off(st.config.window.fullscreen),
         MenuItem::Borderless => on_off(st.config.window.borderless),
         MenuItem::WindowSize => {
@@ -1936,6 +1941,11 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     };
     st.input.set_rumble(rumble);
 
+    // A playback that's over pauses: the game is back where it was.
+    if st.session.as_mut().is_some_and(Session::take_playback_ended) && st.screen == Screen::Playing {
+        pause(st, ui, now, &frame);
+    }
+    recordings::show_status(st, ui);
     players::count_time(st, st.screen == Screen::Playing);
     if st.screen != was {
         log::info!("screen: {was:?} -> {:?}", st.screen);
@@ -2435,6 +2445,7 @@ fn toast_icon(text: &str) -> &'static str {
         || text.starts_with("Loaded slot")
         || text.starts_with("Screenshot saved")
         || text.starts_with("Deleted ")
+        || text == "Recording saved"
     {
         "check"
     } else if text == "Paused" {
@@ -3832,6 +3843,12 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                     show_settings(st, ui);
                     return;
                 }
+                MenuItem::Recordings => {
+                    open_settings(st, ui, Screen::Paused);
+                    st.settings_sub.push((SettingsPage::Recordings, 0));
+                    show_settings(st, ui);
+                    return;
+                }
                 MenuItem::Settings => {
                     open_settings(st, ui, Screen::Paused);
                     return;
@@ -4061,6 +4078,8 @@ enum SettingsPage {
     About,
     /// The game's cheats, opened from the pause menu.
     Cheats,
+    /// The game's recordings, from the pause menu too.
+    Recordings,
     /// Who plays here.
     Players,
 }
@@ -4144,7 +4163,14 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::GetShaders => "Get shaders".into(),
         SettingsPage::About => "About".into(),
         SettingsPage::Cheats => "Cheats".into(),
+        SettingsPage::Recordings => "Recordings".into(),
     }
+}
+
+/// Whether the page is one the pause menu opens by itself, not a settings
+/// page.
+fn from_pause_menu(st: &State) -> bool {
+    matches!(current_page(st), SettingsPage::Cheats | SettingsPage::Recordings)
 }
 
 fn current_page(st: &State) -> SettingsPage {
@@ -5239,6 +5265,7 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
         | SettingsPage::About
         | SettingsPage::Folders
         | SettingsPage::GetShaders
+        | SettingsPage::Recordings
         | SettingsPage::Cheats => None,
     }
 }
@@ -5265,6 +5292,9 @@ fn settings_rows_len(st: &State) -> usize {
     }
     if current_page(st) == SettingsPage::GetShaders {
         return shader_get_rows(st).len();
+    }
+    if current_page(st) == SettingsPage::Recordings {
+        return recordings::rows_len(st);
     }
     if current_page(st) == SettingsPage::Cheats {
         // Adding one comes last.
@@ -5450,6 +5480,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
             (rows, help)
         }
         None if current_page(st) == SettingsPage::Cheats => cheat_rows(st),
+        None if current_page(st) == SettingsPage::Recordings => recordings::rows(st),
         None if current_page(st) == SettingsPage::Systems => {
             let rows = SystemKind::ALL
                 .iter()
@@ -5523,8 +5554,8 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     skin::set(ui, "settings-subtitle", Value::String(subtitle.into()));
     skin::set(ui, "settings-back-label", Value::String(back.into()));
     skin::set(ui, "settings-section", Value::Number(section as f64));
-    // The cheats aren't one of the settings' pages: no tab is theirs.
-    let page = if current_page(st) == SettingsPage::Cheats { -1.0 } else { st.settings_page as f64 };
+    // The pause menu's own pages aren't the settings': no tab is theirs.
+    let page = if from_pause_menu(st) { -1.0 } else { st.settings_page as f64 };
     skin::set(ui, "settings-page", Value::Number(page));
     skin::set(
         ui,
@@ -5542,8 +5573,8 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
 /// options (0) or controls (1) show (-1 elsewhere). The tabs' own pages
 /// have no title: the screen is just "Settings".
 fn settings_header(st: &State) -> (String, String, String, i32) {
-    if current_page(st) == SettingsPage::Cheats {
-        return ("Cheats".into(), st.game_title.clone(), "Back".into(), -1);
+    if from_pause_menu(st) {
+        return (page_title(current_page(st)), st.game_title.clone(), "Back".into(), -1);
     }
     let parent = match st.settings_sub.len() {
         0 => return (String::new(), String::new(), "Back".into(), -1),
@@ -5877,6 +5908,7 @@ fn settings_input(
                         | SettingsPage::GetShaders
                         | SettingsPage::Systems
                         | SettingsPage::Players
+                        | SettingsPage::Recordings
                         | SettingsPage::About
                 ) && settings_sub_page(st, st.settings_item).is_none())
                     && (current_page(st) != SettingsPage::Cheats || st.settings_item < cheats(st).len())
@@ -5993,6 +6025,15 @@ fn settings_input(
         }
         changed = true;
     }
+    if reset && current_page(st) == SettingsPage::Recordings && st.settings_item > 0 {
+        // Asks twice, as for a cheat.
+        if std::mem::take(&mut st.confirm_delete) {
+            recordings::delete(st, st.settings_item);
+        } else {
+            st.confirm_delete = true;
+        }
+        changed = true;
+    }
     if current_page(st) == SettingsPage::Players {
         if play {
             return players::play_as_row(st, ui);
@@ -6036,8 +6077,8 @@ fn settings_input(
             {
                 shader_get_up(st);
             }
-            // The cheats go back to the pause menu they opened from.
-            SettingsEvent::Back if current_page(st) == SettingsPage::Cheats => {
+            // These go back to the pause menu they opened from.
+            SettingsEvent::Back if from_pause_menu(st) => {
                 st.settings_sub.clear();
                 st.screen = st.settings_from;
                 set_menu(st, ui);
@@ -6054,7 +6095,7 @@ fn settings_input(
                 st.screen = st.settings_from;
                 return;
             }
-            SettingsEvent::Page(_) if current_page(st) == SettingsPage::Cheats => {}
+            SettingsEvent::Page(_) if from_pause_menu(st) => {}
             SettingsEvent::Page(p) => {
                 st.settings_page = p.min(pages - 1);
                 st.settings_sub.clear();
@@ -6121,6 +6162,12 @@ fn settings_input(
                             open_typing(st, ui);
                             return;
                         }
+                    }
+                }
+                None if current_page(st) == SettingsPage::Recordings => {
+                    recordings::pick(st, ui, i);
+                    if st.screen != Screen::Settings {
+                        return;
                     }
                 }
                 None if current_page(st) == SettingsPage::Players => {
@@ -7051,7 +7098,7 @@ mod tests {
         assert_eq!(window_items(true), [WindowSize]);
         assert_eq!(window_items(false), [WindowSize, Fullscreen, Borderless]);
         // Without one (Android), the picture's scaling.
-        assert_eq!(menu_for(false, false, false, true), [Resume, Cheats, Settings, Picture, Reset, Quit]);
+        assert_eq!(menu_for(false, false, false, true), [Resume, Cheats, Recordings, Settings, Picture, Reset, Quit]);
     }
 
     #[test]
