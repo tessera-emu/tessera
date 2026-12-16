@@ -281,15 +281,15 @@ What players get on top of a finished Game Boy, in this order (decided
 needs.
 
 **1. Cheats**
-- [ ] Game Genie and GameShark codes for the Game Boy, and generic RAM patches through `MemoryMap`
-- [ ] A cheat file per game, and a screen to add cheats and turn them on and off
+- [x] Game Genie and GameShark codes for the Game Boy, and generic RAM patches through `MemoryMap`
+- [x] A cheat file per game, and a screen to add cheats and turn them on and off
 
 **2. Settings per game, buttons per system**
 - [x] A game's own palette, options and shader; buttons per system; named binding profiles, chosen per system or tied to a controller (built in Phases 1 to 3)
 - [ ] A button layout and picture scaling for one game: left until someone needs them, so player profiles come next
 
 **3. Player profiles**
-- [ ] Separate saves, states, favorites and settings for each person: part 1 of Multiple users and players, below
+- [x] Separate saves, states, favorites and settings for each person: part 1 of Multiple users and players, below (2026-12-16; copying a save to another player is still to come)
 
 **4. Input recording and playback**
 - [ ] Deterministic movies: useful for regression tests, and a check of the determinism netplay needs
