@@ -51,7 +51,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`), `7` typing a cheat (`text-title`, `text-help`, and the search's field and keyboard). |
+| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`), `7` typing a cheat or a player's name (`text-title`, `text-help`, and the search's field and keyboard), `8` who's playing (`players`), `9` adding or changing a player (`edit-player`). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `games-in-color` | `bool` | no | A game in `games` has `color` set: show a key to the color mark (the built-in skin puts "Also in color" in the hint bar). |
@@ -82,7 +82,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
 | `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
 | `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
-| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Hotkeys", "Button names"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
+| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Players", "Hotkeys", "Button names"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
 | `settings-page` | `int` | no | Index of the page shown, or -1 on the Cheats page, which opens from the pause menu and isn't one of them: hide the tabs. |
 | `settings-rows` | `[SettingRow]` | no | The page's rows: settings, each with its value as the user reads it ("On", "Integer", "64 ms"), or bindings ("Z · Pad South") on the Controls and Hotkeys pages. Up and Down pick one. Left and Right (or A) change a setting a step, wrapping round a list of choices; A on a binding waits for the new key or button (the row's value says "Press…" meanwhile), and X puts it back to its default. Show the rows in a list that scrolls to keep `settings-item` in view: pages can be longer than a handheld's screen. |
 | `settings-item` | `int` | no | Index of the selected row. |
@@ -201,6 +201,21 @@ to slot 2"), `pause` for "Paused", or empty.
 | `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped (`-1` for its Systems tab still works, from before `tv-tab-clicked`). |
 | `tv-tab-clicked(int)` | callback | no | A tab of the TV layout's bar was tapped: `0` Home, `1` Systems, `2` All games. The bar is on all three screens; a system's games are under Systems. |
 | `nav-row` | `int` | no | In the TV layout, where the caret is: `0` the screen (its games or systems), `1` its tab row (the systems' makers, the library's filters), `2` the bar. Up from the top of the screen goes into the tab row, then the bar; Down comes back. LB and RB step along the bar from anywhere (PgUp and PgDn on a keyboard); LT and RT step the makers on the systems and jump by letter in the library (`[` and `]`), and X marks a favorite. Draw the focus ring in the row it names, and not on the screen's selection while it's 1 or 2. |
+| `players` | `[Player]` | no | Who plays on this device: `struct Player { name: string, detail: string, color: int, picture: int }` (exactly these fields), with `detail` "Played yesterday" and the color and picture as `PlayerPicture` in design.slint numbers them. A skin without `players` is never asked who's playing. |
+| `player-item` | `int` | no | The picker (`screen` 8): the player in focus, or one past the last for Add a player. Left and Right move, A plays as them, X edits, B carries on as whoever played last. Tessera opens on it with more than one player, unless Settings › Players turns that off; Select on the TV home goes to it. |
+| `player-current` | `int` | no | Who's playing, to show in the TV home's bar; -1 with one player. |
+| `player-facts` | `[StatLine]` | no | On Settings › Players, what the selected player has: `{label, value}`, "Games with a save" and "6". Empty on the rows that aren't players. |
+| `edit-player` | `Player` | no | The edit screen (`screen` 9): the player as they'd be, with a line about them in `detail`. |
+| `edit-new`, `edit-can-remove` | `bool` | no | It's a new player; the player can be removed (the first can't). |
+| `edit-item` | `int` | no | The control in focus there: 0 the name, 1-8 the colors, 9-18 the pictures in two rows of five. |
+| `remove-player` | `int` | no | The remove dialog, over the settings or the edit screen: who it asks about, or -1 for no dialog. |
+| `remove-item` | `int` | no | The dialog's button in focus: 0 Keep, 1 Remove. |
+| `remove-facts` | `[StatLine]` | no | What goes with the player. |
+| `player-clicked(int)` | callback | no | A card on the picker was tapped, numbered as `player-item`. |
+| `switch-player-clicked` | callback | no | The player in the TV home's bar was tapped. |
+| `edit-clicked(int)` | callback | no | A control on the edit screen was tapped, numbered as `edit-item`. |
+| `edit-done-clicked`, `edit-remove-clicked` | callback | no | Its Add player and Remove buttons. |
+| `remove-answered(bool)` | callback | no | The dialog's answer: true removes the player and everything that's theirs. |
 | `app-version` | `string` | no | The version and the commit it was built from, `"0.1.0 (60ecf15) · Dev"`: a `+` after the hash for uncommitted changes, no hash without git, and the channel unless it's Stable. The built-in skin shows it in a corner of the TV home; Settings › About lists it too. |
 | `update-notice` | `string` | no | `"0.2.0 is out"` when the update check found a newer release of the channel, else empty. The built-in skin shows it above the version on the TV home; Settings › About has an Update row. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done; -1 while a result has the focus. |
@@ -289,7 +304,7 @@ Two more files work the same way:
 - `icons.slint`: `Icon { name: "search"; size: 18px; tint: Theme.text; }`
   draws one of the design's icons: `chevron-left`, `chevron-right`,
   `chevron-down`, `check`, `plus`, `search`, `sliders`, `gear`, `grid`,
-  `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `bolt`, `exit`,
+  `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `pencil`, `trash`, `bolt`, `exit`,
   `star`, `pause`, `fast-forward`, `rewind`, `up`, `down`, `left` and
   `right`;
 - `design.slint`: shared components: `Hint` (a button glyph and its label),

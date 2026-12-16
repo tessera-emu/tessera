@@ -23,6 +23,8 @@ struct Record {
     /// When it was last started, in milliseconds since 1970; 0 if never.
     last: u64,
     favorite: bool,
+    /// How long it's been played, in seconds.
+    time: u64,
 }
 
 impl Played {
@@ -38,7 +40,9 @@ impl Played {
                     let stem = f.next()?.to_string();
                     let last = f.next()?.parse().ok()?;
                     let favorite = f.next()? == "1";
-                    Some((stem, Record { last, favorite }))
+                    // Not in files from before it was counted.
+                    let time = f.next().and_then(|t| t.parse().ok()).unwrap_or(0);
+                    Some((stem, Record { last, favorite, time }))
                 })
                 .collect()
         } else {
@@ -89,6 +93,21 @@ impl Played {
         self.save();
     }
 
+    /// Note that the game was played for `seconds` more.
+    pub fn add_time(&mut self, stem: &str, seconds: u64) {
+        self.games.entry(stem.to_string()).or_default().time += seconds;
+        self.save();
+    }
+
+    /// How long all games have been played, in seconds.
+    pub fn total_time(&self) -> u64 {
+        self.games.values().map(|r| r.time).sum()
+    }
+
+    pub fn favorites(&self) -> usize {
+        self.games.values().filter(|r| r.favorite).count()
+    }
+
     /// Mark or unmark the game as a favorite. True if it now is one.
     pub fn toggle_favorite(&mut self, stem: &str) -> bool {
         let record = self.games.entry(stem.to_string()).or_default();
@@ -105,7 +124,7 @@ impl Played {
         let mut text = format!("{VERSION}\n");
         for (stem, r) in &self.games {
             if r.last > 0 || r.favorite {
-                text += &format!("{stem}\t{}\t{}\n", r.last, u8::from(r.favorite));
+                text += &format!("{stem}\t{}\t{}\t{}\n", r.last, u8::from(r.favorite), r.time);
             }
         }
         let result = path
@@ -130,6 +149,8 @@ mod tests {
         assert!(!p.any_played() && !p.any_favorite());
         p.started("Tetris");
         p.started("Dr. Mario");
+        p.add_time("Tetris", 90);
+        p.add_time("Tetris", 30);
         assert!(p.toggle_favorite("Tetris"));
         assert!(p.toggle_favorite("Kirby"));
         assert!(!p.toggle_favorite("Kirby"));
@@ -140,5 +161,13 @@ mod tests {
         assert!(p.last_played("Tetris") < p.last_played("Dr. Mario"));
         assert!(p.is_favorite("Tetris") && !p.is_favorite("Kirby"));
         assert_eq!(p.last_played("Kirby"), None);
+        assert_eq!((p.total_time(), p.favorites()), (120, 1));
+
+        // A file from before times were counted.
+        let old = std::env::temp_dir().join(format!("tessera-played-old-{}.tsv", std::process::id()));
+        std::fs::write(&old, format!("{VERSION}\nTetris\t5\t1\n")).unwrap();
+        let p = Played::load(&old);
+        std::fs::remove_file(&old).unwrap();
+        assert_eq!((p.last_played("Tetris"), p.total_time()), (Some(5), 0));
     }
 }

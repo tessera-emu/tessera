@@ -395,10 +395,11 @@ saves, states and screenshots (`Paths`), and one `InputState` per frame.
 Planned 2026-12-11 in three parts, each usable without the next:
 
 **1. User profiles** (several people on one device, like a family console)
-- [ ] Profiles, each with its own saves, save states, screenshots, recent games, favorites and play time, and its own settings on top of shared ones (game folders, BIOS, shaders and the library are shared). A `profiles/<name>/` folder per profile, picked by `Paths`; with one profile nothing moves, so today's layout is that profile
-- [ ] Choosing a profile: at start when there's more than one (skippable, remembering the last), and from the library. A name, a color and a picture; no passwords (a lock for a child's profile is a separate question)
-- [ ] Copy a save or state to another profile, and add, rename and remove profiles in Settings (removing asks, and says what goes with it)
-- [ ] TV mode: the profile picker as its own screen, controller-first
+- [x] Players, each with their own saves, save states, screenshots, cheats, recent games, favorites and play time, and their own settings. The game folders, BIOS, shaders, library, window and audio device are shared. Each has a `players/<number>/` folder beside the shared ones (a number, so renaming moves nothing), picked by `Paths::for_player`; the first player's folders are today's, so with one player nothing moves (2026-12-16)
+- [x] Choosing a player: "Who's playing?" at start when there's more than one (Settings › Players turns it off), and Select on Home. A name, a color and a picture; no passwords (a lock for a child's is a separate question) (2026-12-16)
+- [x] Adding, renaming and removing players in Settings › Players or from the picker. Removing asks, and says what goes with them; the first player can't be removed (2026-12-16)
+- [ ] Copying a save or state to another player, from the save states screen (mocked up)
+- [x] TV mode: the picker is its own screen, controller-first (2026-12-16)
 
 **2. Local multiplayer** (several controllers on one device)
 - [ ] The core: an `InputState` per player, and `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged

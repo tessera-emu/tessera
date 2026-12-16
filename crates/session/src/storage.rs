@@ -31,6 +31,8 @@ pub struct Paths {
     pub dats: PathBuf,
     /// When each game was last played, and favorites.
     pub played: PathBuf,
+    /// Who plays on this device ([`Players`](crate::Players)).
+    pub players: PathBuf,
     /// Skins to choose from: `name.slint`, or `name/skin.slint` with the
     /// pictures it uses.
     pub skins: PathBuf,
@@ -54,6 +56,7 @@ impl Paths {
             shaders: data_dir.join("shaders"),
             dats: data_dir.join("dats"),
             played: data_dir.join("played.tsv"),
+            players: data_dir.join("players.toml"),
         }
     }
 }
@@ -66,6 +69,27 @@ impl Paths {
         self.states = dir.join("states");
         self.screenshots = dir.join("screenshots");
         self.cheats = dir.join("cheats");
+    }
+
+    /// The paths a player's games use: their own saves, states, screenshots,
+    /// cheats, played times and config, in `players/<id>` folders beside the
+    /// shared ones. The first player's are these themselves.
+    pub fn for_player(&self, id: u32) -> Self {
+        let mut paths = self.clone();
+        if id != crate::players::FIRST {
+            let [game_data, config, data] = self.player_folders(id);
+            paths.use_game_data_folder(&game_data);
+            paths.config_file = config.join("config.toml");
+            paths.played = data.join("played.tsv");
+        }
+        paths
+    }
+
+    /// The folders that hold only player `id`'s files: game data, config and
+    /// data. They can be one and the same.
+    pub fn player_folders(&self, id: u32) -> [PathBuf; 3] {
+        let own = Path::new("players").join(id.to_string());
+        [self.game_data_folder().join(&own), self.config_file.with_file_name(&own), self.played.with_file_name(&own)]
     }
 
     /// The folder holding saves, states, screenshots and cheats.
@@ -84,22 +108,23 @@ pub struct Moved {
     pub kept: usize,
 }
 
-/// Move saves, states and screenshots from `from`'s folders to `to`'s.
+/// Move saves, states, screenshots and cheats from each first paths' folders
+/// to the second's (a pair for each player).
 /// Everything is copied first; only when every copy has worked are the
 /// originals removed, so a failure part way leaves them all where they
 /// were (and the copies made so far are removed again). A file already in
 /// the new folder wins: the old one stays where it was.
-pub fn move_game_data(from: &Paths, to: &Paths) -> std::io::Result<Moved> {
-    let pairs = [
+pub fn move_game_data(moves: &[(Paths, Paths)]) -> std::io::Result<Moved> {
+    let pairs: Vec<_> = moves.iter().flat_map(|(from, to)| [
         (&from.saves, &to.saves),
         (&from.states, &to.states),
         (&from.screenshots, &to.screenshots),
         (&from.cheats, &to.cheats),
-    ];
+    ]).collect();
     let mut copied: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut kept = 0;
     let mut result = Ok(());
-    'pairs: for (src_dir, dst_dir) in pairs {
+    'pairs: for &(src_dir, dst_dir) in &pairs {
         if src_dir == dst_dir {
             continue;
         }
@@ -138,7 +163,7 @@ pub fn move_game_data(from: &Paths, to: &Paths) -> std::io::Result<Moved> {
         }
     }
     // Folders the move emptied go too (best effort; the top ones stay).
-    for (src_dir, _) in pairs {
+    for (src_dir, _) in &pairs {
         for dir in dirs_under(src_dir).into_iter().rev() {
             let _ = std::fs::remove_dir(dir);
         }
@@ -366,7 +391,7 @@ mod tests {
         put(&old.saves.join("Zelda.sav"), "old zelda");
         put(&new.saves.join("Zelda.sav"), "new zelda");
 
-        let moved = move_game_data(&old, &new).unwrap();
+        let moved = move_game_data(&[(old.clone(), new.clone())]).unwrap();
         assert_eq!(moved, Moved { moved: 3, kept: 1 });
         assert_eq!(std::fs::read_to_string(new.saves.join("Tetris.sav")).unwrap(), "old save");
         assert_eq!(std::fs::read_to_string(new.screenshots.join("gb/Tetris-1.png")).unwrap(), "png");

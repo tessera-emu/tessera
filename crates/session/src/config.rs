@@ -327,6 +327,15 @@ impl Config {
         }
     }
 
+    /// Take what every player shares from `main`, the first player's config:
+    /// the folders, the window, the audio device and the update check.
+    pub fn share_from(&mut self, main: &Config) {
+        self.paths = main.paths.clone();
+        self.window = main.window.clone();
+        self.audio.device = main.audio.device.clone();
+        self.general.check_updates = main.general.check_updates;
+    }
+
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         crate::storage::write_atomic(path, text.as_bytes())

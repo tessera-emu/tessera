@@ -452,6 +452,61 @@ export component Fade inherits Rectangle {
     background: @linear-gradient(180deg, root.into.transparentize(100%) 0%, root.into 100%);
 }
 
+// The players' pictures, on a 120-unit grid: rocket, cat, robot, star,
+// heart, fish, moon, crown, leaf, cup.
+global PlayerArt {
+    out property <[string]> shapes: [
+        "M 28 68 L 36 68 L 36 60 L 44 60 L 44 28 L 52 28 L 52 20 L 68 20 L 68 28 L 76 28 L 76 60 L 84 60 L 84 68 L 92 68 L 92 84 L 84 84 L 84 76 L 76 76 L 76 92 L 68 92 L 68 84 L 52 84 L 52 92 L 44 92 L 44 76 L 36 76 L 36 84 L 28 84 Z M 52 36 L 52 52 L 68 52 L 68 36 Z",
+        "M 28 28 L 36 28 L 36 36 L 44 36 L 44 44 L 76 44 L 76 36 L 84 36 L 84 28 L 92 28 L 92 84 L 84 84 L 84 92 L 36 92 L 36 84 L 28 84 Z M 36 52 L 36 68 L 44 68 L 44 52 Z M 52 76 L 52 84 L 68 84 L 68 76 Z M 76 52 L 76 68 L 84 68 L 84 52 Z",
+        "M 28 36 L 52 36 L 52 20 L 68 20 L 68 36 L 92 36 L 92 92 L 28 92 Z M 36 52 L 36 68 L 52 68 L 52 52 Z M 36 76 L 36 84 L 44 84 L 44 76 Z M 52 76 L 52 84 L 68 84 L 68 76 Z M 68 52 L 68 68 L 84 68 L 84 52 Z M 76 76 L 76 84 L 84 84 L 84 76 Z",
+        "M 20 44 L 44 44 L 44 36 L 52 36 L 52 20 L 68 20 L 68 36 L 76 36 L 76 44 L 100 44 L 100 52 L 92 52 L 92 60 L 84 60 L 84 76 L 92 76 L 92 92 L 76 92 L 76 84 L 68 84 L 68 76 L 52 76 L 52 84 L 44 84 L 44 92 L 28 92 L 28 76 L 36 76 L 36 60 L 28 60 L 28 52 L 20 52 Z",
+        "M 28 36 L 36 36 L 36 28 L 52 28 L 52 36 L 60 36 L 60 44 L 68 44 L 68 28 L 84 28 L 84 36 L 92 36 L 92 60 L 84 60 L 84 68 L 76 68 L 76 76 L 68 76 L 68 84 L 52 84 L 52 76 L 44 76 L 44 68 L 36 68 L 36 60 L 28 60 Z",
+        "M 28 44 L 36 44 L 36 52 L 44 52 L 44 44 L 36 44 L 36 36 L 44 36 L 44 28 L 68 28 L 68 36 L 76 36 L 76 44 L 84 44 L 84 36 L 92 36 L 92 28 L 100 28 L 100 76 L 92 76 L 92 68 L 84 68 L 84 60 L 76 60 L 76 68 L 68 68 L 68 76 L 44 76 L 44 68 L 36 68 L 36 60 L 28 60 Z",
+        "M 28 36 L 36 36 L 36 28 L 44 28 L 44 20 L 76 20 L 76 28 L 60 28 L 60 36 L 52 36 L 52 60 L 60 60 L 60 68 L 68 68 L 68 76 L 84 76 L 84 68 L 92 68 L 92 84 L 84 84 L 84 92 L 52 92 L 52 84 L 44 84 L 44 76 L 36 76 L 36 68 L 28 68 Z",
+        "M 28 28 L 36 28 L 36 44 L 44 44 L 44 52 L 52 52 L 52 28 L 68 28 L 68 52 L 76 52 L 76 44 L 84 44 L 84 28 L 92 28 L 92 76 L 28 76 Z M 28 84 L 92 84 L 92 92 L 28 92 Z",
+        "M 20 84 L 28 84 L 28 92 L 20 92 Z M 28 44 L 36 44 L 36 36 L 52 36 L 52 28 L 76 28 L 76 20 L 92 20 L 92 36 L 84 36 L 84 44 L 92 44 L 92 60 L 84 60 L 84 68 L 76 68 L 76 76 L 60 76 L 60 84 L 44 84 L 44 68 L 52 68 L 52 60 L 60 60 L 60 52 L 68 52 L 68 44 L 60 44 L 60 52 L 52 52 L 52 60 L 44 60 L 44 68 L 36 68 L 36 84 L 28 84 Z",
+        "M 28 28 L 84 28 L 84 44 L 92 44 L 92 52 L 84 52 L 84 68 L 92 68 L 92 76 L 84 76 L 84 84 L 76 84 L 76 92 L 36 92 L 36 84 L 28 84 Z M 92 52 L 100 52 L 100 68 L 92 68 Z",
+    ];
+    out property <[float]> hues: [0, 18, 42, 100, 174, 210, 268, 330];
+    out property <[float]> tiles: [0.30, 0.40, 0.34, 0.26, 0.36, 0.44, 0.28, 0.38, 0.32, 0.26, 0.42, 0.34, 0.30, 0.38, 0.28, 0.36];
+    // A color to pick: the middle of its tiles.
+    public pure function swatch(tone: int) -> color { Theme.hsl(hues[tone], 0.48, 0.40) }
+}
+
+export { PlayerArt }
+
+// A player's picture: one of ten shapes on a 4 × 4 mosaic in one of eight
+// colors, over a shadow of itself.
+export component PlayerPicture inherits Rectangle {
+    in property <int> tone;          // 0-7: red, orange, yellow, green, teal, blue, purple, pink
+    in property <int> picture;       // 0-9, as PlayerArt.shapes
+    in property <length> size: 44px;
+    width: size;
+    height: size;
+    border-radius: max(4px, size / 18);
+    clip: true;
+    background: Theme.light ? #221846 : #140F29;
+    property <float> hue: PlayerArt.hues[tone];
+    for l[i] in PlayerArt.tiles : Rectangle {
+        x: root.size * (1 + 30 * mod(i, 4)) / 120;
+        y: root.size * (1 + 30 * floor(i / 4)) / 120;
+        width: root.size * 28 / 120;
+        height: self.width;
+        border-radius: root.size * 3 / 120;
+        background: Theme.hsl(root.hue, 0.48, l);
+    }
+    for dark in [true, false] : Path {
+        x: dark ? root.size * 4 / 120 : 0px;
+        y: self.x;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        commands: PlayerArt.shapes[root.picture];
+        fill: dark ? Theme.hsl(root.hue, 0.50, 0.13) : Theme.hsl(root.hue, 0.75, 0.92);
+    }
+}
+
 // --- Selection, tabs and the logo -----------------------------------------
 
 // A card or row that shows when it's selected: the selected surface and a

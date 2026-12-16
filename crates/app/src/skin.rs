@@ -114,6 +114,23 @@ pub const CONTRACT: &[Item] = &[
     opt("nav-row", NUMBER),
     opt("app-version", STRING),
     opt("update-notice", STRING),
+    opt("players", MODEL),
+    opt("player-item", NUMBER),
+    opt("player-current", NUMBER),
+    opt("player-facts", MODEL),
+    opt("player-clicked", Kind::Callback),
+    opt("switch-player-clicked", Kind::Callback),
+    opt("edit-player", Kind::Property(ValueType::Struct)),
+    opt("edit-new", BOOL),
+    opt("edit-item", NUMBER),
+    opt("edit-can-remove", BOOL),
+    opt("edit-clicked", Kind::Callback),
+    opt("edit-done-clicked", Kind::Callback),
+    opt("edit-remove-clicked", Kind::Callback),
+    opt("remove-player", NUMBER),
+    opt("remove-item", NUMBER),
+    opt("remove-facts", MODEL),
+    opt("remove-answered", Kind::Callback),
     opt("search-scope-clicked", Kind::Callback),
     opt("home", STRING),
     opt("system-counts", MODEL),
@@ -352,7 +369,19 @@ pub fn menu_entry(label: &str, detail: &str, icon: &str) -> Value {
     ]))
 }
 
-/// A line of the advanced FPS counter, as the skin's `StatLine`.
+/// A player as the skin's `Player`: `detail` a line about them ("Played
+/// yesterday"), `color` and `picture` as `PlayerPicture` numbers them.
+pub fn player(name: &str, detail: &str, color: usize, picture: usize) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("name".to_string(), Value::String(name.into())),
+        ("detail".to_string(), Value::String(detail.into())),
+        ("color".to_string(), Value::Number(color as f64)),
+        ("picture".to_string(), Value::Number(picture as f64)),
+    ]))
+}
+
+/// A line of the advanced FPS counter or of a player's facts, as the skin's
+/// `StatLine`.
 pub fn stat_line(label: &str, value: &str) -> Value {
     Value::Struct(Struct::from_iter([
         ("label".to_string(), Value::String(label.into())),
@@ -793,7 +822,7 @@ mod tests {
     fn design_components_compile_cleanly() {
         let source = r#"
             import { Card, Tabs, Logo, Wordmark, Segmented, Toggle, Stepper, Slider, NewBadge,
-                Button, Scrollbar, Fade, Placeholder, Hint, HintBar, StatusPill } from "design.slint";
+                Button, Scrollbar, Fade, Placeholder, PlayerPicture, Hint, HintBar, StatusPill } from "design.slint";
             export component App inherits Window {
                 VerticalLayout {
                     Card { selected: true; height: 100px; }
@@ -810,6 +839,7 @@ mod tests {
                     Scrollbar {}
                     Fade {}
                     Placeholder { hue: 100; label: "GB"; }
+                    PlayerPicture { tone: 4; picture: 9; size: 180px; }
                     HintBar { Hint { button: "A"; label: "Play"; } StatusPill { text: "Saved"; icon: "check"; } }
                 }
             }"#;
@@ -889,6 +919,23 @@ mod tests {
                 "nav-row",
                 "app-version",
                 "update-notice",
+                "players",
+                "player-item",
+                "player-current",
+                "player-facts",
+                "player-clicked",
+                "switch-player-clicked",
+                "edit-player",
+                "edit-new",
+                "edit-item",
+                "edit-can-remove",
+                "edit-clicked",
+                "edit-done-clicked",
+                "edit-remove-clicked",
+                "remove-player",
+                "remove-item",
+                "remove-facts",
+                "remove-answered",
                 "search-scope-clicked",
                 "home",
                 "system-counts",

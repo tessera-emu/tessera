@@ -22,6 +22,11 @@ the whole machine. They don't move to or from other emulators. RetroArch's
 states don't even move between its own cores. To carry progress across, use
 the game's own save.
 
+**With more than one player**, the first player's files are in the folders
+above, and everyone else's in `players/<number>/saves`, `states` and so on
+beside them. Importing and exporting in Settings is for whoever is playing;
+the command line's is for the first player.
+
 ## Moving saves to and from RetroArch
 
 Settings › Folders has three rows for it, the only way on Android:
