@@ -1557,7 +1557,7 @@ export component App inherits Window {
             y: q ? 100px : 244px;
             width: parent.width;
             height: card + 110px;
-            content-width: max(self.width, (players.length + 1) * pitch + 2 * edge);
+            content-width: max(self.width, players.length * pitch + card + 2 * edge);
             function show-item() {
                 let left = edge + self.item * pitch;
                 if (left - edge < -self.content-x) {
@@ -1565,6 +1565,8 @@ export component App inherits Window {
                 } else if (left + card + edge > -self.content-x + self.width) {
                     self.content-x = -(left + card + edge - self.width);
                 }
+                // Never past the end: its width can change under it.
+                self.content-x = max(self.content-x, self.width - self.content-width);
             }
             changed item => { self.show-item(); }
             changed width => { self.show-item(); }
