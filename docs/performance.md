@@ -304,3 +304,26 @@ The other phases match between the two builds. Both draw home (7.3 ms),
 the pause menu (5.5 ms) and settings (8.1 ms, 6-9 late frames) about 1 ms
 slower than the earlier run that day, so that's the device, not the code:
 compare builds run side by side.
+
+## Memory on the desktop, 2026-12-16
+
+Looking into 400 MB on Home, and 560 MB after resizing the window. On macOS
+(physical footprint), with a 2,881-game library:
+
+| | main | now |
+|---|--:|--:|
+| Home, the library cached | 111 MB | 82 MB |
+| after the first scan (30 s) | 245 MB | 143 MB |
+| Home, after resizing the window 1,050 steps | 248 MB | 160-190 MB |
+
+After a resize, 55 MB of that is the larger window's own three pictures.
+The skin takes less where the allocator happens to have pages to give back;
+some starts stay at 108 MB. What it was:
+
+- **The compiled skin:** Slint keeps its compiler's state, twice, for
+  editors: 33 MB of the heap (`vendor/slint-interpreter`).
+- **Letters at every size:** the text's textures were never freed, and each
+  step of a resize adds more (`vendor/femtovg`).
+
+Still there: the first scan's freed memory doesn't all go back to macOS, and
+each rounded, clipped card is a texture and a render pass of its own.
