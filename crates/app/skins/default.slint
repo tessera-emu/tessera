@@ -1001,16 +1001,16 @@ export component App inherits Window {
     in property <int> nav-row;                // TV: where the caret is: 0 the screen, 1 its tabs, 2 the bar
     in property <[Player]> players;           // who plays on this device
     in property <int> player-item;            // the picker (screen 8): the one in focus, or one past the last for Add a player
-    in property <int> player-current: -1;     // who's playing, for Home's bar; -1 with one player
+    in property <int> player-current: -1;     // who's playing, for the bar of Home, Systems and All games; -1 with one player
     callback player-clicked(int);             // a card of the picker, numbered as player-item
-    callback switch-player-clicked;           // the player in Home's bar: go to the picker
+    callback switch-player-clicked;           // the player in that bar: go to the picker
     in property <[StatLine]> player-facts;    // Settings › Players: what the selected player has
     in property <Player> edit-player;         // the edit screen (9): the player as they'd be
     in property <bool> edit-new;              // it's a new one
     in property <int> edit-item;              // 0 the name, 1-8 the colors, 9-18 the pictures
     in property <bool> edit-can-remove;
     callback edit-clicked(int);               // one of those
-    callback edit-done-clicked;               // Add player
+    callback edit-done-clicked;               // Save
     callback edit-remove-clicked;
     in property <int> remove-player: -1;      // the remove dialog, over the settings or the edit screen: who, or -1
     in property <int> remove-item;            // 0 Keep, 1 Remove
@@ -1116,6 +1116,8 @@ export component App inherits Window {
     // The About tab: facts to read; only an AppImage's App menu row acts.
     property <bool> about-page: settings-title == "" && settings-page < settings-pages.length
         && settings-pages[settings-page] == "About";
+    // Who's playing, for the bar of the main screens; no name with one player.
+    property <Player> playing: player-current >= 0 ? players[player-current] : { name: "", detail: "", color: 0, picture: 0 };
     // The Players tab.
     property <bool> players-page: settings-title == "" && settings-page >= 0 && settings-page < settings-pages.length
         && settings-pages[settings-page] == "Players";
@@ -1391,9 +1393,9 @@ export component App inherits Window {
                 focused: nav-row == 2;
                 tab(i) => { root.tv-tab-clicked(i); }
                 search => { root.search-clicked(); }
-                player: player-current >= 0 ? players[player-current] : { name: "", detail: "", color: 0, picture: 0 };
-                switch-player => { root.switch-player-clicked(); }
                 settings => { root.settings-clicked(); }
+                player: root.playing;
+                switch-player => { root.switch-player-clicked(); }
             }
             VerticalLayout {
                 height: 380px * u;
@@ -1618,7 +1620,7 @@ export component App inherits Window {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            if edit-new : Button { label: "Add player"; primary: true; clicked => { root.edit-done-clicked(); } }
+            if edit-new : Button { label: "Save"; primary: true; clicked => { root.edit-done-clicked(); } }
             if !edit-new && edit-can-remove : Button { label: "Remove"; icon: "trash"; clicked => { root.edit-remove-clicked(); } }
         }
         // 4:3 has no room for it: the pictures show the color there.
@@ -1726,7 +1728,7 @@ export component App inherits Window {
             height: q ? 44px : 52px;
             visible: remove-player < 0;   // the dialog has its own
             Hint { button: "A"; label: edit-item == 0 ? "Type a name" : "Choose"; }
-            if edit-new : Hint { button: "Start"; key: "S"; label: "Add player"; }
+            if edit-new : Hint { button: "Start"; key: "S"; label: "Save"; }
             if !edit-new && edit-can-remove : Hint { button: "X"; key: "Del"; label: "Remove player"; }
             Hint { button: "B"; label: edit-new ? "Cancel" : "Save and go back"; }
         }
@@ -1761,6 +1763,8 @@ export component App inherits Window {
                 tab(i) => { root.tv-tab-clicked(i); }
                 search => { root.all-games-clicked(); root.search-clicked(); }
                 settings => { root.settings-clicked(); }
+                player: root.playing;
+                switch-player => { root.switch-player-clicked(); }
             }
             Tabs {
                 height: 44px * Theme.scale;
@@ -1894,6 +1898,7 @@ export component App inherits Window {
             Hint { button: "L2 / R2"; label: "Maker"; }
             Hint { button: "Y"; key: "/"; label: "Search"; }
             // O is a key: its hint shows only to the keyboard.
+            if player-current >= 0 && !root.lib-compact : Hint { button: "Select"; label: "Switch player"; }
             if can-open-files && !root.lib-compact && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
             if !root.lib-compact : Hint { button: "Start"; key: "S"; label: "Settings"; }
             Hint { button: "B"; label: "Home"; }
@@ -1926,6 +1931,8 @@ export component App inherits Window {
                 tab(i) => { root.tv-tab-clicked(i); }
                 search => { root.search-clicked(); }
                 settings => { root.settings-clicked(); }
+                player: root.playing;
+                switch-player => { root.switch-player-clicked(); }
             }
             if library-system != "" : HorizontalLayout {
                 height: 44px;

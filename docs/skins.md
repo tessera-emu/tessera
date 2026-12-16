@@ -202,8 +202,8 @@ to slot 2"), `pause` for "Paused", or empty.
 | `tv-tab-clicked(int)` | callback | no | A tab of the TV layout's bar was tapped: `0` Home, `1` Systems, `2` All games. The bar is on all three screens; a system's games are under Systems. |
 | `nav-row` | `int` | no | In the TV layout, where the caret is: `0` the screen (its games or systems), `1` its tab row (the systems' makers, the library's filters), `2` the bar. Up from the top of the screen goes into the tab row, then the bar; Down comes back. LB and RB step along the bar from anywhere (PgUp and PgDn on a keyboard); LT and RT step the makers on the systems and jump by letter in the library (`[` and `]`), and X marks a favorite. Draw the focus ring in the row it names, and not on the screen's selection while it's 1 or 2. |
 | `players` | `[Player]` | no | Who plays on this device: `struct Player { name: string, detail: string, color: int, picture: int }` (exactly these fields), with `detail` "Played yesterday" and the color and picture as `PlayerPicture` in design.slint numbers them. A skin without `players` is never asked who's playing. |
-| `player-item` | `int` | no | The picker (`screen` 8): the player in focus, or one past the last for Add a player. Left and Right move, A plays as them, X edits, B carries on as whoever played last. Tessera opens on it with more than one player, unless Settings › Players turns that off; Select on the TV home goes to it. |
-| `player-current` | `int` | no | Who's playing, to show in the TV home's bar; -1 with one player. |
+| `player-item` | `int` | no | The picker (`screen` 8): the player in focus, or one past the last for Add a player. Left and Right move, A plays as them, X edits, B carries on as whoever played last. Tessera opens on it with more than one player, unless Settings › Players turns that off; Select on Home and the systems goes to it. |
+| `player-current` | `int` | no | Who's playing, to show in the bar of Home, Systems and All games; -1 with one player. |
 | `player-facts` | `[StatLine]` | no | On Settings › Players, what the selected player has: `{label, value}`, "Games with a save" and "6". Empty on the rows that aren't players. |
 | `edit-player` | `Player` | no | The edit screen (`screen` 9): the player as they'd be, with a line about them in `detail`. |
 | `edit-new`, `edit-can-remove` | `bool` | no | It's a new player; the player can be removed (the first can't). |
@@ -212,9 +212,9 @@ to slot 2"), `pause` for "Paused", or empty.
 | `remove-item` | `int` | no | The dialog's button in focus: 0 Keep, 1 Remove. |
 | `remove-facts` | `[StatLine]` | no | What goes with the player. |
 | `player-clicked(int)` | callback | no | A card on the picker was tapped, numbered as `player-item`. |
-| `switch-player-clicked` | callback | no | The player in the TV home's bar was tapped. |
+| `switch-player-clicked` | callback | no | The player in that bar was tapped. |
 | `edit-clicked(int)` | callback | no | A control on the edit screen was tapped, numbered as `edit-item`. |
-| `edit-done-clicked`, `edit-remove-clicked` | callback | no | Its Add player and Remove buttons. |
+| `edit-done-clicked`, `edit-remove-clicked` | callback | no | Its Save and Remove buttons. |
 | `remove-answered(bool)` | callback | no | The dialog's answer: true removes the player and everything that's theirs. |
 | `app-version` | `string` | no | The version and the commit it was built from, `"0.1.0 (60ecf15) · Dev"`: a `+` after the hash for uncommitted changes, no hash without git, and the channel unless it's Stable. The built-in skin shows it in a corner of the TV home; Settings › About lists it too. |
 | `update-notice` | `string` | no | `"0.2.0 is out"` when the update check found a newer release of the channel, else empty. The built-in skin shows it above the version on the TV home; Settings › About has an Update row. |

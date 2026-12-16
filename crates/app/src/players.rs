@@ -23,11 +23,11 @@ const NAME_LENGTH: usize = 20;
 pub enum PlayerEvent {
     /// A card on the picker; one past the last is Add a player.
     Pick(usize),
-    /// The player in Home's bar.
+    /// The player in the main screens' bar.
     Switch,
     /// A control on the edit screen, numbered as `Editing::item`.
     Control(usize),
-    /// The edit screen's Add player or Remove button.
+    /// The edit screen's Save or Remove button.
     Done,
     Remove,
     /// The remove dialog's answer.
@@ -158,6 +158,17 @@ pub fn open_picker(st: &mut State, ui: &ComponentInstance) {
     st.player_events.clear();
     st.screen = Screen::Players;
     show_players(st, ui);
+}
+
+/// Go to the picker if `select` was pressed or the player in the bar was
+/// tapped. True if it went.
+pub fn switch_asked(st: &mut State, ui: &ComponentInstance, select: bool) -> bool {
+    let tapped = std::mem::take(&mut st.player_events).contains(&PlayerEvent::Switch);
+    let go = (select || tapped) && st.players.several() && has_players(ui);
+    if go {
+        open_picker(st, ui);
+    }
+    go
 }
 
 fn now_millis() -> u64 {

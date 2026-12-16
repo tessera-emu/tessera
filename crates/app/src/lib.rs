@@ -1980,7 +1980,8 @@ fn library_input(
     if std::mem::take(&mut st.all_games_clicked) {
         open_all_games(st, ui);
     }
-    if tv_tab_clicked(st, ui) {
+    // (Select is the view's here: only the bar's player switches.)
+    if tv_tab_clicked(st, ui) || players::switch_asked(st, ui, false) {
         return None;
     }
     // Buttons fire once per press. Keyboard letters don't while typing.
@@ -3412,9 +3413,8 @@ fn tv_home_input(
         open_search(st, ui);
         return;
     }
-    let switch = std::mem::take(&mut st.player_events).contains(&players::PlayerEvent::Switch);
-    if st.players.several() && players::has_players(ui) && (switch || fresh("Pad:Back") || fresh("Key:V")) {
-        players::open_picker(st, ui);
+    let select = fresh("Pad:Back") || fresh("Key:V");
+    if players::switch_asked(st, ui, select) {
         return;
     }
     if std::mem::take(&mut st.all_games_clicked) {
@@ -3517,7 +3517,8 @@ fn systems_input(
     // The triggers step the makers, as the bumpers step the bar.
     let lt = fresh("Pad:LeftTrigger") || fresh("Key:[");
     let rt = fresh("Pad:RightTrigger") || fresh("Key:]");
-    if tv_tab_clicked(st, ui) {
+    let select = fresh("Pad:Back") || fresh("Key:V");
+    if players::switch_asked(st, ui, select) || tv_tab_clicked(st, ui) {
         return;
     }
     let tabs = maker_tabs(st).len().max(1);
