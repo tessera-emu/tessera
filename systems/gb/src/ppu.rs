@@ -167,6 +167,9 @@ pub struct Ppu {
     late_irqs: u8,
     frame: Framebuffer,
     frame_ready: bool,
+    /// The shades drawn (0-3, after the palettes), for a Super Game Boy to
+    /// color; `None` on the others.
+    pub shades_out: Option<Box<[u8; (SCREEN_W * SCREEN_H) as usize]>>,
     /// Colors for the four shades (a user setting, not saved in states).
     shades: [[u8; 4]; 4],
     /// Colors the Color's boot ROM picked for an original game, as palette
@@ -221,6 +224,7 @@ impl Ppu {
             late_irqs: 0,
             frame: Framebuffer::new(SCREEN_W, SCREEN_H),
             frame_ready: false,
+            shades_out: None,
             shades: DMG_SHADES,
             boot_colors: None,
             dmg_colors: [DMG_SHADES; 3],

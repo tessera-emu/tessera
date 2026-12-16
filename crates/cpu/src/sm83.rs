@@ -61,6 +61,12 @@ impl Registers {
         Self { a: 0x11, f: 0x80, b: 0x00, c: 0x00, d: 0xFF, e: 0x56, h: 0x00, l: 0x0D, sp: 0xFFFE, pc: 0x0100 }
     }
 
+    /// After the Super Game Boy 2 boot ROM hands off. A = 0xFF is how games
+    /// tell it from the first one (0x01), and C = 0x14 from a Game Boy.
+    pub fn post_boot_sgb2() -> Self {
+        Self { a: 0xFF, f: 0x00, b: 0x00, c: 0x14, d: 0x00, e: 0x00, h: 0xC0, l: 0x60, sp: 0xFFFE, pc: 0x0100 }
+    }
+
     pub fn af(&self) -> u16 {
         u16::from_be_bytes([self.a, self.f])
     }

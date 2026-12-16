@@ -256,7 +256,7 @@ set aside until there's a device to test on.
 - [x] DMG: the OAM corruption bug (reads, writes and 16-bit increments of an address in OAM during mode 2 scramble it), with SameBoy's patterns, and a `model` setting to run any game on an original Game Boy. Blargg's `oam_bug` passes 9 of 9, one of them with its text log switched off (docs/gb-test-roms.md) (2026-12-14)
 - [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
 - [x] Timer: TIMA overflow reload delay (2026-12-14)
-- [ ] Super Game Boy borders and palettes (stretch)
+- [x] Super Game Boy: Hardware on "Super Game Boy" gives games that support it their own colors and border (the picture grows to 256x224 when one arrives; "Super Game Boy border" turns it off), and Nintendo's earlier games the palettes it picks by title. Its commands are handled directly, without emulating a Super Nintendo: palettes, attributes, masks, borders and the multiplayer adapter. Its starting state matches the real SGB2 boot ROM's, and Mooneye's Super Game Boy tests pass (66). 27 games checked on desktop. Not done: the sounds and code games send to the Super Nintendo, its built-in borders, and a second player (2026-12-15)
 - [x] Test-ROM suites downloaded and run, with a published pass/fail table:
   Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset.
   Run locally, not in CI: too much CI time with many systems. `tools/fetch-gb-test-roms.sh`;

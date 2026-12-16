@@ -16,6 +16,7 @@ mod cartridge;
 mod memory;
 mod ppu;
 pub mod retroarch;
+mod sgb;
 mod timer;
 
 pub use cartridge::{Cartridge, CartridgeError, Clock, Header};
@@ -38,7 +39,7 @@ pub const CYCLES_PER_FRAME: u64 = CYCLES_PER_LINE * 154;
 pub const AUDIO_RATE: u32 = 48_000;
 
 const STATE_TAG: [u8; 4] = *b"GB  ";
-const STATE_VERSION: u16 = 7;
+const STATE_VERSION: u16 = 8;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -58,6 +59,8 @@ enum Model {
     Auto,
     Dmg,
     Cgb,
+    /// A Super Game Boy 2 (the first one ran 2.4% fast).
+    Sgb,
 }
 
 /// The colors a Color's boot ROM gives an original game it doesn't know
@@ -114,21 +117,29 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "boot_rom",
         label: "Startup animation",
-        description: "Run the boot ROM (the startup logo) before the game, if installed: dmg_boot.bin for original games, cgb_boot.bin for Color games.",
+        description: "Run the boot ROM (the startup logo) before the game, if installed: dmg_boot.bin for original games, cgb_boot.bin for Color games, sgb2_boot.bin on a Super Game Boy.",
         kind: SettingKind::Toggle,
         default: "true",
     },
     SettingDef {
         key: "model",
         label: "Hardware",
-        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game on the original, as if a Color game that also works there were put in one. Game Boy Color: every game on a Color, original games in the colors it picks for them (with cgb_boot.bin; else its default colors), over the screen palette. Changing it restarts the game.",
-        kind: SettingKind::Choice(&[("auto", "Automatic"), ("dmg", "Original Game Boy"), ("cgb", "Game Boy Color")]),
+        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game on the original, as if a Color game that also works there were put in one. Game Boy Color: every game on a Color, original games in the colors it picks for them (with cgb_boot.bin; else its default colors), over the screen palette. Super Game Boy: the adapter for the Super Nintendo, on which many original games have their own colors and a border; other games get its default colors. Changing it restarts the game.",
+        kind: SettingKind::Choice(&[("auto", "Automatic"), ("dmg", "Original Game Boy"), ("cgb", "Game Boy Color"), ("sgb", "Super Game Boy")]),
         default: "auto",
+    },
+    SettingDef {
+        key: "sgb_border",
+        label: "Super Game Boy border",
+        description: "With Hardware on Super Game Boy, show the border a game draws around its screen. Off shows the screen alone, larger.",
+        kind: SettingKind::Toggle,
+        default: "true",
     },
 ];
 
 const DMG_BOOT: &str = "dmg_boot.bin";
 const CGB_BOOT: &str = "cgb_boot.bin";
+const SGB_BOOT: &str = "sgb2_boot.bin";
 const CAMERA_PICTURE: &str = "camera.png";
 const DMG_BOOT_SIZE: usize = 256;
 const CGB_BOOT_SIZE: usize = 0x900;
@@ -146,6 +157,13 @@ const BIOS: &[BiosFile] = &[
         alt_names: &["gbc_bios.bin", "cgb_bios.bin", "cgb_rom.bin"],
         description: "Game Boy Color boot ROM (startup logo; colors for original games). Optional.",
         size: CGB_BOOT_SIZE,
+        required: false,
+    },
+    BiosFile {
+        file_name: SGB_BOOT,
+        alt_names: &["sgb2.boot.rom", "sgb2_bios.bin"],
+        description: "Super Game Boy 2 boot ROM (the logo, before its border). Optional.",
+        size: DMG_BOOT_SIZE,
         required: false,
     },
     BiosFile {
@@ -192,6 +210,7 @@ pub struct GameBoy {
     boot_colors: Option<Option<[u8; 24]>>,
     dmg_boot: Option<Box<[u8]>>,
     cgb_boot: Option<Box<[u8]>>,
+    sgb_boot: Option<Box<[u8]>>,
     use_boot_rom: bool,
     /// Rumble motor duty over the last frame.
     rumble: f32,
@@ -199,6 +218,8 @@ pub struct GameBoy {
     color_correction: bool,
     /// Which hardware runs the game (the `model` setting). Kept across resets.
     model: Model,
+    /// Show a Super Game Boy game's border. Kept across resets.
+    sgb_border: bool,
 }
 
 impl GameBoy {
@@ -219,12 +240,14 @@ impl GameBoy {
             boot_colors: None,
             dmg_boot: None,
             cgb_boot: None,
+            sgb_boot: None,
             use_boot_rom: true,
             rumble: 0.0,
             color_correction: true,
             model: Model::Auto,
+            sgb_border: true,
         };
-        gb.start_without_boot_rom(cgb, cgb);
+        gb.start_without_boot_rom(cgb, cgb, false);
         gb
     }
 
@@ -276,8 +299,13 @@ impl GameBoy {
     }
 
     /// Start the game as its boot ROM would leave things, without running it.
-    fn start_without_boot_rom(&mut self, color_game: bool, color_hw: bool) {
+    fn start_without_boot_rom(&mut self, color_game: bool, color_hw: bool, sgb: bool) {
         let (counter, ly, dot) = match (color_hw, color_game) {
+            _ if sgb => {
+                self.mem.power_on_sgb();
+                self.cpu.regs = tessera_cpu::sm83::Registers::post_boot_sgb2();
+                sgb::hand_off(self.mem.cart.as_ref())
+            }
             (false, _) => DMG_HAND_OFF,
             (true, true) => {
                 self.power_on_cgb();
@@ -414,7 +442,7 @@ impl System for GameBoy {
         }
 
         let start = self.mem.cycle;
-        loop {
+        let drawn = loop {
             // The CPU runs the hardware as it goes (Bus::tick). A locked CPU
             // idles; time (and the PPU) keep running.
             self.mem.ppu.cpu_halted = self.cpu.halted;
@@ -432,12 +460,15 @@ impl System for GameBoy {
             }
 
             let elapsed = self.mem.cycle - start;
-            if self.mem.ppu.take_frame_ready()
-                || (elapsed >= CYCLES_PER_FRAME && !self.mem.ppu.lcd_on())
-                || elapsed >= 2 * CYCLES_PER_FRAME
-            {
-                break;
+            if self.mem.ppu.take_frame_ready() {
+                break self.mem.ppu.lcd_on();
             }
+            if (elapsed >= CYCLES_PER_FRAME && !self.mem.ppu.lcd_on()) || elapsed >= 2 * CYCLES_PER_FRAME {
+                break false;
+            }
+        };
+        if let Some(sgb) = &mut self.mem.sgb {
+            sgb.end_frame(self.mem.ppu.shades_out.as_deref().filter(|_| drawn), self.sgb_border);
         }
         self.mem.flush_apu();
         self.rumble = self.mem.cart.as_mut().map_or(0.0, Cartridge::take_rumble);
@@ -445,7 +476,7 @@ impl System for GameBoy {
     }
 
     fn framebuffer(&self) -> &Framebuffer {
-        self.mem.ppu.frame()
+        self.mem.sgb.as_ref().map_or_else(|| self.mem.ppu.frame(), |s| s.frame())
     }
 
     fn drain_audio(&mut self, out: &mut Vec<f32>) {
@@ -492,6 +523,9 @@ impl System for GameBoy {
         self.cpu = cpu;
         self.frame_count = frame_count;
         self.update_colors();
+        if let Some(sgb) = &mut self.mem.sgb {
+            sgb.draw(self.sgb_border);
+        }
         Ok(())
     }
 
@@ -508,31 +542,45 @@ impl System for GameBoy {
         self.use_boot_rom = old.use_boot_rom;
         self.dmg_boot = old.dmg_boot;
         self.cgb_boot = old.cgb_boot;
+        self.sgb_boot = old.sgb_boot;
         self.color_correction = old.color_correction;
         self.model = old.model;
+        self.sgb_border = old.sgb_border;
         let color_game = cart.as_ref().is_some_and(|c| c.header.is_color());
         let color_hw = match self.model {
             Model::Auto => color_game,
-            Model::Dmg => false,
+            Model::Dmg | Model::Sgb => false,
             Model::Cgb => true,
         };
+        let sgb = self.model == Model::Sgb;
         // An original Game Boy runs the DMG's boot ROM and a Color the
         // Color's (which puts an original game in DMG compatibility mode);
         // without one, a game starts as its boot ROM leaves things.
-        let boot = if color_hw { &self.cgb_boot } else { &self.dmg_boot };
+        let boot = if sgb {
+            &self.sgb_boot
+        } else if color_hw {
+            &self.cgb_boot
+        } else {
+            &self.dmg_boot
+        };
         match boot.clone().filter(|_| self.use_boot_rom) {
             Some(boot) => {
                 self.mem = Memory::with_boot_rom(cart, boot, color_hw);
+                self.mem.set_sgb(sgb);
                 // The boot ROM starts from all-zero registers at 0x0000.
                 self.cpu = Cpu::default();
             }
             None => {
                 self.mem = Memory::new(cart);
-                self.start_without_boot_rom(color_game, color_hw);
+                self.mem.set_sgb(sgb);
+                self.start_without_boot_rom(color_game, color_hw, sgb);
             }
         }
         self.mem.ppu.set_color_correction(self.color_correction);
         self.update_colors();
+        if let Some(sgb) = &mut self.mem.sgb {
+            sgb.draw(self.sgb_border);
+        }
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
@@ -643,12 +691,20 @@ impl System for GameBoy {
                     "auto" => Model::Auto,
                     "dmg" => Model::Dmg,
                     "cgb" => Model::Cgb,
+                    "sgb" => Model::Sgb,
                     _ => return Err(format!("unknown model {value:?}")),
                 };
                 // Other hardware is a power cycle.
                 if model != self.model {
                     self.model = model;
                     self.reset();
+                }
+                Ok(())
+            }
+            "sgb_border" => {
+                self.sgb_border = value == "true";
+                if let Some(sgb) = &mut self.mem.sgb {
+                    sgb.draw(self.sgb_border);
                 }
                 Ok(())
             }
@@ -676,17 +732,20 @@ impl System for GameBoy {
             }
             DMG_BOOT => ("DMG", DMG_BOOT_SIZE),
             CGB_BOOT => ("CGB", CGB_BOOT_SIZE),
+            SGB_BOOT => ("Super Game Boy 2", DMG_BOOT_SIZE),
             _ => return Err(format!("{file_name} is not a Game Boy firmware file")),
         };
         if data.len() != size {
             return Err(format!("{file_name} is {} bytes; the {name} boot ROM is {size} bytes", data.len()));
         }
         let boot = Some(data.into());
-        if file_name == CGB_BOOT {
-            self.cgb_boot = boot;
-            self.boot_colors = None;
-        } else {
-            self.dmg_boot = boot;
+        match file_name {
+            CGB_BOOT => {
+                self.cgb_boot = boot;
+                self.boot_colors = None;
+            }
+            SGB_BOOT => self.sgb_boot = boot,
+            _ => self.dmg_boot = boot,
         }
         self.reset();
         Ok(())
@@ -1036,12 +1095,18 @@ mod tests {
     fn real_boot_roms_hand_off_as_the_built_in_start_does() {
         let dir = std::env::var("TESSERA_GB_BOOT_ROMS").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../test-roms/gb/boot").into());
         let dir = std::path::Path::new(&dir);
-        for (file, model, color_game) in [(DMG_BOOT, "dmg", false), (CGB_BOOT, "cgb", false), (CGB_BOOT, "cgb", true)] {
+        // The Super Game Boy's timing depends on the header: a few of them.
+        let sgb = (0..8).map(|title| (SGB_BOOT, "sgb", false, title));
+        let others = [(DMG_BOOT, "dmg", false, 0), (CGB_BOOT, "cgb", false, 0), (CGB_BOOT, "cgb", true, 0)];
+        for (file, model, color_game, title) in others.into_iter().chain(sgb) {
             let Ok(boot) = std::fs::read(dir.join(file)) else { continue };
-            // A blank game with the logo the boot ROM checks for, its own copy.
-            let logo = boot.windows(4).position(|w| w == [0xCE, 0xED, 0x66, 0x66]).expect("a logo");
+            // A blank game with the logo the boot ROM checks for, its own copy
+            // (on a Super Game Boy, the Super Nintendo checks it).
             let mut rom = vec![0u8; 0x8000];
-            rom[0x104..0x134].copy_from_slice(&boot[logo..logo + 48]);
+            if let Some(logo) = boot.windows(4).position(|w| w == [0xCE, 0xED, 0x66, 0x66]) {
+                rom[0x104..0x134].copy_from_slice(&boot[logo..logo + 48]);
+            }
+            rom[0x134] = title * 31;
             rom[0x143] = if color_game { 0xC0 } else { 0 };
             rom[0x14D] = rom[0x134..0x14D].iter().fold(0u8, |a, &b| a.wrapping_sub(b).wrapping_sub(1));
             let start = |boot_rom: &str| {
@@ -1060,7 +1125,7 @@ mod tests {
                     real.mem.tick(4);
                 }
             }
-            let case = format!("{file}, color game: {color_game}");
+            let case = format!("{file}, color game: {color_game}, title {title}");
             assert_eq!(format!("{:02X?}", real.cpu.regs), format!("{:02X?}", built_in.cpu.regs), "{case}");
             assert_eq!(real.mem.ppu.position(), built_in.mem.ppu.position(), "{case}");
             for a in (0xFF00..=0xFF7F).chain([0xFFFF]) {

@@ -1,4 +1,4 @@
-//! Runs the Game Boy test-ROM suites headlessly (docs/gb-test-roms.md).
+//! Runs the Game Boy test-ROM suites headlessly (docs/gb-test-retain(|r| boots.get(r.model).is_some_and(|b| b.1.is_some()))oms.md).
 //! Results are read from the CPU registers (Mooneye's ROMs leave 3 5 8 13
 //! 21 34 in B to L, or six 0x42 on failure), the serial port (Blargg's
 //! `cpu_instrs` and `instr_timing` print "Passed"), the signature block in
@@ -56,9 +56,9 @@ fn find_roms(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A ROM to run, on which hardware: the `model` setting ("auto", "dmg" or
-/// "cgb"). A ROM run on a Color as well as its usual model is named with
-/// " [cgb]" after its path.
+/// A ROM to run, on which hardware: the `model` setting ("auto", "dmg",
+/// "cgb" or "sgb"). A ROM that runs on several is named with " [cgb]" or
+/// " [sgb]" after its path for those.
 struct Rom {
     name: String,
     path: PathBuf,
@@ -66,12 +66,14 @@ struct Rom {
 }
 
 /// Which hardware a ROM tests, of what Tessera emulates: an original Game
-/// Boy (a DMG, revisions A to C) and a Color (revision C and later).
+/// Boy (a DMG, revisions A to C), a Color (revision C and later) and a Super
+/// Game Boy 2.
 ///
 /// Mooneye's ROMs name the models they're for in a tag after the last
-/// hyphen: `-GS` and `-dmgABC…` the DMG, `-C`, `-cgb` and `-cgbABCDE` the
-/// Color, `-dmg0`, `-cgb0`, `-S`, `-mgb`, `-sgb` and `-A` other models.
-/// Untagged ones pass on every model, so they run on both. Its
+/// hyphen: `-GS` the DMG and the Super Game Boy, `-dmgABC…` the DMG, `-C`,
+/// `-cgb` and `-cgbABCDE` the Color, `-S` and `-sgb2` the Super Game Boy,
+/// `-dmg0`, `-cgb0`, `-mgb`, `-sgb` and `-A` other models. Untagged ones
+/// pass on every model, so they run on all three. Its
 /// `acceptance`, `emulator-only` and `misc` ROMs run; `madness`,
 /// `manual-only` and `utils` aren't pass/fail tests.
 ///
@@ -90,7 +92,7 @@ fn models(rel: &str) -> Vec<&'static str> {
         return vec![];
     }
     let stem = Path::new(rest).file_stem().unwrap_or_default().to_string_lossy();
-    let Some((_, tag)) = stem.rsplit_once('-') else { return vec!["dmg", "cgb"] };
+    let Some((_, tag)) = stem.rsplit_once('-') else { return vec!["dmg", "cgb", "sgb"] };
     let upper = tag.chars().all(|c| c.is_ascii_uppercase());
     let mut models = vec![];
     if tag.contains("dmgABC") || (upper && tag.contains('G')) {
@@ -98,6 +100,9 @@ fn models(rel: &str) -> Vec<&'static str> {
     }
     if (upper && tag.contains('C')) || tag == "cgb" || tag.starts_with("cgbABC") {
         models.push("cgb");
+    }
+    if (upper && tag.contains('S')) || tag == "sgb2" {
+        models.push("sgb");
     }
     models
 }
@@ -134,7 +139,7 @@ fn roms(screenshots: bool) -> Vec<Rom> {
             if has_reference != screenshots || (!has_reference && rel.starts_with("mealybug/")) {
                 continue;
             }
-            let name = if model == "cgb" && all.len() > 1 { format!("{rel} [cgb]") } else { rel.clone() };
+            let name = if all.len() > 1 && model != all[0] { format!("{rel} [{model}]") } else { rel.clone() };
             roms.push(Rom { name, path: path.clone(), model });
         }
     }
@@ -424,7 +429,7 @@ fn boot_rom(name: &str) -> Option<Vec<u8>> {
 fn boot_state_through_the_real_boot_roms() {
     let mut roms = roms(false);
     roms.retain(|r| r.path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("boot_")));
-    let boots = BTreeMap::from([("dmg", "dmg_boot.bin"), ("cgb", "cgb_boot.bin")].map(|(model, file)| (model, (file, boot_rom(file)))));
+    let boots = BTreeMap::from([("dmg", "dmg_boot.bin"), ("cgb", "cgb_boot.bin"), ("sgb", "sgb2_boot.bin")].map(|(model, file)| (model, (file, boot_rom(file)))));
     roms.retain(|r| boots[r.model].1.is_some());
     if roms.is_empty() {
         eprintln!("no boot ROMs or no Mooneye tests; skipping (docs/gb-test-roms.md)");

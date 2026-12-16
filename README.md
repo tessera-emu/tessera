@@ -136,7 +136,9 @@ background, and what was found is kept until the file changes.
 The Game Boy boot ROMs are optional. `dmg_boot.bin` (or `gb_bios.bin`)
 plays the startup logo before original games, and `cgb_boot.bin` before
 Color games. `cgb_boot.bin` also gives original games the colors a Game
-Boy Color picks for them: choose the Game Boy Color screen palette.
+Boy Color picks for them: choose the Game Boy Color screen palette. With Hardware set to Super Game
+Boy, games made for it show their own colors and border; `sgb2_boot.bin`
+plays its logo first.
 
 ## Targets
 

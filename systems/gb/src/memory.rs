@@ -9,7 +9,9 @@ use tessera_cpu::sm83::irq;
 use crate::apu::Apu;
 use crate::cartridge::Cartridge;
 use crate::ppu::Ppu;
+use crate::sgb::Sgb;
 use crate::timer::Timer;
+use crate::{SCREEN_H, SCREEN_W};
 
 /// CPU clocks an HDMA or GDMA transfer takes besides its blocks: an M-cycle,
 /// at either speed. The Color's boot ROM hands off when it should with it.
@@ -67,6 +69,8 @@ pub(crate) struct Memory {
     /// Pressed buttons, active-high: low nibble = Right Left Up Down,
     /// high nibble = A B Select Start.
     pub joypad: u8,
+    /// On a Super Game Boy, its Super Nintendo side.
+    pub sgb: Option<Box<Sgb>>,
     /// Bytes the game sent over the link cable. Test ROMs print results here.
     pub serial_out: Vec<u8>,
     /// Bits left in a serial transfer on the internal clock (0: none).
@@ -109,6 +113,7 @@ impl Memory {
             // Both rows selected, as the boot ROM leaves P1 (it reads 0xCF).
             joyp_select: 0x00,
             joypad: 0,
+            sgb: None,
             serial_out: Vec::new(),
             serial_bits: 0,
             cycle: 0,
@@ -407,6 +412,12 @@ impl Memory {
     }
 
     fn read_joyp(&self) -> u8 {
+        // A Super Game Boy reads back which joypad is next with neither row
+        // selected, and only the first has anyone on it.
+        let player = self.sgb.as_ref().map_or(0, |s| s.player());
+        if self.joyp_select == 0x30 || player != 0 {
+            return 0xC0 | self.joyp_select | if self.joyp_select == 0x30 { 0x0F - player } else { 0x0F };
+        }
         let mut pressed = 0;
         if self.joyp_select & 0x10 == 0 {
             pressed |= self.joypad & 0x0F; // d-pad row
@@ -415,6 +426,19 @@ impl Memory {
             pressed |= self.joypad >> 4; // button row
         }
         0xC0 | self.joyp_select | (!pressed & 0x0F)
+    }
+
+    /// The registers as a Super Game Boy's boot ROM leaves them, where they
+    /// aren't a Game Boy's.
+    pub fn power_on_sgb(&mut self) {
+        self.apu = Apu::post_boot_sgb();
+        self.joyp_select = 0x30;
+    }
+
+    /// Make this a Super Game Boy, or a plain Game Boy.
+    pub fn set_sgb(&mut self, on: bool) {
+        self.sgb = on.then(|| Box::new(Sgb::new(self.cart.as_ref())));
+        self.ppu.shades_out = on.then(|| Box::new([0; (SCREEN_W * SCREEN_H) as usize]));
     }
 
     pub fn save(&self, w: &mut StateWriter) {
@@ -449,6 +473,10 @@ impl Memory {
         w.u16(dma.start_source);
         w.u8(self.serial_bits);
         w.bool(self.color_hw);
+        w.bool(self.sgb.is_some());
+        if let Some(sgb) = &self.sgb {
+            sgb.save(w);
+        }
     }
 
     /// `version` 4 states are from before CGB support.
@@ -505,6 +533,11 @@ impl Memory {
             self.color_hw = r.bool()? || self.cgb;
         } else {
             self.color_hw = self.cgb;
+        }
+        let sgb = version >= 8 && r.bool()?;
+        self.set_sgb(sgb);
+        if let Some(sgb) = &mut self.sgb {
+            sgb.load(r)?;
         }
         self.ppu.color_hw = self.color_hw;
         self.apu.cgb = self.color_hw;
@@ -623,7 +656,12 @@ impl Bus for Memory {
             0xFE00..=0xFE9F if self.oam_dma.active || self.ppu.oam_write_blocked() => {}
             0xFE00..=0xFE9F => self.ppu.oam[(a - 0xFE00) as usize] = value,
             0xFEA0..=0xFEFF => {}
-            0xFF00 => self.joyp_select = value & 0x30,
+            0xFF00 => {
+                if let Some(sgb) = &mut self.sgb {
+                    sgb.joypad_write(self.joyp_select, value);
+                }
+                self.joyp_select = value & 0x30;
+            }
             0xFF02 => {
                 // A transfer on the internal clock shifts a bit out at each
                 // serial clock edge (serial_clock). The byte is captured as

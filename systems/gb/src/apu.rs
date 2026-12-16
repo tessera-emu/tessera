@@ -446,6 +446,16 @@ impl Apu {
         apu
     }
 
+    /// What the Super Game Boy's boot ROM leaves: the same, without the chime.
+    pub fn post_boot_sgb() -> Self {
+        let mut apu = Self::post_boot();
+        apu.write(0xFF13, 0xC1);
+        apu.write(0xFF14, 0x07);
+        apu.ch1.enabled = false;
+        apu.capacitor = apu.mix();
+        apu
+    }
+
     /// Interleaved stereo samples produced so far.
     pub fn drain(&mut self, out: &mut Vec<f32>) {
         out.append(&mut self.out);

@@ -535,6 +535,12 @@ impl Ppu {
             for x in m.lcd_x as u32..SCREEN_W {
                 self.frame.set_pixel(x, ly, fill);
             }
+            if let Some(shades) = &mut self.shades_out {
+                let line = &mut shades[(ly * SCREEN_W) as usize..][..SCREEN_W as usize];
+                let x = m.lcd_x as usize;
+                let fill = if x > 0 { line[x - 1] } else { self.bgp & 3 };
+                line[x..].fill(fill);
+            }
         }
         if self.ly == 143 {
             self.window_line = 0xFF;
@@ -803,18 +809,26 @@ impl Ppu {
         if color != 0 && priority {
             obj = None;
         }
+        let mut shade = 0;
         let rgba = match obj {
             Some(o) if self.cgb => self.color(&self.obj_pal, o.palette, o.color),
             Some(o) => {
                 let pal = if o.palette != 0 { self.obp1 } else { self.obp0 };
-                self.dmg_colors[1 + o.palette as usize][(pal >> (o.color * 2) & 3) as usize]
+                shade = pal >> (o.color * 2) & 3;
+                self.dmg_colors[1 + o.palette as usize][shade as usize]
             }
             None if self.cgb => self.color(&self.bg_pal, bg.palette, color),
-            None => self.dmg_colors[0][(self.bgp >> (color * 2) & 3) as usize],
+            None => {
+                shade = self.bgp >> (color * 2) & 3;
+                self.dmg_colors[0][shade as usize]
+            }
         };
         let m = &mut self.m3;
         if (m.lcd_x as u32) < SCREEN_W {
             self.frame.set_pixel(m.lcd_x as u32, self.ly as u32, rgba);
+            if let Some(shades) = &mut self.shades_out {
+                shades[self.ly as usize * SCREEN_W as usize + m.lcd_x as usize] = shade;
+            }
         }
         m.pos += 1;
         m.lcd_x += 1;
