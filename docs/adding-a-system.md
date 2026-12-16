@@ -106,7 +106,7 @@ can be left out only where the system has nothing to offer.
     emulators append data), and say clearly when one is too short.
 - [ ] **`memory_regions`, `read_memory`, `write_memory`:** the system's
   memory, named, with reads that change nothing.
-  - **Who uses them:** cheats, the debugger and RetroAchievements.
+  - **Who uses them:** cheats and RetroAchievements.
   - **Naming:** follow how the system's cheat formats and RetroAchievements
     address memory.
 - [ ] **`settings`, `apply_setting`:** the system's own options. Settings
