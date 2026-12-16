@@ -325,5 +325,16 @@ some starts stay at 108 MB. What it was:
 - **Letters at every size:** the text's textures were never freed, and each
   step of a resize adds more (`vendor/femtovg`).
 
-Still there: the first scan's freed memory doesn't all go back to macOS, and
-each rounded, clipped card is a texture and a render pass of its own.
+- **Round clips:** each clipped box with round corners is a texture and a
+  render pass of its own, and a game's card had two. Cards no longer clip,
+  and a picture only clips when there is one: 200 of Metal's command lists
+  in place of 518 after a scan, and 30-40 MB less then.
+
+While a game plays (a 1150 × 708 window on a Retina screen) it's 310 MB, of
+which about 190 MB is Metal's own: a program that only clears its window 60
+times a second takes 149 MB on the same Mac. It comes with anything that
+keeps drawing, whatever is drawn, and goes 2 s after the picture stands
+still. The window's own pictures are three of its size: 36 MB there, about
+100 MB at 4K.
+
+Still there: the first scan's freed memory doesn't all go back to macOS.
