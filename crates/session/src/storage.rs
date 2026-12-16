@@ -345,8 +345,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 /// Copy a game's own save (with `save`) and states from one player to
 /// another: each of `states` is the slot it's in and the empty one it goes
-/// to. A save they had becomes `.sav.bak`, and so does where they left off,
-/// which would otherwise be resumed instead of the save.
+/// to. The save they had is kept: see [`replace_save`].
 pub fn copy_game(files: &GameFiles, from: &Paths, to: &Paths, save: bool, states: &[(u8, u8)]) -> std::io::Result<()> {
     for &(slot, empty) in states {
         let [slot, empty] = [slot, empty].map(Slot::Numbered);
@@ -361,18 +360,28 @@ pub fn copy_game(files: &GameFiles, from: &Paths, to: &Paths, save: bool, states
         }
     }
     if save {
-        let data = std::fs::read(files.battery(from))?;
-        for old in [files.battery(to), files.state(to, Slot::Auto)] {
-            let mut bak = old.clone().into_os_string();
-            bak.push(".bak");
-            match std::fs::rename(&old, bak) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-                _ => {}
-            }
-        }
-        write_atomic(&files.battery(to), &data)?;
+        replace_save(files, to, &std::fs::read(files.battery(from))?)?;
     }
     Ok(())
+}
+
+/// Put `data` in place of a game's save, for the game to start from. The
+/// save that was there becomes `.sav.bak`, and so does where the game was
+/// left off, which would otherwise be resumed instead of the save.
+pub fn replace_save(files: &GameFiles, paths: &Paths, data: &[u8]) -> std::io::Result<()> {
+    let bak = |p: &Path| {
+        let mut bak = p.as_os_str().to_owned();
+        bak.push(".bak");
+        PathBuf::from(bak)
+    };
+    let (save, left_off) = (files.battery(paths), files.state(paths, Slot::Auto));
+    if save.exists() {
+        std::fs::copy(&save, bak(&save))?;
+    }
+    if left_off.exists() {
+        std::fs::rename(&left_off, bak(&left_off))?;
+    }
+    write_atomic(&save, data)
 }
 
 pub fn encode_png(fb: &Framebuffer) -> Result<Vec<u8>, png::EncodingError> {

@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use tessera_gb::retroarch::{self, Core, CoreSave};
-use tessera_session::storage::{GameFiles, write_atomic};
+use tessera_session::storage::{GameFiles, replace_save, write_atomic};
 
 use crate::Paths;
 use crate::library::{Entry, GameFolders, listed};
@@ -340,21 +340,17 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
                 },
             };
             let (sav, notes) = retroarch::import(rom(folders, game)?, &CoreSave { srm, rtc, written: rtc_file.or(Some(srm_file)).map(|f| f.modified).filter(|t| *t > 0) }, core, now).map_err(anyhow::Error::msg)?;
-            let target = paths.saves.join(format!("{game_stem}.sav"));
+            let files = GameFiles { stem: game_stem };
+            let target = files.battery(paths);
             let mut line = format!("{shown} ({}) → {}", core.name(), target.display());
             if target.exists() {
                 if secs(std::fs::metadata(&target).and_then(|m| m.modified())) > srm_file.modified && !opts.replace_newer {
                     return Ok((format!("kept {}: it's newer than {shown}", target.display()), false));
                 }
-                if !opts.dry_run {
-                    let mut bak = target.clone().into_os_string();
-                    bak.push(".bak");
-                    std::fs::copy(&target, &bak).with_context(|| "keeping the old save")?;
-                }
                 line.push_str(" (the old one kept as .sav.bak)");
             }
             if !opts.dry_run {
-                write_atomic(&target, &sav).with_context(|| format!("writing {}", target.display()))?;
+                replace_save(&files, paths, &sav).with_context(|| format!("writing {}", target.display()))?;
             }
             for note in notes {
                 line.push_str(&format!("; {note}"));
@@ -611,6 +607,31 @@ mod tests {
         let mut bak = ours.clone().into_os_string();
         bak.push(".bak");
         assert_eq!(std::fs::read(bak).unwrap(), old);
+    }
+
+    #[test]
+    fn the_game_starts_from_the_imported_save() {
+        let s = setup();
+        let folders = DirFolders::new(vec![s.roms.clone()]);
+        let start = || {
+            let game = tessera_loader::load("Pokemon Crystal (USA).gbc", clock_game()).unwrap();
+            tessera_session::Session::new(game, s.paths.clone(), Default::default())
+        };
+        // Played here before, and left somewhere in the middle.
+        start().shutdown();
+        let left_off = s.paths.states.join("Pokemon Crystal (USA).auto.state");
+        assert!(left_off.exists());
+
+        std::fs::write(s.retroarch.join("mGBA/Pokemon Crystal (USA).srm"), vec![0x33; 0x8000]).unwrap();
+        let from = DirSaveFolder(s.retroarch.clone());
+        let dry = Options { replace_newer: true, dry_run: true, ..Options::default() };
+        import(&folders, &s.paths, &from, &dry, NOW).unwrap();
+        assert!(left_off.exists());
+        let report = import(&folders, &s.paths, &from, &Options { dry_run: false, ..dry }, NOW).unwrap();
+        assert_eq!(report.moved, 1, "{report:?}");
+        let mut ram = [0; 16];
+        assert!(start().system().read_memory("cart_ram", 0, &mut ram));
+        assert_eq!(ram, [0x33; 16]);
     }
 
     #[test]

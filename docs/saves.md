@@ -99,6 +99,8 @@ after a core:
 - **Existing saves:** a Tessera save newer than RetroArch's is kept unless
   `--replace-newer` is given. One that is replaced is kept as
   `<game>.sav.bak`.
+- **Where you left off:** the game starts from the imported save, so the
+  place it would have resumed from is set aside as `<game>.auto.state.bak`.
 - **Compressed saves:** RetroArch's "Save file compression" (RZIP with
   zlib) is read. Its zstd form isn't yet: turn compression off in RetroArch
   and save again.
