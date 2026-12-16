@@ -15,17 +15,20 @@ The Game Boy (`systems/gb`) is the worked example throughout.
 
 ## Before you start
 
-- [ ] **Order:** check the order in [the roadmap](ROADMAP.md#phase-6-next-systems)
-  (NES, Game Boy Advance, SNES and Genesis, PS1, onward), and open an issue
+- [ ] **Order:** check the order in [the roadmap](../ROADMAP.md#phase-6-next-systems)
+  (PS1, NES, Game Boy Advance, SNES and Genesis, onward), and open an issue
   saying what you're starting. Two people shouldn't build the same system.
 - [ ] **What the app supports:** your system shouldn't need something the
   app doesn't have yet. If it does, raise it before building around it:
-  - two screens or a touch screen ([Multiple screens](ROADMAP.md#multiple-screens-before-the-ds-and-3ds))
-  - more than one player ([Multiple users and players](ROADMAP.md#multiple-users-and-players-before-phase-6))
+  - two screens or a touch screen ([Multiple screens](../ROADMAP.md#multiple-screens-before-the-ds-and-3ds))
+  - more than one player ([Multiple users and players](../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5))
   - discs (`.cue`, `.chd`, `.m3u` for disc changes); the loader reads plain
     files and zips today
   - a keyboard, a light gun, a mouse or a paddle
-  - 3D drawn on the GPU ([heavy-systems-research.md](heavy-systems-research.md))
+  - 3D drawn on the GPU ([the heavy-systems research](../research/heavy-systems.md))
+- [ ] **A plan:** for a core that takes more than a pull request or two,
+  `docs/systems/<id>/plan.md`, like [the PlayStation's](psx/plan.md), agreed
+  before the code.
 - [ ] **License:** Tessera is GPL-3.0-or-later. Write the code yourself, or
   port code whose license is GPL-compatible, and credit where it came from.
   Code under a non-commercial or otherwise GPL-incompatible license can't
@@ -38,7 +41,7 @@ The Game Boy (`systems/gb`) is the worked example throughout.
 ## The system crate
 
 - [ ] **`systems/<id>`:** `<id>` is the system's ES-DE folder name (`nes`,
-  `gba`, `snes`, `megadrive`, `psx`; see [systems.md](systems.md)). It depends
+  `gba`, `snes`, `megadrive`, `psx`; see [the systems list](README.md)). It depends
   on `tessera-core`, plus `tessera-cpu` or `tessera-jit` where those are
   shared.
 - [ ] **No OS:** no files, threads, windows, sockets, clocks or randomness
@@ -54,7 +57,7 @@ The Game Boy (`systems/gb`) is the worked example throughout.
 - [ ] **Portable:** it builds and runs on Windows, Linux and macOS (x86-64
   and ARM64) and on Android (aarch64). No `unsafe` unless a JIT needs it,
   with a comment saying why.
-- [ ] **Fast enough:** within the [performance budgets](ROADMAP.md#performance-pass-before-phase-6)
+- [ ] **Fast enough:** within the [performance budgets](../ROADMAP.md#performance-pass-before-phase-6)
   (proposed: emulation plus drawing under 5 ms a frame on the Retroid
   Pocket 5's Snapdragon 865) for every system the device class is meant to
   run.
@@ -104,7 +107,7 @@ can be left out only where the system has nothing to offer.
 - [ ] **`battery_save`, `load_battery_save`:** what the cartridge or memory
   card keeps.
   - **Format:** use the layout other emulators use for that system, so saves
-    move in and out (see [saves.md](saves.md)).
+    move in and out (see [the Game Boy's](gb/saves.md)).
   - **Loading:** accept files a little longer than expected (other
     emulators append data), and say clearly when one is too short.
 - [ ] **`memory_regions`, `read_memory`, `write_memory`:** the system's
@@ -174,11 +177,15 @@ These are the few places that list systems. Most are one line each.
 - [ ] **Saves:** each of the system's RetroArch cores, in the
   import-saves and export-saves commands (`crates/app/src/save_transfer.rs`,
   with the Game Boy's conversions in `systems/gb/src/retroarch.rs`). Where
-  a core's files differ from Tessera's, add the conversion and say in
-  [saves.md](saves.md) what carries over. The commands handle only the Game
+  a core's files differ from Tessera's, add the conversion and say in the
+  system's `saves.md` what carries over. The commands handle only the Game
   Boy today, so the first new system adds the choice between systems.
-- [ ] **Docs:**
-  - the Tessera column in [systems.md](systems.md)
+- [ ] **Docs,** to [the standard](../README.md):
+  - its folder, `docs/systems/<id>/`, copied from
+    [the templates](_template/): a README, and the others as they apply.
+    [The Game Boy's](gb/README.md) is the example
+  - that README in [the docs' contents](../README.md#contents)
+  - the Tessera column in [the systems list](README.md)
   - its roadmap section, ticked
   - the README's status line and layout table
 
@@ -226,7 +233,7 @@ the Library skin:
   - **Results:** read from where each suite reports them (the serial port,
     memory, or a screenshot compared with its reference picture).
   - **In the PR:** a table of what passes and fails, and what's known to be
-    missing. Known failures go in a list the test reads, like
+    missing; the same table goes in its `test-roms.md`. Known failures go in a list the test reads, like
     `systems/gb/tests/known-failures.txt`, so a new failure stands out.
 - [ ] **Determinism test:**
   - **Save states:** run, save a state, run on and note the frame and sound;

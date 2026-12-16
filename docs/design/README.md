@@ -10,7 +10,7 @@ zlib license), dmg-acid2 (Matt Currie, MIT) and made-up test entries
 
 The screenshots of the 3.4 skin were removed once the new design was built;
 they are in the git history (`git show ea5e56a:docs/design/screenshots/`).
-Screenshots of the current app are in [`docs/images/ui/`](../images/ui/).
+Screenshots of the current app are in [`docs/images/ui/`](../images/ui).
 
 ## Things to know before designing
 
@@ -25,7 +25,7 @@ Screenshots of the current app are in [`docs/images/ui/`](../images/ui/).
   run time. A design has to be buildable from rectangles, text, images,
   rounded corners, borders, drop shadows and simple animations. The app
   fills in the data (games, rows, slots); a skin decides how it looks. See
-  [`docs/skins.md`](../skins.md).
+  [`docs/guide/skins.md`](../guide/skins.md).
 - **The game picture is the star.** Game Boy art is 160×144 pixels in four
   shades; screens should frame it, not compete with it. Later systems will
   have other resolutions and colors.

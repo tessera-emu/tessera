@@ -1,6 +1,6 @@
 //! Makes every app icon Tessera ships from `assets/icons/tessera.svg`, for
 //! each release channel: Stable as drawn, Beta with an orange ring, Dev with
-//! a green one (see `docs/releases.md`).
+//! a green one (see `docs/development/releases.md`).
 //!
 //! `cargo run -p tessera-icons` writes them to `assets/icons/<channel>/`;
 //! `cargo run -p tessera-icons -- --check` only says whether the files there

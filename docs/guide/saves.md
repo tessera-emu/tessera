@@ -4,18 +4,8 @@
 
 **Battery saves** (`saves/<game>.sav`) are what the cartridge's battery kept
 alive. That's its RAM, named after the game's file (the file inside its zip,
-if it's zipped), as most emulators name them. Carts with a clock add their
-clock after the RAM:
-
-- **MBC3** (Pokémon Gold, Silver and Crystal): the 48 bytes VBA-M, BGB and
-  mGBA write. That's the clock's registers twice, as 32-bit values, then the
-  64-bit UNIX time they held. Tessera writes the time now into both sets,
-  because VBA-M and BGB carry on from the first set and mGBA from the
-  second. On loading, the clock catches up on the time since the save.
-- **HuC-3 and TAMA5:** the blocks mGBA writes.
-
-So a Tessera `.sav` loads in VBA-M, BGB and standalone mGBA as it is, and
-theirs load in Tessera.
+if it's zipped), as most emulators name them. Anything else a system keeps is
+in its own page: [the Game Boy's clocks](../systems/gb/saves.md).
 
 **Save states** (`states/<game>.slotN.state`) are Tessera's own snapshot of
 the whole machine. They don't move to or from other emulators. RetroArch's
@@ -110,44 +100,3 @@ after a core:
 Export writes each Tessera save, as the core given keeps it, into the folder
 given. Point it at the core's own folder, such as `saves/Gambatte`, when
 RetroArch sorts saves by core.
-
-## What each core does with the clock
-
-The RAM is the same in every core. The clock isn't:
-
-| Core | `.rtc` | What it holds | Carries on from the time since |
-|---|---|---|---|
-| Gambatte | 8 bytes | The UNIX time when the clock read zero | Yes, always |
-| SameBoy | 32 bytes | Current and latched registers, then the UNIX time they held | Yes, in its default "sync to system clock" mode |
-| mGBA | 48 bytes | The VBA-M block, but it carries on from the latched registers | Yes |
-| Gearboy | 48 bytes | Current and latched registers as 32-bit values, with the whole day count, then a 32-bit UNIX time that Gearboy never updates | No: its clock runs only while Gearboy does. Import takes the registers as the time when the `.rtc` file was written |
-
-What doesn't carry over:
-
-- **Gambatte** keeps no stopped flag and no day-overflow flag. A stopped
-  clock runs again there, and the overflow flag is lost. The time itself
-  comes across.
-- **HuC-3 clocks** (Robopon) go to and from Gambatte only. SameBoy, mGBA and
-  Gearboy don't hand theirs to RetroArch, or keep them in a form Tessera
-  doesn't read yet.
-- **TAMA5's clock** and **MBC6's flash** stay behind; their RAM comes
-  across.
-- **SameBoy** writes a 32-byte `.rtc` for every game with a battery, clock
-  or not. Import ignores it for games without a clock.
-- **Gearboy** stops the clock while it isn't running, and doesn't catch up
-  when it loads a save. Time between exporting and starting the game in
-  Gearboy doesn't count there. Import goes by when Gearboy wrote the `.rtc`
-  file, so copy it in a way that keeps the file's time, or import it soon.
-
-These were checked with a real Pokémon Crystal save, played and saved in
-Tessera on Android and exported from Settings › Folders. Each core then ran
-it in RetroArch for 30 seconds, and its files came back into Tessera
-(2026-12-12):
-
-- **All four** kept the save RAM byte for byte. Crystal accepted it and
-  didn't reset its clock, which it does at boot without a save of its own.
-- **Gambatte, SameBoy and mGBA:** the clock came back to the second.
-- **Gearboy:** its clock ran only while it did, so it came back behind by
-  the time between the export and the start in Gearboy. Import first
-  counted Gearboy's 30 seconds twice, by trusting its time field; it now
-  goes by the file's time.

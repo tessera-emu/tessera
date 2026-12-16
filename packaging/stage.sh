@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lay out a built Tessera the way a platform expects it, for the release
 # channel in TESSERA_CHANNEL (stable, beta, or dev by default; see
-# docs/releases.md).
+# docs/development/releases.md).
 #
 #   packaging/stage.sh linux <tessera binary> <out dir>
 #     <out>/bin/<command>                       tessera, tessera-beta, tessera-dev

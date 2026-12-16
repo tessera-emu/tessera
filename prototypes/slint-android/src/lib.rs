@@ -1,5 +1,5 @@
 //! Phase 3 spike: does the Slint + wgpu stack chosen in
-//! `docs/gui-evaluation.md` hold up on a real Android device?
+//! `docs/research/gui-evaluation.md` hold up on a real Android device?
 //!
 //! 1. Slint starts through `android-activity`, renders with wgpu (its Skia
 //!    renderer on Android), and shows the desktop spike's default skin
@@ -18,7 +18,7 @@
 //!    on a second queue of that device, shown by Slint without copies.
 //!
 //! Build and install with `prototypes/slint-android/build-apk.ps1`; read the
-//! log with `adb logcat -s tessera`. Results are in `docs/gui-evaluation.md`.
+//! log with `adb logcat -s tessera`. Results are in `docs/research/gui-evaluation.md`.
 
 #[cfg(target_os = "android")]
 mod app;

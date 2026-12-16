@@ -1,7 +1,7 @@
 //! On Windows, put into tessera.exe what Explorer, the taskbar and Task
 //! Manager read: the icon of the build's release channel
 //! (`TESSERA_CHANNEL`: stable, beta, or dev by default; see
-//! docs/releases.md), a version resource with the channel's name, and a
+//! docs/development/releases.md), a version resource with the channel's name, and a
 //! manifest (per-monitor DPI, UTF-8, long paths).
 //!
 //! On macOS, link clang's runtime library (see `macos_clang_runtime`).

@@ -1,8 +1,8 @@
-# Android frontend (planned)
+# Android frontend
 
 The same Slint app as on desktop (see [the roadmap](../../docs/ROADMAP.md),
 Phase 3), in a thin Android shell. Proven in `prototypes/slint-android`;
-results in [gui-evaluation.md](../../docs/gui-evaluation.md#android-spike).
+results in [gui-evaluation.md](../../docs/research/gui-evaluation.md#android-spike).
 
 - A `cdylib` on `android-activity`, run by `TesseraActivity` (`java/`, a
   NativeActivity that also keeps the app in immersive full screen), built

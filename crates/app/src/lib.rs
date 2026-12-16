@@ -1489,7 +1489,7 @@ const BUTTON_NAMES: [(ButtonNames, &str, &str, &str); 4] = [
 
 /// The release channel this build is for: `"stable"` or `"beta"` for a
 /// release, `"dev"` for every other build (`TESSERA_CHANNEL` when it was
-/// built; see docs/releases.md).
+/// built; see docs/development/releases.md).
 pub const CHANNEL: &str = env!("TESSERA_CHANNEL");
 
 /// The app id of this build's channel: what Linux desktops match windows,

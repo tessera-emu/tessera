@@ -1,6 +1,6 @@
 //! Skins: the whole UI is a `.slint` file compiled at runtime. A skin must
 //! export a component named `App` with the properties and callbacks of the
-//! skin contract ([`CONTRACT`], documented in `docs/skins.md`). A skin that
+//! skin contract ([`CONTRACT`], documented in `docs/guide/skins.md`). A skin that
 //! breaks the contract still loads: what's missing or mistyped is reported,
 //! and the parts of the UI that depend on it don't work.
 
@@ -84,7 +84,7 @@ const MODEL: Kind = Kind::Property(ValueType::Model);
 const IMAGE: Kind = Kind::Property(ValueType::Image);
 const BOOL: Kind = Kind::Property(ValueType::Bool);
 
-/// Skin contract v1. `docs/skins.md` describes each name.
+/// Skin contract v1. `docs/guide/skins.md` describes each name.
 pub const CONTRACT: &[Item] = &[
     req("skin-contract", NUMBER),
     req("screen", NUMBER),
@@ -286,7 +286,7 @@ fn log_report(report: &Report) -> Option<String> {
     }
     if !report.wrong_kind.is_empty() {
         log::warn!(
-            "skin: wrong type for contract names (see docs/skins.md): {}",
+            "skin: wrong type for contract names (see docs/guide/skins.md): {}",
             report.wrong_kind.join(", ")
         );
     }
@@ -657,7 +657,7 @@ pub fn create(
     {
         anyhow::bail!(
             "the skin was written for skin contract v{}; this Tessera needs v{CONTRACT_VERSION} \
-             (see docs/skins.md)",
+             (see docs/guide/skins.md)",
             v as i32
         );
     }

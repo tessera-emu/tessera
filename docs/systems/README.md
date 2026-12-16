@@ -6,8 +6,7 @@ Every system Tessera may cover, keyed by its ES-DE folder name.
 creates for it (`ROMs/<folder>`), even for systems Tessera doesn't run yet. The
 library already reads ES-DE folders (`crates/app/src/library.rs`), so one ROM
 tree serves both apps. A system's ID in Tessera (config keys, `bios/<id>/`)
-uses the same name: `gb` today, which also takes `gbc` games until the Game
-Boy Color gets its own core in Phase 4.
+uses the same name: `gb` today, which runs `gbc` games too.
 
 **The emulation list starts from RetroArch.** The first table holds the
 154 systems ES-DE launches with at least one RetroArch core; that's the pool
@@ -18,6 +17,10 @@ launchers); the folder names still apply if Tessera ever covers one.
 Source: ES-DE's `resources/systems/linux/es_systems.xml` (master, fetched
 2026-12-09). The Windows and macOS files list the same systems and cores.
 Cores are libretro core names (`gambatte` is `gambatte_libretro`).
+
+Systems with documents of their own: the [Game Boy](gb/README.md), and the
+[PlayStation](psx/plan.md) (planned). To build one, see
+[Adding a system](adding-a-system.md).
 
 The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 

@@ -97,7 +97,7 @@ that launches a binary, so the language doesn't matter.
 ## Screen sizes
 
 Most of these devices are 640×480 (RG35XX family, RG40XX, RG353), which the
-4:3 designs in [docs/design/HANDOFF.md](design/HANDOFF.md) cover (on the
+4:3 designs in [docs/design/HANDOFF.md](../design/HANDOFF.md) cover (on the
 `design-screenshots` branch until it merges). The RG CubeXX is 720×720 and
 would need a square variant.
 

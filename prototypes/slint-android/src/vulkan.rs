@@ -192,7 +192,7 @@ unsafe fn create_device(
             // Never destroy the VkDevice; the OS reclaims it. Slint keeps its
             // clones of the wgpu device until the process ends, and on desktop
             // destroying it that late crashed the NVIDIA driver (see
-            // docs/gui-evaluation.md).
+            // docs/research/gui-evaluation.md).
             Some(Box::new(|| {})),
             &extensions,
             features,

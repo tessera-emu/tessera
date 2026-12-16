@@ -8,10 +8,11 @@ the PS3 and Xbox 360.
 
 > Status: early. The Game Boy and Game Boy Color play with sound, battery
 > saves, save states, rewind and fast-forward, on every licensed cartridge
-> type (clocks, rumble and tilt included). The Tessera app runs them on
+> type (clocks, rumble and tilt included), and pass the standard accuracy tests. The Tessera app runs them on
 > desktop and Android: one Slint UI for a controller, touch, mouse or
-> keyboard, with a game library, shaders and skins. There are no release
-> builds yet; next are those, then Game Boy and Game Boy Color accuracy.
+> keyboard, with a game library, shaders and skins. Early builds
+> are on the [releases page](https://github.com/tessera-emu/tessera/releases);
+> next is the first of the bigger systems, the PlayStation.
 > See the [roadmap](docs/ROADMAP.md).
 
 ![Tessera's Systems screen: the Game Boy and Game Boy Color, with the Home, Systems and All games bar along the top](docs/images/ui/02-systems.png)
@@ -43,7 +44,10 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 **Rule:** `core`, `cpu`, `jit` and `systems/*` never touch the OS. Everything
 platform-specific lives in `platform` implementations inside a frontend.
 
-Adding a system? [docs/adding-a-system.md](docs/adding-a-system.md) is the checklist:
+The docs are listed in [docs/README.md](docs/README.md), with the standard new
+ones follow.
+
+Adding a system? [docs/systems/adding-a-system.md](docs/systems/adding-a-system.md) is the checklist:
 what a system crate implements, where it plugs into the app, and how it's
 tested.
 
@@ -60,90 +64,10 @@ cargo test --workspace --exclude tessera-desktop
 Test ROMs (Blargg's, Mooneye's and the acid2 tests) are not included.
 `tools/fetch-gb-test-roms.sh` downloads them into `test-roms/gb/`; then run
 `cargo test --release -p tessera-gb --test test_roms -- --nocapture`. See
-[docs/gb-test-roms.md](docs/gb-test-roms.md) for the results.
+[docs/systems/gb/test-roms.md](docs/systems/gb/test-roms.md) for the results.
 
-Default keys (remap them in `config.toml`):
-
-| Key | Action | Key | Action |
-|---|---|---|---|
-| Arrows | D-pad | P | Pause |
-| X / Z | A / B | . | Frame advance |
-| Enter / Right Shift | Start / Select | Tab (hold) / `` ` `` | Fast-forward / toggle |
-| F5 / F7 | Save / load state | Backspace (hold) | Rewind |
-| F6 / F8 | Previous / next slot | F12 | Screenshot |
-| F2 | Reset | Esc | Pause menu |
-| F3 | Frame-rate counter | F11 | Fullscreen |
-
-Gamepads are hot-pluggable, with a notice when one connects or
-disconnects; the left and right triggers rewind and fast-forward, and
-Select + Y (North) shows the frame-rate counter. A binding can be such a
-combo: `"Pad:Back+Pad:North"` acts while every part is held, and its
-buttons don't also act on their own meanwhile.
-
-On a touch screen, touching the game shows an on-screen gamepad laid out
-for the system (a d-pad, the face buttons, Select and Start, and rewind
-and fast-forward, held like the triggers), beside the picture in
-landscape and under it in portrait; pressing a key or a
-controller button hides it again. Several fingers work at once. Touch
-controls in the pause menu lets you drag its controls where you want them
-and make them bigger or smaller, kept per system and orientation, and
-turns the rewind and fast-forward buttons off if you'd rather not have
-them (the ◀◀ ▶▶ chip). On
-desktop, `TESSERA_MOUSE_TOUCH=1` makes the mouse a finger, for trying it.
-
-On desktop the pause menu also sets the window: Window size steps
-through whole multiples of the game's screen that fit the monitor (A,
-or Left and Right), and Fullscreen and Borderless switch those on and
-off. All three are remembered for the next start.
-
-Cheats, in the pause menu, takes Game Genie and GameShark codes, and an
-address with its value (`C123=05`) on any system. Each is switched on and
-off by itself. They're kept per game in the data folder's `cheats`, in
-RetroArch's `.cht` format, so its files work too: name one after the game.
-
-Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on
-Linux), and saves, states, screenshots and cheats go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
-
-Settings → Folders lists the game folders and the BIOS folders, adds and
-removes them (Android: through its own folder picker), and says whether
-each system's firmware is found. On desktop it also moves saves, states
-and screenshots to another folder (say, one that syncs): everything is
-copied, and the originals go only once every copy has worked; X moves
-them back. On Android, firmware goes in
-`Android/data/io.github.tessera_emu.tessera/files/bios`, where a file
-manager or `adb push` reaches it.
-
-Firmware is found by file name in the data folder's `bios` folder and in
-any collections added there, up to two folder levels deep, so an existing
-collection works as it is. The same folders can be set in `config.toml`:
-
-```toml
-[paths]
-bios = ['L:\library\bios']
-roms = ['L:\roms']
-game_data = 'D:\Sync\tessera'
-```
-
-Game folders are used alongside any given on the command line. The
-library follows changes to them while the app runs.
-In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
-V (Select) switches between grid and list, Page Up / Page Down (the
-shoulder buttons) jump to the previous or next letter, and Space (R2)
-marks a favorite. The library opens on the game played last.
-On desktop, O opens a game file outside the library, and a file dropped on
-the window starts at once, zipped or not.
-
-For proper titles, put No-Intro DAT files (Logiqx XML) in the data
-folder's `dats` folder or alongside the games: a game the DAT lists by
-its SHA-1 gets the DAT's name. Each game is read once, in the
-background, and what was found is kept until the file changes.
-
-The Game Boy boot ROMs are optional. `dmg_boot.bin` (or `gb_bios.bin`)
-plays the startup logo before original games, and `cgb_boot.bin` before
-Color games. `cgb_boot.bin` also gives original games the colors a Game
-Boy Color picks for them: choose the Game Boy Color screen palette. With Hardware set to Super Game
-Boy, games made for it show their own colors and border; `sgb2_boot.bin`
-plays its logo first.
+How to use it (keys, touch controls, folders, firmware, the config file) is in
+[Using Tessera](docs/guide/using-tessera.md).
 
 ## Targets
 
