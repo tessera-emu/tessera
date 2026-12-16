@@ -484,7 +484,11 @@ export component PlayerPicture inherits Rectangle {
     width: size;
     height: size;
     border-radius: max(4px, size / 18);
-    clip: true;
+    // Only round corners past the corner tiles need a clip, which costs a
+    // picture on the GPU: the circle in the bar.
+    clip: root.border-radius > root.size / 5;
+    property <length> tile-r: root.size * 3 / 120;
+    property <length> corner: root.clip ? tile-r : max(tile-r, root.border-radius - root.size / 120);
     background: Theme.light ? #221846 : #140F29;
     property <float> hue: PlayerArt.hues[tone];
     for l[i] in PlayerArt.tiles : Rectangle {
@@ -492,7 +496,11 @@ export component PlayerPicture inherits Rectangle {
         y: root.size * (1 + 30 * floor(i / 4)) / 120;
         width: root.size * 28 / 120;
         height: self.width;
-        border-radius: root.size * 3 / 120;
+        border-radius: root.tile-r;
+        border-top-left-radius: i == 0 ? root.corner : root.tile-r;
+        border-top-right-radius: i == 3 ? root.corner : root.tile-r;
+        border-bottom-left-radius: i == 12 ? root.corner : root.tile-r;
+        border-bottom-right-radius: i == 15 ? root.corner : root.tile-r;
         background: Theme.hsl(root.hue, 0.48, l);
     }
     for dark in [true, false] : Path {
