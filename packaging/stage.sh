@@ -152,6 +152,10 @@ case "${1:-}" in
         section "SDL 3 (zlib License), built into Tessera; its HIDAPI code under HIDAPI's BSD license" \
           "$sdl/SDL/LICENSE.txt" "$sdl/SDL/src/hidapi/LICENSE-bsd.txt"
       fi
+      section "SameBoy (Expat License): the Game Boy's pixel pipeline is a port of its, and other timing follows it" \
+        "$here/licenses/sameboy.txt"
+      section "DocBoy (MIT License): parts of the Game Boy's pixel pipeline follow it" \
+        "$here/licenses/docboy.txt"
       glslang="$(source_of glslang-sys)"
       section "glslang (BSD-3-Clause and others, as listed), built into librashader" \
         "$glslang/native/glslang/LICENSE.txt"
