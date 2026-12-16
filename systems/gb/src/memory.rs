@@ -353,6 +353,7 @@ impl Memory {
         for _ in 0..16 {
             let v = self.peek8(self.hdma_src as u64);
             let at = self.ppu.vram_bank as usize * 0x2000 + (self.hdma_dst & 0x1FFF) as usize;
+            self.ppu.catch_up();
             self.ppu.vram[at] = v;
             self.hdma_src = self.hdma_src.wrapping_add(1);
             self.hdma_dst = (self.hdma_dst + 1) & 0x1FFF;
@@ -397,6 +398,7 @@ impl Memory {
         let dma = self.oam_dma;
         if dma.active {
             let i = dma.index as u16;
+            self.ppu.catch_up();
             self.ppu.oam[i as usize] = self.peek8((dma.source + i) as u64);
             self.oam_dma.index += 1;
             self.oam_dma.active = self.oam_dma.index < 0xA0;

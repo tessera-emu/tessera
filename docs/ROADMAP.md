@@ -256,7 +256,7 @@ set aside until there's a device to test on.
 - [x] DMG: the OAM corruption bug (reads, writes and 16-bit increments of an address in OAM during mode 2 scramble it), with SameBoy's patterns, and a `model` setting to run any game on an original Game Boy. Blargg's `oam_bug` passes 9 of 9, one of them with its text log switched off (docs/gb-test-roms.md) (2026-12-14)
 - [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
 - [x] Timer: TIMA overflow reload delay (2026-12-14)
-- [x] Super Game Boy: Hardware on "Super Game Boy" gives games that support it their own colors and border (the picture grows to 256x224 when one arrives; "Super Game Boy border" turns it off), and Nintendo's earlier games the palettes it picks by title. Its commands are handled directly, without emulating a Super Nintendo: palettes, attributes, masks, borders and the multiplayer adapter. Its starting state matches the real SGB2 boot ROM's, and Mooneye's Super Game Boy tests pass (66). 27 games checked on desktop. Not done: the sounds and code games send to the Super Nintendo, its built-in borders, and a second player (2026-12-15)
+- [x] Super Game Boy: Hardware on "Super Game Boy" gives games that support it their own colors and border (the picture grows to 256x224 when one arrives; "Super Game Boy border" turns it off), and Nintendo's earlier games the palettes it picks by title. Its commands are handled directly, without emulating a Super Nintendo: palettes, attributes, masks, borders and the multiplayer adapter. Its starting state matches the real SGB2 boot ROM's, and Mooneye's Super Game Boy tests pass (66). 25 games checked, in [gb-compatibility.md](gb-compatibility.md). Not done: the sounds and code games send to the Super Nintendo, its built-in borders, and a second player (2026-12-15)
 - [x] Test-ROM suites downloaded and run, with a published pass/fail table:
   Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset.
   Run locally, not in CI: too much CI time with many systems. `tools/fetch-gb-test-roms.sh`;
@@ -267,10 +267,10 @@ set aside until there's a device to test on.
 Android.
 
 - [x] The listed test ROMs pass (2026-12-14)
-- [ ] The compatibility list. A start, 2026-12-14: 17 games ran headless on desktop for 25 seconds each, through the
-  real DMG and CGB boot ROMs, with no lockups and screens that looked right: 6 original games (also with the
-  Game Boy Color palette, 5 of them) and 6 Color games, including Alone in the Dark's HDMA-heavy title. They
-  still need real play, and the Retroid
+- [x] The compatibility list: 80 games (40 original, 40 Color) and 25 as a Super Game Boy, in
+  [gb-compatibility.md](gb-compatibility.md). Each ran for a minute from the real boot ROM with scripted presses:
+  no lockups, screens that look right, and the same picture and sound in every frame on desktop and the Retroid.
+  Problems later in a game would only show in real play (2026-12-15)
 
 ---
 
@@ -301,7 +301,7 @@ has to fit within them.
 - [ ] The same on the Retroid (Snapdragon 865: done 2026-12-12), a Mali device and a low-end phone
 
 **Budgets** (proposed; confirm with the first measurements)
-- [ ] Frame time: library and menus under 8 ms on the Retroid with the new design's glows and animation; emulation plus the game pass under 5 ms per frame there
+- [ ] Frame time: library and menus under 8 ms on the Retroid with the new design's glows and animation; emulation plus the game pass under 5 ms per frame there (met: 4.6 ms with the dot-by-dot pixel pipeline, 2026-12-15)
 - [ ] Memory: the library's memory doesn't grow with the number of games beyond their entries (a bug broke this once: 395 MB against 124 MB with 2,881 games, fixed in cc62ac2); the idle library within 10% of the pre-redesign skin
 - [ ] Startup: the cached library on screen at once; a first scan of the 2,881-game SD card (993 MB, 12.6 s on macOS) reads only what identifying a game needs
 - [ ] Binary size: see 3.6

@@ -118,6 +118,9 @@ pub struct Ppu {
     /// first), and the index registers (bit 7 auto-increment).
     bg_pal: [u8; 64],
     obj_pal: [u8; 64],
+    /// Palette RAM as RGBA, kept in step with it.
+    bg_rgba: [[u8; 4]; 32],
+    obj_rgba: [[u8; 4]; 32],
     bcps: u8,
     ocps: u8,
     /// OPRI (0xFF6C): 0 sprites by OAM order (CGB), 1 by X (DMG).
@@ -194,6 +197,8 @@ impl Ppu {
             // The CGB boot ROM leaves the background palettes white.
             bg_pal: std::array::from_fn(|i| if i % 2 == 0 { 0xFF } else { 0x7F }),
             obj_pal: [0xFF; 64],
+            bg_rgba: [[0; 4]; 32],
+            obj_rgba: [[0; 4]; 32],
             bcps: 0,
             ocps: 0,
             opri: 0,
@@ -229,6 +234,7 @@ impl Ppu {
             boot_colors: None,
             dmg_colors: [DMG_SHADES; 3],
         };
+        ppu.update_cgb_colors();
         ppu.clear_frame();
         ppu
     }
@@ -260,6 +266,7 @@ impl Ppu {
     pub fn set_color_correction(&mut self, on: bool) {
         self.color_correction = on;
         self.update_dmg_colors();
+        self.update_cgb_colors();
     }
 
     /// Draw original games in the colors the Color's boot ROM picked
@@ -278,6 +285,7 @@ impl Ppu {
     pub fn set_compat_palettes(&mut self, palettes: [u8; 24]) {
         self.bg_pal[..8].copy_from_slice(&palettes[..8]);
         self.obj_pal[..16].copy_from_slice(&palettes[8..]);
+        self.update_cgb_colors();
         self.bcps = 0x88;
         self.ocps = 0x90;
     }
@@ -304,6 +312,11 @@ impl Ppu {
             }
             None => [self.shades; 3],
         };
+    }
+
+    fn update_cgb_colors(&mut self) {
+        self.bg_rgba = std::array::from_fn(|i| self.color(&self.bg_pal, i as u8 / 4, i as u8 % 4));
+        self.obj_rgba = std::array::from_fn(|i| self.color(&self.obj_pal, i as u8 / 4, i as u8 % 4));
     }
 
     /// True once after each visible line's drawing ends; clears the flag.
@@ -552,8 +565,7 @@ impl Ppu {
     fn boundary(&self) -> u32 {
         match self.mode {
             Mode::OamScan => MODE2_END,
-            // Every tick: mode 3 runs its pipeline as it goes.
-            Mode::Drawing => self.dot,
+            Mode::Drawing => self.mode3_end_bound().max(self.dot),
             Mode::VBlank if self.ly == LINES - 1 && self.dot < LY_153_DOTS => LY_153_DOTS,
             Mode::HBlank if self.dot < self.hblank_dot + HBLANK_IRQ_DELAY => self.hblank_dot + HBLANK_IRQ_DELAY,
             Mode::HBlank if self.color_hw && self.ly == VBLANK_START - 1 && self.dot < COLOR_LINE_144_OAM => COLOR_LINE_144_OAM,
@@ -695,6 +707,10 @@ impl Ppu {
         if draws && !lcd_off && self.lcd_on() && self.mode == Mode::Drawing && !self.m3.done() {
             self.write_in_mode3(addr, value);
         } else {
+            // These reach the pipeline too, at no particular dot.
+            if matches!(addr, 0xFF4A | 0xFF6C) {
+                self.catch_up();
+            }
             self.set_register(addr, value);
         }
         self.next_boundary = self.next_work();
@@ -706,6 +722,10 @@ impl Ppu {
     /// depends on the register and the model: SameBoy's write conflicts
     /// (`Core/sm83_cpu.c`), with the dot the M-cycle starts on as `d`.
     fn write_in_mode3(&mut self, addr: u16, value: u8) {
+        // The value it already has changes nothing, whenever it lands.
+        if matches!(addr, 0xFF42 | 0xFF43 | 0xFF47..=0xFF49) && self.read(addr) == value {
+            return;
+        }
         let d = self.dot;
         let dmg = !self.color_hw;
         match addr {
@@ -827,9 +847,17 @@ impl Ppu {
             0xFF4B => self.wx = value,
             0xFF4F if self.cgb => self.vram_bank = value & 1,
             0xFF68 if self.cgb => self.bcps = value & 0xBF,
-            0xFF69 if self.cgb => Self::write_palette(&mut self.bg_pal, &mut self.bcps, value),
+            0xFF69 if self.cgb => {
+                let i = (self.bcps & 0x3F) / 2;
+                Self::write_palette(&mut self.bg_pal, &mut self.bcps, value);
+                self.bg_rgba[i as usize] = self.color(&self.bg_pal, i / 4, i % 4);
+            }
             0xFF6A if self.cgb => self.ocps = value & 0xBF,
-            0xFF6B if self.cgb => Self::write_palette(&mut self.obj_pal, &mut self.ocps, value),
+            0xFF6B if self.cgb => {
+                let i = (self.ocps & 0x3F) / 2;
+                Self::write_palette(&mut self.obj_pal, &mut self.ocps, value);
+                self.obj_rgba[i as usize] = self.color(&self.obj_pal, i / 4, i % 4);
+            }
             0xFF6C if self.cgb => self.opri = value & 1,
             _ => {}
         }
@@ -909,6 +937,7 @@ impl Ppu {
             self.ocps = r.u8()?;
             self.opri = r.u8()?;
         }
+        self.update_cgb_colors();
         r.bytes_into(&mut self.oam)?;
         for v in [
             &mut self.lcdc,
