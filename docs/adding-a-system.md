@@ -94,6 +94,9 @@ can be left out only where the system has nothing to offer.
     The Game Boy's leaves it out, and the next frame draws it again. Leaving
     it out keeps states small, which matters because rewind keeps many: the
     NES experiment's state was 260 KB, 240 KB of it the picture.
+- [ ] **`run_frame_with`:** only if more than one can play: the same frame,
+  with an `InputState` for each player. `machine` and `machine_mut` are for
+  two machines joined by a cable (`systems/gb/src/link.rs`).
 - [ ] **`reset`:** as if the power were switched off and on. The trait has
   no soft reset yet. If the console has a Reset button that keeps memory
   (the NES's does), put it on the system's own type, and list it as missing

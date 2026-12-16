@@ -297,7 +297,9 @@ needs.
 - [ ] Rewind or load a state while recording, cutting the recording back to there: left until someone needs it
 
 **5. Two Game Boys linked on one device**
-- [ ] An `InputState` per player, controllers assigned to players, and the emulated link cable (trades and battles): part 2 of Multiple users and players, below
+- [x] Two Game Boys side by side over an emulated link cable, from the pause menu's Link cable: each player has their own controller, save and game (the same or another), and the first's goes on from where it is. Checked with the two-player games of Tetris and Dr. Mario (2026-12-16)
+- [ ] A Pokémon trade and a battle tried by hand, and linked play on a handheld
+- [ ] Recording linked play, the second player's rumble, infrared, and one picture above the other on an upright screen: left until someone needs them
 
 **Later, not needed to finish the phase** (both need an outside service or the network)
 - [ ] RetroAchievements via `MemoryMap`
@@ -418,9 +420,11 @@ Planned 2026-12-11 in three parts, each usable without the next:
 - [x] TV mode: the picker is its own screen, controller-first (2026-12-16)
 
 **2. Local multiplayer** (several controllers on one device)
-- [ ] The core: an `InputState` per player, and `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
-- [ ] Controllers assigned to players: in order of connection, changed from the pause menu (press a button to take a player); the keyboard and on-screen gamepad are player 1. Each player's controller keeps its own input profile
-- [ ] Two Game Boys linked on one device (trades and battles): two cores side by side over an emulated link cable, each with its own player and save; uses the screen layouts from Multiple screens
+- [x] The core: `System::run_frame_with` takes an `InputState` per player; single-player systems are unchanged (2026-12-16)
+- [ ] `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
+- [x] Controllers assigned to two players: the second gets the one the first isn't using, changed from the pause menu, where the keyboard can be theirs too. Each has their own buttons and their controller's input profile (2026-12-16)
+- [ ] The same for more than two players, with the first system that takes them
+- [x] Two Game Boys linked on one device: two cores side by side over an emulated link cable, each with its own player and save (2026-12-16)
 
 **3. Online play**
 - [ ] Netplay: rollback, which Tessera's save states and deterministic cores allow (input recording in Phase 5 tests the determinism); two players first, then the system's maximum

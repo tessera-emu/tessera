@@ -14,12 +14,14 @@
 mod apu;
 mod cartridge;
 pub mod cheats;
+mod link;
 mod memory;
 mod ppu;
 pub mod retroarch;
 mod sgb;
 mod timer;
 
+pub use link::Linked;
 pub use cartridge::{Cartridge, CartridgeError, Clock, Header};
 pub use ppu::{DMG_SHADES, PALETTES};
 
@@ -444,6 +446,59 @@ impl GameBoy {
 }
 
 impl GameBoy {
+    /// Take the buttons for the frame about to run.
+    fn begin_frame(&mut self, input: &InputState) {
+        let pad = Self::joypad_bits(input);
+        if pad & !self.mem.joypad != 0 {
+            // A newly pressed button raises the joypad interrupt.
+            self.mem.request_interrupt(irq::JOYPAD);
+        }
+        self.mem.joypad = pad;
+        // An MBC7's tilt sensor follows the right stick, or the left one
+        // while the right is centered.
+        if let Some(cart) = self.mem.cart.as_mut().filter(|c| c.has_tilt()) {
+            let (x, y) = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
+            cart.set_tilt(x, y);
+        }
+
+        // Frames end as VBlank starts, when a GameShark writes.
+        self.write_ram_cheats();
+    }
+
+    /// Run an instruction, and whatever copy it left the CPU waiting for.
+    #[inline]
+    fn step(&mut self) {
+        // The CPU runs the hardware as it goes (Bus::tick). A locked CPU
+        // idles; time (and the PPU) keep running.
+        self.mem.ppu.cpu_halted = self.cpu.halted;
+        if self.cpu.step(&mut self.mem).is_err() {
+            self.mem.tick(4);
+        }
+        // HDMA and GDMA copies stop the CPU; time keeps running.
+        if self.mem.cpu_stalled() {
+            for _ in 0..self.mem.take_cpu_stall() / 4 {
+                self.mem.tick(4);
+            }
+        }
+        if std::mem::take(&mut self.cpu.stopped) {
+            self.mem.stop();
+        }
+    }
+
+    /// The picture is done: `drawn` unless the screen is off. A Super Game
+    /// Boy colors it.
+    fn draw_frame(&mut self, drawn: bool) {
+        if let Some(sgb) = &mut self.mem.sgb {
+            sgb.end_frame(self.mem.ppu.shades_out.as_deref().filter(|_| drawn), self.sgb_border);
+        }
+    }
+
+    fn end_frame(&mut self) {
+        self.mem.flush_apu();
+        self.rumble = self.mem.cart.as_mut().map_or(0.0, Cartridge::take_rumble);
+        self.frame_count += 1;
+    }
+
     /// Load a state; with `as_saved`, as if no time had passed since.
     fn load(&mut self, rd: &mut StateReader, as_saved: bool) -> Result<(), StateError> {
         let version = rd.section(STATE_TAG)?;
@@ -490,40 +545,10 @@ impl System for GameBoy {
     /// Runs until the PPU enters VBlank. With the LCD off there is no
     /// VBlank, so a frame's worth of cycles is used as the limit instead.
     fn run_frame(&mut self, input: &InputState) {
-        let pad = Self::joypad_bits(input);
-        if pad & !self.mem.joypad != 0 {
-            // A newly pressed button raises the joypad interrupt.
-            self.mem.request_interrupt(irq::JOYPAD);
-        }
-        self.mem.joypad = pad;
-        // An MBC7's tilt sensor follows the right stick, or the left one
-        // while the right is centered.
-        if let Some(cart) = self.mem.cart.as_mut().filter(|c| c.has_tilt()) {
-            let (x, y) = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
-            cart.set_tilt(x, y);
-        }
-
-        // Frames end as VBlank starts, when a GameShark writes.
-        self.write_ram_cheats();
-
+        self.begin_frame(input);
         let start = self.mem.cycle;
         let drawn = loop {
-            // The CPU runs the hardware as it goes (Bus::tick). A locked CPU
-            // idles; time (and the PPU) keep running.
-            self.mem.ppu.cpu_halted = self.cpu.halted;
-            if self.cpu.step(&mut self.mem).is_err() {
-                self.mem.tick(4);
-            }
-            // HDMA and GDMA copies stop the CPU; time keeps running.
-            if self.mem.cpu_stalled() {
-                for _ in 0..self.mem.take_cpu_stall() / 4 {
-                    self.mem.tick(4);
-                }
-            }
-            if std::mem::take(&mut self.cpu.stopped) {
-                self.mem.stop();
-            }
-
+            self.step();
             let elapsed = self.mem.cycle - start;
             if self.mem.ppu.take_frame_ready() {
                 break self.mem.ppu.lcd_on();
@@ -532,12 +557,8 @@ impl System for GameBoy {
                 break false;
             }
         };
-        if let Some(sgb) = &mut self.mem.sgb {
-            sgb.end_frame(self.mem.ppu.shades_out.as_deref().filter(|_| drawn), self.sgb_border);
-        }
-        self.mem.flush_apu();
-        self.rumble = self.mem.cart.as_mut().map_or(0.0, Cartridge::take_rumble);
-        self.frame_count += 1;
+        self.draw_frame(drawn);
+        self.end_frame();
     }
 
     fn framebuffer(&self) -> &Framebuffer {

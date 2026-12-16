@@ -412,3 +412,79 @@ fn a_setting_that_changes_the_machine_ends_a_recording() {
     assert_eq!(s.movie(), None);
     assert_eq!(s.recordings().len(), 1);
 }
+
+/// The cartridge of `button_rom`, whose RAM the test writes: a game for
+/// each player of a pair.
+fn pair(dir: &std::path::Path, states: [Option<Vec<u8>>; 2], guest: bool) -> Session {
+    let games = [("Red.gb", button_rom()), ("Blue.gb", button_rom())];
+    let pair = tessera_loader::load_linked(games).unwrap();
+    let [a, b] = states;
+    let seat = |n: &str, state, keep| tessera_session::Seat {
+        paths: Paths::new(&dir.join(n), &dir.join(n)),
+        config: Config::default(),
+        state,
+        keep,
+    };
+    Session::linked(pair, [seat("sam", a, true), seat("robin", b, !guest)])
+}
+
+fn alone(dir: &std::path::Path, player: &str, game: &str) -> Session {
+    let loaded = tessera_loader::load(&format!("{game}.gb"), button_rom()).unwrap();
+    Session::new(loaded, Paths::new(&dir.join(player), &dir.join(player)), Config::default())
+}
+
+#[test]
+fn a_linked_pair_carries_on_from_each_players_game_and_hands_them_back() {
+    let dir = tempfile::tempdir().unwrap();
+    // Robin left Blue somewhere; Sam is in the middle of Red.
+    let mut robin = alone(dir.path(), "robin", "Blue");
+    press(&mut robin, 50, 7);
+    robin.shutdown();
+    let mut sam = alone(dir.path(), "sam", "Red");
+    press(&mut sam, 30, 8);
+    let (sams, robins) = (cart_ram(&sam), cart_ram(&robin));
+
+    let ram = |s: &Session, i: usize| {
+        let mut b = vec![0; 0x100];
+        assert!(s.system().machine(i).unwrap().read_memory("cart_ram", 0, &mut b));
+        b
+    };
+    let mut both = pair(dir.path(), [Some(sam.own_state()), None], false);
+    assert_eq!((ram(&both, 0), ram(&both, 1)), (sams.clone(), robins.clone()));
+    assert!(both.is_linked() && both.record().is_err());
+
+    // Each has their own buttons: only Robin presses.
+    let mut held = InputState::default();
+    held.set(Button::Start, true);
+    both.set_partner_input(held);
+    run_frames(&mut both, &mut NullAudio::default(), 40);
+    let here = (ram(&both, 0), ram(&both, 1));
+    assert_ne!(here.1, robins);
+    // A state of the pair is its own.
+    both.save_slot(2);
+    assert!(dir.path().join("sam/states/Red + Blue.slot2.state").exists());
+    run_frames(&mut both, &mut NullAudio::default(), 10);
+    both.load_slot(2);
+    assert_eq!((ram(&both, 0), ram(&both, 1)), here);
+
+    // Over: each game goes on from where the pair was, resumed or not.
+    both.shutdown();
+    assert_eq!(cart_ram(&alone(dir.path(), "sam", "Red")), here.0);
+    assert_eq!(cart_ram(&alone(dir.path(), "robin", "Blue")), here.1);
+    let sav = std::fs::read(dir.path().join("robin/saves/Blue.sav")).unwrap();
+    assert_eq!(sav[..0x100], here.1[..]);
+    let mut sam = alone(dir.path(), "sam", "Red");
+    press(&mut sam, 9, 1);
+    sam.resume_from(&both.own_state()).unwrap();
+    assert_eq!(cart_ram(&sam), here.0);
+}
+
+#[test]
+fn nothing_of_a_guests_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut both = pair(dir.path(), [None, None], true);
+    run_frames(&mut both, &mut NullAudio::default(), 80);
+    both.shutdown();
+    assert!(dir.path().join("sam/saves/Red.sav").exists());
+    assert!(!dir.path().join("robin").exists());
+}

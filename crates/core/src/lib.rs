@@ -53,6 +53,12 @@ pub trait System {
     /// Emulate until the next frame is complete.
     fn run_frame(&mut self, input: &InputState);
 
+    /// [`System::run_frame`] for several players, each with their own
+    /// input. A system with one takes the first.
+    fn run_frame_with(&mut self, inputs: &[InputState]) {
+        self.run_frame(inputs.first().unwrap_or(&InputState::default()));
+    }
+
     /// The most recently completed frame.
     fn framebuffer(&self) -> &Framebuffer;
 
@@ -75,6 +81,18 @@ pub trait System {
 
     /// Reset as if the power button were cycled.
     fn reset(&mut self);
+
+    // ----- several machines in one ------------------------------------------
+
+    /// In a system of several linked machines, the `i`th: each has its own
+    /// game, save, settings and firmware. `None` in a system that's one.
+    fn machine(&self, _i: usize) -> Option<&dyn System> {
+        None
+    }
+
+    fn machine_mut(&mut self, _i: usize) -> Option<&mut dyn System> {
+        None
+    }
 
     // ----- battery-backed saves ---------------------------------------------
 

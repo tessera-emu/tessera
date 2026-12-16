@@ -37,6 +37,7 @@ pub mod bench;
 mod bindings;
 mod browse;
 mod fonts;
+mod link;
 mod game_pass;
 pub mod gpu;
 pub mod input;
@@ -55,7 +56,7 @@ mod system_page;
 mod touch;
 
 pub use audio::NullAudio;
-pub use input::{InputFrame, InputSource};
+pub use input::{InputFrame, InputSource, Pad};
 pub use library::{DirFolders, FoundFile, GameFolders};
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
@@ -167,6 +168,11 @@ enum MenuItem {
     LoadState,
     Cheats,
     Recordings,
+    /// Join another Game Boy, or while joined, take the cable out.
+    Link,
+    Unplug,
+    /// What the second player of a linked pair holds.
+    SecondPlayer,
     Settings,
     TouchControls,
     WindowSize,
@@ -186,6 +192,9 @@ impl MenuItem {
             MenuItem::LoadState => "Load state",
             MenuItem::Cheats => "Cheats",
             MenuItem::Recordings => "Recordings",
+            MenuItem::Link => "Link cable",
+            MenuItem::Unplug => "Unplug the cable",
+            MenuItem::SecondPlayer => "Second player",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
@@ -205,6 +214,8 @@ impl MenuItem {
             MenuItem::LoadState => "load",
             MenuItem::Cheats => "bolt",
             MenuItem::Recordings => "record",
+            MenuItem::Link | MenuItem::Unplug => "link",
+            MenuItem::SecondPlayer => "pad",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
             MenuItem::WindowSize
@@ -259,6 +270,15 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         st.window.is_some(),
         has_settings(ui),
     );
+    // A linked pair isn't recorded (yet).
+    let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
+    match at {
+        Some(i) if link::is_linked(st) => {
+            st.menu.splice(i..=i, [MenuItem::SecondPlayer, MenuItem::Unplug]);
+        }
+        Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
+        _ => {}
+    }
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
@@ -284,6 +304,7 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
             n => format!("{n} on"),
         },
         MenuItem::Recordings => recordings::menu_detail(st),
+        MenuItem::SecondPlayer => link::held_name(st),
         MenuItem::Fullscreen => on_off(st.config.window.fullscreen),
         MenuItem::Borderless => on_off(st.config.window.borderless),
         MenuItem::WindowSize => {
@@ -459,6 +480,13 @@ struct State {
     settings_section_clicked: Option<bool>,
     /// A row of the other column of a system's page was tapped.
     settings_other_clicked: Option<usize>,
+    /// The game being played, or played last, and where it is.
+    game: Option<link::Game>,
+    link: link::Link,
+    /// The controllers connected, with their numbers, in the order they
+    /// came, and the one used last.
+    pads: Vec<(i32, String)>,
+    last_pad: Option<i32>,
     /// The game being played, as the library names it (the skin's `game-title`).
     game_title: String,
     /// Its system, as the library names it (the skin's `game-system`).
@@ -769,6 +797,10 @@ pub fn run(mut platform: Platform) -> Result<()> {
         settings_sub: Vec::new(),
         settings_section_clicked: None,
         settings_other_clicked: None,
+        game: None,
+        link: link::Link::default(),
+        pads: Vec::new(),
+        last_pad: None,
         game_title: String::new(),
         game_system: String::new(),
         compact: false,
@@ -1743,6 +1775,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.controllers = frame.controllers.clone();
         rebuild_mapper(st);
     }
+    link::note_pads(st, &frame);
     // The hints name the buttons of whatever was pressed last: a controller,
     // or on the desktop the keyboard.
     if frame.codes.iter().any(|c| c.starts_with("Pad:")) {
@@ -1774,11 +1807,18 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.nav.swallow(frame.codes.iter().map(String::as_str), now);
     }
     let codes = || frame.codes.iter().map(String::as_str);
+    // With two players, the second's buttons are their own.
+    let (mine, their_menu) = link::split(st, &frame);
 
     // While the search field has the keyboard, keys type into it: only Enter
     // and Escape reach the menus. Controllers still move through the games.
     let typing = st.screen == Screen::Library && st.browse.searching;
-    let nav_codes: Vec<&str> = codes()
+    // In a linked game one's Start and the other's Select aren't the menu's
+    // pair.
+    let for_nav = if st.screen == Screen::Playing { &mine.codes } else { &frame.codes };
+    let nav_codes: Vec<&str> = for_nav
+        .iter()
+        .map(String::as_str)
         .filter(|c| {
             !typing
                 || !c.starts_with("Key:")
@@ -1805,7 +1845,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     {
         actions.push(NavAction::Menu);
     }
-    let (mut pad, hotkeys) = st.mapper.update(codes());
+    let (mut pad, hotkeys) = st.mapper.update(mine.codes.iter().map(String::as_str));
     if st.window.is_some()
         && st.capture.is_none()
         && hotkeys
@@ -1825,12 +1865,13 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.menu_window_size = (size.width, size.height);
         set_menu(st, ui);
     }
-    pad.left_stick = frame.left_stick;
-    pad.right_stick = frame.right_stick;
-    pad.triggers = frame.triggers;
+    pad.left_stick = mine.left_stick;
+    pad.right_stick = mine.right_stick;
+    pad.triggers = mine.triggers;
     if st.hold_until_release {
         st.hold_until_release = !frame.codes.is_empty();
         pad = InputState::default();
+        st.link.input = InputState::default();
     }
 
     let mut open = st.clicked.take();
@@ -1863,7 +1904,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         Screen::Players => players::picker_input(st, ui, &actions, &frame, now),
         Screen::EditPlayer => players::editor_input(st, ui, &actions, &frame),
         Screen::Playing => {
-            let mut open_menu = actions.contains(&NavAction::Menu);
+            let mut open_menu = actions.contains(&NavAction::Menu) || their_menu;
             let mut show_fps = false;
             if let Some(s) = st.session.as_mut() {
                 for ev in hotkeys {
@@ -2996,10 +3037,19 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
 /// memory its value in place of two it has no use for.
 const TYPING_KEYS: &str = "1234567890qwertyuiopasdfghjkl+zxcvbnm-.=";
 
-/// A cheat being typed: its code, then its name. Or a player's name.
+/// What's typed on the typing screen.
+#[derive(Clone, Copy, PartialEq)]
+enum Typed {
+    Cheat,
+    /// The name of the player being edited.
+    Player,
+    /// Part of a game's name, for the second player of a linked pair.
+    Game,
+}
+
+/// A cheat being typed: its code, then its name. Or one of the others.
 struct Typing {
-    /// It's the name of the player being edited.
-    player: bool,
+    what: Typed,
     /// The code, once it's typed and the name is being typed.
     code: Option<String>,
     text: String,
@@ -3013,11 +3063,15 @@ struct Typing {
 
 impl Typing {
     fn new() -> Self {
-        Typing { player: false, code: None, text: String::new(), error: String::new(), key: 0, since: Instant::now() }
+        Typing { what: Typed::Cheat, code: None, text: String::new(), error: String::new(), key: 0, since: Instant::now() }
     }
 
     fn player_name(name: &str) -> Self {
-        Typing { player: true, text: name.into(), ..Typing::new() }
+        Typing { what: Typed::Player, text: name.into(), ..Typing::new() }
+    }
+
+    fn game(query: &str) -> Self {
+        Typing { what: Typed::Game, text: query.into(), ..Typing::new() }
     }
 
     /// Type on-screen key `k`: codes in capitals, names starting with one
@@ -3031,7 +3085,7 @@ impl Typing {
             KEY_CLEAR => self.text.clear(),
             _ => {
                 if let Some(c) = TYPING_KEYS.chars().nth(k) {
-                    let capital = if self.player { self.text.is_empty() || self.text.ends_with(' ') } else { self.code.is_none() || self.text.is_empty() };
+                    let capital = if self.what != Typed::Cheat { self.text.is_empty() || self.text.ends_with(' ') } else { self.code.is_none() || self.text.is_empty() };
                     self.text.push(if capital { c.to_ascii_uppercase() } else { c });
                     self.key = k;
                 }
@@ -3117,7 +3171,8 @@ fn start_typing(st: &mut State, ui: &ComponentInstance, typing: Typing) {
 fn show_typing(st: &State, ui: &ComponentInstance) {
     let Some(t) = &st.typing else { return };
     let (title, help) = match &t.code {
-        _ if t.player => ("Player's name", "What to call them on this device.".to_string()),
+        _ if t.what == Typed::Player => ("Player's name", "What to call them on this device.".to_string()),
+        _ if t.what == Typed::Game => ("Find a game", "Part of its name.".to_string()),
         None => ("Cheat code", format!("{}. Join codes that belong together with +.", cheat_kinds(st))),
         Some(code) => ("Name", format!("What {code} does. Leave it empty to show the code.")),
     };
@@ -3146,7 +3201,7 @@ fn typing_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     let mut changed = false;
     for ev in std::mem::take(&mut st.library_events) {
         if let LibraryEvent::SearchEdited(text) = ev {
-            t.text = if t.code.is_none() && !t.player { text.to_ascii_uppercase() } else { text };
+            t.text = if t.code.is_none() && t.what == Typed::Cheat { text.to_ascii_uppercase() } else { text };
             t.error.clear();
             changed = true;
         }
@@ -3173,9 +3228,10 @@ fn typing_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     }
     let mut close = false;
     let finished = typed == Some(KEY_DONE) && now.saturating_duration_since(t.since) > Duration::from_millis(300);
-    if t.player && (back || finished) {
+    if t.what != Typed::Cheat && (back || finished) {
         skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
-        return players::name_typed(st, ui, finished.then_some(t.text));
+        let text = finished.then_some(t.text);
+        return if t.what == Typed::Game { link::query_typed(st, ui, text) } else { players::name_typed(st, ui, text) };
     }
     if back {
         match t.code.take() {
@@ -3465,8 +3521,7 @@ fn tv_home_input(
             NavAction::Accept => {
                 if let Some(&i) = recent_entries(st).get(st.tv_item) {
                     let entry = st.entries[i].clone();
-                    let read = st.folders.read(&entry.location).context("reading the file");
-                    start_game(st, ui, &entry.name, &entry.title, entry.system, read);
+                    start_game(st, ui, link::Game::entry(&entry));
                 } else {
                     show_systems_screen(st, ui);
                 }
@@ -3826,9 +3881,25 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Picture => {
                 step_picture(st, ui, a == NavAction::Right)
             }
+            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::SecondPlayer => {
+                link::step_held(st, a == NavAction::Right);
+                set_menu(st, ui);
+            }
             NavAction::Back | NavAction::Menu => resume = true,
             NavAction::Accept => match st.menu[st.menu_item] {
                 MenuItem::Resume => resume = true,
+                MenuItem::Link => {
+                    link::open(st, ui);
+                    return;
+                }
+                MenuItem::Unplug => {
+                    link::unplug(st, ui);
+                    return;
+                }
+                MenuItem::SecondPlayer => {
+                    link::step_held(st, true);
+                    set_menu(st, ui);
+                }
                 MenuItem::SaveState => {
                     open_slots(st, ui, SlotAction::Save);
                     return;
@@ -4080,6 +4151,9 @@ enum SettingsPage {
     Cheats,
     /// The game's recordings, from the pause menu too.
     Recordings,
+    /// Joining another Game Boy, and the second player's game.
+    Link,
+    LinkGames,
     /// Who plays here.
     Players,
 }
@@ -4164,13 +4238,15 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::About => "About".into(),
         SettingsPage::Cheats => "Cheats".into(),
         SettingsPage::Recordings => "Recordings".into(),
+        SettingsPage::Link => "Link cable".into(),
+        SettingsPage::LinkGames => "Their game".into(),
     }
 }
 
 /// Whether the page is one the pause menu opens by itself, not a settings
 /// page.
 fn from_pause_menu(st: &State) -> bool {
-    matches!(current_page(st), SettingsPage::Cheats | SettingsPage::Recordings)
+    matches!(st.settings_sub.first(), Some((SettingsPage::Cheats | SettingsPage::Recordings | SettingsPage::Link, _)))
 }
 
 fn current_page(st: &State) -> SettingsPage {
@@ -5266,6 +5342,8 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
         | SettingsPage::Folders
         | SettingsPage::GetShaders
         | SettingsPage::Recordings
+        | SettingsPage::Link
+        | SettingsPage::LinkGames
         | SettingsPage::Cheats => None,
     }
 }
@@ -5295,6 +5373,12 @@ fn settings_rows_len(st: &State) -> usize {
     }
     if current_page(st) == SettingsPage::Recordings {
         return recordings::rows_len(st);
+    }
+    if current_page(st) == SettingsPage::Link {
+        return link::ROWS;
+    }
+    if current_page(st) == SettingsPage::LinkGames {
+        return link::games_len(st);
     }
     if current_page(st) == SettingsPage::Cheats {
         // Adding one comes last.
@@ -5481,6 +5565,8 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
         }
         None if current_page(st) == SettingsPage::Cheats => cheat_rows(st),
         None if current_page(st) == SettingsPage::Recordings => recordings::rows(st),
+        None if current_page(st) == SettingsPage::Link => link::rows(st),
+        None if current_page(st) == SettingsPage::LinkGames => link::game_rows(st),
         None if current_page(st) == SettingsPage::Systems => {
             let rows = SystemKind::ALL
                 .iter()
@@ -5909,9 +5995,11 @@ fn settings_input(
                         | SettingsPage::Systems
                         | SettingsPage::Players
                         | SettingsPage::Recordings
+                        | SettingsPage::LinkGames
                         | SettingsPage::About
                 ) && settings_sub_page(st, st.settings_item).is_none())
                     && (current_page(st) != SettingsPage::Cheats || st.settings_item < cheats(st).len())
+                    && (current_page(st) != SettingsPage::Link || st.settings_item == 0)
                     || (current_page(st) == SettingsPage::Folders
                         && folder_rows(st).get(st.settings_item) == Some(&FolderRow::ExportCore))
                     || (current_page(st) == SettingsPage::Players && st.settings_item == players::ask_row(st))
@@ -6078,7 +6166,7 @@ fn settings_input(
                 shader_get_up(st);
             }
             // These go back to the pause menu they opened from.
-            SettingsEvent::Back if from_pause_menu(st) => {
+            SettingsEvent::Back if from_pause_menu(st) && st.settings_sub.len() == 1 => {
                 st.settings_sub.clear();
                 st.screen = st.settings_from;
                 set_menu(st, ui);
@@ -6162,6 +6250,12 @@ fn settings_input(
                             open_typing(st, ui);
                             return;
                         }
+                    }
+                }
+                None if matches!(current_page(st), SettingsPage::Link | SettingsPage::LinkGames) => {
+                    link::pick(st, ui, i, forward);
+                    if st.screen != Screen::Settings {
+                        return;
                     }
                 }
                 None if current_page(st) == SettingsPage::Recordings => {
@@ -6750,8 +6844,7 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
     let Some(entry) = st.browse.shown.get(i).map(|&e| st.entries[e].clone()) else {
         return;
     };
-    let read = st.folders.read(&entry.location).context("reading the file");
-    start_game(st, ui, &entry.name, &entry.title, entry.system, read);
+    start_game(st, ui, link::Game::entry(&entry));
 }
 
 /// Start a game from a file outside the library: one dropped on the window.
@@ -6760,21 +6853,15 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let read = std::fs::read(path).context("reading the file");
-    start_game(st, ui, &name, &name, "", read);
+    let from = link::GameFrom::File(path.to_path_buf());
+    start_game(st, ui, link::Game { title: name.clone(), name, system: String::new(), from });
 }
 
-/// Start the game file `name` (`title` for messages, `system` as the
-/// library names it, or "" if unknown), whose contents are `data`, in place
-/// of any game running.
-fn start_game(
-    st: &mut State,
-    ui: &ComponentInstance,
-    name: &str,
-    title: &str,
-    system: &str,
-    data: Result<Vec<u8>>,
-) {
+/// Start a game (its system "" if unknown) in place of any running.
+fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
+    let data = game.from.read(st);
+    let link::Game { name, title, system, .. } = &game;
+    let (name, title, system) = (name.as_str(), title.as_str(), system.as_str());
     let loaded = match data.and_then(|d| Ok(tessera_loader::load(name, d)?)) {
         Ok(l) => l,
         Err(e) => {
@@ -6821,6 +6908,7 @@ fn start_game(
     if let Some(mut old) = st.session.replace(session) {
         old.shutdown();
     }
+    st.game = Some(game);
     rebuild_mapper(st);
     st.screen = Screen::Playing;
     st.hold_until_release = true;
@@ -6848,6 +6936,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         // sees it.
         st.audio_fill.record(&mut st.audio, latency, primed);
     }
+    session.set_partner_input(if st.screen == Screen::Playing { st.link.input } else { InputState::default() });
     let new_frame = session.update(tick.elapsed, &st.pad, &mut st.audio);
     st.clock.record(new_frame);
 

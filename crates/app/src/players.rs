@@ -108,6 +108,7 @@ pub fn count_time(st: &mut State, playing: bool) {
             let seconds = from.elapsed().as_secs();
             if seconds > 0 {
                 st.played.add_time(&stem, seconds);
+                link::add_time(st, seconds);
             }
         }
     } else if st.playing_since.is_none()
@@ -537,7 +538,7 @@ pub fn name_typed(st: &mut State, ui: &ComponentInstance, name: Option<String>) 
 pub fn ask_remove(st: &mut State, ui: &ComponentInstance, id: u32) {
     let why = if id == FIRST {
         "The first player can't be removed"
-    } else if id == st.players.current && st.session.is_some() {
+    } else if (id == st.players.current && st.session.is_some()) || link::plays(st, id) {
         "Quit their game first"
     } else if !has_players(ui) {
         "This skin has no screens for players"
