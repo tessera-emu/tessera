@@ -158,7 +158,7 @@ component SlotCard inherits Card {
             overflow: elide;
         }
         Text {
-            text: slot.used ? slot.detail : root.selected && root.saving ? "Press A to save here" : " ";
+            text: slot.used ? slot.detail : root.selected && root.saving ? "Empty" : " ";
             color: Theme.muted;
             font-size: 13px;
             overflow: elide;
@@ -573,7 +573,7 @@ component SettingCard inherits Card {
     in property <[BindChip]> chips;
     in property <string> badge;          // a system's code, for the Systems list
     callback clicked;                    // select the row
-    callback step(bool);                 // change it a step (or toggle, or act)
+    callback step(bool);                 // change it a step (or toggle)
     callback choose(int);                // a choice was tapped
     callback set(float);                 // a slider's track was tapped or dragged (0-100)
     radius: kind == "binding" ? 12px : 14px;
@@ -671,7 +671,6 @@ component SettingCard inherits Card {
                 tint: Theme.muted;
                 y: (parent.height - self.height) / 2;
             }
-            TouchArea { clicked => { root.step(true); } }
         }
     }
 }
@@ -2784,6 +2783,10 @@ export component App inherits Window {
                         }
                     }
                     changed item => { self.show-item(); }
+                    // Another page in the same rows starts where its item
+                    // is, however far this one was scrolled.
+                    property <string> page: settings-page + settings-title + settings-subtitle;
+                    changed page => { self.show-item(); }
                     // A new skin (picked on this page) starts scrolled to
                     // the top: once the rows have their size.
                     changed height => { self.show-item(); }

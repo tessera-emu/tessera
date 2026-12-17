@@ -1789,7 +1789,10 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.controllers = frame.controllers.clone();
         rebuild_mapper(st);
     }
-    link::note_pads(st, &frame);
+    if link::note_pads(st, &frame) && st.screen == Screen::Paused {
+        // The menu says what the second player holds.
+        set_menu(st, ui);
+    }
     // The hints name the buttons of whatever was pressed last: a controller,
     // or on the desktop the keyboard.
     if frame.codes.iter().any(|c| c.starts_with("Pad:")) {
@@ -1799,7 +1802,8 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
     if !frame.codes.is_empty() {
         st.touch_last = false;
-    } else if frame.touch_began {
+    } else if frame.touch_began && !matches!(st.screen, Screen::Search | Screen::Typing) {
+        // Not while typing: the on-screen keys would go from under the finger.
         st.touch_last = true;
     }
     let glyphs = if st.window.is_some() && (st.keyboard_last || st.controllers.is_empty()) {
@@ -2940,6 +2944,8 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
         if let LibraryEvent::SearchEdited(text) = ev {
             st.browse.query = text;
             edited = true;
+            // Typed in the field: the system's keyboard is up.
+            st.touch_last = true;
         }
     }
     let typing_key = frame.codes.iter().any(|c| c.starts_with("Key:"));
@@ -3218,6 +3224,7 @@ fn typing_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             t.text = if t.code.is_none() && t.what == Typed::Cheat { text.to_ascii_uppercase() } else { text };
             t.error.clear();
             changed = true;
+            st.touch_last = true;
         }
     }
     let mut typed = st.search_key_clicked.take();
@@ -4214,6 +4221,39 @@ fn settings_sub_page(st: &State, i: usize) -> Option<SettingsPage> {
             Some(SettingsPage::GetShaders)
         }
         _ => None,
+    }
+}
+
+/// Whether a tap on row `i` does what A does there, rather than only
+/// selecting it: on rows that open or do something. Where the row has an X
+/// as well, or A goes far, the first tap selects it and another acts.
+fn tap_acts(st: &State, i: usize) -> bool {
+    let again = i == st.settings_item;
+    match current_page(st) {
+        _ if settings_sub_page(st, i).is_some() => true,
+        SettingsPage::Cheats => i == cheats(st).len(),
+        SettingsPage::Recordings => i == 0 || again,
+        SettingsPage::Link => i > 0,
+        SettingsPage::LinkGames => true,
+        SettingsPage::Folders => match folder_rows(st).get(i) {
+            Some(
+                FolderRow::AddGames
+                | FolderRow::AddBios
+                | FolderRow::ImportSaves
+                | FolderRow::ExportSaves,
+            ) => true,
+            Some(FolderRow::GameData) => again,
+            _ => false,
+        },
+        SettingsPage::GetShaders => {
+            again || !matches!(shader_get_rows(st).get(i), Some(ShaderGetRow::Preset(_)))
+        }
+        SettingsPage::About => again,
+        _ => {
+            again
+                && binding_page(st)
+                    .is_some_and(|p| matches!(p.rows.get(i), Some(BindRow::Bind(_))))
+        }
     }
 }
 
@@ -6179,6 +6219,10 @@ fn settings_input(
         changed = true;
     }
     for e in events {
+        let e = match e {
+            SettingsEvent::Select(i) if tap_acts(st, i) => SettingsEvent::Step(i, true),
+            e => e,
+        };
         match e {
             SettingsEvent::Open => {}
             // B in a folder of the Get shaders page goes up a folder.
@@ -6216,18 +6260,6 @@ fn settings_input(
                 st.settings_sub.push((page, i));
                 st.settings_item = 0;
                 st.confirm_delete = false;
-            }
-            // A tap on a row that opens a page opens it.
-            SettingsEvent::Select(i) if let Some(page) = settings_sub_page(st, i) => {
-                st.settings_sub.push((page, i));
-                st.settings_item = 0;
-                st.confirm_delete = false;
-            }
-            // So does one on Add a cheat.
-            SettingsEvent::Select(i) if current_page(st) == SettingsPage::Cheats && i == cheats(st).len() => {
-                st.settings_item = i;
-                open_typing(st, ui);
-                return;
             }
             SettingsEvent::Select(i) => {
                 st.settings_item = i.min(settings_rows_len(st).saturating_sub(1));
