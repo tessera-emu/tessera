@@ -133,6 +133,13 @@ export global Theme {
             : @image-url("")
     }
 
+    // A system's icon as a picture, all in `tint`, for a square this large:
+    // the same picture for every place that shows it, where an Image with
+    // `colorize` draws one of its own. For cards, which come by the
+    // screenful. Tessera does the drawing.
+    pure callback drawn-at(icon: image, size: length, tint: color) -> image;
+    drawn-at(icon, size, tint) => { icon }
+
     // The hue of each system (HANDOFF.md), by the short code.
     public pure function system-hue(code: string) -> float {
         code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0

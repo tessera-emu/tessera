@@ -26,6 +26,9 @@ slint = { version = "~1.19", default-features = false, features = ["std", "compa
 # (`create_with_existing_window`), which isn't a stable API: exactly this
 # version, as for the testing backend.
 slint-interpreter = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "accessibility", "internal"] }
+# Its cache, for the system icons (`shared_icon`): not a stable API either.
+i-slint-core = { version = "=1.19.1", default-features = false }
+png.workspace = true
 spin_on = "0.1"
 # RetroArch's compressed saves (RZIP: zlib chunks).
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

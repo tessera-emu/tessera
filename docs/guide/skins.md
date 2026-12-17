@@ -365,7 +365,11 @@ It sets `Theme.system-icons` to an icon for each system, the console or its
 controller as chosen in Settings › General › System icons;
 `Theme.system-icon(name)` gives one by the system's name or code, or an
 empty image for a system without one. Icons are one-color SVGs drawn on a
-48-unit grid, tinted with the system's hue (`colorize`). A skin in a folder
+48-unit grid, tinted with the system's hue (`colorize`). Where many are on
+screen at once, as on the cards of a library, use
+`Theme.drawn-at(icon, size, tint)` as the image's source instead of
+`colorize`: the icon is then drawn once for that size and color and shared,
+not once per card. A skin in a folder
 can bring its own as `systems/<ES-DE folder>.svg` (`systems/gb.svg`), used in
 place of Tessera's whichever set is chosen.
 

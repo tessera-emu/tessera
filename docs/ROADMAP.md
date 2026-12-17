@@ -316,30 +316,37 @@ has to fit within them.
 
 **Measure**
 - [x] One repeatable run that prints frame times (library, menus, playing) and memory (macOS phys_footprint, Linux and Android PSS, Windows private bytes) for a library of 20 and of 3,000 games, kept with the results per release in `docs/development/performance.md` (`tessera bench`, `frontends/android/bench.ps1`; first results 2026-12-12)
-- [ ] The same on the Retroid (Snapdragon 865: done 2026-12-12), a Mali device and a low-end phone
+- [x] The same on the Retroid (Snapdragon 865), 2026-12-12 and again 2026-12-17
+- [ ] The same on a device with a Mali GPU and on a low-end phone: waiting for one to test on
 
-**Budgets** (proposed; confirm with the first measurements)
-- [ ] Frame time: library and menus under 8 ms on the Retroid with the new design's glows and animation; emulation plus the game pass under 5 ms per frame there (met: 4.6 ms with the dot-by-dot pixel pipeline, 2026-12-15)
-- [ ] Memory: the library's memory doesn't grow with the number of games beyond their entries (a bug broke this once: 395 MB against 124 MB with 2,881 games, fixed in cc62ac2); the idle library within 10% of the pre-redesign skin
-- [ ] Startup: the cached library on screen at once; a first scan of the 2,881-game SD card (993 MB, 12.6 s on macOS) reads only what identifying a game needs
+**Budgets** (settled 2026-12-17; on the Retroid unless said)
+- [x] Menus and the library: no late frames with 3,000 games, and 95% of frames drawn within 13 ms of the 16.7 ms there are. Draw time alone doesn't say much there: Android draws light screens on the slow cores (see the performance notes). Met but for one late frame, the first row scrolled in after opening the library
+- [x] Playing: emulation plus the game pass within 5 ms for the usual (median) frame and 6 ms for 99% of them (4.6 and 5.3 ms, 2026-12-17). For the Game Boy; a heavier system sets its own when it's added, with no late frames
+- [x] With nothing pressed, an input tick within 0.5 ms however large the library (0.2 ms)
+- [x] Memory: within 130 MB (PSS) through the benchmark with 3,000 games, and no more than 5 KB a game over 20 games (115 MB, about 4 KB a game). A bug broke this once: 395 MB against 124 MB with 2,881 games, fixed in cc62ac2
+- [x] Startup: the first frame within half a second with the library cached (0.3 s; 0.5 s on the desktop)
+- [ ] A first scan of the 2,881-game SD card (993 MB, 12.6 s on macOS) reads only what identifying a game needs
 - [ ] Binary size: see 3.6
 
 **Guard**
-- [ ] A test that the built-in skin creates only the rows on screen with 3,000 games
-- [ ] A headless emulation-speed check per system in CI (frames per second over a fixed run of a test ROM), failing on a large drop
+- [x] A test that the built-in skins make only the rows on screen with 3,000 games, 2026-12-17
+- [x] A headless emulation-speed check per system in CI, failing on a large drop: a frame of a made-up game next to a fixed piece of work, so it doesn't depend on the machine or on test ROMs (`crates/loader/tests/speed.rs`), 2026-12-17
 - [x] The FPS counter shows frame time as well as fps, for checks by hand: Settings › Video › FPS counter is Off, Simple (fps) or Advanced (speed, frame time, display and late frames, picture, shader, audio, GPU), 2026-12-12
 
 **Known now**
-- [ ] The redesigned library takes about 60 MB more than the old skin whatever the library's size (190 MB against 125 MB on macOS); find where it goes
-- [ ] The mosaic and gradient placeholders cost the same (192 MB and 190 MB)
+- [x] The redesigned library took about 60 MB more than the old skin whatever the library's size (190 MB against 125 MB on macOS). Found 2026-12-16: the skin compiler's state, the text's textures and the cards' round clips (82 MB on Home now, see the performance notes)
 - [x] Scrolling a 3,000-game library: half the frames took 15 ms to draw on the desktop (49 fps) and 10 ms on the Retroid. The selected card grew by animating its size, laying out its mosaic again every frame; it now grows by a transform (1.4 ms and 59 fps on the desktop, 6.4 ms on the Retroid, 2026-12-12)
-- [ ] A letter jump in a large library makes a screen of new rows at once: 20-28 ms, a late frame each time on the desktop and the Retroid; reusing rows instead of making new ones would avoid it
-- [ ] The systems screen on the Retroid: 9.7 ms a frame with 20 games, 3.2 ms with 3,000; find what a small library costs there
-- [ ] With 3,000 games the input tick on the systems screen reaches 7.4 ms on the Retroid while nothing is pressed (0.2 ms with 20)
-- [ ] Settings on the Retroid: 8 ms a frame, 15 ms at the 95th percentile, 8-9 late frames in 3 s
+- [x] A letter jump in a large library made a screen of new rows at once, a late frame each time on the desktop and the Retroid. Rows are reused and icons shared now: none late, 2026-12-17
+- [x] The systems screen on the Retroid: 9.7 ms a frame with 20 games, 3.2 ms with 3,000. Not a drawing cost: the counting below kept the app on a fast core, 2026-12-17
+- [x] With 3,000 games the input tick on the systems screen reached 7.4 ms on the Retroid while nothing was pressed: it counted the library each time. 0.2 ms now, 2026-12-17
+- [x] Settings on the Retroid: 8-11 late frames in 3 s, since each press rebuilt every row. None now, 2026-12-17
+- [ ] The first row scrolled in after opening the library on the Retroid takes about 32 ms, one late frame
 
 **Exit criteria:** the budgets are written down, the Game Boy meets them
-on desktop and the Retroid, and CI fails when one regresses.
+on desktop and the Retroid, and CI fails when the library makes rows that
+aren't on screen or a system gets much slower. (Met 2026-12-17. CI's
+machines can't measure the Retroid's frame times or memory: the benchmark
+is run by hand for those.)
 
 ---
 

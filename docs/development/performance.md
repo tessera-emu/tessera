@@ -76,6 +76,19 @@ The columns:
   numbers aren't comparable across systems: Windows counts the graphics
   driver's memory in the process.
 
+## Checks in CI
+
+Two tests fail when something gets much slower, on every pull request:
+
+- `a_large_library_makes_only_the_rows_on_screen` (`crates/app/src/skin.rs`):
+  both built-in skins, as a grid and as a list, ask for no more than about a
+  screen of a 3,000-game library.
+- `no_system_got_much_slower` (`crates/loader/tests/speed.rs`): each
+  system's time for a frame of a made-up game, next to a fixed piece of work
+  timed on the same machine, since CI's machines differ. The limit is about
+  twice what it takes, so it catches a large drop, not a few percent: use
+  the benchmark for those. The log has the number on every run.
+
 ## Results
 
 ### 2026-12-12, on f3c00f1 plus the benchmark
@@ -304,6 +317,109 @@ The other phases match between the two builds. Both draw home (7.3 ms),
 the pause menu (5.5 ms) and settings (8.1 ms, 6-9 late frames) about 1 ms
 slower than the earlier run that day, so that's the device, not the code:
 compare builds run side by side.
+
+### 2026-12-17, the performance pass
+
+On cd1f251, the same desktop and Retroid, release builds before and after
+run the same way. What changed:
+
+- **The input tick counted the library.** On the systems screen and Home,
+  every tick (4 ms) went through all the games to count what Left and Right
+  can reach. The counts are now kept from when the screen was shown.
+- **Each card drew its own icon.** A game without a picture shows its
+  system's icon twice (once as its shadow), and Slint drew the SVG and made
+  a texture for each. Icons are now drawn once per size and color and
+  shared (`crates/app/src/icons.rs`, `Theme.drawn-at` in the skins). This
+  was most of a letter jump's cost on the desktop.
+- **The library reuses its rows.** It makes as many as fit on the screen,
+  plus one, and gives them other games as it scrolls, in place of making
+  each row that comes in. On the Retroid this took the last late frames out
+  of letter jumps.
+- **Settings rebuilt every row on each press.** It now changes only the
+  rows that differ (`skin::set_rows`).
+
+| Machine, games | | Before | After |
+|---|---|--:|--:|
+| Desktop, 3,000 | library, scrolling: draw p95 | 11.0 ms | 6.5 ms |
+| Desktop, 3,000 | library, letters: draw p95, late frames | 16.6 ms, 10 | 7.4 ms, 0 |
+| Desktop, 3,000 | systems, moving: tick p99 | 2.40 ms | 0.09 ms |
+| Desktop, 3,000 | home: tick p99 | 1.14 ms | 0.06 ms |
+| Desktop, 3,000 | settings: draw p95 | 2.6 ms | 1.8 ms |
+| Desktop, 3,000 | memory, over every phase | 432-453 MB | 429-437 MB |
+| Retroid, 3,000 | library, scrolling: draw p95 | 14.6 ms | 10.5 ms |
+| Retroid, 3,000 | library, letters: draw p95, late frames | 19.3 ms, 9 | 12.2 ms, 0 |
+| Retroid, 3,000 | systems, moving: tick p99 | 3.83 ms | 0.25 ms |
+| Retroid, 3,000 | home: tick p99 | 5.65 ms | 0.23 ms |
+| Retroid, 3,000 | settings: draw p95, late frames | 15.8 ms, 10 | 11.8 ms, 0 |
+| Retroid, 20 | settings: draw p95, late frames | 15.6 ms, 11 | 12.9 ms, 0 |
+| Retroid, 3,000 | memory, over every phase | 124-130 MB | 113-115 MB |
+
+**Draw times on the Retroid depend on the core.** Its processor has four
+slow cores, three fast ones and one faster still, and Android moves a thread
+with little to do to the slow ones. That's why the systems screen took 9.8
+ms a frame with 20 games and 3.5 ms with 3,000: the counting above kept the
+app busy enough for a fast core. Without it, 3,000 games take 9.7 ms too.
+Settings, the pause menu and the game itself are also mostly drawn on slow
+cores. So for menus, look at the late frames first; compare draw times only
+between builds with the same load.
+
+What's left: the first row scrolled in after opening the library on the
+Retroid takes about 32 ms, one late frame, with 20 games as with 3,000.
+
+Desktop, 20 games (first frame 0.5 s, library listed and read 0.6 s):
+
+| Phase | fps | Late | Draw p50 | p95 | p99 | Max | Game p50 | p99 | Tick p99 | Max | Memory |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| systems, still | 60.0 | 0 | 2.35 ms | 2.53 ms | 2.59 ms | 2.68 ms | - | - | 0.13 ms | 0.14 ms | 423 MB |
+| systems, moving | 60.0 | 0 | 2.31 ms | 2.75 ms | 3.37 ms | 4.29 ms | - | - | 0.09 ms | 0.09 ms | 423 MB |
+| library, scrolling | 60.8 | 0 | 3.91 ms | 4.64 ms | 4.97 ms | 10.18 ms | - | - | 0.07 ms | 0.11 ms | 425 MB |
+| library, letters | 60.0 | 0 | 3.92 ms | 4.50 ms | 4.91 ms | 4.98 ms | - | - | 0.08 ms | 0.08 ms | 425 MB |
+| settings | 61.7 | 0 | 1.38 ms | 1.75 ms | 2.12 ms | 2.33 ms | - | - | 0.18 ms | 0.27 ms | 425 MB |
+| playing | 60.1 | 0 | 0.95 ms | 1.08 ms | 1.30 ms | 1.88 ms | 0.80 ms | 0.98 ms | 0.07 ms | 0.09 ms | 424 MB |
+| pause menu | 61.7 | 0 | 1.08 ms | 1.45 ms | 1.89 ms | 1.90 ms | - | - | 0.09 ms | 0.11 ms | 425 MB |
+| home | 61.7 | 0 | 1.44 ms | 1.82 ms | 2.05 ms | 2.06 ms | - | - | 0.07 ms | 0.11 ms | 429 MB |
+
+Desktop, 3,000 games (first frame 0.5 s, library listed and read 4.7 s):
+
+| Phase | fps | Late | Draw p50 | p95 | p99 | Max | Game p50 | p99 | Tick p99 | Max | Memory |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| systems, still | 60.0 | 0 | 2.27 ms | 2.70 ms | 3.02 ms | 3.11 ms | - | - | 0.06 ms | 0.06 ms | 429 MB |
+| systems, moving | 60.0 | 0 | 2.24 ms | 2.69 ms | 2.96 ms | 4.45 ms | - | - | 0.09 ms | 0.11 ms | 430 MB |
+| library, scrolling | 60.8 | 0 | 4.92 ms | 6.46 ms | 6.75 ms | 7.09 ms | - | - | 0.09 ms | 0.22 ms | 432 MB |
+| library, letters | 60.0 | 0 | 4.97 ms | 7.39 ms | 7.87 ms | 8.47 ms | - | - | 0.11 ms | 0.12 ms | 432 MB |
+| settings | 61.7 | 0 | 1.43 ms | 1.78 ms | 1.98 ms | 2.69 ms | - | - | 0.19 ms | 0.34 ms | 432 MB |
+| playing | 60.1 | 0 | 0.94 ms | 1.05 ms | 1.22 ms | 1.66 ms | 0.79 ms | 0.98 ms | 0.05 ms | 0.10 ms | 429 MB |
+| pause menu | 61.7 | 0 | 1.20 ms | 1.53 ms | 2.03 ms | 2.09 ms | - | - | 0.10 ms | 0.57 ms | 430 MB |
+| home | 61.7 | 0 | 1.42 ms | 1.81 ms | 1.95 ms | 2.00 ms | - | - | 0.06 ms | 0.14 ms | 437 MB |
+
+Retroid Pocket 5, 20 games (first frame 0.3 s, library listed and read 0.3 s):
+
+| Phase | fps | Late | Draw p50 | p95 | p99 | Max | Game p50 | p99 | Tick p99 | Max | Memory |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| systems, still | 60.0 | 0 | 9.87 ms | 10.90 ms | 11.18 ms | 11.56 ms | - | - | 0.19 ms | 0.20 ms | 101 MB |
+| systems, moving | 60.3 | 0 | 9.86 ms | 11.01 ms | 12.28 ms | 13.16 ms | - | - | 0.22 ms | 10.10 ms | 101 MB |
+| library, scrolling | 60.0 | 1 | 5.46 ms | 6.76 ms | 7.35 ms | 31.72 ms | - | - | 0.15 ms | 0.27 ms | 103 MB |
+| library, letters | 60.3 | 0 | 5.49 ms | 6.31 ms | 6.81 ms | 6.86 ms | - | - | 0.13 ms | 3.31 ms | 103 MB |
+| settings | 60.3 | 0 | 8.31 ms | 12.88 ms | 15.05 ms | 15.95 ms | - | - | 0.87 ms | 1.08 ms | 102 MB |
+| playing | 60.1 | 0 | 4.99 ms | 5.60 ms | 5.87 ms | 6.19 ms | 4.63 ms | 5.47 ms | 0.24 ms | 0.30 ms | 103 MB |
+| pause menu | 60.3 | 0 | 6.18 ms | 9.48 ms | 11.33 ms | 12.06 ms | - | - | 0.24 ms | 0.25 ms | 103 MB |
+| home | 60.7 | 0 | 7.33 ms | 8.03 ms | 8.45 ms | 8.90 ms | - | - | 0.25 ms | 0.30 ms | 104 MB |
+
+Retroid Pocket 5, 3,000 games (first frame 0.3 s, library listed and read 0.5 s):
+
+| Phase | fps | Late | Draw p50 | p95 | p99 | Max | Game p50 | p99 | Tick p99 | Max | Memory |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| systems, still | 60.5 | 0 | 9.74 ms | 10.73 ms | 11.20 ms | 12.96 ms | - | - | 0.15 ms | 0.26 ms | 114 MB |
+| systems, moving | 60.3 | 0 | 10.05 ms | 11.46 ms | 12.81 ms | 19.48 ms | - | - | 0.25 ms | 11.14 ms | 115 MB |
+| library, scrolling | 60.0 | 1 | 6.99 ms | 10.50 ms | 11.63 ms | 33.29 ms | - | - | 0.15 ms | 0.25 ms | 113 MB |
+| library, letters | 60.0 | 0 | 7.05 ms | 12.16 ms | 12.70 ms | 13.18 ms | - | - | 0.14 ms | 3.29 ms | 113 MB |
+| settings | 60.0 | 0 | 8.36 ms | 11.79 ms | 13.81 ms | 16.29 ms | - | - | 1.19 ms | 1.48 ms | 113 MB |
+| playing | 60.0 | 0 | 4.99 ms | 5.53 ms | 5.73 ms | 6.49 ms | 4.64 ms | 5.28 ms | 0.24 ms | 0.37 ms | 114 MB |
+| pause menu | 60.7 | 0 | 6.38 ms | 8.64 ms | 10.64 ms | 11.38 ms | - | - | 0.25 ms | 0.25 ms | 113 MB |
+| home | 60.3 | 0 | 7.38 ms | 8.13 ms | 8.81 ms | 9.08 ms | - | - | 0.23 ms | 0.25 ms | 114 MB |
+
+The desktop took 4.7 s to read the 3,000 games in this run and 0.6 s in four
+more right after it; what held up the first isn't known.
 
 ## Memory on the desktop, 2026-12-16
 
