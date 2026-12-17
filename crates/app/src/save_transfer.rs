@@ -152,12 +152,13 @@ Usage:
   tessera import-saves <RetroArch saves folder> [--core <core>] [--replace-newer] [--dry-run]
   tessera export-saves <folder> --core <core> [--dry-run]
 
-Cores: Gambatte, SameBoy, mGBA, Gearboy. Export writes the saves of the
-games the core plays. Import finds the core from each save's folder
-(RetroArch sorts saves into a folder per core) or its clock file; --core is
-needed only when neither tells. Import never replaces a
-Tessera save that's newer than RetroArch's unless --replace-newer is given,
-and keeps the one it replaces as <game>.sav.bak.";
+Cores: Gambatte, SameBoy, mGBA, Gearboy (Game Boy); FCEUmm, Nestopia,
+Mesen, QuickNES (NES). Export writes the saves of the games the core
+plays. Import finds the core from each save's folder (RetroArch sorts saves
+into a folder per core) or its clock file; --core is needed only when
+neither tells. Import never replaces a Tessera save that's newer than
+RetroArch's unless --replace-newer is given, and keeps the one it replaces
+as <game>.sav.bak.";
 
 /// Read the arguments after the command's name: the folder, and how.
 pub fn parse(args: &[String]) -> Result<(PathBuf, Options)> {
@@ -661,6 +662,34 @@ mod tests {
         assert_eq!(report.summary("Imported"), "Imported 1 save; 1 skipped");
         let more = Report { moved: 2, kept: 1, ..Report::default() };
         assert_eq!(more.summary("Exported"), "Exported 2 saves; 1 newer kept");
+    }
+
+    #[test]
+    fn nes_saves_copy_both_ways_as_they_are() {
+        let s = setup();
+        let mut rom = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rom.resize(16 + 0x6000, 0);
+        std::fs::write(s.roms.join("Quest (USA).nes"), rom).unwrap();
+        let folders = DirFolders::new(vec![s.roms.clone()]);
+        let fceumm = s.retroarch.join("FCEUmm");
+        std::fs::create_dir_all(&fceumm).unwrap();
+        std::fs::write(fceumm.join("Quest (USA).srm"), vec![9; 0x2000]).unwrap();
+        let report = import(&folders, &s.paths, &DirSaveFolder(s.retroarch.clone()), &Options::default(), NOW).unwrap();
+        assert_eq!(report.moved, 1, "{report:?}");
+        assert_eq!(std::fs::read(s.paths.saves.join("Quest (USA).sav")).unwrap(), vec![9; 0x2000]);
+
+        let out = s.retroarch.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let opts = Options { core: Some("Nestopia"), ..Options::default() };
+        let report = export(&folders, &s.paths, &DirSaveFolder(out.clone()), &opts, NOW).unwrap();
+        assert_eq!(std::fs::read(out.join("Quest (USA).srm")).unwrap(), vec![9; 0x2000], "{report:?}");
+
+        // A Game Boy core doesn't play it.
+        std::fs::remove_file(out.join("Quest (USA).srm")).unwrap();
+        let opts = Options { core: Some("Gambatte"), ..opts };
+        let report = export(&folders, &s.paths, &DirSaveFolder(out.clone()), &opts, NOW).unwrap();
+        assert_eq!(report.moved, 0, "{report:?}");
+        assert!(!out.join("Quest (USA).srm").exists());
     }
 
     /// Make `path` an hour older than now.

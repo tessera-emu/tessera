@@ -52,9 +52,18 @@ pub static GAME_BOY_COLOR: GameSystem = GameSystem {
     folders: &["gbc", "gameboycolor", "nintendogameboycolor"],
 };
 
+pub static NES: GameSystem = GameSystem {
+    id: "nes",
+    name: "NES",
+    code: "NES",
+    maker: "Nintendo",
+    kind: SystemKind::Nes,
+    folders: &["nes", "famicom", "nintendoentertainmentsystem", "nintendonintendoentertainmentsystem"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 2] = [&GAME_BOY, &GAME_BOY_COLOR];
+pub static SYSTEMS: [&GameSystem; 3] = [&GAME_BOY, &GAME_BOY_COLOR, &NES];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {

@@ -3,6 +3,7 @@
 
 use tessera_core::CoreSave;
 use tessera_gb::retroarch as gb;
+use tessera_nes::retroarch as nes;
 
 use crate::SystemKind;
 
@@ -11,6 +12,7 @@ use crate::SystemKind;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Core {
     GameBoy(gb::Core),
+    Nes(nes::Core),
 }
 
 impl Core {
@@ -18,6 +20,7 @@ impl Core {
     pub fn name(self) -> &'static str {
         match self {
             Core::GameBoy(c) => c.name(),
+            Core::Nes(c) => c.name(),
         }
     }
 
@@ -42,6 +45,7 @@ impl Core {
     pub fn export(self, rom: Vec<u8>, sav: &[u8], now: u64) -> Result<(CoreSave, Vec<String>), String> {
         match self {
             Core::GameBoy(c) => gb::export(rom, sav, c, now),
+            Core::Nes(_) => Ok((nes::export(sav), Vec::new())),
         }
     }
 
@@ -50,6 +54,7 @@ impl Core {
     pub fn import(self, rom: Vec<u8>, save: &CoreSave, now: u64) -> Result<(Vec<u8>, Vec<String>), String> {
         match self {
             Core::GameBoy(c) => gb::import(rom, save, c, now),
+            Core::Nes(_) => Ok((nes::import(save), Vec::new())),
         }
     }
 }
@@ -60,6 +65,7 @@ impl SystemKind {
     pub fn cores(self) -> Vec<Core> {
         match self {
             SystemKind::GameBoy => gb::Core::ALL.into_iter().map(Core::GameBoy).collect(),
+            SystemKind::Nes => nes::Core::ALL.into_iter().map(Core::Nes).collect(),
         }
     }
 
@@ -72,6 +78,8 @@ impl SystemKind {
     pub fn cores_by_clock_size(self, size: usize) -> Vec<Core> {
         match self {
             SystemKind::GameBoy => gb::Core::by_clock_size(size).iter().copied().map(Core::GameBoy).collect(),
+            // No NES cartridge has a clock.
+            SystemKind::Nes => Vec::new(),
         }
     }
 }
