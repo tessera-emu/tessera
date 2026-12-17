@@ -76,7 +76,7 @@ jobs:
       - name: Install Slint and SDL3 build deps (Linux)
         if: needs.changes.outputs.code == 'true' && runner.os == 'Linux'
         # SDL3: package list from its README-linux.md (Ubuntu section),
-        # for the prototypes. Slint (crates/app): fontconfig.
+        # for the desktop app. Slint (crates/app): fontconfig.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -89,13 +89,13 @@ jobs:
             libfontconfig1-dev
       - name: Test portable crates
         if: needs.changes.outputs.code == 'true'
-        run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android
+        run: .github/scripts/annotate-on-failure.sh "Tests failed" cargo test --workspace --exclude tessera-desktop
       - name: Build desktop frontend
         if: needs.changes.outputs.code == 'true'
         run: .github/scripts/annotate-on-failure.sh "Desktop build failed" cargo build -p tessera-desktop
       - name: Clippy
         if: needs.changes.outputs.code == 'true'
-        run: .github/scripts/annotate-on-failure.sh "Clippy failed" cargo clippy --workspace --exclude tessera-proto-common --exclude tessera-proto-slint-spike --exclude tessera-proto-slint-vulkan --exclude tessera-proto-slint-android -- -D warnings
+        run: .github/scripts/annotate-on-failure.sh "Clippy failed" cargo clippy --workspace -- -D warnings
       - name: Icons match their SVG
         # The committed icons (assets/icons/<channel>/) are what
         # tessera-icons makes from assets/icons/tessera.svg. One runner is

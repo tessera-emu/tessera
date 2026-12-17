@@ -127,7 +127,7 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "model",
         label: "Hardware",
-        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game on the original, as if a Color game that also works there were put in one. Game Boy Color: every game on a Color, original games in the colors it picks for them (with cgb_boot.bin; else its default colors), over the screen palette. Super Game Boy: the adapter for the Super Nintendo, on which many original games have their own colors and a border; other games get its default colors. Changing it restarts the game.",
+        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game that works on one, Color games that also run there included. Game Boy Color: every game on a Color, original games in the colors it picks for them (with cgb_boot.bin; else its default colors), over the screen palette. Super Game Boy: the adapter for the Super Nintendo, on which many original games have their own colors and a border; other games get its default colors. Games made only for the Color always run on one. Changing it restarts the game.",
         kind: SettingKind::Choice(&[("auto", "Automatic"), ("dmg", "Original Game Boy"), ("cgb", "Game Boy Color"), ("sgb", "Super Game Boy")]),
         default: "auto",
     },
@@ -522,6 +522,12 @@ impl GameBoy {
         self.mem.load(rd, version, as_saved)?;
         self.cpu = cpu;
         self.frame_count = frame_count;
+        // Saved when such a game could be put in another Game Boy: it's
+        // stuck on its "only for Game Boy Color" screen, so start it over.
+        if !self.mem.color_hw && self.mem.cart.as_ref().is_some_and(|c| c.header.is_color_only()) {
+            self.reset();
+            return Ok(());
+        }
         self.update_colors();
         if let Some(sgb) = &mut self.mem.sgb {
             sgb.draw(self.sgb_border);
@@ -594,6 +600,22 @@ impl System for GameBoy {
         self.load(rd, true)
     }
 
+    fn diagnostics(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(cart) = self.cartridge() {
+            let h = &cart.header;
+            lines.push(format!("cart: {:?}, {}, {} ROM banks, {} KiB RAM", h.title, cart.mapper_name(), h.rom_banks, h.ram_bytes / 1024));
+        }
+        if !self.serial_output().is_empty() {
+            lines.push(format!("serial: {}", String::from_utf8_lossy(self.serial_output())));
+        }
+        lines.push(match self.cpu_error() {
+            Some(e) => format!("CPU LOCKED: {e:?}"),
+            None => "CPU still running".into(),
+        });
+        lines
+    }
+
     fn reset(&mut self) {
         // Power cycling keeps cartridge RAM (it's battery-backed), settings
         // and the boot ROM.
@@ -613,12 +635,14 @@ impl System for GameBoy {
         self.sgb_border = old.sgb_border;
         self.ram_cheats = old.ram_cheats;
         let color_game = cart.as_ref().is_some_and(|c| c.header.is_color());
-        let color_hw = match self.model {
+        // On anything else, a game only for the Color just says so.
+        let model = if cart.as_ref().is_some_and(|c| c.header.is_color_only()) { Model::Cgb } else { self.model };
+        let color_hw = match model {
             Model::Auto => color_game,
             Model::Dmg | Model::Sgb => false,
             Model::Cgb => true,
         };
-        let sgb = self.model == Model::Sgb;
+        let sgb = model == Model::Sgb;
         // An original Game Boy runs the DMG's boot ROM and a Color the
         // Color's (which puts an original game in DMG compatibility mode);
         // without one, a game starts as its boot ROM leaves things.
@@ -1154,6 +1178,28 @@ mod tests {
         gb.apply_setting("model", "auto").unwrap();
         assert!(gb.is_color());
         assert!(gb.apply_setting("model", "gba").is_err());
+    }
+
+    #[test]
+    fn games_only_for_the_color_run_on_one_whatever_the_model() {
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x143] = 0xC0;
+        let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()));
+        for model in ["dmg", "sgb", "auto"] {
+            gb.apply_setting("model", model).unwrap();
+            assert!(gb.is_color() && gb.mem.sgb.is_none(), "{model}");
+            assert_eq!(gb.cpu.regs.a, 0x11, "{model}");
+        }
+        // A state from before that was so holds only the game's refusal.
+        let mut old = GameBoy::new(None);
+        old.mem.cart = gb.mem.cart.clone();
+        old.start_without_boot_rom(false, false, false);
+        old.run_frame(&InputState::default());
+        let mut w = StateWriter::new();
+        old.save_state(&mut w);
+        gb.load_state(&mut StateReader::new(&w.into_bytes())).unwrap();
+        assert!(gb.is_color());
+        assert_eq!(gb.cpu.regs.a, 0x11, "started over");
     }
 
     #[test]

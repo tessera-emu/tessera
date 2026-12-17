@@ -4,8 +4,8 @@
 //! wgpu doesn't (a second graphics queue for raw Vulkan renderers, and
 //! `VK_EXT_fragment_shader_interlock` where the GPU has it). wgpu wraps the
 //! device, and the app hands it to Slint, so the UI, the game pass and raw
-//! renderers all share one device. Proven in `prototypes/slint-vulkan`
-//! (desktop) and `prototypes/slint-android`; see `docs/research/gui-evaluation.md`.
+//! renderers all share one device. Proven in two prototypes
+//! first, for desktop and Android; see `docs/research/gui-evaluation.md`.
 
 use std::ffi::CStr;
 use std::sync::{Arc, Mutex};

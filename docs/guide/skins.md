@@ -222,7 +222,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `search-result` | `int` | no | The search result in focus, an index into `games`, or -1 while the keys (or the system's keyboard) have it. Up from the top row of keys moves into the results; Left and Right move, A plays, Down or B goes back. |
 | `search-first` | `int` | no | The first result the search screen's row shows: 0 until `search-result` passes the last card, then it scrolls to keep it in view. Tessera counts 7 cards, 4 on 4:3. |
 | `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. LB / RB step through All systems and each system the library holds. |
-| `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android after a touch, Tessera's after a button press and elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
+| `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android when the search was opened by touch or its field is typed in, Tessera's after a button press and elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
 | `movie` | `string` | no | Over the game while it's recorded or a recording plays: "Recording 0:12" or "Playing back 0:12 / 2:10", else "". |
 | `movie-recording` | `bool` | no | It's being recorded, rather than played back. |
 | `text-title` | `string` | no | While `screen` is 7: what's being typed, "Cheat code" and then "Name". `search`, `search-key` and `system-keyboard` work as on the search screen, with `+` for key 29 and `=` for key 39. Without this property cheats can be turned on and off, but not added. |
@@ -271,7 +271,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `search-done()` | no | The search field lost the focus or the user pressed Enter in it: ends the search, keeping the text. |
 | `settings-clicked()` | no | The skin's settings control was tapped or clicked: opens the settings from the library, as Start (or Guide, or S on a keyboard) does. |
 | `settings-page-clicked(int)` | no | A settings page was chosen. |
-| `settings-row-clicked(int)` | no | A setting was tapped or clicked: selects it. |
+| `settings-row-clicked(int)` | no | A setting was tapped or clicked: selects it, and does what A does on rows that open or do something (a second tap, where X does something too). |
 | `settings-step(int, bool)` | no | Change row `int` of `settings-rows` a step forward (`true`) or back. |
 | `settings-back-clicked()` | no | Leave the settings, back to where they were opened from (as B does). |
 

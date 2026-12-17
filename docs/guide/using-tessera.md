@@ -96,4 +96,7 @@ game_data = 'D:\Sync\tessera'
 ```
 
 Game folders are used alongside any given on the command line. The
-library follows changes to them while the app runs.
+library follows changes to them while the app runs. They're searched two
+levels deep, and two more inside a folder named for a system as
+[ES-DE](https://es-de.org) names them (`gb`, `gbc`). A `bios` folder beside
+those is searched for firmware without being added.

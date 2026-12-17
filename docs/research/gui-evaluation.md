@@ -61,8 +61,8 @@ three screens with the same design. Measured on Windows 11 with a GTX
 1070, a 19-game Game Boy library, and a release build.
 `TESSERA_PROTO_DEMO=1` ran a scripted walk-through, which is how the
 numbers and screenshots were taken. Once Slint was chosen, these two were
-not kept; the two Slint spikes below (in `prototypes/`, not built in CI)
-are.
+not kept. The two Slint spikes below were in `prototypes/`, deleted once
+the Game Boy was finished; commit `b063fc0` is the last with them.
 
 | | egui 0.36 + egui-ash-renderer 0.13 | Slint 1.19 (winit + FemtoVG) |
 |---|---|---|

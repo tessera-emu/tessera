@@ -215,28 +215,36 @@ public class TesseraActivity extends NativeActivity {
     }
 
     /** Every file in the game folders and in folders below them, down to
-     *  `depth` levels: one "name\tfolder\turi\tsize\tmodified\n" line each,
-     *  where folder is the name of the folder it's in (empty directly in a
-     *  game folder) and modified is in milliseconds since 1970 (0 if the
-     *  provider doesn't say; so is an unknown size). A
+     *  `depth` levels, and as many again below a system's folder: one
+     *  "name\tfolder\turi\tsize\tmodified\n" line each, where modified is in
+     *  milliseconds since 1970 (0 if the provider doesn't say; so is an
+     *  unknown size). `folder` is the system's folder or `bios` folder it's
+     *  in, however deep, or else the folder it's directly in (empty for a
+     *  game folder itself), as Rust's `FoundFile::folder` has it. A
      *  file reached through two picked folders (one inside the other) is
      *  listed once. Folders whose name, as `folderKey` has it, is one of
-     *  `skip` (newline-separated) hold another system's games: not listed. */
-    public String listFiles(int depth, String skip) {
+     *  `skip` (newline-separated) hold another system's games: not listed.
+     *  Those in `systems` are the folders of the systems Tessera plays. */
+    public String listFiles(int depth, String skip, String systems) {
         StringBuilder out = new StringBuilder();
         Set<String> seen = new HashSet<>();
         Set<String> skipped = new HashSet<>(Arrays.asList(skip.split("\n")));
+        Set<String> named = new HashSet<>(Arrays.asList(systems.split("\n")));
         for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
             Uri tree = p.getUri();
             if (p.isReadPermission() && DocumentsContract.isTreeUri(tree)) {
-                walk(tree, DocumentsContract.getTreeDocumentId(tree), "", depth, seen, skipped, out);
+                walk(tree, DocumentsContract.getTreeDocumentId(tree), "", depth, depth, seen, skipped, named, out);
             }
         }
         return out.toString();
     }
 
-    private void walk(Uri tree, String dir, String dirName, int depth, Set<String> seen,
-            Set<String> skipped, StringBuilder out) {
+    /** List `dir`, in `folder` as listFiles has it, and `depth` more levels
+     *  below; below a system's folder, `fresh` levels. */
+    private void walk(Uri tree, String dir, String folder, int depth, int fresh, Set<String> seen,
+            Set<String> skipped, Set<String> named, StringBuilder out) {
+        boolean firmware = folderKey(folder).equals("bios");
+        boolean inSystem = named.contains(folderKey(folder));
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir);
         String[] columns = {
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
@@ -256,11 +264,16 @@ public class TesseraActivity extends NativeActivity {
                     continue;
                 }
                 if (Document.MIME_TYPE_DIR.equals(mime)) {
-                    if (depth > 0 && !skipped.contains(folderKey(name))) {
-                        walk(tree, id, name, depth - 1, seen, skipped, out);
+                    String key = folderKey(name);
+                    if (depth <= 0 || skipped.contains(key)) {
+                        continue;
                     }
+                    boolean system = !firmware && named.contains(key);
+                    String inside = firmware || (inSystem && !system) ? folder : name;
+                    int below = system && !inSystem ? fresh : depth - 1;
+                    walk(tree, id, inside, below, fresh, seen, skipped, named, out);
                 } else {
-                    out.append(name).append('\t').append(dirName).append('\t')
+                    out.append(name).append('\t').append(folder).append('\t')
                             .append(DocumentsContract.buildDocumentUriUsingTree(tree, id))
                             .append('\t').append(c.isNull(3) ? 0 : c.getLong(3))
                             .append('\t').append(c.isNull(4) ? 0 : c.getLong(4)).append('\n');
@@ -334,7 +347,7 @@ public class TesseraActivity extends NativeActivity {
     public String listSaveFolder(String tree) {
         StringBuilder out = new StringBuilder();
         Uri uri = Uri.parse(tree);
-        walk(uri, DocumentsContract.getTreeDocumentId(uri), "", 1, new HashSet<>(), new HashSet<>(), out);
+        walk(uri, DocumentsContract.getTreeDocumentId(uri), "", 1, 1, new HashSet<>(), new HashSet<>(), new HashSet<>(), out);
         return out.toString();
     }
 

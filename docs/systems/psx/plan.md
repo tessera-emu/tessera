@@ -54,11 +54,12 @@ Each step ends with something that can be checked, and is its own pull
 request or a few.
 
 ### 0. Groundwork
-- [ ] [PR #66](https://github.com/tessera-emu/tessera/pull/66) merged
-- [ ] The shared-code fixes from PR #48 brought over without the NES itself:
+- [x] [PR #66](https://github.com/tessera-emu/tessera/pull/66) merged
+- [x] The shared-code fixes from PR #48 brought over without the NES itself
+  ([PR #74](https://github.com/tessera-emu/tessera/pull/74)):
   systems keyed by id, the Open dialog's extensions from the loader, save
   transfer and `headless` no longer Game Boy only
-- [ ] `Identity` without Game Boy fields
+- [x] `Identity` without Game Boy fields (PR #74)
 - [ ] Random-access file reading in the loader (the library hashes whole files
   today, and zip entries stop at 512 MiB), including Android's picked folders
 - [ ] `.cue`/`.bin` and `.chd` readers. The [`chd`](https://github.com/SnowflakePowered/chd-rs)

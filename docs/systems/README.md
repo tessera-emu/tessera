@@ -4,7 +4,7 @@ Every system Tessera may cover, keyed by its ES-DE folder name.
 
 **Folders follow ES-DE.** The ROM folder for a system is the folder name ES-DE
 creates for it (`ROMs/<folder>`), even for systems Tessera doesn't run yet. The
-library already reads ES-DE folders (`crates/app/src/library.rs`), so one ROM
+library already reads ES-DE folders (`crates/loader/src/systems.rs`), so one ROM
 tree serves both apps. A system's ID in Tessera (config keys, `bios/<id>/`)
 uses the same name: `gb` today, which runs `gbc` games too.
 

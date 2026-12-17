@@ -44,7 +44,7 @@ impl Game {
         Game {
             name: e.name.clone(),
             title: e.title.clone(),
-            system: e.system.into(),
+            system: e.system_name().into(),
             from: GameFrom::Library(e.location.clone()),
         }
     }
@@ -76,12 +76,17 @@ pub struct Link {
     partner: Option<(Option<u32>, String)>,
 }
 
+/// What plays the game being played, if two of it can be linked.
+fn linkable(st: &State) -> Option<SystemKind> {
+    let id = st.session.as_ref()?.info().id;
+    SystemKind::ALL
+        .into_iter()
+        .find(|k| k.links() && k.info().id == id)
+}
+
 /// Whether the game being played can be linked: its system has a cable.
 pub fn can_link(st: &State) -> bool {
-    let id = st.session.as_ref().map(|s| s.info().id);
-    SystemKind::ALL
-        .iter()
-        .any(|k| k.links() && Some(k.info().id) == id)
+    linkable(st).is_some()
 }
 
 pub fn is_linked(st: &State) -> bool {
@@ -183,10 +188,8 @@ pub const ROWS: usize = 3;
 /// The games to pick from: those looked for, or else the same game, the
 /// ones the second player played last, and those named like it.
 fn games(st: &State) -> Vec<Entry> {
-    let on_a_system = |e: &&Entry| {
-        SystemKind::ALL.iter().any(|k| k.links())
-            && matches!(e.system, "Game Boy" | "Game Boy Color")
-    };
+    let kind = linkable(st);
+    let on_a_system = |e: &&Entry| e.system.is_some_and(|s| Some(s.kind) == kind);
     let here = match st.game.as_ref().map(|g| &g.from) {
         Some(GameFrom::Library(l)) => l.as_str(),
         _ => "",
@@ -247,7 +250,7 @@ pub fn game_rows(st: &State) -> (Vec<Value>, String) {
     rows.extend(
         found
             .iter()
-            .map(|e| skin::setting_row(&e.title, system_code(e.system), false)),
+            .map(|e| skin::setting_row(&e.title, e.system.map_or("", |s| s.code), false)),
     );
     let help = match st.settings_item {
         0 => "Looks in the whole library. The games listed are the ones they played last, and those named like yours.".into(),
@@ -404,6 +407,8 @@ fn hand_out(st: &mut State) {
 
 /// Map the second player's buttons as they have them, for what they hold.
 fn map(st: &mut State) {
+    // What was pressed on the last thing they held isn't any more.
+    st.link.input = InputState::default();
     let (Some(held), Some(s)) = (st.link.held, &st.session) else {
         st.link.mapper = None;
         return;
@@ -442,21 +447,26 @@ pub fn held_name(st: &State) -> String {
 
 /// The next thing for the second player to hold.
 pub fn step_held(st: &mut State, forward: bool) {
-    let all = choices(st);
-    if all.is_empty() {
-        return;
-    }
-    let at = all
-        .iter()
-        .position(|c| Some(*c) == st.link.held)
-        .unwrap_or(0);
-    let step = if forward { 1 } else { all.len() - 1 };
-    st.link.held = Some(all[(at + step) % all.len()]);
+    st.link.held = next_held(&choices(st), st.link.held, forward);
     map(st);
 }
 
-/// Note the controllers there are now, and the one used last.
-pub fn note_pads(st: &mut State, frame: &InputFrame) {
+/// What comes after `held`: each choice, then nothing, which leaves them all
+/// to the first player.
+fn next_held(choices: &[Held], held: Option<Held>, forward: bool) -> Option<Held> {
+    let at = choices
+        .iter()
+        .position(|c| Some(*c) == held)
+        .unwrap_or(choices.len());
+    let n = choices.len() + 1;
+    let next = (at + if forward { 1 } else { n - 1 }) % n;
+    choices.get(next).copied()
+}
+
+/// Note the controllers there are now, and the one used last. Whether that
+/// changed the linked players' controllers.
+pub fn note_pads(st: &mut State, frame: &InputFrame) -> bool {
+    let mut changed = false;
     if !frame
         .pads
         .iter()
@@ -466,11 +476,13 @@ pub fn note_pads(st: &mut State, frame: &InputFrame) {
         st.pads = frame.pads.iter().map(|p| (p.id, p.name.clone())).collect();
         if is_linked(st) {
             hand_out(st);
+            changed = true;
         }
     }
     if let Some(p) = frame.pads.iter().rev().find(|p| !p.codes.is_empty()) {
         st.last_pad = Some(p.id);
     }
+    changed
 }
 
 /// Take the second player's input out of the frame: their buttons go to
@@ -519,4 +531,23 @@ pub fn split(st: &mut State, frame: &InputFrame) -> (InputFrame, bool) {
     }
     st.link.input = theirs;
     (mine, menu)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_second_player_can_hand_back_what_they_hold() {
+        // Only a keyboard: theirs, then the first player's again.
+        let keys = Some(Held::Keyboard);
+        assert_eq!(next_held(&[Held::Keyboard], None, true), keys);
+        assert_eq!(next_held(&[Held::Keyboard], keys, true), None);
+        let all = [Held::Pad(3), Held::Keyboard];
+        assert_eq!(next_held(&all, Some(Held::Pad(3)), true), keys);
+        assert_eq!(next_held(&all, None, false), keys);
+        // One that's gone, and nothing at all.
+        assert_eq!(next_held(&all, Some(Held::Pad(9)), true), Some(Held::Pad(3)));
+        assert_eq!(next_held(&[], None, true), None);
+    }
 }

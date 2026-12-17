@@ -100,10 +100,10 @@ can be left out only where the system has nothing to offer.
 - [ ] **`run_frame_with`:** only if more than one can play: the same frame,
   with an `InputState` for each player. `machine` and `machine_mut` are for
   two machines joined by a cable (`systems/gb/src/link.rs`).
-- [ ] **`reset`:** as if the power were switched off and on. The trait has
-  no soft reset yet. If the console has a Reset button that keeps memory
-  (the NES's does), put it on the system's own type, and list it as missing
-  in the pull request: the pause menu can't offer it until the trait does.
+- [ ] **`reset`, `soft_reset`:** `reset` is as if the power were switched
+  off and on. `soft_reset` is the console's Reset button, where it has one
+  that keeps memory (the NES's does); without one, leave it out and it's
+  `reset`. The pause menu's Reset calls `soft_reset`.
 - [ ] **`battery_save`, `load_battery_save`:** what the cartridge or memory
   card keeps.
   - **Format:** use the layout other emulators use for that system, so saves
@@ -127,45 +127,38 @@ can be left out only where the system has nothing to offer.
     hardware allows, games should run without it.
   - **Never** bundled.
 - [ ] **`rumble`:** if the system's controllers or cartridges had it.
+- [ ] **`diagnostics`:** a few lines on the machine for a developer (its
+  cartridge, whether its CPU has locked up, what it wrote to a serial port).
+  The `headless` example prints them.
 
 ## Wiring it into the app
 
 These are the few places that list systems. Most are one line each.
 
-- [ ] **One name for the system, the same everywhere:** the app knows a
-  system by the name it shows, not by its id. `SystemKind::label()`, the
-  system `identify` reports, the `SYSTEMS` row and the skin tokens are
-  compared as plain strings, so they must match exactly. Pick one name
-  ("NES", say, not "NES" in one place and "Nintendo Entertainment System"
-  in another) and use it in all four. Keying systems by id is planned for
-  when the next system lands for real.
+- [ ] **`crates/loader/src/systems.rs`:** a `GameSystem` for each system the
+  library sorts games under, and its place in `SYSTEMS`. One `SystemKind`
+  can have several: the Game Boy crate plays Game Boy and Game Boy Color.
+  - `id`: its ES-DE folder name, which the app and its files know it by
+  - `name`: what people see (for the Game Boy, No-Intro's "Game Boy"
+    without "Nintendo - "), the short `code` on badges, and the `maker`
+  - `folders`: its ES-DE folder names (`genesis` beside `megadrive`) and
+    common spellings, as `folder_key` has them
 - [ ] **`crates/loader/src/lib.rs`:**
-  - a `SystemKind` variant, with its `info`, `label`, `bios_files` and
-    `settings`
-  - its file extensions in `from_file_name`
+  - a `SystemKind` variant, with its `info`, `label`, `main_system`,
+    `bios_files` and `settings`
+  - its file extensions in `extensions`. The library and the desktop's Open
+    dialog take them from there.
   - `identify`: the header's title, which of its systems a game is for
     (Game Boy or Game Boy Color), and hashes of exactly the bytes No-Intro
     or Redump hash. For the NES, that means without the iNES header. That's
-    what matches games to DAT files. `Identity`'s `color` and
-    `header_title` are Game Boy fields: leave them `false` and empty where
-    they don't apply.
-  - `load`: build the system from the game. Its title comes from the
-    header; where the header has none (the NES's), use the file name
-    without its tags, as the library's `clean_title` does.
-- [ ] **`frontends/desktop/src/main.rs`:** the Open dialog's file types,
-  which are a list of their own (`"gb", "gbc", "zip"`) until the loader
-  provides them.
-- [ ] **`crates/loader/examples/headless.rs`:** a part that builds the
-  system. The example builds each system's own type, so it only runs games
-  whose system it knows.
-- [ ] **`crates/app/src/library.rs`:**
-  - a row in `SYSTEMS`: the system's name (see above; for the Game Boy,
-    No-Intro's "Game Boy" without "Nintendo - "), the short code on
-    badges, the maker, and the ES-DE folder name
-  - its ES-DE folder names (and common variants: `genesis` beside
-    `megadrive`) in `folder_system`
-  - its names taken out of `OTHER_SYSTEMS`, the folders the library skips; a
-    test checks the two lists don't overlap
+    what matches games to DAT files. Leave `header_title` empty where the
+    header has no title; `also` is for a game made for a newer system too,
+    as many Game Boy games are for the Game Boy Color.
+  - `load`: build the system from the game. Where its header has no title
+    (the NES's), leave it empty and the file's name is used.
+- [ ] **`crates/app/src/library.rs`:** its folder names taken out of
+  `OTHER_SYSTEMS`, the folders the library skips. A test checks the two
+  lists don't overlap.
 - [ ] **Icons:**
   - **Files:** `crates/app/systems/consoles/<id>.svg` and
     `controllers/<id>.svg`. Several are already there.
@@ -173,13 +166,12 @@ These are the few places that list systems. Most are one line each.
     `SYSTEMS` order.
 - [ ] **`crates/app/skins/tokens.slint`:** the same system in
   `system-code`, `system-maker`, `system-icon` and `system-hue`, so skins
-  show it.
-- [ ] **Saves:** each of the system's RetroArch cores, in the
-  import-saves and export-saves commands (`crates/app/src/save_transfer.rs`,
-  with the Game Boy's conversions in `systems/gb/src/retroarch.rs`). Where
-  a core's files differ from Tessera's, add the conversion and say in the
-  system's `saves.md` what carries over. The commands handle only the Game
-  Boy today, so the first new system adds the choice between systems.
+  show it. A test checks them against `SYSTEMS`.
+- [ ] **Saves:** each of the system's RetroArch cores, in
+  `crates/loader/src/saves.rs`, which import and export use. The conversions
+  are the system crate's (the Game Boy's are in `systems/gb/src/retroarch.rs`).
+  Where a core's files differ from Tessera's, say in the system's `saves.md`
+  what carries over.
 - [ ] **Docs,** to [the standard](../README.md):
   - its folder, `docs/systems/<id>/`, copied from
     [the templates](_template/): a README, and the others as they apply.

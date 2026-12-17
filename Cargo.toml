@@ -13,11 +13,6 @@ members = [
     "frontends/desktop",
     "frontends/android",
     "tools/icons",
-    # Phase 3 GUI toolkit prototypes. Not built in CI.
-    "prototypes/common",
-    "prototypes/slint-spike",
-    "prototypes/slint-vulkan",
-    "prototypes/slint-android",
 ]
 default-members = ["frontends/desktop"]
 # Patched third-party crates, used through [patch.crates-io] below.
@@ -58,8 +53,7 @@ dirs = "7"
 tempfile = "3"
 
 [patch.crates-io]
-# Slint's Android backend plus a raw input hook (frontends/android and the
-# Android spike); see
+# Slint's Android backend plus a raw input hook (frontends/android); see
 # vendor/i-slint-backend-android-activity/TESSERA-PATCH.md.
 i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
 # Slint's interpreter without the compiler state it keeps for editors, see

@@ -57,7 +57,7 @@ Requirements: Rust (stable), a C toolchain and CMake (SDL3 is built from
 source and linked statically), and a Vulkan driver.
 
 ```sh
-cargo run -- path/to/games  # the library: games in the folder and two levels below it
+cargo run -- path/to/games  # the library: games in the folder and below it
 cargo test --workspace --exclude tessera-desktop
 ```
 
