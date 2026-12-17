@@ -1,10 +1,9 @@
-//! Turns SDL keyboard and gamepad state into the input codes the session's
-//! `InputMapper` understands: `"Key:<SDL scancode name>"` and `"Pad:<name>"`.
+//! Turns SDL gamepad state into the input codes the session's `InputMapper`
+//! understands: `"Pad:<name>"`.
 
 use sdl3::GamepadSubsystem;
 use sdl3::gamepad::{Axis, Button as Pad, Gamepad};
 use sdl3::joystick::JoystickId;
-use sdl3::keyboard::KeyboardState;
 
 /// Triggers count as pressed past this point (0..1).
 const TRIGGER_THRESHOLD: f32 = 0.5;
@@ -29,21 +28,15 @@ const PAD_CODES: &[(Pad, &str)] = &[
 
 pub struct SdlInput {
     subsystem: GamepadSubsystem,
-    pads: Vec<Gamepad>,
+    /// Those open, each with a number of its own.
+    pads: Vec<(i32, Gamepad)>,
+    next: i32,
     last_rumble: f32,
-}
-
-/// Analog values read alongside the digital codes.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Analog {
-    pub left_stick: (f32, f32),
-    pub right_stick: (f32, f32),
-    pub triggers: (f32, f32),
 }
 
 impl SdlInput {
     pub fn new(subsystem: GamepadSubsystem) -> Self {
-        Self { subsystem, pads: Vec::new(), last_rumble: 0.0 }
+        Self { subsystem, pads: Vec::new(), next: 1, last_rumble: 0.0 }
     }
 
     /// Open a gamepad that was plugged in. Returns its name.
@@ -52,7 +45,8 @@ impl SdlInput {
             Ok(pad) => {
                 let name = pad.name().unwrap_or_else(|| "Controller".into());
                 log::info!("gamepad connected: {name}");
-                self.pads.push(pad);
+                self.pads.push((self.next, pad));
+                self.next += 1;
                 Some(name)
             }
             Err(e) => {
@@ -64,13 +58,13 @@ impl SdlInput {
 
     /// The names of the gamepads open now.
     pub fn names(&self) -> Vec<String> {
-        self.pads.iter().map(|p| p.name().unwrap_or_else(|| "Controller".into())).collect()
+        self.pads.iter().map(|(_, p)| pad_name(p)).collect()
     }
 
     /// Close a gamepad that was unplugged. Returns its name.
     pub fn gamepad_removed(&mut self, id: JoystickId) -> Option<String> {
-        let i = self.pads.iter().position(|p| p.id().ok() == Some(id))?;
-        let name = self.pads.remove(i).name().unwrap_or_else(|| "Controller".into());
+        let i = self.pads.iter().position(|(_, p)| p.id().ok() == Some(id))?;
+        let name = pad_name(&self.pads.remove(i).1);
         log::info!("gamepad disconnected: {name}");
         Some(name)
     }
@@ -84,31 +78,39 @@ impl SdlInput {
         }
         self.last_rumble = strength;
         let level = (strength.clamp(0.0, 1.0) * u16::MAX as f32) as u16;
-        for pad in &mut self.pads {
+        for (_, pad) in &mut self.pads {
             let _ = pad.set_rumble(level, level, 100);
         }
     }
 
-    /// Codes for everything currently held, plus analog positions. All
-    /// connected gamepads are merged (per-port assignment comes with the GUI).
-    pub fn poll(&self, keys: &KeyboardState) -> (Vec<String>, Analog) {
-        let mut codes: Vec<String> = keys.pressed_scancodes().map(|sc| format!("Key:{}", sc.name())).collect();
-        let mut analog = Analog::default();
-        for pad in &self.pads {
-            codes.extend(PAD_CODES.iter().filter(|(b, _)| pad.button(*b)).map(|(_, c)| c.to_string()));
+    /// What each connected gamepad holds.
+    pub fn poll(&self) -> Vec<tessera_app::Pad> {
+        let held = |(id, pad): &(i32, Gamepad)| {
             let axis = |a| pad.axis(a) as f32 / i16::MAX as f32;
-            analog.left_stick = (axis(Axis::LeftX), axis(Axis::LeftY));
-            analog.right_stick = (axis(Axis::RightX), axis(Axis::RightY));
-            analog.triggers = (axis(Axis::TriggerLeft), axis(Axis::TriggerRight));
-            if analog.triggers.0 > TRIGGER_THRESHOLD {
+            let triggers = (axis(Axis::TriggerLeft), axis(Axis::TriggerRight));
+            let mut codes: Vec<String> =
+                PAD_CODES.iter().filter(|(b, _)| pad.button(*b)).map(|(_, c)| c.to_string()).collect();
+            if triggers.0 > TRIGGER_THRESHOLD {
                 codes.push("Pad:LeftTrigger".into());
             }
-            if analog.triggers.1 > TRIGGER_THRESHOLD {
+            if triggers.1 > TRIGGER_THRESHOLD {
                 codes.push("Pad:RightTrigger".into());
             }
-        }
-        (codes, analog)
+            tessera_app::Pad {
+                id: *id,
+                name: pad_name(pad),
+                codes,
+                left_stick: (axis(Axis::LeftX), axis(Axis::LeftY)),
+                right_stick: (axis(Axis::RightX), axis(Axis::RightY)),
+                triggers,
+            }
+        };
+        self.pads.iter().map(held).collect()
     }
+}
+
+fn pad_name(pad: &Gamepad) -> String {
+    pad.name().unwrap_or_else(|| "Controller".into())
 }
 
 #[cfg(test)]

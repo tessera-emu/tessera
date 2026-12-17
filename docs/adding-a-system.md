@@ -94,6 +94,9 @@ can be left out only where the system has nothing to offer.
     The Game Boy's leaves it out, and the next frame draws it again. Leaving
     it out keeps states small, which matters because rewind keeps many: the
     NES experiment's state was 260 KB, 240 KB of it the picture.
+- [ ] **`run_frame_with`:** only if more than one can play: the same frame,
+  with an `InputState` for each player. `machine` and `machine_mut` are for
+  two machines joined by a cable (`systems/gb/src/link.rs`).
 - [ ] **`reset`:** as if the power were switched off and on. The trait has
   no soft reset yet. If the console has a Reset button that keeps memory
   (the NES's does), put it on the system's own type, and list it as missing
@@ -106,7 +109,7 @@ can be left out only where the system has nothing to offer.
     emulators append data), and say clearly when one is too short.
 - [ ] **`memory_regions`, `read_memory`, `write_memory`:** the system's
   memory, named, with reads that change nothing.
-  - **Who uses them:** cheats, the debugger and RetroAchievements.
+  - **Who uses them:** cheats and RetroAchievements.
   - **Naming:** follow how the system's cheat formats and RetroAchievements
     address memory.
 - [ ] **`settings`, `apply_setting`:** the system's own options. Settings
@@ -230,6 +233,11 @@ the Library skin:
     load the state, run the same frames again, and get the same frame and
     sound.
   - **Rewind:** the same, through rewind.
+  - **Recordings:**
+    `cargo run --release -p tessera-session --example replay -- <games>`
+    records random play of each game and compares two playbacks, frame by
+    frame. If the system has a clock that catches up when a state loads,
+    implement `load_state_as_saved` too, which must not.
 - [ ] **Headless run:**
   `cargo run --release -p tessera-loader --example headless -- <game> 3000`
   reports the speed and whether the CPU locked up, once the example knows

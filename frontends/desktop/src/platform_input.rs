@@ -144,7 +144,9 @@ impl InputSource for DesktopInput {
                 _ => {}
             }
         }
-        let (pad_codes, analog) = self.pads.poll(&self.events.keyboard_state());
+        let pads = self.pads.poll();
+        // The last one's sticks count for them all.
+        let analog = pads.last().cloned().unwrap_or_default();
         let mut keys = self.keys.borrow_mut();
         let pressed = std::mem::take(&mut keys.pressed);
         let dropped = std::mem::take(&mut keys.dropped);
@@ -157,11 +159,7 @@ impl InputSource for DesktopInput {
         InputFrame {
             // SDL's keyboard state is empty without an SDL window; keys come
             // from winit.
-            codes: pad_codes
-                .into_iter()
-                .filter(|c| !c.starts_with("Key:"))
-                .chain(key_codes)
-                .collect(),
+            codes: pads.iter().flat_map(|p| p.codes.iter().cloned()).chain(key_codes).collect(),
             left_stick: analog.left_stick,
             right_stick: analog.right_stick,
             triggers: analog.triggers,
@@ -169,6 +167,7 @@ impl InputSource for DesktopInput {
             connected: std::mem::take(&mut self.connected),
             disconnected: std::mem::take(&mut self.disconnected),
             controllers: self.pads.names(),
+            pads,
             touches,
             touch_began,
         }

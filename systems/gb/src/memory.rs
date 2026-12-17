@@ -75,6 +75,10 @@ pub(crate) struct Memory {
     pub serial_out: Vec<u8>,
     /// Bits left in a serial transfer on the internal clock (0: none).
     serial_bits: u8,
+    /// A cable joins it to another Game Boy ([`crate::Linked`], which
+    /// carries the bits): clock edges wait in `link_edges` for it.
+    pub linked: bool,
+    pub link_edges: u32,
     /// Total T-cycles elapsed; mirrors the scheduler's clock.
     pub cycle: u64,
     /// Boot ROM overlaid on the cartridge until the game writes 0xFF50: the
@@ -116,6 +120,8 @@ impl Memory {
             sgb: None,
             serial_out: Vec::new(),
             serial_bits: 0,
+            linked: false,
+            link_edges: 0,
             cycle: 0,
             boot_rom: None,
             boot_mapped: false,
@@ -317,18 +323,54 @@ impl Memory {
     /// (Mooneye's `boot_sclk_align`).
     fn serial_clock(&mut self) {
         let (slow, fast) = self.timer.take_serial_edges();
-        if self.serial_bits == 0 {
+        // One waiting for another's clock doesn't run on its own.
+        if self.serial_bits == 0 || self.io[0x02] & 0x01 == 0 {
             return;
         }
         let edges = if self.cgb && self.io[0x02] & 0x02 != 0 { fast } else { slow };
+        if self.linked {
+            self.link_edges += edges;
+            return;
+        }
         for _ in 0..edges {
-            self.io[0x01] = self.io[0x01] << 1 | 1;
-            self.serial_bits -= 1;
+            self.link_shift(true);
+        }
+    }
+
+    /// The bit next out of the serial port.
+    pub fn link_out(&self) -> bool {
+        self.io[0x01] & 0x80 != 0
+    }
+
+    /// What the other Game Boy reads when it gives the clock: the bit next
+    /// out, or 0 with no transfer waiting for a clock (as in SameBoy).
+    pub fn link_answer(&self) -> bool {
+        self.io[0x02] & 0x81 == 0x80 && self.link_out()
+    }
+
+    /// Shift a bit in, on this Game Boy's own clock. The eighth ends the
+    /// transfer.
+    pub fn link_shift(&mut self, bit: bool) {
+        if self.serial_bits == 0 {
+            return;
+        }
+        self.io[0x01] = self.io[0x01] << 1 | u8::from(bit);
+        self.serial_bits -= 1;
+        if self.serial_bits == 0 {
+            self.io[0x02] &= 0x7F;
+            self.request_interrupt(irq::SERIAL);
+        }
+    }
+
+    /// The other Game Boy's clock shifts a bit in, if a transfer waits for
+    /// it.
+    pub fn link_clocked(&mut self, bit: bool) {
+        if self.io[0x02] & 0x81 == 0x80 {
+            // It began to wait before there was a cable.
             if self.serial_bits == 0 {
-                self.io[0x02] &= 0x7F;
-                self.request_interrupt(irq::SERIAL);
-                return;
+                self.serial_bits = 8;
             }
+            self.link_shift(bit);
         }
     }
 
@@ -482,7 +524,7 @@ impl Memory {
     }
 
     /// `version` 4 states are from before CGB support.
-    pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
+    pub fn load(&mut self, r: &mut StateReader, version: u16, as_saved: bool) -> Result<(), StateError> {
         self.ppu.load(r, version)?;
         if version < 5 {
             r.bytes_into(&mut self.wram[..0x2000])?;
@@ -521,7 +563,7 @@ impl Memory {
         self.boot_mapped = r.bool()? && self.boot_rom.is_some();
         self.cycle = r.u64()?;
         if let Some(c) = &mut self.cart {
-            c.load(r, version)?;
+            c.load(r, version, as_saved)?;
         }
         self.oam_dma = OamDma::default();
         if version >= 7 {
@@ -670,7 +712,12 @@ impl Bus for Memory {
                 // it starts; with no link partner, 1s shift in.
                 self.io[0x02] = value;
                 if value & 0x81 == 0x81 {
-                    self.serial_out.push(self.io[0x01]);
+                    if !self.linked {
+                        self.serial_out.push(self.io[0x01]);
+                    }
+                    self.serial_bits = 8;
+                } else if value & 0x80 != 0 && self.linked {
+                    // Waits for the other's clock.
                     self.serial_bits = 8;
                 } else {
                     self.serial_bits = 0;

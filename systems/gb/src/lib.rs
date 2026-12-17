@@ -13,18 +13,21 @@
 
 mod apu;
 mod cartridge;
+pub mod cheats;
+mod link;
 mod memory;
 mod ppu;
 pub mod retroarch;
 mod sgb;
 mod timer;
 
+pub use link::Linked;
 pub use cartridge::{Cartridge, CartridgeError, Clock, Header};
 pub use ppu::{DMG_SHADES, PALETTES};
 
 use memory::Memory;
 use tessera_core::{
-    BiosFile, Button, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System,
+    BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System,
     SystemInfo,
 };
 use tessera_cpu::sm83::{Cpu, StepError, irq};
@@ -124,7 +127,7 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "model",
         label: "Hardware",
-        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game on the original, as if a Color game that also works there were put in one. Game Boy Color: every game on a Color, original games in the colors it picks for them (with cgb_boot.bin; else its default colors), over the screen palette. Super Game Boy: the adapter for the Super Nintendo, on which many original games have their own colors and a border; other games get its default colors. Changing it restarts the game.",
+        description: "Which Game Boy runs the game. Automatic: Color games on a Game Boy Color, the rest on the original. Original Game Boy: every game that works on one, Color games that also run there included. Game Boy Color: every game on a Color, original games in the colors it picks for them (with cgb_boot.bin; else its default colors), over the screen palette. Super Game Boy: the adapter for the Super Nintendo, on which many original games have their own colors and a border; other games get its default colors. Games made only for the Color always run on one. Changing it restarts the game.",
         kind: SettingKind::Choice(&[("auto", "Automatic"), ("dmg", "Original Game Boy"), ("cgb", "Game Boy Color"), ("sgb", "Super Game Boy")]),
         default: "auto",
     },
@@ -220,6 +223,9 @@ pub struct GameBoy {
     model: Model,
     /// Show a Super Game Boy game's border. Kept across resets.
     sgb_border: bool,
+    /// GameShark codes in effect: bank, address and value. Kept across
+    /// resets (the cartridge keeps the Game Genie's).
+    ram_cheats: Vec<(u8, u16, u8)>,
 }
 
 impl GameBoy {
@@ -246,6 +252,7 @@ impl GameBoy {
             color_correction: true,
             model: Model::Auto,
             sgb_border: true,
+            ram_cheats: Vec::new(),
         };
         gb.start_without_boot_rom(cgb, cgb, false);
         gb
@@ -358,6 +365,31 @@ impl GameBoy {
 
     /// Work RAM and video RAM as this mode has them: the Color's banks only
     /// in CGB mode.
+    fn write_ram_cheats(&mut self) {
+        for &(bank, addr, value) in &self.ram_cheats {
+            let a = addr as usize;
+            match addr {
+                0xA000..=0xBFFF => {
+                    // An MBC7 has an EEPROM here, not RAM.
+                    if let Some(cart) = self.mem.cart.as_mut().filter(|c| !c.has_tilt() && !c.ram().is_empty()) {
+                        let ram = cart.ram_mut();
+                        let at = (bank as usize * 0x2000 + a - 0xA000) % ram.len();
+                        ram[at] = value;
+                    }
+                }
+                // 0xE000 up is echo RAM.
+                0xC000..=0xFDFF => {
+                    let offset = (a - 0xC000) & 0x1FFF;
+                    let bank = if self.mem.cgb { (bank as usize & 7).max(1) } else { 1 };
+                    let at = if offset < 0x1000 { offset } else { bank * 0x1000 + offset - 0x1000 };
+                    self.mem.wram[at] = value;
+                }
+                0xFF80..=0xFFFE => self.mem.hram[a - 0xFF80] = value,
+                _ => {}
+            }
+        }
+    }
+
     fn wram_size(&self) -> usize {
         if self.mem.cgb { 0x8000 } else { 0x2000 }
     }
@@ -413,6 +445,97 @@ impl GameBoy {
     }
 }
 
+impl GameBoy {
+    /// Take the buttons for the frame about to run.
+    fn begin_frame(&mut self, input: &InputState) {
+        let pad = Self::joypad_bits(input);
+        if pad & !self.mem.joypad != 0 {
+            // A newly pressed button raises the joypad interrupt.
+            self.mem.request_interrupt(irq::JOYPAD);
+        }
+        self.mem.joypad = pad;
+        // An MBC7's tilt sensor follows the right stick, or the left one
+        // while the right is centered.
+        if let Some(cart) = self.mem.cart.as_mut().filter(|c| c.has_tilt()) {
+            let (x, y) = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
+            cart.set_tilt(x, y);
+        }
+
+        // Frames end as VBlank starts, when a GameShark writes.
+        self.write_ram_cheats();
+    }
+
+    /// Run an instruction, and whatever copy it left the CPU waiting for.
+    #[inline]
+    fn step(&mut self) {
+        // The CPU runs the hardware as it goes (Bus::tick). A locked CPU
+        // idles; time (and the PPU) keep running.
+        self.mem.ppu.cpu_halted = self.cpu.halted;
+        if self.cpu.step(&mut self.mem).is_err() {
+            self.mem.tick(4);
+        }
+        // HDMA and GDMA copies stop the CPU; time keeps running.
+        if self.mem.cpu_stalled() {
+            for _ in 0..self.mem.take_cpu_stall() / 4 {
+                self.mem.tick(4);
+            }
+        }
+        if std::mem::take(&mut self.cpu.stopped) {
+            self.mem.stop();
+        }
+    }
+
+    /// The picture is done: `drawn` unless the screen is off. A Super Game
+    /// Boy colors it.
+    fn draw_frame(&mut self, drawn: bool) {
+        if let Some(sgb) = &mut self.mem.sgb {
+            sgb.end_frame(self.mem.ppu.shades_out.as_deref().filter(|_| drawn), self.sgb_border);
+        }
+    }
+
+    fn end_frame(&mut self) {
+        self.mem.flush_apu();
+        self.rumble = self.mem.cart.as_mut().map_or(0.0, Cartridge::take_rumble);
+        self.frame_count += 1;
+    }
+
+    /// Load a state; with `as_saved`, as if no time had passed since.
+    fn load(&mut self, rd: &mut StateReader, as_saved: bool) -> Result<(), StateError> {
+        let version = rd.section(STATE_TAG)?;
+        // Version 4 states (before Game Boy Color) and 5 (before states
+        // recorded when they were saved) still load.
+        if !(4..=STATE_VERSION).contains(&version) {
+            return Err(StateError::UnsupportedVersion { section: STATE_TAG, version });
+        }
+        let mut cpu = Cpu::new();
+        let r = &mut cpu.regs;
+        for v in [&mut r.a, &mut r.f, &mut r.b, &mut r.c, &mut r.d, &mut r.e, &mut r.h, &mut r.l] {
+            *v = rd.u8()?;
+        }
+        r.sp = rd.u16()?;
+        r.pc = rd.u16()?;
+        cpu.ime = rd.bool()?;
+        cpu.ei_pending = rd.bool()?;
+        cpu.halted = rd.bool()?;
+        cpu.halt_bug = rd.bool()?;
+        let frame_count = rd.u64()?;
+        self.mem.load(rd, version, as_saved)?;
+        self.cpu = cpu;
+        self.frame_count = frame_count;
+        // Saved when such a game could be put in another Game Boy: it's
+        // stuck on its "only for Game Boy Color" screen, so start it over.
+        if !self.mem.color_hw && self.mem.cart.as_ref().is_some_and(|c| c.header.is_color_only()) {
+            self.reset();
+            return Ok(());
+        }
+        self.update_colors();
+        if let Some(sgb) = &mut self.mem.sgb {
+            sgb.draw(self.sgb_border);
+        }
+        Ok(())
+    }
+}
+
 impl System for GameBoy {
     fn info(&self) -> SystemInfo {
         SystemInfo {
@@ -428,37 +551,10 @@ impl System for GameBoy {
     /// Runs until the PPU enters VBlank. With the LCD off there is no
     /// VBlank, so a frame's worth of cycles is used as the limit instead.
     fn run_frame(&mut self, input: &InputState) {
-        let pad = Self::joypad_bits(input);
-        if pad & !self.mem.joypad != 0 {
-            // A newly pressed button raises the joypad interrupt.
-            self.mem.request_interrupt(irq::JOYPAD);
-        }
-        self.mem.joypad = pad;
-        // An MBC7's tilt sensor follows the right stick, or the left one
-        // while the right is centered.
-        if let Some(cart) = self.mem.cart.as_mut().filter(|c| c.has_tilt()) {
-            let (x, y) = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
-            cart.set_tilt(x, y);
-        }
-
+        self.begin_frame(input);
         let start = self.mem.cycle;
         let drawn = loop {
-            // The CPU runs the hardware as it goes (Bus::tick). A locked CPU
-            // idles; time (and the PPU) keep running.
-            self.mem.ppu.cpu_halted = self.cpu.halted;
-            if self.cpu.step(&mut self.mem).is_err() {
-                self.mem.tick(4);
-            }
-            // HDMA and GDMA copies stop the CPU; time keeps running.
-            if self.mem.cpu_stalled() {
-                for _ in 0..self.mem.take_cpu_stall() / 4 {
-                    self.mem.tick(4);
-                }
-            }
-            if std::mem::take(&mut self.cpu.stopped) {
-                self.mem.stop();
-            }
-
+            self.step();
             let elapsed = self.mem.cycle - start;
             if self.mem.ppu.take_frame_ready() {
                 break self.mem.ppu.lcd_on();
@@ -467,12 +563,8 @@ impl System for GameBoy {
                 break false;
             }
         };
-        if let Some(sgb) = &mut self.mem.sgb {
-            sgb.end_frame(self.mem.ppu.shades_out.as_deref().filter(|_| drawn), self.sgb_border);
-        }
-        self.mem.flush_apu();
-        self.rumble = self.mem.cart.as_mut().map_or(0.0, Cartridge::take_rumble);
-        self.frame_count += 1;
+        self.draw_frame(drawn);
+        self.end_frame();
     }
 
     fn framebuffer(&self) -> &Framebuffer {
@@ -501,32 +593,11 @@ impl System for GameBoy {
     }
 
     fn load_state(&mut self, rd: &mut StateReader) -> Result<(), StateError> {
-        let version = rd.section(STATE_TAG)?;
-        // Version 4 states (before Game Boy Color) and 5 (before states
-        // recorded when they were saved) still load.
-        if !(4..=STATE_VERSION).contains(&version) {
-            return Err(StateError::UnsupportedVersion { section: STATE_TAG, version });
-        }
-        let mut cpu = Cpu::new();
-        let r = &mut cpu.regs;
-        for v in [&mut r.a, &mut r.f, &mut r.b, &mut r.c, &mut r.d, &mut r.e, &mut r.h, &mut r.l] {
-            *v = rd.u8()?;
-        }
-        r.sp = rd.u16()?;
-        r.pc = rd.u16()?;
-        cpu.ime = rd.bool()?;
-        cpu.ei_pending = rd.bool()?;
-        cpu.halted = rd.bool()?;
-        cpu.halt_bug = rd.bool()?;
-        let frame_count = rd.u64()?;
-        self.mem.load(rd, version)?;
-        self.cpu = cpu;
-        self.frame_count = frame_count;
-        self.update_colors();
-        if let Some(sgb) = &mut self.mem.sgb {
-            sgb.draw(self.sgb_border);
-        }
-        Ok(())
+        self.load(rd, false)
+    }
+
+    fn load_state_as_saved(&mut self, rd: &mut StateReader) -> Result<(), StateError> {
+        self.load(rd, true)
     }
 
     fn reset(&mut self) {
@@ -546,13 +617,16 @@ impl System for GameBoy {
         self.color_correction = old.color_correction;
         self.model = old.model;
         self.sgb_border = old.sgb_border;
+        self.ram_cheats = old.ram_cheats;
         let color_game = cart.as_ref().is_some_and(|c| c.header.is_color());
-        let color_hw = match self.model {
+        // On anything else, a game only for the Color just says so.
+        let model = if cart.as_ref().is_some_and(|c| c.header.is_color_only()) { Model::Cgb } else { self.model };
+        let color_hw = match model {
             Model::Auto => color_game,
             Model::Dmg | Model::Sgb => false,
             Model::Cgb => true,
         };
-        let sgb = self.model == Model::Sgb;
+        let sgb = model == Model::Sgb;
         // An original Game Boy runs the DMG's boot ROM and a Color the
         // Color's (which puts an original game in DMG compatibility mode);
         // without one, a game starts as its boot ROM leaves things.
@@ -659,6 +733,32 @@ impl System for GameBoy {
 
     fn settings(&self) -> &'static [SettingDef] {
         SETTINGS
+    }
+
+    fn cheat_formats(&self) -> &'static [CheatFormat] {
+        &[
+            CheatFormat { name: "Game Genie", example: "ABC-DEF-GHI" },
+            CheatFormat { name: "GameShark", example: "01AABBCC" },
+        ]
+    }
+
+    fn check_cheat(&self, code: &str) -> Result<(), String> {
+        cheats::parse(code).map(|_| ())
+    }
+
+    fn set_cheats(&mut self, codes: &[String]) -> Result<(), String> {
+        let (mut rom, mut ram) = (Vec::new(), Vec::new());
+        for code in codes {
+            match cheats::parse(code)? {
+                cheats::Cheat::Rom(patch) => rom.push(patch),
+                cheats::Cheat::Ram { bank, addr, value } => ram.push((bank, addr, value)),
+            }
+        }
+        if let Some(cart) = &mut self.mem.cart {
+            cart.set_rom_patches(rom);
+        }
+        self.ram_cheats = ram;
+        Ok(())
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -775,6 +875,64 @@ mod tests {
         assert_eq!(picture.len(), cartridge::SENSOR_W * cartridge::SENSOR_H);
         assert!(picture[0] < picture[cartridge::SENSOR_W - 1], "the red ramp survives as gray");
         assert!(camera_picture(b"not a png").is_err());
+    }
+
+    /// A 64 KiB MBC1 game of nothing but a jump to itself, in which 0x4123
+    /// holds 0x11 in bank 1, 0x22 in bank 2.
+    fn cheat_game(color: bool) -> GameBoy {
+        let mut rom = vec![0u8; 0x1_0000];
+        rom[0x100..0x102].copy_from_slice(&[0x18, 0xFE]);
+        rom[0x143] = if color { 0x80 } else { 0 };
+        rom[0x147] = 0x03;
+        rom[0x148] = 0x01;
+        rom[0x149] = 0x02;
+        rom[0x4123] = 0x11;
+        rom[0x8123] = 0x22;
+        GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()))
+    }
+
+    #[test]
+    fn game_genie_codes_change_what_the_rom_reads_as() {
+        use tessera_core::Bus;
+        let mut gb = cheat_game(false);
+        // 0x4123 reads as 0x99 where it holds 0x11: FCDE = 0xB123, GI =
+        // (0x11 ^ 0xBA) rotated left 2.
+        let gi = (0x11u8 ^ 0xBA).rotate_left(2);
+        let code = format!("991-23B-{:X}0{:X}", gi >> 4, gi & 0xF);
+        gb.set_cheats(&[code]).unwrap();
+        assert_eq!(gb.mem.peek8(0x4123), 0x99);
+        gb.mem.write8(0x2000, 2);
+        assert_eq!(gb.mem.peek8(0x4123), 0x22, "another bank is left alone");
+        gb.reset();
+        gb.mem.write8(0x2000, 1);
+        assert_eq!(gb.mem.peek8(0x4123), 0x99, "a reset keeps it");
+        gb.set_cheats(&[]).unwrap();
+        assert_eq!(gb.mem.peek8(0x4123), 0x11);
+    }
+
+    #[test]
+    fn gameshark_codes_write_ram_every_frame() {
+        let at = |gb: &GameBoy, region: &str, offset: usize| {
+            let mut b = [0];
+            assert!(gb.read_memory(region, offset, &mut b));
+            b[0]
+        };
+        let mut gb = cheat_game(true);
+        let codes = ["0142 00C1", "0143 00D1", "9344 00D1", "0145 10A0", "0146 90FF"].map(String::from);
+        gb.set_cheats(&codes).unwrap();
+        gb.reset();
+        for _ in 0..2 {
+            gb.run_frame(&InputState::default());
+            assert_eq!(at(&gb, "wram", 0x0100), 0x42);
+            assert_eq!(at(&gb, "wram", 0x1100), 0x43, "0xD100 in bank 1");
+            assert_eq!(at(&gb, "wram", 0x3100), 0x44, "0xD100 in bank 3");
+            assert_eq!(at(&gb, "cart_ram", 0x0010), 0x45, "bank 1 of a cartridge with one");
+            assert_eq!(at(&gb, "hram", 0x10), 0x46);
+            gb.write_memory("wram", 0x0100, &[0]);
+        }
+        assert!(gb.set_cheats(&["nonsense".into()]).is_err());
+        gb.run_frame(&InputState::default());
+        assert_eq!(at(&gb, "wram", 0x0100), 0x42, "a bad code changes nothing");
     }
 
     fn battery_cart() -> Cartridge {
@@ -1004,6 +1162,28 @@ mod tests {
         gb.apply_setting("model", "auto").unwrap();
         assert!(gb.is_color());
         assert!(gb.apply_setting("model", "gba").is_err());
+    }
+
+    #[test]
+    fn games_only_for_the_color_run_on_one_whatever_the_model() {
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x143] = 0xC0;
+        let mut gb = GameBoy::new(Some(Cartridge::from_bytes(rom).unwrap()));
+        for model in ["dmg", "sgb", "auto"] {
+            gb.apply_setting("model", model).unwrap();
+            assert!(gb.is_color() && gb.mem.sgb.is_none(), "{model}");
+            assert_eq!(gb.cpu.regs.a, 0x11, "{model}");
+        }
+        // A state from before that was so holds only the game's refusal.
+        let mut old = GameBoy::new(None);
+        old.mem.cart = gb.mem.cart.clone();
+        old.start_without_boot_rom(false, false, false);
+        old.run_frame(&InputState::default());
+        let mut w = StateWriter::new();
+        old.save_state(&mut w);
+        gb.load_state(&mut StateReader::new(&w.into_bytes())).unwrap();
+        assert!(gb.is_color());
+        assert_eq!(gb.cpu.regs.a, 0x11, "started over");
     }
 
     #[test]

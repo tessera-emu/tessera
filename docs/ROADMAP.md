@@ -5,13 +5,12 @@
 Make the Game Boy a complete, polished experience **before** starting a
 second console. The GB is small enough that accuracy work is cheap, which
 leaves most of the effort for the parts every later system reuses: the
-app, save states, rewind, input mapping, the game library, cheats and the
-debugger.
+app, save states, rewind, input mapping, the game library and cheats.
 
 The rule that makes later consoles easier: **features are built against
 traits in `tessera-core`, never against the Game Boy directly.** A new
 system implements the core traits and gets every frontend feature for
-free. Anything system-specific (a VRAM viewer, palette options) plugs in
+free. Anything system-specific (palette options) plugs in
 through an optional extension trait.
 
 **One app, desktop and Android.** The UI is written once in Slint and
@@ -39,7 +38,7 @@ them.
 
 **Core trait additions** (`tessera-core`)
 - [~] System description: display size, pixel aspect ratio, controller layout with button labels. File extensions and BIOS requirements come with the first system that needs them
-- [x] Memory regions: named, readable/writable regions with guest addresses. Powers cheats, the debugger, the memory viewer and RetroAchievements
+- [x] Memory regions: named, readable/writable regions with guest addresses. Powers cheats and RetroAchievements
 - [x] Settings schema: declarative toggles/choices/ranges so the app can render per-system options without knowing the system (GB: palette)
 - [x] Battery-save hooks for cartridge RAM
 
@@ -52,7 +51,7 @@ them.
 
 **Persistence**
 - [x] Config file (TOML) in platform folders, or one folder via `TESSERA_HOME` (portable mode). Missing options get defaults; a broken file is reported and never overwritten
-- [ ] Per-game overrides layered on global settings
+- [x] Per-game overrides layered on global settings: the system's options, palette and shader (the rest is in Phase 5)
 - [x] Battery saves (`.sav`) written on change and on exit, atomically
 - [x] Ten save-state slots with PNG thumbnail, timestamp and system ID; auto-save on exit, resume on launch
 - [x] Screenshots (PNG)
@@ -60,7 +59,7 @@ them.
 **Input**
 - [x] Remappable bindings (keyboard and gamepad, several codes per action) and hotkeys
 - [x] Controller and D-pad navigation for menus (`nav`: repeat, swallow-until-release)
-- [ ] Multiple binding profiles, per-system bindings
+- [x] Multiple binding profiles, per-system bindings; a profile can follow a controller
 - [~] Hot-plugged controllers work; per-port assignment and turbo buttons remain
 
 **Exit criteria (met):** the desktop app runs on the session crate, with
@@ -83,6 +82,7 @@ don't feel finished.
 - [x] Every licensed cartridge type: MBC6 (flash), MBC7 (tilt from the right stick, or the left; EEPROM save), MMM01 (header with the menu at the end), M161, HuC1, HuC-3 (clock), TAMA5 (clock), the Pocket Camera (a `camera.png` in the firmware folder, or a built-in picture), plus Wisdom Tree; unknown types run as MBC5, as in mGBA. HuC-3 and TAMA5 saves use mGBA's clock blocks (2026-12-11)
 - [ ] Pocket Camera from a live webcam (desktop first, then Android)
 - [ ] MBC7 tilt from the phone's motion sensor on Android (needs the small Java activity, see 3.7)
+- [ ] TAMA5: reading the clock chip returns its time page whichever page the game asks for (alarm and free memory included), as mGBA does; probably a bug. One game uses the chip. Check it against another source before changing it
 - [x] Optional user-supplied boot ROM (`bios/gb/dmg_boot.bin`, can be turned off per system)
 - [ ] Verify against Blargg's `dmg_sound` (the test harness reads its cart-RAM results)
 - [~] Speed: emulation dropped from ~75× to ~43× real time with the APU running. On the Android test device (Snapdragon 865) emulation plus the game pass takes 2.3–4.6 ms per frame, so there is headroom; profile again on a low-end phone
@@ -274,18 +274,36 @@ Android.
 
 ---
 
-## Phase 5: Power-user features
+## Phase 5: Player features
 
-**First decision:** where dev tools live. Slint panels keep one toolkit;
-egui beside Slint is quicker for dense debug views (registers, memory,
-disassembly). Decide before building the debugger.
+What players get on top of a finished Game Boy, in this order (decided
+2026-12-15). Tessera gets no debugger or graphics viewers: more than it
+needs.
 
-- [ ] Cheats: Game Genie and GameShark codes for GB, generic RAM patches through `MemoryMap`, per-game cheat files
-- [ ] Debugger: CPU registers, disassembly, breakpoints and watchpoints, step / step-over, memory editor (desktop first)
-- [ ] GB-specific viewers via the extension trait: tiles, tile maps, OAM, palettes, I/O registers
-- [ ] Input recording and playback (deterministic movies), useful for regression tests too
-- [ ] RetroAchievements (stretch) via `MemoryMap`
-- [ ] Link cable / netplay: see Multiple users and players below
+**1. Cheats**
+- [x] Game Genie and GameShark codes for the Game Boy, and generic RAM patches through `MemoryMap`
+- [x] A cheat file per game, and a screen to add cheats and turn them on and off
+
+**2. Settings per game, buttons per system**
+- [x] A game's own palette, options and shader; buttons per system; named binding profiles, chosen per system or tied to a controller (built in Phases 1 to 3)
+- [ ] A button layout and picture scaling for one game: left until someone needs them, so player profiles come next
+
+**3. Player profiles**
+- [x] Separate saves, states, favorites and settings for each person: part 1 of Multiple users and players, below (2026-12-16)
+
+**4. Input recording and playback**
+- [x] Recordings of play, from the pause menu: they start anywhere, play back exactly, and leave the player's own game and save alone. Each game's are in `recordings/`, and last while the emulation stays the same; a checksum each second says when one strays (2026-12-16)
+- [x] The check of determinism netplay needs: `cargo run --release -p tessera-session --example replay -- <games>` plays each with random buttons and compares memory, picture and sound between playbacks. All 206 of the Game Boy's test ROMs replay exactly, and so do 81 games, the Pokémon with a clock and Kirby's tilt cartridge among them (2026-12-16)
+- [ ] Rewind or load a state while recording, cutting the recording back to there: left until someone needs it
+
+**5. Two Game Boys linked on one device**
+- [x] Two Game Boys side by side over an emulated link cable, from the pause menu's Link cable: each player has their own controller, save and game (the same or another), and the first's goes on from where it is. The second player needs no profile, only something to hold. The sound is the first's. Checked with the two-player games of Tetris and Dr. Mario (2026-12-16)
+- [ ] A Pokémon trade and a battle tried by hand, and linked play on a handheld
+- [ ] Recording linked play, the second player's rumble, infrared, and one picture above the other on an upright screen: left until someone needs them
+
+**Later, not needed to finish the phase** (both need an outside service or the network)
+- [ ] RetroAchievements via `MemoryMap`
+- [ ] Netplay and the link cable over the network: part 3 of Multiple users and players, below
 
 ---
 
@@ -388,22 +406,25 @@ gives. The DS and 3DS need two screens, and a touch screen. Planned
 - [ ] Android dual-screen handhelds (the AYN Thor, for one): the second display through Android's own API, which needs the small Java activity (see 3.7) and a second Slint window there. Needs a device to test on
 - [ ] What the second screen shows outside two-screen games: the pause menu, save states or controls while playing, a game's details in the library; laid out by the skin like its other screens
 
-## Multiple users and players (before Phase 6)
+## Multiple users and players (parts 1 and 2 in Phase 5)
 
 Today Tessera is one person with one controller: one config, one set of
 saves, states and screenshots (`Paths`), and one `InputState` per frame.
 Planned 2026-12-11 in three parts, each usable without the next:
 
 **1. User profiles** (several people on one device, like a family console)
-- [ ] Profiles, each with its own saves, save states, screenshots, recent games, favorites and play time, and its own settings on top of shared ones (game folders, BIOS, shaders and the library are shared). A `profiles/<name>/` folder per profile, picked by `Paths`; with one profile nothing moves, so today's layout is that profile
-- [ ] Choosing a profile: at start when there's more than one (skippable, remembering the last), and from the library. A name, a color and a picture; no passwords (a lock for a child's profile is a separate question)
-- [ ] Copy a save or state to another profile, and add, rename and remove profiles in Settings (removing asks, and says what goes with it)
-- [ ] TV mode: the profile picker as its own screen, controller-first
+- [x] Players, each with their own saves, save states, screenshots, cheats, recent games, favorites and play time, and their own settings. The game folders, BIOS, shaders, library, window and audio device are shared. Each has a `players/<number>/` folder beside the shared ones (a number, so renaming moves nothing), picked by `Paths::for_player`; the first player's folders are today's, so with one player nothing moves (2026-12-16)
+- [x] Choosing a player: "Who's playing?" at start when there's more than one (Settings › Players turns it off), and Select on Home and Systems, or the player in the top bar. A name, a color and a picture; no passwords (a lock for a child's is a separate question) (2026-12-16)
+- [x] Adding, renaming and removing players in Settings › Players or from the picker. Removing asks, and says what goes with them; the first player can't be removed (2026-12-16)
+- [x] Copying a save and save states to another player, from the save states screen (2026-12-16)
+- [x] TV mode: the picker is its own screen, controller-first (2026-12-16)
 
 **2. Local multiplayer** (several controllers on one device)
-- [ ] The core: an `InputState` per player, and `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
-- [ ] Controllers assigned to players: in order of connection, changed from the pause menu (press a button to take a player); the keyboard and on-screen gamepad are player 1. Each player's controller keeps its own input profile
-- [ ] Two Game Boys linked on one device (trades and battles): two cores side by side over an emulated link cable, each with its own player and save; uses the screen layouts from Multiple screens
+- [x] The core: `System::run_frame_with` takes an `InputState` per player; single-player systems are unchanged (2026-12-16)
+- [ ] `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
+- [x] Controllers assigned to two players: the second gets the one the first isn't using, changed from the pause menu, where the keyboard can be theirs too. Each has their own buttons and their controller's input profile (2026-12-16)
+- [ ] The same for more than two players, with the first system that takes them
+- [x] Two Game Boys linked on one device: two cores side by side over an emulated link cable, each with its own player and save (2026-12-16)
 
 **3. Online play**
 - [ ] Netplay: rollback, which Tessera's save states and deterministic cores allow (input recording in Phase 5 tests the determinism); two players first, then the system's maximum
@@ -413,7 +434,7 @@ Planned 2026-12-11 in three parts, each usable without the next:
 ## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
-settings schema, memory map and (optionally) debugger panels. The app,
+settings schema and memory map. The app,
 skins and on-screen gamepad pick it up from those.
 
 What the GPU-heavy systems (Xbox 360, PS3, Wii U, PS2, GameCube/Wii,
@@ -443,7 +464,7 @@ The **DS** and **3DS** wait for the multiple screens (above).
 - [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
 - [ ] Its console and controller icons in `crates/app/systems`, wired in `SYSTEM_ICONS` (lib.rs) and `Theme.system-icon` (tokens.slint)
 - [ ] The `System` trait implemented in full: its info and buttons, settings, memory regions, firmware files and battery saves
-- [ ] Save states and rewind verified deterministic
+- [ ] Save states and rewind verified deterministic (the `replay` example)
 - [ ] Headless test-ROM suite in CI
 - [ ] Appears correctly in the library, settings, input-mapping UIs and on-screen gamepad on desktop and Android
 

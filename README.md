@@ -96,8 +96,13 @@ through whole multiples of the game's screen that fit the monitor (A,
 or Left and Right), and Fullscreen and Borderless switch those on and
 off. All three are remembered for the next start.
 
+Cheats, in the pause menu, takes Game Genie and GameShark codes, and an
+address with its value (`C123=05`) on any system. Each is switched on and
+off by itself. They're kept per game in the data folder's `cheats`, in
+RetroArch's `.cht` format, so its files work too: name one after the game.
+
 Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on
-Linux), and saves, states and screenshots go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
+Linux), and saves, states, screenshots and cheats go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
 
 Settings → Folders lists the game folders and the BIOS folders, adds and
 removes them (Android: through its own folder picker), and says whether

@@ -338,3 +338,46 @@ still. The window's own pictures are three of its size: 36 MB there, about
 100 MB at 4K.
 
 Still there: the first scan's freed memory doesn't all go back to macOS.
+
+### On Windows and the Retroid
+
+The benchmark with 3,000 games, release builds side by side: 9e9d2a4
+(before), a3e6bc3 (the changes above) and fd36476 (the same with cheats and
+player profiles). The desktop is the Windows PC of the first results.
+Windows ran twice each and the Retroid once; the Retroid's "now" is
+fd36476. Memory is the range over every phase:
+
+| | before | now | with player profiles |
+|---|--:|--:|--:|
+| Windows (private bytes) | 465-509 MB | 425-451 MB | 430-452 MB |
+| Retroid (PSS) | 148-156 MB | - | 130-136 MB |
+
+Frame times on the Retroid are the same. Android draws with Skia, so of the
+changes only the skin's two apply there. On Windows the cards draw
+differently:
+
+| Windows | before | now |
+|---|--:|--:|
+| library, scrolling: draw p50 | 2.1-2.2 ms | 5.2-5.3 ms |
+| library, letters: draw p95 | 23-25 ms | 17-18 ms |
+| library, letters: late frames in 3 s | 19 | 13-14 |
+| systems, still: draw p50 | 1.4-1.6 ms | 2.3 ms |
+
+The same program with the old skin gives the old times, so it's the cards:
+a clipped card was a picture drawn again only when it changed, and now its
+mosaic's tiles are drawn every frame. The usual frame costs more, and the
+slow ones, when new cards appear, cost less.
+
+Resizing on Windows at 100% scale, from All games just after the first scan
+(1,050 sizes, then 1,050 more of another shape, then both again):
+
+| Resize steps | before | now |
+|---|--:|--:|
+| 0 | 472 MB | 432 MB |
+| 1,050 | 545 MB | 480 MB |
+| 2,100 | 564 MB | 505 MB |
+| 4,200 | 569 MB | 509 MB |
+
+Both stop growing once the sizes repeat. The text's limit saves less here
+than on a Retina screen, and something else still seems to be kept for each
+new size: not found yet.

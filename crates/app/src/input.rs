@@ -3,10 +3,22 @@
 //! controllers (see `tessera_session::input`). The app turns them into menu
 //! actions (`nav`) and controller state for the game (`InputMapper`).
 
+/// What one controller holds.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Pad {
+    /// The same for as long as it's connected.
+    pub id: i32,
+    pub name: String,
+    pub codes: Vec<String>,
+    pub left_stick: (f32, f32),
+    pub right_stick: (f32, f32),
+    pub triggers: (f32, f32),
+}
+
 /// One poll's worth of input.
 #[derive(Debug, Default, Clone)]
 pub struct InputFrame {
-    /// Codes held now, plus any pressed and released since the last poll
+    /// Codes held now on anything, plus any pressed and released since the last poll
     /// (so a quick tap still counts once).
     pub codes: Vec<String>,
     pub left_stick: (f32, f32),
@@ -21,6 +33,8 @@ pub struct InputFrame {
     pub disconnected: Vec<String>,
     /// The controllers connected now, by name, however long they've been.
     pub controllers: Vec<String>,
+    /// Each of them by itself, for a game with more than one player.
+    pub pads: Vec<Pad>,
     /// Fingers on the screen now, in physical pixels from the window's
     /// top left.
     pub touches: Vec<(f32, f32)>,
