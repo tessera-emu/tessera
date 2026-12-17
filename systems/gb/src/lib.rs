@@ -600,6 +600,22 @@ impl System for GameBoy {
         self.load(rd, true)
     }
 
+    fn diagnostics(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(cart) = self.cartridge() {
+            let h = &cart.header;
+            lines.push(format!("cart: {:?}, {}, {} ROM banks, {} KiB RAM", h.title, cart.mapper_name(), h.rom_banks, h.ram_bytes / 1024));
+        }
+        if !self.serial_output().is_empty() {
+            lines.push(format!("serial: {}", String::from_utf8_lossy(self.serial_output())));
+        }
+        lines.push(match self.cpu_error() {
+            Some(e) => format!("CPU LOCKED: {e:?}"),
+            None => "CPU still running".into(),
+        });
+        lines
+    }
+
     fn reset(&mut self) {
         // Power cycling keeps cartridge RAM (it's battery-backed), settings
         // and the boot ROM.

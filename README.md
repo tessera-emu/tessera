@@ -53,7 +53,7 @@ Requirements: Rust (stable), a C toolchain and CMake (SDL3 is built from
 source and linked statically), and a Vulkan driver.
 
 ```sh
-cargo run -- path/to/games  # the library: games in the folder and two levels below it
+cargo run -- path/to/games  # the library: games in the folder and below it
 cargo test --workspace --exclude tessera-desktop
 ```
 
@@ -125,7 +125,10 @@ game_data = 'D:\Sync\tessera'
 ```
 
 Game folders are used alongside any given on the command line. The
-library follows changes to them while the app runs.
+library follows changes to them while the app runs. They're searched two
+levels deep, and two more inside a folder named for a system as
+[ES-DE](https://es-de.org) names them (`gb`, `gbc`). A `bios` folder beside
+those is searched for firmware without being added.
 In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
 V (Select) switches between grid and list, Page Up / Page Down (the
 shoulder buttons) jump to the previous or next letter, and Space (R2)
