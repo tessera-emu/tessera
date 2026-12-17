@@ -9,9 +9,6 @@
 //!
 //! The frame sequencer (lengths, sweep, envelopes) is clocked by the timer's
 //! DIV counter, so writing DIV affects it exactly as on hardware.
-//!
-//! Not modeled: the DMG wave-RAM access glitches while channel 3 plays, and
-//! envelope "zombie mode" register writes.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 

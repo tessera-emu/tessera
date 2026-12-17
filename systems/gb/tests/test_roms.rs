@@ -432,7 +432,7 @@ fn boot_state_through_the_real_boot_roms() {
     let boots = BTreeMap::from([("dmg", "dmg_boot.bin"), ("cgb", "cgb_boot.bin"), ("sgb", "sgb2_boot.bin")].map(|(model, file)| (model, (file, boot_rom(file)))));
     roms.retain(|r| boots[r.model].1.is_some());
     if roms.is_empty() {
-        eprintln!("no boot ROMs or no Mooneye tests; skipping (docs/gb-test-roms.md)");
+        eprintln!("no boot ROMs or no Mooneye tests; skipping (docs/systems/gb/test-roms.md)");
         return;
     }
     grade(run_all(&roms, |path, model| {

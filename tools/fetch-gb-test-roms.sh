@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Download the Game Boy test-ROM suites into test-roms/gb/ (ignored by git),
 # for systems/gb/tests/test_roms.rs. Test ROMs aren't redistributed with
-# Tessera, and they run locally, not in CI (docs/gb-test-roms.md).
+# Tessera, and they run locally, not in CI (docs/systems/gb/test-roms.md).
 #
 #   tools/fetch-gb-test-roms.sh            # into test-roms/gb
 #   tools/fetch-gb-test-roms.sh <folder>   # somewhere else (TESSERA_GB_TEST_ROMS)

@@ -6,7 +6,7 @@ fonts, animation). Tessera decides what happens: what's selected, what the
 menus contain, where the game picture goes and how big it is. They talk
 only through the **skin contract** below.
 
-The built-in skin is [`crates/app/skins/default.slint`](../crates/app/skins/default.slint).
+The built-in skin is [`crates/app/skins/default.slint`](../../crates/app/skins/default.slint).
 Copy it to start your own.
 
 ## Installing and choosing a skin

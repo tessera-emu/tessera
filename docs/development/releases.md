@@ -1,4 +1,4 @@
-# Releases: plan
+# Releases
 
 How Tessera gets from a commit to something people install: the channels,
 the icons that tell them apart, what each platform needs to feel native
@@ -7,8 +7,8 @@ it all. Written 2026-12-12 from the roadmap's 3.7 Distribution items, with
 [Zorite](https://github.com/packetThrower/zorite)'s release workflow as the
 reference (what it does well is kept; where it stops short is noted).
 
-Nothing here is built yet. The open questions were settled on 2026-12-12
-as recommended; the one left waits on a Mac (**Check**).
+Steps 1 to 4 of [the order](#order) are built, and the betas come out this way
+(`v0.1.0-beta.1` on 2026-12-14). Step 5 is partly done.
 
 ## Channels
 

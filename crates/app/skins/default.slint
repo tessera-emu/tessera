@@ -2,7 +2,7 @@
 //
 // A skin is a .slint file loaded at runtime. It must export a component
 // named `App` with the properties and callbacks below: skin contract v1,
-// documented in docs/skins.md. Everything else - layout, colors, fonts,
+// documented in docs/guide/skins.md. Everything else - layout, colors, fonts,
 // animation - is up to the skin. Tessera owns the logic: which item is
 // selected, what the menu contains, where the game image goes and how big
 // it is.
@@ -970,7 +970,7 @@ export component App inherits Window {
     background: #14161b;
     default-font-family: Theme.body-font;
 
-    // --- Skin contract v1 (docs/skins.md) ------------------------------
+    // --- Skin contract v1 (docs/guide/skins.md) ------------------------------
     out property <int> skin-contract: 3;
     // Where Tessera opens and where B goes back to: the systems, or every
     // game ("library", as the Library skin has it).

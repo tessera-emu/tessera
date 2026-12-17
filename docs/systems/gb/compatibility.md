@@ -17,7 +17,7 @@ would notice. If you find one, please open an issue with the game and where
 it happens.
 
 Whether the hardware is emulated exactly is measured with test ROMs: see
-[gb-test-roms.md](gb-test-roms.md).
+[the Game Boy's test ROMs](test-roms.md).
 
 ## Game Boy
 

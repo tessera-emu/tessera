@@ -108,7 +108,7 @@ fn commit() {
 }
 
 /// `TESSERA_CHANNEL`: `stable` or `beta` for a release, `dev` (the default)
-/// for every other build. See docs/releases.md.
+/// for every other build. See docs/development/releases.md.
 fn channel() {
     println!("cargo:rerun-if-env-changed=TESSERA_CHANNEL");
     let channel = std::env::var("TESSERA_CHANNEL").unwrap_or_default();

@@ -1,6 +1,6 @@
 # Desktop GUI toolkit evaluation
 
-Phase 3's first task (see the [roadmap](ROADMAP.md)). Research checked
+Phase 3's first task (see the [roadmap](../ROADMAP.md)). Research checked
 against current sources on 2026-12-05, then both finalists prototyped.
 **Decision: Slint** (see [Decision](#decision)).
 

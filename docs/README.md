@@ -1,0 +1,107 @@
+# Tessera's docs
+
+What's where, and the standard new documents follow. `tools/check-docs.py`
+checks the parts of it a script can, and CI runs it.
+
+## Contents
+
+| Document | What it answers |
+|---|---|
+| [Roadmap](ROADMAP.md) | What's done, what's next, and what each phase has to reach |
+
+**[guide/](guide/): using Tessera**
+
+| Document | What it answers |
+|---|---|
+| [Using Tessera](guide/using-tessera.md) | Keys, touch controls, cheats, folders, firmware, the config file |
+| [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
+| [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
+
+**[systems/](systems/): what Tessera emulates**
+
+| Document | What it answers |
+|---|---|
+| [Systems](systems/README.md) | Every system Tessera may cover, its folder name, and where it stands |
+| [Adding a system](systems/adding-a-system.md) | The checklist for a new core, from first commit to pull request |
+| [Game Boy](systems/gb/README.md) | The core's status, options, firmware, design and known gaps |
+| [PlayStation plan](systems/psx/plan.md) | How the PS1 core will be built, and what decides it |
+
+**[development/](development/): building and shipping it**
+
+| Document | What it answers |
+|---|---|
+| [Performance](development/performance.md) | The benchmark, and its results over time |
+| [Binary size](development/binary-size.md) | What's in the binary, and what shrinks it |
+| [Releases](development/releases.md) | Channels, icons, packages and the release workflow |
+
+**[design/](design/): how it looks**
+
+| Document | What it answers |
+|---|---|
+| [Design brief](design/README.md) | What the look had to do, with screenshots from before it |
+| [Design hand-off](design/HANDOFF.md) | The chosen look: colors, type, spacing, every screen |
+| [Phase 3.6 checklist](design/3.6-checklist.md) | What building it touched, page by page |
+
+**[research/](research/): what was found out before deciding**
+
+| Document | What it answers |
+|---|---|
+| [GUI toolkits](research/gui-evaluation.md) | Why the app is built on Slint |
+| [Heavy systems](research/heavy-systems.md) | What the Xbox 360 and its peers need from Tessera first |
+| [Linux handhelds](research/linux-handhelds.md) | What running on Anbernic's and similar devices takes |
+| [Box art](research/box-art.md) | Where pictures and videos of games can come from |
+
+## Where a new document goes
+
+Ask who it's for:
+
+| Reader | Folder | Kept up to date? |
+|---|---|---|
+| Someone playing, or writing a skin | `guide/` | Yes, in the pull request that changes what it describes |
+| Someone working on one system | `systems/<id>/` | Yes, the same way |
+| Someone building or releasing Tessera | `development/` | Yes; measurements are added with their date, not replaced |
+| Someone asking why it was decided | `research/` | No: it's a record. Add a dated note if the answer changed |
+| Someone drawing or building the interface | `design/` | Until it's built; then the skin is what counts |
+
+Something short about one crate belongs in its code comments instead.
+
+## A system's documents
+
+Each system has a folder named by its ID (its ES-DE folder name, as in
+`systems/<id>`). Copy them from [systems/_template](systems/_template/).
+
+| File | Holds | Needed |
+|---|---|---|
+| `plan.md` | Goal, decisions, steps and risks | Before the first code, for a core that takes more than a pull request or two |
+| `README.md` | Status, options, firmware, how it's built, known gaps. The way into the rest | With the crate |
+| `test-roms.md` | The suites, how to run them, results and known failures | With the first suite that runs |
+| `saves.md` | Its save formats, and what each RetroArch core does differently | With battery saves or memory cards |
+| `compatibility.md` | Games checked, how, and what's wrong with them | Before the system counts as done |
+
+Once a plan is finished, move what's still true into the README and delete
+the plan. Git keeps it.
+
+## Writing one
+
+- **Start with what it's for:** a title, then a sentence or two that tell a
+  reader whether they're in the right place.
+- **Say how current it is:** plans and research start with their status and
+  date ("Draft, 2026-12-15. Nothing here is built yet."). Measurements have a
+  date, a commit and a device.
+- **One home for each fact.** Link to it from elsewhere instead of repeating
+  it. Checklists live in one place too: the roadmap links to
+  [Adding a system](systems/adding-a-system.md) rather than copying it.
+- **Say what isn't known:** what wasn't tested, and what's a guess.
+- **Cite sources,** with the license for code that was ported or tests that
+  are run.
+- **Names:** lower case with hyphens (`test-roms.md`), dates as 2026-12-15,
+  US spelling, lines wrapped at about 80 characters.
+- **Pictures** go in `docs/images/`, and show homebrew or test ROMs, never
+  commercial games.
+- **Add it to the contents above,** or to its system's README.
+
+Check it with:
+
+```sh
+python3 tools/check-docs.py
+```
