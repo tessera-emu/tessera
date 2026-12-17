@@ -13,6 +13,7 @@ pub mod bus;
 pub mod cheats;
 pub mod input;
 pub mod memory;
+pub mod retroarch;
 pub mod scheduler;
 pub mod settings;
 pub mod state;
@@ -22,6 +23,7 @@ pub use bus::Bus;
 pub use cheats::{CheatFormat, RamPatch};
 pub use input::{Button, InputState};
 pub use memory::MemoryRegion;
+pub use retroarch::CoreSave;
 pub use scheduler::Scheduler;
 pub use settings::{SettingDef, SettingKind};
 pub use state::{StateError, StateReader, StateWriter};
@@ -69,7 +71,9 @@ pub trait System {
     /// Serialize the full machine state.
     fn save_state(&self, w: &mut StateWriter);
 
-    /// Restore state previously written by [`System::save_state`].
+    /// Restore state previously written by [`System::save_state`]. The
+    /// picture may be left as it was until the next frame: leaving it out of
+    /// the state keeps states, and rewinding, small.
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError>;
 
     /// [`System::load_state`], with no time passed since the state was
@@ -81,6 +85,19 @@ pub trait System {
 
     /// Reset as if the power button were cycled.
     fn reset(&mut self);
+
+    /// Press the console's own Reset button, where it has one: memory is
+    /// kept. The pause menu's Reset does this; without a button it's
+    /// [`System::reset`].
+    fn soft_reset(&mut self) {
+        self.reset();
+    }
+
+    /// Lines about the machine for runs with no window: what it wrote to its
+    /// serial port, say, or whether the CPU locked up.
+    fn diagnostics(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     // ----- several machines in one ------------------------------------------
 

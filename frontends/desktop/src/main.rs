@@ -17,12 +17,10 @@
 //! and from RetroArch, then exit (`--help` says how).
 //!
 //! Config and saves: the platform's config and data folders (`%APPDATA%` on
-//! Windows), or one folder with `TESSERA_HOME`; the same places as the
-//! previous frontend.
+//! Windows), or one folder with `TESSERA_HOME`.
 //!
-//! Input: keys through the window, controllers through SDL3 (`input.rs`, the
-//! previous frontend's glue, shared with the prototypes). Sound: SDL3
-//! (`audio.rs`, also shared), at 48 kHz; SDL converts to the device.
+//! Input: keys through the window, controllers through SDL3 (`input.rs`).
+//! Sound: SDL3 (`audio.rs`), at 48 kHz; SDL converts to the device.
 
 mod audio;
 mod input;
@@ -115,7 +113,7 @@ fn main() -> Result<()> {
 fn pick_game_file() -> Option<std::path::PathBuf> {
     rfd::FileDialog::new()
         .set_title("Open a game")
-        .add_filter("Games", &["gb", "gbc", "zip"])
+        .add_filter("Games", &tessera_app::game_extensions())
         .add_filter("All files", &["*"])
         .pick_file()
 }

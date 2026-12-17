@@ -4,7 +4,8 @@
 //!         [--png out.png] [--wav out.wav] [--bios file]... [--setting key=value]...
 //!         [--press <button>@<frame>]...
 //!
-//! Reports emulation speed, any serial output, and whether the CPU locked up.
+//! Reports emulation speed, and what the system says about the machine (the
+//! Game Boy: its cartridge, serial output, and whether the CPU locked up).
 //! `--png` saves the last frame. `--wav` records the audio (16-bit stereo). `--press start@300` holds a button for 6
 //! frames starting at frame 300 (buttons: up down left right a b start select).
 //! `--bios` loads a firmware file, matched to the system's by name or size
@@ -12,8 +13,8 @@
 
 use std::time::Instant;
 
-use tessera_core::{Button, Framebuffer, InputState, System};
-use tessera_loader::{SystemKind, unpack};
+use tessera_core::{Button, Framebuffer, InputState};
+use tessera_loader::load;
 
 fn parse_button(s: &str) -> Option<Button> {
     Some(match s.to_ascii_lowercase().as_str() {
@@ -92,63 +93,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = path.ok_or("usage: headless <file> [frames] [--png out.png] [--wav out.wav] [--press button@frame]")?;
 
     let name = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
-    let file = unpack(&name, std::fs::read(&path)?)?;
-    println!("file: {} ({} bytes)", file.name, file.data.len());
+    let game = load(&name, std::fs::read(&path)?)?;
+    println!("file: {} ({} bytes)", game.file.name, game.file.data.len());
+    let mut system = game.system;
+    let info = system.info();
+    println!("{} on {}", game.title, info.name);
 
-    match SystemKind::from_file_name(&file.name).ok_or("unknown system")? {
-        SystemKind::GameBoy => {
-            let cart = tessera_gb::Cartridge::from_bytes(file.data)?;
-            let h = &cart.header;
-            println!("cart: {:?}, {}, {} ROM banks, {} KiB RAM", h.title, cart.mapper_name(), h.rom_banks, h.ram_bytes / 1024);
-            let mut gb = tessera_gb::GameBoy::new(Some(cart));
-            for (k, v) in &settings {
-                gb.apply_setting(k, v)?;
-            }
-            for path in &bios {
-                let data = std::fs::read(path)?;
-                let file = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
-                let known = gb.bios_files().iter().find(|b| b.file_name == file || b.alt_names.contains(&file.as_str()));
-                let known = known.or_else(|| gb.bios_files().iter().find(|b| b.size == data.len()));
-                let name = known.ok_or_else(|| format!("{file}: not a Game Boy firmware file"))?.file_name;
-                gb.load_bios(name, &data)?;
-                println!("loaded {path} as {name}");
-            }
-            let mut audio = Vec::new();
-            let start = Instant::now();
-            for frame in 0..frames {
-                let mut input = InputState::default();
-                for &(b, at) in &presses {
-                    if (at..at + 6).contains(&frame) {
-                        input.set(b, true);
-                    }
-                }
-                gb.run_frame(&input);
-                if wav_out.is_some() {
-                    gb.drain_audio(&mut audio);
-                } else {
-                    gb.drain_audio(&mut Vec::new());
-                }
-            }
-            let secs = start.elapsed().as_secs_f64();
-            let fps = gb.info().frame_rate;
-            println!("{frames} frames in {secs:.3}s = {:.0} fps ({:.1}x real time)", frames as f64 / secs, frames as f64 / secs / fps);
-            if !gb.serial_output().is_empty() {
-                println!("serial: {}", String::from_utf8_lossy(gb.serial_output()));
-            }
-            match gb.cpu_error() {
-                Some(e) => println!("CPU LOCKED: {e:?}"),
-                None => println!("CPU still running"),
-            }
-            if let Some(out) = wav_out {
-                save_wav(&audio, gb.info().audio_sample_rate, &out)?;
-                let peak = audio.iter().fold(0f32, |m, v| m.max(v.abs()));
-                println!("saved {out} ({:.1} s, peak {peak:.2})", audio.len() as f64 / 2.0 / gb.info().audio_sample_rate as f64);
-            }
-            if let Some(out) = png_out {
-                save_png(gb.framebuffer(), &out)?;
-                println!("saved {out}");
+    for (k, v) in &settings {
+        system.apply_setting(k, v)?;
+    }
+    for path in &bios {
+        let data = std::fs::read(path)?;
+        let file = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
+        let known = system.bios_files().iter().find(|b| b.file_name == file || b.alt_names.contains(&file.as_str()));
+        let known = known.or_else(|| system.bios_files().iter().find(|b| b.size == data.len()));
+        let name = known.ok_or_else(|| format!("{file}: not a firmware file of the {}", info.name))?.file_name;
+        system.load_bios(name, &data)?;
+        println!("loaded {path} as {name}");
+    }
+    let mut audio = Vec::new();
+    let start = Instant::now();
+    for frame in 0..frames {
+        let mut input = InputState::default();
+        for &(b, at) in &presses {
+            if (at..at + 6).contains(&frame) {
+                input.set(b, true);
             }
         }
+        system.run_frame(&input);
+        if wav_out.is_some() {
+            system.drain_audio(&mut audio);
+        } else {
+            system.drain_audio(&mut Vec::new());
+        }
+    }
+    let secs = start.elapsed().as_secs_f64();
+    println!("{frames} frames in {secs:.3}s = {:.0} fps ({:.1}x real time)", frames as f64 / secs, frames as f64 / secs / info.frame_rate);
+    for line in system.diagnostics() {
+        println!("{line}");
+    }
+    if let Some(out) = wav_out {
+        save_wav(&audio, info.audio_sample_rate, &out)?;
+        let peak = audio.iter().fold(0f32, |m, v| m.max(v.abs()));
+        println!("saved {out} ({:.1} s, peak {peak:.2})", audio.len() as f64 / 2.0 / info.audio_sample_rate as f64);
+    }
+    if let Some(out) = png_out {
+        save_png(system.framebuffer(), &out)?;
+        println!("saved {out}");
     }
     Ok(())
 }

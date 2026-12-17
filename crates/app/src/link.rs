@@ -44,7 +44,7 @@ impl Game {
         Game {
             name: e.name.clone(),
             title: e.title.clone(),
-            system: e.system.into(),
+            system: e.system_name().into(),
             from: GameFrom::Library(e.location.clone()),
         }
     }
@@ -76,12 +76,17 @@ pub struct Link {
     partner: Option<(Option<u32>, String)>,
 }
 
+/// What plays the game being played, if two of it can be linked.
+fn linkable(st: &State) -> Option<SystemKind> {
+    let id = st.session.as_ref()?.info().id;
+    SystemKind::ALL
+        .into_iter()
+        .find(|k| k.links() && k.info().id == id)
+}
+
 /// Whether the game being played can be linked: its system has a cable.
 pub fn can_link(st: &State) -> bool {
-    let id = st.session.as_ref().map(|s| s.info().id);
-    SystemKind::ALL
-        .iter()
-        .any(|k| k.links() && Some(k.info().id) == id)
+    linkable(st).is_some()
 }
 
 pub fn is_linked(st: &State) -> bool {
@@ -183,10 +188,8 @@ pub const ROWS: usize = 3;
 /// The games to pick from: those looked for, or else the same game, the
 /// ones the second player played last, and those named like it.
 fn games(st: &State) -> Vec<Entry> {
-    let on_a_system = |e: &&Entry| {
-        SystemKind::ALL.iter().any(|k| k.links())
-            && matches!(e.system, "Game Boy" | "Game Boy Color")
-    };
+    let kind = linkable(st);
+    let on_a_system = |e: &&Entry| e.system.is_some_and(|s| Some(s.kind) == kind);
     let here = match st.game.as_ref().map(|g| &g.from) {
         Some(GameFrom::Library(l)) => l.as_str(),
         _ => "",
@@ -247,7 +250,7 @@ pub fn game_rows(st: &State) -> (Vec<Value>, String) {
     rows.extend(
         found
             .iter()
-            .map(|e| skin::setting_row(&e.title, system_code(e.system), false)),
+            .map(|e| skin::setting_row(&e.title, e.system.map_or("", |s| s.code), false)),
     );
     let help = match st.settings_item {
         0 => "Looks in the whole library. The games listed are the ones they played last, and those named like yours.".into(),
