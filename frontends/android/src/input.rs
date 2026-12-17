@@ -20,7 +20,7 @@ use slint::android::android_activity::AndroidApp;
 use slint::android::android_activity::input::{
     Axis, InputEvent, KeyAction, KeyEvent, Keycode, MotionAction, MotionEvent,
 };
-use tessera_app::{InputFrame, InputSource};
+use tessera_app::{InputFrame, InputSource, Pad};
 
 use crate::folders::with_activity;
 
@@ -34,8 +34,9 @@ const SOURCE_TOUCHSCREEN: u32 = 0x0000_1002;
 /// Stick deflection below this counts as centered.
 const DEADZONE: f32 = 0.15;
 
+/// What one device (a controller, a keyboard) holds.
 #[derive(Default)]
-struct RawInput {
+struct Device {
     /// Buttons held, as input codes.
     held: BTreeSet<&'static str>,
     /// Buttons pressed since the last poll, so a press and release that
@@ -46,6 +47,23 @@ struct RawInput {
     left_stick: (f32, f32),
     right_stick: (f32, f32),
     triggers: (f32, f32),
+}
+
+impl Device {
+    /// The codes held, or pressed since the last call.
+    fn take_codes(&mut self) -> BTreeSet<&'static str> {
+        let pressed = std::mem::take(&mut self.pressed);
+        self.held.iter().chain(&self.hat).copied().chain(pressed).collect()
+    }
+}
+
+#[derive(Default)]
+struct RawInput {
+    /// By Android's device id.
+    devices: BTreeMap<i32, Device>,
+    /// The device whose sticks moved last: those count for the menus and a
+    /// game with one player.
+    sticks: i32,
     /// Axes already logged as in use.
     logged: BTreeSet<&'static str>,
     /// Fingers on the screen, by pointer id, in physical pixels.
@@ -104,12 +122,14 @@ impl RawInput {
     fn on_axes(&mut self, m: &MotionEvent<'_>) {
         let Some(p) = m.pointers().next() else { return };
         let dz = |v: f32| if v.abs() < DEADZONE { 0.0 } else { v };
-        self.left_stick = (dz(p.axis_value(Axis::X)), dz(p.axis_value(Axis::Y)));
-        self.right_stick = (dz(p.axis_value(Axis::Z)), dz(p.axis_value(Axis::Rz)));
+        self.sticks = m.device_id();
+        let d = self.devices.entry(m.device_id()).or_default();
+        d.left_stick = (dz(p.axis_value(Axis::X)), dz(p.axis_value(Axis::Y)));
+        d.right_stick = (dz(p.axis_value(Axis::Z)), dz(p.axis_value(Axis::Rz)));
         // Controllers report triggers on either pair of axes.
         let l = p.axis_value(Axis::Ltrigger).max(p.axis_value(Axis::Brake));
         let r = p.axis_value(Axis::Rtrigger).max(p.axis_value(Axis::Gas));
-        self.triggers = (l, r);
+        d.triggers = (l, r);
         let (hx, hy) = (p.axis_value(Axis::HatX), p.axis_value(Axis::HatY));
         let hat: BTreeSet<&'static str> = [
             (hx < -0.5, "Pad:DPadLeft"),
@@ -120,12 +140,12 @@ impl RawInput {
         .into_iter()
         .filter_map(|(on, code)| on.then_some(code))
         .collect();
-        self.pressed.extend(hat.difference(&self.hat).copied());
-        self.hat = hat;
+        d.pressed.extend(hat.difference(&d.hat).copied());
+        d.hat = hat;
         for (used, name) in [
-            (self.left_stick != (0.0, 0.0), "left stick"),
-            (self.right_stick != (0.0, 0.0), "right stick"),
-            (!self.hat.is_empty(), "hat (d-pad)"),
+            (d.left_stick != (0.0, 0.0), "left stick"),
+            (d.right_stick != (0.0, 0.0), "right stick"),
+            (!d.hat.is_empty(), "hat (d-pad)"),
             (l > 0.5, "left trigger"),
             (r > 0.5, "right trigger"),
         ] {
@@ -135,10 +155,10 @@ impl RawInput {
         }
         for (on, code) in [(l > 0.5, "Pad:LeftTrigger"), (r > 0.5, "Pad:RightTrigger")] {
             if on {
-                self.held.insert(code);
-                self.pressed.insert(code);
+                d.held.insert(code);
+                d.pressed.insert(code);
             } else {
-                self.held.remove(code);
+                d.held.remove(code);
             }
         }
     }
@@ -151,16 +171,17 @@ impl RawInput {
         let Some(code) = pad_code(k.key_code(), from_pad) else {
             return false;
         };
+        let d = self.devices.entry(k.device_id()).or_default();
         match k.action() {
             KeyAction::Down => {
                 if k.repeat_count() == 0 && self.logged.insert(code) {
                     log::info!("input: {:?} (source {source:#x}) -> {code}", k.key_code());
                 }
-                self.held.insert(code);
-                self.pressed.insert(code);
+                d.held.insert(code);
+                d.pressed.insert(code);
             }
             KeyAction::Up => {
-                self.held.remove(code);
+                d.held.remove(code);
             }
             _ => {}
         }
@@ -292,6 +313,8 @@ impl AndroidInput {
             }
             for (id, name) in before {
                 if !now_there.contains_key(id) {
+                    // Whatever it held, it can't let go of now.
+                    self.raw.borrow_mut().devices.remove(id);
                     log::info!("controller disconnected: {name}");
                     self.disconnected.push(name.clone());
                 }
@@ -307,19 +330,33 @@ impl InputSource for AndroidInput {
     fn poll(&mut self) -> InputFrame {
         self.check_gamepads();
         let mut raw = self.raw.borrow_mut();
-        let codes: BTreeSet<&'static str> = raw
-            .held
-            .iter()
-            .chain(&raw.pressed)
-            .chain(&raw.hat)
-            .copied()
+        let held: BTreeMap<i32, Vec<String>> = raw
+            .devices
+            .iter_mut()
+            .map(|(id, d)| (*id, d.take_codes().into_iter().map(String::from).collect()))
             .collect();
-        raw.pressed.clear();
+        let none = Device::default();
+        let all: BTreeSet<&String> = held.values().flatten().collect();
+        let pad = |(id, name): (&i32, &String)| {
+            let d = raw.devices.get(id).unwrap_or(&none);
+            Pad {
+                id: *id,
+                name: name.clone(),
+                codes: held.get(id).cloned().unwrap_or_default(),
+                left_stick: d.left_stick,
+                right_stick: d.right_stick,
+                triggers: d.triggers,
+            }
+        };
+        let pads = self.gamepads.iter().flatten().map(pad).collect();
+        let sticks = raw.devices.get(&raw.sticks).unwrap_or(&none);
+        let (left_stick, right_stick, triggers) = (sticks.left_stick, sticks.right_stick, sticks.triggers);
         InputFrame {
-            codes: codes.into_iter().map(String::from).collect(),
-            left_stick: raw.left_stick,
-            right_stick: raw.right_stick,
-            triggers: raw.triggers,
+            codes: all.into_iter().cloned().collect(),
+            left_stick,
+            right_stick,
+            triggers,
+            pads,
             dropped: Vec::new(),
             connected: std::mem::take(&mut self.connected),
             disconnected: std::mem::take(&mut self.disconnected),

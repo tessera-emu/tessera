@@ -17,7 +17,13 @@ $ErrorActionPreference = 'Stop'
 $sdk = $env:ANDROID_HOME
 if (-not $sdk) { $sdk = "$env:LOCALAPPDATA\Android\Sdk" }
 $adb = "$sdk\platform-tools\adb.exe"
-$package = 'io.github.tessera_emu.tessera'
+# The app id of the channel build-apk.ps1 built (TESSERA_CHANNEL, dev by
+# default).
+$package = switch ($env:TESSERA_CHANNEL) {
+    "stable" { 'io.github.tessera_emu.tessera' }
+    "beta" { 'io.github.tessera_emu.tessera.beta' }
+    default { 'io.github.tessera_emu.tessera.dev' }
+}
 
 # The app reads the size from files/bench in its external folder at launch,
 # and removes the file.
@@ -25,7 +31,7 @@ $package = 'io.github.tessera_emu.tessera'
 & $adb shell "mkdir -p /sdcard/Android/data/$package/files && echo $Games > /sdcard/Android/data/$package/files/bench"
 if ($LASTEXITCODE) { throw "adb could not write the bench file" }
 & $adb logcat -c
-& $adb shell am start -n "$package/.TesseraActivity" | Out-Null
+& $adb shell am start -n "$package/io.github.tessera_emu.tessera.TesseraActivity" | Out-Null
 Write-Host "Benchmark running with $Games games; this takes about a minute after the library is read."
 
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)

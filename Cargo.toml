@@ -28,6 +28,9 @@ exclude = ["vendor"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+# Tessera's crates aren't published to crates.io (and so aren't third party
+# for cargo-about).
+publish = false
 repository = "https://github.com/tessera-emu/tessera"
 rust-version = "1.88"
 
@@ -61,6 +64,12 @@ tempfile = "3"
 # Android spike); see
 # vendor/i-slint-backend-android-activity/TESSERA-PATCH.md.
 i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
+# Slint's interpreter without the compiler state it keeps for editors, see
+# vendor/slint-interpreter/TESSERA-PATCH.md.
+slint-interpreter = { path = "vendor/slint-interpreter" }
+# The 2D renderer, with a limit on the text it keeps drawn, see
+# vendor/femtovg/TESSERA-PATCH.md.
+femtovg = { path = "vendor/femtovg" }
 
 [profile.dev]
 # Emulators are unusably slow at opt-level 0; keep debug info but optimize.
@@ -72,3 +81,7 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# No symbol tables in what ships: about 10 MB off the Linux binary and 11 MB
+# off Android's library (Windows keeps them in a .pdb beside the .exe
+# anyway). Panics still say where; backtraces lose function names.
+strip = true

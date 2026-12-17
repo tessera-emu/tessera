@@ -26,15 +26,19 @@ use tessera_loader::SystemKind;
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{
-    ButtonNames, Config, FpsCounter, InputMapper, Layout, LibraryView, Notice, SLOT_COUNT, SearchKeyboard,
+    ButtonNames, Config, FpsCounter, InputMapper, LibraryView, Notice, SLOT_COUNT, SearchKeyboard,
     Session, Status,
 };
 
+mod app_menu;
+mod update_check;
 mod audio;
 pub mod bench;
 mod bindings;
 mod browse;
+mod copy_save;
 mod fonts;
+mod link;
 mod game_pass;
 pub mod gpu;
 pub mod input;
@@ -42,6 +46,8 @@ pub mod library;
 pub mod save_transfer;
 mod pacing;
 mod played;
+mod players;
+mod recordings;
 mod settings;
 pub mod shader_get;
 mod shaders;
@@ -51,7 +57,7 @@ mod system_page;
 mod touch;
 
 pub use audio::NullAudio;
-pub use input::{InputFrame, InputSource};
+pub use input::{InputFrame, InputSource, Pad};
 pub use library::{DirFolders, FoundFile, GameFolders};
 /// The file extensions of every game Tessera opens, for file dialogs.
 pub use tessera_loader::extensions as game_extensions;
@@ -96,6 +102,9 @@ pub struct Platform {
     /// Part of a game's title (any case) to start at launch, for hands-off
     /// test runs.
     pub autostart: Option<String>,
+    /// A game file to start at launch: one the system opened Tessera with
+    /// ("Open with", a file given on the command line).
+    pub open: Option<PathBuf>,
     /// Run the benchmark on a made-up library of this many games, then
     /// quit (see [`bench`]). Its library and config replace `folders` and
     /// `paths`; `skin` is measured.
@@ -145,6 +154,13 @@ enum Screen {
     Search = 5,
     /// The TV's home: the games played last, one large.
     TvHome = 6,
+    /// Typing a cheat's code and name, or a player's name, on the search
+    /// screen's keyboard.
+    Typing = 7,
+    /// Who's playing? The players to pick from.
+    Players = 8,
+    /// Adding or changing a player.
+    EditPlayer = 9,
 }
 
 /// The pause menu's items. Settings come with milestone 3.4.
@@ -153,10 +169,17 @@ enum MenuItem {
     Resume,
     SaveState,
     LoadState,
+    Cheats,
+    Recordings,
+    /// Join another Game Boy, or while joined, take the cable out.
+    Link,
+    Unplug,
+    /// What the second player of a linked pair holds.
+    SecondPlayer,
     Settings,
     TouchControls,
     WindowSize,
-    /// The picture's scaling (Integer, Fit, Stretch), on TV and 4:3.
+    /// The picture's scaling (Integer, Fit, Stretch), without a window.
     Picture,
     Fullscreen,
     Borderless,
@@ -170,6 +193,11 @@ impl MenuItem {
             MenuItem::Resume => "Resume",
             MenuItem::SaveState => "Save state",
             MenuItem::LoadState => "Load state",
+            MenuItem::Cheats => "Cheats",
+            MenuItem::Recordings => "Recordings",
+            MenuItem::Link => "Link cable",
+            MenuItem::Unplug => "Unplug the cable",
+            MenuItem::SecondPlayer => "Second player",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
@@ -187,6 +215,10 @@ impl MenuItem {
             MenuItem::Resume => "play",
             MenuItem::SaveState => "floppy",
             MenuItem::LoadState => "load",
+            MenuItem::Cheats => "bolt",
+            MenuItem::Recordings => "record",
+            MenuItem::Link | MenuItem::Unplug => "link",
+            MenuItem::SecondPlayer => "pad",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
             MenuItem::WindowSize
@@ -201,16 +233,14 @@ impl MenuItem {
 
 /// The pause menu for a skin: the save-state items only if it can show the
 /// slots, arranging the on-screen gamepad once the screen's been touched,
-/// and the window's size and kind on desktop. With a settings screen,
-/// fullscreen and borderless are found there instead. Without a window, on
-/// the TV and 4:3 layouts, the picture's scaling takes the window size's
-/// place.
+/// and the window's size and kind on desktop. With a settings screen, the
+/// cheats and recordings, and fullscreen and borderless are found there instead. Without a window, the
+/// picture's scaling takes the window size's place.
 fn menu_for(
     has_slots: bool,
     touch: bool,
     window: bool,
     settings: bool,
-    form_factor: i32,
 ) -> Vec<MenuItem> {
     use MenuItem::*;
     let mut menu = vec![Resume];
@@ -218,14 +248,14 @@ fn menu_for(
         menu.extend([SaveState, LoadState]);
     }
     if settings {
-        menu.push(Settings);
+        menu.extend([Cheats, Recordings, Settings]);
     }
     if touch {
         menu.push(TouchControls);
     }
     if window {
         menu.push(WindowSize);
-    } else if matches!(form_factor, 2 | 3) {
+    } else {
         menu.push(Picture);
     }
     if window && !settings {
@@ -242,8 +272,16 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         st.touch_used,
         st.window.is_some(),
         has_settings(ui),
-        st.form_factor,
     );
+    // A linked pair isn't recorded (yet).
+    let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
+    match at {
+        Some(i) if link::is_linked(st) => {
+            st.menu.splice(i..=i, [MenuItem::SecondPlayer, MenuItem::Unplug]);
+        }
+        Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
+        _ => {}
+    }
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
@@ -264,6 +302,12 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
             .session
             .as_ref()
             .map_or_else(String::new, |s| format!("Slot {}", s.slot().max(1))),
+        MenuItem::Cheats => match st.session.as_ref().map_or(0, |s| s.cheats_on()) {
+            0 => String::new(),
+            n => format!("{n} on"),
+        },
+        MenuItem::Recordings => recordings::menu_detail(st),
+        MenuItem::SecondPlayer => link::held_name(st),
         MenuItem::Fullscreen => on_off(st.config.window.fullscreen),
         MenuItem::Borderless => on_off(st.config.window.borderless),
         MenuItem::WindowSize => {
@@ -356,6 +400,15 @@ struct State {
     folders_checked: Instant,
     /// Part of a title to start once the first scan is done (lower case).
     autostart: Option<String>,
+    /// A game file to start once the window is up ([`Platform::open`]).
+    open_at_start: Option<PathBuf>,
+    /// The AppImage's app menu entry (Settings > About), or None when not
+    /// running from an AppImage.
+    app_menu: Option<app_menu::Status>,
+    /// The update check at start, until it answers.
+    update_check: update_check::Check,
+    /// A newer release, if the check found one (Home and Settings > About).
+    update: Option<update_check::Update>,
     /// The benchmark, while it runs.
     bench: Option<bench::Bench>,
     /// What the library shows: filter, search, and which games pass.
@@ -430,6 +483,13 @@ struct State {
     settings_section_clicked: Option<bool>,
     /// A row of the other column of a system's page was tapped.
     settings_other_clicked: Option<usize>,
+    /// The game being played, or played last, and where it is.
+    game: Option<link::Game>,
+    link: link::Link,
+    /// The controllers connected, with their numbers, in the order they
+    /// came, and the one used last.
+    pads: Vec<(i32, String)>,
+    last_pad: Option<i32>,
     /// The game being played, as the library names it (the skin's `game-title`).
     game_title: String,
     /// Its system, as the library names it (the skin's `game-system`).
@@ -443,8 +503,9 @@ struct State {
     /// press that moved on (search's Go to results) doesn't open Settings
     /// on the next screen when it's let go.
     start_screen: Option<Screen>,
-    /// The skin's `Theme.form-factor`, as last set.
-    form_factor: i32,
+    /// The skin's `Theme.compact`: the tighter sizes on a small 4:3 screen,
+    /// as last set.
+    compact: bool,
     /// A system's page changes the game being played, not all its games.
     settings_for_game: bool,
     settings_item: usize,
@@ -471,7 +532,19 @@ struct State {
     library_events: Vec<LibraryEvent>,
     /// Input codes held at the last input tick, to tell fresh presses.
     held: HashSet<String>,
+    /// The player's paths: `shared`, with their own saves, config and times.
     paths: Paths,
+    /// The paths everyone shares, which are the first player's.
+    shared: Paths,
+    players: tessera_session::Players,
+    /// The picker: the player in focus, or one past the last for Add.
+    player_item: usize,
+    /// Taps on the players' screens since the last input tick.
+    player_events: Vec<players::PlayerEvent>,
+    editing: Option<players::Editing>,
+    removing: Option<players::Removing>,
+    /// Since when a game has been played, and its name, to count the time.
+    playing_since: Option<(Instant, String)>,
     config: Config,
     /// The config file loaded, so changes may be saved to it. A file that
     /// didn't load is left alone.
@@ -494,7 +567,7 @@ struct State {
     tv_clicked: Option<i32>,
     /// A tab of the TV bar tapped: 0 Home, 1 Systems, 2 All games.
     tv_tab_clicked: Option<usize>,
-    /// Where the caret is on TV: `ROW_CONTENT`, `ROW_TABS` or `ROW_BAR`.
+    /// Where the caret is: `ROW_CONTENT`, `ROW_TABS` or `ROW_BAR`.
     nav_row: u8,
     /// The search screen's scope button was tapped.
     search_scope_clicked: bool,
@@ -506,6 +579,8 @@ struct State {
     search_result: Option<usize>,
     search_key_clicked: Option<usize>,
     search_from: Screen,
+    /// The cheat being typed, on the typing screen.
+    typing: Option<Typing>,
     /// The TV home: the game in focus in its row.
     tv_item: usize,
     /// The pause menu, for this skin.
@@ -520,6 +595,10 @@ struct State {
     slot_clicked: Option<usize>,
     /// The skin's Save / Load switch on the slots screen: "save" or "load".
     slot_mode_clicked: Option<String>,
+    /// The page that copies a save to another player, over the slots, and a
+    /// tap on it (or on the slots, to open it).
+    copying: Option<copy_save::Copying>,
+    copy_clicked: Option<usize>,
     /// The skin's back button.
     back_clicked: bool,
     input: Box<dyn InputSource>,
@@ -590,22 +669,17 @@ pub fn run(mut platform: Platform) -> Result<()> {
         }
         None => None,
     };
-    let (config, config_ok) = match Config::load_or_create(&platform.paths.config_file) {
-        Ok(c) => (c, true),
-        Err(e) => {
-            log::error!(
-                "{}: {e}; using defaults (file left untouched)",
-                platform.paths.config_file.display()
-            );
-            (Config::default(), false)
-        }
-    };
+    let players = tessera_session::Players::load(&platform.paths.players);
+    let (config, config_ok) = players::load_config(&platform.paths, players.current);
     // Saves, states and screenshots: where the config says, if not the
     // usual folder.
     let default_game_data = platform.paths.game_data_folder();
     if let Some(dir) = &config.paths.game_data {
         platform.paths.use_game_data_folder(dir);
     }
+    // The rest of the paths are the player's own.
+    let shared = platform.paths.clone();
+    platform.paths = shared.for_player(players.current);
     let cli_dirs = match &platform.folders {
         Folders::Dirs(dirs) => Some(dirs.clone()),
         Folders::Platform(_) => None,
@@ -663,7 +737,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     skin::set(&ui, "selected", Value::Number(0.0));
     skin::set(&ui, "screen", Value::Number(Screen::Library as i32 as f64));
     // Skins without the slots screen get the menu without save states.
-    let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false, 0);
+    let menu = menu_for(ui.get_property("slots").is_ok(), false, false, false);
     let menu_entries: Vec<Value> = menu
         .iter()
         .map(|m| skin::menu_entry(m.label(), "", m.icon()))
@@ -689,6 +763,15 @@ pub fn run(mut platform: Platform) -> Result<()> {
         scan: Some(scan),
         folders_checked: Instant::now(),
         autostart: platform.autostart.map(|s| s.to_lowercase()),
+        open_at_start: platform.open,
+        app_menu: app_menu::status_at_start(app_id()),
+        // Not for a benchmark, which runs on a fresh config.
+        update_check: if config.general.check_updates && bench.is_none() {
+            update_check::Check::start(CHANNEL)
+        } else {
+            update_check::Check::default()
+        },
+        update: None,
         bench,
         browse: Browse::default(),
         pictures: None,
@@ -721,9 +804,13 @@ pub fn run(mut platform: Platform) -> Result<()> {
         settings_sub: Vec::new(),
         settings_section_clicked: None,
         settings_other_clicked: None,
+        game: None,
+        link: link::Link::default(),
+        pads: Vec::new(),
+        last_pad: None,
         game_title: String::new(),
         game_system: String::new(),
-        form_factor: 0,
+        compact: false,
         keyboard_last: true,
         touch_last: false,
         start_screen: None,
@@ -741,6 +828,13 @@ pub fn run(mut platform: Platform) -> Result<()> {
         library_events: Vec::new(),
         held: HashSet::new(),
         paths: platform.paths,
+        shared,
+        players,
+        player_item: 0,
+        player_events: Vec::new(),
+        editing: None,
+        removing: None,
+        playing_since: None,
         config,
         config_ok,
         session: None,
@@ -761,6 +855,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         search_result: None,
         search_key_clicked: None,
         search_from: Screen::Systems,
+        typing: None,
         tv_item: 0,
         menu,
         menu_item: 0,
@@ -768,6 +863,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         slot_item: 0,
         slot_clicked: None,
         slot_mode_clicked: None,
+        copying: None,
+        copy_clicked: None,
         back_clicked: false,
         input,
         nav: NavInput::new(),
@@ -803,35 +900,18 @@ pub fn run(mut platform: Platform) -> Result<()> {
         let mut st = state.borrow_mut();
         // Silent until a game plays.
         st.audio.pause();
-        // Start on the game played last: A carries on with it.
-        let last = st.played.most_recent().map(str::to_string);
-        let keep = last.and_then(|stem| {
-            st.entries
-                .iter()
-                .find(|e| e.files_stem() == stem)
-                .map(|e| e.location.clone())
-        });
-        refresh_library(&mut st, &ui, keep);
-        // Home is the systems, on the system played last. A hands-off test
-        // run (autostart) picks its game from the library instead.
+        select_last_played(&mut st, &ui);
+        players::show_players(&st, &ui);
+        // Home is the systems, on the system played last, once it's known
+        // who's playing. A hands-off test run (autostart) picks its game from
+        // the library instead.
         if st.autostart.is_none() {
-            let last_system = st
-                .played
-                .most_recent()
-                .and_then(|stem| st.entries.iter().find(|e| e.files_stem() == stem))
-                .map(|e| e.system);
-            if let Some(system) = last_system {
-                st.system_item = system_cards(&st)
-                    .iter()
-                    .position(|c| c.name == system)
-                    .unwrap_or(0);
-            }
             let size = ui.window().size().to_logical(ui.window().scale_factor());
-            st.form_factor = form_factor(st.config.general.layout, (size.width, size.height));
-            if st.form_factor == 2 {
-                show_tv_home_screen(&mut st, &ui);
+            st.compact = small_four_three((size.width, size.height));
+            if players::asks(&st.players, &ui) && st.open_at_start.is_none() && st.bench.is_none() {
+                players::open_picker(&mut st, &ui);
             } else {
-                show_systems_screen(&mut st, &ui);
+                show_tv_home_screen(&mut st, &ui);
             }
             skin::set(&ui, "screen", Value::Number(st.screen as i32 as f64));
         }
@@ -870,6 +950,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
                 if let Some(path) = pick.and_then(|pick| pick()) {
                     open_file(&mut st.borrow_mut(), &ui, &path);
                 }
+                // A file Tessera was opened with starts on the first tick.
+                let opened = st.borrow_mut().open_at_start.take();
+                if let Some(path) = opened {
+                    open_file(&mut st.borrow_mut(), &ui, &path);
+                }
                 let folder = {
                     let mut s = st.borrow_mut();
                     let pick = s.pick_folder.clone();
@@ -892,6 +977,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     let mut st = state.borrow_mut();
     st.clock.stop();
     st.input.set_rumble(0.0);
+    players::count_time(&mut st, false);
     if let Some(mut s) = st.session.take() {
         s.shutdown();
     }
@@ -901,6 +987,21 @@ pub fn run(mut platform: Platform) -> Result<()> {
     st.audio = audio::Metered::new(Box::new(NullAudio));
     log::info!("app closed");
     Ok(())
+}
+
+/// Put the library on the game played last (A carries on with it), and the
+/// systems on its system.
+fn select_last_played(st: &mut State, ui: &ComponentInstance) {
+    let last = st
+        .played
+        .most_recent()
+        .and_then(|stem| st.entries.iter().find(|e| e.files_stem() == stem))
+        .map(|e| (e.location.clone(), e.system));
+    let (keep, system) = last.unzip();
+    refresh_library(st, ui, keep);
+    st.system_item = system
+        .and_then(|system| system_cards(st).iter().position(|c| c.name == system))
+        .unwrap_or(0);
 }
 
 /// Connect a skin's callbacks to the state. Optional in the skin contract
@@ -1043,12 +1144,40 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
         Value::Void
     });
     let st = state.clone();
+    let _ = ui.set_callback("copy-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().copy_clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    let st = state.clone();
     let _ = ui.set_callback("slot-clicked", move |args| {
         if let Some(Value::Number(i)) = args.first() {
             st.borrow_mut().slot_clicked = Some(*i as usize);
         }
         Value::Void
     });
+    type ToPlayerEvent = fn(&[Value]) -> Option<players::PlayerEvent>;
+    let player: [(&str, ToPlayerEvent); 6] = [
+        ("player-clicked", |a| index(a).map(players::PlayerEvent::Pick)),
+        ("switch-player-clicked", |_| Some(players::PlayerEvent::Switch)),
+        ("edit-clicked", |a| index(a).map(players::PlayerEvent::Control)),
+        ("edit-done-clicked", |_| Some(players::PlayerEvent::Done)),
+        ("edit-remove-clicked", |_| Some(players::PlayerEvent::Remove)),
+        ("remove-answered", |a| match a.first() {
+            Some(Value::Bool(yes)) => Some(players::PlayerEvent::Answer(*yes)),
+            _ => None,
+        }),
+    ];
+    for (name, to_event) in player {
+        let st = state.clone();
+        let _ = ui.set_callback(name, move |args| {
+            if let Some(e) = to_event(args) {
+                st.borrow_mut().player_events.push(e);
+            }
+            Value::Void
+        });
+    }
     type ToEvent = fn(&[Value]) -> Option<LibraryEvent>;
     fn index(args: &[Value]) -> Option<usize> {
         match args.first() {
@@ -1244,6 +1373,8 @@ fn change_skin(
             skin::set(&ui, "borderless", Value::Bool(st.config.window.borderless));
         }
         skin::set(&ui, "app-version", Value::String(app_version().into()));
+        let notice = st.update.as_ref().map(update_shown).unwrap_or_default();
+        skin::set(&ui, "update-notice", Value::String(notice.into()));
         show_state(&mut st, &ui);
         st.skin_modified = skin::modified(&source);
         st.skin = source;
@@ -1315,6 +1446,7 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
     if st.screen == Screen::TvHome {
         show_tv_home(st, ui);
     }
+    players::show_players(st, ui);
     let system = st.browse.system.clone().unwrap_or_default();
     let detail = st.browse.system.as_deref().map_or(String::new(), |s| {
         let n = st.entries.iter().filter(|e| e.system == s).count();
@@ -1329,6 +1461,8 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
             show_settings(st, ui);
         }
         Screen::Settings => st.screen = st.settings_from,
+        Screen::Typing => show_typing(st, ui),
+        Screen::EditPlayer => players::show_editor(st, ui),
         _ => {}
     }
     skin::set(ui, "screen", Value::Number(st.screen as i32 as f64));
@@ -1359,6 +1493,17 @@ const BUTTON_NAMES: [(ButtonNames, &str, &str, &str); 4] = [
 /// release, `"dev"` for every other build (`TESSERA_CHANNEL` when it was
 /// built; see docs/releases.md).
 pub const CHANNEL: &str = env!("TESSERA_CHANNEL");
+
+/// The app id of this build's channel: what Linux desktops match windows,
+/// menu entries and icons by, and macOS's bundle id. Channels have their
+/// own, so they install side by side.
+pub fn app_id() -> &'static str {
+    match CHANNEL {
+        "stable" => "io.github.tessera_emu.Tessera",
+        "beta" => "io.github.tessera_emu.Tessera.Beta",
+        _ => "io.github.tessera_emu.Tessera.Dev",
+    }
+}
 
 /// The version, the commit it's built from when known, and the channel
 /// unless it's Stable: "0.1.0 (60ecf15) · Dev", with "+" after the hash
@@ -1410,12 +1555,119 @@ fn about_rows(st: &State) -> (Vec<Value>, String) {
             .into(),
         _ => "Chakra Petch, Inter, Space Grotesk".into(),
     };
-    let rows = ABOUT
+    let mut rows: Vec<Value> = ABOUT
         .iter()
         .map(|&(label, _)| skin::setting_row(label, &value(label), false))
         .collect();
-    let help = ABOUT.get(st.settings_item).map_or("", |&(_, help)| help);
-    (rows, help.to_string())
+    let mut help = ABOUT
+        .get(st.settings_item)
+        .map_or(String::new(), |&(_, help)| help.to_string());
+    if let Some(update) = &st.update {
+        rows.push(skin::setting_row("Update", &update_shown(update), false));
+        if st.settings_item == ABOUT.len() {
+            help = format!(
+                "Tessera {} is out. Get it where you got this one: an app store, or \
+                 the releases on {}. Nothing is downloaded for you.",
+                update.version,
+                env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://"),
+            );
+        }
+    }
+    if let Some(status) = st.app_menu {
+        let (value, _, row_help) = app_menu_shown(status);
+        rows.push(skin::setting_row("App menu", value, false));
+        if st.settings_item == app_menu_row(st) {
+            help = row_help.to_string();
+        }
+    }
+    (rows, help)
+}
+
+/// "0.2.0 is out": the Update row's value and Home's notice.
+fn update_shown(update: &update_check::Update) -> String {
+    format!("{} is out", update.version)
+}
+
+/// About's rows: its facts, then Update when a newer release is out, then
+/// App menu when running from an AppImage.
+fn about_len(st: &State) -> usize {
+    app_menu_row(st) + usize::from(st.app_menu.is_some())
+}
+
+/// Where About's App menu row is (or would be).
+fn app_menu_row(st: &State) -> usize {
+    ABOUT.len() + usize::from(st.update.is_some())
+}
+
+/// The update check's answer, when it comes: note it for Home and About.
+fn update_check_finished(st: &mut State, ui: &ComponentInstance) {
+    let Some(found) = st.update_check.finished() else {
+        return;
+    };
+    st.update = found;
+    let notice = st.update.as_ref().map(update_shown).unwrap_or_default();
+    skin::set(ui, "update-notice", Value::String(notice.into()));
+    if st.screen == Screen::Settings && current_page(st) == SettingsPage::About {
+        show_settings(st, ui);
+    }
+}
+
+/// The App menu row: its value, what A does, and its help.
+fn app_menu_shown(status: app_menu::Status) -> (&'static str, &'static str, &'static str) {
+    match status {
+        app_menu::Status::Absent => (
+            "Not added",
+            "Add",
+            "Put Tessera in your desktop's app menu, with its icon, starting this \
+             AppImage. Choose it again to take it out.",
+        ),
+        app_menu::Status::Added => (
+            "Added",
+            "Remove",
+            "Tessera is in your desktop's app menu, starting this AppImage. Choose \
+             it to take it out.",
+        ),
+        app_menu::Status::Elsewhere => (
+            "Starts another copy",
+            "Use this one",
+            "The app menu's Tessera starts another copy of the AppImage, one that's \
+             still there (an older version, say). Choose it to start this one \
+             instead.",
+        ),
+    }
+}
+
+/// What A does on the About page's current row: "" when nothing.
+fn about_action(st: &State) -> &'static str {
+    match st.app_menu {
+        Some(status)
+            if current_page(st) == SettingsPage::About && st.settings_item == app_menu_row(st) =>
+        {
+            app_menu_shown(status).1
+        }
+        _ => "",
+    }
+}
+
+/// A on About's App menu row: add the entry, point it here, or take it out.
+fn toggle_app_menu(st: &mut State) {
+    match app_menu::toggle(app_id()) {
+        Ok(status) => {
+            st.app_menu = Some(status);
+            toast(
+                st,
+                match status {
+                    app_menu::Status::Absent => "Taken out of the app menu",
+                    _ => "Added to the app menu",
+                }
+                .into(),
+            );
+        }
+        Err(e) => {
+            log::warn!("app menu: {e}");
+            toast(st, format!("Couldn't change the app menu: {e}"));
+        }
+    }
 }
 
 /// The Button names page: a card for each choice, of the "pad" kind, its
@@ -1495,9 +1747,12 @@ fn glyphs_for(name: &str) -> &'static str {
 /// Input, menus and screen changes. Runs every few milliseconds.
 fn input_tick(st: &mut State, ui: &ComponentInstance) {
     apply_window_settings(st, ui);
+    fit_window_scale(st, ui);
     let size = ui.window().size().to_logical(ui.window().scale_factor());
-    let ff = form_factor(st.config.general.layout, (size.width, size.height));
-    skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(ff as f64));
+    skin::set_global_if_changed(ui, "Theme", "form-factor", Value::Number(TV as f64));
+    // The 4:3 sizes, on a small 4:3 screen.
+    let compact = small_four_three((size.width, size.height));
+    skin::set_global_if_changed(ui, "Theme", "compact", Value::Bool(compact));
     // General > Theme; the skin works out "system" from the OS.
     let theme = match st.config.general.theme {
         tessera_session::ThemeChoice::Dark => "dark",
@@ -1505,15 +1760,13 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         tessera_session::ThemeChoice::System => "system",
     };
     skin::set_if_changed(ui, "theme", Value::String(theme.into()));
-    if ff != 2 && st.form_factor == 2 {
-        leave_tv(st, ui);
-    }
-    st.form_factor = ff;
+    st.compact = compact;
     hold_window_size(st, ui);
     let was = st.screen;
     let now = Instant::now();
     check_skin_file(st, now);
     shader_downloads_finished(st, ui);
+    update_check_finished(st, ui);
     let mut frame = st.input.poll();
     if let Some(b) = st.bench.as_mut() {
         let t = b.tick(now, st.screen as i32, st.scan.is_none());
@@ -1538,6 +1791,10 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.controllers = frame.controllers.clone();
         rebuild_mapper(st);
     }
+    if link::note_pads(st, &frame) && st.screen == Screen::Paused {
+        // The menu says what the second player holds.
+        set_menu(st, ui);
+    }
     // The hints name the buttons of whatever was pressed last: a controller,
     // or on the desktop the keyboard.
     if frame.codes.iter().any(|c| c.starts_with("Pad:")) {
@@ -1547,7 +1804,8 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
     if !frame.codes.is_empty() {
         st.touch_last = false;
-    } else if frame.touch_began {
+    } else if frame.touch_began && !matches!(st.screen, Screen::Search | Screen::Typing) {
+        // Not while typing: the on-screen keys would go from under the finger.
         st.touch_last = true;
     }
     let glyphs = if st.window.is_some() && (st.keyboard_last || st.controllers.is_empty()) {
@@ -1569,11 +1827,18 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.nav.swallow(frame.codes.iter().map(String::as_str), now);
     }
     let codes = || frame.codes.iter().map(String::as_str);
+    // With two players, the second's buttons are their own.
+    let (mine, their_menu) = link::split(st, &frame);
 
     // While the search field has the keyboard, keys type into it: only Enter
     // and Escape reach the menus. Controllers still move through the games.
     let typing = st.screen == Screen::Library && st.browse.searching;
-    let nav_codes: Vec<&str> = codes()
+    // In a linked game one's Start and the other's Select aren't the menu's
+    // pair.
+    let for_nav = if st.screen == Screen::Playing { &mine.codes } else { &frame.codes };
+    let nav_codes: Vec<&str> = for_nav
+        .iter()
+        .map(String::as_str)
         .filter(|c| {
             !typing
                 || !c.starts_with("Key:")
@@ -1586,9 +1851,9 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     // A keyboard's S opens them from the home screens.
     let menus = matches!(
         st.screen,
-        Screen::Library | Screen::Systems | Screen::TvHome | Screen::Settings | Screen::Paused
+        Screen::Library | Screen::Systems | Screen::TvHome | Screen::Players | Screen::Settings | Screen::Paused
     );
-    let home = matches!(st.screen, Screen::Library | Screen::Systems | Screen::TvHome);
+    let home = matches!(st.screen, Screen::Library | Screen::Systems | Screen::TvHome | Screen::Players);
     if frame.codes.iter().any(|c| c == "Pad:Start") && !st.held.contains("Pad:Start") {
         st.start_screen = Some(st.screen);
     }
@@ -1600,7 +1865,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     {
         actions.push(NavAction::Menu);
     }
-    let (mut pad, hotkeys) = st.mapper.update(codes());
+    let (mut pad, hotkeys) = st.mapper.update(mine.codes.iter().map(String::as_str));
     if st.window.is_some()
         && st.capture.is_none()
         && hotkeys
@@ -1620,12 +1885,13 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.menu_window_size = (size.width, size.height);
         set_menu(st, ui);
     }
-    pad.left_stick = frame.left_stick;
-    pad.right_stick = frame.right_stick;
-    pad.triggers = frame.triggers;
+    pad.left_stick = mine.left_stick;
+    pad.right_stick = mine.right_stick;
+    pad.triggers = mine.triggers;
     if st.hold_until_release {
         st.hold_until_release = !frame.codes.is_empty();
         pad = InputState::default();
+        st.link.input = InputState::default();
     }
 
     let mut open = st.clicked.take();
@@ -1644,6 +1910,8 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
     poll_save_transfer(st, ui);
     match st.screen {
+        // Over the settings or the edit screen.
+        _ if st.removing.is_some() => players::remove_input(st, ui, &actions),
         Screen::Library => {
             if let Some(i) = library_input(st, ui, &actions, &frame, now) {
                 open = Some(i);
@@ -1651,9 +1919,12 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         }
         Screen::Systems => systems_input(st, ui, &actions, &frame, now),
         Screen::Search => search_input(st, ui, &actions, &frame),
+        Screen::Typing => typing_input(st, ui, &actions, &frame, now),
         Screen::TvHome => tv_home_input(st, ui, &actions, &frame, now),
+        Screen::Players => players::picker_input(st, ui, &actions, &frame, now),
+        Screen::EditPlayer => players::editor_input(st, ui, &actions, &frame),
         Screen::Playing => {
-            let mut open_menu = actions.contains(&NavAction::Menu);
+            let mut open_menu = actions.contains(&NavAction::Menu) || their_menu;
             let mut show_fps = false;
             if let Some(s) = st.session.as_mut() {
                 for ev in hotkeys {
@@ -1686,7 +1957,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
                 pause(st, ui, now, &frame);
             }
         }
-        Screen::Paused => paused_input(st, ui, &mut actions),
+        Screen::Paused => paused_input(st, ui, &mut actions, &frame),
         Screen::Settings => {
             // A folder the platform's picker added shows at once.
             if current_page(st) == SettingsPage::Folders
@@ -1731,6 +2002,12 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     };
     st.input.set_rumble(rumble);
 
+    // A playback that's over pauses: the game is back where it was.
+    if st.session.as_mut().is_some_and(Session::take_playback_ended) && st.screen == Screen::Playing {
+        pause(st, ui, now, &frame);
+    }
+    recordings::show_status(st, ui);
+    players::count_time(st, st.screen == Screen::Playing);
     if st.screen != was {
         log::info!("screen: {was:?} -> {:?}", st.screen);
     }
@@ -1762,9 +2039,9 @@ fn library_input(
         && st.browse.query.is_empty()
         && !library_home(ui)
     {
-        // On TV, back one step: a system's games to the systems, every
-        // game to the home.
-        if st.form_factor == 2 && st.browse.system.is_none() {
+        // Back one step: a system's games to the systems, every game to
+        // Home.
+        if st.browse.system.is_none() {
             show_tv_home_screen(st, ui);
         } else {
             show_systems_screen(st, ui);
@@ -1774,10 +2051,10 @@ fn library_input(
     if std::mem::take(&mut st.all_games_clicked) {
         open_all_games(st, ui);
     }
-    if tv_tab_clicked(st, ui) {
+    // (Select is the view's here: only the bar's player switches.)
+    if tv_tab_clicked(st, ui) || players::switch_asked(st, ui, false) {
         return None;
     }
-    let tv = st.form_factor == 2;
     // Buttons fire once per press. Keyboard letters don't while typing.
     let typing = st.browse.searching;
     let fresh = |code: &str| {
@@ -1793,14 +2070,13 @@ fn library_input(
             LibraryView::List => LibraryView::Grid,
         }));
     }
-    // X or F steps to the next filter; LT or Shift+F back to the one before.
-    // On TV the filters are a tab row (Up from the top of the games), the
-    // bumpers step along the bar, the triggers jump by letter and X marks
-    // a favorite.
+    // F steps to the next filter, Shift+F back to the one before. The
+    // filters are a tab row (Up from the top of the games), the bumpers step
+    // along the bar, the triggers jump by letter and X marks a favorite.
     let shift = frame.codes.iter().any(|c| c == "Key:Left Shift" || c == "Key:Right Shift");
-    if (!tv && fresh("Pad:LeftTrigger")) || (shift && fresh("Key:F")) {
+    if shift && fresh("Key:F") {
         events.push(LibraryEvent::System(st.browse.prev_filter()));
-    } else if (!tv && fresh("Pad:West")) || fresh("Key:F") {
+    } else if fresh("Key:F") {
         events.push(LibraryEvent::System(st.browse.next_filter()));
     }
     if fresh("Pad:North") || fresh("Key:/") {
@@ -1809,18 +2085,13 @@ fn library_input(
     if fresh("Key:O") {
         events.push(LibraryEvent::OpenFile);
     }
-    let (back, forward) = if tv {
-        (fresh("Pad:LeftTrigger") || fresh("Key:["), fresh("Pad:RightTrigger") || fresh("Key:]"))
-    } else {
-        (fresh("Pad:LeftShoulder") || fresh("Key:PageUp"), fresh("Pad:RightShoulder") || fresh("Key:PageDown"))
-    };
-    if back {
+    if fresh("Pad:LeftTrigger") || fresh("Key:[") {
         jump = Some(false);
     }
-    if forward {
+    if fresh("Pad:RightTrigger") || fresh("Key:]") {
         jump = Some(true);
     }
-    if (tv && fresh("Pad:West")) || (!tv && fresh("Pad:RightTrigger")) || fresh("Key:Space") {
+    if fresh("Pad:West") || fresh("Key:Space") {
         events.push(LibraryEvent::Favorite);
     }
 
@@ -1829,7 +2100,7 @@ fn library_input(
     let mut open = None;
     let columns = skin::get_number(ui, "columns").max(1.0) as usize;
     for a in actions {
-        if tv && !st.browse.searching {
+        if !st.browse.searching {
             match tv_bar(st, ui, *a, true) {
                 Some(true) => return None,
                 Some(false) => continue,
@@ -2191,6 +2462,9 @@ fn merge(a: InputState, b: InputState) -> InputState {
 /// Keep a setting the user changed. A config file that didn't load is left
 /// alone.
 fn save_config(st: &State) {
+    if st.players.current != tessera_session::players::FIRST {
+        players::save_shared(&st.shared, &st.config);
+    }
     if st.config_ok
         && let Err(e) = st.config.save(&st.paths.config_file)
     {
@@ -2228,10 +2502,11 @@ fn monogram(title: &str) -> String {
 /// failed"), none for the rest (a controller connected).
 // ponytail: by the notice's words; contract v2's toast kinds replace this.
 fn toast_icon(text: &str) -> &'static str {
-    if text.starts_with("Saved to slot")
+    if text.starts_with("Saved to slot") || text.starts_with("Copied to")
         || text.starts_with("Loaded slot")
         || text.starts_with("Screenshot saved")
         || text.starts_with("Deleted ")
+        || text == "Recording saved"
     {
         "check"
     } else if text == "Paused" {
@@ -2620,7 +2895,7 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
     let key = if st.search_result.is_some() { -1.0 } else { st.search_key as f64 };
     skin::set(ui, "search-key", Value::Number(key));
     let result = st.search_result.map_or(-1.0, |i| i as f64);
-    let first = st.search_result.map_or(0, |i| (i + 1).saturating_sub(SEARCH_CARDS[usize::from(st.form_factor == 3)]));
+    let first = st.search_result.map_or(0, |i| (i + 1).saturating_sub(SEARCH_CARDS[usize::from(st.compact)]));
     skin::set(ui, "search-result", Value::Number(result));
     skin::set(ui, "search-first", Value::Number(first as f64));
     skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
@@ -2676,6 +2951,8 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
         if let LibraryEvent::SearchEdited(text) = ev {
             st.browse.query = text;
             edited = true;
+            // Typed in the field: the system's keyboard is up.
+            st.touch_last = true;
         }
     }
     let typing_key = frame.codes.iter().any(|c| c.starts_with("Key:"));
@@ -2783,6 +3060,250 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     }
 }
 
+/// The typing screen's keys: the search's, with what joins codes and gives
+/// memory its value in place of two it has no use for.
+const TYPING_KEYS: &str = "1234567890qwertyuiopasdfghjkl+zxcvbnm-.=";
+
+/// What's typed on the typing screen.
+#[derive(Clone, Copy, PartialEq)]
+enum Typed {
+    Cheat,
+    /// The name of the player being edited.
+    Player,
+    /// Part of a game's name, for the second player of a linked pair.
+    Game,
+}
+
+/// A cheat being typed: its code, then its name. Or one of the others.
+struct Typing {
+    what: Typed,
+    /// The code, once it's typed and the name is being typed.
+    code: Option<String>,
+    text: String,
+    /// Why the code can't be used.
+    error: String,
+    key: usize,
+    /// When this step began. Enter can arrive twice, as a key and from the
+    /// field, and must not finish the next step as well.
+    since: Instant,
+}
+
+impl Typing {
+    fn new() -> Self {
+        Typing { what: Typed::Cheat, code: None, text: String::new(), error: String::new(), key: 0, since: Instant::now() }
+    }
+
+    fn player_name(name: &str) -> Self {
+        Typing { what: Typed::Player, text: name.into(), ..Typing::new() }
+    }
+
+    fn game(query: &str) -> Self {
+        Typing { what: Typed::Game, text: query.into(), ..Typing::new() }
+    }
+
+    /// Type on-screen key `k`: codes in capitals, names starting with one
+    /// (each word of a player's).
+    fn press(&mut self, k: usize) {
+        match k {
+            KEY_SPACE => self.text.push(' '),
+            KEY_DELETE => {
+                self.text.pop();
+            }
+            KEY_CLEAR => self.text.clear(),
+            _ => {
+                if let Some(c) = TYPING_KEYS.chars().nth(k) {
+                    let capital = if self.what != Typed::Cheat { self.text.is_empty() || self.text.ends_with(' ') } else { self.code.is_none() || self.text.is_empty() };
+                    self.text.push(if capital { c.to_ascii_uppercase() } else { c });
+                    self.key = k;
+                }
+            }
+        }
+        self.error.clear();
+    }
+}
+
+/// The cheats of the game being played.
+fn cheats(st: &State) -> &[tessera_session::Cheat] {
+    st.session.as_ref().map_or(&[], |s| s.cheats())
+}
+
+/// Change the cheats, or say why they can't be.
+fn change_cheats(st: &mut State, change: impl FnOnce(&mut Session) -> Result<(), String>) {
+    if let Some(Err(e)) = st.session.as_mut().map(change) {
+        toast(st, e);
+    }
+}
+
+/// The kinds of code the game's system takes, each with an example.
+fn cheat_kinds(st: &State) -> String {
+    let mut kinds: Vec<String> = st.session.iter().flat_map(|s| s.system().cheat_formats()).map(|f| format!("{} ({})", f.name, f.example)).collect();
+    kinds.push("an address and its value (C123=05)".into());
+    let last = kinds.pop().unwrap_or_default();
+    if kinds.is_empty() { last } else { format!("{} or {last}", kinds.join(", ")) }
+}
+
+/// The Cheats page's rows, a switch each and then Add a cheat, and the
+/// selected one's help.
+fn cheat_rows(st: &State) -> (Vec<Value>, String) {
+    let Some(session) = &st.session else {
+        return (Vec::new(), String::new());
+    };
+    let mut help = format!("Codes for this game: {}.", cheat_kinds(st));
+    let mut rows: Vec<Value> = session
+        .cheats()
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let usable = session.check_cheat(&c.code);
+            if i == st.settings_item {
+                let remove = if st.confirm_delete { ". Remove it? Press the button again." } else { "" };
+                help = match &usable {
+                    Ok(()) => format!("{}{remove}", c.code),
+                    Err(e) => format!("{}: {e}{remove}", c.code),
+                };
+            }
+            let name = if c.name.is_empty() { &c.code } else { &c.name };
+            match usable {
+                Ok(()) => {
+                    let row = skin::setting_row(name, if c.on { "On" } else { "Off" }, true);
+                    skin::with_kind(row, "toggle", &[], Vec::new())
+                }
+                Err(_) => skin::setting_row(name, "Can't be used", false),
+            }
+        })
+        .collect();
+    rows.push(skin::setting_row("Add a cheat", "", false));
+    (rows, help)
+}
+
+/// Type a new cheat, coming back to the Cheats page.
+fn open_typing(st: &mut State, ui: &ComponentInstance) {
+    if ui.get_property("text-title").is_err() {
+        toast(st, "This skin has no screen to type a cheat on".into());
+        return;
+    }
+    start_typing(st, ui, Typing::new());
+}
+
+/// Go to the typing screen.
+fn start_typing(st: &mut State, ui: &ComponentInstance, typing: Typing) {
+    st.typing = Some(typing);
+    st.search_key_clicked = None;
+    st.library_events.clear();
+    st.back_clicked = false;
+    st.screen = Screen::Typing;
+    show_typing(st, ui);
+}
+
+fn show_typing(st: &State, ui: &ComponentInstance) {
+    let Some(t) = &st.typing else { return };
+    let (title, help) = match &t.code {
+        _ if t.what == Typed::Player => ("Player's name", "What to call them on this device.".to_string()),
+        _ if t.what == Typed::Game => ("Find a game", "Part of its name.".to_string()),
+        None => ("Cheat code", format!("{}. Join codes that belong together with +.", cheat_kinds(st))),
+        Some(code) => ("Name", format!("What {code} does. Leave it empty to show the code.")),
+    };
+    // A kind's name starts the sentence; on a system with none, "an" does.
+    let help = help.replacen("an address", if help.starts_with("an ") { "An address" } else { "an address" }, 1);
+    let help = if t.error.is_empty() { help } else { t.error.clone() };
+    skin::set(ui, "text-title", Value::String(title.into()));
+    skin::set(ui, "text-help", Value::String(help.into()));
+    skin::set(ui, "text-error", Value::Bool(!t.error.is_empty()));
+    skin::set_if_changed(ui, "system-keyboard", Value::Bool(system_keyboard(st)));
+    skin::set(ui, "search-key", Value::Number(t.key as f64));
+    skin::set(ui, "search", Value::String(t.text.as_str().into()));
+}
+
+/// The typing screen's input: the search screen's, without results. Start,
+/// Enter or Done goes from the code to the name, and then adds the cheat;
+/// B goes back a step.
+fn typing_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], frame: &InputFrame, now: Instant) {
+    let Some(mut t) = st.typing.take() else {
+        st.screen = Screen::Settings;
+        return;
+    };
+    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    let typing_key = frame.codes.iter().any(|c| c.starts_with("Key:"));
+    let system = system_keyboard(st);
+    let mut changed = false;
+    for ev in std::mem::take(&mut st.library_events) {
+        if let LibraryEvent::SearchEdited(text) = ev {
+            t.text = if t.code.is_none() && t.what == Typed::Cheat { text.to_ascii_uppercase() } else { text };
+            t.error.clear();
+            changed = true;
+            st.touch_last = true;
+        }
+    }
+    let mut typed = st.search_key_clicked.take();
+    let mut back = std::mem::take(&mut st.back_clicked);
+    for &a in actions {
+        match a {
+            NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right if !system => {
+                t.key = search_key_move(t.key, a);
+                changed = true;
+            }
+            NavAction::Accept if typing_key || system => typed = Some(KEY_DONE),
+            NavAction::Accept => typed = Some(t.key),
+            // Backspace edits the field.
+            NavAction::Back if !fresh("Key:Backspace") => back = true,
+            _ => {}
+        }
+    }
+    for (button, key) in [("Pad:West", KEY_DELETE), ("Pad:North", KEY_SPACE), ("Pad:Start", KEY_DONE)] {
+        if fresh(button) {
+            typed = Some(key);
+        }
+    }
+    let mut close = false;
+    let finished = typed == Some(KEY_DONE) && now.saturating_duration_since(t.since) > Duration::from_millis(300);
+    if t.what != Typed::Cheat && (back || finished) {
+        skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
+        let text = finished.then_some(t.text);
+        return if t.what == Typed::Game { link::query_typed(st, ui, text) } else { players::name_typed(st, ui, text) };
+    }
+    if back {
+        match t.code.take() {
+            Some(code) => t = Typing { text: code, ..Typing::new() },
+            None => close = true,
+        }
+        changed = true;
+    } else if typed == Some(KEY_DONE) {
+        if finished
+            && let Some(session) = &mut st.session
+        {
+            let text = t.text.trim().to_string();
+            match &t.code {
+                None => match session.check_cheat(&text) {
+                    Ok(()) => t = Typing { code: Some(text), ..Typing::new() },
+                    Err(e) => t.error = e,
+                },
+                Some(code) => match session.add_cheat(&text, code) {
+                    Ok(()) => {
+                        st.settings_item = session.cheats().len() - 1;
+                        close = true;
+                    }
+                    Err(e) => t.error = e,
+                },
+            }
+            changed = true;
+        }
+    } else if let Some(k) = typed {
+        t.press(k);
+        changed = true;
+    }
+    if close {
+        // The library's search has its own text.
+        skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
+        st.screen = Screen::Settings;
+        show_settings(st, ui);
+        return;
+    }
+    st.typing = Some(t);
+    if changed {
+        show_typing(st, ui);
+    }
+}
+
 /// The games played last, the last first, as library indices: the TV home's
 /// row.
 fn recent_entries(st: &State) -> Vec<usize> {
@@ -2824,7 +3345,7 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
                 &monogram(&e.title),
                 &detail,
                 st.played.is_favorite(&stem),
-                &played_when(Some(when), now, st.form_factor == 3),
+                &played_when(Some(when), now, false),
             )
         })
         .collect();
@@ -2872,7 +3393,7 @@ fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
     show_tv_home(st, ui);
 }
 
-/// Where the caret is on TV: in the screen's content, in its tab row (the
+/// Where the caret is: in the screen's content, in its tab row (the
 /// systems' makers, the library's filters) or in the bar at the top (Home,
 /// Systems, All games). The skin's `nav-row`.
 const ROW_CONTENT: u8 = 0;
@@ -2882,29 +3403,6 @@ const ROW_BAR: u8 = 2;
 fn set_nav_row(st: &mut State, ui: &ComponentInstance, row: u8) {
     st.nav_row = row;
     skin::set_if_changed(ui, "nav-row", Value::Number(row as f64));
-}
-
-/// Out of the TV layout (a layout picked in Settings, or a window made
-/// small and 4:3): there's no TV home to be on or go back to, and no bar.
-fn leave_tv(st: &mut State, ui: &ComponentInstance) {
-    set_nav_row(st, ui, ROW_CONTENT);
-    let elsewhere = if library_home(ui) || no_systems(st) {
-        Screen::Library
-    } else {
-        Screen::Systems
-    };
-    if st.settings_from == Screen::TvHome {
-        st.settings_from = elsewhere;
-        if elsewhere == Screen::Systems {
-            show_systems(st, ui);
-        }
-    }
-    if st.search_from == Screen::TvHome {
-        st.search_from = elsewhere;
-    }
-    if st.screen == Screen::TvHome {
-        show_systems_screen(st, ui);
-    }
 }
 
 /// The TV bar's tab the screen is under: Home, Systems (a system's games
@@ -3010,6 +3508,10 @@ fn tv_home_input(
         open_search(st, ui);
         return;
     }
+    let select = fresh("Pad:Back") || fresh("Key:V");
+    if players::switch_asked(st, ui, select) {
+        return;
+    }
     if std::mem::take(&mut st.all_games_clicked) {
         open_all_games(st, ui);
         return;
@@ -3047,8 +3549,7 @@ fn tv_home_input(
             NavAction::Accept => {
                 if let Some(&i) = recent_entries(st).get(st.tv_item) {
                     let entry = st.entries[i].clone();
-                    let read = st.folders.read(&entry.location).context("reading the file");
-                    start_game(st, ui, &entry.name, &entry.title, entry.system, read);
+                    start_game(st, ui, link::Game::entry(&entry));
                 } else {
                     show_systems_screen(st, ui);
                 }
@@ -3068,9 +3569,9 @@ fn tv_home_input(
 }
 
 /// The systems screen's input: Left and Right pick a system, A opens it,
-/// LB / RB change the maker tab, X shows every game, Y searches them, O
-/// opens a file, Start the settings. On TV, LB / RB step along the bar
-/// instead, LT / RT change the maker tab, and Up goes to the makers.
+/// LB / RB step along the bar, LT / RT change the maker tab, Up goes to the
+/// makers, X shows every game, Y searches them, O opens a file, Start the
+/// settings.
 fn systems_input(
     st: &mut State,
     ui: &ComponentInstance,
@@ -3086,8 +3587,8 @@ fn systems_input(
         open_system(st, ui, i);
         return;
     }
-    // The Home button, there on a TV only.
-    if std::mem::take(&mut st.back_clicked) && st.form_factor == 2 {
+    // The bar's Home button.
+    if std::mem::take(&mut st.back_clicked) {
         show_tv_home_screen(st, ui);
         return;
     }
@@ -3107,11 +3608,11 @@ fn systems_input(
     if fresh("Key:O") {
         st.want_file = true;
     }
-    let tv = st.form_factor == 2;
-    // On TV the triggers step the makers, as the bumpers step the bar.
-    let lt = tv && (fresh("Pad:LeftTrigger") || fresh("Key:["));
-    let rt = tv && (fresh("Pad:RightTrigger") || fresh("Key:]"));
-    if tv_tab_clicked(st, ui) {
+    // The triggers step the makers, as the bumpers step the bar.
+    let lt = fresh("Pad:LeftTrigger") || fresh("Key:[");
+    let rt = fresh("Pad:RightTrigger") || fresh("Key:]");
+    let select = fresh("Pad:Back") || fresh("Key:V");
+    if players::switch_asked(st, ui, select) || tv_tab_clicked(st, ui) {
         return;
     }
     let tabs = maker_tabs(st).len().max(1);
@@ -3125,29 +3626,27 @@ fn systems_input(
         changed = true;
     }
     for &a in actions {
-        if tv {
-            match tv_bar(st, ui, a, true) {
-                Some(true) => return,
-                Some(false) => continue,
-                None => {}
+        match tv_bar(st, ui, a, true) {
+            Some(true) => return,
+            Some(false) => continue,
+            None => {}
+        }
+        match tv_tabs(st, ui, a) {
+            Some(Some(forward)) => {
+                st.maker = if forward { (st.maker + 1) % tabs } else { (st.maker + tabs - 1) % tabs };
+                st.system_item = 0;
+                changed = true;
+                continue;
             }
-            match tv_tabs(st, ui, a) {
-                Some(Some(forward)) => {
-                    st.maker = if forward { (st.maker + 1) % tabs } else { (st.maker + tabs - 1) % tabs };
-                    st.system_item = 0;
-                    changed = true;
-                    continue;
-                }
-                Some(None) => continue,
-                None => {}
-            }
+            Some(None) => continue,
+            None => {}
         }
         match a {
-            // On TV the systems are a row under the makers: Up goes to them.
-            NavAction::Up if tv => set_nav_row(st, ui, ROW_TABS),
-            NavAction::Down if tv => continue,
-            NavAction::Left | NavAction::Up => st.system_item = st.system_item.saturating_sub(1),
-            NavAction::Right | NavAction::Down => {
+            // The systems are a row under the makers: Up goes to them.
+            NavAction::Up => set_nav_row(st, ui, ROW_TABS),
+            NavAction::Down => continue,
+            NavAction::Left => st.system_item = st.system_item.saturating_sub(1),
+            NavAction::Right => {
                 st.system_item = (st.system_item + 1).min(count.saturating_sub(1))
             }
             NavAction::Accept if count > 0 => {
@@ -3166,8 +3665,8 @@ fn systems_input(
                 open_settings(st, ui, Screen::Systems);
                 return;
             }
-            // On a TV, the systems are a step from its home.
-            NavAction::Back if st.form_factor == 2 => {
+            // The systems are a step from Home.
+            NavAction::Back => {
                 show_tv_home_screen(st, ui);
                 return;
             }
@@ -3180,33 +3679,51 @@ fn systems_input(
     }
 }
 
-/// The design's form factor for the skin's `Theme.form-factor`: 0 desktop,
-/// 1 handheld, 2 TV, 3 4:3. `auto` picks it from the window's logical size:
-/// the TV layout (its home, and the bar on every screen) on desktops,
-/// handhelds and TVs alike, but 4:3 on a small landscape screen near 4:3,
-/// which the TV screens don't fit yet, and handheld on a phone held
-/// upright. TV and 4:3 can be picked in General › Layout (desktop and
-/// handheld, the layouts from before TV, in the config file only).
-fn form_factor(layout: Layout, (w, h): (f32, f32)) -> i32 {
-    match layout {
-        Layout::Desktop => 0,
-        Layout::Handheld => 1,
-        Layout::Tv => 2,
-        Layout::FourThree => 3,
-        Layout::Auto if w >= h && w <= 800.0 && w < h * 1.45 => 3,
-        Layout::Auto if h > w => 1,
-        Layout::Auto => 2,
-    }
+/// The skin's `Theme.form-factor`: always the TV design (2), scaled to the
+/// screen, on every device. (0 desktop, 1 handheld and 3 4:3 were the
+/// layouts before it.)
+const TV: i32 = 2;
+
+/// A small landscape screen near 4:3 (640 × 480, 800 × 600), where the TV
+/// design takes the tighter sizes (`Theme.compact`).
+fn small_four_three((w, h): (f32, f32)) -> bool {
+    w >= h && w <= 800.0 && w < h * 1.45
 }
 
-/// The scale factor for an Android screen: the density's (`dpi / 160`), but
-/// no more than keeps the screen at least 1280×720 logical pixels, the size
-/// the design lays the screens out for (its handheld boards are 1920×1080 at
-/// 1.5×). A 1080p handheld at 360 dpi gets 1.5 rather than 2.25. Never
-/// below 1, so a small screen doesn't get smaller text than a desktop's.
-pub fn handheld_scale(density: f32, width: u32, height: u32) -> f32 {
+/// The scale factor for a screen or window of `width` × `height` physical
+/// pixels, on every device: the design's 1280×720 logical pixels scaled up
+/// to fill it, so every screen looks the same on a phone, a 4K monitor or a
+/// TV. A 1080p screen gets 1.5, 4K gets 3, an ultrawide 2560×1080 gets 1.5
+/// (and the extra width), a 960×540 window 0.75. The OS's own scale
+/// (Windows' display scale, Android's density) doesn't count. Never below
+/// 0.75, where text gets too small; and a small 4:3 screen (640×480) keeps
+/// 1, taking `Theme.compact`'s tighter sizes instead.
+pub fn screen_scale(width: u32, height: u32) -> f32 {
+    if small_four_three((width as f32, height as f32)) {
+        return 1.0;
+    }
     let (long, short) = (width.max(height) as f32, width.min(height) as f32);
-    density.min(long / 1280.0).min(short / 720.0).max(1.0)
+    (long / 1280.0).min(short / 720.0).max(0.75)
+}
+
+/// Scale a desktop window's screens to it ([`screen_scale`]). The winit
+/// backend takes its scale from the OS; this replaces it whenever the window
+/// changes size or moves to another monitor. Android sets it through the
+/// backend's scale policy instead.
+fn fit_window_scale(st: &State, ui: &ComponentInstance) {
+    if st.window.is_none() {
+        return;
+    }
+    let window = ui.window();
+    let size = window.size();
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let scale = screen_scale(size.width, size.height);
+    if (window.scale_factor() - scale).abs() > 0.001 {
+        window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        window.dispatch_event(slint::platform::WindowEvent::Resized { size: size.to_logical(scale) });
+    }
 }
 
 /// Keep the skin's FPS counter current while it's on and a game plays;
@@ -3313,7 +3830,10 @@ fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFram
 }
 
 /// The pause menu's input, and the save slots' when they're shown over it.
-fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAction>) {
+fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAction>, frame: &InputFrame) {
+    if st.copying.is_some() {
+        return copy_save::input(st, ui, actions);
+    }
     if st.arranging {
         let clicked = st.arrange_clicked.take();
         let done = clicked.as_deref() == Some("done")
@@ -3337,6 +3857,10 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
     }
     if let Some(action) = st.slot_action {
         let mut moved = false;
+        let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+        if fresh("Pad:West") || fresh("Key:C") || st.copy_clicked.take().is_some() {
+            return copy_save::open(st, ui);
+        }
         // LB / RB, or the skin's switch, turn saving into loading and back.
         let mut switch = match st.slot_mode_clicked.take().as_deref() {
             Some("save") => Some(SlotAction::Save),
@@ -3392,15 +3916,43 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Picture => {
                 step_picture(st, ui, a == NavAction::Right)
             }
+            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::SecondPlayer => {
+                link::step_held(st, a == NavAction::Right);
+                set_menu(st, ui);
+            }
             NavAction::Back | NavAction::Menu => resume = true,
             NavAction::Accept => match st.menu[st.menu_item] {
                 MenuItem::Resume => resume = true,
+                MenuItem::Link => {
+                    link::open(st, ui);
+                    return;
+                }
+                MenuItem::Unplug => {
+                    link::unplug(st, ui);
+                    return;
+                }
+                MenuItem::SecondPlayer => {
+                    link::step_held(st, true);
+                    set_menu(st, ui);
+                }
                 MenuItem::SaveState => {
                     open_slots(st, ui, SlotAction::Save);
                     return;
                 }
                 MenuItem::LoadState => {
                     open_slots(st, ui, SlotAction::Load);
+                    return;
+                }
+                MenuItem::Cheats => {
+                    open_settings(st, ui, Screen::Paused);
+                    st.settings_sub.push((SettingsPage::Cheats, 0));
+                    show_settings(st, ui);
+                    return;
+                }
+                MenuItem::Recordings => {
+                    open_settings(st, ui, Screen::Paused);
+                    st.settings_sub.push((SettingsPage::Recordings, 0));
+                    show_settings(st, ui);
                     return;
                 }
                 MenuItem::Settings => {
@@ -3630,6 +4182,15 @@ enum SettingsPage {
     GetShaders,
     /// The version, license and where the source is.
     About,
+    /// The game's cheats, opened from the pause menu.
+    Cheats,
+    /// The game's recordings, from the pause menu too.
+    Recordings,
+    /// Joining another Game Boy, and the second player's game.
+    Link,
+    LinkGames,
+    /// Who plays here.
+    Players,
 }
 
 fn settings_pages() -> Vec<SettingsPage> {
@@ -3639,6 +4200,7 @@ fn settings_pages() -> Vec<SettingsPage> {
         .collect();
     pages.extend([
         SettingsPage::Systems,
+        SettingsPage::Players,
         SettingsPage::Hotkeys,
         SettingsPage::ButtonNames,
         SettingsPage::About,
@@ -3666,6 +4228,39 @@ fn settings_sub_page(st: &State, i: usize) -> Option<SettingsPage> {
             Some(SettingsPage::GetShaders)
         }
         _ => None,
+    }
+}
+
+/// Whether a tap on row `i` does what A does there, rather than only
+/// selecting it: on rows that open or do something. Where the row has an X
+/// as well, or A goes far, the first tap selects it and another acts.
+fn tap_acts(st: &State, i: usize) -> bool {
+    let again = i == st.settings_item;
+    match current_page(st) {
+        _ if settings_sub_page(st, i).is_some() => true,
+        SettingsPage::Cheats => i == cheats(st).len(),
+        SettingsPage::Recordings => i == 0 || again,
+        SettingsPage::Link => i > 0,
+        SettingsPage::LinkGames => true,
+        SettingsPage::Folders => match folder_rows(st).get(i) {
+            Some(
+                FolderRow::AddGames
+                | FolderRow::AddBios
+                | FolderRow::ImportSaves
+                | FolderRow::ExportSaves,
+            ) => true,
+            Some(FolderRow::GameData) => again,
+            _ => false,
+        },
+        SettingsPage::GetShaders => {
+            again || !matches!(shader_get_rows(st).get(i), Some(ShaderGetRow::Preset(_)))
+        }
+        SettingsPage::About => again,
+        _ => {
+            again
+                && binding_page(st)
+                    .is_some_and(|p| matches!(p.rows.get(i), Some(BindRow::Bind(_))))
+        }
     }
 }
 
@@ -3705,10 +4300,21 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::Hotkeys => "Hotkeys".into(),
         SettingsPage::ButtonNames => "Button names".into(),
         SettingsPage::Systems => "Systems".into(),
+        SettingsPage::Players => "Players".into(),
         SettingsPage::Folders => "Folders".into(),
         SettingsPage::GetShaders => "Get shaders".into(),
         SettingsPage::About => "About".into(),
+        SettingsPage::Cheats => "Cheats".into(),
+        SettingsPage::Recordings => "Recordings".into(),
+        SettingsPage::Link => "Link cable".into(),
+        SettingsPage::LinkGames => "Their game".into(),
     }
+}
+
+/// Whether the page is one the pause menu opens by itself, not a settings
+/// page.
+fn from_pause_menu(st: &State) -> bool {
+    matches!(st.settings_sub.first(), Some((SettingsPage::Cheats | SettingsPage::Recordings | SettingsPage::Link, _)))
 }
 
 fn current_page(st: &State) -> SettingsPage {
@@ -4332,7 +4938,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
             )
         }
         FolderRow::GameData => {
-            let dir = st.paths.game_data_folder();
+            let dir = st.shared.game_data_folder();
             let help = if st.pick_folder.is_none() {
                 format!("{}. Kept in the app's own storage.", dir.display())
             } else if st.session.is_some() {
@@ -4645,14 +5251,18 @@ fn rebuild_game_folders(st: &mut State) {
 /// where they were.
 fn move_game_data(st: &mut State, ui: &ComponentInstance, dir: Option<PathBuf>) {
     let target = dir.clone().unwrap_or_else(|| st.default_game_data.clone());
-    let mut to = st.paths.clone();
+    let mut to = st.shared.clone();
     to.use_game_data_folder(&target);
-    if to.saves == st.paths.saves {
+    if to.saves == st.shared.saves {
         return;
     }
-    match tessera_session::move_game_data(&st.paths, &to) {
+    // Everyone's move together.
+    let players = st.players.players.iter().map(|p| (st.shared.for_player(p.id), to.for_player(p.id)));
+    let moves: Vec<_> = players.chain([(st.shared.for_guest(), to.for_guest())]).collect();
+    match tessera_session::move_game_data(&moves) {
         Ok(moved) => {
-            st.paths = to;
+            st.paths = to.for_player(st.players.current);
+            st.shared = to;
             st.config.paths.game_data = dir.filter(|d| *d != st.default_game_data);
             save_config(st);
             let mut note = format!("Moved {} files to {}", moved.moved, target.display());
@@ -4795,10 +5405,15 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
         SettingsPage::Options(_)
         | SettingsPage::System(_)
         | SettingsPage::Systems
+        | SettingsPage::Players
         | SettingsPage::ButtonNames
         | SettingsPage::About
         | SettingsPage::Folders
-        | SettingsPage::GetShaders => None,
+        | SettingsPage::GetShaders
+        | SettingsPage::Recordings
+        | SettingsPage::Link
+        | SettingsPage::LinkGames
+        | SettingsPage::Cheats => None,
     }
 }
 
@@ -4809,8 +5424,11 @@ fn settings_rows_len(st: &State) -> usize {
     if current_page(st) == SettingsPage::Systems {
         return SystemKind::ALL.len();
     }
+    if current_page(st) == SettingsPage::Players {
+        return players::rows(st);
+    }
     if current_page(st) == SettingsPage::About {
-        return ABOUT.len();
+        return about_len(st);
     }
     // General ends with Folders, a system's options with Get shaders.
     if current_page(st) == SettingsPage::Options(settings::Page::General) {
@@ -4821,6 +5439,19 @@ fn settings_rows_len(st: &State) -> usize {
     }
     if current_page(st) == SettingsPage::GetShaders {
         return shader_get_rows(st).len();
+    }
+    if current_page(st) == SettingsPage::Recordings {
+        return recordings::rows_len(st);
+    }
+    if current_page(st) == SettingsPage::Link {
+        return link::ROWS;
+    }
+    if current_page(st) == SettingsPage::LinkGames {
+        return link::games_len(st);
+    }
+    if current_page(st) == SettingsPage::Cheats {
+        // Adding one comes last.
+        return cheats(st).len() + 1;
     }
     match (binding_page(st), system_settings_page(st)) {
         (Some(p), _) => p.rows.len(),
@@ -4833,7 +5464,7 @@ fn settings_rows_len(st: &State) -> usize {
 fn settings_context(st: &State) -> settings::Context<'_> {
     settings::Context {
         desktop: st.window.is_some(),
-        tv: st.form_factor == 2 && st.window.is_none(),
+        tv: st.window.is_none(),
         devices: &st.audio_devices,
         skins: &st.skin_names,
     }
@@ -4996,6 +5627,15 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
         }
         None if current_page(st) == SettingsPage::ButtonNames => button_names_rows(st),
         None if current_page(st) == SettingsPage::About => about_rows(st),
+        None if current_page(st) == SettingsPage::Players => {
+            let (rows, help, facts) = players::settings_rows(st);
+            skin::set(ui, "player-facts", skin::model(facts));
+            (rows, help)
+        }
+        None if current_page(st) == SettingsPage::Cheats => cheat_rows(st),
+        None if current_page(st) == SettingsPage::Recordings => recordings::rows(st),
+        None if current_page(st) == SettingsPage::Link => link::rows(st),
+        None if current_page(st) == SettingsPage::LinkGames => link::game_rows(st),
         None if current_page(st) == SettingsPage::Systems => {
             let rows = SystemKind::ALL
                 .iter()
@@ -5045,6 +5685,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     let (chips, bind_start, bind_count) =
         bind_layout(st, binding_page(st).as_ref(), &rows, &mut kinds);
     let rows = fold_kinds(rows, &kinds, &choices, chips);
+    skin::set(ui, "about-action", Value::String(about_action(st).into()));
     skin::set(ui, "settings-bind-start", Value::Number(bind_start as f64));
     skin::set(ui, "settings-bind-count", Value::Number(bind_count as f64));
     // A system's page shows its options and controls side by side: the
@@ -5068,7 +5709,9 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     skin::set(ui, "settings-subtitle", Value::String(subtitle.into()));
     skin::set(ui, "settings-back-label", Value::String(back.into()));
     skin::set(ui, "settings-section", Value::Number(section as f64));
-    skin::set(ui, "settings-page", Value::Number(st.settings_page as f64));
+    // The pause menu's own pages aren't the settings': no tab is theirs.
+    let page = if from_pause_menu(st) { -1.0 } else { st.settings_page as f64 };
+    skin::set(ui, "settings-page", Value::Number(page));
     skin::set(
         ui,
         "settings-rows",
@@ -5085,6 +5728,9 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
 /// options (0) or controls (1) show (-1 elsewhere). The tabs' own pages
 /// have no title: the screen is just "Settings".
 fn settings_header(st: &State) -> (String, String, String, i32) {
+    if from_pause_menu(st) {
+        return (page_title(current_page(st)), st.game_title.clone(), "Back".into(), -1);
+    }
     let parent = match st.settings_sub.len() {
         0 => return (String::new(), String::new(), "Back".into(), -1),
         1 => page_title(settings_pages()[st.settings_page.min(settings_pages().len() - 1)]),
@@ -5416,15 +6062,21 @@ fn settings_input(
                     SettingsPage::Folders
                         | SettingsPage::GetShaders
                         | SettingsPage::Systems
+                        | SettingsPage::Players
+                        | SettingsPage::Recordings
+                        | SettingsPage::LinkGames
                         | SettingsPage::About
                 ) && settings_sub_page(st, st.settings_item).is_none())
+                    && (current_page(st) != SettingsPage::Cheats || st.settings_item < cheats(st).len())
+                    && (current_page(st) != SettingsPage::Link || st.settings_item == 0)
                     || (current_page(st) == SettingsPage::Folders
                         && folder_rows(st).get(st.settings_item) == Some(&FolderRow::ExportCore))
+                    || (current_page(st) == SettingsPage::Players && st.settings_item == players::ask_row(st))
             }
         };
         // Side by side, arrows cross between a system's options and its
         // controls where they don't change a value.
-        if st.form_factor != 3
+        if !st.compact
             && let Some((kind, controls)) = settings_system(st)
             && !kind.settings().is_empty()
             && column_cross(st, page.as_ref(), controls, steps, a)
@@ -5444,7 +6096,7 @@ fn settings_input(
         // A system's controls beside its options draw the bindings two to
         // a row: move through them as a grid.
         if let Some(page) = page.as_ref().filter(|_| {
-            st.form_factor != 3
+            !st.compact
                 && (settings_system(st).is_some() || current_page(st) == SettingsPage::Hotkeys)
         }) && let Some(next) = bind_grid_move(page, st.settings_item, a)
         {
@@ -5455,7 +6107,7 @@ fn settings_input(
         }
         // The Button names cards are a grid: two to a row, or one row on 4:3.
         if current_page(st) == SettingsPage::ButtonNames {
-            let cols = if st.form_factor == 3 { 4 } else { 2 };
+            let cols = if st.compact { 4 } else { 2 };
             let (i, n) = (st.settings_item, BUTTON_NAMES.len());
             let next = match a {
                 NavAction::Left if i % cols > 0 => Some(i - 1),
@@ -5512,12 +6164,40 @@ fn settings_input(
         changed = true;
     }
     let reset = fresh("Pad:West") || fresh("Key:Delete");
+    let play = fresh("Pad:North") || fresh("Key:Tab");
     if reset
         && current_page(st) == SettingsPage::Folders
         && let Some(row) = folder_rows(st).get(st.settings_item).copied()
     {
         reset_folder_row(st, ui, row);
         changed = true;
+    }
+    if reset && current_page(st) == SettingsPage::Cheats && st.settings_item < cheats(st).len() {
+        // Asks twice.
+        if std::mem::take(&mut st.confirm_delete) {
+            let i = st.settings_item;
+            change_cheats(st, |s| s.remove_cheat(i));
+        } else {
+            st.confirm_delete = true;
+        }
+        changed = true;
+    }
+    if reset && current_page(st) == SettingsPage::Recordings && st.settings_item > 0 {
+        // Asks twice, as for a cheat.
+        if std::mem::take(&mut st.confirm_delete) {
+            recordings::delete(st, st.settings_item);
+        } else {
+            st.confirm_delete = true;
+        }
+        changed = true;
+    }
+    if current_page(st) == SettingsPage::Players {
+        if play {
+            return players::play_as_row(st, ui);
+        }
+        if reset && let Some(id) = st.players.players.get(st.settings_item).map(|p| p.id) {
+            return players::ask_remove(st, ui, id);
+        }
     }
     if reset && current_page(st) == SettingsPage::ButtonNames {
         st.config.general.button_names = ButtonNames::Auto;
@@ -5546,6 +6226,10 @@ fn settings_input(
         changed = true;
     }
     for e in events {
+        let e = match e {
+            SettingsEvent::Select(i) if tap_acts(st, i) => SettingsEvent::Step(i, true),
+            e => e,
+        };
         match e {
             SettingsEvent::Open => {}
             // B in a folder of the Get shaders page goes up a folder.
@@ -5553,6 +6237,13 @@ fn settings_input(
                 if current_page(st) == SettingsPage::GetShaders && !st.shader_folder.is_empty() =>
             {
                 shader_get_up(st);
+            }
+            // These go back to the pause menu they opened from.
+            SettingsEvent::Back if from_pause_menu(st) && st.settings_sub.len() == 1 => {
+                st.settings_sub.clear();
+                st.screen = st.settings_from;
+                set_menu(st, ui);
+                return;
             }
             // B in a page opened from a row goes back to that row.
             SettingsEvent::Back if !st.settings_sub.is_empty() => {
@@ -5565,6 +6256,7 @@ fn settings_input(
                 st.screen = st.settings_from;
                 return;
             }
+            SettingsEvent::Page(_) if from_pause_menu(st) => {}
             SettingsEvent::Page(p) => {
                 st.settings_page = p.min(pages - 1);
                 st.settings_sub.clear();
@@ -5572,12 +6264,6 @@ fn settings_input(
                 st.confirm_delete = false;
             }
             SettingsEvent::Step(i, _) if let Some(page) = settings_sub_page(st, i) => {
-                st.settings_sub.push((page, i));
-                st.settings_item = 0;
-                st.confirm_delete = false;
-            }
-            // A tap on a row that opens a page opens it.
-            SettingsEvent::Select(i) if let Some(page) = settings_sub_page(st, i) => {
                 st.settings_sub.push((page, i));
                 st.settings_item = 0;
                 st.confirm_delete = false;
@@ -5614,6 +6300,42 @@ fn settings_input(
                     if let Some(row) = shader_get_rows(st).get(i).cloned() {
                         st.settings_item = i;
                         change_shader_get_row(st, row);
+                    }
+                }
+                None if current_page(st) == SettingsPage::Cheats => {
+                    st.settings_item = i;
+                    st.confirm_delete = false;
+                    match cheats(st).get(i).map(|c| c.on) {
+                        Some(on) => change_cheats(st, |s| s.set_cheat(i, !on)),
+                        None => {
+                            open_typing(st, ui);
+                            return;
+                        }
+                    }
+                }
+                None if matches!(current_page(st), SettingsPage::Link | SettingsPage::LinkGames) => {
+                    link::pick(st, ui, i, forward);
+                    if st.screen != Screen::Settings {
+                        return;
+                    }
+                }
+                None if current_page(st) == SettingsPage::Recordings => {
+                    recordings::pick(st, ui, i);
+                    if st.screen != Screen::Settings {
+                        return;
+                    }
+                }
+                None if current_page(st) == SettingsPage::Players => {
+                    players::change_row(st, ui, i);
+                    if st.screen != Screen::Settings {
+                        return;
+                    }
+                }
+                // About's facts do nothing; its App menu row acts.
+                None if current_page(st) == SettingsPage::About => {
+                    if st.app_menu.is_some() && i == app_menu_row(st) {
+                        st.settings_item = i;
+                        toggle_app_menu(st);
                     }
                 }
                 None if let Some(page) = system_settings_page(st) => {
@@ -5860,7 +6582,7 @@ fn change_setting(st: &mut State, ui: &ComponentInstance, entry: &settings::Entr
         _ => {
             let ctx = settings::Context {
                 desktop: st.window.is_some(),
-                tv: st.form_factor == 2 && st.window.is_none(),
+                tv: st.window.is_none(),
                 devices: &st.audio_devices,
                 skins: &st.skin_names,
             };
@@ -5911,6 +6633,7 @@ fn open_slots(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
         return;
     };
     st.slot_item = usize::from(s.slot().max(1) - 1);
+    skin::set(ui, "can-copy", Value::Bool(copy_save::can_copy(st, ui)));
     show_slots(st, ui);
     set_slot_action(st, ui, action);
 }
@@ -5958,6 +6681,7 @@ fn slot_move(st: &State, action: SlotAction, a: NavAction) -> usize {
 }
 
 fn close_slots(st: &mut State, ui: &ComponentInstance) {
+    copy_save::close(st, ui);
     st.slot_action = None;
     skin::set(ui, "slot-action", Value::String("".into()));
     // The pictures aren't needed until the slots are shown again.
@@ -6042,6 +6766,7 @@ fn quit_to_library(st: &mut State) {
 /// The app may be killed from here on. Pause the game behind its menu, so
 /// it waits when the app comes back, and save everything.
 fn suspend(st: &mut State) {
+    players::count_time(st, false);
     if st.screen == Screen::Playing {
         if let Some(s) = st.session.as_mut()
             && s.status() != Status::Paused
@@ -6077,7 +6802,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    let short = st.form_factor == 3;
+    let short = st.compact;
     let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
     let games: Vec<Value> = st
         .browse
@@ -6182,8 +6907,7 @@ fn open_game(st: &mut State, ui: &ComponentInstance, i: usize) {
     let Some(entry) = st.browse.shown.get(i).map(|&e| st.entries[e].clone()) else {
         return;
     };
-    let read = st.folders.read(&entry.location).context("reading the file");
-    start_game(st, ui, &entry.name, &entry.title, entry.system, read);
+    start_game(st, ui, link::Game::entry(&entry));
 }
 
 /// Start a game from a file outside the library: one dropped on the window.
@@ -6192,21 +6916,15 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let read = std::fs::read(path).context("reading the file");
-    start_game(st, ui, &name, &name, "", read);
+    let from = link::GameFrom::File(path.to_path_buf());
+    start_game(st, ui, link::Game { title: name.clone(), name, system: String::new(), from });
 }
 
-/// Start the game file `name` (`title` for messages, `system` as the
-/// library names it, or "" if unknown), whose contents are `data`, in place
-/// of any game running.
-fn start_game(
-    st: &mut State,
-    ui: &ComponentInstance,
-    name: &str,
-    title: &str,
-    system: &str,
-    data: Result<Vec<u8>>,
-) {
+/// Start a game (its system "" if unknown) in place of any running.
+fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
+    let data = game.from.read(st);
+    let link::Game { name, title, system, .. } = &game;
+    let (name, title, system) = (name.as_str(), title.as_str(), system.as_str());
     let loaded = match data.and_then(|d| Ok(tessera_loader::load(name, d)?)) {
         Ok(l) => l,
         Err(e) => {
@@ -6215,6 +6933,7 @@ fn start_game(
             return;
         }
     };
+    players::count_time(st, false);
     // Named as its saves are: after the game inside its zip, if any.
     st.played
         .started(&tessera_session::storage::GameFiles::new(&loaded.file.name).stem);
@@ -6252,6 +6971,7 @@ fn start_game(
     if let Some(mut old) = st.session.replace(session) {
         old.shutdown();
     }
+    st.game = Some(game);
     rebuild_mapper(st);
     st.screen = Screen::Playing;
     st.hold_until_release = true;
@@ -6279,6 +6999,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         // sees it.
         st.audio_fill.record(&mut st.audio, latency, primed);
     }
+    session.set_partner_input(if st.screen == Screen::Playing { st.link.input } else { InputState::default() });
     let new_frame = session.update(tick.elapsed, &st.pad, &mut st.audio);
     st.clock.record(new_frame);
 
@@ -6486,87 +7207,100 @@ mod tests {
     }
 
     #[test]
-    fn handheld_screens_keep_the_design_size() {
-        // The Retroid Pocket 5: 1080p at 360 dpi.
-        assert_eq!(handheld_scale(2.25, 1920, 1080), 1.5);
-        assert_eq!(handheld_scale(2.25, 1080, 1920), 1.5);
-        // A phone: 2400×1080 at 2.75.
-        assert_eq!(handheld_scale(2.75, 2400, 1080), 1.5);
-        // A low-density screen keeps its density.
-        assert_eq!(handheld_scale(1.0, 1920, 1080), 1.0);
-        // A small screen doesn't go below 1.
-        assert_eq!(handheld_scale(1.5, 960, 540), 1.0);
+    fn screens_scale_the_design_to_fit() {
+        // The Retroid Pocket 5 and a 1080p monitor: 1080p, upright or not.
+        assert_eq!(screen_scale(1920, 1080), 1.5);
+        assert_eq!(screen_scale(1080, 1920), 1.5);
+        // A phone, and an ultrawide: the height decides, the rest is width.
+        assert_eq!(screen_scale(2400, 1080), 1.5);
+        assert_eq!(screen_scale(2560, 1080), 1.5);
+        // 1440p and 4K.
+        assert_eq!(screen_scale(2560, 1440), 2.0);
+        assert_eq!(screen_scale(3840, 2160), 3.0);
+        // A 4:3 screen: the width decides.
+        assert_eq!(screen_scale(1600, 1200), 1.25);
+        // Smaller than the design: scaled down, but never below 0.75.
+        assert_eq!(screen_scale(960, 540), 0.75);
+        assert_eq!(screen_scale(1024, 768), 0.8);
+        assert_eq!(screen_scale(640, 360), 0.75);
+        // A small 4:3 screen keeps 1 and takes the compact sizes.
+        assert_eq!(screen_scale(640, 480), 1.0);
+        assert_eq!(screen_scale(800, 600), 1.0);
     }
 
     #[test]
-    fn form_factor_follows_the_window_unless_the_config_says() {
-        let auto = |w, h| form_factor(Layout::Auto, (w, h));
-        assert_eq!(auto(1280.0, 720.0), 2, "the TV layout everywhere");
-        assert_eq!(auto(640.0, 480.0), 3);
-        assert_eq!(auto(1024.0, 768.0), 2, "4:3 but big");
-        assert_eq!(auto(800.0, 450.0), 2, "a 16:9 handheld");
-        assert_eq!(auto(412.0, 915.0), 1, "a phone held upright");
-        assert_eq!(form_factor(Layout::Tv, (640.0, 480.0)), 2);
-        assert_eq!(form_factor(Layout::Desktop, (640.0, 480.0)), 0);
+    fn small_four_three_screens_get_the_tighter_sizes() {
+        assert!(small_four_three((640.0, 480.0)));
+        assert!(small_four_three((800.0, 600.0)));
+        assert!(!small_four_three((1024.0, 768.0)), "4:3 but big");
+        assert!(!small_four_three((800.0, 450.0)), "a 16:9 handheld");
+        assert!(!small_four_three((480.0, 640.0)), "upright");
     }
 
     #[test]
-    fn the_window_items_follow_the_layout() {
+    fn the_window_items_follow_the_window() {
         use MenuItem::*;
-        let window_items = |settings, ff| -> Vec<MenuItem> {
-            menu_for(false, false, true, settings, ff)
+        let window_items = |settings| -> Vec<MenuItem> {
+            menu_for(false, false, true, settings)
                 .into_iter()
                 .filter(|m| matches!(m, WindowSize | Picture | Fullscreen | Borderless))
                 .collect()
         };
-        // Desktop: the window's size; the rest is in Settings.
-        assert_eq!(window_items(true, 0), [WindowSize]);
-        assert_eq!(window_items(false, 0), [WindowSize, Fullscreen, Borderless]);
-        // A window in the TV or 4:3 layout is still a window.
-        assert_eq!(window_items(true, 2), [WindowSize]);
-        assert_eq!(window_items(false, 2), [WindowSize, Fullscreen, Borderless]);
-        // Without one (Android), TV and 4:3 get the picture's scaling.
-        assert_eq!(
-            menu_for(false, false, false, true, 2),
-            [Resume, Settings, Picture, Reset, Quit]
-        );
-        assert_eq!(
-            menu_for(false, false, false, true, 3),
-            [Resume, Settings, Picture, Reset, Quit]
-        );
-        assert_eq!(
-            menu_for(false, false, false, true, 1),
-            [Resume, Settings, Reset, Quit]
-        );
+        // A window: its size; the rest is in Settings.
+        assert_eq!(window_items(true), [WindowSize]);
+        assert_eq!(window_items(false), [WindowSize, Fullscreen, Borderless]);
+        // Without one (Android), the picture's scaling.
+        assert_eq!(menu_for(false, false, false, true), [Resume, Cheats, Recordings, Settings, Picture, Reset, Quit]);
     }
 
     #[test]
     fn save_states_only_with_a_slots_screen() {
         assert_eq!(
-            menu_for(true, false, false, false, 0),
+            menu_for(true, false, false, false),
             [
                 MenuItem::Resume,
                 MenuItem::SaveState,
                 MenuItem::LoadState,
+                MenuItem::Picture,
                 MenuItem::Reset,
                 MenuItem::Quit
             ]
         );
         assert_eq!(
-            menu_for(false, false, false, false, 0),
-            [MenuItem::Resume, MenuItem::Reset, MenuItem::Quit]
+            menu_for(false, false, false, false),
+            [MenuItem::Resume, MenuItem::Picture, MenuItem::Reset, MenuItem::Quit]
         );
         // Arranging the on-screen gamepad, once the screen's been touched.
         assert_eq!(
-            menu_for(false, true, false, false, 0),
+            menu_for(false, true, false, false),
             [
                 MenuItem::Resume,
                 MenuItem::TouchControls,
+                MenuItem::Picture,
                 MenuItem::Reset,
                 MenuItem::Quit
             ]
         );
         assert_eq!(SLOT_COUNT as usize % SLOT_COLUMNS, 0, "full rows of slots");
+    }
+
+    #[test]
+    fn cheats_are_typed_on_the_search_keys() {
+        assert_eq!(TYPING_KEYS.len(), SEARCH_KEYS.len(), "the same keyboard");
+        let mut t = Typing::new();
+        for c in "00a-17b+c123=05".chars() {
+            t.press(TYPING_KEYS.find(c).unwrap());
+        }
+        assert_eq!(t.text, "00A-17B+C123=05", "codes are in capitals");
+        t.press(KEY_DELETE);
+        assert_eq!(t.text, "00A-17B+C123=0");
+        let mut t = Typing { code: Some(t.text), ..Typing::new() };
+        for k in [17, KEY_SPACE, 17] {
+            t.press(k);
+        }
+        assert_eq!(t.text, "I i", "names start with one");
+        t.press(KEY_CLEAR);
+        assert_eq!(t.text, "");
     }
 
     #[test]

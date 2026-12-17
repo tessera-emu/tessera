@@ -51,7 +51,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`). |
+| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`), `7` typing a cheat or a player's name (`text-title`, `text-help`, and the search's field and keyboard), `8` who's playing (`players`), `9` adding or changing a player (`edit-player`). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `games-in-color` | `bool` | no | A game in `games` has `color` set: show a key to the color mark (the built-in skin puts "Also in color" in the hint bar). |
@@ -82,8 +82,8 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
 | `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
 | `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
-| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Hotkeys", "Button names"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
-| `settings-page` | `int` | no | Index of the page shown. |
+| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Players", "Hotkeys", "Button names"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
+| `settings-page` | `int` | no | Index of the page shown, or -1 on the Cheats, Recordings and Link cable pages, which open from the pause menu and aren't among them: hide the tabs. X removes a cheat (not the last row, Add a cheat) or a recording (not the first, which starts and stops one). |
 | `settings-rows` | `[SettingRow]` | no | The page's rows: settings, each with its value as the user reads it ("On", "Integer", "64 ms"), or bindings ("Z · Pad South") on the Controls and Hotkeys pages. Up and Down pick one. Left and Right (or A) change a setting a step, wrapping round a list of choices; A on a binding waits for the new key or button (the row's value says "Press…" meanwhile), and X puts it back to its default. Show the rows in a list that scrolls to keep `settings-item` in view: pages can be longer than a handheld's screen. |
 | `settings-item` | `int` | no | Index of the selected row. |
 | `settings-help` | `string` | no | A sentence on what the selected setting does. |
@@ -175,9 +175,10 @@ export struct Toast { text: string, icon: string }
 ```
 
 A menu entry's `detail` is the setting it shows ("Slot 1" beside Save
-state, "5×" beside Window size, "Integer" beside Picture, "On" / "Off"), and its `icon` an
+state, "2 on" beside Cheats, "5×" beside Window size, "Integer" beside
+Picture, "On" / "Off"), and its `icon` an
 `icons.slint` name: `play`, `floppy`, `load`, `settings`, `grid`, `expand`,
-`reset` or `exit`. A toast's `icon` is `check` for something done ("Saved
+`bolt`, `record`, `link`, `pad`, `reset` or `exit`. A toast's `icon` is `check` for something done ("Saved
 to slot 2"), `pause` for "Paused", or empty.
 
 ### Read by Tessera (`out` properties)
@@ -200,15 +201,42 @@ to slot 2"), `pause` for "Paused", or empty.
 | `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped (`-1` for its Systems tab still works, from before `tv-tab-clicked`). |
 | `tv-tab-clicked(int)` | callback | no | A tab of the TV layout's bar was tapped: `0` Home, `1` Systems, `2` All games. The bar is on all three screens; a system's games are under Systems. |
 | `nav-row` | `int` | no | In the TV layout, where the caret is: `0` the screen (its games or systems), `1` its tab row (the systems' makers, the library's filters), `2` the bar. Up from the top of the screen goes into the tab row, then the bar; Down comes back. LB and RB step along the bar from anywhere (PgUp and PgDn on a keyboard); LT and RT step the makers on the systems and jump by letter in the library (`[` and `]`), and X marks a favorite. Draw the focus ring in the row it names, and not on the screen's selection while it's 1 or 2. |
-| `app-version` | `string` | no | The version and the commit it was built from, `"0.1.0 (60ecf15) · Dev"`: a `+` after the hash for uncommitted changes, no hash without git, and the channel unless it's Stable. The built-in skin shows it alone in a corner of the TV home; Settings › About lists it too. |
+| `players` | `[Player]` | no | Who plays on this device: `struct Player { name: string, detail: string, color: int, picture: int }` (exactly these fields), with `detail` "Played yesterday" and the color and picture as `PlayerPicture` in design.slint numbers them. A skin without `players` is never asked who's playing. |
+| `player-item` | `int` | no | The picker (`screen` 8): the player in focus, or one past the last for Add a player. Left and Right move, A plays as them, X edits, B carries on as whoever played last. Tessera opens on it with more than one player, unless Settings › Players turns that off; Select on Home and the systems goes to it. |
+| `player-current` | `int` | no | Who's playing, to show in the bar of Home, Systems and All games; -1 with one player. |
+| `player-facts` | `[StatLine]` | no | On Settings › Players, what the selected player has: `{label, value}`, "Games with a save" and "6". Empty on the rows that aren't players. |
+| `edit-player` | `Player` | no | The edit screen (`screen` 9): the player as they'd be, with a line about them in `detail`. |
+| `edit-new`, `edit-can-remove` | `bool` | no | It's a new player; the player can be removed (the first can't). |
+| `edit-item` | `int` | no | The control in focus there: 0 the name, 1-8 the colors, 9-18 the pictures in two rows of five. |
+| `remove-player` | `int` | no | The remove dialog, over the settings or the edit screen: who it asks about, or -1 for no dialog. |
+| `remove-item` | `int` | no | The dialog's button in focus: 0 Keep, 1 Remove. |
+| `remove-facts` | `[StatLine]` | no | What goes with the player. |
+| `player-clicked(int)` | callback | no | A card on the picker was tapped, numbered as `player-item`. |
+| `switch-player-clicked` | callback | no | The player in that bar was tapped. |
+| `edit-clicked(int)` | callback | no | A control on the edit screen was tapped, numbered as `edit-item`. |
+| `edit-done-clicked`, `edit-remove-clicked` | callback | no | Its Save and Remove buttons. |
+| `remove-answered(bool)` | callback | no | The dialog's answer: true removes the player and everything that's theirs. |
+| `app-version` | `string` | no | The version and the commit it was built from, `"0.1.0 (60ecf15) · Dev"`: a `+` after the hash for uncommitted changes, no hash without git, and the channel unless it's Stable. The built-in skin shows it in a corner of the TV home; Settings › About lists it too. |
+| `update-notice` | `string` | no | `"0.2.0 is out"` when the update check found a newer release of the channel, else empty. The built-in skin shows it above the version on the TV home; Settings › About has an Update row. |
 | `search-key` | `int` | no | The search screen's on-screen key in focus: 0-39 the keys `1234567890qwertyuiopasdfghjkl'zxcvbnm-.&`, 40 Space, 41 Delete, 42 Clear, 43 Done; -1 while a result has the focus. |
 | `search-result` | `int` | no | The search result in focus, an index into `games`, or -1 while the keys (or the system's keyboard) have it. Up from the top row of keys moves into the results; Left and Right move, A plays, Down or B goes back. |
 | `search-first` | `int` | no | The first result the search screen's row shows: 0 until `search-result` passes the last card, then it scrolls to keep it in view. Tessera counts 7 cards, 4 on 4:3. |
 | `search-scope` | `string` | no | What the search covers: "All systems", or the system whose games it came from. LB / RB step through All systems and each system the library holds. |
-| `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android after a touch, Tessera's after a button press and elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
+| `system-keyboard` | `bool` | no | Search types with the system's keyboard (General › Search keyboard; automatic: the system's on Android when the search was opened by touch or its field is typed in, Tessera's after a button press and elsewhere): hide the on-screen keys and their hints, and give the field focus, which raises the keyboard on Android. A goes to the results. |
+| `movie` | `string` | no | Over the game while it's recorded or a recording plays: "Recording 0:12" or "Playing back 0:12 / 2:10", else "". |
+| `movie-recording` | `bool` | no | It's being recorded, rather than played back. |
+| `text-title` | `string` | no | While `screen` is 7: what's being typed, "Cheat code" and then "Name". `search`, `search-key` and `system-keyboard` work as on the search screen, with `+` for key 29 and `=` for key 39. Without this property cheats can be turned on and off, but not added. |
+| `text-help` | `string` | no | What to type there, or what's wrong with it. |
+| `text-error` | `bool` | no | `text-help` says what's wrong. |
 | `search-scope-clicked` | callback | no | The scope control was tapped: the next scope. |
 | `game-system` | `string` | no | The running game's system, as the library names it ("Game Boy Color"). |
 | `slot-mode-clicked(string)` | callback | no | The slots screen's Save / Load switch was used: `"save"` or `"load"`. LB / RB switch too. |
+| `can-copy` | `bool` | no | There's another player to copy a save to: on the slots, X (C on a keyboard) opens the page that does. Only with `copy-what`. |
+| `copy-item` | `int` | no | That page, over the slots: what's in focus, a row of `copy-what` and then of `copy-to`, or -1 while it isn't open. A ticks a row of the first, and copies to a player of the second. |
+| `copy-what` | `[SaveSlot]` | no | What there is to copy: the game's own save (no `thumb`) and the save states. `used` is whether it's ticked. |
+| `copy-to` | `[Player]` | no | Who could get it; `detail` says whether they have a save in the game. |
+| `copy-note` | `string` | no | What copying will do, in words: what it replaces and which slots are filled. |
+| `copy-clicked(int)` | callback | no | A row was tapped, numbered as `copy-item`. While the page isn't open, any number opens it. |
 | `back-clicked` | callback | no | A back button was used (the slots screen's "Pause menu"). |
 | `system-opened(int)` | callback | no | A system on the systems screen was tapped: open its games. |
 | `maker-clicked(int)` | callback | no | A maker tab was tapped. |
@@ -218,6 +246,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Folders"); "" on the tabs' own pages. |
 | `settings-subtitle` | `string` | no | Under or beside the title: "Settings · playing Tetris" on a system's page while one of its games plays. |
 | `settings-back-label` | `string` | no | What Back goes back to: the parent page ("Systems", "General") or "Back". |
+| `about-action` | `string` | no | What A does on the About page's current row ("Add", "Remove" or "Use this one" on an AppImage's App menu row), or "" when it does nothing. |
 | `settings-section` | `int` | no | On a system's page, `0` while its options show and `1` while its controls do; `-1` elsewhere. Y (Tab) switches. |
 | `settings-section-clicked(int)` | callback | no | The Options (0) / Controls (1) switch was tapped. |
 | `settings-set(int, float)` | callback | no | A `"slider"` row's track was tapped or dragged: set it near that value (0-100); Tessera rounds it to the setting's step. |
@@ -242,7 +271,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `search-done()` | no | The search field lost the focus or the user pressed Enter in it: ends the search, keeping the text. |
 | `settings-clicked()` | no | The skin's settings control was tapped or clicked: opens the settings from the library, as Start (or Guide, or S on a keyboard) does. |
 | `settings-page-clicked(int)` | no | A settings page was chosen. |
-| `settings-row-clicked(int)` | no | A setting was tapped or clicked: selects it. |
+| `settings-row-clicked(int)` | no | A setting was tapped or clicked: selects it, and does what A does on rows that open or do something (a second tap, where X does something too). |
 | `settings-step(int, bool)` | no | Change row `int` of `settings-rows` a step forward (`true`) or back. |
 | `settings-back-clicked()` | no | Leave the settings, back to where they were opened from (as B does). |
 
@@ -283,7 +312,7 @@ Two more files work the same way:
 - `icons.slint`: `Icon { name: "search"; size: 18px; tint: Theme.text; }`
   draws one of the design's icons: `chevron-left`, `chevron-right`,
   `chevron-down`, `check`, `plus`, `search`, `sliders`, `gear`, `grid`,
-  `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `exit`,
+  `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `pencil`, `trash`, `bolt`, `record`, `link`, `pad`, `exit`,
   `star`, `pause`, `fast-forward`, `rewind`, `up`, `down`, `left` and
   `right`;
 - `design.slint`: shared components: `Hint` (a button glyph and its label),
@@ -299,11 +328,25 @@ Two more files work the same way:
   orange underline), `Logo` (Tessera's mark) and `Wordmark` (the mark and
   "TESSERA").
 
-Tessera sets `Theme.form-factor` while the skin runs: 0 desktop, 1 handheld,
-2 TV, 3 4:3. It's TV, on desktops and handhelds too, but for a small
-landscape window near 4:3 (4:3) and a phone held upright (handheld), unless
-Settings › General › Layout picks TV or 4:3, or `layout = "desktop"` or
-`"handheld"` under `[general]` in `config.toml` says otherwise. The lift, underline, TV safe area and `Button`'s round TV icons follow it.
+Tessera sets `Theme.form-factor` while the skin runs. It's always 2, the TV
+design, on every device and screen: Tessera looks the same everywhere,
+scaled to the screen. (0 desktop, 1 handheld and 3 4:3 were the layouts
+from before it; the built-in skin no longer has their screens.) A skin
+written for those can still read it, but needs nothing but 2.
+
+The window is scaled for the skin: on every device, Tessera picks the
+scale factor that fits 1280 × 720 logical pixels to the window or screen
+(1.5 at 1080p, 2 at 1440p, 3 at 4K, 0.75 at 960 × 540, never less), so a
+skin lays out every screen for 1280 × 720 and it looks the same at any
+size. The OS's own scale (Windows' display scale, Android's density)
+doesn't count. A wider or taller window gives the skin more logical
+pixels in that direction (an ultrawide 2560 × 1080 is 1707 × 720). A
+small 4:3 screen keeps a scale of 1 and gets `Theme.compact` instead.
+
+It sets `Theme.compact` on a small landscape screen near 4:3 (up to 800
+wide, under 1.45:1, such as 640 × 480), for tighter sizes there: the
+built-in skin scales the TV home and Systems by the height and gives every
+other screen the smaller sizes.
 
 It sets `Theme.glyphs` to whose button names the hints use: `"xbox"`,
 `"playstation"` or `"nintendo"` for the controller pressed last (by its

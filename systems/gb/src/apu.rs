@@ -36,6 +36,12 @@ const READ_MASK: [u8; 0x20] = [
 
 /// Marks a timer that never fires (noise with shift 14/15).
 const NEVER: u32 = u32::MAX;
+/// How long after channel 3 reads a sample a DMG's CPU can reach wave RAM,
+/// in T-cycles: one 2 MHz APU tick.
+const WAVE_ACCESS_WINDOW: u32 = 2;
+/// How close to its next sample read retriggering channel 3 corrupts wave
+/// RAM on a DMG, in T-cycles: the last 2 MHz tick before it.
+const WAVE_RETRIGGER_WINDOW: u32 = 2;
 
 #[derive(Debug, Clone, Default)]
 struct Length {
@@ -72,6 +78,8 @@ struct Envelope {
     period: u8,
     volume: u8,
     timer: u8,
+    /// It hit 0 or 15 and stopped until the next trigger.
+    locked: bool,
 }
 
 impl Envelope {
@@ -83,6 +91,7 @@ impl Envelope {
 
     fn trigger(&mut self) {
         self.volume = self.initial;
+        self.locked = false;
         self.timer = if self.period == 0 { 8 } else { self.period };
     }
 
@@ -93,23 +102,62 @@ impl Envelope {
         self.timer = self.timer.saturating_sub(1);
         if self.timer == 0 {
             self.timer = self.period;
+            if self.locked {
+                return;
+            }
             if self.up && self.volume < 15 {
                 self.volume += 1;
             } else if !self.up && self.volume > 0 {
                 self.volume -= 1;
+            } else {
+                self.locked = true;
             }
         }
     }
 
+    /// A write to NRx2 while the channel plays ("zombie mode"): the volume
+    /// moves in ways games use for volume changes without a retrigger.
+    /// SameBoy's model, measured on hardware; a DMG (and a Color up to
+    /// revision C) behaves as a write of 0xFF followed by the new value.
+    /// SameBoy also tracks the envelope's clock signal, which is high only
+    /// just before a step; it's taken as low here.
+    fn zombie_write(&mut self, v: u8, old: u8) {
+        self.zombie_step(0xFF, old);
+        self.zombie_step(v, 0xFF);
+        self.write(v);
+    }
+
+    fn zombie_step(&mut self, v: u8, old: u8) {
+        let vol = &mut self.volume;
+        let mut tick = v & 7 != 0 && old & 7 == 0 && !self.locked;
+        if v & 0xF == 8 && old & 0xF == 8 && !self.locked {
+            tick = true;
+        }
+        if (v ^ old) & 8 != 0 {
+            if v & 8 != 0 {
+                *vol = if old & 7 == 0 && !self.locked { *vol ^ 0xF } else { 0xE_u8.wrapping_sub(*vol) & 0xF };
+                tick = false;
+            } else {
+                *vol = 0x10_u8.wrapping_sub(*vol) & 0xF;
+            }
+        }
+        if tick {
+            *vol = if v & 8 != 0 { vol.wrapping_add(1) } else { vol.wrapping_sub(1) } & 0xF;
+        }
+    }
+
     fn save(&self, w: &mut StateWriter) {
-        for v in [self.initial, self.up as u8, self.period, self.volume, self.timer] {
+        // `locked` rides in the direction byte's bit 1 (older states: 0).
+        for v in [self.initial, self.up as u8 | (self.locked as u8) << 1, self.period, self.volume, self.timer] {
             w.u8(v);
         }
     }
 
     fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         self.initial = r.u8()?;
-        self.up = r.bool()?;
+        let dir = r.u8()?;
+        self.up = dir & 1 != 0;
+        self.locked = dir & 2 != 0;
         self.period = r.u8()?;
         self.volume = r.u8()?;
         self.timer = r.u8()?;
@@ -229,6 +277,9 @@ struct Wave {
     pos: u8,
     sample: u8,
     length: Length,
+    /// T-cycles since the channel last read a sample from wave RAM: the
+    /// DMG's CPU reaches wave RAM only right after one.
+    since_read: u32,
 }
 
 impl Wave {
@@ -259,6 +310,8 @@ impl Wave {
         self.timer = r.u32()?;
         self.pos = r.u8()?;
         self.sample = r.u8()?;
+        // Not saved: as long as the frequency hasn't changed since.
+        self.since_read = self.period().saturating_sub(self.timer);
         self.length.load(r)
     }
 }
@@ -326,6 +379,9 @@ impl Noise {
 
 pub struct Apu {
     power: bool,
+    /// A Game Boy Color's APU: wave RAM stays reachable while channel 3
+    /// plays, and powering off clears and locks everything.
+    pub cgb: bool,
     /// Raw register values for 0xFF10..=0xFF25, read back through `READ_MASK`.
     regs: [u8; 0x16],
     ch1: Pulse,
@@ -353,6 +409,7 @@ impl Apu {
     pub fn new() -> Self {
         Self {
             power: false,
+            cgb: false,
             regs: [0; 0x16],
             ch1: Pulse::default(),
             sweep: Sweep::default(),
@@ -385,6 +442,16 @@ impl Apu {
         apu.ch1.env.volume = 0;
         // Start with the capacitor charged to the resting level so the
         // first frames don't begin with a thump.
+        apu.capacitor = apu.mix();
+        apu
+    }
+
+    /// What the Super Game Boy's boot ROM leaves: the same, without the chime.
+    pub fn post_boot_sgb() -> Self {
+        let mut apu = Self::post_boot();
+        apu.write(0xFF13, 0xC1);
+        apu.write(0xFF14, 0x07);
+        apu.ch1.enabled = false;
         apu.capacitor = apu.mix();
         apu
     }
@@ -456,9 +523,11 @@ impl Apu {
         }
         if self.ch3.enabled {
             self.ch3.timer -= step;
+            self.ch3.since_read += step;
             if self.ch3.timer == 0 {
                 self.ch3.pos = (self.ch3.pos + 1) & 31;
                 self.ch3.sample = self.wave_nibble(self.ch3.pos);
+                self.ch3.since_read = 0;
                 self.ch3.timer = self.ch3.period();
             }
         }
@@ -604,11 +673,32 @@ impl Apu {
         trigger
     }
 
+    /// PCM12 and PCM34 (0xFF76, 0xFF77 on the Color): the four channels'
+    /// digital outputs, two to a byte.
+    pub fn pcm12(&self) -> u8 {
+        self.ch2.output() << 4 | self.ch1.output()
+    }
+
+    pub fn pcm34(&self) -> u8 {
+        self.ch4.output() << 4 | self.ch3.output()
+    }
+
     // ----- registers -----------------------------------------------------------
+
+    /// Which wave RAM byte the CPU reaches at `addr`: while channel 3 plays,
+    /// only the byte it's playing, and on a DMG only right after the channel
+    /// read it (`None` otherwise: reads give 0xFF, writes are lost).
+    fn wave_ram_index(&self, addr: u16) -> Option<usize> {
+        if !self.ch3.enabled {
+            return Some((addr - 0xFF30) as usize);
+        }
+        let just_read = self.ch3.since_read < WAVE_ACCESS_WINDOW;
+        (self.cgb || just_read).then_some(self.ch3.pos as usize / 2)
+    }
 
     pub fn read(&self, addr: u16) -> u8 {
         match addr {
-            0xFF30..=0xFF3F => self.wave_ram[(addr - 0xFF30) as usize],
+            0xFF30..=0xFF3F => self.wave_ram_index(addr).map_or(0xFF, |i| self.wave_ram[i]),
             0xFF26 => {
                 let on = [self.ch1.enabled, self.ch2.enabled, self.ch3.enabled, self.ch4.enabled];
                 let bits = on.iter().enumerate().fold(0, |acc, (i, &e)| acc | ((e as u8) << i));
@@ -623,7 +713,9 @@ impl Apu {
     pub fn write(&mut self, addr: u16, v: u8) {
         match addr {
             0xFF30..=0xFF3F => {
-                self.wave_ram[(addr - 0xFF30) as usize] = v;
+                if let Some(i) = self.wave_ram_index(addr) {
+                    self.wave_ram[i] = v;
+                }
                 return;
             }
             0xFF26 => {
@@ -643,7 +735,11 @@ impl Apu {
             _ => return,
         }
         if !self.power {
-            // While powered off, the DMG still accepts length writes.
+            // While powered off, the DMG still accepts length writes; the
+            // Color accepts nothing.
+            if self.cgb {
+                return;
+            }
             match addr {
                 0xFF11 => self.ch1.length.counter = 64 - (v & 0x3F) as u16,
                 0xFF16 => self.ch2.length.counter = 64 - (v & 0x3F) as u16,
@@ -653,7 +749,7 @@ impl Apu {
             }
             return;
         }
-        self.regs[(addr - 0xFF10) as usize] = v;
+        let old = std::mem::replace(&mut self.regs[(addr - 0xFF10) as usize], v);
         let fs = self.fs_step;
         match addr {
             // Channel 1
@@ -672,7 +768,11 @@ impl Apu {
                 self.ch1.length.counter = 64 - (v & 0x3F) as u16;
             }
             0xFF12 => {
-                self.ch1.env.write(v);
+                if self.ch1.enabled && v & 0xF8 != 0 {
+                    self.ch1.env.zombie_write(v, old);
+                } else {
+                    self.ch1.env.write(v);
+                }
                 self.ch1.dac = v & 0xF8 != 0;
                 if !self.ch1.dac {
                     self.ch1.enabled = false;
@@ -692,7 +792,11 @@ impl Apu {
                 self.ch2.length.counter = 64 - (v & 0x3F) as u16;
             }
             0xFF17 => {
-                self.ch2.env.write(v);
+                if self.ch2.enabled && v & 0xF8 != 0 {
+                    self.ch2.env.zombie_write(v, old);
+                } else {
+                    self.ch2.env.write(v);
+                }
                 self.ch2.dac = v & 0xF8 != 0;
                 if !self.ch2.dac {
                     self.ch2.enabled = false;
@@ -717,7 +821,13 @@ impl Apu {
             0xFF1D => self.ch3.freq = (self.ch3.freq & 0x700) | v as u16,
             0xFF1E => {
                 self.ch3.freq = (self.ch3.freq & 0xFF) | ((v as u16 & 7) << 8);
+                // A DMG retriggering channel 3 just before it reads a sample
+                // scrambles the start of wave RAM.
+                let corrupts = !self.cgb && self.ch3.enabled && self.ch3.timer <= WAVE_RETRIGGER_WINDOW && v & 0x80 != 0;
                 if Self::write_length_control(&mut self.ch3.length, &mut self.ch3.enabled, v, 256, fs) {
+                    if corrupts {
+                        self.wave_retrigger_corruption();
+                    }
                     self.ch3.enabled = self.ch3.dac;
                     self.ch3.pos = 0;
                     // The first sample is fetched a few cycles late.
@@ -727,7 +837,11 @@ impl Apu {
             // Channel 4
             0xFF20 => self.ch4.length.counter = 64 - (v & 0x3F) as u16,
             0xFF21 => {
-                self.ch4.env.write(v);
+                if self.ch4.enabled && v & 0xF8 != 0 {
+                    self.ch4.env.zombie_write(v, old);
+                } else {
+                    self.ch4.env.write(v);
+                }
                 self.ch4.dac = v & 0xF8 != 0;
                 if !self.ch4.dac {
                     self.ch4.enabled = false;
@@ -755,10 +869,31 @@ impl Apu {
         }
     }
 
+    /// The DMG's wave RAM corruption on a retrigger as the channel reads a
+    /// sample (SameBoy's majority variant, measured on a DMG): with the next
+    /// byte in the first four, it's copied to the first; otherwise its
+    /// 4-byte block, its first byte scrambled, is copied over the first four.
+    fn wave_retrigger_corruption(&mut self) {
+        let next = ((self.ch3.pos as usize + 1) >> 1) & 0xF;
+        let w = &mut self.wave_ram;
+        if next < 4 {
+            w[0] = w[next];
+        } else {
+            let block = next & !3;
+            let (a, b, c) = (w[0], w[block], w[next]);
+            w[block] = (a & b) | (a & c) | (b & c);
+            w.copy_within(block..block + 4, 0);
+        }
+    }
+
     /// Powering off clears every register. On the DMG the length counters
-    /// survive.
+    /// survive; on the Color they don't.
     fn power_off(&mut self) {
-        let lengths = [self.ch1.length.counter, self.ch2.length.counter, self.ch3.length.counter, self.ch4.length.counter];
+        let lengths = if self.cgb {
+            [0; 4]
+        } else {
+            [self.ch1.length.counter, self.ch2.length.counter, self.ch3.length.counter, self.ch4.length.counter]
+        };
         self.power = false;
         self.regs = [0; 0x16];
         self.ch1 = Pulse::default();
@@ -835,6 +970,70 @@ mod tests {
         for _ in 0..steps {
             apu.tick(8192, 1);
         }
+    }
+
+    /// Channel 3 playing wave RAM 0x00, 0x11, ... 0xFF at a period of 64
+    /// T-cycles (frequency 2016), on a DMG or a Color.
+    fn playing_wave(cgb: bool) -> Apu {
+        let mut apu = powered();
+        apu.cgb = cgb;
+        for i in 0..16 {
+            apu.write(0xFF30 + i, i as u8 * 0x11);
+        }
+        apu.write(0xFF1A, 0x80);
+        apu.write(0xFF1D, 0xE0);
+        apu.write(0xFF1E, 0x87);
+        apu
+    }
+
+    #[test]
+    fn a_dmg_reaches_wave_ram_only_as_channel_3_reads_it() {
+        let mut apu = playing_wave(false);
+        // The first read is 6 T-cycles late; then one every 64.
+        apu.tick(64 + 6 + 64 * 2, 0);
+        assert_eq!(apu.read(0xFF30), 0x11, "just read sample 3: byte 1, whatever the address");
+        apu.tick(2, 0);
+        assert_eq!(apu.read(0xFF30), 0xFF, "a tick later");
+        apu.write(0xFF3F, 0x42);
+        assert_eq!(apu.wave_ram[15], 0xFF, "the write was lost");
+    }
+
+    #[test]
+    fn a_color_reaches_the_byte_being_played() {
+        let mut apu = playing_wave(true);
+        apu.tick(64 + 6 + 64 * 2 + 2, 0);
+        assert_eq!(apu.read(0xFF30), 0x11);
+        apu.write(0xFF3F, 0x42);
+        assert_eq!(apu.wave_ram[1], 0x42);
+    }
+
+    #[test]
+    fn a_color_clears_lengths_at_power_off_and_ignores_writes() {
+        for cgb in [false, true] {
+            let mut apu = powered();
+            apu.cgb = cgb;
+            apu.write(0xFF11, 0x3F);
+            apu.write(0xFF26, 0x00);
+            assert_eq!(apu.ch1.length.counter, if cgb { 0 } else { 1 }, "cgb {cgb}");
+            apu.write(0xFF16, 0x30);
+            assert_eq!(apu.ch2.length.counter, if cgb { 0 } else { 16 }, "cgb {cgb}");
+        }
+    }
+
+    #[test]
+    fn zombie_mode_writes_of_08_raise_the_volume() {
+        let mut apu = powered();
+        apu.write(0xFF17, 0x08); // volume 0, up, no envelope steps
+        apu.write(0xFF19, 0x80);
+        assert_eq!(apu.ch2.env.volume, 0);
+        for _ in 0..3 {
+            apu.write(0xFF17, 0x08);
+        }
+        assert_eq!(apu.ch2.env.volume, 3, "one step per write while playing");
+        apu.write(0xFF26, 0x00);
+        apu.write(0xFF26, 0x80);
+        apu.write(0xFF17, 0x08);
+        assert_eq!(apu.ch2.env.volume, 0, "an ordinary write while it's off");
     }
 
     #[test]

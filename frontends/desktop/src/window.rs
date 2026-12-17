@@ -17,10 +17,57 @@ impl DesktopWindow for WinitWindow {
     }
 }
 
-/// Every window gets the app icon (Slint makes a new one when a skin is
-/// swapped in its own window). macOS ignores it: there it's the bundle's.
-pub fn with_app_icon(attributes: WindowAttributes) -> WindowAttributes {
-    attributes.with_window_icon(app_icon())
+/// What every window gets (Slint makes a new one when a skin is swapped in
+/// its own window): the app icon, which macOS ignores (there it's the
+/// bundle's), and on Linux the channel's app id, which Wayland compositors
+/// (`app_id`) and X11 (`WM_CLASS`) match to the desktop entry and its icon.
+pub fn with_app_identity(attributes: WindowAttributes) -> WindowAttributes {
+    let attributes = attributes.with_window_icon(app_icon());
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    let attributes = {
+        // X11's trait sets the same field, so one call does both.
+        use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
+        let id = tessera_app::app_id();
+        WindowAttributesExtWayland::with_name(attributes, id, id)
+    };
+    attributes
+}
+
+/// Windows: the taskbar groups windows, pins and Start menu shortcuts by
+/// this id, so each channel gets its own button. Set before any window.
+pub fn set_app_user_model_id() {
+    #[cfg(windows)]
+    {
+        let id = match tessera_app::CHANNEL {
+            "stable" => "TesseraEmu.Tessera",
+            "beta" => "TesseraEmu.Tessera.Beta",
+            _ => "TesseraEmu.Tessera.Dev",
+        };
+        let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+        // SAFETY: a NUL-terminated UTF-16 string that outlives the call.
+        let result = unsafe {
+            windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(wide.as_ptr())
+        };
+        if result != 0 {
+            log::warn!("couldn't set the taskbar id: {result:#x}");
+        }
+    }
+}
+
+/// Windows release builds have no console. The command-line tools write to
+/// the terminal they were run from, if there is one.
+pub fn attach_console() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    // SAFETY: no arguments to get wrong; it fails harmlessly without a
+    // parent console.
+    unsafe {
+        windows_sys::Win32::System::Console::AttachConsole(
+            windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS,
+        );
+    }
 }
 
 /// The app icon of the build's release channel, decoded once.

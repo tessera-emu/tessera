@@ -21,7 +21,6 @@ export component Placeholder inherits Rectangle {
     in property <float> label-lightness: light ? 52% : 64%;
     // A system's icon (Theme.system-icon), drawn in place of the label.
     in property <image> icon;
-    clip: true;
     background: light
         ? @linear-gradient(145deg, Theme.hsl(hue, 50%, 95%) 0%, Theme.hsl(hue, 38%, 87%) 100%)
         : @linear-gradient(145deg, Theme.hsl(hue, 30%, 30%) 0%, Theme.hsl(hue, 28%, 21%) 100%);
@@ -201,19 +200,19 @@ export component Segmented inherits Rectangle {
     preferred-width: options-row.preferred-width;
     trough := Rectangle {
         y: (root.height - self.height) / 2;
-        height: 44px * Theme.scale;
+        height: (Theme.compact ? 36px : 44px) * Theme.scale;
         border-radius: 12px * Theme.scale;
         background: Theme.trough;
         options-row := HorizontalLayout {
-            padding: 4px * Theme.scale;
+            padding: (Theme.compact ? 3px : 4px) * Theme.scale;
             for option[i] in root.options : Rectangle {
-                height: 36px * Theme.scale;
+                height: (Theme.compact ? 30px : 36px) * Theme.scale;
                 border-radius: 9px * Theme.scale;
                 background: i == root.selected ? Theme.violet : transparent;
                 animate background { duration: Theme.ease; }
                 HorizontalLayout {
-                    padding-left: 16px * Theme.scale;
-                    padding-right: 16px * Theme.scale;
+                    padding-left: (Theme.compact ? 10px : 16px) * Theme.scale;
+                    padding-right: (Theme.compact ? 10px : 16px) * Theme.scale;
                     Text {
                         text: option;
                         color: i == root.selected ? #FFFFFF : Theme.muted;
@@ -388,7 +387,7 @@ export component NewBadge inherits Rectangle {
 }
 
 // A raised button: a back button ("‹ Systems"), "Open file", "All games".
-// With no label it's a square icon button; on a TV, a round one.
+// With no label it's a round icon button.
 export component Button inherits Rectangle {
     in property <string> label;
     in property <string> icon;        // an icons.slint name, or ""
@@ -396,11 +395,10 @@ export component Button inherits Rectangle {
     in property <bool> selected;      // ringed in the focus color (chosen with a controller)
     callback clicked;
     property <bool> square: label == "";
-    property <bool> tv: Theme.form-factor == 2;
-    height: (tv && square ? 72px : 44px) * Theme.scale;
+    height: (square ? 72px : 44px) * Theme.scale;
     min-width: self.height;
     horizontal-stretch: 0;
-    border-radius: tv && square ? self.height / 2 : 12px * Theme.scale;
+    border-radius: square ? self.height / 2 : 12px * Theme.scale;
     background: primary ? Theme.violet : ta.has-hover ? Theme.selected : Theme.raised;
     border-width: selected ? Theme.ring-width : Theme.light && !primary ? 1px : 0px;
     border-color: selected ? Theme.focus : Theme.line;
@@ -412,7 +410,7 @@ export component Button inherits Rectangle {
         alignment: center;
         if root.icon != "" : Icon {
             name: root.icon;
-            size: (tv && square ? 36px : 18px) * Theme.scale;
+            size: (square ? 36px : 18px) * Theme.scale;
             tint: root.primary ? #FFFFFF : Theme.text;
             y: (parent.height - self.height) / 2;
         }
@@ -453,6 +451,69 @@ export component Fade inherits Rectangle {
     background: @linear-gradient(180deg, root.into.transparentize(100%) 0%, root.into 100%);
 }
 
+// The players' pictures, on a 120-unit grid: rocket, cat, robot, star,
+// heart, fish, moon, crown, leaf, cup.
+global PlayerArt {
+    out property <[string]> shapes: [
+        "M 28 68 L 36 68 L 36 60 L 44 60 L 44 28 L 52 28 L 52 20 L 68 20 L 68 28 L 76 28 L 76 60 L 84 60 L 84 68 L 92 68 L 92 84 L 84 84 L 84 76 L 76 76 L 76 92 L 68 92 L 68 84 L 52 84 L 52 92 L 44 92 L 44 76 L 36 76 L 36 84 L 28 84 Z M 52 36 L 52 52 L 68 52 L 68 36 Z",
+        "M 28 28 L 36 28 L 36 36 L 44 36 L 44 44 L 76 44 L 76 36 L 84 36 L 84 28 L 92 28 L 92 84 L 84 84 L 84 92 L 36 92 L 36 84 L 28 84 Z M 36 52 L 36 68 L 44 68 L 44 52 Z M 52 76 L 52 84 L 68 84 L 68 76 Z M 76 52 L 76 68 L 84 68 L 84 52 Z",
+        "M 28 36 L 52 36 L 52 20 L 68 20 L 68 36 L 92 36 L 92 92 L 28 92 Z M 36 52 L 36 68 L 52 68 L 52 52 Z M 36 76 L 36 84 L 44 84 L 44 76 Z M 52 76 L 52 84 L 68 84 L 68 76 Z M 68 52 L 68 68 L 84 68 L 84 52 Z M 76 76 L 76 84 L 84 84 L 84 76 Z",
+        "M 20 44 L 44 44 L 44 36 L 52 36 L 52 20 L 68 20 L 68 36 L 76 36 L 76 44 L 100 44 L 100 52 L 92 52 L 92 60 L 84 60 L 84 76 L 92 76 L 92 92 L 76 92 L 76 84 L 68 84 L 68 76 L 52 76 L 52 84 L 44 84 L 44 92 L 28 92 L 28 76 L 36 76 L 36 60 L 28 60 L 28 52 L 20 52 Z",
+        "M 28 36 L 36 36 L 36 28 L 52 28 L 52 36 L 60 36 L 60 44 L 68 44 L 68 28 L 84 28 L 84 36 L 92 36 L 92 60 L 84 60 L 84 68 L 76 68 L 76 76 L 68 76 L 68 84 L 52 84 L 52 76 L 44 76 L 44 68 L 36 68 L 36 60 L 28 60 Z",
+        "M 28 44 L 36 44 L 36 52 L 44 52 L 44 44 L 36 44 L 36 36 L 44 36 L 44 28 L 68 28 L 68 36 L 76 36 L 76 44 L 84 44 L 84 36 L 92 36 L 92 28 L 100 28 L 100 76 L 92 76 L 92 68 L 84 68 L 84 60 L 76 60 L 76 68 L 68 68 L 68 76 L 44 76 L 44 68 L 36 68 L 36 60 L 28 60 Z",
+        "M 28 36 L 36 36 L 36 28 L 44 28 L 44 20 L 76 20 L 76 28 L 60 28 L 60 36 L 52 36 L 52 60 L 60 60 L 60 68 L 68 68 L 68 76 L 84 76 L 84 68 L 92 68 L 92 84 L 84 84 L 84 92 L 52 92 L 52 84 L 44 84 L 44 76 L 36 76 L 36 68 L 28 68 Z",
+        "M 28 28 L 36 28 L 36 44 L 44 44 L 44 52 L 52 52 L 52 28 L 68 28 L 68 52 L 76 52 L 76 44 L 84 44 L 84 28 L 92 28 L 92 76 L 28 76 Z M 28 84 L 92 84 L 92 92 L 28 92 Z",
+        "M 20 84 L 28 84 L 28 92 L 20 92 Z M 28 44 L 36 44 L 36 36 L 52 36 L 52 28 L 76 28 L 76 20 L 92 20 L 92 36 L 84 36 L 84 44 L 92 44 L 92 60 L 84 60 L 84 68 L 76 68 L 76 76 L 60 76 L 60 84 L 44 84 L 44 68 L 52 68 L 52 60 L 60 60 L 60 52 L 68 52 L 68 44 L 60 44 L 60 52 L 52 52 L 52 60 L 44 60 L 44 68 L 36 68 L 36 84 L 28 84 Z",
+        "M 28 28 L 84 28 L 84 44 L 92 44 L 92 52 L 84 52 L 84 68 L 92 68 L 92 76 L 84 76 L 84 84 L 76 84 L 76 92 L 36 92 L 36 84 L 28 84 Z M 92 52 L 100 52 L 100 68 L 92 68 Z",
+    ];
+    out property <[float]> hues: [0, 18, 42, 100, 174, 210, 268, 330];
+    out property <[float]> tiles: [0.30, 0.40, 0.34, 0.26, 0.36, 0.44, 0.28, 0.38, 0.32, 0.26, 0.42, 0.34, 0.30, 0.38, 0.28, 0.36];
+    // A color to pick: the middle of its tiles.
+    public pure function swatch(tone: int) -> color { Theme.hsl(hues[tone], 0.48, 0.40) }
+}
+
+export { PlayerArt }
+
+// A player's picture: one of ten shapes on a 4 × 4 mosaic in one of eight
+// colors, over a shadow of itself.
+export component PlayerPicture inherits Rectangle {
+    in property <int> tone;          // 0-7: red, orange, yellow, green, teal, blue, purple, pink
+    in property <int> picture;       // 0-9, as PlayerArt.shapes
+    in property <length> size: 44px;
+    width: size;
+    height: size;
+    border-radius: max(4px, size / 18);
+    // Only round corners past the corner tiles need a clip, which costs a
+    // picture on the GPU: the circle in the bar.
+    clip: root.border-radius > root.size / 5;
+    property <length> tile-r: root.size * 3 / 120;
+    property <length> corner: root.clip ? tile-r : max(tile-r, root.border-radius - root.size / 120);
+    background: Theme.light ? #221846 : #140F29;
+    property <float> hue: PlayerArt.hues[tone];
+    for l[i] in PlayerArt.tiles : Rectangle {
+        x: root.size * (1 + 30 * mod(i, 4)) / 120;
+        y: root.size * (1 + 30 * floor(i / 4)) / 120;
+        width: root.size * 28 / 120;
+        height: self.width;
+        border-radius: root.tile-r;
+        border-top-left-radius: i == 0 ? root.corner : root.tile-r;
+        border-top-right-radius: i == 3 ? root.corner : root.tile-r;
+        border-bottom-left-radius: i == 12 ? root.corner : root.tile-r;
+        border-bottom-right-radius: i == 15 ? root.corner : root.tile-r;
+        background: Theme.hsl(root.hue, 0.48, l);
+    }
+    for dark in [true, false] : Path {
+        x: dark ? root.size * 4 / 120 : 0px;
+        y: self.x;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        commands: PlayerArt.shapes[root.picture];
+        fill: dark ? Theme.hsl(root.hue, 0.50, 0.13) : Theme.hsl(root.hue, 0.75, 0.92);
+    }
+}
+
 // --- Selection, tabs and the logo -----------------------------------------
 
 // A card or row that shows when it's selected: the selected surface and a
@@ -479,7 +540,8 @@ export component Card inherits Rectangle {
         background: root.fill;
         border-width: root.selected ? Theme.ring-width : root.edge ? 1px : 0px;
         border-color: root.selected ? Theme.focus : Theme.line;
-        clip: true;
+        // Not clipped: each clip with round corners is a picture of its own on
+        // the GPU, every frame it changes. What's in a card stays inside it.
         animate y, transform-scale { duration: Theme.ease; easing: ease; }
         @children
     }
@@ -494,8 +556,7 @@ export component Tabs inherits Rectangle {
     // gets the focus ring.
     in property <bool> focused;
     callback picked(int);
-    // 6 px on TV; handhelds get the board's 6 px at 1.5×.
-    property <length> underline: Theme.form-factor == 2 ? 6px : Theme.form-factor == 1 ? 4px : 3px;
+    property <length> underline: 6px;
     min-height: 44px * Theme.scale;
     Rectangle {
         y: root.height - 1px;
@@ -641,15 +702,13 @@ export component Logo inherits Rectangle {
     }
 }
 
-// The logo with "TESSERA" beside it (32 px on desktop, 56 on TV). 4:3 screens
-// show only the logo.
+// The logo with "TESSERA" beside it, 56 px.
 export component Wordmark inherits HorizontalLayout {
-    // Handhelds: the board's 44 px at 1.5×, unscaled.
-    property <length> type: Theme.form-factor == 1 ? 29px : (Theme.form-factor == 2 ? 56px : 32px) * Theme.scale;
+    property <length> type: 56px * Theme.scale;
     horizontal-stretch: 0;
     spacing: type * 0.4;
     Logo { size: root.type * 1.1; y: (parent.height - self.height) / 2; }
-    if Theme.form-factor != 3 : Text {
+    if !Theme.compact : Text {
         text: "TESSERA";
         color: Theme.text;
         font-family: Theme.display-font;

@@ -16,6 +16,10 @@ pub struct Paths {
     pub saves: PathBuf,
     pub states: PathBuf,
     pub screenshots: PathBuf,
+    /// Cheat files, one per game, as RetroArch writes them (`.cht`).
+    pub cheats: PathBuf,
+    /// Recordings of play (`<game>-001.trec`).
+    pub recordings: PathBuf,
     /// Firmware, one folder per system: `bios/gb/dmg_boot.bin`.
     pub bios: PathBuf,
     /// The last library listing, shown at start while the folders are
@@ -29,6 +33,8 @@ pub struct Paths {
     pub dats: PathBuf,
     /// When each game was last played, and favorites.
     pub played: PathBuf,
+    /// Who plays on this device ([`Players`](crate::Players)).
+    pub players: PathBuf,
     /// Skins to choose from: `name.slint`, or `name/skin.slint` with the
     /// pictures it uses.
     pub skins: PathBuf,
@@ -44,6 +50,8 @@ impl Paths {
             saves: data_dir.join("saves"),
             states: data_dir.join("states"),
             screenshots: data_dir.join("screenshots"),
+            cheats: data_dir.join("cheats"),
+            recordings: data_dir.join("recordings"),
             bios: data_dir.join("bios"),
             library_cache: data_dir.join("library.tsv"),
             library_ids: data_dir.join("library-ids.tsv"),
@@ -51,20 +59,54 @@ impl Paths {
             shaders: data_dir.join("shaders"),
             dats: data_dir.join("dats"),
             played: data_dir.join("played.tsv"),
+            players: data_dir.join("players.toml"),
         }
     }
 }
 
 impl Paths {
-    /// Keep saves, states and screenshots in `dir` (in `saves`, `states`
-    /// and `screenshots` folders there) instead of the data folder.
+    /// Keep saves, states, screenshots, cheats and recordings in `dir` (in
+    /// folders of those names there) instead of the data folder.
     pub fn use_game_data_folder(&mut self, dir: &Path) {
         self.saves = dir.join("saves");
         self.states = dir.join("states");
         self.screenshots = dir.join("screenshots");
+        self.cheats = dir.join("cheats");
+        self.recordings = dir.join("recordings");
     }
 
-    /// The folder holding saves, states and screenshots.
+    /// The paths of whoever joins a linked game without a profile, in
+    /// `players/guest`: they have a game to carry on with too.
+    pub fn for_guest(&self) -> Self {
+        let own = Path::new("players/guest");
+        let mut paths = self.clone();
+        paths.use_game_data_folder(&self.game_data_folder().join(own));
+        paths.played = self.played.with_file_name(own).join("played.tsv");
+        paths
+    }
+
+    /// The paths a player's games use: their own saves, states, screenshots,
+    /// cheats, played times and config, in `players/<id>` folders beside the
+    /// shared ones. The first player's are these themselves.
+    pub fn for_player(&self, id: u32) -> Self {
+        let mut paths = self.clone();
+        if id != crate::players::FIRST {
+            let [game_data, config, data] = self.player_folders(id);
+            paths.use_game_data_folder(&game_data);
+            paths.config_file = config.join("config.toml");
+            paths.played = data.join("played.tsv");
+        }
+        paths
+    }
+
+    /// The folders that hold only player `id`'s files: game data, config and
+    /// data. They can be one and the same.
+    pub fn player_folders(&self, id: u32) -> [PathBuf; 3] {
+        let own = Path::new("players").join(id.to_string());
+        [self.game_data_folder().join(&own), self.config_file.with_file_name(&own), self.played.with_file_name(&own)]
+    }
+
+    /// The folder holding saves, states, screenshots, cheats and recordings.
     pub fn game_data_folder(&self) -> PathBuf {
         self.saves.parent().map_or_else(|| self.saves.clone(), Path::to_path_buf)
     }
@@ -80,17 +122,24 @@ pub struct Moved {
     pub kept: usize,
 }
 
-/// Move saves, states and screenshots from `from`'s folders to `to`'s.
+/// Move saves, states, screenshots, cheats and recordings from each first paths' folders
+/// to the second's (a pair for each player).
 /// Everything is copied first; only when every copy has worked are the
 /// originals removed, so a failure part way leaves them all where they
 /// were (and the copies made so far are removed again). A file already in
 /// the new folder wins: the old one stays where it was.
-pub fn move_game_data(from: &Paths, to: &Paths) -> std::io::Result<Moved> {
-    let pairs = [(&from.saves, &to.saves), (&from.states, &to.states), (&from.screenshots, &to.screenshots)];
+pub fn move_game_data(moves: &[(Paths, Paths)]) -> std::io::Result<Moved> {
+    let pairs: Vec<_> = moves.iter().flat_map(|(from, to)| [
+        (&from.saves, &to.saves),
+        (&from.states, &to.states),
+        (&from.screenshots, &to.screenshots),
+        (&from.cheats, &to.cheats),
+        (&from.recordings, &to.recordings),
+    ]).collect();
     let mut copied: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut kept = 0;
     let mut result = Ok(());
-    'pairs: for (src_dir, dst_dir) in pairs {
+    'pairs: for &(src_dir, dst_dir) in &pairs {
         if src_dir == dst_dir {
             continue;
         }
@@ -129,7 +178,7 @@ pub fn move_game_data(from: &Paths, to: &Paths) -> std::io::Result<Moved> {
         }
     }
     // Folders the move emptied go too (best effort; the top ones stay).
-    for (src_dir, _) in pairs {
+    for (src_dir, _) in &pairs {
         for dir in dirs_under(src_dir).into_iter().rev() {
             let _ = std::fs::remove_dir(dir);
         }
@@ -213,6 +262,10 @@ impl GameFiles {
         paths.saves.join(format!("{}.sav", self.stem))
     }
 
+    pub fn cheats(&self, paths: &Paths) -> PathBuf {
+        paths.cheats.join(format!("{}.cht", self.stem))
+    }
+
     pub fn state(&self, paths: &Paths, slot: Slot) -> PathBuf {
         paths.states.join(format!("{}.{}.state", self.stem, slot.suffix()))
     }
@@ -230,6 +283,28 @@ impl GameFiles {
                 Some((n, saved))
             })
             .max_by_key(|&(_, saved)| saved)
+    }
+
+    /// Next unused recording path, past every one so far: `<stem>-001.trec`.
+    pub fn next_recording(&self, paths: &Paths) -> PathBuf {
+        let last = self.recordings(paths).last().map_or(0, |(n, _)| *n);
+        paths.recordings.join(format!("{}-{:03}.trec", self.stem, last + 1))
+    }
+
+    /// The game's recordings, with their numbers, oldest first.
+    pub fn recordings(&self, paths: &Paths) -> Vec<(u32, PathBuf)> {
+        let number = |p: &Path| {
+            let name = p.file_name()?.to_str()?.strip_suffix(".trec")?;
+            name.strip_prefix(&self.stem)?.strip_prefix('-')?.parse().ok()
+        };
+        let mut found: Vec<_> = std::fs::read_dir(&paths.recordings)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| number(&e.path()).map(|n| (n, e.path())))
+            .collect();
+        found.sort();
+        found
     }
 
     /// Next unused screenshot path: `<stem>-001.png`, `<stem>-002.png`...
@@ -266,6 +341,47 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, path)
+}
+
+/// Copy a game's own save (with `save`) and states from one player to
+/// another: each of `states` is the slot it's in and the empty one it goes
+/// to. The save they had is kept: see [`replace_save`].
+pub fn copy_game(files: &GameFiles, from: &Paths, to: &Paths, save: bool, states: &[(u8, u8)]) -> std::io::Result<()> {
+    for &(slot, empty) in states {
+        let [slot, empty] = [slot, empty].map(Slot::Numbered);
+        let target = files.state(to, empty);
+        if target.exists() {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "the slot isn't empty"));
+        }
+        write_atomic(&target, &std::fs::read(files.state(from, slot))?)?;
+        // A state without its picture is still a state.
+        if let Ok(picture) = std::fs::read(files.thumbnail(from, slot)) {
+            write_atomic(&files.thumbnail(to, empty), &picture)?;
+        }
+    }
+    if save {
+        replace_save(files, to, &std::fs::read(files.battery(from))?)?;
+    }
+    Ok(())
+}
+
+/// Put `data` in place of a game's save, for the game to start from. The
+/// save that was there becomes `.sav.bak`, and so does where the game was
+/// left off, which would otherwise be resumed instead of the save.
+pub fn replace_save(files: &GameFiles, paths: &Paths, data: &[u8]) -> std::io::Result<()> {
+    let bak = |p: &Path| {
+        let mut bak = p.as_os_str().to_owned();
+        bak.push(".bak");
+        PathBuf::from(bak)
+    };
+    let (save, left_off) = (files.battery(paths), files.state(paths, Slot::Auto));
+    if save.exists() {
+        std::fs::copy(&save, bak(&save))?;
+    }
+    if left_off.exists() {
+        std::fs::rename(&left_off, bak(&left_off))?;
+    }
+    write_atomic(&save, data)
 }
 
 pub fn encode_png(fb: &Framebuffer) -> Result<Vec<u8>, png::EncodingError> {
@@ -337,6 +453,31 @@ mod tests {
     }
 
     #[test]
+    fn a_game_is_copied_to_another_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let sam = Paths::new(dir.path(), dir.path());
+        let robin = sam.for_player(1);
+        let files = GameFiles::new("Red.gb");
+        let read = |p: PathBuf| std::fs::read_to_string(p).ok();
+        write_atomic(&files.battery(&sam), b"sam's").unwrap();
+        write_atomic(&files.state(&sam, Slot::Numbered(2)), b"state").unwrap();
+        write_atomic(&files.thumbnail(&sam, Slot::Numbered(2)), b"png").unwrap();
+        write_atomic(&files.battery(&robin), b"robin's").unwrap();
+        write_atomic(&files.state(&robin, Slot::Auto), b"left off").unwrap();
+
+        copy_game(&files, &sam, &robin, true, &[(2, 1)]).unwrap();
+        assert_eq!(read(files.battery(&robin)).unwrap(), "sam's");
+        assert_eq!(read(robin.saves.join("Red.sav.bak")).unwrap(), "robin's");
+        assert!(!files.state(&robin, Slot::Auto).exists(), "it would hide the save");
+        assert_eq!(read(robin.states.join("Red.auto.state.bak")).unwrap(), "left off");
+        assert_eq!(read(files.state(&robin, Slot::Numbered(1))).unwrap(), "state");
+        assert_eq!(read(files.thumbnail(&robin, Slot::Numbered(1))).unwrap(), "png");
+        assert_eq!(read(files.battery(&sam)).unwrap(), "sam's", "kept");
+        // Never over a state of theirs.
+        assert!(copy_game(&files, &sam, &robin, true, &[(2, 1)]).is_err());
+    }
+
+    #[test]
     fn game_data_moves_and_keeps_what_is_there() {
         let dir = tempfile::tempdir().unwrap();
         let old = Paths::new(dir.path(), &dir.path().join("old"));
@@ -353,7 +494,7 @@ mod tests {
         put(&old.saves.join("Zelda.sav"), "old zelda");
         put(&new.saves.join("Zelda.sav"), "new zelda");
 
-        let moved = move_game_data(&old, &new).unwrap();
+        let moved = move_game_data(&[(old.clone(), new.clone())]).unwrap();
         assert_eq!(moved, Moved { moved: 3, kept: 1 });
         assert_eq!(std::fs::read_to_string(new.saves.join("Tetris.sav")).unwrap(), "old save");
         assert_eq!(std::fs::read_to_string(new.screenshots.join("gb/Tetris-1.png")).unwrap(), "png");

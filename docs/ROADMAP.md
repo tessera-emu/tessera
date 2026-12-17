@@ -5,13 +5,12 @@
 Make the Game Boy a complete, polished experience **before** starting a
 second console. The GB is small enough that accuracy work is cheap, which
 leaves most of the effort for the parts every later system reuses: the
-app, save states, rewind, input mapping, the game library, cheats and the
-debugger.
+app, save states, rewind, input mapping, the game library and cheats.
 
 The rule that makes later consoles easier: **features are built against
 traits in `tessera-core`, never against the Game Boy directly.** A new
 system implements the core traits and gets every frontend feature for
-free. Anything system-specific (a VRAM viewer, palette options) plugs in
+free. Anything system-specific (palette options) plugs in
 through an optional extension trait.
 
 **One app, desktop and Android.** The UI is written once in Slint and
@@ -39,7 +38,7 @@ them.
 
 **Core trait additions** (`tessera-core`)
 - [~] System description: display size, pixel aspect ratio, controller layout with button labels. File extensions and BIOS requirements come with the first system that needs them
-- [x] Memory regions: named, readable/writable regions with guest addresses. Powers cheats, the debugger, the memory viewer and RetroAchievements
+- [x] Memory regions: named, readable/writable regions with guest addresses. Powers cheats and RetroAchievements
 - [x] Settings schema: declarative toggles/choices/ranges so the app can render per-system options without knowing the system (GB: palette)
 - [x] Battery-save hooks for cartridge RAM
 
@@ -52,7 +51,7 @@ them.
 
 **Persistence**
 - [x] Config file (TOML) in platform folders, or one folder via `TESSERA_HOME` (portable mode). Missing options get defaults; a broken file is reported and never overwritten
-- [ ] Per-game overrides layered on global settings
+- [x] Per-game overrides layered on global settings: the system's options, palette and shader (the rest is in Phase 5)
 - [x] Battery saves (`.sav`) written on change and on exit, atomically
 - [x] Ten save-state slots with PNG thumbnail, timestamp and system ID; auto-save on exit, resume on launch
 - [x] Screenshots (PNG)
@@ -60,7 +59,7 @@ them.
 **Input**
 - [x] Remappable bindings (keyboard and gamepad, several codes per action) and hotkeys
 - [x] Controller and D-pad navigation for menus (`nav`: repeat, swallow-until-release)
-- [ ] Multiple binding profiles, per-system bindings
+- [x] Multiple binding profiles, per-system bindings; a profile can follow a controller
 - [~] Hot-plugged controllers work; per-port assignment and turbo buttons remain
 
 **Exit criteria (met):** the desktop app runs on the session crate, with
@@ -73,15 +72,17 @@ battery saves, state slots, rewind and fast-forward working from hotkeys.
 Needed before the app is worth polishing: games without sound or saves
 don't feel finished.
 
-- [x] APU: 2 pulse channels with sweep and envelope, wave channel, noise channel, frame sequencer clocked from DIV, length/sweep/power-off quirks, output capacitor high-pass
+- [x] APU: 2 pulse channels with sweep and envelope, wave channel, noise channel, frame sequencer clocked from DIV, length/sweep/power-off quirks (the DMG's; the Color's are below), output capacitor high-pass
 - [~] Synthesis: event-stepped channels, each sample the exact average over its time slice (box filter). A windowed-sinc band-limited synthesizer can replace it if aliasing is audible on high notes
-- [ ] Wave-RAM access glitches and envelope "zombie mode" (needed for full `dmg_sound` passes)
+- [x] Wave-RAM access while the wave channel plays (the DMG reaches it only as the channel reads it, the Color always), the DMG's wave-RAM corruption on a retrigger, and envelope "zombie mode" (writes to NRx2 while a channel plays), after SameBoy. `dmg_sound` passes 13 of 13 (2026-12-14)
+- [x] The Color's APU differences: length counters and registers across power-off. `cgb_sound` passes 13 of 13 (2026-12-14)
 - [x] MBC2, MBC3 + real-time clock (runs on emulated time; `.sav` uses the VBA-M/BGB/mGBA 48-byte clock block and catches up on real time since the save), MBC30, MBC5 + rumble (wired to gamepad motors)
 - [x] MBC1 multicart detection
 - [x] Any header checksum loads (only the boot ROM checks it, as on hardware), and dumps with an old copier's 512-byte header in front load too (2026-12-11)
 - [x] Every licensed cartridge type: MBC6 (flash), MBC7 (tilt from the right stick, or the left; EEPROM save), MMM01 (header with the menu at the end), M161, HuC1, HuC-3 (clock), TAMA5 (clock), the Pocket Camera (a `camera.png` in the firmware folder, or a built-in picture), plus Wisdom Tree; unknown types run as MBC5, as in mGBA. HuC-3 and TAMA5 saves use mGBA's clock blocks (2026-12-11)
 - [ ] Pocket Camera from a live webcam (desktop first, then Android)
 - [ ] MBC7 tilt from the phone's motion sensor on Android (needs the small Java activity, see 3.7)
+- [ ] TAMA5: reading the clock chip returns its time page whichever page the game asks for (alarm and free memory included), as mGBA does; probably a bug. One game uses the chip. Check it against another source before changing it
 - [x] Optional user-supplied boot ROM (`bios/gb/dmg_boot.bin`, can be turned off per system)
 - [ ] Verify against Blargg's `dmg_sound` (the test harness reads its cart-RAM results)
 - [~] Speed: emulation dropped from ~75× to ~43× real time with the APU running. On the Android test device (Snapdragon 865) emulation plus the game pass takes 2.3–4.6 ms per frame, so there is headroom; profile again on a low-end phone
@@ -148,7 +149,7 @@ the new crates.
 - [x] ROM folders: watched folders on desktop; on Android the Storage Access Framework (pick a folder once, keep the grant) instead of "All files access"
 - [x] Library views: grid and list, search, filter by system; fast with thousands of entries (2,881 games on the Retroid: only the rows on screen exist, frames stay under 8 ms, and the last scan is cached so the library shows at once)
 - [x] Metadata from ROM headers; content hashing (CRC32/SHA-1) for identification (each game is read once in the background, on 4 threads: 2,881 games, 993 MB, in 28 s through SAF on the Retroid; then kept in `library-ids.tsv` until the file changes)
-- [x] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later (Logiqx XML DATs from the game folders or the data folder's `dats`, matched by SHA-1; a tile shows the game's newest state picture or screenshot. Box art isn't scheduled yet)
+- [x] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later (Logiqx XML DATs from the game folders or the data folder's `dats`, matched by SHA-1; a tile shows the game's newest state picture or screenshot. Box art isn't scheduled yet; [box-art-research.md](box-art-research.md) covers where frontends get it and how they play video previews)
 - [x] Recent games, favorites, resume where you left off ("Recently played" and "Favorites" filters; R2 or Space marks a favorite; the library opens on the last game played, which carries on from its automatic state. Kept in `played.tsv` by the name saves use, so they follow a moved folder)
 - [x] Desktop: open-file dialog, drag-and-drop (plain and zipped) (O or the "Open file" button opens the system dialog, through rfd's portal backend on Linux, so no GTK; a file dropped on the window starts too. Either way the game starts in place of any running)
 
@@ -195,7 +196,7 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [x] Whole library (light): a sidebar with All games, Recently played, Favorites and the systems with counts; list view rows with a picture, favorite star, system and last played (the Library skin, dark or light)
 - [x] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in; LB / RB or the scope button pick the system
 - [x] New General settings: "Theme" (Dark, Light, System). "Start in" became the skin: Default opens on the systems, Library on every game (2026-12-10, docs/design/3.6-checklist.md); the empty library, error notices and window title restyled too
-- [ ] Scale per form factor: type and spacing tuned on the Retroid and a TV (`Theme.scale` is still 1; the layouts already change per form factor)
+- [x] Scale every screen to the window: Tessera sets the scale factor that fits the design's 1280 × 720 to the window or screen, on desktop and Android alike (down to 0.75 for a smaller window; a small 4:3 screen keeps 1 and the compact sizes), so every screen looks the same at any size (2026-12-14)
 - [x] The Android touch controls restyled: the pressed control lights orange
 - [x] Where Open file goes on handhelds and TV: nowhere, since a controller can't use the system's file dialog, and the library starts games there (decided 2026-12-12; Borderless window stays hidden there too). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
 - [x] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
@@ -208,24 +209,28 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes wi
 ### 3.7 Couch mode and TV
 
 - [x] Fully controller-navigable everywhere (no dead ends that need touch or a mouse) (2026-12-12: Start alone opens and closes Settings outside a game, as the hints said, and S on a keyboard, where only Guide or Start + Select did; search takes Tessera's keys on Android after a button press, since a controller can't type on the system's keyboard; a skin whose home is the library opens there on TV too, which had no way back to the TV home; with search results showing, the B hint says Clear search, which is what B does first, where it said Systems. On the search screen, Up from the top row of keys moves into the results: Left and Right go along them (the row scrolls past its last card), A plays, and Down or B goes back to the keys; with the system's keyboard, Up or Down moves into them. Checked on desktop with a virtual SDL gamepad and on the Retroid. Holding one button alone for 2 s cancels a binding capture, as Esc does on a keyboard, since any button can be a binding; LT, or Shift + F, steps the library filter back where X and F step it forward. Open file stays keyboard and mouse: the system's file dialog needs them, and the library is the way to start a game with a controller)
-- [ ] Large-text "big picture" layout as a skin; launch straight into fullscreen
-- [ ] Android TV: leanback launcher entry, D-pad remote navigation (a remote's Back key is Guide now, so in the library it opens Settings instead of going back; its Menu key is Guide too)
+- [x] Large-text "big picture" layout; launch straight into fullscreen: the TV design is the one layout, scaled to every screen (2026-12-13 and 14), and Settings › Video › Fullscreen is remembered, so Tessera opens straight into fullscreen (checked 2026-12-14)
+- [ ] Android TV: leanback launcher entry, D-pad remote navigation (a remote's Back key is Guide now, so in the library it opens Settings instead of going back; its Menu key is Guide too). Set aside 2026-12-13: no Android TV to test on
 - [x] Key-based D-pads on Android: stop the system swallowing the first arrow press in touch mode (the activity keeps a view focused, 2026-12-12; checked on the Retroid with keyboard and D-pad key presses)
-- [ ] The TV home's shelf per system (moved from 3.6)
+- [x] The TV home's shelf per system: not doing it (decided 2026-12-13). The home keeps "Continue playing", and browsing by system stays in Systems; Favorites and Recently added rows come after Phase 6 instead
 - [x] The TV home always opens ("Ready to play" before anything is played) and the systems share its top bar, so Home is a tap away (2026-12-11)
 - [x] Settings › General › Layout: Automatic, TV or 4:3, until TV mode is detected (2026-12-11)
 - [x] The TV layout everywhere: Automatic picks it on desktops and handhelds too (the 4:3 layout stays for small 4:3 screens, which the TV screens don't fit yet, and handheld for a phone held upright), so Home, Systems and All games are the same three screens on every device, with the bar on all of them. A controller moves by rows: LB and RB step along the bar from anywhere, Up from the top of a screen goes to its tabs (the makers, the library's filters) and then the bar, Left and Right switch them there; LT and RT step the makers or jump by letter, X marks a favorite, and B goes back a step (a system's games to the systems, the systems and every game to Home). A window still gets Window size and Borderless (2026-12-12)
-- [ ] The TV screens at 4:3 (640×480): the TV home and the systems need their own sizes there; then Automatic can pick TV on 4:3 too
+- [x] The TV screens at 4:3 (640×480): the TV home, Systems and the TV bar scale by the height there (the bar drops the wordmark), and every other screen takes the 4:3 sizes (`Theme.compact`; 2026-12-13)
+- [x] One layout: the TV design on every device and screen, scaled to it, so Tessera looks the same everywhere; Settings › General › Layout and the `layout` config key are gone (decided 2026-12-13)
+- [x] Remove the old Desktop, Handheld and 4:3 screens from the built-in skin and the Library skin, and the code that only they used (2026-12-14)
 
 Distribution (moved from 3.6, 2026-12-10)
 
-- [ ] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (it adds ~12 MB); keep only the font weights used
-- [ ] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later
-- [ ] Android TV banner (320×180) with the launcher entry
+- [x] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (measured: about 3.5 MB); keep only the font weights used. Done 2026-12-13: Slint's unused features off and `strip`, APK 57.6 → 39.0 MB; fat LTO and `panic = "abort"` not in ([binary-size.md](binary-size.md)). Decided 2026-12-14: the skin interpreter ships in every build, since folder skins (and a skins repo) need it; the fonts stay as they are, already only the weights used (Chakra Petch 600 and 700) or one variable file (Inter, Space Grotesk), 0.8 MB in all
+- [x] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later. Done with v0.1.0-beta.1 (2026-12-14): every platform's files from a tag, with checksums and attestations; the Windows x64 installer and the APK were tested, the macOS dmg, Linux AppImage and Windows arm64 installer not yet
+- [ ] Android TV banner (320×180) with the launcher entry (set aside with Android TV)
 
 **Exit criteria:** a new user can install from GitHub Releases on desktop
 or Android, point the app at a ROM folder, pick a game with a controller
 or by touch, and play, save and rewind without touching a config file.
+Met with v0.1.0-beta.1 (2026-12-14); Android TV is the one part left,
+set aside until there's a device to test on.
 
 **Open questions** (decide during Phase 3)
 - **macOS:** our own Vulkan device means MoltenVK; or let wgpu use Metal there and keep raw Vulkan renderers off macOS. Check the winit hook too
@@ -239,34 +244,66 @@ or by touch, and play, save and rewind without touching a config file.
 ## Phase 4: Game Boy Color & accuracy
 
 - [x] GBC: double-speed mode, VRAM/WRAM banking, color palettes, HDMA/GDMA, CGB tile attributes and priority, color-correction option (on by default). Color games run in CGB mode; original games as on a DMG (2026-12-11)
-- [ ] GBC: the CGB boot ROM (`cgb_boot.bin`) when installed
-- [ ] GBC: original games colorized the way the Color does (its per-title palettes), as a screen palette choice
-- [ ] GBC: HDMA and GDMA stall the CPU as on hardware (they copy at once now), and the other CGB timing differences
-- [ ] PPU: pixel FIFO with variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing
-- [ ] CPU: memory accesses on M-cycle boundaries (`mem_timing`)
-- [ ] Timer: TIMA overflow reload delay
-- [ ] Super Game Boy borders and palettes (stretch)
-- [ ] Test-ROM suites downloaded and run in CI, with a published pass/fail table:
-  Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset
+- [x] GBC: the CGB boot ROM (`cgb_boot.bin`) when installed (2026-12-14)
+- [x] GBC: original games colorized the way the Color does (its per-title palettes), as a screen palette choice.
+  Needs `cgb_boot.bin`, which picks the colors (2026-12-14)
+- [x] GBC: HDMA and GDMA stall the CPU as on hardware (2026-12-14)
+- [x] GBC: original games on a Color, in its DMG compatibility mode: its boot state and colors (with or without `cgb_boot.bin`), its locked registers, and the timing differences Mooneye's `misc` tests check (all 5 pass). The `model` setting's "Game Boy Color" runs every game on one; the test ROMs run on each model they test (2026-12-14)
+- [x] Boot ROMs: the real `dmg_boot.bin` and `cgb_boot.bin` hand off on the cycle Mooneye's `boot_div` expects, and starting without one leaves the same state, down to the dot of the frame. Getting there fixed the divider's start at power-on, an M-cycle each HDMA or GDMA takes to set up, and the mode 0 STAT interrupt (a dot after STAT shows mode 0, seen late by a halted DMG) (2026-12-15)
+- [x] PPU: variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing,
+  and mid-line register changes, drawn by catching up to the current column (2026-12-14)
+- [x] PPU: a pixel FIFO, mode 3 dot by dot after SameBoy's. Mealybug Tearoom's tests (mid-line register changes, pixel by pixel) all pass, 24 on a DMG and 27 on a Color, up from 1 and 1 with drawing in spans; acid2 and every Mooneye test still pass (2026-12-15)
+- [x] DMG: the OAM corruption bug (reads, writes and 16-bit increments of an address in OAM during mode 2 scramble it), with SameBoy's patterns, and a `model` setting to run any game on an original Game Boy. Blargg's `oam_bug` passes 9 of 9, one of them with its text log switched off (docs/gb-test-roms.md) (2026-12-14)
+- [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
+- [x] Timer: TIMA overflow reload delay (2026-12-14)
+- [x] Super Game Boy: Hardware on "Super Game Boy" gives games that support it their own colors and border (the picture grows to 256x224 when one arrives; "Super Game Boy border" turns it off), and Nintendo's earlier games the palettes it picks by title. Its commands are handled directly, without emulating a Super Nintendo: palettes, attributes, masks, borders and the multiplayer adapter. Its starting state matches the real SGB2 boot ROM's, and Mooneye's Super Game Boy tests pass (66). 25 games checked, in [gb-compatibility.md](gb-compatibility.md). Not done: the sounds and code games send to the Super Nintendo, its built-in borders, and a second player (2026-12-15)
+- [x] Test-ROM suites downloaded and run, with a published pass/fail table:
+  Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset.
+  Run locally, not in CI: too much CI time with many systems. `tools/fetch-gb-test-roms.sh`;
+  results and known failures in [gb-test-roms.md](gb-test-roms.md) (2026-12-14)
 
 **Exit criteria:** all listed test ROMs pass, and a compatibility list of
 50+ popular GB/GBC titles plays without known issues, on desktop and
 Android.
 
+- [x] The listed test ROMs pass (2026-12-14)
+- [x] The compatibility list: 80 games (40 original, 40 Color) and 25 as a Super Game Boy, in
+  [gb-compatibility.md](gb-compatibility.md). Each ran for a minute from the real boot ROM with scripted presses:
+  no lockups, screens that look right, and the same picture and sound in every frame on desktop and the Retroid.
+  Problems later in a game would only show in real play (2026-12-15)
+
 ---
 
-## Phase 5: Power-user features
+## Phase 5: Player features
 
-**First decision:** where dev tools live. Slint panels keep one toolkit;
-egui beside Slint is quicker for dense debug views (registers, memory,
-disassembly). Decide before building the debugger.
+What players get on top of a finished Game Boy, in this order (decided
+2026-12-15). Tessera gets no debugger or graphics viewers: more than it
+needs.
 
-- [ ] Cheats: Game Genie and GameShark codes for GB, generic RAM patches through `MemoryMap`, per-game cheat files
-- [ ] Debugger: CPU registers, disassembly, breakpoints and watchpoints, step / step-over, memory editor (desktop first)
-- [ ] GB-specific viewers via the extension trait: tiles, tile maps, OAM, palettes, I/O registers
-- [ ] Input recording and playback (deterministic movies), useful for regression tests too
-- [ ] RetroAchievements (stretch) via `MemoryMap`
-- [ ] Link cable / netplay: see Multiple users and players below
+**1. Cheats**
+- [x] Game Genie and GameShark codes for the Game Boy, and generic RAM patches through `MemoryMap`
+- [x] A cheat file per game, and a screen to add cheats and turn them on and off
+
+**2. Settings per game, buttons per system**
+- [x] A game's own palette, options and shader; buttons per system; named binding profiles, chosen per system or tied to a controller (built in Phases 1 to 3)
+- [ ] A button layout and picture scaling for one game: left until someone needs them, so player profiles come next
+
+**3. Player profiles**
+- [x] Separate saves, states, favorites and settings for each person: part 1 of Multiple users and players, below (2026-12-16)
+
+**4. Input recording and playback**
+- [x] Recordings of play, from the pause menu: they start anywhere, play back exactly, and leave the player's own game and save alone. Each game's are in `recordings/`, and last while the emulation stays the same; a checksum each second says when one strays (2026-12-16)
+- [x] The check of determinism netplay needs: `cargo run --release -p tessera-session --example replay -- <games>` plays each with random buttons and compares memory, picture and sound between playbacks. All 206 of the Game Boy's test ROMs replay exactly, and so do 81 games, the Pokémon with a clock and Kirby's tilt cartridge among them (2026-12-16)
+- [ ] Rewind or load a state while recording, cutting the recording back to there: left until someone needs it
+
+**5. Two Game Boys linked on one device**
+- [x] Two Game Boys side by side over an emulated link cable, from the pause menu's Link cable: each player has their own controller, save and game (the same or another), and the first's goes on from where it is. The second player needs no profile, only something to hold. The sound is the first's. Checked with the two-player games of Tetris and Dr. Mario (2026-12-16)
+- [ ] A Pokémon trade and a battle tried by hand, and linked play on a handheld
+- [ ] Recording linked play, the second player's rumble, infrared, and one picture above the other on an upright screen: left until someone needs them
+
+**Later, not needed to finish the phase** (both need an outside service or the network)
+- [ ] RetroAchievements via `MemoryMap`
+- [ ] Netplay and the link cable over the network: part 3 of Multiple users and players, below
 
 ---
 
@@ -282,7 +319,7 @@ has to fit within them.
 - [ ] The same on the Retroid (Snapdragon 865: done 2026-12-12), a Mali device and a low-end phone
 
 **Budgets** (proposed; confirm with the first measurements)
-- [ ] Frame time: library and menus under 8 ms on the Retroid with the new design's glows and animation; emulation plus the game pass under 5 ms per frame there
+- [ ] Frame time: library and menus under 8 ms on the Retroid with the new design's glows and animation; emulation plus the game pass under 5 ms per frame there (met: 4.6 ms with the dot-by-dot pixel pipeline, 2026-12-15)
 - [ ] Memory: the library's memory doesn't grow with the number of games beyond their entries (a bug broke this once: 395 MB against 124 MB with 2,881 games, fixed in cc62ac2); the idle library within 10% of the pre-redesign skin
 - [ ] Startup: the cached library on screen at once; a first scan of the 2,881-game SD card (993 MB, 12.6 s on macOS) reads only what identifying a game needs
 - [ ] Binary size: see 3.6
@@ -369,22 +406,25 @@ gives. The DS and 3DS need two screens, and a touch screen. Planned
 - [ ] Android dual-screen handhelds (the AYN Thor, for one): the second display through Android's own API, which needs the small Java activity (see 3.7) and a second Slint window there. Needs a device to test on
 - [ ] What the second screen shows outside two-screen games: the pause menu, save states or controls while playing, a game's details in the library; laid out by the skin like its other screens
 
-## Multiple users and players (before Phase 6)
+## Multiple users and players (parts 1 and 2 in Phase 5)
 
 Today Tessera is one person with one controller: one config, one set of
 saves, states and screenshots (`Paths`), and one `InputState` per frame.
 Planned 2026-12-11 in three parts, each usable without the next:
 
 **1. User profiles** (several people on one device, like a family console)
-- [ ] Profiles, each with its own saves, save states, screenshots, recent games, favorites and play time, and its own settings on top of shared ones (game folders, BIOS, shaders and the library are shared). A `profiles/<name>/` folder per profile, picked by `Paths`; with one profile nothing moves, so today's layout is that profile
-- [ ] Choosing a profile: at start when there's more than one (skippable, remembering the last), and from the library. A name, a color and a picture; no passwords (a lock for a child's profile is a separate question)
-- [ ] Copy a save or state to another profile, and add, rename and remove profiles in Settings (removing asks, and says what goes with it)
-- [ ] TV mode: the profile picker as its own screen, controller-first
+- [x] Players, each with their own saves, save states, screenshots, cheats, recent games, favorites and play time, and their own settings. The game folders, BIOS, shaders, library, window and audio device are shared. Each has a `players/<number>/` folder beside the shared ones (a number, so renaming moves nothing), picked by `Paths::for_player`; the first player's folders are today's, so with one player nothing moves (2026-12-16)
+- [x] Choosing a player: "Who's playing?" at start when there's more than one (Settings › Players turns it off), and Select on Home and Systems, or the player in the top bar. A name, a color and a picture; no passwords (a lock for a child's is a separate question) (2026-12-16)
+- [x] Adding, renaming and removing players in Settings › Players or from the picker. Removing asks, and says what goes with them; the first player can't be removed (2026-12-16)
+- [x] Copying a save and save states to another player, from the save states screen (2026-12-16)
+- [x] TV mode: the picker is its own screen, controller-first (2026-12-16)
 
 **2. Local multiplayer** (several controllers on one device)
-- [ ] The core: an `InputState` per player, and `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
-- [ ] Controllers assigned to players: in order of connection, changed from the pause menu (press a button to take a player); the keyboard and on-screen gamepad are player 1. Each player's controller keeps its own input profile
-- [ ] Two Game Boys linked on one device (trades and battles): two cores side by side over an emulated link cable, each with its own player and save; uses the screen layouts from Multiple screens
+- [x] The core: `System::run_frame_with` takes an `InputState` per player; single-player systems are unchanged (2026-12-16)
+- [ ] `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
+- [x] Controllers assigned to two players: the second gets the one the first isn't using, changed from the pause menu, where the keyboard can be theirs too. Each has their own buttons and their controller's input profile (2026-12-16)
+- [ ] The same for more than two players, with the first system that takes them
+- [x] Two Game Boys linked on one device: two cores side by side over an emulated link cable, each with its own player and save (2026-12-16)
 
 **3. Online play**
 - [ ] Netplay: rollback, which Tessera's save states and deterministic cores allow (input recording in Phase 5 tests the determinism); two players first, then the system's maximum
@@ -394,7 +434,7 @@ Planned 2026-12-11 in three parts, each usable without the next:
 ## Phase 6: Next systems
 
 Each new system should only need its emulation code plus its descriptor,
-settings schema, memory map and (optionally) debugger panels. The app,
+settings schema and memory map. The app,
 skins and on-screen gamepad pick it up from those.
 
 What the GPU-heavy systems (Xbox 360, PS3, Wii U, PS2, GameCube/Wii,
@@ -424,6 +464,10 @@ The **DS** and **3DS** wait for the multiple screens (above).
 - [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
 - [ ] Its console and controller icons in `crates/app/systems`, wired in `SYSTEM_ICONS` (lib.rs) and `Theme.system-icon` (tokens.slint)
 - [ ] The `System` trait implemented in full: its info and buttons, settings, memory regions, firmware files and battery saves
-- [ ] Save states and rewind verified deterministic
+- [ ] Save states and rewind verified deterministic (the `replay` example)
 - [ ] Headless test-ROM suite in CI
 - [ ] Appears correctly in the library, settings, input-mapping UIs and on-screen gamepad on desktop and Android
+
+## After Phase 6
+
+- [ ] TV home: a "Favorites" row and a "Recently added" row below "Continue playing", with the same cards, the hero following focus (decided 2026-12-13, in place of a shelf per system)

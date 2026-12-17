@@ -10,6 +10,7 @@
 //! that implements it gets them for free.
 
 pub mod bus;
+pub mod cheats;
 pub mod input;
 pub mod memory;
 pub mod scheduler;
@@ -18,6 +19,7 @@ pub mod state;
 pub mod video;
 
 pub use bus::Bus;
+pub use cheats::{CheatFormat, RamPatch};
 pub use input::{Button, InputState};
 pub use memory::MemoryRegion;
 pub use scheduler::Scheduler;
@@ -51,6 +53,12 @@ pub trait System {
     /// Emulate until the next frame is complete.
     fn run_frame(&mut self, input: &InputState);
 
+    /// [`System::run_frame`] for several players, each with their own
+    /// input. A system with one takes the first.
+    fn run_frame_with(&mut self, inputs: &[InputState]) {
+        self.run_frame(inputs.first().unwrap_or(&InputState::default()));
+    }
+
     /// The most recently completed frame.
     fn framebuffer(&self) -> &Framebuffer;
 
@@ -64,8 +72,27 @@ pub trait System {
     /// Restore state previously written by [`System::save_state`].
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError>;
 
+    /// [`System::load_state`], with no time passed since the state was
+    /// saved: a clock in the game goes on from where it was rather than
+    /// catching up. A recording must start the same way every time.
+    fn load_state_as_saved(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        self.load_state(r)
+    }
+
     /// Reset as if the power button were cycled.
     fn reset(&mut self);
+
+    // ----- several machines in one ------------------------------------------
+
+    /// In a system of several linked machines, the `i`th: each has its own
+    /// game, save, settings and firmware. `None` in a system that's one.
+    fn machine(&self, _i: usize) -> Option<&dyn System> {
+        None
+    }
+
+    fn machine_mut(&mut self, _i: usize) -> Option<&mut dyn System> {
+        None
+    }
 
     // ----- battery-backed saves ---------------------------------------------
 
@@ -98,6 +125,25 @@ pub trait System {
     /// is read-only, or the range is out of bounds.
     fn write_memory(&mut self, _region: &str, _offset: usize, _data: &[u8]) -> bool {
         false
+    }
+
+    // ----- cheats ------------------------------------------------------------
+
+    /// The code formats this system reads, besides the RAM patches every
+    /// system has ([`RamPatch`]).
+    fn cheat_formats(&self) -> &'static [CheatFormat] {
+        &[]
+    }
+
+    /// Whether `code` is one this system can use, or what's wrong with it.
+    fn check_cheat(&self, _code: &str) -> Result<(), String> {
+        Err("This system has no cheat codes of its own".into())
+    }
+
+    /// Put these codes in effect in place of the ones before. They outlast
+    /// a reset and aren't in save states. With a bad code, nothing changes.
+    fn set_cheats(&mut self, codes: &[String]) -> Result<(), String> {
+        codes.iter().try_for_each(|c| self.check_cheat(c))
     }
 
     // ----- per-system settings ----------------------------------------------

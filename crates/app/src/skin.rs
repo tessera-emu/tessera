@@ -106,6 +106,8 @@ pub const CONTRACT: &[Item] = &[
     opt("stats-speed", STRING),
     opt("stats-detail", MODEL),
     opt("fast-forward", BOOL),
+    opt("movie", STRING),
+    opt("movie-recording", BOOL),
     opt("columns", NUMBER),
     opt("tv-games", MODEL),
     opt("tv-item", NUMBER),
@@ -113,6 +115,24 @@ pub const CONTRACT: &[Item] = &[
     opt("tv-tab-clicked", Kind::Callback),
     opt("nav-row", NUMBER),
     opt("app-version", STRING),
+    opt("update-notice", STRING),
+    opt("players", MODEL),
+    opt("player-item", NUMBER),
+    opt("player-current", NUMBER),
+    opt("player-facts", MODEL),
+    opt("player-clicked", Kind::Callback),
+    opt("switch-player-clicked", Kind::Callback),
+    opt("edit-player", Kind::Property(ValueType::Struct)),
+    opt("edit-new", BOOL),
+    opt("edit-item", NUMBER),
+    opt("edit-can-remove", BOOL),
+    opt("edit-clicked", Kind::Callback),
+    opt("edit-done-clicked", Kind::Callback),
+    opt("edit-remove-clicked", Kind::Callback),
+    opt("remove-player", NUMBER),
+    opt("remove-item", NUMBER),
+    opt("remove-facts", MODEL),
+    opt("remove-answered", Kind::Callback),
     opt("search-scope-clicked", Kind::Callback),
     opt("home", STRING),
     opt("system-counts", MODEL),
@@ -121,6 +141,9 @@ pub const CONTRACT: &[Item] = &[
     opt("search-result", NUMBER),
     opt("search-first", NUMBER),
     opt("search-scope", STRING),
+    opt("text-title", STRING),
+    opt("text-help", STRING),
+    opt("text-error", BOOL),
     opt("system-keyboard", BOOL),
     opt("search-key-clicked", Kind::Callback),
     opt("system-cards", MODEL),
@@ -145,6 +168,12 @@ pub const CONTRACT: &[Item] = &[
     opt("slot-action", STRING),
     opt("slot-clicked", Kind::Callback),
     opt("slot-mode-clicked", Kind::Callback),
+    opt("can-copy", BOOL),
+    opt("copy-what", MODEL),
+    opt("copy-to", MODEL),
+    opt("copy-item", NUMBER),
+    opt("copy-note", STRING),
+    opt("copy-clicked", Kind::Callback),
     opt("back-clicked", Kind::Callback),
     opt("touch-controls", MODEL),
     opt("touch-visible", BOOL),
@@ -167,6 +196,7 @@ pub const CONTRACT: &[Item] = &[
     opt("settings-title", STRING),
     opt("settings-subtitle", STRING),
     opt("settings-back-label", STRING),
+    opt("about-action", STRING),
     opt("settings-section", NUMBER),
     opt("settings-section-clicked", Kind::Callback),
     opt("settings-bind-start", NUMBER),
@@ -347,7 +377,19 @@ pub fn menu_entry(label: &str, detail: &str, icon: &str) -> Value {
     ]))
 }
 
-/// A line of the advanced FPS counter, as the skin's `StatLine`.
+/// A player as the skin's `Player`: `detail` a line about them ("Played
+/// yesterday"), `color` and `picture` as `PlayerPicture` numbers them.
+pub fn player(name: &str, detail: &str, color: usize, picture: usize) -> Value {
+    Value::Struct(Struct::from_iter([
+        ("name".to_string(), Value::String(name.into())),
+        ("detail".to_string(), Value::String(detail.into())),
+        ("color".to_string(), Value::Number(color as f64)),
+        ("picture".to_string(), Value::Number(picture as f64)),
+    ]))
+}
+
+/// A line of the advanced FPS counter or of a player's facts, as the skin's
+/// `StatLine`.
 pub fn stat_line(label: &str, value: &str) -> Value {
     Value::Struct(Struct::from_iter([
         ("label".to_string(), Value::String(label.into())),
@@ -788,7 +830,7 @@ mod tests {
     fn design_components_compile_cleanly() {
         let source = r#"
             import { Card, Tabs, Logo, Wordmark, Segmented, Toggle, Stepper, Slider, NewBadge,
-                Button, Scrollbar, Fade, Placeholder, Hint, HintBar, StatusPill } from "design.slint";
+                Button, Scrollbar, Fade, Placeholder, PlayerPicture, Hint, HintBar, StatusPill } from "design.slint";
             export component App inherits Window {
                 VerticalLayout {
                     Card { selected: true; height: 100px; }
@@ -805,6 +847,7 @@ mod tests {
                     Scrollbar {}
                     Fade {}
                     Placeholder { hue: 100; label: "GB"; }
+                    PlayerPicture { tone: 4; picture: 9; size: 180px; }
                     HintBar { Hint { button: "A"; label: "Play"; } StatusPill { text: "Saved"; icon: "check"; } }
                 }
             }"#;
@@ -876,6 +919,8 @@ mod tests {
                 "stats-speed",
                 "stats-detail",
                 "fast-forward",
+                "movie",
+                "movie-recording",
                 "columns",
                 "tv-games",
                 "tv-item",
@@ -883,6 +928,24 @@ mod tests {
                 "tv-tab-clicked",
                 "nav-row",
                 "app-version",
+                "update-notice",
+                "players",
+                "player-item",
+                "player-current",
+                "player-facts",
+                "player-clicked",
+                "switch-player-clicked",
+                "edit-player",
+                "edit-new",
+                "edit-item",
+                "edit-can-remove",
+                "edit-clicked",
+                "edit-done-clicked",
+                "edit-remove-clicked",
+                "remove-player",
+                "remove-item",
+                "remove-facts",
+                "remove-answered",
                 "search-scope-clicked",
                 "home",
                 "system-counts",
@@ -891,6 +954,9 @@ mod tests {
                 "search-result",
                 "search-first",
                 "search-scope",
+                "text-title",
+                "text-help",
+                "text-error",
                 "system-keyboard",
                 "search-key-clicked",
                 "system-cards",
@@ -914,6 +980,12 @@ mod tests {
                 "slot-action",
                 "slot-clicked",
                 "slot-mode-clicked",
+                "can-copy",
+                "copy-what",
+                "copy-to",
+                "copy-item",
+                "copy-note",
+                "copy-clicked",
                 "back-clicked",
                 "touch-controls",
                 "touch-visible",
@@ -936,6 +1008,7 @@ mod tests {
                 "settings-title",
                 "settings-subtitle",
                 "settings-back-label",
+                "about-action",
                 "settings-section",
                 "settings-section-clicked",
                 "settings-bind-start",

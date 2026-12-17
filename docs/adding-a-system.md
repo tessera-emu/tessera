@@ -69,7 +69,11 @@ can be left out only where the system has nothing to offer.
     Entertainment System").
   - `frame_rate`: exact, not rounded (the Game Boy's is 59.7275). Pacing and
     the audio's rate control depend on it.
-  - `audio_sample_rate` and `pixel_aspect`.
+  - `audio_sample_rate` and `pixel_aspect`. The app uses `pixel_aspect`
+    only while Settings › Video › Aspect correction is on, and that's one
+    switch for every system, off by default. A system whose pixels aren't
+    square (the NES's are 8:7) shows too narrow until it's turned on, so
+    check it both ways and say so in the pull request.
   - `buttons`: each button the controller has, placed by **position**, with
     the label printed on it. Nintendo's A is on the right, so it's
     `Button::East` labeled "A". The controls page and the on-screen gamepad
@@ -86,7 +90,17 @@ can be left out only where the system has nothing to offer.
     `StateError`. It never panics.
   - **Seen from outside:** no host pointers in it, and nothing tied to the
     build.
-- [ ] **`reset`:** as if the power were switched off and on.
+  - **The picture:** say whether a loaded state brings back the picture.
+    The Game Boy's leaves it out, and the next frame draws it again. Leaving
+    it out keeps states small, which matters because rewind keeps many: the
+    NES experiment's state was 260 KB, 240 KB of it the picture.
+- [ ] **`run_frame_with`:** only if more than one can play: the same frame,
+  with an `InputState` for each player. `machine` and `machine_mut` are for
+  two machines joined by a cable (`systems/gb/src/link.rs`).
+- [ ] **`reset`:** as if the power were switched off and on. The trait has
+  no soft reset yet. If the console has a Reset button that keeps memory
+  (the NES's does), put it on the system's own type, and list it as missing
+  in the pull request: the pause menu can't offer it until the trait does.
 - [ ] **`battery_save`, `load_battery_save`:** what the cartridge or memory
   card keeps.
   - **Format:** use the layout other emulators use for that system, so saves
@@ -95,7 +109,7 @@ can be left out only where the system has nothing to offer.
     emulators append data), and say clearly when one is too short.
 - [ ] **`memory_regions`, `read_memory`, `write_memory`:** the system's
   memory, named, with reads that change nothing.
-  - **Who uses them:** cheats, the debugger and RetroAchievements.
+  - **Who uses them:** cheats and RetroAchievements.
   - **Naming:** follow how the system's cheat formats and RetroAchievements
     address memory.
 - [ ] **`settings`, `apply_setting`:** the system's own options. Settings
@@ -115,6 +129,13 @@ can be left out only where the system has nothing to offer.
 
 These are the few places that list systems. Most are one line each.
 
+- [ ] **One name for the system, the same everywhere:** the app knows a
+  system by the name it shows, not by its id. `SystemKind::label()`, the
+  system `identify` reports, the `SYSTEMS` row and the skin tokens are
+  compared as plain strings, so they must match exactly. Pick one name
+  ("NES", say, not "NES" in one place and "Nintendo Entertainment System"
+  in another) and use it in all four. Keying systems by id is planned for
+  when the next system lands for real.
 - [ ] **`crates/loader/src/lib.rs`:**
   - a `SystemKind` variant, with its `info`, `label`, `bios_files` and
     `settings`
@@ -122,10 +143,21 @@ These are the few places that list systems. Most are one line each.
   - `identify`: the header's title, which of its systems a game is for
     (Game Boy or Game Boy Color), and hashes of exactly the bytes No-Intro
     or Redump hash. For the NES, that means without the iNES header. That's
-    what matches games to DAT files.
-  - `load`: build the system from the game.
+    what matches games to DAT files. `Identity`'s `color` and
+    `header_title` are Game Boy fields: leave them `false` and empty where
+    they don't apply.
+  - `load`: build the system from the game. Its title comes from the
+    header; where the header has none (the NES's), use the file name
+    without its tags, as the library's `clean_title` does.
+- [ ] **`frontends/desktop/src/main.rs`:** the Open dialog's file types,
+  which are a list of their own (`"gb", "gbc", "zip"`) until the loader
+  provides them.
+- [ ] **`crates/loader/examples/headless.rs`:** a part that builds the
+  system. The example builds each system's own type, so it only runs games
+  whose system it knows.
 - [ ] **`crates/app/src/library.rs`:**
-  - a row in `SYSTEMS`: No-Intro's name for the system, the short code on
+  - a row in `SYSTEMS`: the system's name (see above; for the Game Boy,
+    No-Intro's "Game Boy" without "Nintendo - "), the short code on
     badges, the maker, and the ES-DE folder name
   - its ES-DE folder names (and common variants: `genesis` beside
     `megadrive`) in `folder_system`
@@ -160,7 +192,9 @@ the Library skin:
   - its system's tab and icon
   - recent games, favorites and search
 - [ ] **Settings:**
-  - its page, with its options, for all its games and for one game
+  - its page, with its options, for all its games and for one game. From
+    the pause menu, Settings opens at General, not at the playing
+    system's page; that's known.
   - its controls page, showing the printed labels
   - input profiles
   - its firmware files in Settings › Folders, found or not
@@ -185,19 +219,29 @@ the Library skin:
   `systems/gb/tests/test_roms.rs`.
   - **Where ROMs come from:** `test-roms/<id>/` (ignored by git) or a
     `TESSERA_<ID>_TEST_ROMS` folder. With none present, the test says so and
-    passes.
+    passes. A script like `tools/fetch-gb-test-roms.sh`
+    downloads them, pinned by SHA-256.
+  - **Not in CI:** suites run locally; with many systems, CI would take too
+    long.
   - **Results:** read from where each suite reports them (the serial port,
     memory, or a screenshot compared with its reference picture).
   - **In the PR:** a table of what passes and fails, and what's known to be
-    missing.
+    missing. Known failures go in a list the test reads, like
+    `systems/gb/tests/known-failures.txt`, so a new failure stands out.
 - [ ] **Determinism test:**
   - **Save states:** run, save a state, run on and note the frame and sound;
     load the state, run the same frames again, and get the same frame and
     sound.
   - **Rewind:** the same, through rewind.
+  - **Recordings:**
+    `cargo run --release -p tessera-session --example replay -- <games>`
+    records random play of each game and compares two playbacks, frame by
+    frame. If the system has a clock that catches up when a state loads,
+    implement `load_state_as_saved` too, which must not.
 - [ ] **Headless run:**
   `cargo run --release -p tessera-loader --example headless -- <game> 3000`
-  reports the speed and whether the CPU locked up.
+  reports the speed and whether the CPU locked up, once the example knows
+  the system (see Wiring it into the app).
 - [ ] **Speed:** frames per second on desktop and on the Retroid (or the
   slowest device you have), in the pull request.
 - [ ] **Saves:** a battery save from each RetroArch core for the system

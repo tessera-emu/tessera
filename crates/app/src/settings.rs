@@ -6,7 +6,7 @@
 
 use tessera_core::SettingKind;
 use tessera_session::{
-    Config, FpsCounter, Layout, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice,
+    Config, FpsCounter, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice,
 };
 
 /// A page of the settings screen.
@@ -84,29 +84,6 @@ const GENERAL: &[Entry] = &[
                 "light" => ThemeChoice::Light,
                 "system" => ThemeChoice::System,
                 _ => ThemeChoice::Dark,
-            }
-        },
-    },
-    Entry {
-        key: "layout",
-        label: "Layout",
-        help: "How the screens are laid out. Automatic uses the TV layout, with Home, Systems and All games along the top, everywhere but on a small 4:3 screen, which gets the 4:3 layout. TV uses it there too.",
-        kind: SettingKind::Choice(&[("auto", "Automatic"), ("tv", "TV"), ("4:3", "4:3")]),
-        desktop_only: false,
-        step: 1,
-        unit: "",
-        // Desktop and Handheld can be forced in the config file only; they
-        // show as Automatic here.
-        get: |c| match c.general.layout {
-            Layout::Tv => "tv".into(),
-            Layout::FourThree => "4:3".into(),
-            _ => "auto".into(),
-        },
-        set: |c, v| {
-            c.general.layout = match v {
-                "tv" => Layout::Tv,
-                "4:3" => Layout::FourThree,
-                _ => Layout::Auto,
             }
         },
     },
@@ -197,6 +174,17 @@ const GENERAL: &[Entry] = &[
         unit: "",
         get: |c| c.general.skin.clone().unwrap_or_default(),
         set: |c, v| c.general.skin = (!v.is_empty()).then(|| v.to_string()),
+    },
+    Entry {
+        key: "check_updates",
+        label: "Check for updates",
+        help: "At start, ask GitHub whether a newer Tessera is out, and say so on Home and in About. Nothing is downloaded. Dev builds don't check.",
+        kind: ON_OFF,
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| c.general.check_updates.to_string(),
+        set: |c, v| c.general.check_updates = flag(v),
     },
 ];
 

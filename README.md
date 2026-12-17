@@ -57,9 +57,10 @@ cargo run -- path/to/games  # the library: games in the folder and two levels be
 cargo test --workspace --exclude tessera-desktop
 ```
 
-Test ROMs (e.g. Blargg's `cpu_instrs`) are not included. Drop `.gb` files
-anywhere under `test-roms/gb/` and run
-`cargo test -p tessera-gb --test test_roms -- --nocapture`.
+Test ROMs (Blargg's, Mooneye's and the acid2 tests) are not included.
+`tools/fetch-gb-test-roms.sh` downloads them into `test-roms/gb/`; then run
+`cargo test --release -p tessera-gb --test test_roms -- --nocapture`. See
+[docs/gb-test-roms.md](docs/gb-test-roms.md) for the results.
 
 Default keys (remap them in `config.toml`):
 
@@ -95,8 +96,13 @@ through whole multiples of the game's screen that fit the monitor (A,
 or Left and Right), and Fullscreen and Borderless switch those on and
 off. All three are remembered for the next start.
 
+Cheats, in the pause menu, takes Game Genie and GameShark codes, and an
+address with its value (`C123=05`) on any system. Each is switched on and
+off by itself. They're kept per game in the data folder's `cheats`, in
+RetroArch's `.cht` format, so its files work too: name one after the game.
+
 Config lives in `%APPDATA%\tessera` on Windows (`~/.config/tessera` on
-Linux), and saves, states and screenshots go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
+Linux), and saves, states, screenshots and cheats go in the platform data folder. Set `TESSERA_HOME` to keep everything in one folder.
 
 Settings → Folders lists the game folders and the BIOS folders, adds and
 removes them (Android: through its own folder picker), and says whether
@@ -132,8 +138,12 @@ folder's `dats` folder or alongside the games: a game the DAT lists by
 its SHA-1 gets the DAT's name. Each game is read once, in the
 background, and what was found is kept until the file changes.
 
-The Game Boy boot ROM (`dmg_boot.bin` or `gb_bios.bin`) is optional and
-plays the startup logo.
+The Game Boy boot ROMs are optional. `dmg_boot.bin` (or `gb_bios.bin`)
+plays the startup logo before original games, and `cgb_boot.bin` before
+Color games. `cgb_boot.bin` also gives original games the colors a Game
+Boy Color picks for them: choose the Game Boy Color screen palette. With Hardware set to Super Game
+Boy, games made for it show their own colors and border; `sgb2_boot.bin`
+plays its logo first.
 
 ## Targets
 
@@ -146,6 +156,12 @@ If you'd like to support Tessera's development, you can do so on
 [Patreon](https://www.patreon.com/packetthrower).
 
 ## Legal
+
+Tessera is free software: you can redistribute it and change it under the
+terms of the GNU General Public License, version 3 or (at your option) any
+later version; see [LICENSE](LICENSE). Every release package also carries
+`THIRD-PARTY-LICENSES.txt`, the licenses of the crates and other code
+built into it (`packaging/stage.sh licenses`, from `about.toml`).
 
 Tessera ships no BIOS, firmware, keys or games. Users supply dumps of
 hardware and software they own.

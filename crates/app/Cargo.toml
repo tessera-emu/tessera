@@ -4,6 +4,7 @@ description = "The Tessera app: library, menus and skins on Slint, shared by the
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 
 [dependencies]
@@ -16,13 +17,15 @@ tessera-session.workspace = true
 anyhow.workspace = true
 log.workspace = true
 # The shells pick Slint's backend (winit on desktop, android-activity on
-# Android) and turn on its features; the app only needs the wgpu hooks.
-slint = { version = "~1.19", features = ["unstable-wgpu-30", "unstable-fontique-012"] }
+# Android) and renderer; the app only needs the wgpu hooks. No default
+# features anywhere: they add renderers (OpenGL femtovg, software), the
+# winit backend on Android and a system tray, none of which Tessera uses.
+slint = { version = "~1.19", default-features = false, features = ["std", "compat-1-2", "accessibility", "unstable-wgpu-30", "unstable-fontique-012"] }
 # Skins are `.slint` files compiled at runtime.
 # `internal`: a new skin is made in the window the old one is in
 # (`create_with_existing_window`), which isn't a stable API: exactly this
 # version, as for the testing backend.
-slint-interpreter = { version = "=1.19.1", features = ["internal"] }
+slint-interpreter = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "accessibility", "internal"] }
 spin_on = "0.1"
 # RetroArch's compressed saves (RZIP: zlib chunks).
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
@@ -34,6 +37,9 @@ librashader = { version = "0.12.1", default-features = false, features = ["runti
 ash.workspace = true
 # Downloads presets from libretro/slang-shaders (rustls, so no system TLS).
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
+# The update check reads GitHub's list of releases.
+serde.workspace = true
+serde_json = "1"
 
 [dev-dependencies]
 # A windowless Slint backend, so tests can create skins on headless CI.

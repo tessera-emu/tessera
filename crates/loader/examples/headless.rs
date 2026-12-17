@@ -1,11 +1,14 @@
 //! Run a game with no window or audio, for debugging and benchmarking.
 //!
 //!     cargo run --release -p tessera-loader --example headless -- <file> [frames]
-//!         [--png out.png] [--wav out.wav] [--bios file] [--press <button>@<frame>]...
+//!         [--png out.png] [--wav out.wav] [--bios file]... [--setting key=value]...
+//!         [--press <button>@<frame>]...
 //!
 //! Reports emulation speed, any serial output, and whether the CPU locked up.
 //! `--png` saves the last frame. `--wav` records the audio (16-bit stereo). `--press start@300` holds a button for 6
 //! frames starting at frame 300 (buttons: up down left right a b start select).
+//! `--bios` loads a firmware file, matched to the system's by name or size
+//! (`dmg_boot.bin`, `cgb_boot.bin`). `--setting palette=color` applies a setting.
 
 use std::time::Instant;
 
@@ -62,7 +65,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut frames: u32 = 600;
     let mut png_out = None;
     let mut wav_out = None;
-    let mut bios = None;
+    let mut bios: Vec<String> = Vec::new();
+    let mut settings: Vec<(String, String)> = Vec::new();
     let mut presses: Vec<(Button, u32)> = Vec::new();
 
     let mut args = std::env::args().skip(1);
@@ -70,7 +74,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match a.as_str() {
             "--png" => png_out = Some(args.next().ok_or("--png needs a path")?),
             "--wav" => wav_out = Some(args.next().ok_or("--wav needs a path")?),
-            "--bios" => bios = Some(args.next().ok_or("--bios needs a path")?),
+            "--bios" => bios.push(args.next().ok_or("--bios needs a path")?),
+            "--setting" => {
+                let spec = args.next().ok_or("--setting needs key=value")?;
+                let (k, v) = spec.split_once('=').ok_or("expected key=value")?;
+                settings.push((k.into(), v.into()));
+            }
             "--press" => {
                 let spec = args.next().ok_or("--press needs button@frame")?;
                 let (b, f) = spec.split_once('@').ok_or("expected button@frame")?;
@@ -93,10 +102,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let h = &cart.header;
             println!("cart: {:?}, {}, {} ROM banks, {} KiB RAM", h.title, cart.mapper_name(), h.rom_banks, h.ram_bytes / 1024);
             let mut gb = tessera_gb::GameBoy::new(Some(cart));
-            if let Some(path) = &bios {
-                let name = gb.bios_files()[0].file_name;
-                gb.load_bios(name, &std::fs::read(path)?)?;
-                println!("booting through {path}");
+            for (k, v) in &settings {
+                gb.apply_setting(k, v)?;
+            }
+            for path in &bios {
+                let data = std::fs::read(path)?;
+                let file = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
+                let known = gb.bios_files().iter().find(|b| b.file_name == file || b.alt_names.contains(&file.as_str()));
+                let known = known.or_else(|| gb.bios_files().iter().find(|b| b.size == data.len()));
+                let name = known.ok_or_else(|| format!("{file}: not a Game Boy firmware file"))?.file_name;
+                gb.load_bios(name, &data)?;
+                println!("loaded {path} as {name}");
             }
             run(&mut gb, &opts)?;
             if !gb.serial_output().is_empty() {

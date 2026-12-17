@@ -30,6 +30,14 @@ pub enum SystemKind {
 }
 
 impl SystemKind {
+    /// Whether two of it can be joined by a link cable ([`load_linked`]).
+    pub fn links(self) -> bool {
+        match self {
+            SystemKind::GameBoy => true,
+            SystemKind::Nes => false,
+        }
+    }
+
     pub const ALL: [SystemKind; 2] = [SystemKind::GameBoy, SystemKind::Nes];
 
     /// What the system is, without a game: its id, name and buttons.
@@ -97,6 +105,8 @@ pub enum LoadError {
     Io(std::io::Error),
     /// The system rejected the ROM (bad header etc.).
     InvalidRom(Box<dyn std::error::Error + Send + Sync>),
+    /// [`load_linked`] on a system without a link cable.
+    NoLinkCable { system: &'static str },
 }
 
 impl fmt::Display for LoadError {
@@ -112,6 +122,7 @@ impl fmt::Display for LoadError {
             Self::Archive(e) => write!(f, "could not read archive: {e}"),
             Self::Io(e) => write!(f, "could not decompress: {e}"),
             Self::InvalidRom(e) => write!(f, "invalid ROM: {e}"),
+            Self::NoLinkCable { system } => write!(f, "{system} games can't be linked"),
         }
     }
 }
@@ -235,6 +246,43 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     })
 }
 
+/// The CRC-32 a game is known by ([`Identity::crc32`]).
+pub fn crc32(data: &[u8]) -> u32 {
+    crc32fast::hash(data)
+}
+
+/// Two games on machines joined by a link cable: one system, and each
+/// game's file.
+pub struct LoadedPair {
+    pub system: Box<dyn System>,
+    pub kind: SystemKind,
+    pub files: [GameFile; 2],
+}
+
+/// [`load`] two games and join their machines with a link cable.
+pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError> {
+    let mut files = Vec::new();
+    let mut machines = Vec::new();
+    for (name, data) in games {
+        let file = unpack(name, data)?;
+        match SystemKind::from_file_name(&file.name) {
+            Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
+            Some(kind @ SystemKind::Nes) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            None => return Err(LoadError::UnknownFormat { name: file.name }),
+        }
+        files.push(file);
+    }
+    let (second, first) = (machines.pop(), machines.pop());
+    let system = Box::new(tessera_gb::Linked::new(first.expect("two games"), second.expect("two games")));
+    let Ok(files) = files.try_into() else { unreachable!("two games") };
+    Ok(LoadedPair { system, kind: SystemKind::GameBoy, files })
+}
+
+fn game_boy(file: &GameFile) -> Result<tessera_gb::GameBoy, LoadError> {
+    let cart = tessera_gb::Cartridge::from_bytes(file.data.clone()).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+    Ok(tessera_gb::GameBoy::new(Some(cart)))
+}
+
 /// Unpack, identify and build in one step.
 pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
     let file = unpack(name, data)?;
@@ -242,10 +290,9 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
 
     let (system, title): (Box<dyn System>, String) = match kind {
         SystemKind::GameBoy => {
-            let cart = tessera_gb::Cartridge::from_bytes(file.data.clone())
-                .map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
-            let title = cart.header.title.clone();
-            (Box::new(tessera_gb::GameBoy::new(Some(cart))), title)
+            let gb = game_boy(&file)?;
+            let title = gb.cartridge().map_or_else(String::new, |c| c.header.title.clone());
+            (Box::new(gb), title)
         }
         SystemKind::Nes => {
             let cart = tessera_nes::Cartridge::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;

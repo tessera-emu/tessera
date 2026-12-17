@@ -4,15 +4,25 @@
 #   frontends/android/build-apk.ps1            # debug build
 #   frontends/android/build-apk.ps1 -Release
 #   frontends/android/build-apk.ps1 -NoRun     # build and package only
+#   frontends/android/build-apk.ps1 -Licenses <folder>  # with LICENSE.txt and
+#       THIRD-PARTY-LICENSES.txt (packaging/stage.sh licenses android) as
+#       assets, as the release workflow builds it
 #
 # Needs ANDROID_HOME (SDK with build-tools and a platform), ANDROID_NDK_HOME,
 # JDK 17+ (JAVA_HOME or on PATH), cargo-ndk and the aarch64-linux-android
-# Rust target. Signs with the standard debug keystore (~/.android/debug.keystore),
-# creating it if it is missing.
+# Rust target.
+#
+# Signs with Tessera's release key when TESSERA_ANDROID_KEYSTORE_FILE (a
+# PKCS12 keystore, alias "tessera") and TESSERA_ANDROID_KEYSTORE_PASSWORD are
+# set, as the release workflow does for a tag; the key was made once by
+# make-release-key.sh and is kept in 1Password. Otherwise it signs with the
+# standard debug keystore (~/.android/debug.keystore), creating it if it is
+# missing.
 
 param(
     [switch]$Release,
-    [switch]$NoRun
+    [switch]$NoRun,
+    [string]$Licenses
 )
 $ErrorActionPreference = 'Stop'
 
@@ -44,7 +54,31 @@ $env:JAVA_HOME = $env:JAVA_HOME.TrimEnd('\')
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 $keytool = "$env:JAVA_HOME\bin\keytool.exe"
 
-$package = 'io.github.tessera_emu.tessera'
+# The release channel (TESSERA_CHANNEL, which the Rust build reads too:
+# stable, beta, or dev by default; see docs/releases.md) picks the app id,
+# name and icons, so channels install side by side.
+$channel = if ($env:TESSERA_CHANNEL) { $env:TESSERA_CHANNEL } else { "dev" }
+$package, $label = switch ($channel) {
+    "stable" { 'io.github.tessera_emu.tessera', 'Tessera' }
+    "beta" { 'io.github.tessera_emu.tessera.beta', 'Tessera Beta' }
+    "dev" { 'io.github.tessera_emu.tessera.dev', 'Tessera Dev' }
+    default { throw "TESSERA_CHANNEL is '$channel'; it can be stable, beta or dev" }
+}
+# The activity keeps its Java package whatever the app id.
+$activity = 'io.github.tessera_emu.tessera.TesseraActivity'
+# The version is the workspace's; versionCode always rises, by the rule
+# packaging/stage.sh uses: major, minor and patch in steps of 10^6, 10^4
+# and 10^2, then a beta's number, a release candidate's plus 50, 99 for
+# a release, 0 for dev builds.
+$version = (Select-String -Path "$repo\Cargo.toml" -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$numbers = ($version -split '[-+]')[0]
+$major, $minor, $patch = $numbers.Split('.') | ForEach-Object { [int]$_ }
+$pre = $version.Substring($numbers.Length)
+$step = if ($channel -eq 'stable') { 99 }
+    elseif ($channel -eq 'beta' -and $pre -match '^-beta\.(\d+)$') { [int]$Matches[1] }
+    elseif ($channel -eq 'beta' -and $pre -match '^-rc\.(\d+)$') { 50 + [int]$Matches[1] }
+    else { 0 }
+$versionCode = $major * 1000000 + $minor * 10000 + $patch * 100 + $step
 $lib = 'libtessera_android.so'
 $profile = if ($Release) { 'release' } else { 'debug' }
 $out = "$repo\target\android-app"
@@ -81,16 +115,31 @@ New-Item -ItemType Directory -Force "$out\dex" | Out-Null
 $classes = Get-ChildItem "$out\classes" -Recurse -Filter *.class | ForEach-Object FullName
 & "$buildTools\d8.bat" --release --min-api 29 --lib "$platform\android.jar" --output "$out\dex" $classes
 if ($LASTEXITCODE) { throw "d8 failed" }
-# The launcher icon at every density, in the release channel's colors
-# (TESSERA_CHANNEL, which the Rust build reads too: stable, beta, or dev by
-# default; see docs/releases.md).
-$channel = if ($env:TESSERA_CHANNEL) { $env:TESSERA_CHANNEL } else { "dev" }
-if ($channel -notin "stable", "beta", "dev") { throw "TESSERA_CHANNEL is '$channel'; it can be stable, beta or dev" }
+# The launcher icons in the channel's colors: PNGs at every density and
+# the adaptive icon made of layers.
 Remove-Item -Recurse -Force "$out\res" -ErrorAction SilentlyContinue
 Copy-Item -Recurse "$repo\assets\icons\$channel\android" "$out\res"
 & "$buildTools\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
 if ($LASTEXITCODE) { throw "aapt2 compile failed" }
-& "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$here\AndroidManifest.xml" -I "$platform\android.jar" "$out\res.zip"
+# The manifest with the channel's name and the version; aapt2 renames the
+# package to the app id and keeps the activity's class name whole.
+$manifest = (Get-Content -Raw "$here\AndroidManifest.xml") `
+    -replace 'android:label="Tessera"', "android:label=`"$label`"" `
+    -replace 'android:versionCode="\d+"', "android:versionCode=`"$versionCode`"" `
+    -replace 'android:versionName="[^"]*"', "android:versionName=`"$version`""
+# Without a byte-order mark, which Windows PowerShell's Set-Content adds.
+[IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)
+Write-Host "== $package $version ($versionCode)"
+# The licenses, as assets in the APK, when given.
+$assets = @()
+Remove-Item -Recurse -Force "$out\assets" -ErrorAction SilentlyContinue
+if ($Licenses) {
+    New-Item -ItemType Directory -Force "$out\assets" | Out-Null
+    Copy-Item "$Licenses\*.txt" "$out\assets"
+    if (-not (Test-Path "$out\assets\THIRD-PARTY-LICENSES.txt")) { throw "no THIRD-PARTY-LICENSES.txt in $Licenses" }
+    $assets = @("-A", "$out\assets")
+}
+& "$buildTools\aapt2.exe" link -o "$out\base.apk" --manifest "$out\AndroidManifest.xml" --rename-manifest-package $package -I "$platform\android.jar" "$out\res.zip" @assets
 if ($LASTEXITCODE) { throw "aapt2 link failed" }
 
 # Native libraries must be stored uncompressed, so Android can map them
@@ -104,7 +153,10 @@ Copy-Item $so "$out\stage\lib\arm64-v8a\$lib"
 $cxx = "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\aarch64-linux-android\libc++_shared.so"
 if (& $readelf -dW $so | Select-String 'libc\+\+_shared\.so') {
     if (-not (Test-Path $cxx)) { throw "the library needs libc++_shared.so, and it isn't at $cxx" }
-    Copy-Item $cxx "$out\stage\lib\arm64-v8a\libc++_shared.so"
+    # The NDK's copy keeps its symbol tables: 8.9 MB, 1.3 MB without them.
+    & "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe" --strip-unneeded `
+        -o "$out\stage\lib\arm64-v8a\libc++_shared.so" $cxx
+    if ($LASTEXITCODE) { throw "llvm-strip failed" }
 }
 & "$env:JAVA_HOME\bin\jar.exe" --update --no-compress --file "$out\base.apk" -C "$out\stage" lib
 if ($LASTEXITCODE) { throw "adding the native library failed" }
@@ -116,16 +168,26 @@ if ($LASTEXITCODE) { throw "zipalign failed" }
 & "$buildTools\zipalign.exe" -c -P 16 4 "$out\aligned.apk"
 if ($LASTEXITCODE) { throw "the native library is not page-aligned" }
 
-$keystore = "$env:USERPROFILE\.android\debug.keystore"
-if (-not (Test-Path $keystore)) {
-    Write-Host "== creating the debug keystore at $keystore"
-    New-Item -ItemType Directory -Force (Split-Path $keystore) | Out-Null
-    & $keytool -genkeypair -keystore $keystore -storepass android -alias androiddebugkey -keypass android `
-        -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
-    if ($LASTEXITCODE) { throw "keytool failed" }
+if ($env:TESSERA_ANDROID_KEYSTORE_FILE) {
+    if (-not $env:TESSERA_ANDROID_KEYSTORE_PASSWORD) { throw "TESSERA_ANDROID_KEYSTORE_PASSWORD isn't set" }
+    Write-Host "== signing with the release key"
+    # apksigner reads the password from the environment, so it's never on a
+    # command line.
+    & "$buildTools\apksigner.bat" sign --ks $env:TESSERA_ANDROID_KEYSTORE_FILE --ks-key-alias tessera `
+        --ks-pass env:TESSERA_ANDROID_KEYSTORE_PASSWORD --out "$out\tessera.apk" "$out\aligned.apk"
+    if ($LASTEXITCODE) { throw "apksigner failed" }
+} else {
+    $keystore = "$env:USERPROFILE\.android\debug.keystore"
+    if (-not (Test-Path $keystore)) {
+        Write-Host "== creating the debug keystore at $keystore"
+        New-Item -ItemType Directory -Force (Split-Path $keystore) | Out-Null
+        & $keytool -genkeypair -keystore $keystore -storepass android -alias androiddebugkey -keypass android `
+            -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+        if ($LASTEXITCODE) { throw "keytool failed" }
+    }
+    & "$buildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:android --out "$out\tessera.apk" "$out\aligned.apk"
+    if ($LASTEXITCODE) { throw "apksigner failed" }
 }
-& "$buildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:android --out "$out\tessera.apk" "$out\aligned.apk"
-if ($LASTEXITCODE) { throw "apksigner failed" }
 $size = (Get-Item "$out\tessera.apk").Length / 1MB
 Write-Host ("== {0:N1} MB  {1}" -f $size, "$out\tessera.apk")
 
@@ -134,5 +196,5 @@ Write-Host "== install and start"
 & $adb install -r "$out\tessera.apk"
 if ($LASTEXITCODE) { throw "adb install failed" }
 & $adb logcat -c
-& $adb shell am start -n "$package/.TesseraActivity"
+& $adb shell am start -n "$package/$activity"
 Write-Host "Log: adb logcat -s tessera"

@@ -22,6 +22,30 @@ the whole machine. They don't move to or from other emulators. RetroArch's
 states don't even move between its own cores. To carry progress across, use
 the game's own save.
 
+**Recordings** (`recordings/<game>-001.trec`) are the machine as it was and
+the buttons pressed after, so a few KB a minute past the first 50 KB. They
+play only on the same game, and only exactly while Tessera's emulation is
+unchanged: a later version may say one no longer plays back exactly.
+
+**With more than one player**, the first player's files are in the folders
+above, and everyone else's in `players/<number>/saves`, `states` and so on
+beside them. Importing and exporting in Settings is for whoever is playing;
+the command line's is for the first player.
+
+**Copying to another player** (X on the save states screen) puts the game's
+own save and the save states ticked in that player's folders. States only go
+in empty slots. A save they had is kept as `<game>.sav.bak`, and where they
+left off as `<game>.auto.state.bak`, since resuming that would undo the copy.
+
+**With two Game Boys linked** (the pause menu's Link cable), each player's
+save and resume state go to their own folders, as if they had played alone,
+so a trade stays made. They're written together whenever either game saves,
+and when the cable is unplugged or the game is quit. A second
+player without a profile has theirs in `players/guest`, shared by anyone who
+joins that way.
+The save states made while linked hold both games, and are the first
+player's, under both games' names. Loading one puts both games back.
+
 ## Moving saves to and from RetroArch
 
 Settings › Folders has three rows for it, the only way on Android:
@@ -75,6 +99,8 @@ after a core:
 - **Existing saves:** a Tessera save newer than RetroArch's is kept unless
   `--replace-newer` is given. One that is replaced is kept as
   `<game>.sav.bak`.
+- **Where you left off:** the game starts from the imported save, so the
+  place it would have resumed from is set aside as `<game>.auto.state.bak`.
 - **Compressed saves:** RetroArch's "Save file compression" (RZIP with
   zlib) is read. Its zstd form isn't yet: turn compression off in RetroArch
   and save again.

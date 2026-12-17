@@ -60,16 +60,16 @@ channel:
 - `.icns` (macOS, on Apple's grid: the square 824 of 1024 px; written by
   the tool itself, so no Mac is needed)
 - Android: launcher PNGs per density
-- Later, with step 2: an Android adaptive icon (the tiles as the
-  foreground, the dark square as the background, with the ring on the
-  background so masks keep it), and a one-color themed icon for Android 13+
+- Android's adaptive icon: the tiles as the foreground, the dark square
+  with the ring (a circle, so every mask shape keeps it) as the
+  background, and the tiles in one color for Android 13's themed icons
 - a scalable SVG (Linux `scalable/apps`)
 
 The outputs are committed (`assets/icons/<channel>/…`), so a local build
 needs nothing extra, and CI checks they match the SVG
-(`cargo run -p tessera-icons -- --check`). Step 1 below is done: the
-`.exe`, the window and the APK use their channel's icon, and About says
-Beta or Dev.
+(`cargo run -p tessera-icons -- --check`). Steps 1 and 2 below are done: the
+`.exe`, the window and the APK use their channel's icon (adaptive on
+Android), and About says Beta or Dev.
 
 ## What each platform needs
 
@@ -107,10 +107,12 @@ Beta or Dev.
   installed. **Check** on a Mac before step 3: bundle MoltenVK in `Contents/Frameworks` (games
   keep the Vulkan path) or ship Metal-only (check the game pass and shaders
   on a Mac first).
-- **Signing:** ad-hoc for now, as Zorite does; Gatekeeper then needs a
-  right-click > Open the first time. Developer ID signing and notarization
-  need the Apple Developer Program ($99 a year): later, with Windows
-  signing.
+- **Signing:** ad-hoc for now, as Zorite does. Gatekeeper then refuses
+  the first launch of a downloaded copy ("Apple could not verify ..."),
+  with no Open button since macOS 15: the user allows it once in System
+  Settings > Privacy & Security > Open Anyway (the refusal was seen on
+  macOS 27). Developer ID signing and notarization need the Apple
+  Developer Program ($99 a year): later, with Windows signing.
 
 ### Linux (x86_64 and aarch64)
 
@@ -153,8 +155,9 @@ KDE and the rest, on X11 and Wayland:
 ### Android
 
 - **A release signing key**, made once and kept in GitHub secrets (and
-  backed up: a lost key means users must uninstall to update). Builds
-  without the secret (forks, PRs) keep signing with the debug key.
+  backed up in 1Password: a lost key means users must uninstall to update).
+  Only tag runs use it; everything else (forks, branches, PRs, local
+  builds) signs with a debug key.
 - **An application id per channel** (`io.github.tessera_emu.tessera`,
   `.beta`, `.dev`), with the channel's name and icons, so channels install
   side by side.
@@ -170,18 +173,25 @@ KDE and the rest, on X11 and Wayland:
 
 `.github/workflows/release.yml`, separate from `ci.yml`:
 
-- **Triggers:** a tag `v*` (stable or beta, by the hyphen), and a manual
-  run that builds everything as Dev and publishes nothing (the files stay
-  on the run page), for trying the packaging. Merges to main don't
-  release; `ci.yml` keeps testing them.
-- **Gated on CI:** it calls `ci.yml` first, and every build needs it.
+- **Triggers:** a tag `v0.2.0` (Stable) or `v0.2.0-beta.N` / `v0.2.0-rc.N`
+  (Beta, a pre-release); any other pre-release tag fails. A manual run, or
+  a pull request that changes the packaging, builds everything as Dev and
+  publishes nothing (the files stay on the run page, named
+  `tessera-0.1.0-dev.<commit>-…`). Merges to main don't release; `ci.yml`
+  keeps testing them.
+- **Version:** the tag's, written into `Cargo.toml` on each runner by
+  `packaging/stage.sh set-version` after `cargo fetch --locked`, so the
+  app, the packages and the build numbers all agree. Main stays at the
+  version being worked on.
+- **Gated on CI:** a tag or manual run calls `ci.yml` first, and every
+  build needs it (pull requests already run it).
 - **Jobs**, each uploading its files:
 
   | Job | Runner | Produces |
   |---|---|---|
   | Windows x64 | `windows-latest` | zip, installer |
   | Windows arm64 | `windows-11-arm` | zip, installer |
-  | macOS | `macos-latest` | universal `.app` in a dmg and a zip |
+  | macOS | `macos-26` (x86_64 cross-compiled, joined with `lipo`) | universal `.app` in a dmg and a zip |
   | Linux x86_64 | `ubuntu-22.04` | AppImage + zsync, tar.gz |
   | Linux aarch64 | `ubuntu-22.04-arm` | AppImage + zsync, tar.gz |
   | Android | `windows-latest` (the build script drives the SDK's Windows tools) | APK |
@@ -190,14 +200,15 @@ KDE and the rest, on X11 and Wayland:
   file, write `SHA256SUMS`, add GitHub build attestations (provenance
   anyone can check with `gh attestation verify`), write the notes, and
   create the release from the tag.
-- **Release notes:** the version's section of a new `CHANGELOG.md`, then
-  the commits since the last release of that channel, then a compare
-  link (Zorite's approach).
+- **Release notes:** GitHub's generated list of what was merged since the
+  last release, while Tessera is alpha. A `CHANGELOG.md` section on top
+  (Zorite's approach) can come once there are users to tell.
 - **Names**, one pattern everywhere:
   `tessera-<version>-<os>-<arch>.<ext>` (`tessera-0.2.0-linux-x86_64.AppImage`,
   `tessera-0.2.0-windows-arm64-setup.exe`, `tessera-0.2.0-macos-universal.dmg`,
   `tessera-0.2.0-android-arm64.apk`); a beta's version names it
-  (`tessera-0.2.0-beta.1-…`).
+  (`tessera-0.2.0-beta.1-…`). The Linux tar.gz holds `install.sh`, which puts
+  Tessera in the app menu for one user (`~/.local`) or everyone.
 - **Hardening:** actions pinned by commit, write permission only on the
   publish job, `cargo fetch --locked` first, the release profile cached
   across tags, runs queued rather than cancelled.
@@ -207,12 +218,37 @@ KDE and the rest, on X11 and Wayland:
 - **Binary size** (roadmap 3.7): `lto = "fat"`, `strip = true`, trim
   Slint's features, keep only the font weights used. Measure before and
   after; the skin interpreter question stays separate.
+  Done in step 5: `strip = true` in the release profile, Slint's default
+  features off (no OpenGL or software renderer, no tray, no winit on
+  Android) and the APK's `libc++_shared.so` stripped: the APK went from
+  57.6 to 39.0 MB and the Windows exe from 47.2 to 45.0 MB. Fat LTO was
+  left out: its link ran over an hour and needed 17 GB of memory, more
+  than GitHub's runners have. The fonts are already variable fonts or the
+  weights in use, about 780 KB together.
 - **Third-party licenses:** `cargo about` writes the dependencies' licenses
   into a file each package carries (GPL-3.0 needs the source offer too:
   the release links the tag's source).
-- **An update check** (later): like Zorite, ask GitHub for the newest
-  release of the running channel and show a notice in About and on Home;
-  never download on its own. The AppImage can update itself through zsync.
+  Done in step 5: `packaging/stage.sh licenses desktop|android <dir>`
+  writes `LICENSE.txt` (Tessera's GPL-3.0, now also `LICENSE` in the
+  repository) and `THIRD-PARTY-LICENSES.txt`: cargo-about's list for
+  that app's targets (`about.toml` names the accepted licenses; a new one
+  fails the release until it's checked), then the code built in from
+  other projects (SDL with HIDAPI, glslang, SPIRV-Cross, Android's
+  libc++), the fonts' OFL and the shaders' credits. The release
+  workflow's `licenses` job makes both; the Windows zip and installer
+  put them beside `tessera.exe`, the macOS app in `Contents/Resources`,
+  the tar.gz at its top and the AppImage in `usr/share/doc/<command>`,
+  and the APK as assets.
+- **An update check:** like Zorite, ask GitHub for the newest release of
+  the running channel and show a notice in About and on Home; never
+  download on its own. The AppImage can update itself through zsync.
+  Done in step 5 (`crates/app/src/update_check.rs`): one request to
+  api.github.com per start, in the background; Stable looks at releases,
+  Beta at releases and pre-releases, Dev doesn't check. Versions compare
+  as the build numbers do (beta.N, then rc.N, then the release). Offline
+  is the same as no update. General › Check for updates turns it off;
+  `TESSERA_UPDATE_REPO=owner/name` points it at another repository, to
+  try it before Tessera has releases.
 
 ## Order
 
@@ -221,14 +257,66 @@ KDE and the rest, on X11 and Wayland:
 2. **Native fit:** no console on Windows, version resource and
    AppUserModelID; the Linux app id, desktop entry, hicolor icons and
    metainfo; the macOS bundle layout and Info.plist; Android ids, icons
-   and versionCode.
+   and versionCode. Done (2026-12-13):
+   - Windows: release builds have no console (`import-saves`,
+     `export-saves` and `bench` attach to the terminal they run from); the
+     `.exe` carries a version resource with the channel's name and a
+     manifest; the taskbar id is set at start.
+   - Linux: the window carries the channel's app id (Wayland `app_id`, X11
+     `WM_CLASS`). `packaging/stage.sh linux` lays out the command
+     (`tessera`, `tessera-beta`, `tessera-dev`), the desktop entry, hicolor
+     icons and metainfo (`packaging/linux/`), which pass
+     `desktop-file-validate` and `appstreamcli validate`.
+   - Desktop: a game file on the command line starts at once, so the
+     desktop entry's "Open with" works. Not on macOS yet: it hands files
+     to an app through an event winit 0.30 doesn't pass on.
+   - macOS: `packaging/stage.sh macos` makes the `.app` with its
+     `Info.plist` (`packaging/macos/`); not yet tried on a Mac.
+   - Android: the app id, name and icons follow the channel; the icons
+     are adaptive (a round ring, since the launcher picks the mask's
+     shape) with a themed layer; `versionCode` follows the version
+     (`packaging/stage.sh version` prints it).
 3. **The workflow** with the portable formats: Windows zip, macOS
    dmg/zip, Linux AppImage and tar.gz, Android APK; checksums,
-   attestations, notes.
+   attestations, notes. Done (2026-12-13): `.github/workflows/release.yml`,
+   as described above. Until step 4 the APK is signed with a key made on
+   the runner, so each release's APK installs fresh rather than over the
+   last; the macOS app is ad-hoc signed (Privacy & Security > Open
+   Anyway the first time); Windows SmartScreen warns. Stable AppImages
+   carry update information, so AppImageUpdate can update them. Tried
+   before merging: the Windows x64 build, the Linux tar.gz and AppImage
+   (Debian 12), the APK (Retroid), and the macOS app (Apple silicon).
 4. **Installers and keys:** the Windows installer, the Android release
-   key, "Add to the app menu" for the AppImage.
-5. **Later:** signing and notarization, winget / Homebrew / Flathub /
-   F-Droid, the update check.
+   key, "Add to the app menu" for the AppImage. Done (2026-12-13):
+   - Windows: `packaging/windows/tessera.iss` (Inno Setup), built by the
+     release workflow for x64 and arm64 as
+     `tessera-<version>-windows-<arch>-setup.exe`. It installs per user
+     into `%LOCALAPPDATA%\Programs\<name>` with no admin prompt, adds a
+     Start menu shortcut carrying the channel's AppUserModelID and an
+     uninstaller; each channel has its own installer id, so they sit side
+     by side and a newer version installs over the older.
+   - Android: `frontends/android/make-release-key.sh` makes the key once
+     (on a Mac, with the 1Password CLI): a PKCS12 keystore, alias
+     `tessera`, kept in the 1Password item "Tessera Android release key",
+     and the GitHub secrets `TESSERA_ANDROID_KEYSTORE` and
+     `TESSERA_ANDROID_KEYSTORE_PASSWORD`. `build-apk.ps1` signs with it
+     when `TESSERA_ANDROID_KEYSTORE_FILE` and the password are set; the
+     release workflow sets them only for a tag, so branch and pull request
+     code never sees the key. Made 2026-12-13 (RSA 4096, valid 10,000
+     days); its certificate's SHA-256 fingerprint, to check an APK with
+     `apksigner verify --print-certs`:
+     `A4:89:A0:99:A8:75:F6:66:EF:7B:7A:8A:11:82:A3:25:7D:D8:4A:93:CB:4C:56:30:79:9A:7B:95:82:99:3E:E7`.
+   - Linux: Settings > About has an App menu row when running from an
+     AppImage: it writes the channel's desktop entry (starting that
+     AppImage, with `TryExec` so menus drop it if the file goes) and icons
+     into `$XDG_DATA_HOME`, points it at another copy, or takes it out. If
+     the AppImage an entry starts is gone (moved or deleted), the next one
+     of the channel to start takes the entry over, so opening a moved
+     AppImage once mends the menu.
+5. **Later:** the update check, the third-party licenses file and binary
+   size (done), then signing and notarization
+   and winget / Homebrew / Flathub / F-Droid, which need a published
+   release and, for signing, paid accounts.
 
 Each step is a PR, checked on Windows, a Linux desktop (GNOME on Wayland,
 and X11), macOS, and the Retroid.

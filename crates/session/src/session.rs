@@ -3,12 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use tessera_core::{Framebuffer, InputState, StateReader, StateWriter, System, SystemInfo};
-use tessera_loader::Loaded;
+use tessera_core::{Framebuffer, InputState, RamPatch, StateReader, StateWriter, System, SystemInfo};
+use tessera_loader::{Loaded, LoadedPair};
 use tessera_platform::AudioOutput;
 
+use crate::cheats::{self, Cheat};
 use crate::config::Config;
 use crate::input::Action;
+use crate::recording::{self, Frame, Playback, Recording};
 use crate::rewind::RewindBuffer;
 use crate::storage::{self, GameFiles, Paths, Slot};
 use crate::timing::{AudioResampler, FramePacer};
@@ -46,13 +48,48 @@ pub struct Notice {
     pub at: Instant,
 }
 
+/// What the session is recording or playing back, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Movie {
+    Recording { at: u32 },
+    Playing { at: u32, of: u32 },
+}
+
+enum MovieState {
+    Recording { rec: Recording, path: PathBuf },
+    /// `back` is the machine as it was before, put back at the end.
+    Playing { play: Box<Playback>, back: Vec<u8> },
+}
+
+/// One side of a link cable: whose it is, and the machine's state to start
+/// from, if not where they left the game.
+pub struct Seat {
+    pub paths: Paths,
+    pub config: Config,
+    pub state: Option<Vec<u8>>,
+}
+
+/// The second machine of a linked pair: its game, and its player's files.
+struct Partner {
+    files: GameFiles,
+    paths: Paths,
+    auto_resume: bool,
+    last_battery: Option<Vec<u8>>,
+}
+
 pub struct Session {
     system: Box<dyn System>,
     info: SystemInfo,
     title: String,
     files: GameFiles,
+    /// Names the states, pictures and recordings: the game's, or a linked
+    /// pair's own, which are no use to either game alone.
+    shared_files: GameFiles,
     paths: Paths,
     config: Config,
+    partner: Option<Partner>,
+    /// The partner's buttons for the next frame.
+    partner_input: InputState,
 
     paused: bool,
     frame_advance: bool,
@@ -73,6 +110,20 @@ pub struct Session {
 
     last_battery: Option<Vec<u8>>,
     frames_since_battery_check: u32,
+
+    cheats: Vec<Cheat>,
+    /// Why the cheat file couldn't be read: it's left alone then.
+    cheats_broken: Option<String>,
+    /// The memory cheats in effect: region, offset and bytes, written
+    /// before every frame.
+    ram_patches: Vec<(&'static str, usize, Vec<u8>)>,
+
+    /// The game's CRC-32.
+    game_crc: u32,
+    movie: Option<MovieState>,
+    /// A playback reached its end since [`Session::take_playback_ended`].
+    playback_ended: bool,
+
     notices: Vec<Notice>,
 }
 
@@ -81,27 +132,65 @@ impl Session {
     /// the battery save, and resume from the auto-save if enabled.
     pub fn new(loaded: Loaded, paths: Paths, config: Config) -> Self {
         let Loaded { mut system, title, file, .. } = loaded;
-        let info = system.info();
         let files = GameFiles::new(&file.name);
-
-        {
-            for (key, value) in &config.game_settings(info.id, &files.stem) {
-                let valid = system.settings().iter().find(|d| d.key == key).map(|d| d.validate(value));
-                match valid {
-                    Some(Ok(())) => {
-                        if let Err(e) = system.apply_setting(key, value) {
-                            log::warn!("[systems.{}] {key}: {e}", info.id);
-                        }
-                    }
-                    Some(Err(e)) => log::warn!("[systems.{}] {e}", info.id),
-                    // The app's own: the shader and its parameters.
-                    None if key == "shader" || key.starts_with("shader.") => {}
-                    None => log::warn!("[systems.{}] unknown setting {key:?}", info.id),
-                }
+        set_up(system.as_mut(), &files, &config, &paths);
+        let title = if title.is_empty() { files.stem.clone() } else { title };
+        let game_crc = tessera_loader::crc32(&file.data);
+        let mut session = Self::with(system, title, files, game_crc, paths, config);
+        session.load_battery();
+        session.load_cheats();
+        if session.config.general.auto_resume && session.files.state(&session.paths, Slot::Auto).exists() {
+            match session.load_from(Slot::Auto) {
+                Ok(()) => session.notify("Resumed where you left off"),
+                Err(e) => session.notify(format!("Could not resume: {e}")),
             }
         }
-        let bios_roots = bios_roots(&config, &paths);
-        load_bios(system.as_mut(), info.id, &bios_roots);
+        session
+    }
+
+    /// Start two games joined by a link cable, each on from its player's
+    /// save (or where they left it, or the state given).
+    ///
+    /// Ending it leaves each game where the pair got to, for its player to
+    /// carry on alone: a trade stays made. See [`Session::shutdown`].
+    pub fn linked(pair: LoadedPair, seats: [Seat; 2]) -> Self {
+        let LoadedPair { mut system, files: [first, second], .. } = pair;
+        let [mine, theirs] = seats;
+        let (files, their_files) = (GameFiles::new(&first.name), GameFiles::new(&second.name));
+        let mut warnings = Vec::new();
+        let sides = [(&files, &mine), (&their_files, &theirs)];
+        for (i, (files, seat)) in sides.into_iter().enumerate() {
+            let Some(machine) = system.machine_mut(i) else { continue };
+            set_up(machine, files, &seat.config, &seat.paths);
+            if let Err(e) = carry_on(machine, files, seat) {
+                warnings.push(format!("{}: {e}", files.stem));
+            }
+        }
+        let shared = GameFiles { stem: format!("{} + {}", files.stem, their_files.stem) };
+        let game_crc = tessera_loader::crc32(&first.data);
+        let mut session = Self::with(system, files.stem.clone(), files, game_crc, mine.paths, mine.config);
+        session.shared_files = shared;
+        session.last_battery = session.machine(0).battery_save();
+        session.partner = Some(Partner {
+            files: their_files,
+            paths: theirs.paths,
+            auto_resume: theirs.config.general.auto_resume,
+            last_battery: session.machine(1).battery_save(),
+        });
+        session.load_cheats();
+        warnings.into_iter().for_each(|w| session.notify(w));
+        session
+    }
+
+    fn with(
+        system: Box<dyn System>,
+        title: String,
+        files: GameFiles,
+        game_crc: u32,
+        paths: Paths,
+        config: Config,
+    ) -> Self {
+        let info = system.info();
 
         let rewind_capacity = if config.emulation.rewind_seconds == 0 {
             0
@@ -110,12 +199,15 @@ impl Session {
                 as usize
         };
 
-        let mut session = Self {
-            title: if title.is_empty() { files.stem.clone() } else { title },
+        Self {
+            title,
             system,
             info,
+            shared_files: files.clone(),
             files,
             paths,
+            partner: None,
+            partner_input: InputState::default(),
             paused: false,
             frame_advance: false,
             ff_held: false,
@@ -131,17 +223,15 @@ impl Session {
             frames_run: 0,
             last_battery: None,
             frames_since_battery_check: 0,
+            cheats: Vec::new(),
+            cheats_broken: None,
+            ram_patches: Vec::new(),
+            game_crc,
+            movie: None,
+            playback_ended: false,
             notices: Vec::new(),
             config,
-        };
-        session.load_battery();
-        if session.config.general.auto_resume && session.files.state(&session.paths, Slot::Auto).exists() {
-            match session.load_from(Slot::Auto) {
-                Ok(()) => session.notify("Resumed where you left off"),
-                Err(e) => session.notify(format!("Could not resume: {e}")),
-            }
         }
-        session
     }
 
     // ----- accessors ----------------------------------------------------------
@@ -155,7 +245,29 @@ impl Session {
     pub fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
         let def = self.system.settings().iter().find(|d| d.key == key).ok_or_else(|| format!("unknown setting {key:?}"))?;
         def.validate(value)?;
-        self.system.apply_setting(key, value)
+        // Most settings only change the picture. One that changes the
+        // machine (its model) ends a recording, which couldn't follow it.
+        let before = self.movie.is_some().then(|| recording::checksum(self.system()));
+        let result = self.system.apply_setting(key, value);
+        if before.is_some_and(|b| b != recording::checksum(self.system())) {
+            self.stop_movie();
+        }
+        result
+    }
+
+    /// Whether two games are joined by a link cable.
+    pub fn is_linked(&self) -> bool {
+        self.partner.is_some()
+    }
+
+    /// The second player's buttons, for the frames to come.
+    pub fn set_partner_input(&mut self, input: InputState) {
+        self.partner_input = input;
+    }
+
+    /// The `i`th machine of a linked pair, or the one there is.
+    fn machine(&self, i: usize) -> &dyn System {
+        self.system.machine(i).unwrap_or(self.system.as_ref())
     }
 
     pub fn title(&self) -> &str {
@@ -260,7 +372,7 @@ impl Session {
             let start = Instant::now();
             loop {
                 self.run_frame(input, None);
-                if start.elapsed() >= UNCAPPED_BUDGET {
+                if self.paused || start.elapsed() >= UNCAPPED_BUDGET {
                     break;
                 }
             }
@@ -271,13 +383,41 @@ impl Session {
         for _ in 0..due {
             // Audio is muted while fast-forwarding.
             self.run_frame(input, if ff { None } else { Some(&mut *audio) });
+            // A playback's end pauses.
+            if self.paused {
+                break;
+            }
         }
         due > 0
     }
 
     fn run_frame(&mut self, input: &InputState, audio: Option<&mut dyn AudioOutput>) {
-        self.system.run_frame(input);
+        let playing = matches!(self.movie, Some(MovieState::Playing { .. }));
+        let input = match &mut self.movie {
+            None => *input,
+            Some(MovieState::Recording { rec, .. }) => {
+                let frame = Frame::of(input);
+                rec.push(frame);
+                frame.input()
+            }
+            Some(MovieState::Playing { play, .. }) => match play.advance() {
+                Some(input) => input,
+                None => return self.end_playback(),
+            },
+        };
+        self.run_system(&input);
         self.frames_run += 1;
+        let strayed = match &mut self.movie {
+            Some(MovieState::Recording { rec, .. }) => {
+                rec.check(self.system.as_ref());
+                false
+            }
+            Some(MovieState::Playing { play, .. }) => play.check(self.system.as_ref()),
+            None => false,
+        };
+        if strayed {
+            self.notify("This recording no longer plays back exactly");
+        }
 
         self.samples.clear();
         self.system.drain_audio(&mut self.samples);
@@ -291,6 +431,10 @@ impl Session {
             audio.queue(out);
         }
 
+        // A playback isn't the player's game: nothing of it is kept.
+        if playing {
+            return;
+        }
         self.frames_since_rewind += 1;
         if self.frames_since_rewind >= self.config.emulation.rewind_interval.max(1) {
             self.frames_since_rewind = 0;
@@ -304,6 +448,14 @@ impl Session {
             self.frames_since_battery_check = 0;
             self.flush_battery();
         }
+    }
+
+    /// Run one frame, with the memory cheats in effect.
+    fn run_system(&mut self, input: &InputState) {
+        for (region, offset, bytes) in &self.ram_patches {
+            self.system.write_memory(region, *offset, bytes);
+        }
+        self.system.run_frame_with(&[*input, self.partner_input]);
     }
 
     /// Rewind plays back captured states at the native frame rate.
@@ -374,6 +526,9 @@ impl Session {
     }
 
     pub fn set_rewinding(&mut self, on: bool) {
+        if on && self.movie_blocks("rewind") {
+            return;
+        }
         if on && self.rewind.len() <= 1 {
             if self.config.emulation.rewind_seconds == 0 {
                 self.notify("Rewind is disabled in settings");
@@ -385,6 +540,9 @@ impl Session {
     }
 
     pub fn reset(&mut self) {
+        if self.movie_blocks("reset") {
+            return;
+        }
         self.system.reset();
         self.rewind.clear();
         self.notify("Reset");
@@ -392,7 +550,7 @@ impl Session {
 
     pub fn select_slot(&mut self, slot: u8) {
         self.slot = slot.clamp(1, SLOT_COUNT);
-        let used = self.files.state(&self.paths, Slot::Numbered(self.slot)).exists();
+        let used = self.shared_files.state(&self.paths, Slot::Numbered(self.slot)).exists();
         self.notify(format!("Slot {}{}", self.slot, if used { "" } else { " (empty)" }));
     }
 
@@ -400,6 +558,9 @@ impl Session {
 
     /// Save to `slot`, which becomes the current slot. True if it worked.
     pub fn save_slot(&mut self, slot: u8) -> bool {
+        if matches!(self.movie, Some(MovieState::Playing { .. })) && self.movie_blocks("save") {
+            return false;
+        }
         self.slot = slot.clamp(1, SLOT_COUNT);
         match self.save_to(Slot::Numbered(self.slot)) {
             Ok(()) => { self.notify(format!("Saved to slot {}", self.slot)); true }
@@ -409,6 +570,9 @@ impl Session {
 
     /// Load from `slot`, which becomes the current slot. True if it worked.
     pub fn load_slot(&mut self, slot: u8) -> bool {
+        if self.movie_blocks("load a state") {
+            return false;
+        }
         self.slot = slot.clamp(1, SLOT_COUNT);
         match self.load_from(Slot::Numbered(self.slot)) {
             Ok(()) => { self.notify(format!("Loaded slot {}", self.slot)); true }
@@ -418,8 +582,8 @@ impl Session {
 
     /// What's in `slot`: when it was saved and its picture, if it's used.
     pub fn slot_info(&self, slot: u8) -> SlotInfo {
-        let state = self.files.state(&self.paths, Slot::Numbered(slot));
-        let thumbnail = self.files.thumbnail(&self.paths, Slot::Numbered(slot));
+        let state = self.shared_files.state(&self.paths, Slot::Numbered(slot));
+        let thumbnail = self.shared_files.thumbnail(&self.paths, Slot::Numbered(slot));
         SlotInfo {
             saved: std::fs::metadata(state).and_then(|m| m.modified()).ok(),
             thumbnail: thumbnail.exists().then_some(thumbnail),
@@ -427,23 +591,11 @@ impl Session {
     }
 
     fn save_to(&mut self, slot: Slot) -> Result<(), String> {
-        let mut w = StateWriter::new();
-        self.system.save_state(&mut w);
-        let file = storage::wrap_state(self.info.id, &w.into_bytes());
-        storage::write_atomic(&self.files.state(&self.paths, slot), &file).map_err(|e| e.to_string())?;
-        match storage::encode_png(self.system.framebuffer()) {
-            Ok(png) => {
-                if let Err(e) = storage::write_atomic(&self.files.thumbnail(&self.paths, slot), &png) {
-                    log::warn!("thumbnail: {e}");
-                }
-            }
-            Err(e) => log::warn!("thumbnail: {e}"),
-        }
-        Ok(())
+        save_machine(self.system.as_ref(), &self.shared_files, &self.paths, slot)
     }
 
     fn load_from(&mut self, slot: Slot) -> Result<(), String> {
-        let path = self.files.state(&self.paths, slot);
+        let path = self.shared_files.state(&self.paths, slot);
         let file = std::fs::read(&path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => "slot is empty".to_string(),
             _ => e.to_string(),
@@ -475,24 +627,283 @@ impl Session {
 
     /// Write the battery save if it changed since the last write.
     pub fn flush_battery(&mut self) {
-        let Some(data) = self.system.battery_save() else { return };
-        if self.last_battery.as_ref() == Some(&data) {
+        if matches!(self.movie, Some(MovieState::Playing { .. })) {
             return;
         }
-        let path = self.files.battery(&self.paths);
-        match storage::write_atomic(&path, &data) {
-            Ok(()) => {
-                log::debug!("wrote {}", path.display());
-                self.last_battery = Some(data);
-            }
+        let mut result = Ok(false);
+        if let Some(data) = self.machine(0).battery_save() {
+            result = write_battery(data, &self.files.battery(&self.paths), &mut self.last_battery);
+        }
+        let theirs = self.partner.is_some().then(|| self.machine(1).battery_save()).flatten();
+        if let (Some(data), Some(p)) = (theirs, &mut self.partner) {
+            let wrote = write_battery(data, &p.files.battery(&p.paths), &mut p.last_battery);
+            result = result.and_then(|mine| Ok(mine | wrote?));
+        }
+        match result {
+            // Their resume states follow at once: an older one would undo a
+            // trade if this never got to end properly.
+            Ok(true) if self.is_linked() => self.save_resume_states(),
+            Ok(_) => {}
             Err(e) => self.notify(format!("Could not write save file: {e}")),
         }
+    }
+
+    // ----- cheats -----------------------------------------------------------------
+
+    fn load_cheats(&mut self) {
+        match cheats::read(&self.files.cheats(&self.paths)) {
+            Ok(cheats) => self.cheats = cheats,
+            Err(e) => {
+                self.notify(format!("Could not read the cheat file: {e}"));
+                self.cheats_broken = Some(e);
+            }
+        }
+        self.apply_cheats();
+        match self.cheats_on() {
+            0 => {}
+            1 => self.notify("1 cheat on"),
+            n => self.notify(format!("{n} cheats on")),
+        }
+    }
+
+    pub fn cheats(&self) -> &[Cheat] {
+        &self.cheats
+    }
+
+    /// How many cheats are in effect.
+    pub fn cheats_on(&self) -> usize {
+        self.cheats.iter().filter(|c| c.on && self.check_cheat(&c.code).is_ok()).count()
+    }
+
+    /// Whether this game's system can use `code` (or codes, joined with
+    /// `+`), or what's wrong with it.
+    pub fn check_cheat(&self, code: &str) -> Result<(), String> {
+        let cheat = Cheat::new("", code);
+        if cheat.codes().next().is_none() {
+            return Err("There's no code".into());
+        }
+        cheat.codes().try_for_each(|c| match RamPatch::parse(c) {
+            Some(patch) => {
+                let patch = patch?;
+                patch.place(self.system()).map(|_| ()).ok_or_else(|| format!("{:X} isn't in this game's memory", patch.addr))
+            }
+            None => self.system.check_cheat(c),
+        })
+    }
+
+    /// Add a cheat, turned on.
+    pub fn add_cheat(&mut self, name: &str, code: &str) -> Result<(), String> {
+        self.check_cheat(code)?;
+        self.change_cheats(|cheats| cheats.push(Cheat::new(name, code)))
+    }
+
+    pub fn set_cheat(&mut self, i: usize, on: bool) -> Result<(), String> {
+        let cheat = self.cheats.get(i).ok_or("no such cheat")?;
+        if on {
+            self.check_cheat(&cheat.code)?;
+        }
+        self.change_cheats(|cheats| cheats[i].on = on)
+    }
+
+    pub fn remove_cheat(&mut self, i: usize) -> Result<(), String> {
+        if i >= self.cheats.len() {
+            return Err("no such cheat".into());
+        }
+        self.change_cheats(|cheats| {
+            cheats.remove(i);
+        })
+    }
+
+    /// Change the cheats, keeping the change only if the file can be
+    /// written, and put them in effect.
+    fn change_cheats(&mut self, change: impl FnOnce(&mut Vec<Cheat>)) -> Result<(), String> {
+        if let Some(e) = &self.cheats_broken {
+            return Err(format!("Could not read the cheat file: {e}"));
+        }
+        if self.movie.is_some() {
+            return Err("Stop the recording first to change cheats".into());
+        }
+        let mut cheats = self.cheats.clone();
+        change(&mut cheats);
+        storage::write_atomic(&self.files.cheats(&self.paths), cheats::format(&cheats).as_bytes())
+            .map_err(|e| format!("Could not write the cheat file: {e}"))?;
+        self.cheats = cheats;
+        self.apply_cheats();
+        Ok(())
+    }
+
+    /// Put the cheats that are on in effect, without those this system
+    /// can't use.
+    fn apply_cheats(&mut self) {
+        self.apply_codes(&self.codes_on());
+    }
+
+    /// The codes of the cheats that are on and that this system can use.
+    fn codes_on(&self) -> Vec<String> {
+        let mut codes = Vec::new();
+        for cheat in self.cheats.iter().filter(|c| c.on) {
+            match self.check_cheat(&cheat.code) {
+                Ok(()) => codes.extend(cheat.codes().map(str::to_string)),
+                Err(e) => log::warn!("cheat {:?}: {e}", cheat.name),
+            }
+        }
+        codes
+    }
+
+    /// Put these codes in effect, and no others.
+    fn apply_codes(&mut self, all: &[String]) {
+        let (mut patches, mut codes) = (Vec::new(), Vec::new());
+        for code in all {
+            match RamPatch::parse(code) {
+                Some(Ok(p)) => patches.extend(p.place(self.system()).map(|(region, at)| (region, at, p.bytes))),
+                _ => codes.push(code.to_string()),
+            }
+        }
+        self.ram_patches = patches;
+        if let Err(e) = self.system.set_cheats(&codes) {
+            log::warn!("cheats: {e}");
+        }
+    }
+
+    // ----- recordings -------------------------------------------------------------
+
+    /// What's being recorded or played back.
+    pub fn movie(&self) -> Option<Movie> {
+        let seconds = |frames: u32| (f64::from(frames) / self.info.frame_rate) as u32;
+        Some(match self.movie.as_ref()? {
+            MovieState::Recording { rec, .. } => Movie::Recording { at: seconds(rec.frames()) },
+            MovieState::Playing { play, .. } => {
+                Movie::Playing { at: seconds(play.played()), of: seconds(play.recording().frames()) }
+            }
+        })
+    }
+
+    /// The game's recordings, oldest first, with their numbers.
+    pub fn recordings(&self) -> Vec<(u32, PathBuf)> {
+        self.files.recordings(&self.paths)
+    }
+
+    /// Record play from here on, until [`Session::stop_movie`].
+    pub fn record(&mut self) -> Result<(), String> {
+        if self.movie.is_some() {
+            return Err("Stop the recording first".into());
+        }
+        if self.is_linked() {
+            return Err("linked games can't be recorded yet".into());
+        }
+        let state = self.state();
+        // Start from the saved state, as a playback will.
+        self.load_as_saved(&state)?;
+        let rec = Recording::new(self.info.id, self.game_crc, self.codes_on(), state);
+        let path = self.files.next_recording(&self.paths);
+        self.movie = Some(MovieState::Recording { rec, path });
+        log::info!("recording");
+        Ok(())
+    }
+
+    /// Play a recording of this game back. The game waits as it was, and
+    /// comes back at the end: none of the playback is saved.
+    pub fn play(&mut self, rec: Recording) -> Result<(), String> {
+        if self.movie.is_some() {
+            return Err("Stop the recording first".into());
+        }
+        if rec.system != self.info.id || rec.game != self.game_crc {
+            return Err("It's of another game, or another version of this one".into());
+        }
+        self.flush_battery();
+        let back = self.state();
+        if let Err(e) = self.load_as_saved(&rec.state) {
+            self.load_as_saved(&back)?;
+            return Err(e);
+        }
+        self.apply_codes(&rec.cheats);
+        self.rewinding = false;
+        self.playback_ended = false;
+        self.movie = Some(MovieState::Playing { play: Box::new(Playback::new(rec)), back });
+        self.pacer.reset();
+        Ok(())
+    }
+
+    /// Stop recording, keeping what was recorded, or stop playing back.
+    pub fn stop_movie(&mut self) {
+        match self.movie {
+            Some(MovieState::Recording { .. }) => {
+                let kept = self.keep_recording();
+                self.movie = None;
+                match kept {
+                    Ok(()) => self.notify("Recording saved"),
+                    Err(e) => self.notify(format!("Recording failed: {e}")),
+                }
+            }
+            Some(MovieState::Playing { .. }) => self.put_back(),
+            None => {}
+        }
+    }
+
+    /// Whether a playback has come to its end since the last call. The game
+    /// is paused then, back where it was.
+    pub fn take_playback_ended(&mut self) -> bool {
+        std::mem::take(&mut self.playback_ended)
+    }
+
+    /// Write the recording so far to its file.
+    fn keep_recording(&self) -> Result<(), String> {
+        match &self.movie {
+            Some(MovieState::Recording { rec, path }) if rec.frames() > 0 => {
+                storage::write_atomic(path, &rec.to_bytes()).map_err(|e| e.to_string())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn end_playback(&mut self) {
+        self.put_back();
+        self.paused = true;
+        self.playback_ended = true;
+        self.notify("The recording is over");
+    }
+
+    /// End a playback: the machine as it was before it, and its cheats.
+    fn put_back(&mut self) {
+        let Some(MovieState::Playing { back, .. }) = self.movie.take() else { return };
+        self.apply_cheats();
+        // A state has no picture: run a frame to draw it, then go back.
+        let result = self.load_as_saved(&back).and_then(|()| {
+            self.run_system(&InputState::default());
+            // Its clock, if it has one, catches up on the time since.
+            self.system.load_state(&mut StateReader::new(&back)).map_err(|e| e.to_string())
+        });
+        self.samples.clear();
+        self.system.drain_audio(&mut self.samples);
+        if let Err(e) = result {
+            log::error!("after the recording: {e}");
+        }
+        self.pacer.reset();
+    }
+
+    /// While recording or playing back, say that `what` has to wait.
+    fn movie_blocks(&mut self, what: &str) -> bool {
+        let blocks = self.movie.is_some();
+        if blocks {
+            self.notify(format!("Stop the recording first to {what}"));
+        }
+        blocks
+    }
+
+    fn state(&self) -> Vec<u8> {
+        let mut w = StateWriter::new();
+        self.system.save_state(&mut w);
+        w.into_bytes()
+    }
+
+    fn load_as_saved(&mut self, state: &[u8]) -> Result<(), String> {
+        self.system.load_state_as_saved(&mut StateReader::new(state)).map_err(|e| e.to_string())
     }
 
     // ----- screenshots ------------------------------------------------------------
 
     pub fn screenshot(&mut self) {
-        let path = self.files.next_screenshot(&self.paths);
+        let path = self.shared_files.next_screenshot(&self.paths);
         let result = storage::encode_png(self.system.framebuffer())
             .map_err(|e| e.to_string())
             .and_then(|png| storage::write_atomic(&path, &png).map_err(|e| e.to_string()));
@@ -506,13 +917,109 @@ impl Session {
     /// exit, and whenever the process may be killed (an Android app leaving
     /// the screen). Safe to call more than once.
     pub fn shutdown(&mut self) {
+        // A playback ends; a recording goes on, if the app does.
+        if matches!(self.movie, Some(MovieState::Playing { .. })) {
+            self.put_back();
+        }
+        if let Err(e) = self.keep_recording() {
+            log::error!("saving the recording failed: {e}");
+        }
         self.flush_battery();
-        if self.config.general.auto_resume
-            && let Err(e) = self.save_to(Slot::Auto)
-        {
+        self.save_resume_states();
+    }
+
+    /// Each game's state for its player to resume: one, or a linked pair's
+    /// two, each where the pair got to.
+    fn save_resume_states(&self) {
+        let mut result = Ok(());
+        if self.config.general.auto_resume {
+            result = save_machine(self.machine(0), &self.files, &self.paths, Slot::Auto);
+        }
+        if let Some(p) = self.partner.as_ref().filter(|p| p.auto_resume) {
+            result = result.and(save_machine(self.machine(1), &p.files, &p.paths, Slot::Auto));
+        }
+        if let Err(e) = result {
             log::error!("auto-save failed: {e}");
         }
     }
+
+    /// The first machine's state, for its player to carry on alone with.
+    pub fn own_state(&self) -> Vec<u8> {
+        let mut w = StateWriter::new();
+        self.machine(0).save_state(&mut w);
+        w.into_bytes()
+    }
+
+    /// Carry on from [`Session::own_state`].
+    pub fn resume_from(&mut self, state: &[u8]) -> Result<(), String> {
+        self.system.load_state(&mut StateReader::new(state)).map_err(|e| e.to_string())
+    }
+}
+
+/// Give a machine its player's settings for the game, and their firmware.
+fn set_up(system: &mut dyn System, files: &GameFiles, config: &Config, paths: &Paths) {
+    let id = system.info().id;
+    for (key, value) in &config.game_settings(id, &files.stem) {
+        let valid = system.settings().iter().find(|d| d.key == key).map(|d| d.validate(value));
+        match valid {
+            Some(Ok(())) => {
+                if let Err(e) = system.apply_setting(key, value) {
+                    log::warn!("[systems.{id}] {key}: {e}");
+                }
+            }
+            Some(Err(e)) => log::warn!("[systems.{id}] {e}"),
+            // The app's own: the shader and its parameters.
+            None if key == "shader" || key.starts_with("shader.") => {}
+            None => log::warn!("[systems.{id}] unknown setting {key:?}"),
+        }
+    }
+    load_bios(system, id, &bios_roots(config, paths));
+}
+
+/// Put a machine where its player is in the game: the state given, or else
+/// their save, and where they left off if they resume.
+fn carry_on(machine: &mut dyn System, files: &GameFiles, seat: &Seat) -> Result<(), String> {
+    let id = machine.info().id;
+    match std::fs::read(files.battery(&seat.paths)) {
+        Ok(data) => machine.load_battery_save(&data).map_err(|e| format!("Could not load save file: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Could not read save file: {e}")),
+    }
+    let left = |_| std::fs::read(files.state(&seat.paths, Slot::Auto)).ok();
+    let state = match &seat.state {
+        Some(s) => s.clone(),
+        None => match Some(()).filter(|()| seat.config.general.auto_resume).and_then(left) {
+            Some(file) => storage::unwrap_state(id, &file)?.to_vec(),
+            None => return Ok(()),
+        },
+    };
+    machine.load_state(&mut StateReader::new(&state)).map_err(|e| format!("Could not resume: {e}"))
+}
+
+/// Write a save if it isn't `last`, which it becomes. True if it did.
+fn write_battery(data: Vec<u8>, path: &Path, last: &mut Option<Vec<u8>>) -> std::io::Result<bool> {
+    let changed = last.as_ref() != Some(&data);
+    if changed {
+        storage::write_atomic(path, &data)?;
+        log::debug!("wrote {}", path.display());
+        *last = Some(data);
+    }
+    Ok(changed)
+}
+
+/// Write a machine's state and picture to `slot`.
+fn save_machine(system: &dyn System, files: &GameFiles, paths: &Paths, slot: Slot) -> Result<(), String> {
+    let mut w = StateWriter::new();
+    system.save_state(&mut w);
+    let file = storage::wrap_state(system.info().id, &w.into_bytes());
+    storage::write_atomic(&files.state(paths, slot), &file).map_err(|e| e.to_string())?;
+    let picture = storage::encode_png(system.framebuffer())
+        .map_err(|e| e.to_string())
+        .and_then(|png| storage::write_atomic(&files.thumbnail(paths, slot), &png).map_err(|e| e.to_string()));
+    if let Err(e) = picture {
+        log::warn!("thumbnail: {e}");
+    }
+    Ok(())
 }
 
 /// Folders to search for firmware under one collection root, best first:

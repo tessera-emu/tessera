@@ -4,6 +4,7 @@ description = "Opens game files (plain or archived) and builds the matching Syst
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 tessera-core.workspace = true

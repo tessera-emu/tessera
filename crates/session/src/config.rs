@@ -51,9 +51,6 @@ pub struct General {
     pub skin: Option<String>,
     /// Dark or light screens, or the system's choice (General > Theme).
     pub theme: ThemeChoice,
-    /// The screen layout skins draw for. Not in Settings: `auto` picks it
-    /// from the window, and this overrides it.
-    pub layout: Layout,
     /// Whose names the hints give a controller's buttons (Settings › Button
     /// names); `auto` goes by the controller's name.
     pub button_names: ButtonNames,
@@ -64,6 +61,9 @@ pub struct General {
     /// How the system screens draw each system (General › System icons):
     /// the console or its controller.
     pub system_icons: SystemIcons,
+    /// Ask GitHub at start whether a newer release of the channel is out
+    /// (General › Check for updates). Dev builds never ask.
+    pub check_updates: bool,
 }
 
 /// General > Theme.
@@ -128,19 +128,6 @@ pub enum SearchKeyboard {
     Auto,
     System,
     Tessera,
-}
-
-/// The design's form factors (`Theme.form-factor` in a skin).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Layout {
-    #[default]
-    Auto,
-    Desktop,
-    Handheld,
-    Tv,
-    #[serde(rename = "4:3")]
-    FourThree,
 }
 
 /// The desktop window.
@@ -273,7 +260,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, layout: Layout::Auto, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles }
+        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true }
     }
 }
 
@@ -338,6 +325,15 @@ impl Config {
             }
             Err(e) => Err(ConfigError::Io(e)),
         }
+    }
+
+    /// Take what every player shares from `main`, the first player's config:
+    /// the folders, the window, the audio device and the update check.
+    pub fn share_from(&mut self, main: &Config) {
+        self.paths = main.paths.clone();
+        self.window = main.window.clone();
+        self.audio.device = main.audio.device.clone();
+        self.general.check_updates = main.general.check_updates;
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {

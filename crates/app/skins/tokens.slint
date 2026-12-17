@@ -2,17 +2,20 @@
 //
 // A skin imports them with `import { Theme } from "tokens.slint";`. Tessera
 // serves this file to any skin that doesn't have its own tokens.slint, and
-// sets `light`, `form-factor`, `scale` and `glyphs`.
+// sets `light`, `form-factor`, `compact` and `glyphs`.
 
 export global Theme {
     // --- Set by Tessera -------------------------------------------------
     in-out property <bool> light;        // the light theme (General > Theme; the skin sets it)
-    in property <int> form-factor;       // 0 desktop, 1 handheld, 2 TV, 3 4:3
-    // Type and control scale for the form factor. The handheld boards are
-    // 1920×1080, shown at 1.5× (1280×720 logical): their controls and type
-    // come out about 1.45 times the desktop's (60 px hint glyphs, 96 px
-    // buttons) while the layout keeps the desktop's size.
-    in property <float> scale: form-factor == 1 ? 1.45 : 1;
+    // Always 2, the TV design, on every device and screen (0 desktop, 1
+    // handheld and 3 4:3 were the layouts before it). Kept for skins.
+    in property <int> form-factor: 2;
+    // Type and control scale: 1 for now.
+    in property <float> scale: 1;
+    // Tighter sizes for a small screen near 4:3 (640 × 480), set by Tessera:
+    // the TV home and Systems scale by the height there, and every other
+    // screen takes the smaller sizes.
+    in property <bool> compact;
     // Whose names the hints give the buttons: "xbox", "playstation",
     // "nintendo" (the controller in use) or "keyboard" (keys, when it was
     // used last).
@@ -85,25 +88,22 @@ export global Theme {
     out property <length> radius-picture: 10px * scale;
     out property <length> radius-button: 12px * scale;
     out property <length> radius-row: 14px * scale;
-    // Handhelds keep 16 px: the boards' 24 at 1.5×.
-    out property <length> radius-card: form-factor == 1 ? 16px : 16px * scale;
+    out property <length> radius-card: 16px * scale;
     out property <length> radius-panel: 18px * scale;
     out property <length> target: 44px * scale;    // touch and click targets, at least
 
     // --- Selection and hints ------------------------------------------------
     // The ring: 3 px everywhere (decided 2026-12-12; the boards had 4 px on
-    // light screens, 4:3 and handhelds and 6 px on TV, which read as heavy).
+    // light screens and 4:3 and 6 px on TV, which read as heavy).
     out property <length> ring-width: 3px;
-    // Handhelds: the board's 8 px at 1.5×.
-    out property <length> lift: form-factor == 3 ? 3px : form-factor == 1 ? 5px
-        : light ? 3px : 6px * scale;
+    out property <length> lift: compact ? 3px : light ? 3px : 6px * scale;
     out property <duration> ease: 150ms;
     out property <length> hint-glyph: 28px * scale;
     out property <length> hint-gap: 22px * scale;
     out property <length> hint-bottom: 20px * scale;
     // TV safe area.
-    out property <length> safe-x: form-factor == 2 ? 96px : 0px;
-    out property <length> safe-y: form-factor == 2 ? 54px : 0px;
+    out property <length> safe-x: 96px;
+    out property <length> safe-y: 54px;
 
     // A color from hue (degrees), saturation and lightness (0-1, or %),
     // as the design's placeholders give them.

@@ -1,6 +1,13 @@
+// The EEPROM is ported from mGBA's src/gb/mbc/mbc.c,
+// Copyright (c) 2013-2016 Jeffrey Pfau.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
 //! MBC7 (Kirby Tilt 'n' Tumble, Command Master): a 2-axis accelerometer and
 //! a 256-byte 93LC56 EEPROM, both reached through registers at 0xA000-0xAFFF
-//! (Pan Docs, "MBC7"; the EEPROM state machine follows mGBA's).
+//! (Pan Docs, "MBC7"; the EEPROM state machine is a port of mGBA's).
 //!
 //! The EEPROM is the cartridge's save: `Cartridge::ram` holds its 128
 //! 16-bit words, high byte first.
