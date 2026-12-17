@@ -389,10 +389,10 @@ component RoundButton inherits Rectangle {
                     }
                 }
             }
-            // Only the rows on root.screen exist (ListView creates them as they
-            // scroll in), so libraries of thousands stay fast.
+            // Only a screenful of rows exists, so libraries of thousands stay
+            // fast.
             Rectangle {
-                side-lv := ListView {
+                side-lv := ScrollView {
                     property <int> sel: root.selected;
                     property <length> inset: 8px;
                     // From the window's width, not the list's: the list has none in
@@ -402,6 +402,12 @@ component RoundButton inherits Rectangle {
                     property <length> row-h: root.library-view == 1 ? 70px
                         : root.compact ? (card-w - 12px) * 0.9 + 55px + root.gap : (card-w - 14px) * 0.9 + 52px + root.gap;
                     property <int> rows: ceil(root.games.length / root.columns);
+                    // The rows are used again as they scroll (see
+                    // default.slint): how many exist, and the first on screen.
+                    property <int> made: ceil(self.visible-height / row-h) + 1;
+                    property <int> first: max(0, floor(-self.content-y / row-h));
+                    content-width: self.visible-width;
+                    content-height: rows * row-h;
                     function scroll-to-selected() {
                         self.content-y = -clamp(floor(sel / root.columns) * row-h - (self.visible-height - row-h) / 2,
                                                  0px, max(0px, rows * row-h - self.visible-height));
@@ -409,18 +415,17 @@ component RoundButton inherits Rectangle {
                     init => { self.scroll-to-selected(); }
                     changed sel => { self.scroll-to-selected(); }
                     changed row-h => { self.scroll-to-selected(); }
-                    // Grid and list: scroll again once the content's height
-                    // follows, but not for its sub-pixel wobble (see
-                    // default.slint).
-                    property <length> centered-height;
-                    changed viewport-height => {
-                        if abs(self.content-height - self.centered-height) >= 1px {
-                            self.centered-height = self.content-height;
-                            self.scroll-to-selected();
-                        }
-                    }
-                    for r in rows : Rectangle {
+                    changed content-height => { self.scroll-to-selected(); }
+                    changed visible-height => { self.scroll-to-selected(); }
+                    for k in side-lv.made : Rectangle {
+                        property <int> r;
+                        property <int> turn: side-lv.first + mod(k - side-lv.first, side-lv.made);
+                        init => { self.r = self.turn; }
+                        changed turn => { self.r = self.turn; }
+                        y: r * side-lv.row-h;
+                        width: side-lv.visible-width;
                         height: side-lv.row-h;
+                        visible: r < side-lv.rows;
                         if root.library-view == 1 : LibraryRow {
                             x: side-lv.inset;
                             y: 4px;

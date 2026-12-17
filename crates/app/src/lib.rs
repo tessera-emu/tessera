@@ -41,6 +41,7 @@ mod fonts;
 mod link;
 mod game_pass;
 pub mod gpu;
+mod icons;
 pub mod input;
 pub mod library;
 pub mod save_transfer;
@@ -559,6 +560,11 @@ struct State {
     /// The systems screen: the focused system and the maker tab.
     system_item: usize,
     maker: usize,
+    /// How many systems and maker tabs the systems screen shows. Counting
+    /// them goes through the whole library, which input, running every few
+    /// milliseconds, mustn't.
+    system_count: usize,
+    maker_count: usize,
     /// The skin's taps on the systems screen.
     system_opened: Option<usize>,
     maker_clicked: Option<usize>,
@@ -583,6 +589,8 @@ struct State {
     typing: Option<Typing>,
     /// The TV home: the game in focus in its row.
     tv_item: usize,
+    /// How many games the TV home shows.
+    tv_count: usize,
     /// The pause menu, for this skin.
     menu: Vec<MenuItem>,
     /// The selected pause-menu item.
@@ -844,6 +852,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         selected: 0,
         system_item: 0,
         maker: 0,
+        system_count: 0,
+        maker_count: 0,
         system_opened: None,
         maker_clicked: None,
         all_games_clicked: false,
@@ -857,6 +867,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         search_from: Screen::Systems,
         typing: None,
         tv_item: 0,
+        tv_count: 0,
         menu,
         menu_item: 0,
         slot_action: None,
@@ -1008,6 +1019,7 @@ fn select_last_played(st: &mut State, ui: &ComponentInstance) {
 /// (touch and mouse); the load check has already reported a skin without
 /// them.
 fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
+    icons::wire(ui);
     let st = state.clone();
     let _ = ui.set_callback("tile-clicked", move |args| {
         if let Some(Value::Number(i)) = args.first() {
@@ -2658,6 +2670,9 @@ fn system_cards(st: &State) -> Vec<SystemCard> {
 /// Put the systems screen's state in the skin.
 fn show_systems(st: &mut State, ui: &ComponentInstance) {
     let cards = system_cards(st);
+    let makers = maker_tabs(st);
+    st.system_count = cards.len();
+    st.maker_count = makers.len();
     st.system_item = st.system_item.min(cards.len().saturating_sub(1));
     let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
     let values: Vec<Value> = cards
@@ -2688,7 +2703,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
         .collect();
     skin::set(ui, "system-cards", skin::model(values));
     skin::set(ui, "system-item", Value::Number(st.system_item as f64));
-    skin::set(ui, "makers", skin::strings(&maker_tabs(st)));
+    skin::set(ui, "makers", skin::strings(&makers));
     skin::set(ui, "maker", Value::Number(st.maker as f64));
 }
 
@@ -2711,6 +2726,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 2] = [
 /// order. A skin in a folder can bring its own as `systems/<folder>.svg`;
 /// a system with neither is an empty image (the skin shows its code).
 fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
+    thread_local! {
+        /// The built-in ones loaded so far, by their SVG's address: the same
+        /// image each time, so `icons::drawn` draws it once.
+        static BUILT_IN: RefCell<HashMap<*const u8, slint::Image>> = RefCell::default();
+    }
     let own = match skin {
         SkinSource::File(path) if path.ends_with("skin.slint") => {
             path.parent().map(|d| d.join("systems"))
@@ -2729,7 +2749,14 @@ fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
                     tessera_session::SystemIcons::Consoles => console,
                     tessera_session::SystemIcons::Controllers => pad,
                 };
-                slint::Image::load_from_svg_data(svg).ok()
+                BUILT_IN.with_borrow_mut(|loaded| {
+                    if let Some(icon) = loaded.get(&svg.as_ptr()) {
+                        return Some(icon.clone());
+                    }
+                    let icon = slint::Image::load_from_svg_data(svg).ok()?;
+                    loaded.insert(svg.as_ptr(), icon.clone());
+                    Some(icon)
+                })
             };
             Value::Image(own.or_else(built_in).unwrap_or_default())
         })
@@ -3318,6 +3345,7 @@ fn recent_entries(st: &State) -> Vec<usize> {
 /// Put the TV home's state in the skin.
 fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
     let recent = recent_entries(st);
+    st.tv_count = recent.len();
     st.tv_item = st.tv_item.min(recent.len().saturating_sub(1));
     // Played times are in milliseconds.
     let now = SystemTime::now()
@@ -3531,7 +3559,6 @@ fn tv_home_input(
         }
         _ => {}
     }
-    let count = recent_entries(st).len();
     let mut moved = false;
     for a in actions {
         match tv_bar(st, ui, a, false) {
@@ -3543,7 +3570,7 @@ fn tv_home_input(
             // The row is the home's only content: Up goes to the bar.
             NavAction::Up => set_nav_row(st, ui, ROW_BAR),
             NavAction::Left => st.tv_item = st.tv_item.saturating_sub(1),
-            NavAction::Right => st.tv_item = (st.tv_item + 1).min(count.saturating_sub(1)),
+            NavAction::Right => st.tv_item = (st.tv_item + 1).min(st.tv_count.saturating_sub(1)),
             NavAction::Accept => {
                 if let Some(&i) = recent_entries(st).get(st.tv_item) {
                     let entry = st.entries[i].clone();
@@ -3579,8 +3606,8 @@ fn systems_input(
 ) {
     poll_library(st, ui, now);
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
-    let count = system_cards(st).len();
     let mut changed = false;
+    let mut moved = false;
     if let Some(i) = st.system_opened.take() {
         open_system(st, ui, i);
         return;
@@ -3613,7 +3640,7 @@ fn systems_input(
     if players::switch_asked(st, ui, select) || tv_tab_clicked(st, ui) {
         return;
     }
-    let tabs = maker_tabs(st).len().max(1);
+    let tabs = st.maker_count.max(1);
     if lt {
         st.maker = (st.maker + tabs - 1) % tabs;
         st.system_item = 0;
@@ -3643,11 +3670,17 @@ fn systems_input(
             // The systems are a row under the makers: Up goes to them.
             NavAction::Up => set_nav_row(st, ui, ROW_TABS),
             NavAction::Down => continue,
-            NavAction::Left => st.system_item = st.system_item.saturating_sub(1),
-            NavAction::Right => {
-                st.system_item = (st.system_item + 1).min(count.saturating_sub(1))
+            NavAction::Left => {
+                st.system_item = st.system_item.saturating_sub(1);
+                moved = true;
+                continue;
             }
-            NavAction::Accept if count > 0 => {
+            NavAction::Right => {
+                st.system_item = (st.system_item + 1).min(st.system_count.saturating_sub(1));
+                moved = true;
+                continue;
+            }
+            NavAction::Accept if st.system_count > 0 => {
                 open_system(st, ui, st.system_item);
                 return;
             }
@@ -3674,6 +3707,9 @@ fn systems_input(
     }
     if changed {
         show_systems(st, ui);
+    } else if moved {
+        // The same systems, another one picked.
+        skin::set(ui, "system-item", Value::Number(st.system_item as f64));
     }
 }
 
@@ -5691,7 +5727,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     let (other, other_kinds, other_chips, other_start, other_count) =
         other_column(st).unwrap_or_default();
     let other = fold_kinds(other, &other_kinds, &[], other_chips);
-    skin::set(ui, "settings-other-rows", skin::model(other));
+    skin::set_rows(ui, "settings-other-rows", other);
     skin::set(
         ui,
         "settings-other-bind-start",
@@ -5710,11 +5746,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     // The pause menu's own pages aren't the settings': no tab is theirs.
     let page = if from_pause_menu(st) { -1.0 } else { st.settings_page as f64 };
     skin::set(ui, "settings-page", Value::Number(page));
-    skin::set(
-        ui,
-        "settings-rows",
-        Value::Model(ModelRc::new(VecModel::from(rows))),
-    );
+    skin::set_rows(ui, "settings-rows", rows);
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
     skin::set(ui, "settings-help", Value::String(help.into()));
     skin::set(ui, "settings-preview", Value::Bool(previewing_shader(st)));

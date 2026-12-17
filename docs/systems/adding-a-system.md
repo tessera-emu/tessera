@@ -243,6 +243,9 @@ the Library skin:
   the system (see Wiring it into the app).
 - [ ] **Speed:** frames per second on desktop and on the Retroid (or the
   slowest device you have), in the pull request.
+- [ ] **Speed check:** the system's made-up game and its limit in
+  `crates/loader/tests/speed.rs`, which fails in CI when the system gets
+  much slower.
 - [ ] **Saves:** a battery save from each RetroArch core for the system
   comes in, and goes back out, without losing progress.
 - [ ] **CI:** the checks CI runs pass:
