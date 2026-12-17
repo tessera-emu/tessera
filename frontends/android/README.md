@@ -1,7 +1,7 @@
 # Android frontend (planned)
 
 The same Slint app as on desktop (see [the roadmap](../../docs/ROADMAP.md),
-Phase 3), in a thin Android shell. Proven in `prototypes/slint-android`;
+Phase 3), in a thin Android shell. Proven in a prototype first;
 results in [gui-evaluation.md](../../docs/gui-evaluation.md#android-spike).
 
 - A `cdylib` on `android-activity`, run by `TesseraActivity` (`java/`, a

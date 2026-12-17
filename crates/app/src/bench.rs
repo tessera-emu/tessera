@@ -623,9 +623,9 @@ mod tests {
     #[test]
     fn made_up_games_are_identified() {
         let gb = tessera_loader::identify("a.gb", rom("Amber 0", false)).unwrap();
-        assert_eq!((gb.system, gb.header_title.as_str()), ("Game Boy", "Amber 0"));
+        assert_eq!((gb.system.id, gb.header_title.as_str()), ("gb", "Amber 0"));
         let gbc = tessera_loader::identify("b.gbc", rom("Brave 2", true)).unwrap();
-        assert_eq!(gbc.system, "Game Boy Color");
+        assert_eq!(gbc.system.id, "gbc");
         assert!(tessera_loader::load("a.gb", rom("Amber 0", false)).is_ok());
     }
 

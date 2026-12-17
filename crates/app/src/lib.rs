@@ -22,7 +22,7 @@ use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use slint_interpreter::{ComponentInstance, Value};
 use tessera_core::InputState;
-use tessera_loader::SystemKind;
+use tessera_loader::{Core, GameSystem, SYSTEMS, SystemKind};
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
 use tessera_session::{
@@ -59,16 +59,16 @@ mod touch;
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource, Pad};
 pub use library::{DirFolders, FoundFile, GameFolders};
-/// The file extensions of every game Tessera opens, for file dialogs.
-pub use tessera_loader::extensions as game_extensions;
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
+pub use tessera_loader::extensions as game_extensions;
 pub use tessera_platform::AudioOutput;
 pub use tessera_session::Paths;
 
 use browse::Browse;
 use game_pass::GamePass;
-use library::{Entry, system_code, system_maker};
+use browse::Filter;
+use library::Entry;
 use pacing::FrameClock;
 use played::Played;
 
@@ -459,7 +459,7 @@ struct State {
     /// The platform's picker was asked for a saves folder, for this.
     awaiting_save_folder: Option<SaveDirection>,
     /// The RetroArch core the export row writes saves for.
-    export_core: tessera_gb::retroarch::Core,
+    export_core: &'static str,
     /// An import or export running on its own thread.
     transfer: Option<(SaveDirection, std::sync::mpsc::Receiver<Result<save_transfer::Report, String>>)>,
     /// What the last import or export did, for its row's help.
@@ -794,7 +794,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         want_folder: None,
         save_picker: platform.pick_save_folder,
         awaiting_save_folder: None,
-        export_core: tessera_gb::retroarch::Core::Gambatte,
+        export_core: Core::names()[0],
         transfer: None,
         transfer_result: None,
         window: platform.window,
@@ -1000,7 +1000,7 @@ fn select_last_played(st: &mut State, ui: &ComponentInstance) {
     let (keep, system) = last.unzip();
     refresh_library(st, ui, keep);
     st.system_item = system
-        .and_then(|system| system_cards(st).iter().position(|c| c.name == system))
+        .and_then(|system| system_cards(st).iter().position(|c| Some(c.system) == system))
         .unwrap_or(0);
 }
 
@@ -1447,12 +1447,12 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
         show_tv_home(st, ui);
     }
     players::show_players(st, ui);
-    let system = st.browse.system.clone().unwrap_or_default();
-    let detail = st.browse.system.as_deref().map_or(String::new(), |s| {
-        let n = st.entries.iter().filter(|e| e.system == s).count();
-        format!("{} · {}", system_maker(s), games_text(n))
+    let system = st.browse.system;
+    let detail = system.map_or(String::new(), |s| {
+        let n = st.entries.iter().filter(|e| e.system == system).count();
+        format!("{} · {}", s.maker, games_text(n))
     });
-    skin::set(ui, "library-system", Value::String(system.into()));
+    skin::set(ui, "library-system", Value::String(system.map_or("", |s| s.name).into()));
     skin::set(ui, "library-system-detail", Value::String(detail.into()));
     match st.screen {
         Screen::Settings if has_settings(ui) => {
@@ -1959,16 +1959,10 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         }
         Screen::Paused => paused_input(st, ui, &mut actions, &frame),
         Screen::Settings => {
-            // A folder the platform's picker added shows at once.
-            if current_page(st) == SettingsPage::Folders
-                && now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL
-            {
-                st.folders_checked = now;
-                if st.folders.changed() {
-                    st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
-                    st.folder_names = st.folders.names();
-                    show_settings(st, ui);
-                }
+            // A folder the platform's picker added shows at once, and so
+            // does the firmware found in it.
+            if current_page(st) == SettingsPage::Folders {
+                poll_library(st, ui, now);
             }
             settings_input(st, ui, &actions, &frame, now)
         }
@@ -2153,7 +2147,7 @@ fn library_input(
                     change_folder_row(st, FolderRow::AddGames);
                 }
             }
-            LibraryEvent::System(i) if i < st.browse.systems.len() => {
+            LibraryEvent::System(i) if i < st.browse.filters.len() => {
                 st.browse.filter = i;
                 refresh = true;
             }
@@ -2523,6 +2517,7 @@ fn toast_icon(text: &str) -> &'static str {
 
 /// Follow the library's scan, and look for changed folders now and then.
 fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
+    let on_folders = st.screen == Screen::Settings && current_page(st) == SettingsPage::Folders;
     if let Some(scan) = &st.scan {
         let (entries, done) = scan.poll();
         if done {
@@ -2542,46 +2537,53 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         if st.screen == Screen::TvHome {
             show_tv_home(st, ui);
         }
+        // A finished scan may have found firmware (Android copies it then).
+        if done && on_folders {
+            show_settings(st, ui);
+        }
     } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
         st.folders_checked = now;
         if st.folders.changed() {
             st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
             st.folder_names = st.folders.names();
+            if on_folders {
+                show_settings(st, ui);
+            }
         }
     }
 }
 
-/// How many games each filter choice holds (`browse.systems`), ignoring the
+/// How many games each filter choice holds (`browse.filters`), ignoring the
 /// search: for a sidebar's counts.
 fn filter_counts(st: &State) -> Vec<usize> {
     let in_view: Vec<&library::Entry> = st
         .entries
         .iter()
-        .filter(|e| st.browse.system.as_deref().is_none_or(|s| e.system == s))
+        .filter(|e| st.browse.system.is_none() || e.system == st.browse.system)
         .collect();
     st.browse
-        .systems
+        .filters
         .iter()
-        .map(|choice| match choice.as_str() {
-            browse::ALL => in_view.len(),
-            browse::RECENT => in_view
+        .map(|choice| match *choice {
+            Filter::All => in_view.len(),
+            Filter::Recent => in_view
                 .iter()
                 .filter(|e| st.played.last_played(&e.files_stem()).is_some())
                 .count(),
-            browse::FAVORITES => in_view
+            Filter::Favorites => in_view
                 .iter()
                 .filter(|e| st.played.is_favorite(&e.files_stem()))
                 .count(),
-            browse::OTHER => in_view.iter().filter(|e| e.system.is_empty()).count(),
-            system => in_view.iter().filter(|e| e.system == system).count(),
+            Filter::System(s) => in_view.iter().filter(|e| e.system == Some(s)).count(),
+            Filter::Other => in_view.iter().filter(|e| e.system.is_none()).count(),
         })
         .collect()
 }
 
-/// One system on the systems screen: its name, how many games, and the
+/// One system on the systems screen: how many games it has, and the
 /// stems of up to three of them played most recently.
 struct SystemCard {
-    name: &'static str,
+    system: &'static GameSystem,
     count: usize,
     recent: Vec<String>,
     last: u64,
@@ -2593,9 +2595,8 @@ fn maker_tabs(st: &State) -> Vec<String> {
     let mut makers: Vec<String> = st
         .entries
         .iter()
-        .map(|e| system_maker(e.system))
-        .filter(|m| !m.is_empty())
-        .map(String::from)
+        .filter_map(|e| e.system)
+        .map(|s| s.maker.to_string())
         .collect();
     makers.sort();
     makers.dedup();
@@ -2610,12 +2611,15 @@ fn maker_tabs(st: &State) -> Vec<String> {
 /// played ones, the last played first.
 fn system_cards(st: &State) -> Vec<SystemCard> {
     let mut cards: Vec<SystemCard> = Vec::new();
-    for e in st.entries.iter().filter(|e| !e.system.is_empty()) {
-        let at = match cards.iter().position(|c| c.name == e.system) {
+    for e in &st.entries {
+        let Some(system) = e.system else {
+            continue;
+        };
+        let at = match cards.iter().position(|c| c.system == system) {
             Some(at) => at,
             None => {
                 cards.push(SystemCard {
-                    name: e.system,
+                    system,
                     count: 0,
                     recent: Vec::new(),
                     last: 0,
@@ -2642,10 +2646,10 @@ fn system_cards(st: &State) -> Vec<SystemCard> {
             cards.retain(|c| c.last > 0);
             cards.sort_by_key(|c| std::cmp::Reverse(c.last));
         }
-        Some(browse::ALL) | None => cards.sort_by_key(|c| c.name),
+        Some(browse::ALL) | None => cards.sort_by_key(|c| c.system.name),
         Some(maker) => {
-            cards.retain(|c| system_maker(c.name) == maker);
-            cards.sort_by_key(|c| c.name);
+            cards.retain(|c| c.system.maker == maker);
+            cards.sort_by_key(|c| c.system.name);
         }
     }
     cards
@@ -2665,14 +2669,14 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
                 .map(|s| Value::Image(pictures.get(s).cloned().unwrap_or_default()))
                 .collect();
             Value::Struct(slint_interpreter::Struct::from_iter([
-                ("name".to_string(), Value::String(c.name.into())),
+                ("name".to_string(), Value::String(c.system.name.into())),
                 (
                     "code".to_string(),
-                    Value::String(system_code(c.name).into()),
+                    Value::String(c.system.code.into()),
                 ),
                 (
                     "maker".to_string(),
-                    Value::String(system_maker(c.name).into()),
+                    Value::String(c.system.maker.into()),
                 ),
                 (
                     "count".to_string(),
@@ -2708,7 +2712,7 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
     ),
 ];
 
-/// Theme.system-icons: an icon for each of [`library::SYSTEMS`], in its
+/// Theme.system-icons: an icon for each of [`SYSTEMS`], in its
 /// order. A skin in a folder can bring its own as `systems/<folder>.svg`;
 /// a system with neither is an empty image (the skin shows its code).
 fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
@@ -2718,14 +2722,14 @@ fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
         }
         _ => None,
     };
-    let icons = library::SYSTEMS
+    let icons = SYSTEMS
         .iter()
         .map(|s| {
             let own = own
                 .as_ref()
-                .and_then(|d| slint::Image::load_from_path(&d.join(format!("{}.svg", s.3))).ok());
+                .and_then(|d| slint::Image::load_from_path(&d.join(format!("{}.svg", s.id))).ok());
             let built_in = || {
-                let (_, console, pad) = SYSTEM_ICONS.iter().find(|i| i.0 == s.3)?;
+                let (_, console, pad) = SYSTEM_ICONS.iter().find(|i| i.0 == s.id)?;
                 let svg = match set {
                     tessera_session::SystemIcons::Consoles => console,
                     tessera_session::SystemIcons::Controllers => pad,
@@ -2769,7 +2773,7 @@ fn show_systems_screen(st: &mut State, ui: &ComponentInstance) {
 /// No system has games (the library is empty, or still being read): the
 /// library's own screen says what to do then.
 fn no_systems(st: &State) -> bool {
-    system_cards(st).is_empty() && st.entries.iter().all(|e| e.system.is_empty())
+    system_cards(st).is_empty() && st.entries.iter().all(|e| e.system.is_none())
 }
 
 /// Show one system's games.
@@ -2778,16 +2782,16 @@ fn open_system(st: &mut State, ui: &ComponentInstance, i: usize) {
         return;
     };
     st.system_item = i;
-    st.browse.system = Some(card.name.to_string());
+    st.browse.system = Some(card.system);
     st.browse.filter = 0;
     st.browse.query.clear();
     st.selected = 0;
     st.screen = Screen::Library;
-    skin::set(ui, "library-system", Value::String(card.name.into()));
+    skin::set(ui, "library-system", Value::String(card.system.name.into()));
     skin::set(
         ui,
         "library-system-detail",
-        Value::String(format!("{} · {}", system_maker(card.name), games_text(card.count)).into()),
+        Value::String(format!("{} · {}", card.system.maker, games_text(card.count)).into()),
     );
     refresh_library(st, ui, None);
 }
@@ -2887,8 +2891,7 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
     let scope = st
         .browse
         .system
-        .clone()
-        .unwrap_or_else(|| "All systems".into());
+        .map_or("All systems", |s| s.name);
     skin::set(ui, "search-scope", Value::String(scope.into()));
     // No key has focus while a result does. The row shows the result in
     // focus, scrolling once it passes the last card.
@@ -2918,25 +2921,25 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             0
         };
     if step != 0 {
-        let mut scopes: Vec<Option<String>> = vec![None];
+        let mut scopes: Vec<Option<&'static GameSystem>> = vec![None];
         scopes.extend(
-            library::SYSTEMS
-                .iter()
-                .filter(|s| st.entries.iter().any(|e| e.system == s.0))
-                .map(|s| Some(s.0.to_string())),
+            SYSTEMS
+                .into_iter()
+                .map(Some)
+                .filter(|s| st.entries.iter().any(|e| e.system == *s)),
         );
         let at = scopes
             .iter()
             .position(|s| *s == st.browse.system)
             .unwrap_or(0) as isize;
         let next = (at + step).rem_euclid(scopes.len() as isize) as usize;
-        st.browse.system = scopes[next].clone();
+        st.browse.system = scopes[next];
         st.browse.filter = 0;
         st.selected = 0;
         skin::set(
             ui,
             "library-system",
-            Value::String(st.browse.system.clone().unwrap_or_default().into()),
+            Value::String(st.browse.system.map_or("", |s| s.name).into()),
         );
         show_search(st, ui);
     }
@@ -3339,8 +3342,8 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
             let detail = tv_meta(when, saved, now);
             skin::game(
                 &e.title,
-                e.system,
-                e.id.as_ref().is_some_and(|id| id.color),
+                e.system_name(),
+                e.in_color(),
                 thumb,
                 &monogram(&e.title),
                 &detail,
@@ -4884,7 +4887,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::AddGames => (
             "Add a game folder".into(),
             String::new(),
-            "Pick a folder with games in it. Folders inside it are searched too.".into(),
+            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios.".into(),
         ),
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
@@ -4974,11 +4977,11 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         }
         FolderRow::ExportCore => (
             "RetroArch core".into(),
-            st.export_core.name().into(),
+            st.export_core.into(),
             "The core Export writes saves for. Each keeps a game's clock its own way, so pick the one you play with.".into(),
         ),
         FolderRow::ExportSaves => {
-            let core = st.export_core.name();
+            let core = st.export_core;
             let help = match &st.transfer_result {
                 Some((SaveDirection::Export, result)) => result.clone(),
                 _ => format!("Pick the folder RetroArch keeps {core}'s saves in (saves/{core}). Each save is written there as <game>.srm, with .rtc for a clock."),
@@ -5014,10 +5017,10 @@ fn transfer_value(st: &State, dir: SaveDirection) -> String {
 
 /// Step the core the export row writes saves for.
 fn step_export_core(st: &mut State, forward: bool) {
-    use tessera_gb::retroarch::Core;
-    let n = Core::ALL.len();
-    let i = Core::ALL.iter().position(|c| *c == st.export_core).unwrap_or(0);
-    st.export_core = Core::ALL[if forward { (i + 1) % n } else { (i + n - 1) % n }];
+    let cores = Core::names();
+    let n = cores.len();
+    let i = cores.iter().position(|c| *c == st.export_core).unwrap_or(0);
+    st.export_core = cores[if forward { (i + 1) % n } else { (i + n - 1) % n }];
     if matches!(&st.transfer_result, Some((SaveDirection::Export, _))) {
         st.transfer_result = None;
     }
@@ -6254,6 +6257,12 @@ fn settings_input(
             }
             SettingsEvent::Back => {
                 st.screen = st.settings_from;
+                // The library may have changed on the Folders page.
+                match st.screen {
+                    Screen::TvHome => show_tv_home_screen(st, ui),
+                    Screen::Systems => show_systems_screen(st, ui),
+                    _ => {}
+                }
                 return;
             }
             SettingsEvent::Page(_) if from_pause_menu(st) => {}
@@ -6814,8 +6823,8 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
             let thumb = pictures.get(&stem).cloned().unwrap_or_default();
             skin::game(
                 &e.title,
-                e.system,
-                e.id.as_ref().is_some_and(|id| id.color),
+                e.system_name(),
+                e.in_color(),
                 thumb,
                 &monogram(&e.title),
                 "",
@@ -6834,7 +6843,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         .browse
         .shown
         .iter()
-        .any(|&i| st.entries[i].id.as_ref().is_some_and(|id| id.color));
+        .any(|&i| st.entries[i].in_color());
     skin::set_if_changed(ui, "games-in-color", Value::Bool(in_color));
     let counts: Vec<Value> = filter_counts(st)
         .into_iter()
@@ -6859,7 +6868,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
     let can_add = folders.can_add() || st.entries.is_empty() && can_add_game_folder(st);
     skin::set(ui, "can-add-folders", Value::Bool(can_add));
     skin::set(ui, "can-open-files", Value::Bool(st.pick_file.is_some()));
-    skin::set(ui, "systems", skin::strings(&st.browse.systems));
+    skin::set(ui, "systems", skin::strings(&st.browse.filters.iter().map(|f| f.name().to_string()).collect::<Vec<_>>()));
     // B goes back to the systems (or the TV home) only when there are some.
     skin::set(ui, "library-back", Value::Bool(!no_systems(st)));
     skin::set(ui, "system-filter", Value::Number(st.browse.filter as f64));

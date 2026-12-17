@@ -13,6 +13,7 @@ mod bus;
 pub mod cartridge;
 mod palette;
 mod ppu;
+pub mod retroarch;
 
 pub use cartridge::{Cartridge, CartridgeError, Header, Mirroring, Region};
 
@@ -175,16 +176,6 @@ impl Nes {
             .copy_from_slice(&src.pixels[start..start + len]);
     }
 
-    /// The console's Reset button, which the [`System`] trait doesn't
-    /// have: the CPU restarts at the reset vector, the PPU and APU go
-    /// quiet, and RAM keeps what it had. Some test ROMs ask for it.
-    pub fn soft_reset(&mut self) {
-        self.bus.write8(0x2000, 0);
-        self.bus.write8(0x2001, 0);
-        self.bus.apu.reset();
-        self.cpu.reset(&mut self.bus);
-    }
-
     fn power_on(&mut self) {
         self.bus.ram = [0; 0x800];
         self.bus.ppu = ppu::Ppu::new();
@@ -264,6 +255,36 @@ impl System for Nes {
 
     fn reset(&mut self) {
         self.power_on();
+    }
+
+    /// The CPU restarts at the reset vector, the PPU and APU go quiet, and
+    /// RAM keeps what it had. Some test ROMs ask for it.
+    fn soft_reset(&mut self) {
+        self.bus.write8(0x2000, 0);
+        self.bus.write8(0x2001, 0);
+        self.bus.apu.reset();
+        self.cpu.reset(&mut self.bus);
+    }
+
+    fn diagnostics(&self) -> Vec<String> {
+        let cart = &self.bus.cart;
+        let h = &cart.header;
+        vec![
+            format!(
+                "cart: mapper {} ({}), {} KiB PRG, {} KiB CHR{}, {:?} mirroring{}",
+                h.mapper,
+                cart.mapper_name(),
+                h.prg_rom / 1024,
+                h.chr_rom.max(h.chr_ram) / 1024,
+                if h.chr_rom == 0 { " RAM" } else { "" },
+                h.mirroring,
+                if h.battery { ", battery" } else { "" }
+            ),
+            match self.cpu_error() {
+                Some(e) => format!("CPU JAMMED: {e:?}"),
+                None => "CPU still running".into(),
+            },
+        ]
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {

@@ -116,8 +116,8 @@ and open issues are in [gui-evaluation.md](gui-evaluation.md).
 - `crates/gpu`: becomes the owner of the Vulkan device (created with
   `ash`, handed to wgpu and Slint) and, later, home of the raw Vulkan
   renderers. The ash presenter is retired; wgpu presents.
-- The prototypes stay until the Game Boy is finished (through Phase 5),
-  then are deleted; their findings stay in
+- The prototypes stayed until the Game Boy was finished (through Phase 5),
+  then were deleted (2026-12-16); their findings stay in
   [gui-evaluation.md](gui-evaluation.md).
 
 Milestones run in order. Each ends with something that runs on desktop
@@ -138,7 +138,7 @@ production structure.
 - [x] Android lifecycle: background/resume keeps the game (paused), activity restarts stop what they started, battery saves and auto-state written on pause
 - [x] Android basics: immersive full screen, keyboard kept hidden, 16 KB page-size support
 - [x] Skin contract v1: the properties, callbacks and structs a skin gets, versioned, documented ([skins.md](skins.md)), and checked when a skin loads (missing or extra names reported, not crashed on)
-- [x] CI: build the Android APK (uploaded as an artifact) and the desktop app on every PR. The `--exclude` workarounds for the prototypes go with them (start of Phase 6)
+- [x] CI: build the Android APK (uploaded as an artifact) and the desktop app on every PR. The `--exclude` workarounds for the prototypes went with them
 
 **Done when:** a game picked from a hard-coded folder plays with sound
 and controller input on desktop and on the Android test device, through
@@ -204,7 +204,7 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [x] Settings › About: the version and the commit it was built from, when, the license, where the source is, and the fonts; the version also sits in a corner of the TV home (2026-12-12)
 - [x] System icons: each system drawn as its console or its controller (General › System icons), on the systems screen, Settings › Systems and the Library skin's sidebar; one-color SVGs by ES-DE folder name in `crates/app/systems`, drawn for 12 systems so far; a folder skin can bring its own (2026-12-11)
 
-Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code goes with `prototypes/` at the start of Phase 6.
+Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code and `prototypes/` are gone (2026-12-16).
 
 ### 3.7 Couch mode and TV
 
@@ -374,10 +374,10 @@ beside them). Tessera follows those names, ES-DE's own spellings only (no
 personal variants such as `x360`): people with their own names rename to
 ES-DE's.
 
-- [ ] Each system in `SYSTEMS` (library.rs) carries its ES-DE folder names (Game Boy `gb`, Game Boy Color `gbc`; Mega Drive `megadrive`, `genesis`, `megadrivejp`), added as each system lands
-- [ ] A game's folder name settles its system when its header doesn't (disc images, `.bin`, ambiguous dumps); the header wins where it's reliable, as for the Game Boy, and any layout still works
-- [ ] A picked folder holding ES-DE system folders is one library with known systems, at first run and in Settings › Folders
-- [ ] A `bios` folder beside the system folders is a BIOS folder without being added
+- [x] Each system in `SYSTEMS` (the loader's systems.rs) carries its ES-DE folder names (Game Boy `gb`, Game Boy Color `gbc`; Mega Drive `megadrive`, `genesis`, `megadrivejp`), added as each system lands
+- [ ] A game's folder name settles its system when its header doesn't (disc images, `.bin`, ambiguous dumps); the header wins where it's reliable, as for the Game Boy, and any layout still works. Done for zips, at any depth in a system's folder; the extensions several systems share (`.bin`, discs) come with the first system that has them
+- [x] A picked folder holding ES-DE system folders is one library with known systems, at first run and in Settings › Folders
+- [x] A `bios` folder beside the system folders is a BIOS folder without being added: read where it is on desktop, its firmware copied to Tessera's own on Android
 
 **Exit criteria:** an ES-DE ROMs folder (the Retroid's, after renaming to
 ES-DE's names) opens as a library with every game on the right system and
@@ -447,8 +447,12 @@ which is what makes 3D games sharp; pixel-art upscaling (3.5) still applies
 to 2D systems. It belongs in each GPU renderer from the start, not added
 later (see the research above).
 
-First, with the Game Boy finished: delete `prototypes/` and the old SDL3 +
-ash frontend code, and drop CI's `--exclude` lists for them.
+The groundwork, needed whichever system comes first (2026-12-16):
+
+- [x] Shared code free of Game Boy assumptions: systems known by id instead of by name; their folders, file types and RetroArch cores in the loader; a soft reset in the `System` trait (found by the NES experiment, PR #48)
+- [x] The ES-DE folder layout (above), apart from the extensions systems share
+- [x] `prototypes/` and the old SDL3 + ash frontend code deleted, with CI's `--exclude` lists for them
+- [ ] The default for aspect correction, with the first system whose pixels aren't square
 
 1. **NES** (6502): proves the multi-system library and settings UX
 2. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas

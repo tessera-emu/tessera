@@ -107,8 +107,8 @@ after a core:
 
 ### Export
 
-Export writes each Tessera save, as the core given keeps it, into the folder
-given. Point it at the core's own folder, such as `saves/Gambatte`, when
+Export writes each Tessera save of the games the given core plays, as that
+core keeps it, into the folder given. Point it at the core's own folder, such as `saves/Gambatte`, when
 RetroArch sorts saves by core.
 
 ## What each core does with the clock

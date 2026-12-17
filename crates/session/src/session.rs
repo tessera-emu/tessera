@@ -543,7 +543,7 @@ impl Session {
         if self.movie_blocks("reset") {
             return;
         }
-        self.system.reset();
+        self.system.soft_reset();
         self.rewind.clear();
         self.notify("Reset");
     }
@@ -1063,10 +1063,14 @@ pub fn find_bios(bios: &tessera_core::BiosFile, system_id: &str, roots: &[PathBu
         .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && (bios.size == 0 || m.len() == bios.size as u64)))
 }
 
-/// The firmware folders a session searches: the config's, then Tessera's own.
+/// The firmware folders a session searches: the config's, then Tessera's own,
+/// then a `bios` folder in a game folder, where ES-DE has it beside the
+/// systems'.
 pub fn bios_roots(config: &Config, paths: &Paths) -> Vec<PathBuf> {
     let mut roots = config.paths.bios.clone();
     roots.push(paths.bios.clone());
+    let names = ["bios", "BIOS", "Bios"];
+    roots.extend(config.paths.roms.iter().filter_map(|r| names.iter().map(|n| r.join(n)).find(|p| p.is_dir())));
     roots
 }
 

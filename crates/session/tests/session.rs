@@ -237,14 +237,22 @@ fn boot_rom_is_found_in_an_existing_collection() {
     std::fs::create_dir_all(library.join("Nintendo - Gameboy")).unwrap();
     std::fs::write(library.join("Nintendo - Gameboy/gb_bios.bin"), boot).unwrap();
 
-    let mut cfg = no_resume();
-    cfg.paths.bios = vec![library];
-    let mut s = open(dir.path(), cfg);
-    let mut audio = NullAudio::default();
-    run_frames(&mut s, &mut audio, 2);
-    let mut b = [0u8];
-    assert!(s.system().read_memory("wram", 0, &mut b));
-    assert_eq!(b[0], 0x42, "the boot ROM from the collection ran");
+    // The folder picked for firmware, and one with a bios folder beside the
+    // games, as ES-DE has it.
+    let picked = |cfg: &mut Config| cfg.paths.bios = vec![library.clone()];
+    let beside = |cfg: &mut Config| cfg.paths.roms = vec![dir.path().join("roms")];
+    std::fs::create_dir_all(dir.path().join("roms/BIOS/gb")).unwrap();
+    std::fs::copy(library.join("Nintendo - Gameboy/gb_bios.bin"), dir.path().join("roms/BIOS/gb/dmg_boot.bin")).unwrap();
+    for (set, from) in [(&picked as &dyn Fn(&mut Config), "the collection"), (&beside, "the games' bios folder")] {
+        let mut cfg = no_resume();
+        set(&mut cfg);
+        let mut s = open(dir.path(), cfg);
+        let mut audio = NullAudio::default();
+        run_frames(&mut s, &mut audio, 2);
+        let mut b = [0u8];
+        assert!(s.system().read_memory("wram", 0, &mut b));
+        assert_eq!(b[0], 0x42, "the boot ROM from {from} ran");
+    }
 }
 
 #[test]

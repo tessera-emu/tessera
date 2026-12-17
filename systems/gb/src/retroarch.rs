@@ -7,6 +7,8 @@
 //! a [`Cartridge`], so the clock arrives in Tessera's terms and catches up
 //! on the time since it was saved, as loading a save does.
 
+use tessera_core::CoreSave;
+
 use crate::cartridge::{Cartridge, Clock};
 
 /// RetroArch's Game Boy cores.
@@ -38,11 +40,6 @@ impl Core {
         }
     }
 
-    /// The core named `name`, in any case.
-    pub fn from_name(name: &str) -> Option<Core> {
-        Core::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(name.trim()))
-    }
-
     /// The cores whose clock file is `size` bytes long.
     pub fn by_clock_size(size: usize) -> &'static [Core] {
         match size {
@@ -52,18 +49,6 @@ impl Core {
             _ => &[],
         }
     }
-}
-
-/// A game's save as RetroArch keeps it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CoreSave {
-    /// `<game>.srm`: the cartridge's RAM.
-    pub srm: Vec<u8>,
-    /// `<game>.rtc`: the clock, for carts with one the core keeps.
-    pub rtc: Option<Vec<u8>>,
-    /// When the files were written (UNIX seconds), if known: when the
-    /// clock held what Gearboy's file says.
-    pub written: Option<u64>,
 }
 
 /// Tessera's `.sav` for the game in `rom`, as `core` keeps it. Also says

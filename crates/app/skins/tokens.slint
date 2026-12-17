@@ -115,7 +115,7 @@ export global Theme {
     // A system's short code and maker, by the name the library gives it (the
     // same table as SYSTEMS in library.rs); an unknown system keeps its name.
     public pure function system-code(name: string) -> string {
-        name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name
+        name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name == "NES" ? "NES" : name
     }
     public pure function system-maker(name: string) -> string {
         name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES" ? "Nintendo" : ""

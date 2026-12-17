@@ -178,6 +178,10 @@ impl System for Linked {
         self.over = [0; 2];
     }
 
+    fn diagnostics(&self) -> Vec<String> {
+        self.machines.iter().flat_map(System::diagnostics).collect()
+    }
+
     fn machine(&self, i: usize) -> Option<&dyn System> {
         self.machines.get(i).map(|m| m as &dyn System)
     }

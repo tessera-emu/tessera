@@ -6,8 +6,9 @@
 //! cartridge clock, named after the game's file (inside its zip, if it's
 //! in one), as Tessera names its `.sav`. With "Sort saves into folders by
 //! core name" on, as it is by default, they're in a folder per core:
-//! `saves/Gambatte/`. What each core does with the clock is in
-//! [`tessera_gb::retroarch`].
+//! `saves/Gambatte/`. Each system converts between its cores' saves
+//! and Tessera's ([`Core`]); what the Game Boy's do with the clock is in
+//! `tessera_gb::retroarch`.
 
 use std::collections::HashMap;
 use std::io::{self, Read};
@@ -15,7 +16,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use tessera_gb::retroarch::{self, Core, CoreSave};
+use tessera_core::CoreSave;
+use tessera_loader::{Core, SystemKind};
 use tessera_session::storage::{GameFiles, replace_save, write_atomic};
 
 use crate::Paths;
@@ -107,9 +109,10 @@ impl SaveFolder for DirSaveFolder {
 /// How to import or export.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Options {
-    /// The core the saves are for: required for export; for import, only
-    /// when neither the folder's name nor the clock file's size tells.
-    pub core: Option<Core>,
+    /// The core the saves are for, by name ([`Core::names`]): required for
+    /// export; for import, only when neither the folder's name nor the clock
+    /// file's size tells.
+    pub core: Option<&'static str>,
     /// Import: replace Tessera saves newer than RetroArch's.
     pub replace_newer: bool,
     /// Say what would be done, and do nothing.
@@ -149,11 +152,13 @@ Usage:
   tessera import-saves <RetroArch saves folder> [--core <core>] [--replace-newer] [--dry-run]
   tessera export-saves <folder> --core <core> [--dry-run]
 
-Cores: Gambatte, SameBoy, mGBA, Gearboy. Import finds the core from each
-save's folder (RetroArch sorts saves into a folder per core) or its clock
-file; --core is needed only when neither tells. Import never replaces a
-Tessera save that's newer than RetroArch's unless --replace-newer is given,
-and keeps the one it replaces as <game>.sav.bak.";
+Cores: Gambatte, SameBoy, mGBA, Gearboy (Game Boy); FCEUmm, Nestopia,
+Mesen, QuickNES (NES). Export writes the saves of the games the core
+plays. Import finds the core from each save's folder (RetroArch sorts saves
+into a folder per core) or its clock file; --core is needed only when
+neither tells. Import never replaces a Tessera save that's newer than
+RetroArch's unless --replace-newer is given, and keeps the one it replaces
+as <game>.sav.bak.";
 
 /// Read the arguments after the command's name: the folder, and how.
 pub fn parse(args: &[String]) -> Result<(PathBuf, Options)> {
@@ -164,7 +169,7 @@ pub fn parse(args: &[String]) -> Result<(PathBuf, Options)> {
         match arg.as_str() {
             "--core" => {
                 let name = args.next().context("--core needs a core's name")?;
-                opts.core = Some(Core::from_name(name).with_context(|| format!("no core called {name}"))?);
+                opts.core = Some(Core::named(name).with_context(|| format!("no core called {name}"))?);
             }
             "--replace-newer" => opts.replace_newer = true,
             "--dry-run" => opts.dry_run = true,
@@ -244,10 +249,12 @@ impl Library {
     }
 }
 
-/// The game's own data, out of its zip if it's in one.
-fn rom(folders: &dyn GameFolders, game: &Entry) -> Result<Vec<u8>> {
+/// The game's own data, out of its zip if it's in one, and what plays it.
+fn rom(folders: &dyn GameFolders, game: &Entry) -> Result<(SystemKind, Vec<u8>)> {
     let data = folders.read(&game.location).with_context(|| format!("reading {}", game.location))?;
-    Ok(tessera_loader::unpack(&game.name, data).map_err(|e| anyhow::anyhow!("{}: {e}", game.name))?.data)
+    let file = tessera_loader::unpack(&game.name, data).map_err(|e| anyhow::anyhow!("{}: {e}", game.name))?;
+    let kind = SystemKind::from_file_name(&file.name).with_context(|| format!("{} isn't a game", file.name))?;
+    Ok((kind, file.data))
 }
 
 /// RetroArch's file, uncompressed if "Save file compression" was on.
@@ -292,25 +299,19 @@ fn split_name(name: &str) -> (&str, String) {
     }
 }
 
-/// RetroArch's NES cores, by the folders they sort saves into. Their `.srm`
-/// is the cartridge RAM as it is, like Tessera's `.sav`.
-const NES_CORES: [&str; 4] = ["FCEUmm", "Nestopia", "Mesen", "QuickNES"];
-
 /// Bring RetroArch's saves in `from` (`.srm` files in it, and in its
 /// folders named after a core) into Tessera's saves folder.
 pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, opts: &Options, now: u64) -> Result<Report> {
     let mut library = Library::list(folders, paths);
     let mut names = library.by_name();
     let files = from.list().with_context(|| format!("reading {}", from.name()))?;
-    let own_core = Core::from_name(from.name().rsplit(['/', '\\', ':']).next().unwrap_or_default());
-    let mut srms: Vec<(&SaveFile, Option<Core>)> = files
+    let own_core = Core::named(from.name().rsplit(['/', '\\', ':']).next().unwrap_or_default());
+    let mut srms: Vec<(&SaveFile, Option<&str>)> = files
         .iter()
         .filter(|f| split_name(&f.name).1 == "srm")
         .filter_map(|f| match f.folder.as_str() {
             "" => Some((f, own_core)),
-            folder => Core::from_name(folder)
-                .map(|core| (f, Some(core)))
-                .or_else(|| NES_CORES.iter().any(|c| c.eq_ignore_ascii_case(folder)).then_some((f, None))),
+            folder => Core::named(folder).map(|core| (f, Some(core))),
         })
         .collect();
     srms.sort_by(|a, b| (&a.0.folder, &a.0.name).cmp(&(&b.0.folder, &b.0.name)));
@@ -332,29 +333,24 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
         let result = (|| -> Result<(String, bool)> {
             let srm = read_retroarch(from, srm_file)?;
             let rtc = rtc_file.map(|f| read_retroarch(from, f)).transpose()?;
-            let (sav, notes, core_name) = if game.system == "NES" {
-                // The NES cores keep the cartridge RAM as it is, as Tessera does.
-                (srm, Vec::new(), "as it is")
-            } else {
+            let (kind, rom) = rom(folders, game)?;
             let core = match (folder_core.or(opts.core), &rtc) {
-                (Some(core), _) => core,
-                // Without a clock file, the save is the RAM whichever core.
-                (None, None) => Core::Gambatte,
-                (None, Some(rtc)) => match Core::by_clock_size(rtc.len()) {
-                    [core] => *core,
-                    [] => bail!("its clock file is {} bytes, not one a Game Boy core writes", rtc.len()),
-                    cores => bail!(
+                (Some(name), _) => kind.core(name).with_context(|| format!("{name} doesn't play {} games", kind.label()))?,
+                // Without a clock file, the save is the same whichever core.
+                (None, None) => *kind.cores().first().with_context(|| format!("{} saves can't be imported yet", kind.label()))?,
+                (None, Some(rtc)) => match kind.cores_by_clock_size(rtc.len())[..] {
+                    [core] => core,
+                    [] => bail!("its clock file is {} bytes, not one a {} core writes", rtc.len(), kind.label()),
+                    ref cores => bail!(
                         "its clock file could be {}'s; say which core it's for",
                         cores.iter().map(|c| c.name()).collect::<Vec<_>>().join(" or ")
                     ),
                 },
             };
-            let (sav, notes) = retroarch::import(rom(folders, game)?, &CoreSave { srm, rtc, written: rtc_file.or(Some(srm_file)).map(|f| f.modified).filter(|t| *t > 0) }, core, now).map_err(anyhow::Error::msg)?;
-            (sav, notes, core.name())
-            };
+            let (sav, notes) = core.import(rom, &CoreSave { srm, rtc, written: rtc_file.or(Some(srm_file)).map(|f| f.modified).filter(|t| *t > 0) }, now).map_err(anyhow::Error::msg)?;
             let files = GameFiles { stem: game_stem };
             let target = files.battery(paths);
-            let mut line = format!("{shown} ({core_name}) → {}", target.display());
+            let mut line = format!("{shown} ({}) → {}", core.name(), target.display());
             if target.exists() {
                 if secs(std::fs::metadata(&target).and_then(|m| m.modified())) > srm_file.modified && !opts.replace_newer {
                     return Ok((format!("kept {}: it's newer than {shown}", target.display()), false));
@@ -390,7 +386,8 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
     Ok(report)
 }
 
-/// Write Tessera's saves into `to` as `opts.core` keeps them.
+/// Write Tessera's saves of the games `opts.core` plays into `to`, as it
+/// keeps them.
 pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opts: &Options, now: u64) -> Result<Report> {
     let core = opts.core.context("which core?")?;
     let mut library = Library::list(folders, paths);
@@ -409,14 +406,14 @@ pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opt
             report.lines.push(format!("skipped {stem}.sav: its game isn't in the library (it's needed to read the save)"));
             continue;
         };
-        let result = (|| -> Result<String> {
-            let sav = std::fs::read(&sav_path)?;
-            let (save, notes) = if game.system == "NES" {
-                // The NES cores keep the cartridge RAM as it is, as Tessera does.
-                (retroarch::CoreSave { srm: sav, rtc: None, written: None }, Vec::new())
-            } else {
-                retroarch::export(rom(folders, game)?, &sav, core, now).map_err(anyhow::Error::msg)?
+        let result = (|| -> Result<Option<String>> {
+            let (kind, rom) = rom(folders, game)?;
+            // Another system's game: not for this core's folder.
+            let Some(core) = kind.core(core) else {
+                return Ok(None);
             };
+            let sav = std::fs::read(&sav_path)?;
+            let (save, notes) = core.export(rom, &sav, now).map_err(anyhow::Error::msg)?;
             let srm = format!("{stem}.srm");
             let mut line = format!("{stem}.sav → {}", srm);
             if !opts.dry_run {
@@ -431,10 +428,11 @@ pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opt
             for note in notes {
                 line.push_str(&format!("; {note}"));
             }
-            Ok(line)
+            Ok(Some(line))
         })();
         match result {
-            Ok(line) => {
+            Ok(None) => {}
+            Ok(Some(line)) => {
                 report.moved += 1;
                 report.lines.push(line);
             }
@@ -445,7 +443,7 @@ pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opt
         }
     }
     if report.lines.is_empty() {
-        report.lines.push(format!("no saves in {}", paths.saves.display()));
+        report.lines.push(format!("no saves for {core} in {}", paths.saves.display()));
     }
     Ok(report)
 }
@@ -508,8 +506,8 @@ mod tests {
     #[test]
     fn parses_the_arguments() {
         let (folder, o) = parse(&args("saves --core mgba --dry-run")).unwrap();
-        assert_eq!((folder, o.core, o.replace_newer, o.dry_run), (PathBuf::from("saves"), Some(Core::Mgba), false, true));
-        assert!(parse(&args("--core nes saves")).is_err());
+        assert_eq!((folder, o.core, o.replace_newer, o.dry_run), (PathBuf::from("saves"), Some("mGBA"), false, true));
+        assert!(parse(&args("--core nope saves")).is_err());
         assert!(parse(&args("a b")).is_err());
         assert!(parse(&args("--dry-run")).is_err());
     }
@@ -596,7 +594,7 @@ mod tests {
         write_atomic(&ours, &sav).unwrap();
 
         std::fs::create_dir_all(s.retroarch.join("mGBA")).unwrap();
-        let out = Options { core: Some(Core::Mgba), ..Options::default() };
+        let out = Options { core: Some("mGBA"), ..Options::default() };
         let report = export(&folders, &s.paths, &DirSaveFolder(s.retroarch.join("mGBA")), &out, NOW).unwrap().lines;
         assert_eq!(report.len(), 1, "{report:?}");
         assert!(report[0].ends_with("and .rtc"), "{report:?}");
@@ -682,9 +680,16 @@ mod tests {
 
         let out = s.retroarch.join("out");
         std::fs::create_dir_all(&out).unwrap();
-        let opts = Options { core: Some(Core::Gambatte), ..Options::default() };
+        let opts = Options { core: Some("Nestopia"), ..Options::default() };
         let report = export(&folders, &s.paths, &DirSaveFolder(out.clone()), &opts, NOW).unwrap();
         assert_eq!(std::fs::read(out.join("Quest (USA).srm")).unwrap(), vec![9; 0x2000], "{report:?}");
+
+        // A Game Boy core doesn't play it.
+        std::fs::remove_file(out.join("Quest (USA).srm")).unwrap();
+        let opts = Options { core: Some("Gambatte"), ..opts };
+        let report = export(&folders, &s.paths, &DirSaveFolder(out.clone()), &opts, NOW).unwrap();
+        assert_eq!(report.moved, 0, "{report:?}");
+        assert!(!out.join("Quest (USA).srm").exists());
     }
 
     /// Make `path` an hour older than now.
@@ -713,7 +718,7 @@ mod tests {
         assert!(report[1].contains("no game called Tetris"), "{report:?}");
 
         // A dry run says what it would do and writes nothing.
-        let opts = Options { core: Some(Core::Gearboy), dry_run: true, ..opts };
+        let opts = Options { core: Some("Gearboy"), dry_run: true, ..opts };
         let report = import(&folders, &s.paths, &from, &opts, NOW).unwrap().lines;
         assert!(report[0].contains("(Gearboy)"), "{report:?}");
         assert!(!s.paths.saves.join("Pokemon Crystal (USA).sav").exists());

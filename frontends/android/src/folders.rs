@@ -52,14 +52,17 @@ impl GameFolders for SafFolders {
         let depth = tessera_app::library::DEPTH as i32;
         // Folders another system's games go in, as `folder_key` has them.
         let skip = tessera_app::library::OTHER_SYSTEMS.join("\n");
+        let systems: Vec<&str> = tessera_app::library::system_folders().collect();
+        let systems = systems.join("\n");
         let text = self.with_activity("listFiles", |env, activity| {
             let skip = env.new_string(&skip)?;
+            let systems = env.new_string(&systems)?;
             let s = env
                 .call_method(
                     activity,
                     jni_str!("listFiles"),
-                    jni_sig!("(ILjava/lang/String;)Ljava/lang/String;"),
-                    &[JValue::Int(depth), JValue::Object(&skip)],
+                    jni_sig!("(ILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+                    &[JValue::Int(depth), JValue::Object(&skip), JValue::Object(&systems)],
                 )?
                 .l()?;
             env.cast_local::<JString>(s)?.try_to_string(env)

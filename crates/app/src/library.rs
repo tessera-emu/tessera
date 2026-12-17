@@ -15,10 +15,12 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tessera_loader::{GameSystem, SystemKind, clean_title, folder_key};
 use tessera_session::storage::Paths;
 
-/// How many folder levels below a game folder are searched: enough for
-/// `roms/gb/Tetris.gb` and `roms/Nintendo/Game Boy/Tetris.gb`.
+/// How many folder levels below a game folder are searched, and again below
+/// a system's own folder: enough for `roms/Nintendo/Game Boy/Tetris.gb` and
+/// for `roms/gb/Hacks/Mario/Mario.gb`.
 pub const DEPTH: usize = 2;
 
 /// A file somewhere in the game folders.
@@ -26,8 +28,9 @@ pub const DEPTH: usize = 2;
 pub struct FoundFile {
     /// The file's name, e.g. `Tetris (World).gb`.
     pub name: String,
-    /// The name of the folder it's in, or empty when it's directly in a
-    /// game folder.
+    /// The folder named for a system it's in, however deep
+    /// ([`GameSystem::by_folder`]), or a [`FIRMWARE_FOLDER`]; else the folder
+    /// it's directly in, or empty for a game folder itself.
     pub folder: String,
     /// Where it is, in the platform's terms (a path, a document URI). Only
     /// ever handed back to [`GameFolders::read`].
@@ -43,7 +46,9 @@ pub struct FoundFile {
 /// with the thread that lists them.
 pub trait GameFolders: Send + Sync {
     /// Every file in every folder, up to [`DEPTH`] levels down, but none in
-    /// a folder another system's games go in ([`skipped_folder`]). Along
+    /// a folder another system's games go in ([`skipped_folder`]). Files in
+    /// a [`FIRMWARE_FOLDER`] are only worth listing where a path can't reach
+    /// them (Android): the scan copies the firmware from it. Along
     /// the way, `progress` may be shown the files found so far.
     fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile>;
 
@@ -179,7 +184,7 @@ impl GameFolders for DirFolders {
     }
 }
 
-/// List `dir` (called `folder`; empty for a game folder itself) into
+/// List `dir` (in `folder`, as [`FoundFile::folder`] has it) into
 /// `files`, and folders below it down to `depth` more levels, showing
 /// `progress` the files so far after each folder. Hidden entries (`.git`,
 /// `.thumbnails`) are skipped, and so are folders of other systems' games.
@@ -215,8 +220,17 @@ fn walk(
         // Follow links to folders, as a file manager would.
         let is_dir = kind.is_dir() || (kind.is_symlink() && path.is_dir());
         if is_dir {
-            if depth > 0 && !skipped_folder(&name) {
-                walk(&path, &name, depth - 1, files, seen, progress);
+            if depth > 0 && !skipped_folder(&name) && folder_key(&name) != FIRMWARE_FOLDER {
+                // In a system's folder everything is that system's, and it
+                // can have folders of its own.
+                let inside = GameSystem::by_folder(folder).is_some();
+                let named = GameSystem::by_folder(&name).is_some();
+                let (folder, depth) = match (inside, named) {
+                    (false, true) => (name.as_str(), DEPTH),
+                    (true, false) => (folder, depth - 1),
+                    _ => (name.as_str(), depth - 1),
+                };
+                walk(&path, folder, depth, files, seen, progress);
             }
         } else {
             // The listing's own size and time: on Windows they come with
@@ -256,8 +270,8 @@ pub struct Entry {
     /// From the DAT entry the game matches, else from the file name; tags
     /// such as `(World)` dropped either way.
     pub title: String,
-    /// The system's name; empty while a zip hasn't been looked into yet.
-    pub system: &'static str,
+    /// What it's for; `None` while a zip hasn't been looked into yet.
+    pub system: Option<&'static GameSystem>,
     /// The file's size and modification time, as listed.
     pub size: u64,
     pub modified: u64,
@@ -266,6 +280,16 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Its system's name, as skins have it; empty if it isn't known.
+    pub fn system_name(&self) -> &'static str {
+        self.system.map_or("", |s| s.name)
+    }
+
+    /// A Game Boy game that also plays in color on a Game Boy Color.
+    pub fn in_color(&self) -> bool {
+        self.id.as_ref().is_some_and(|id| id.also == Some(&tessera_loader::GAME_BOY_COLOR))
+    }
+
     /// The stem the game's saves, states and screenshots are named with.
     pub fn files_stem(&self) -> String {
         let name = self.id.as_ref().map_or(&self.name, |id| &id.file_name);
@@ -316,8 +340,8 @@ pub struct Id {
     /// The game's name in a DAT file that lists it, such as
     /// `Tetris (World) (Rev 1)`.
     pub dat_name: Option<String>,
-    /// A Game Boy game that also plays in color on a Game Boy Color.
-    pub color: bool,
+    /// A newer system it was made for too, and does more on.
+    pub also: Option<&'static GameSystem>,
 }
 
 /// What reading a file found, kept between runs in
@@ -329,28 +353,7 @@ struct Known {
     size: u64,
     modified: u64,
     /// `None`: not a game (a zip of something else).
-    game: Option<(&'static str, Id)>,
-}
-
-/// The systems the library knows: the name it shows (No-Intro's), the short
-/// code on badges, the maker, and the ES-DE folder name its icon goes by.
-/// The skins' `Theme.system-code`, `Theme.system-maker` and
-/// `Theme.system-icon` (tokens.slint) hold the same table for the skin.
-pub const SYSTEMS: [(&str, &str, &str, &str); 3] = [
-    ("Game Boy", "GB", "Nintendo", "gb"),
-    ("Game Boy Color", "GBC", "Nintendo", "gbc"),
-    ("NES", "NES", "Nintendo", "nes"),
-];
-
-/// A system's short code, by the name the library gives it: the name itself
-/// for one not in [`SYSTEMS`].
-pub fn system_code(name: &str) -> &str {
-    SYSTEMS.iter().find(|s| s.0 == name).map_or(name, |s| s.1)
-}
-
-/// A system's maker, by the name the library gives it; "" if unknown.
-pub fn system_maker(name: &str) -> &'static str {
-    SYSTEMS.iter().find(|s| s.0 == name).map_or("", |s| s.2)
+    game: Option<(&'static GameSystem, Id)>,
 }
 
 /// How many threads read games at once.
@@ -407,6 +410,9 @@ fn run(
             "cannot save the library to {}: {e}",
             p.library_cache.display()
         );
+    }
+    if let Some(p) = paths {
+        keep_firmware(folders, &files, &p.bios);
     }
     let dat_files: Vec<FoundFile> = files.iter().filter(|f| is_dat(&f.name)).cloned().collect();
     let mut entries = games(files);
@@ -548,7 +554,7 @@ fn read_one(
     folders: &dyn GameFolders,
     name: &str,
     location: &str,
-) -> Option<(Option<(&'static str, Id)>, usize)> {
+) -> Option<(Option<(&'static GameSystem, Id)>, usize)> {
     let data = match folders.read(location) {
         Ok(d) => d,
         Err(err) => {
@@ -566,7 +572,7 @@ fn read_one(
                 file_name: id.file_name,
                 header_title: id.header_title,
                 dat_name: None,
-                color: id.color,
+                also: id.also,
             },
         )),
         Err(err) => {
@@ -581,7 +587,7 @@ fn read_one(
 fn apply(e: &mut Entry, k: &Known) -> bool {
     match &k.game {
         Some((system, id)) => {
-            e.system = system;
+            e.system = Some(system);
             if let Some(title) = id
                 .dat_name
                 .as_deref()
@@ -723,7 +729,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 2";
+const IDS_VERSION: &str = "tessera library ids 3";
 
 /// A text field for a tab-separated line.
 fn field(s: &str) -> String {
@@ -732,9 +738,10 @@ fn field(s: &str) -> String {
 
 /// [`IDS_VERSION`], then a line per file read:
 /// `location size modified system crc32 sha1 file-name header-title dat-name
-/// color`, tab-separated. The system is `-` for a file that isn't a game, and
-/// the rest are empty; so is the DAT name when no DAT lists the game. `color`
-/// is `1` for a game that also plays in color, else empty.
+/// also`, tab-separated. The system and `also` are ids ([`GameSystem::id`]).
+/// The system is `-` for a file that isn't a game, and the rest are empty; so
+/// is the DAT name when no DAT lists the game, and `also` when it's for one
+/// system only.
 fn save_ids(path: &Path, known: &HashMap<String, Known>) {
     let mut text = format!("{IDS_VERSION}\n");
     for (loc, k) in known {
@@ -742,12 +749,13 @@ fn save_ids(path: &Path, known: &HashMap<String, Known>) {
             Some((system, id)) => {
                 let sha1: String = id.sha1.iter().map(|b| format!("{b:02x}")).collect();
                 format!(
-                    "{system}\t{:08x}\t{sha1}\t{}\t{}\t{}\t{}",
+                    "{}\t{:08x}\t{sha1}\t{}\t{}\t{}\t{}",
+                    system.id,
                     id.crc32,
                     field(&id.file_name),
                     field(&id.header_title),
                     field(id.dat_name.as_deref().unwrap_or("")),
-                    if id.color { "1" } else { "" }
+                    id.also.map_or("", |s| s.id)
                 )
             }
             None => "-\t\t\t\t\t\t".to_string(),
@@ -781,7 +789,7 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
                 file_name,
                 title,
                 dat_name,
-                color,
+                also,
             ] = f[..]
             else {
                 return None;
@@ -795,9 +803,9 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
                     file_name: file_name.to_string(),
                     header_title: title.to_string(),
                     dat_name: (!dat_name.is_empty()).then(|| dat_name.to_string()),
-                    color: color == "1",
+                    also: GameSystem::by_id(also),
                 };
-                Some((SYSTEMS.iter().find(|s| s.0 == system)?.0, id))
+                Some((GameSystem::by_id(system)?, id))
             };
             let k = Known {
                 size: size.parse().ok()?,
@@ -892,26 +900,46 @@ impl Scan {
     }
 }
 
-/// The system a folder is named for, among those Tessera runs: the names
-/// ES-DE, RetroArch playlists and No-Intro sets use.
-fn folder_system(folder: &str) -> Option<&'static str> {
-    match folder_key(folder).as_str() {
-        "gb" | "gbc" | "gameboy" | "gameboycolor" | "nintendogameboy" | "nintendogameboycolor" => {
-            Some("Game Boy")
+/// The folder firmware is in beside the systems' folders, as ES-DE's ROMs
+/// folder has it ([`folder_key`]). No games are in it.
+pub const FIRMWARE_FOLDER: &str = "bios";
+
+/// Copy each firmware file there isn't one of in `bios` yet from the
+/// [`FIRMWARE_FOLDER`]s among `files`. Only for folders that list those:
+/// the others' are read where they are (`tessera_session::bios_roots`).
+fn keep_firmware(folders: &dyn GameFolders, files: &[FoundFile], bios: &Path) {
+    let found: Vec<&FoundFile> = files.iter().filter(|f| folder_key(&f.folder) == FIRMWARE_FOLDER).collect();
+    if found.is_empty() {
+        return;
+    }
+    for kind in SystemKind::ALL {
+        let id = kind.info().id;
+        for want in kind.bios_files() {
+            if tessera_session::find_bios(want, id, &[bios.to_path_buf()]).is_some() {
+                continue;
+            }
+            let fits = |size: usize| want.size == 0 || size == want.size;
+            let named = |name: &str| std::iter::once(&want.file_name).chain(want.alt_names).any(|n| n.eq_ignore_ascii_case(name));
+            // A size of 0 is one the platform didn't say.
+            let copied = found.iter().filter(|f| named(&f.name) && (f.size == 0 || fits(f.size as usize))).find_map(|f| {
+                let data = folders.read(&f.location).ok().filter(|d| fits(d.len()))?;
+                let to = bios.join(id).join(want.file_name);
+                std::fs::create_dir_all(bios.join(id))
+                    .and_then(|()| tessera_session::storage::write_atomic(&to, &data))
+                    .map_err(|e| log::warn!("cannot copy {} to {}: {e}", f.name, to.display()))
+                    .ok()?;
+                Some(to)
+            });
+            if let Some(to) = copied {
+                log::info!("firmware: copied from the games' bios folder to {}", to.display());
+            }
         }
-        "nes" | "famicom" | "nintendoentertainmentsystem" | "nintendonintendoentertainmentsystem" => Some("NES"),
-        _ => None,
     }
 }
 
-/// A folder name as [`folder_system`] and [`OTHER_SYSTEMS`] compare it:
-/// letters and digits, lower case (`Sega 32X` → `sega32x`).
-pub fn folder_key(folder: &str) -> String {
-    folder
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+/// The folder names of the systems Tessera runs, as [`folder_key`] has them.
+pub fn system_folders() -> impl Iterator<Item = &'static str> {
+    tessera_loader::SYSTEMS.into_iter().flat_map(|s| s.folders).copied()
 }
 
 /// Whether a folder holds another system's games, which a listing doesn't
@@ -920,7 +948,7 @@ pub fn folder_key(folder: &str) -> String {
 /// searched.
 pub fn skipped_folder(folder: &str) -> bool {
     let key = folder_key(folder);
-    folder_system(&key).is_none() && OTHER_SYSTEMS.binary_search(&key.as_str()).is_ok()
+    GameSystem::by_folder(&key).is_none() && OTHER_SYSTEMS.binary_search(&key.as_str()).is_ok()
 }
 
 /// Folder names of systems Tessera doesn't run, as [`folder_key`] has them,
@@ -954,14 +982,16 @@ pub const OTHER_SYSTEMS: &[&str] = &[
 /// (`gb`, `Game Boy`); elsewhere it's another system's (an ES-DE `ROMs`
 /// folder holds dozens). What's inside is checked when it's opened.
 fn probe(file: FoundFile) -> Option<Entry> {
-    let system = match tessera_loader::SystemKind::from_file_name(&file.name) {
-        Some(kind) => kind.label(),
-        None if file.name.to_lowercase().ends_with(".zip") => match folder_system(&file.folder) {
-            Some(system) => system,
-            None if file.folder.is_empty() => "",
-            None => return None,
-        },
-        None => return None,
+    if folder_key(&file.folder) == FIRMWARE_FOLDER {
+        return None;
+    }
+    let folder = GameSystem::by_folder(&file.folder);
+    let system = match SystemKind::from_file_name(&file.name) {
+        // Its folder says which of the systems it plays, until it's read.
+        Some(kind) => Some(folder.filter(|s| s.kind == kind).unwrap_or_else(|| kind.main_system())),
+        None if !file.name.to_lowercase().ends_with(".zip") => return None,
+        None if folder.is_none() && !file.folder.is_empty() => return None,
+        None => folder,
     };
     Some(Entry {
         title: file_title(&file.name)?,
@@ -977,17 +1007,6 @@ fn probe(file: FoundFile) -> Option<Entry> {
 /// A title from a file name: `Tetris (World).gb` → `Tetris`.
 fn file_title(name: &str) -> Option<String> {
     Some(clean_title(Path::new(name).file_stem()?.to_str()?))
-}
-
-/// "Aladdin (U) [S][!]" → "Aladdin": drop No-Intro/GoodTools tags.
-fn clean_title(stem: &str) -> String {
-    let cut = stem.find(['(', '[']).unwrap_or(stem.len());
-    let t = stem[..cut].trim();
-    if t.is_empty() {
-        stem.to_string()
-    } else {
-        t.to_string()
-    }
 }
 
 #[cfg(test)]
@@ -1038,7 +1057,7 @@ mod tests {
     }
 
     #[test]
-    fn only_games_are_listed_down_to_two_levels() {
+    fn only_games_are_listed_down_to_two_levels_and_two_more_in_a_systems() {
         let dir = temp_dir("list");
         make(
             &dir,
@@ -1048,13 +1067,16 @@ mod tests {
                 "notes.txt",
                 "gb/c game.gb",
                 "gb/hacks/d game.gb",
-                "gb/hacks/deeper/too deep.gb",
+                "gb/hacks/deeper/e game.gb",
+                "gb/hacks/deeper/still/too deep.gb",
+                "Nintendo/deeper/still/too deep.gb",
+                "bios/gb_bios.gb",
                 ".hidden/hidden.gb",
             ],
         );
         let found = titles(&DirFolders::new(vec![dir.clone()]));
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(found, ["a game", "b game", "c game", "d game"]);
+        assert_eq!(found, ["a game", "b game", "c game", "d game", "e game"]);
     }
 
     #[test]
@@ -1065,6 +1087,9 @@ mod tests {
             &[
                 "top.zip",
                 "gb/a.zip",
+                "gb/hacks/c.zip",
+                "sgb/d.zip",
+                "Homebrew/whose.zip",
                 "Nintendo - Game Boy Color/b.zip",
                 "snes/not mine.zip",
                 "arcade/neogeo.zip",
@@ -1074,11 +1099,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let found: Vec<(&str, &str)> = entries
             .iter()
-            .map(|e| (e.title.as_str(), e.system))
+            .map(|e| (e.title.as_str(), e.system_name()))
             .collect();
         assert_eq!(
             found,
-            [("a", "Game Boy"), ("b", "Game Boy"), ("top", "Game Boy")]
+            [("a", "Game Boy"), ("b", "Game Boy"), ("c", "Game Boy"), ("d", "Game Boy"), ("top", "Game Boy")]
         );
     }
 
@@ -1119,7 +1144,7 @@ mod tests {
         let titles = |e: &[Entry]| e.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
         assert_eq!(titles(&entries), ["game", "other"]);
         assert_eq!(titles(&kept), titles(&entries));
-        assert_eq!(kept[1].system, "Game Boy");
+        assert_eq!(kept[1].system_name(), "Game Boy");
     }
 
     #[test]
@@ -1160,7 +1185,7 @@ mod tests {
         assert!(OTHER_SYSTEMS.windows(2).all(|w| w[0] < w[1]), "sorted, once each");
         for key in OTHER_SYSTEMS {
             assert_eq!(folder_key(key), *key);
-            assert!(folder_system(key).is_none(), "{key} is ours");
+            assert!(GameSystem::by_folder(key).is_none(), "{key} is ours");
         }
     }
 
@@ -1248,7 +1273,7 @@ mod tests {
         // as read.
         let names = |e: &[Entry]| {
             e.iter()
-                .map(|e| (e.title.clone(), e.system, e.id.as_ref().is_some_and(|id| id.color)))
+                .map(|e| (e.title.clone(), e.system_name(), e.in_color()))
                 .collect::<Vec<_>>()
         };
         assert_eq!(sent.len(), 2);
@@ -1364,5 +1389,82 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found["Tetris"], state);
+    }
+
+    /// Folders only reached through a listing, as Android's are.
+    struct Listed(Vec<(FoundFile, Vec<u8>)>);
+
+    impl GameFolders for Listed {
+        fn list(&self, _: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
+            self.0.iter().map(|(f, _)| f.clone()).collect()
+        }
+        fn read(&self, location: &str) -> io::Result<Vec<u8>> {
+            let found = self.0.iter().find(|(f, _)| f.location == location);
+            found.map(|(_, d)| d.clone()).ok_or(io::ErrorKind::NotFound.into())
+        }
+        fn changed(&self) -> bool {
+            false
+        }
+        fn folder_count(&self) -> usize {
+            1
+        }
+    }
+
+    #[test]
+    fn firmware_in_a_bios_folder_is_copied_once() {
+        let dir = temp_dir("firmware");
+        let paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        let file = |folder: &str, name: &str, size: u64, data: Vec<u8>| {
+            let location = format!("{folder}/{name}");
+            let (name, folder) = (name.to_string(), folder.to_string());
+            (FoundFile { name, folder, location, size, modified: 1 }, data)
+        };
+        let folders = |byte: u8| {
+            Listed(vec![
+                file("gb", "game.gb", 0x150, vec![0; 0x150]),
+                // Not firmware here, however it's named.
+                file("gb", "cgb_boot.bin", 2304, vec![9; 2304]),
+                file("BIOS", "cgb_boot.bin", 2304, vec![byte; 2304]),
+                // The wrong size, and one whose size isn't known.
+                file("bios", "dmg_boot.bin", 3, vec![9; 3]),
+                file("bios", "DMG_BOOT.BIN", 0, vec![byte; 256]),
+                file("bios", "a game.gb", 0x150, vec![0; 0x150]),
+            ])
+        };
+        let mut titles = Vec::new();
+        run(&folders(1), Some(&paths), &mut |entries, _| {
+            titles = entries.into_iter().map(|e| e.title).collect();
+            true
+        });
+        assert_eq!(titles, ["game"], "no games in a bios folder");
+        let kept = |name: &str| std::fs::read(paths.bios.join("gb").join(name)).unwrap();
+        assert_eq!(kept("cgb_boot.bin"), vec![1; 2304]);
+        assert_eq!(kept("dmg_boot.bin"), vec![1; 256]);
+        // What's there stays.
+        run(&folders(2), Some(&paths), &mut |_, _| true);
+        assert_eq!(kept("cgb_boot.bin"), vec![1; 2304]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The skins have the systems' names, codes and makers in a table of
+    /// their own.
+    #[test]
+    fn the_skins_know_every_system() {
+        let tokens = include_str!("../skins/tokens.slint");
+        let line = |function: &str| {
+            let at = tokens.find(function).unwrap();
+            let body = &tokens[at..];
+            &body[..body.find("\n    }").unwrap()]
+        };
+        for (i, s) in tessera_loader::SYSTEMS.iter().enumerate() {
+            let has = |function: &str, want: String| assert!(line(function).contains(&want), "{function}: no {want}");
+            has("function system-code", format!("name == \"{}\" ? \"{}\"", s.name, s.code));
+            has("function system-maker", format!("name == \"{}\"", s.name));
+            has("function system-maker", format!("\"{}\"", s.maker));
+            // By either name, where they differ.
+            let called = if s.code == s.name { format!("system == \"{}\"", s.name) } else { format!("system == \"{}\" || system == \"{}\"", s.code, s.name) };
+            has("function system-icon", format!("{called} ? system-icons[{i}]"));
+            has("function system-hue", format!("code == \"{}\"", s.code));
+        }
     }
 }
