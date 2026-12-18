@@ -58,7 +58,8 @@ What to know about them:
 ## Starting the BIOS
 
 `systems/psx/tests/bios.rs` runs each BIOS until it hands over to its shell
-at 0x80030000. **All 20 files in the test library do (17 versions).**
+at 0x80030000. **All 20 files in the test library do (17 versions), and
+OpenBIOS** (2026-12-18).
 
 ## ps1-tests
 

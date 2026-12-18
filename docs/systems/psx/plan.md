@@ -182,12 +182,15 @@ in 0.1 s each. Still to do here:
 - [x] Timer sources: the dot clock, HBlank and the system clock / 8
   (2026-12-18)
 - [ ] Timer sync modes
-- [ ] `scph5000.bin` reaches 0x80030000 after 66,456 instructions, where
-  the others take 2.7 million: check whether that's its shell or a pass
-  through on the way. Its picture stays black where the others show the
-  logo
+- [x] `scph5000.bin` reaching 0x80030000 after 66,456 instructions,
+  where the others take 2.7 million, with a black picture: a bad copy of
+  the file. A good one (SHA-1 `ffa7f9a7…`) takes 2.7 million and shows the
+  logo (2026-12-18)
 
 **Done when:** OpenBIOS and a real BIOS reach their shell, headless.
+OpenBIOS does after 928,493 instructions, and every real BIOS tried
+(2026-12-18); OpenBIOS's picture stays black, as it draws no logo. Left
+in this step: the timing items above.
 
 ### 3. First game
 - [ ] CD-ROM, pad, memory card
