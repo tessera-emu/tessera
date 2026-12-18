@@ -1,0 +1,10 @@
+[package]
+name = "tessera-psx"
+description = "Sony PlayStation system (not yet playable)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tessera-core.workspace = true

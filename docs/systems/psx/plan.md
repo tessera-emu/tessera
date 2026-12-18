@@ -60,14 +60,24 @@ request or a few.
   systems keyed by id, the Open dialog's extensions from the loader, save
   transfer and `headless` no longer Game Boy only
 - [x] `Identity` without Game Boy fields (PR #74)
-- [ ] Random-access file reading in the loader (the library hashes whole files
-  today, and zip entries stop at 512 MiB), including Android's picked folders
-- [ ] `.cue`/`.bin` and `.chd` readers. The [`chd`](https://github.com/SnowflakePowered/chd-rs)
-  crate is pure Rust, BSD-3-Clause
-- [ ] Disc games identified by the serial in `SYSTEM.CNF`, not by hashing
+- [x] Random-access file reading in the loader and the library
+  (`GameFolders::open`), Android's picked folders included. Discs are read a
+  sector at a time; cartridges and zips are still read whole
+- [x] `.cue`/`.bin` and `.chd` readers (`crates/loader/src/disc`), behind the
+  `Disc` trait in `tessera-core`. The [`chd`](https://github.com/SnowflakePowered/chd-rs)
+  crate is pure Rust, BSD-3-Clause. Not yet: `.cue` tracks of
+  `MODE2/2336`, and CHD files that need a parent
+- [x] Disc games identified by the serial in `SYSTEM.CNF`, not by hashing;
+  the region from the license text in sector 4, else the serial's prefix.
+  `systems/psx` holds what the app knows before the core exists: the
+  buttons, the BIOS files and the frame rate
 
 **Done when:** a disc image shows in the library with its title and region,
-without being read whole.
+without being read whole. **Done** (2026-12-17): all 2,112 discs in a real
+library identified, none failing, in about 60 ms and 100 KB each; every
+sector of three of them read back with the right header. On the Retroid the
+same, through its picked folder. Starting one says PlayStation games can't
+be played yet.
 
 ### 1. CPU, GTE and the JIT spike
 - [ ] The interpreter and the GTE

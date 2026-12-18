@@ -60,6 +60,8 @@ impl SystemKind {
     pub fn cores(self) -> Vec<Core> {
         match self {
             SystemKind::GameBoy => gb::Core::ALL.into_iter().map(Core::GameBoy).collect(),
+            // Memory cards come with the system itself.
+            SystemKind::PlayStation => Vec::new(),
         }
     }
 
@@ -72,6 +74,7 @@ impl SystemKind {
     pub fn cores_by_clock_size(self, size: usize) -> Vec<Core> {
         match self {
             SystemKind::GameBoy => gb::Core::by_clock_size(size).iter().copied().map(Core::GameBoy).collect(),
+            SystemKind::PlayStation => Vec::new(),
         }
     }
 }

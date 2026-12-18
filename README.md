@@ -29,14 +29,15 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 
 | Path                  | Purpose |
 |-----------------------|---------|
-| `crates/core`         | Platform-agnostic core: `System` trait, cycle scheduler, `Bus`, save states, input, framebuffer |
+| `crates/core`         | Platform-agnostic core: `System` trait, cycle scheduler, `Bus`, save states, input, framebuffer, the `Disc` trait |
 | `crates/platform`     | Traits frontends implement: video, audio, input, storage |
 | `crates/cpu`          | CPU front ends shared across systems (SM83 started; MIPS, PPC, ARM… planned) |
 | `crates/jit`          | Shared IR + Cranelift recompiler (placeholder) |
 | `crates/gpu`          | The GPU device Tessera owns (`ash` + wgpu), shared with Slint and, later, raw Vulkan renderers |
-| `crates/loader`       | Opens game files (plain or `.zip`), identifies the system, builds it. `--example headless` runs a game without a window |
+| `crates/loader`       | Opens game files (plain, `.zip`, or `.cue`/`.bin` and `.chd` discs read a sector at a time), identifies the system, builds it. `--example headless` runs a game without a window; `--example discs` says what's on disc images |
 | `crates/session`      | Everything around a running game, shared by all frontends: config, input mapping, pacing, audio sync, saves, states, rewind, firmware search |
 | `systems/gb`          | Game Boy |
+| `systems/psx`         | PlayStation: its buttons and BIOS files so far; its games show in the library but don't run yet |
 | `crates/app`          | The Tessera app: library, menus and skins on Slint, shared by the shells (Phase 3, in progress) |
 | `frontends/desktop`   | Windows / Linux / macOS shell for `crates/app` (Slint winit backend) |
 | `frontends/android`   | Android shell for `crates/app` (Slint on `android-activity`); `build-apk.ps1` builds the APK |

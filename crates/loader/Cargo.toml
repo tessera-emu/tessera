@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 tessera-core.workspace = true
 tessera-gb.workspace = true
+tessera-psx.workspace = true
+chd = "0.4"
 zip = { workspace = true }
 crc32fast.workspace = true
 

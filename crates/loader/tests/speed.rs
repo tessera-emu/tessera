@@ -47,8 +47,9 @@ fn work() -> u32 {
     a
 }
 
-/// A game for the system that keeps it busy, made here.
-fn game(kind: SystemKind) -> (&'static str, Vec<u8>) {
+/// A game for the system that keeps it busy, made here; `None` for a
+/// system that doesn't run yet.
+fn game(kind: SystemKind) -> Option<(&'static str, Vec<u8>)> {
     match kind {
         SystemKind::GameBoy => {
             // The benchmark's: a loop that moves the background all through
@@ -58,8 +59,9 @@ fn game(kind: SystemKind) -> (&'static str, Vec<u8>) {
             rom[0x104..0x108].copy_from_slice(&[0xCE, 0xED, 0x66, 0x66]);
             // loop: LDH A,(LY); LDH (SCX),A; JR loop
             rom[0x150..0x156].copy_from_slice(&[0xF0, 0x44, 0xE0, 0x43, 0x18, 0xFA]);
-            ("speed.gb", rom)
+            Some(("speed.gb", rom))
         }
+        SystemKind::PlayStation => None,
     }
 }
 
@@ -78,8 +80,10 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 #[test]
 fn no_system_got_much_slower() {
     for kind in SystemKind::ALL {
+        let Some((name, rom)) = game(kind) else {
+            continue;
+        };
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
-        let (name, rom) = game(kind);
         let mut system = load(name, rom).unwrap().system;
         let input = InputState::default();
         // Past the start, where the screen may be off.

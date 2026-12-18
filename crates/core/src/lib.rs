@@ -11,6 +11,7 @@
 
 pub mod bus;
 pub mod cheats;
+pub mod disc;
 pub mod input;
 pub mod memory;
 pub mod retroarch;
@@ -21,6 +22,7 @@ pub mod video;
 
 pub use bus::Bus;
 pub use cheats::{CheatFormat, RamPatch};
+pub use disc::{Disc, DiscError, Track, TrackKind};
 pub use input::{Button, InputState};
 pub use memory::MemoryRegion;
 pub use retroarch::CoreSave;

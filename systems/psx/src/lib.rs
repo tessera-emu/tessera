@@ -1,0 +1,80 @@
+//! The Sony PlayStation: what the rest of Tessera knows about it before
+//! it can run (docs/systems/psx/plan.md). The machine itself comes in the
+//! plan's later steps.
+
+use tessera_core::{BiosFile, Button, SystemInfo};
+
+/// The PlayStation's controller, as the digital pad has it.
+const BUTTONS: &[(Button, &str)] = &[
+    (Button::Up, "Up"),
+    (Button::Down, "Down"),
+    (Button::Left, "Left"),
+    (Button::Right, "Right"),
+    (Button::South, "Cross"),
+    (Button::East, "Circle"),
+    (Button::West, "Square"),
+    (Button::North, "Triangle"),
+    (Button::L1, "L1"),
+    (Button::R1, "R1"),
+    (Button::L2, "L2"),
+    (Button::R2, "R2"),
+    (Button::Start, "Start"),
+    (Button::Select, "Select"),
+];
+
+/// A frame in NTSC: 263 lines of 3,413 GPU cycles at 53.693175 MHz.
+const FRAME_RATE: f64 = 53_693_175.0 / (263.0 * 3413.0);
+
+pub const INFO: SystemInfo = SystemInfo {
+    id: "psx",
+    name: "Sony PlayStation",
+    frame_rate: FRAME_RATE,
+    audio_sample_rate: 44_100,
+    pixel_aspect: 1.0,
+    buttons: BUTTONS,
+};
+
+/// The console's BIOS, one for each region: a game plays with its own
+/// region's. The other names are other models' BIOS for the same region,
+/// which games play with too.
+pub const BIOS: &[BiosFile] = &[
+    BiosFile {
+        file_name: "scph5501.bin",
+        alt_names: &[
+            "scph7003.bin",
+            "scph1001.bin",
+            "scph7001.bin",
+            "scph7501.bin",
+            "scph101.bin",
+        ],
+        description: "PlayStation BIOS (USA)",
+        size: 512 * 1024,
+        required: false,
+    },
+    BiosFile {
+        file_name: "scph5502.bin",
+        alt_names: &[
+            "scph5552.bin",
+            "scph1002.bin",
+            "scph7002.bin",
+            "scph7502.bin",
+            "scph102.bin",
+        ],
+        description: "PlayStation BIOS (Europe)",
+        size: 512 * 1024,
+        required: false,
+    },
+    BiosFile {
+        file_name: "scph5500.bin",
+        alt_names: &[
+            "scph1000.bin",
+            "scph3000.bin",
+            "scph3500.bin",
+            "scph7000.bin",
+            "scph100.bin",
+        ],
+        description: "PlayStation BIOS (Japan)",
+        size: 512 * 1024,
+        required: false,
+    },
+];

@@ -60,6 +60,7 @@ mod touch;
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource, Pad};
 pub use library::{DirFolders, FoundFile, GameFolders};
+pub use tessera_loader::ReadSeek;
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
 pub use tessera_loader::extensions as game_extensions;
@@ -2709,7 +2710,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 2] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -2719,6 +2720,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 2] = [
         "gbc",
         include_bytes!("../systems/consoles/gbc.svg"),
         include_bytes!("../systems/controllers/gbc.svg"),
+    ),
+    (
+        "psx",
+        include_bytes!("../systems/consoles/psx.svg"),
+        include_bytes!("../systems/controllers/psx.svg"),
     ),
 ];
 
@@ -6854,7 +6860,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
                 e.in_color(),
                 thumb,
                 &monogram(&e.title),
-                "",
+                e.region(),
                 st.played.is_favorite(&stem),
                 &played_when(st.played.last_played(&stem), now, short),
             )
@@ -6958,6 +6964,12 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
 
 /// Start a game (its system "" if unknown) in place of any running.
 fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
+    // A disc isn't read whole to find that out.
+    if let Some(kind) = SystemKind::from_file_name(&game.name).filter(|k| !k.is_playable()) {
+        log::info!("{} can't be played yet: a {} game", game.name, kind.label());
+        toast(st, format!("{} games can't be played yet", kind.label()));
+        return;
+    }
     let data = game.from.read(st);
     let link::Game { name, title, system, .. } = &game;
     let (name, title, system) = (name.as_str(), title.as_str(), system.as_str());
