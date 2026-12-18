@@ -10,6 +10,8 @@ pub enum StateError {
     UnexpectedEof,
     BadMagic { expected: [u8; 4], found: [u8; 4] },
     UnsupportedVersion { section: [u8; 4], version: u16 },
+    /// The system can't load states yet.
+    NotYet,
 }
 
 impl fmt::Display for StateError {
@@ -27,6 +29,7 @@ impl fmt::Display for StateError {
                 "section {:?} version {version} is not supported",
                 String::from_utf8_lossy(section)
             ),
+            Self::NotYet => write!(f, "this system can't load save states yet"),
         }
     }
 }

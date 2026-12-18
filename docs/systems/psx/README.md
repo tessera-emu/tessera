@@ -23,7 +23,11 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
   hashing. The region is the license text's, else the serial's prefix.
 - **Disc formats:** CHD files, and cue sheets in Redump's layout (a file for
   each track) or with every track in one file.
-- **Starting a game** says PlayStation games can't be played yet.
+- **Playing in the app:** a game starts from the library (or a file
+  dropped on the window) with the BIOS of its disc's region, else any
+  found. Port 1 has a digital pad; the memory card in slot 1 is the
+  game's save file (`saves/<game>.sav`, 128 KB, as Beetle PSX's).
+  Silent, and without save states or rewind.
 - **The CPU:** an R3000A interpreter with the load and branch delays and
   exceptions, passing all 55,000 single-step tests ([test ROMs](test-roms.md)).
   Not yet: the instruction cache and timing (step 2).
@@ -41,18 +45,19 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
   lines and rectangles, flat or shaded, textured, semi-transparent,
   dithered and masked, matching hardware's pictures in ps1-tests
   ([test ROMs](test-roms.md)). The BIOS shows the Sony logo, headless,
-  then waits for the CD-ROM. Not in the app yet.
+  then waits for the CD-ROM.
 - **Discs, pad and memory card:** a disc boots through the BIOS to its
   PlayStation logo and on into the game; the pad's buttons reach it, and a
-  memory card reads and writes (in memory only, so far).
+  memory card reads and writes.
   `cargo run --release -p tessera-loader --example psx_picture -- <bios> <out.png> [frames] [disc] [presses]`
   saves what's on the TV, with buttons pressed by script.
 
 ## Known gaps
 
-- **Games start but don't reach play yet:** they boot from the disc and
-  reach logos, menus and title screens, headless (the plan's step 3).
-  No sound, no movies, and not in the app.
+- **Games are early:** Blade reaches its menus and plays its demo; others
+  stop at a title or loading screen (the plan's step 3). No sound, no
+  movies, no save states, and no game without a BIOS (OpenBIOS isn't
+  bundled yet).
 - **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
   `MODE2/2336`, and CHD files that need a parent. A disc that can't be read
   stays in the library and is tried again on the next scan.

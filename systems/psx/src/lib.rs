@@ -8,6 +8,9 @@ pub mod gpu;
 pub mod gte;
 pub mod machine;
 pub mod sio;
+pub mod system;
+
+pub use system::PlayStation;
 
 use tessera_core::{BiosFile, Button, SystemInfo};
 

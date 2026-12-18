@@ -32,7 +32,6 @@ pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemKind {
     GameBoy,
-    /// Its games show in the library; it doesn't run yet.
     PlayStation,
 }
 
@@ -94,12 +93,6 @@ impl SystemKind {
     /// whole.
     pub fn uses_discs(self) -> bool {
         self == SystemKind::PlayStation
-    }
-
-    /// Whether its games run yet; a system that doesn't still shows its
-    /// games in the library.
-    pub fn is_playable(self) -> bool {
-        self != SystemKind::PlayStation
     }
 
     /// Identify a system from a file name's extension.
@@ -369,6 +362,18 @@ fn file_title(name: &str) -> String {
     clean_title(&Path::new(name).file_stem().unwrap_or_default().to_string_lossy())
 }
 
+/// A disc game, ready to run: read a sector at a time from `file`, a cue
+/// sheet's files opened with `beside`. Its save is its memory card.
+pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Loaded, LoadError> {
+    let disc = disc::open(name, file, beside).map_err(LoadError::Disc)?;
+    Ok(Loaded {
+        system: Box::new(tessera_psx::PlayStation::new(disc)),
+        kind: SystemKind::PlayStation,
+        title: file_title(name),
+        file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
+    })
+}
+
 /// Unpack, identify and build in one step.
 pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
     let file = unpack(name, data)?;
@@ -380,7 +385,8 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = gb.cartridge().map_or_else(String::new, |c| c.header.title.clone());
             (Box::new(gb), title)
         }
-        SystemKind::PlayStation => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
+        // Discs are read in pieces: `load_disc`.
+        SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
     Ok(Loaded { system, kind, title, file })
@@ -482,5 +488,18 @@ mod tests {
         // A title ends at the first unprintable byte.
         assert_eq!(identify("Odd.gb", gb_rom(b"ODD\tTITLE")).unwrap().header_title, "ODD");
         assert!(matches!(identify("notes.zip", make_zip(&[("a.txt", b"hi")])), Err(LoadError::NoGameInArchive { .. })));
+    }
+
+    #[test]
+    fn a_disc_game_loads_without_being_read_whole() {
+        let sheet = "FILE \"Game.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n";
+        let mut beside = |name: &str| -> std::io::Result<Box<dyn ReadSeek>> {
+            assert_eq!(name, "Game.bin");
+            Ok(Box::new(Cursor::new(vec![0u8; 2352 * 20])))
+        };
+        let l = load_disc("Game (USA).cue", Box::new(Cursor::new(sheet.as_bytes().to_vec())), &mut beside).unwrap();
+        assert_eq!(l.kind, SystemKind::PlayStation);
+        assert_eq!(l.title, "Game");
+        assert_eq!(l.system.info().id, "psx");
     }
 }

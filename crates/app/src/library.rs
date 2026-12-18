@@ -588,6 +588,19 @@ impl Beside {
     }
 }
 
+/// Where the file `name` beside the one at `location` is, without a
+/// listing: a path's folder and the name, or a document URI's folder and
+/// the name as Android encodes it (`Uri.encode`).
+pub fn beside(location: &str, name: &str) -> String {
+    let folder = folder_of(location);
+    if !folder.to_ascii_lowercase().ends_with("%2f") {
+        return format!("{folder}{name}");
+    }
+    let keep = |b: u8| b.is_ascii_alphanumeric() || b"_-!.~'()*".contains(&b);
+    let encoded: String = name.bytes().map(|b| if keep(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("{folder}{encoded}")
+}
+
 /// A location without its last part: the folder a file is in, whether the
 /// location is a path or a document URI (whose parts are `%2F`).
 fn folder_of(location: &str) -> &str {
@@ -1103,6 +1116,14 @@ fn file_title(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cue_sheets_file_is_found_beside_it() {
+        assert_eq!(beside("/roms/psx/Game.cue", "Game (Track 1).bin"), "/roms/psx/Game (Track 1).bin");
+        // Android's document URIs: the name encoded as Uri.encode does.
+        let uri = "content://x/tree/primary%3AROMs/document/primary%3AROMs%2Fpsx%2FGame.cue";
+        assert_eq!(beside(uri, "Game (Track 1).bin"), "content://x/tree/primary%3AROMs/document/primary%3AROMs%2Fpsx%2FGame%20(Track%201).bin");
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("tessera-app-{name}-{}", std::process::id()));

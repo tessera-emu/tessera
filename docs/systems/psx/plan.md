@@ -231,6 +231,12 @@ in this step: the timing items above.
 **Done when:** intros play in sync, and music and effects sound right by ear.
 
 ### 5. In the app
+- [x] Playing from the library, early (pulled forward from here, to judge
+  step 3): `tessera_psx::PlayStation` is the `System`, with the disc's
+  region's BIOS, the pad on port 1 and the memory card as the game's save
+  file. A disc opens a sector at a time, a cue sheet's files found beside
+  it, on Android too. States say they can't be loaded yet (2026-12-18)
+- [ ] Bundle OpenBIOS, for players without a BIOS
 - [ ] Everything in [adding-a-system.md](../adding-a-system.md): library,
   settings, icons, on-screen gamepad (needs L2/R2 and sticks), RetroArch saves
 - [ ] Save states, rewind and the determinism test. A state is about 3.6 MB

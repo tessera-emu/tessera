@@ -115,6 +115,13 @@ impl Cdrom {
         self.reading = false;
     }
 
+    /// Take the disc out.
+    pub fn take(&mut self) -> Option<Box<dyn Disc>> {
+        self.stat = stat::SHELL_OPEN;
+        self.reading = false;
+        self.disc.take()
+    }
+
     /// Whether the interrupt line is up.
     pub fn irq(&self) -> bool {
         self.int_flag & self.int_enable & 0x1F != 0
@@ -458,36 +465,40 @@ impl Cdrom {
         self.disc.as_ref()?.track_at(sector).cloned()
     }
 
-    /// The last letter of GetID's "SCEx": the region the license text in
-    /// sector 4 names (A for America, E for Europe, I for Japan).
     fn region(&mut self) -> u8 {
-        let Some(disc) = &mut self.disc else {
-            return b'A';
-        };
-        if disc
-            .tracks()
-            .first()
-            .is_none_or(|t| t.kind == TrackKind::Audio)
-        {
-            return b'A';
+        match &mut self.disc {
+            Some(d) => disc_region(d.as_mut()),
+            None => b'A',
         }
-        let mut sector = [0; SECTOR_BYTES];
-        if disc.read_sector(4, &mut sector).is_err() {
-            return b'A';
-        }
-        let text: String = sector[24..24 + 2048]
-            .iter()
-            .filter(|b| b.is_ascii_graphic())
-            .map(|&b| b as char)
-            .collect();
-        match text
-            .find("SonyComputerEntertainment")
-            .map(|at| &text[at + 25..])
-        {
-            Some(r) if r.starts_with("Euro") => b'E',
-            Some(r) if r.starts_with("Inc") => b'I',
-            _ => b'A',
-        }
+    }
+}
+
+/// The last letter of GetID's "SCEx" for `disc`: the region the license
+/// text in sector 4 names (A for America, E for Europe, I for Japan).
+pub fn disc_region(disc: &mut dyn Disc) -> u8 {
+    if disc
+        .tracks()
+        .first()
+        .is_none_or(|t| t.kind == TrackKind::Audio)
+    {
+        return b'A';
+    }
+    let mut sector = [0; SECTOR_BYTES];
+    if disc.read_sector(4, &mut sector).is_err() {
+        return b'A';
+    }
+    let text: String = sector[24..24 + 2048]
+        .iter()
+        .filter(|b| b.is_ascii_graphic())
+        .map(|&b| b as char)
+        .collect();
+    match text
+        .find("SonyComputerEntertainment")
+        .map(|at| &text[at + 25..])
+    {
+        Some(r) if r.starts_with("Euro") => b'E',
+        Some(r) if r.starts_with("Inc") => b'I',
+        _ => b'A',
     }
 }
 

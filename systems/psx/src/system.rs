@@ -1,0 +1,166 @@
+//! The PlayStation as the app runs it: a [`System`] with a disc, the BIOS
+//! for the disc's region, the pad on port 1 and the game's memory card in
+//! slot 1, kept as its save file.
+//!
+//! Silent for now (no sound chip), and without save states (step 5 of
+//! docs/systems/psx/plan.md).
+
+use crate::cdrom::disc_region;
+use crate::machine::Psx;
+use crate::sio::CARD_SIZE;
+use crate::{BIOS, INFO};
+use tessera_core::{
+    Disc, Framebuffer, InputState, StateError, StateReader, StateWriter, System, SystemInfo,
+};
+
+const STATE_TAG: [u8; 4] = *b"PSX0";
+
+pub struct PlayStation {
+    /// The BIOS loaded for each region, in [`BIOS`]'s order (USA, Europe,
+    /// Japan).
+    bios: [Option<Vec<u8>>; 3],
+    /// The disc, until the machine starts and takes it.
+    disc: Option<Box<dyn Disc>>,
+    /// The region letter of the disc's license: A, E or I.
+    region: u8,
+    card: Option<Vec<u8>>,
+    machine: Option<Psx>,
+    fb: Framebuffer,
+    /// Fractions of an audio sample owed from frames before.
+    samples_owed: f64,
+}
+
+impl PlayStation {
+    pub fn new(mut disc: Box<dyn Disc>) -> Self {
+        let region = disc_region(disc.as_mut());
+        Self {
+            bios: [None, None, None],
+            disc: Some(disc),
+            region,
+            card: None,
+            machine: None,
+            fb: Framebuffer::new(320, 240),
+            samples_owed: 0.0,
+        }
+    }
+
+    /// The BIOS to start with: the disc's region's, else any.
+    fn bios(&self) -> Option<&[u8]> {
+        let want = match self.region {
+            b'E' => 1,
+            b'I' => 2,
+            _ => 0,
+        };
+        self.bios[want]
+            .as_deref()
+            .or_else(|| self.bios.iter().flatten().next().map(Vec::as_slice))
+    }
+
+    /// Start the machine once there's a BIOS: the disc goes in, the card
+    /// in its slot.
+    fn start(&mut self) {
+        let Some(bios) = self.bios() else { return };
+        let Ok(mut psx) = Psx::new(bios) else { return };
+        psx.bus.cdrom.insert(self.disc.take());
+        psx.bus.sio.insert_card(0, self.card.as_deref());
+        self.machine = Some(psx);
+    }
+}
+
+impl System for PlayStation {
+    fn info(&self) -> SystemInfo {
+        INFO
+    }
+
+    fn run_frame(&mut self, input: &InputState) {
+        if self.machine.is_none() {
+            self.start();
+        }
+        if let Some(psx) = &mut self.machine {
+            psx.bus.sio.set_input(input);
+            psx.run_frame();
+            psx.bus.gpu.display(&mut self.fb);
+        }
+    }
+
+    fn framebuffer(&self) -> &Framebuffer {
+        &self.fb
+    }
+
+    /// Silence, a frame's worth, until there's a sound chip.
+    fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        self.samples_owed += INFO.audio_sample_rate as f64 / INFO.frame_rate;
+        let n = self.samples_owed as usize;
+        self.samples_owed -= n as f64;
+        out.extend(std::iter::repeat_n(0.0, 2 * n));
+    }
+
+    fn save_state(&self, w: &mut StateWriter) {
+        w.section(STATE_TAG, 0);
+    }
+
+    /// Not yet: no state of a PlayStation can be loaded.
+    fn load_state(&mut self, _r: &mut StateReader) -> Result<(), StateError> {
+        Err(StateError::NotYet)
+    }
+
+    fn reset(&mut self) {
+        if let Some(mut psx) = self.machine.take() {
+            self.card = Some(
+                psx.bus.sio.cards[0]
+                    .as_deref()
+                    .map_or_else(|| vec![0; CARD_SIZE], |c| c.to_vec()),
+            );
+            self.disc = psx.bus.cdrom.take();
+        }
+        self.start();
+    }
+
+    fn battery_save(&self) -> Option<Vec<u8>> {
+        match &self.machine {
+            Some(psx) => psx.bus.sio.cards[0].as_deref().map(|c| c.to_vec()),
+            None => self.card.clone(),
+        }
+    }
+
+    /// A memory card image: 128 KB, as RetroArch's Beetle PSX keeps one.
+    fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
+        if data.len() != CARD_SIZE {
+            return Err(format!(
+                "a memory card is 128 KB; this is {} bytes",
+                data.len()
+            ));
+        }
+        match &mut self.machine {
+            Some(psx) => psx.bus.sio.insert_card(0, Some(data)),
+            None => self.card = Some(data.to_vec()),
+        }
+        Ok(())
+    }
+
+    fn bios_files(&self) -> &'static [tessera_core::BiosFile] {
+        BIOS
+    }
+
+    fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
+        let i = BIOS
+            .iter()
+            .position(|b| b.file_name == file_name)
+            .ok_or_else(|| format!("{file_name} isn't a PlayStation BIOS"))?;
+        if data.len() != 512 * 1024 {
+            return Err(format!(
+                "a PlayStation BIOS is 512 KB; this is {} bytes",
+                data.len()
+            ));
+        }
+        self.bios[i] = Some(data.to_vec());
+        Ok(())
+    }
+
+    fn diagnostics(&self) -> Vec<String> {
+        match &self.machine {
+            Some(psx) => vec![format!("pc {:08x}", psx.cpu.pc)],
+            None => vec!["no PlayStation BIOS found".into()],
+        }
+    }
+}

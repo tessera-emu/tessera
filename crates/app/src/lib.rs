@@ -6964,16 +6964,15 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
 
 /// Start a game (its system "" if unknown) in place of any running.
 fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
-    // A disc isn't read whole to find that out.
-    if let Some(kind) = SystemKind::from_file_name(&game.name).filter(|k| !k.is_playable()) {
-        log::info!("{} can't be played yet: a {} game", game.name, kind.label());
-        toast(st, format!("{} games can't be played yet", kind.label()));
-        return;
-    }
-    let data = game.from.read(st);
     let link::Game { name, title, system, .. } = &game;
     let (name, title, system) = (name.as_str(), title.as_str(), system.as_str());
-    let loaded = match data.and_then(|d| Ok(tessera_loader::load(name, d)?)) {
+    // A disc is read in pieces, never whole.
+    let loaded = if SystemKind::from_file_name(name).is_some_and(SystemKind::uses_discs) {
+        game.from.load_disc(st, name)
+    } else {
+        game.from.read(st).and_then(|d| Ok(tessera_loader::load(name, d)?))
+    };
+    let loaded = match loaded {
         Ok(l) => l,
         Err(e) => {
             log::error!("could not start {name}: {e:#}");
