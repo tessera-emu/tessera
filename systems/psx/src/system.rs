@@ -4,13 +4,15 @@
 //!
 //! Save states hold the whole machine but the BIOS and the disc.
 
+use crate::bus::RAM_SIZE;
 use crate::cdrom::disc_region;
 use crate::machine::Psx;
 use crate::sio::CARD_SIZE;
 use crate::state::Field;
 use crate::{BIOS, INFO};
 use tessera_core::{
-    Disc, Framebuffer, InputState, StateError, StateReader, StateWriter, System, SystemInfo,
+    Disc, Framebuffer, InputState, MemoryRegion, StateError, StateReader, StateWriter, System,
+    SystemInfo,
 };
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
@@ -152,19 +154,72 @@ impl System for PlayStation {
         }
     }
 
-    /// A memory card image: 128 KB, as RetroArch's Beetle PSX keeps one.
+    /// A memory card image: 128 KB, as RetroArch's Beetle PSX keeps one;
+    /// of a longer file with a header in front, its last 128 KB.
     fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
-        if data.len() != CARD_SIZE {
-            return Err(format!(
-                "a memory card is 128 KB; this is {} bytes",
-                data.len()
-            ));
-        }
+        let data = crate::retroarch::card(data)?;
         match &mut self.machine {
             Some(psx) => psx.bus.sio.insert_card(0, Some(data)),
             None => self.card = Some(data.to_vec()),
         }
         Ok(())
+    }
+
+    /// Main RAM, as cheats and RetroAchievements address it, and the
+    /// scratchpad.
+    fn memory_regions(&self) -> Vec<MemoryRegion> {
+        vec![
+            MemoryRegion {
+                id: "ram",
+                name: "Main RAM",
+                size: RAM_SIZE,
+                guest_base: 0x8000_0000,
+                writable: true,
+            },
+            MemoryRegion {
+                id: "scratchpad",
+                name: "Scratchpad",
+                size: 1024,
+                guest_base: 0x1F80_0000,
+                writable: true,
+            },
+        ]
+    }
+
+    fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {
+        let Some(psx) = &self.machine else {
+            return false;
+        };
+        let src = match region {
+            "ram" => &psx.bus.ram[..],
+            "scratchpad" => &psx.bus.scratchpad[..],
+            _ => return false,
+        };
+        match src.get(offset..offset + buf.len()) {
+            Some(s) => {
+                buf.copy_from_slice(s);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn write_memory(&mut self, region: &str, offset: usize, data: &[u8]) -> bool {
+        let Some(psx) = &mut self.machine else {
+            return false;
+        };
+        let dst = match region {
+            "ram" => &mut psx.bus.ram[..],
+            "scratchpad" => &mut psx.bus.scratchpad[..],
+            _ => return false,
+        };
+        match dst.get_mut(offset..offset + data.len()) {
+            Some(d) => {
+                d.copy_from_slice(data);
+                true
+            }
+            None => false,
+        }
     }
 
     fn bios_files(&self) -> &'static [tessera_core::BiosFile] {

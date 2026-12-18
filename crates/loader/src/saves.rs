@@ -3,6 +3,7 @@
 
 use tessera_core::CoreSave;
 use tessera_gb::retroarch as gb;
+use tessera_psx::retroarch as psx;
 
 use crate::SystemKind;
 
@@ -11,6 +12,7 @@ use crate::SystemKind;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Core {
     GameBoy(gb::Core),
+    PlayStation(psx::Core),
 }
 
 impl Core {
@@ -18,6 +20,7 @@ impl Core {
     pub fn name(self) -> &'static str {
         match self {
             Core::GameBoy(c) => c.name(),
+            Core::PlayStation(c) => c.name(),
         }
     }
 
@@ -42,6 +45,7 @@ impl Core {
     pub fn export(self, rom: Vec<u8>, sav: &[u8], now: u64) -> Result<(CoreSave, Vec<String>), String> {
         match self {
             Core::GameBoy(c) => gb::export(rom, sav, c, now),
+            Core::PlayStation(_) => psx::export(sav),
         }
     }
 
@@ -50,6 +54,7 @@ impl Core {
     pub fn import(self, rom: Vec<u8>, save: &CoreSave, now: u64) -> Result<(Vec<u8>, Vec<String>), String> {
         match self {
             Core::GameBoy(c) => gb::import(rom, save, c, now),
+            Core::PlayStation(_) => psx::import(save),
         }
     }
 }
@@ -60,8 +65,7 @@ impl SystemKind {
     pub fn cores(self) -> Vec<Core> {
         match self {
             SystemKind::GameBoy => gb::Core::ALL.into_iter().map(Core::GameBoy).collect(),
-            // Memory cards come with the system itself.
-            SystemKind::PlayStation => Vec::new(),
+            SystemKind::PlayStation => psx::Core::ALL.into_iter().map(Core::PlayStation).collect(),
         }
     }
 

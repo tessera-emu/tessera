@@ -254,8 +254,14 @@ in this step: the timing items above.
   file. A disc opens a sector at a time, a cue sheet's files found beside
   it, on Android too (2026-12-18)
 - [ ] Bundle OpenBIOS, for players without a BIOS
-- [ ] Everything in [adding-a-system.md](../adding-a-system.md): library,
-  settings, icons, on-screen gamepad (needs L2/R2 and sticks), RetroArch saves
+- [x] From [adding-a-system.md](../adding-a-system.md) (2026-12-18):
+  memory regions for cheats (main RAM, scratchpad); memory cards with a
+  header load (their last 128 KB); RetroArch's Beetle PSX, Beetle PSX HW
+  and PCSX-ReARMed saves convert ([saves](saves.md)); L2 and R2 on the
+  on-screen gamepad; the `headless` example runs discs
+- [ ] Still from that list: sticks on the on-screen gamepad (with the
+  DualShock), the speed check in `crates/loader/tests/speed.rs` (it needs
+  a BIOS-free made-up game), and trying all of it on Android
 - [x] Save states (`systems/psx/src/state.rs`): one field list per part,
   so saving and loading can't drift apart; everything but the BIOS and the
   disc. 3.7 MB, saved or loaded in under 1 ms on an M-series Mac. Saved

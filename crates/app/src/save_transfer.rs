@@ -250,9 +250,9 @@ impl Library {
 
 /// The game's own data, out of its zip if it's in one, and what plays it.
 fn rom(folders: &dyn GameFolders, game: &Entry) -> Result<(SystemKind, Vec<u8>)> {
-    // A disc isn't read whole, and no disc system's saves convert yet.
+    // A disc isn't read: its saves (memory cards) convert without it.
     if let Some(kind) = game.system.map(|s| s.kind).filter(|k| k.uses_discs()) {
-        anyhow::bail!("{} saves can't be converted yet", kind.label());
+        return Ok((kind, Vec::new()));
     }
     let data = folders.read(&game.location).with_context(|| format!("reading {}", game.location))?;
     let file = tessera_loader::unpack(&game.name, data).map_err(|e| anyhow::anyhow!("{}: {e}", game.name))?;

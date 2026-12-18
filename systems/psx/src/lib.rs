@@ -8,6 +8,7 @@ pub mod gpu;
 pub mod gte;
 pub mod machine;
 pub mod mdec;
+pub mod retroarch;
 pub mod sio;
 pub mod spu;
 pub mod state;

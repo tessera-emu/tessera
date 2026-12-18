@@ -129,7 +129,7 @@ struct DmaChannel {
 pub struct Bus {
     pub ram: Box<[u8]>,
     bios: Box<[u8]>,
-    scratchpad: [u8; 1024],
+    pub scratchpad: [u8; 1024],
     pub gte: Gte,
     pub gpu: Gpu,
     pub cdrom: Cdrom,

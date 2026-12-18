@@ -12,7 +12,7 @@ runs them is being built, step by step, as [the plan](plan.md) lays out.
 | **Firmware** | Optional once games run; the files are below |
 | **Players** | One for now; two and the multitap come later (step 8) |
 
-Also here: [plan](plan.md), [test ROMs](test-roms.md).
+Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 
 ## What works
 
@@ -26,7 +26,10 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
 - **Playing in the app:** a game starts from the library (or a file
   dropped on the window) with the BIOS of its disc's region, else any
   found. Port 1 has a digital pad; the memory card in slot 1 is the
-  game's save file (`saves/<game>.sav`, 128 KB, as Beetle PSX's).
+  game's save file (`saves/<game>.sav`, 128 KB, as Beetle PSX's; see
+  [saves](saves.md)). Main RAM and the scratchpad are open to cheats. The
+  on-screen gamepad has L2 and R2. 242 fps (4.1× real time) on an
+  M-series Mac, headless, in Blade.
   Save states, resume and rewind work: a state is the whole machine but
   the BIOS and the disc, 3.7 MB.
 - **The CPU:** an R3000A interpreter with the load and branch delays and
