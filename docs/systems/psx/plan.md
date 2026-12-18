@@ -145,17 +145,32 @@ all), and decision 2 is made: dynasm-rs.
 - [ ] Bus, DMA, timers, interrupts
 - [ ] Software rasterizer, checked against the GPU programs in
   [ps1-tests](https://github.com/JaCzekanski/ps1-tests) (MIT)
-- [ ] `.exe` loading, for tests and homebrew
+- [x] `.exe` loading, for tests and homebrew: `Psx::boot_exe` runs the
+  BIOS to its shell, then the program; what it prints through the BIOS
+  (`putchar`, A(3Ch) and B(3Dh)) is kept in `Psx::tty`
 
 **First pass** (2026-12-17): `systems/psx/src/bus.rs` and `machine.rs`.
 The memory map, the interrupt controller, VBlank, timers counting CPU
 cycles, DMA finishing at once (OTC fills its table; the GPU's linked list
 is walked and dropped), and registers that only answer for the GPU,
-CD-ROM, sound and controller ports. Each CPU instruction counts two cycles.
+CD-ROM, sound and controller ports.
 `systems/psx/tests/bios.rs` runs each BIOS it finds until it hands over to
 its shell at 0x80030000: all 20 files in the library do (17 versions),
 in 0.1 s each. Still to do here:
-- [ ] Real timing: access costs, the instruction cache, GTE command times
+- [x] Timing (2026-12-18): the CPU counts cycles; reads cost what
+  ps1-tests' `cpu/access-time` measures on hardware, the BIOS and
+  expansion 1 by the memory control registers; the 4 KB instruction cache
+  (fills from the missed word, isolated stores clear it); `MFHI`/`MFLO`
+  wait for multiplies (6, 9 or 13 cycles) and divides (36); reading the
+  GTE or starting a command waits for the one before (psx-spx's cycle
+  counts); a GTE command about to run when an interrupt comes runs first.
+  `LWL`/`LWR` read only the bytes they need. Every read in `access-time`
+  is within half a cycle of hardware but one, and `timers` matches to 2
+  cycles ([test ROMs](test-roms.md)). The frame is 571,212 CPU cycles (the
+  GPU at the CPU's 11/7), so the frame rate is 59.29 Hz, not 59.83
+- [ ] A load's wait overlapping the independent instructions after it
+  (Mednafen's model): probably the 2 cycles `timers` is over
+- [ ] The write queue (four stores deep; reads in KSEG1 wait for it)
 - [ ] DMA that takes time, and DMA to and from the GPU, CD-ROM and SPU
 - [ ] Timer sources (dot clock, HBlank, a slower system clock) and modes
 - [ ] `scph5000.bin` reaches 0x80030000 after 66,456 instructions, where

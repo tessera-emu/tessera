@@ -26,8 +26,10 @@ const BUTTONS: &[(Button, &str)] = &[
     (Button::Select, "Select"),
 ];
 
-/// A frame in NTSC: 263 lines of 3,413 GPU cycles at 53.693175 MHz.
-const FRAME_RATE: f64 = 53_693_175.0 / (263.0 * 3413.0);
+/// A frame in NTSC: 263 lines of 3,413 GPU cycles, the GPU at the CPU's
+/// 33.8688 MHz times 11/7: about 59.29 Hz, as ps1-tests' `timers` measures
+/// on hardware.
+const FRAME_RATE: f64 = 33_868_800.0 * 11.0 / 7.0 / (263.0 * 3413.0);
 
 pub const INFO: SystemInfo = SystemInfo {
     id: "psx",

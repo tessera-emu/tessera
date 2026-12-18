@@ -18,6 +18,9 @@ files=(
   # The R3000A single-step tests (MIT), generated from ares: 55 files of
   # 1,000 tests, one instruction each, in .json.bin form.
   "r3000.zip|https://github.com/SingleStepTests/r3000/archive/51e227447d0b93882a8f13c87c6cee72819efdd3.zip|175e674759140fd0c1019b90d78fced4e98ce6758b069739024d91b9c1168d4a"
+  # JaCzekanski's ps1-tests (MIT), built: .exe programs, each with its
+  # output on real hardware (psx.log) or a picture of VRAM.
+  "ps1-tests.zip|https://github.com/JaCzekanski/ps1-tests/releases/download/build-158/tests.zip|5de0e82854c1a511697a7ade381c2d778ec4b2fff4a7d7ac79e8098c35eb859b"
 )
 
 sha256() {
@@ -39,9 +42,10 @@ done
 
 mkdir -p "$dest"
 dest=$(cd "$dest" && pwd)
-rm -rf "$dest/r3000"
-mkdir -p "$dest/r3000"
-# The archive has one top folder; drop it.
+rm -rf "$dest/r3000" "$dest/ps1-tests"
+mkdir -p "$dest/r3000" "$dest/ps1-tests"
+# This archive has one top folder; drop it.
 unzip -q "$tmp/r3000.zip" -d "$tmp/r3000"
 cp -R "$tmp"/r3000/*/. "$dest/r3000/"
+unzip -q "$tmp/ps1-tests.zip" -d "$dest/ps1-tests"
 echo "test files in $dest"

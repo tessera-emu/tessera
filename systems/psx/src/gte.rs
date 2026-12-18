@@ -458,6 +458,33 @@ impl Gte {
 
     // --- Commands -----------------------------------------------------
 
+    /// How many cycles a command takes (psx-spx and DuckStation; Mednafen
+    /// has AVSZ4 at 5). Unknown commands take none.
+    pub fn command_cycles(op: u32) -> u32 {
+        match op & 0x3F {
+            0x01 => 15,
+            0x06 => 8,
+            0x0C => 6,
+            0x10..=0x12 => 8,
+            0x13 => 19,
+            0x14 => 13,
+            0x16 => 44,
+            0x1B => 17,
+            0x1C => 11,
+            0x1E => 14,
+            0x20 => 30,
+            0x28 => 5,
+            0x29 => 8,
+            0x2A => 17,
+            0x2D => 5,
+            0x2E => 6,
+            0x30 => 23,
+            0x3D | 0x3E => 5,
+            0x3F => 39,
+            _ => 0,
+        }
+    }
+
     /// Run a command: the low 25 bits of a COP2 instruction.
     pub fn command(&mut self, op: u32) {
         let cmd = Command {

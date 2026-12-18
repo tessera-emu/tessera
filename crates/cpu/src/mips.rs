@@ -18,8 +18,15 @@
 //!   cache, not memory. The BIOS uses it to clear the cache.
 //!
 //! The GTE (coprocessor 2) and the memory map belong to the machine: they
-//! come through [`MipsBus`]. Timing comes with the bus (the plan's step 2),
-//! so `step` doesn't count cycles yet.
+//! come through [`MipsBus`].
+//!
+//! **Timing:** [`Cpu::cycles`] counts the clock. Each instruction costs 1
+//! cycle, plus what the bus says its fetch and memory accesses cost
+//! ([`MipsBus::take_cycles`]), plus waits: `MFHI`/`MFLO` wait for a
+//! multiply or divide to finish, and reading the GTE (`MFC2`, `CFC2`,
+//! `SWC2`) or starting another command waits for its command to finish.
+//! The numbers are psx-spx's and DuckStation's; ps1-tests' measurements on
+//! hardware check them (docs/systems/psx/test-roms.md).
 
 /// What the CPU reaches: memory and I/O, by physical address after the
 /// CPU's own segment mirroring is up to the bus (`0x8000_0000` and
@@ -38,6 +45,17 @@ pub trait MipsBus {
         self.load32(addr)
     }
 
+    /// A store while the cache is isolated (status bit 16): it reaches the
+    /// cache, not memory. The BIOS clears the instruction cache this way.
+    /// By default it goes nowhere.
+    fn cache_store(&mut self, _addr: u32, _value: u32) {}
+
+    /// The cycles the accesses since the last call took beyond the
+    /// instruction's own one, which the CPU adds to its clock.
+    fn take_cycles(&mut self) -> u32 {
+        0
+    }
+
     /// The interrupt lines into cause bits 10 to 15 (the PlayStation drives
     /// only the first, from its interrupt controller).
     fn interrupts(&mut self) -> u8 {
@@ -54,8 +72,11 @@ pub trait MipsBus {
         0
     }
     fn set_cop2_control(&mut self, _reg: u32, _value: u32) {}
-    /// A GTE command: the instruction's low 25 bits.
-    fn cop2_command(&mut self, _command: u32) {}
+    /// A GTE command: the instruction's low 25 bits. Returns how many
+    /// cycles it takes; the CPU waits for it only when it needs it.
+    fn cop2_command(&mut self, _command: u32) -> u32 {
+        0
+    }
 }
 
 /// Exception codes, as cause bits 2 to 6 hold them.
@@ -134,7 +155,29 @@ pub struct Cpu {
     /// A load in flight: its register (0 for none) and value.
     pub load: (u8, u32),
     pub cop0: Cop0,
+    /// Cycles run since power-on.
+    pub cycles: u64,
+    /// When a multiply or divide in progress finishes, on the same clock.
+    pub hilo_ready: u64,
+    /// When the GTE's command in progress finishes.
+    pub gte_ready: u64,
 }
+
+/// How long a multiply takes: by the size of `rs` (or its complement, if
+/// negative and signed), 6, 9 or 13 cycles.
+fn mult_cycles(rs: u32, signed: bool) -> u64 {
+    let v = if signed && (rs as i32) < 0 { !rs } else { rs };
+    if v < 0x800 {
+        6
+    } else if v < 0x10_0000 {
+        9
+    } else {
+        13
+    }
+}
+
+/// A divide always takes 36 cycles.
+const DIV_CYCLES: u64 = 36;
 
 /// The fields of an instruction.
 #[derive(Clone, Copy)]
@@ -194,9 +237,20 @@ impl Cpu {
 
         // Interrupts: the cause bits follow the lines; one is taken if it's
         // unmasked and interrupts are on.
+        self.cycles += 1;
         let lines = bus.interrupts() as u32;
         self.cop0.cause = (self.cop0.cause & !0xFC00) | (lines & 0x3F) << 10;
         if self.cop0.sr & sr::IEC != 0 && self.cop0.sr & self.cop0.cause & 0xFF00 != 0 {
+            // A GTE command already in the pipeline runs before the
+            // interrupt is taken; EPC still points at it, so handlers
+            // (the BIOS's included) step over it.
+            if pc & 3 == 0 && self.cop0.sr & sr::CU2 != 0 {
+                let next = bus.fetch(pc);
+                if next >> 25 == 0x25 {
+                    self.gte_command(next, bus);
+                }
+                self.cycles += bus.take_cycles() as u64;
+            }
             return self.exception(Exception::Interrupt, 0, pc, delay, &mut s);
         }
 
@@ -205,13 +259,33 @@ impl Cpu {
             return self.exception(Exception::AddressLoad, 0, pc, delay, &mut s);
         }
         let op = Op(bus.fetch(pc));
+        self.cycles += bus.take_cycles() as u64;
         self.pc = if delay.slot && delay.take { delay.target } else { pc.wrapping_add(4) };
-        if let Err(e) = self.execute(op, bus, &mut s) {
+        let result = self.execute(op, bus, &mut s);
+        self.cycles += bus.take_cycles() as u64;
+        if let Err(e) = result {
             // Back to where it was, for the exception to say where.
             self.delay = Delay::default();
             return self.exception(e, op.0, pc, delay, &mut s);
         }
         self.finish(&mut s);
+    }
+
+    /// Wait for a multiply or divide to finish.
+    fn wait_hilo(&mut self) {
+        self.cycles = self.cycles.max(self.hilo_ready);
+    }
+
+    /// Wait for the GTE's command to finish.
+    fn wait_gte(&mut self) {
+        self.cycles = self.cycles.max(self.gte_ready);
+    }
+
+    /// Start a GTE command, once the one before has finished.
+    fn gte_command(&mut self, op: u32, bus: &mut impl MipsBus) {
+        self.wait_gte();
+        let n = bus.cop2_command(op & 0x01FF_FFFF) as u64;
+        self.gte_ready = self.cycles + n.saturating_sub(1);
     }
 
     /// The pending load lands (unless overruled) and the new one starts.
@@ -311,19 +385,28 @@ impl Cpu {
                 }
                 0x0C => return Err(Exception::Syscall),
                 0x0D => return Err(Exception::Breakpoint),
-                0x10 => self.set(s, op.rd(), self.hi),
+                0x10 => {
+                    self.wait_hilo();
+                    self.set(s, op.rd(), self.hi);
+                }
                 0x11 => self.hi = rs,
-                0x12 => self.set(s, op.rd(), self.lo),
+                0x12 => {
+                    self.wait_hilo();
+                    self.set(s, op.rd(), self.lo);
+                }
                 0x13 => self.lo = rs,
                 0x18 => {
                     let r = (rs as i32 as i64) * (rt as i32 as i64);
                     (self.hi, self.lo) = ((r >> 32) as u32, r as u32);
+                    self.hilo_ready = self.cycles + mult_cycles(rs, true) - 1;
                 }
                 0x19 => {
                     let r = rs as u64 * rt as u64;
                     (self.hi, self.lo) = ((r >> 32) as u32, r as u32);
+                    self.hilo_ready = self.cycles + mult_cycles(rs, false) - 1;
                 }
                 0x1A => {
+                    self.hilo_ready = self.cycles + DIV_CYCLES - 1;
                     let (n, d) = (rs as i32, rt as i32);
                     (self.hi, self.lo) = if d == 0 {
                         (rs, if n >= 0 { 0xFFFF_FFFF } else { 1 })
@@ -334,6 +417,7 @@ impl Cpu {
                     };
                 }
                 0x1B => {
+                    self.hilo_ready = self.cycles + DIV_CYCLES - 1;
                     (self.hi, self.lo) = if rt == 0 { (rs, 0xFFFF_FFFF) } else { (rs % rt, rs / rt) };
                 }
                 0x20 => {
@@ -401,9 +485,16 @@ impl Cpu {
             0x22 | 0x26 => {
                 // LWL and LWR: the part of the word on this side of the
                 // address, merged with the register (or a load in flight
-                // to it).
+                // to it). Only those bytes are read, in the largest aligned
+                // pieces, as hardware does: it shows in what reading I/O
+                // costs (ps1-tests' cpu/access-time).
                 let a = self.address(op, 1, false)?;
-                let word = bus.load32(a & !3);
+                let n = a & 3;
+                let word = if op.op() == 0x22 {
+                    load_bytes(bus, a & !3, n + 1)
+                } else {
+                    load_bytes(bus, a, 4 - n) << (n * 8)
+                };
                 let old = if s.landing.0 as usize == op.rt() && op.rt() != 0 { s.landing.1 } else { rt };
                 let shift = (a & 3) * 8;
                 let value = if op.op() == 0x22 {
@@ -429,13 +520,17 @@ impl Cpu {
             }
             0x28 => {
                 let a = self.address(op, 1, true)?;
-                if !self.isolated() {
+                if self.isolated() {
+                    bus.cache_store(a, rt);
+                } else {
                     bus.store8(a, rt as u8);
                 }
             }
             0x29 => {
                 let a = self.address(op, 2, true)?;
-                if !self.isolated() {
+                if self.isolated() {
+                    bus.cache_store(a, rt);
+                } else {
                     bus.store16(a, rt as u16);
                 }
             }
@@ -444,7 +539,9 @@ impl Cpu {
                 // of the address, stored as the bus can (bytes and
                 // halfwords, all within the aligned word).
                 let a = self.address(op, 1, true)?;
-                if !self.isolated() {
+                if self.isolated() {
+                    bus.cache_store(a, rt);
+                } else {
                     let base = a & !3;
                     let n = a & 3;
                     let (from, value) = if op.op() == 0x2A {
@@ -460,7 +557,9 @@ impl Cpu {
             }
             0x2B => {
                 let a = self.address(op, 4, true)?;
-                if !self.isolated() {
+                if self.isolated() {
+                    bus.cache_store(a, rt);
+                } else {
                     bus.store32(a, rt);
                 }
             }
@@ -474,8 +573,11 @@ impl Cpu {
             0x3A => {
                 self.cop2_usable()?;
                 let a = self.address(op, 4, true)?;
+                self.wait_gte();
                 let value = bus.cop2_data(op.rt() as u32);
-                if !self.isolated() {
+                if self.isolated() {
+                    bus.cache_store(a, value);
+                } else {
                     bus.store32(a, value);
                 }
             }
@@ -552,15 +654,17 @@ impl Cpu {
     fn cop2_op(&mut self, op: Op, bus: &mut impl MipsBus, s: &mut Step) -> Result<(), Exception> {
         self.cop2_usable()?;
         if op.0 & 1 << 25 != 0 {
-            bus.cop2_command(op.0 & 0x01FF_FFFF);
+            self.gte_command(op.0, bus);
             return Ok(());
         }
         match op.rs() {
             0x00 => {
+                self.wait_gte();
                 let value = bus.cop2_data(op.rd() as u32);
                 self.start_load(s, op.rt(), value);
             }
             0x02 => {
+                self.wait_gte();
                 let value = bus.cop2_control(op.rd() as u32);
                 self.start_load(s, op.rt(), value);
             }
@@ -574,6 +678,26 @@ impl Cpu {
 
 /// Store `len` bytes of `value` (lowest first) at `addr`, as the largest
 /// aligned pieces that fit.
+/// Load `len` bytes from `addr` (lowest first) into the low bytes of the
+/// result, as the largest aligned pieces the bus takes, all within one
+/// aligned word.
+fn load_bytes(bus: &mut impl MipsBus, mut addr: u32, len: u32) -> u32 {
+    if len == 4 {
+        return bus.load32(addr);
+    }
+    let (mut value, mut got) = (0u32, 0);
+    while got < len {
+        if len - got >= 2 && addr & 1 == 0 {
+            value |= (bus.load16(addr) as u32) << (8 * got);
+            (addr, got) = (addr + 2, got + 2);
+        } else {
+            value |= (bus.load8(addr) as u32) << (8 * got);
+            (addr, got) = (addr + 1, got + 1);
+        }
+    }
+    value
+}
+
 fn store_bytes(bus: &mut impl MipsBus, mut addr: u32, mut value: u32, mut len: u32) {
     while len > 0 {
         if len == 4 {
@@ -633,6 +757,23 @@ mod tests {
             cpu.step(&mut ram);
         }
         (cpu, ram)
+    }
+
+    #[test]
+    fn mfhi_waits_for_a_multiply_or_divide() {
+        // ori r1, r0, 5; ori r2, r0, 7; mult r1, r2; mfhi r3
+        let small = [0x3401_0005, 0x3402_0007, 0x0022_0018, 0x0000_1810];
+        // 2 instructions, then the multiply's 6 cycles, MFHI's included.
+        assert_eq!(run(&small).0.cycles, 2 + 6);
+        // lui r1, 0x10 (rs over 0xFFFFF): 13 cycles.
+        let big = [0x3C01_0010, 0x3402_0007, 0x0022_0018, 0x0000_1810];
+        assert_eq!(run(&big).0.cycles, 2 + 13);
+        // div r1, r2, then four other instructions: the wait shrinks by them.
+        let div = [0x3401_0005, 0x3402_0007, 0x0022_001A, 0, 0, 0, 0, 0x0000_1810];
+        assert_eq!(run(&div).0.cycles, 2 + 36);
+        // No wait without MFHI or MFLO.
+        let plain = [0x3401_0005, 0x3402_0007, 0x0022_0018, 0];
+        assert_eq!(run(&plain).0.cycles, 4);
     }
 
     #[test]

@@ -2,10 +2,16 @@
 //! it: RAM, the BIOS, the scratchpad, the interrupt controller, DMA, the
 //! timers and the GTE.
 //!
-//! First pass (docs/systems/psx/plan.md, step 2): enough for the BIOS to
-//! start. DMA finishes at once, the timers count CPU cycles, and the GPU,
-//! CD-ROM, sound and controller ports answer without doing anything yet.
-//! Timing (access costs, the instruction cache) comes later in step 2.
+//! So far (docs/systems/psx/plan.md, step 2): enough for the BIOS to start
+//! and for test programs to time memory. DMA finishes at once, and the
+//! GPU, CD-ROM, sound and controller ports answer without doing anything
+//! yet.
+//!
+//! **Timing.** Every read costs what ps1-tests' `cpu/access-time` measured
+//! on hardware ([`Bus::read_cycles`]); the BIOS and expansion 1 follow the
+//! memory control registers, by psx-spx's formula, which matches those
+//! measurements. Writes cost nothing extra: the write queue isn't modeled.
+//! Instruction fetches go through the 4 KB instruction cache.
 
 use crate::gte::Gte;
 use tessera_cpu::mips::MipsBus;
@@ -22,9 +28,82 @@ pub mod irq {
     pub const TIMER0: u32 = 1 << 4;
 }
 
-/// CPU cycles in a frame: 33.8688 MHz over NTSC's 59.29 Hz is about this;
-/// exact video timing comes with the GPU.
-pub const CYCLES_PER_FRAME: u32 = 33_868_800 / 60;
+/// CPU cycles in an NTSC frame: 263 lines of 3,413 GPU cycles, the GPU
+/// clock being the CPU's times 11/7 (53.2224 MHz; ps1-tests' `timers`
+/// measures a frame at about 571,270 CPU cycles on hardware). PAL comes
+/// with the GPU.
+pub const CYCLES_PER_FRAME: u32 = 263 * 3413 * 7 / 11;
+
+/// Memory control registers at reset: expansion 1 and 2's bases, then the
+/// delay/size registers for expansion 1, 3, the BIOS, the SPU, the CD-ROM
+/// and expansion 2, then COM_DELAY.
+const MEM_CONTROL_RESET: [u32; 9] = [
+    0x1F00_0000,
+    0x1F80_2000,
+    0x0013_243F,
+    0x0000_3022,
+    0x0013_243F,
+    0x2009_31E1,
+    0x0002_0843,
+    0x0007_0777,
+    0x0003_1125,
+];
+
+/// One line of the instruction cache: four words, a tag (the physical
+/// address above the 4 KB the cache covers) and a valid bit per word.
+#[derive(Debug, Clone, Copy, Default)]
+struct CacheLine {
+    tag: u32,
+    valid: u8,
+    data: [u32; 4],
+}
+
+/// Cache control (0xFFFE0130) bits.
+mod cache {
+    /// Stores while isolated reach the tags, not the data.
+    pub const TAG_TEST: u32 = 1 << 2;
+    /// Refill size: 0 for two words, else four.
+    pub const REFILL: u32 = 3 << 8;
+    /// The instruction cache is on.
+    pub const ENABLE: u32 = 1 << 11;
+}
+
+/// What a read costs beyond the instruction's own cycle, for 8, 16 and
+/// 32 bits, from a delay/size register and COM_DELAY (psx-spx's
+/// "Memory Control"; DuckStation's `CalculateMemoryTiming`).
+fn access_cycles(delay: u32, com: u32) -> [u32; 3] {
+    let (com0, com2, com3) = ((com & 0xF) as i32, (com >> 8 & 0xF) as i32, (com >> 12 & 0xF) as i32);
+    let (mut first, mut seq, mut min) = (0i32, 0i32, 0i32);
+    if delay & 1 << 8 != 0 {
+        first += com0 - 1;
+        seq += com0 - 1;
+    }
+    if delay & 1 << 10 != 0 {
+        first += com2;
+        seq += com2;
+    }
+    if delay & 1 << 11 != 0 {
+        min = com3;
+    }
+    if first < 6 {
+        first += 1;
+    }
+    let read = (delay >> 4 & 0xF) as i32;
+    first = (first + read + 2).max(min + 6);
+    seq = (seq + read + 2).max(min + 2);
+    let wide = delay & 1 << 12 != 0;
+    let times = if wide { [first, first, first + seq] } else { [first, first + seq, first + 3 * seq] };
+    times.map(|t| (t - 1) as u32)
+}
+
+/// The cost of a read from somewhere fixed, beyond the instruction's own
+/// cycle: ps1-tests' measurements on hardware, rounded.
+const RAM_READ: u32 = 4;
+const IO_READ: u32 = 2;
+const CDROM_READ: [u32; 3] = [7, 13, 25];
+const SPU_READ: [u32; 3] = [17, 17, 38];
+const EXP2_READ: [u32; 3] = [10, 25, 55];
+const EXP3_READ: [u32; 3] = [5, 5, 9];
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Timer {
@@ -52,11 +131,19 @@ pub struct Bus {
     dpcr: u32,
     dicr: u32,
     timers: [Timer; 3],
-    /// Memory control (0x1F801000 to 0x1F801023), RAM_SIZE, cache control:
-    /// kept, not acted on.
+    /// Timer 2's system clock / 8: cycles toward its next count.
+    timer2_eighths: u32,
+    /// Memory control (0x1F801000 to 0x1F801023): the delays are used,
+    /// the rest kept.
     mem_control: [u32; 9],
+    /// Read costs for the BIOS and expansion 1, from `mem_control`.
+    bios_read: [u32; 3],
+    exp1_read: [u32; 3],
     ram_size: u32,
     cache_control: u32,
+    icache: Box<[CacheLine; 256]>,
+    /// Cycles the accesses since the CPU last asked have cost.
+    pending: u32,
     /// The sound chip's registers, kept: the BIOS reads back what it wrote.
     spu: Box<[u16; 512]>,
     cdrom_index: u8,
@@ -84,9 +171,14 @@ impl Bus {
             dpcr: 0x0765_4321,
             dicr: 0,
             timers: [Timer::default(); 3],
-            mem_control: [0; 9],
+            timer2_eighths: 0,
+            mem_control: MEM_CONTROL_RESET,
+            bios_read: access_cycles(MEM_CONTROL_RESET[4], MEM_CONTROL_RESET[8]),
+            exp1_read: access_cycles(MEM_CONTROL_RESET[2], MEM_CONTROL_RESET[8]),
             ram_size: 0,
             cache_control: 0,
+            icache: Box::new([CacheLine::default(); 256]),
+            pending: 0,
             spu: Box::new([0; 512]),
             cdrom_index: 0,
             frame_cycles: 0,
@@ -103,9 +195,18 @@ impl Bus {
             self.i_stat |= irq::VBLANK;
         }
         for (n, t) in self.timers.iter_mut().enumerate() {
-            // Timer 2 can count at a slower rate; the system clock for now.
+            // Timer 2 counts at the system clock or an eighth of it; the
+            // dot clock (timer 0) and HBlank (timer 1) come with the GPU.
+            let counts = if n == 2 && t.mode & 2 << 8 != 0 {
+                self.timer2_eighths += cycles;
+                let c = self.timer2_eighths / 8;
+                self.timer2_eighths %= 8;
+                c
+            } else {
+                cycles
+            };
             let before = t.counter;
-            t.counter += cycles;
+            t.counter += counts;
             let target = t.target.max(1);
             let mut fire = false;
             if before < target && t.counter >= target {
@@ -134,11 +235,34 @@ impl Bus {
 
     // --- Reads and writes, by physical address ---------------------------
 
+    /// What a read of `size` bytes at `phys` costs beyond the instruction's
+    /// own cycle.
+    pub fn read_cycles(&self, phys: u32, size: u32) -> u32 {
+        let width = (size / 2).min(2) as usize;
+        match phys {
+            0x0000_0000..0x0080_0000 => RAM_READ,
+            0x1F00_0000..0x1F80_0000 => self.exp1_read[width],
+            0x1F80_0000..0x1F80_0400 => 0,
+            0x1F80_1800..0x1F80_1810 => CDROM_READ[width],
+            0x1F80_1C00..0x1F80_2000 => SPU_READ[width],
+            0x1F80_1000..0x1F80_2000 => IO_READ,
+            0x1F80_2000..0x1F80_4000 => EXP2_READ[width],
+            0x1FA0_0000..0x1FC0_0000 => EXP3_READ[width],
+            0x1FC0_0000..0x1FC8_0000 => self.bios_read[width],
+            _ => 0,
+        }
+    }
+
     fn read(&mut self, addr: u32, size: u32) -> u32 {
         let phys = physical(addr);
+        self.pending += self.read_cycles(phys, size);
+        self.read_value(phys, size)
+    }
+
+    fn read_value(&mut self, phys: u32, size: u32) -> u32 {
         match phys {
             0x0000_0000..0x0080_0000 => le(&self.ram, phys as usize & (RAM_SIZE - 1), size),
-            0x1F00_0000..0x1F80_0000 => 0xFFFF_FFFF >> (32 - 8 * size),
+            0x1F00_0000..0x1F80_0000 | 0x1FA0_0000..0x1FC0_0000 => 0xFFFF_FFFF >> (32 - 8 * size),
             0x1F80_0000..0x1F80_0400 => le(&self.scratchpad, phys as usize & 0x3FF, size),
             0x1F80_1000..0x1F80_2000 => {
                 let word = self.io_read(phys & !3);
@@ -242,6 +366,8 @@ impl Bus {
             0x1F80_1000..=0x1F80_1020 => {
                 let r = &mut self.mem_control[(reg as usize - 0x1F80_1000) / 4];
                 *r = merge(*r);
+                self.bios_read = access_cycles(self.mem_control[4], self.mem_control[8]);
+                self.exp1_read = access_cycles(self.mem_control[2], self.mem_control[8]);
             }
             0x1F80_1040..=0x1F80_105C => {}
             0x1F80_1060 => self.ram_size = merge(self.ram_size),
@@ -390,7 +516,57 @@ fn set_le(mem: &mut [u8], at: usize, size: u32, value: u32) {
     }
 }
 
+impl Bus {
+    /// An instruction fetch through the cache: KUSEG and KSEG0 are cached
+    /// while it's on, KSEG1 never. A miss fills the line from the missed
+    /// word to its end (or to the end of a two-word half, as cache control
+    /// asks). A fill from RAM costs 3 cycles plus one a word (Mednafen;
+    /// a single word costs RAM's read time, as uncached); from the BIOS,
+    /// a word's read time for each.
+    fn fetch_word(&mut self, addr: u32) -> u32 {
+        if addr >= 0xA000_0000 || self.cache_control & cache::ENABLE == 0 {
+            return self.read(addr, 4);
+        }
+        let phys = physical(addr);
+        let (index, word) = ((addr >> 4 & 0xFF) as usize, (addr >> 2 & 3) as usize);
+        let tag = phys >> 12;
+        let line = self.icache[index];
+        if line.tag == tag && line.valid & 1 << word != 0 {
+            return line.data[word];
+        }
+        let end = if self.cache_control & cache::REFILL == 0 { (word / 2 + 1) * 2 } else { 4 };
+        let base = phys & !0xF;
+        let mut line = if line.tag == tag { line } else { CacheLine { tag, ..CacheLine::default() } };
+        for w in word..end {
+            line.data[w] = self.read_value(base + 4 * w as u32, 4);
+            line.valid |= 1 << w;
+        }
+        let words = (end - word) as u32;
+        self.pending += if phys < 0x0080_0000 { 3 + words } else { self.read_cycles(phys, 4) * words };
+        self.icache[index] = line;
+        line.data[word]
+    }
+}
+
 impl MipsBus for Bus {
+    fn fetch(&mut self, addr: u32) -> u32 {
+        self.fetch_word(addr)
+    }
+    fn cache_store(&mut self, addr: u32, value: u32) {
+        if self.cache_control & cache::ENABLE == 0 {
+            return;
+        }
+        let line = &mut self.icache[(addr >> 4 & 0xFF) as usize];
+        if self.cache_control & cache::TAG_TEST != 0 {
+            line.tag = physical(addr) >> 12;
+            line.valid = value as u8 & 0xF;
+        } else {
+            line.data[(addr >> 2 & 3) as usize] = value;
+        }
+    }
+    fn take_cycles(&mut self) -> u32 {
+        std::mem::take(&mut self.pending)
+    }
     fn load8(&mut self, addr: u32) -> u8 {
         self.read(addr, 1) as u8
     }
@@ -424,7 +600,45 @@ impl MipsBus for Bus {
     fn set_cop2_control(&mut self, reg: u32, value: u32) {
         self.gte.write_control(reg, value)
     }
-    fn cop2_command(&mut self, command: u32) {
-        self.gte.command(command)
+    fn cop2_command(&mut self, command: u32) -> u32 {
+        self.gte.command(command);
+        Gte::command_cycles(command)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bios_reads_as_hardware_measures() {
+        // 7, 13 and 25 cycles for 8, 16 and 32 bits (ps1-tests), the
+        // instruction's own cycle included.
+        assert_eq!(access_cycles(MEM_CONTROL_RESET[4], MEM_CONTROL_RESET[8]), [6, 12, 24]);
+    }
+
+    #[test]
+    fn cached_code_costs_nothing_after_its_first_fetch() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        bus.cache_control = cache::ENABLE | 1 << 8;
+        set_le(&mut bus.ram, 0x104, 4, 0x1234_5678);
+        // A miss at word 1 fills words 1 to 3: 3 cycles and one a word.
+        assert_eq!(bus.fetch(0x8000_0104), 0x1234_5678);
+        assert_eq!(bus.take_cycles(), 3 + 3);
+        assert_eq!(bus.fetch(0x8000_0104), 0x1234_5678);
+        assert_eq!(bus.fetch(0x8000_010C), 0);
+        assert_eq!(bus.take_cycles(), 0);
+        // Word 0 wasn't filled: a miss there refills the whole line. KSEG1
+        // never caches.
+        bus.fetch(0x8000_0100);
+        assert_eq!(bus.take_cycles(), 3 + 4);
+        bus.fetch(0xA000_0104);
+        assert_eq!(bus.take_cycles(), RAM_READ);
+        // Isolated stores in tag mode clear the line, as the BIOS does.
+        bus.cache_control |= cache::TAG_TEST;
+        bus.cache_store(0x100, 0);
+        bus.cache_control &= !cache::TAG_TEST;
+        bus.fetch(0x8000_0104);
+        assert_eq!(bus.take_cycles(), 3 + 3);
     }
 }
