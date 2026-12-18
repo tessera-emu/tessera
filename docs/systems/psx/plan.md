@@ -285,6 +285,11 @@ in this step: the timing items above.
 - [ ] The determinism test, with a game
 - [ ] Emulation moved off the UI thread, if the Retroid's frame times need it
 - [ ] Disc change from the pause menu
+- [ ] **The game's own frame rate in the FPS counter**, as DuckStation's G
+  beside its V: how often the game shows a new picture (a display-area
+  change or a draw to the shown buffer), next to the emulated frames the
+  counter shows now. Armored Core plays at about 23 G at 60 V, so without it
+  a game drawing at 30 or 20 looks slow when it isn't
 - [ ] **Measure the interpreter on the Retroid:** frame time, how it splits
   between the CPU, GPU and sound, and battery draw. The split says how much a
   JIT can save, since it only speeds up the CPU part
