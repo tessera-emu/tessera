@@ -672,6 +672,8 @@ impl Gte {
     }
 }
 
+crate::state::fields!(Gte { data, control });
+
 #[cfg(test)]
 mod tests {
     use super::*;

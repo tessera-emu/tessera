@@ -43,7 +43,7 @@ mod stat {
 
 /// An interrupt waiting to be raised: after `delay` more cycles, once the
 /// one before is acknowledged.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct Answer {
     delay: u32,
     int: u8,
@@ -583,6 +583,38 @@ pub fn disc_region(disc: &mut dyn Disc) -> u8 {
 fn bcd(n: u8) -> u8 {
     (n / 10) << 4 | (n % 10)
 }
+
+crate::state::fields!(Answer {
+    delay,
+    int,
+    bytes,
+    then_read
+});
+crate::state::fields!(Xa { old, phase, last });
+// Not the disc: it goes back in as it is.
+crate::state::fields!(Cdrom {
+    index,
+    params,
+    response,
+    data,
+    int_enable,
+    int_flag,
+    busy,
+    answers,
+    stat,
+    mode,
+    filter,
+    target,
+    position,
+    reading,
+    playing,
+    muted,
+    xa,
+    audio,
+    sector_wait,
+    sector,
+    sector_waiting,
+});
 
 #[cfg(test)]
 mod tests {

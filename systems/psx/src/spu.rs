@@ -476,6 +476,51 @@ fn volume(reg: u16) -> i32 {
     }
 }
 
+impl crate::state::Field for Phase {
+    fn put(&self, w: &mut tessera_core::StateWriter) {
+        w.u8(*self as u8);
+    }
+    fn take(&mut self, r: &mut tessera_core::StateReader) -> Result<(), tessera_core::StateError> {
+        *self = [
+            Phase::Attack,
+            Phase::Decay,
+            Phase::Sustain,
+            Phase::Release,
+            Phase::Off,
+        ][(r.u8()? as usize).min(4)];
+        Ok(())
+    }
+}
+crate::state::fields!(Voice {
+    address,
+    repeat,
+    counter,
+    samples,
+    old,
+    previous,
+    flags,
+    phase,
+    level,
+    wait,
+    out
+});
+// Not the samples made and waiting for the app.
+crate::state::fields!(Spu {
+    ram,
+    regs,
+    voices,
+    endx,
+    transfer_address,
+    irq,
+    noise_level,
+    noise_timer,
+    cycles,
+    cd,
+    reverb_at,
+    reverb_turn,
+    reverb_out,
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

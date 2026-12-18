@@ -252,13 +252,18 @@ in this step: the timing items above.
   step 3): `tessera_psx::PlayStation` is the `System`, with the disc's
   region's BIOS, the pad on port 1 and the memory card as the game's save
   file. A disc opens a sector at a time, a cue sheet's files found beside
-  it, on Android too. States say they can't be loaded yet (2026-12-18)
+  it, on Android too (2026-12-18)
 - [ ] Bundle OpenBIOS, for players without a BIOS
 - [ ] Everything in [adding-a-system.md](../adding-a-system.md): library,
   settings, icons, on-screen gamepad (needs L2/R2 and sticks), RetroArch saves
-- [ ] Save states, rewind and the determinism test. A state is about 3.6 MB
-  (RAM, VRAM, sound RAM), and today's rewind copies and compares a whole one
-  every two frames: measure it on the Retroid, and take them less often if needed
+- [x] Save states (`systems/psx/src/state.rs`): one field list per part,
+  so saving and loading can't drift apart; everything but the BIOS and the
+  disc. 3.7 MB, saved or loaded in under 1 ms on an M-series Mac. Saved
+  in Blade's movie and its demo, the next 300 frames' pictures and sound
+  come out the same after loading (2026-12-18)
+- [ ] Rewind measured on the Retroid: it copies and compares a whole
+  state every two frames; take them less often if that's too much
+- [ ] The determinism test, with a game
 - [ ] Emulation moved off the UI thread, if the Retroid's frame times need it
 - [ ] Disc change from the pause menu
 - [ ] **Measure the interpreter on the Retroid:** frame time, how it splits

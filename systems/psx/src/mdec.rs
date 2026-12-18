@@ -276,6 +276,17 @@ impl Mdec {
     }
 }
 
+crate::state::fields!(Mdec {
+    command,
+    wanted,
+    input,
+    output,
+    luma_quant,
+    chroma_quant,
+    scale,
+    control
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

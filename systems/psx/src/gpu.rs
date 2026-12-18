@@ -864,6 +864,38 @@ fn edge_step(dx: i32, dy: i32) -> i64 {
     d / dy as i64
 }
 
+crate::state::fields!(Transfer { x, y, w, h, at });
+crate::state::fields!(Gpu {
+    vram,
+    command,
+    upload,
+    download,
+    gpuread,
+    clut_cache,
+    clut_key,
+    clut_loaded,
+    draw_mode,
+    texture_window,
+    draw_left,
+    draw_top,
+    draw_right,
+    draw_bottom,
+    offset_x,
+    offset_y,
+    force_mask,
+    check_mask,
+    allow_texture_disable,
+    irq,
+    display_disabled,
+    dma_direction,
+    display_x,
+    display_y,
+    h_range,
+    v_range,
+    display_mode,
+    info,
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

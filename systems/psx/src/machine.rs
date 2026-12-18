@@ -108,3 +108,5 @@ impl Psx {
         None
     }
 }
+
+crate::state::fields!(Psx { cpu, bus });

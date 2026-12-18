@@ -2,17 +2,20 @@
 //! for the disc's region, the pad on port 1 and the game's memory card in
 //! slot 1, kept as its save file.
 //!
-//! Without save states yet (step 5 of docs/systems/psx/plan.md).
+//! Save states hold the whole machine but the BIOS and the disc.
 
 use crate::cdrom::disc_region;
 use crate::machine::Psx;
 use crate::sio::CARD_SIZE;
+use crate::state::Field;
 use crate::{BIOS, INFO};
 use tessera_core::{
     Disc, Framebuffer, InputState, StateError, StateReader, StateWriter, System, SystemInfo,
 };
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
+/// Bump when a field is added, removed or moved in any part's list.
+const STATE_VERSION: u16 = 1;
 
 pub struct PlayStation {
     /// The BIOS loaded for each region, in [`BIOS`]'s order (USA, Europe,
@@ -100,13 +103,34 @@ impl System for PlayStation {
         }
     }
 
+    /// The whole machine but the BIOS and the disc, about 4 MB.
     fn save_state(&self, w: &mut StateWriter) {
-        w.section(STATE_TAG, 0);
+        w.section(STATE_TAG, STATE_VERSION);
+        w.bool(self.machine.is_some());
+        if let Some(psx) = &self.machine {
+            psx.put(w);
+        }
     }
 
-    /// Not yet: no state of a PlayStation can be loaded.
-    fn load_state(&mut self, _r: &mut StateReader) -> Result<(), StateError> {
-        Err(StateError::NotYet)
+    fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        let version = r.section(STATE_TAG)?;
+        if version != STATE_VERSION {
+            return Err(StateError::UnsupportedVersion {
+                section: STATE_TAG,
+                version,
+            });
+        }
+        if !r.bool()? {
+            return Ok(());
+        }
+        if self.machine.is_none() {
+            self.start();
+        }
+        // Without a BIOS there's no machine to load into.
+        let Some(psx) = &mut self.machine else {
+            return Err(StateError::NotYet);
+        };
+        psx.take(r)
     }
 
     fn reset(&mut self) {
@@ -167,5 +191,65 @@ impl System for PlayStation {
             Some(psx) => vec![format!("pc {:08x}", psx.cpu.pc)],
             None => vec!["no PlayStation BIOS found".into()],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tessera_core::{Disc, DiscError, Track, TrackKind, disc::SECTOR_BYTES};
+
+    struct Blank;
+    impl Disc for Blank {
+        fn tracks(&self) -> &[Track] {
+            const T: &[Track] = &[Track {
+                number: 1,
+                kind: TrackKind::Mode2,
+                start: 0,
+                pregap: 0,
+                length: 100,
+            }];
+            T
+        }
+        fn read_sector(&mut self, _: u32, out: &mut [u8; SECTOR_BYTES]) -> Result<(), DiscError> {
+            out.fill(0);
+            Ok(())
+        }
+    }
+
+    /// A machine with a made-up BIOS: a loop that writes a counter to RAM,
+    /// so time passing changes memory.
+    fn machine() -> PlayStation {
+        // 0xBFC00000: addiu t0, t0, 1; sw t0, 0(zero); j 0xBFC00000; nop
+        let mut bios = vec![0u8; 512 * 1024];
+        for (i, w) in [0x2508_0001u32, 0xAC08_0000, 0x0BF0_0000, 0]
+            .iter()
+            .enumerate()
+        {
+            bios[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let mut ps = PlayStation::new(Box::new(Blank));
+        ps.load_bios("scph5501.bin", &bios).unwrap();
+        ps
+    }
+
+    fn state(ps: &PlayStation) -> Vec<u8> {
+        let mut w = StateWriter::new();
+        ps.save_state(&mut w);
+        w.into_bytes()
+    }
+
+    #[test]
+    fn a_state_loads_back_and_runs_on_the_same() {
+        let mut a = machine();
+        a.run_frame(&InputState::default());
+        let saved = state(&a);
+        a.run_frame(&InputState::default());
+        let mut b = machine();
+        b.load_state(&mut StateReader::new(&saved)).unwrap();
+        assert_eq!(state(&b), saved, "it reads back what was written");
+        b.run_frame(&InputState::default());
+        assert_eq!(state(&b), state(&a), "and runs on the same");
+        assert_ne!(state(&b), saved, "time passed");
     }
 }

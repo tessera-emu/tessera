@@ -27,7 +27,8 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
   dropped on the window) with the BIOS of its disc's region, else any
   found. Port 1 has a digital pad; the memory card in slot 1 is the
   game's save file (`saves/<game>.sav`, 128 KB, as Beetle PSX's).
-  Without save states or rewind.
+  Save states, resume and rewind work: a state is the whole machine but
+  the BIOS and the disc, 3.7 MB.
 - **The CPU:** an R3000A interpreter with the load and branch delays and
   exceptions, passing all 55,000 single-step tests ([test ROMs](test-roms.md)).
   Not yet: the instruction cache and timing (step 2).
@@ -59,8 +60,8 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
 ## Known gaps
 
 - **Games are early:** Blade reaches its menus and plays its demo; others
-  stop at a title or loading screen (the plan's step 3). No save states, and no game without a BIOS (OpenBIOS isn't
-  bundled yet).
+  stop at a title or loading screen (the plan's step 3). No game runs
+  without a BIOS (OpenBIOS isn't bundled yet).
 - **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
   `MODE2/2336`, and CHD files that need a parent. A disc that can't be read
   stays in the library and is tried again on the next scan.

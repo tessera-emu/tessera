@@ -56,7 +56,7 @@ enum Device {
 pub struct Sio {
     /// Port 1's pad: the buttons, 0 while pressed.
     pub pad: u16,
-    pub cards: [Option<Box<[u8; CARD_SIZE]>>; 2],
+    pub cards: [Option<Vec<u8>>; 2],
     /// Bit 3 of each card's flag: set until the first write.
     card_fresh: [bool; 2],
     mode: u16,
@@ -108,7 +108,7 @@ impl Sio {
 
     /// A blank card in `slot` (0 or 1), as a new one comes unformatted.
     pub fn insert_card(&mut self, slot: usize, data: Option<&[u8]>) {
-        let mut card = Box::new([0u8; CARD_SIZE]);
+        let mut card = vec![0u8; CARD_SIZE];
         if let Some(d) = data {
             let n = d.len().min(CARD_SIZE);
             card[..n].copy_from_slice(&d[..n]);
@@ -367,6 +367,61 @@ impl Sio {
         (reply, !done)
     }
 }
+
+impl crate::state::Field for Device {
+    fn put(&self, w: &mut tessera_core::StateWriter) {
+        let (tag, f) = match *self {
+            Device::Idle => (0, [0; 6]),
+            Device::Gone => (1, [0; 6]),
+            Device::Pad(step) => (2, [step as u16, 0, 0, 0, 0, 0]),
+            Device::Card {
+                cmd,
+                step,
+                sector,
+                checksum,
+                last,
+            } => (
+                3,
+                [cmd as u16, step, sector, checksum as u16, last as u16, 0],
+            ),
+        };
+        w.u8(tag);
+        f.iter().for_each(|&x| w.u16(x));
+    }
+    fn take(&mut self, r: &mut tessera_core::StateReader) -> Result<(), tessera_core::StateError> {
+        let tag = r.u8()?;
+        let mut f = [0u16; 6];
+        for x in &mut f {
+            *x = r.u16()?;
+        }
+        *self = match tag {
+            0 => Device::Idle,
+            1 => Device::Gone,
+            2 => Device::Pad(f[0] as u8),
+            _ => Device::Card {
+                cmd: f[0] as u8,
+                step: f[1],
+                sector: f[2],
+                checksum: f[3] as u8,
+                last: f[4] as u8,
+            },
+        };
+        Ok(())
+    }
+}
+// Not the pad's buttons: they're the player's, frame by frame.
+crate::state::fields!(Sio {
+    cards,
+    card_fresh,
+    mode,
+    ctrl,
+    baud,
+    rx,
+    transfer,
+    ack_wait,
+    irq,
+    device
+});
 
 #[cfg(test)]
 mod tests {
