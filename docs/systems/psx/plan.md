@@ -143,8 +143,13 @@ all), and decision 2 is made: dynasm-rs.
 
 ### 2. First picture
 - [ ] Bus, DMA, timers, interrupts
-- [ ] Software rasterizer, checked against the GPU programs in
-  [ps1-tests](https://github.com/JaCzekanski/ps1-tests) (MIT)
+- [x] Software rasterizer (`systems/psx/src/gpu.rs`), checked against the
+  GPU programs in [ps1-tests](https://github.com/JaCzekanski/ps1-tests)
+  (MIT): 9 of the 11 with pictures from hardware match every pixel, the
+  other two but known differences ([test ROMs](test-roms.md)). GP0 and
+  GP1, VRAM transfers and copies, the CLUT cache, DMA to and from the GPU
+  (2026-12-18). Not yet: its timing, the texture cache, interlacing and
+  the display's own picture
 - [x] `.exe` loading, for tests and homebrew: `Psx::boot_exe` runs the
   BIOS to its shell, then the program; what it prints through the BIOS
   (`putchar`, A(3Ch) and B(3Dh)) is kept in `Psx::tty`
@@ -172,7 +177,9 @@ in 0.1 s each. Still to do here:
   (Mednafen's model): probably the 2 cycles `timers` is over
 - [ ] The write queue (four stores deep; reads in KSEG1 wait for it)
 - [ ] DMA that takes time, and DMA to and from the GPU, CD-ROM and SPU
-- [ ] Timer sources (dot clock, HBlank, a slower system clock) and modes
+- [x] Timer sources: the dot clock, HBlank and the system clock / 8
+  (2026-12-18)
+- [ ] Timer sync modes
 - [ ] `scph5000.bin` reaches 0x80030000 after 66,456 instructions, where
   the others take 2.7 million: check whether that's its shell or a pass
   through on the way

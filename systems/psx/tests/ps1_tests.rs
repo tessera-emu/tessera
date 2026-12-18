@@ -7,7 +7,7 @@
 //!   TESSERA_PSX_BIOS=path/to/scph5501.bin cargo test --release -p tessera-psx --test ps1_tests -- --nocapture
 
 use std::path::{Path, PathBuf};
-use tessera_psx::machine::Psx;
+use tessera_psx::machine::{ExeHeader, Psx};
 
 fn tests_folder() -> PathBuf {
     std::env::var_os("TESSERA_PSX_TEST_ROMS")
@@ -121,3 +121,94 @@ fn timers_count_the_system_clock() {
     }
 }
 
+
+/// A console without a BIOS, running `exe`: the BIOS's entry points
+/// return at once and exceptions return past the instruction (syscalls).
+/// Enough for the GPU tests, which only print through the BIOS.
+fn without_bios(exe: &[u8]) -> Psx {
+    let mut bios = vec![0u8; 512 * 1024];
+    // mfc0 k0, EPC; addiu k0, k0, 4; jr k0; rfe
+    for (i, w) in [0x401A_7000u32, 0x275A_0004, 0x0340_0008, 0x4200_0010].iter().enumerate() {
+        bios[0x180 + 4 * i..0x184 + 4 * i].copy_from_slice(&w.to_le_bytes());
+    }
+    let mut psx = Psx::new(&bios).unwrap();
+    for vector in [0xA0, 0xB0, 0xC0] {
+        // jr ra; nop
+        psx.bus.ram[vector..vector + 4].copy_from_slice(&0x03E0_0008u32.to_le_bytes());
+    }
+    let h = ExeHeader::parse(exe).unwrap();
+    let dest = (h.dest & 0x1F_FFFF) as usize;
+    psx.bus.ram[dest..dest + h.size as usize].copy_from_slice(&exe[0x800..0x800 + h.size as usize]);
+    psx.cpu.pc = h.pc;
+    psx.cpu.regs[28] = h.gp;
+    psx.cpu.regs[29] = if h.sp != 0 { h.sp } else { 0x801F_FFF0 };
+    psx
+}
+
+/// A picture as 15-bit pixels, as VRAM holds them (the mask bit left out).
+fn picture(path: &Path) -> Vec<u16> {
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    let step = info.color_type.samples();
+    buf[..info.buffer_size()]
+        .chunks(step)
+        .map(|p| (p[0] >> 3) as u16 | ((p[1] >> 3) as u16) << 5 | ((p[2] >> 3) as u16) << 10)
+        .collect()
+}
+
+/// Where a GPU test's picture from hardware isn't all the test's own work.
+///
+/// - `transparency`: outside the 320×240 it draws, the hardware picture
+///   is white, though the test clears all of VRAM to black first.
+/// - `lines`: the shaded polyline's closing segment, from cyan to a black
+///   vertex, ends reddish on hardware (64 pixels).
+const GPU_AREA: &[(&str, (usize, usize))] = &[("transparency", (320, 240))];
+const GPU_KNOWN: &[(&str, usize)] = &[("lines", 64)];
+
+/// Each GPU test's VRAM after a few seconds of drawing, against the
+/// picture of it from hardware. No BIOS needed. `TESSERA_PSX_DUMP` saves
+/// what was drawn to the temporary folder.
+#[test]
+fn gpu_tests_draw_what_hardware_draws() {
+    let gpu = tests_folder().join("gpu");
+    if !gpu.is_dir() {
+        println!("gpu: skipped; needs tools/fetch-psx-test-roms.sh");
+        return;
+    }
+    let mut failed = Vec::new();
+    let mut names: Vec<_> = std::fs::read_dir(&gpu).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    for name in names {
+        let dir = gpu.join(&name);
+        let (Ok(exe), true) = (std::fs::read(dir.join(format!("{name}.exe"))), dir.join("vram.png").is_file()) else { continue };
+        let mut psx = without_bios(&exe);
+        while psx.cpu.cycles < 100_000_000 {
+            psx.step();
+        }
+        let want = picture(&dir.join("vram.png"));
+        let (w, h) = GPU_AREA.iter().find(|a| a.0 == name).map_or((1024, 512), |a| a.1);
+        let off = (0..h)
+            .flat_map(|y| (0..w).map(move |x| y * 1024 + x))
+            .filter(|&i| want[i] != psx.bus.gpu.vram[i] & 0x7FFF)
+            .count();
+        if std::env::var_os("TESSERA_PSX_DUMP").is_some() {
+            dump(&psx.bus.gpu.vram, &std::env::temp_dir().join(format!("{name}.png")));
+        }
+        let known = GPU_KNOWN.iter().find(|k| k.0 == name).map_or(0, |k| k.1);
+        println!("{name}: {off} pixels differ");
+        if off != known {
+            failed.push(format!("{name}: {off} pixels differ from hardware's picture, {known} expected"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+fn dump(vram: &[u16], path: &Path) {
+    let px: Vec<u8> = vram.iter().flat_map(|&p| [0, 5, 10].map(|s| ((p >> s & 31) << 3) as u8)).collect();
+    let mut e = png::Encoder::new(std::fs::File::create(path).unwrap(), 1024, 512);
+    e.set_color(png::ColorType::Rgb);
+    e.write_header().unwrap().write_image_data(&px).unwrap();
+}

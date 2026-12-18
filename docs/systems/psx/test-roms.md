@@ -25,7 +25,8 @@ macOS); on Windows, Git Bash has them.
 | ps1-tests | [JaCzekanski/ps1-tests](https://github.com/JaCzekanski/ps1-tests), release build-158 (built `.exe` files, each with hardware's output) | MIT |
 
 The PlayStation's own tests need a BIOS, which isn't included either:
-`TESSERA_PSX_BIOS` names a file (or, for `bios`, a folder of them).
+`TESSERA_PSX_BIOS` names a file (or, for `bios`, a folder of them). The
+GPU tests don't: they run without one (below).
 
 ## The R3000A single-step tests
 
@@ -70,6 +71,41 @@ collects what it prints, and compares that with hardware's `psx.log`.
 | `cpu/access-time` | Every read within half a cycle of hardware, but one known difference |
 | `timers`, system clock and clock/8 lines | Match, but the system clock's readings are 2 over (known) |
 
+### The GPU tests
+
+`gpu_tests_draw_what_hardware_draws` runs each GPU test that comes with a
+picture of VRAM from hardware (`vram.png`) for about 3 seconds of machine
+time, then compares every pixel. These run **without a BIOS**: its entry
+points return at once and exceptions return past the instruction, which is
+all the tests need, since they only print through the BIOS and wait for a
+frame by watching timer 1 count lines. On hardware they draw every frame,
+so the pictures show semi-transparent pixels drawn over themselves many
+times.
+
+| Test | Result (2026-12-18) |
+|---|---|
+| `clipping`, `clut-cache`, `quad`, `rectangles`, `texture-flip`, `texture-overflow`, `triangle`, `uv-interpolation`, `vram-to-vram-overlap` | Every pixel matches |
+| `transparency` | Every pixel matches in the 320×240 it draws (known, below) |
+| `lines` | Every pixel matches but 64 (known, below) |
+
+What matching took, where Mednafen's arithmetic (the starting point) and
+hardware disagreed:
+
+- **Color and texture slopes cut toward zero** (DuckStation's choice):
+  Mednafen's, rounded up, left 1,097 pixels of `triangle` and 947 of
+  `uv-interpolation` one step off.
+- **Lines start half a pixel in, a hair less for x** and for a falling y.
+- **One-color lines are dithered** as shaded ones are.
+- **A flipped textured rectangle starts one texel over** when u is even.
+- **The CLUT cache:** a 4- or 8-bit texture's palette is reloaded only for
+  another CLUT address, for an 8-bit texture after a 4-bit one, or after
+  GP0(01); an 8-bit palette serves a 4-bit texture without reloading.
+- **VRAM-to-VRAM copies** read 128 pixels of a row before writing them.
+
+Not compared yet: `gp0-e1`, `mask-bit` and `bandwidth` check what they
+print (`psx.log`), which needs a BIOS here; `animated-triangle`,
+`benchmark` and `version-detect` have nothing to compare.
+
 **Known differences**, listed in the test so a new one stands out:
 
 - **The sound chip's unaligned 32-bit read** (`SPUCNT` at 0x1F801DAA) is an
@@ -79,6 +115,12 @@ collects what it prints, and compares that with hardware's `psx.log`.
   on hardware: ten one-cycle instructions and a timer read. Probably a
   load's wait overlapping the instructions after it, which Mednafen models
   and Tessera doesn't yet.
+- **The `transparency` picture from hardware** is white outside the
+  320×240 the test draws in, though the test clears all of VRAM to black
+  first: what's outside is left out of the comparison.
+- **`lines`' shaded polyline** closes with a segment from cyan to a black
+  vertex, which ends reddish on hardware (64 pixels).
 - **Not checked yet:** `timers`' dot clock, HBlank, frame and sync-mode
-  lines, which need the GPU's timing. A frame measures 112,425 here and
+  lines. Timer 0 now counts the dot clock and timer 1 HBlank; sync modes
+  aren't modeled. A frame measures 112,425 here and
   about 112,530 on hardware (after the 16-bit counter wraps), within 0.1%.

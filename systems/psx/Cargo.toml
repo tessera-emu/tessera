@@ -9,3 +9,6 @@ publish.workspace = true
 [dependencies]
 tessera-core.workspace = true
 tessera-cpu.workspace = true
+
+[dev-dependencies]
+png.workspace = true

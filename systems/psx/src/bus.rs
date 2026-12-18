@@ -2,10 +2,10 @@
 //! it: RAM, the BIOS, the scratchpad, the interrupt controller, DMA, the
 //! timers and the GTE.
 //!
-//! So far (docs/systems/psx/plan.md, step 2): enough for the BIOS to start
-//! and for test programs to time memory. DMA finishes at once, and the
-//! GPU, CD-ROM, sound and controller ports answer without doing anything
-//! yet.
+//! So far (docs/systems/psx/plan.md, step 2): enough for the BIOS to start,
+//! for test programs to time memory and for the GPU to draw. DMA finishes
+//! at once, and the CD-ROM, sound and controller ports answer without
+//! doing anything yet.
 //!
 //! **Timing.** Every read costs what ps1-tests' `cpu/access-time` measured
 //! on hardware ([`Bus::read_cycles`]); the BIOS and expansion 1 follow the
@@ -13,6 +13,7 @@
 //! measurements. Writes cost nothing extra: the write queue isn't modeled.
 //! Instruction fetches go through the 4 KB instruction cache.
 
+use crate::gpu::Gpu;
 use crate::gte::Gte;
 use tessera_cpu::mips::MipsBus;
 
@@ -124,6 +125,7 @@ pub struct Bus {
     bios: Box<[u8]>,
     scratchpad: [u8; 1024],
     pub gte: Gte,
+    pub gpu: Gpu,
     /// I_STAT and I_MASK.
     pub i_stat: u32,
     pub i_mask: u32,
@@ -133,6 +135,9 @@ pub struct Bus {
     timers: [Timer; 3],
     /// Timer 2's system clock / 8: cycles toward its next count.
     timer2_eighths: u32,
+    /// GPU cycles (times 7, in CPU cycles times 11) toward timer 0's next
+    /// dot.
+    dot_ticks: u32,
     /// Memory control (0x1F801000 to 0x1F801023): the delays are used,
     /// the rest kept.
     mem_control: [u32; 9],
@@ -165,6 +170,7 @@ impl Bus {
             bios: bios.into(),
             scratchpad: [0; 1024],
             gte: Gte::new(),
+            gpu: Gpu::new(),
             i_stat: 0,
             i_mask: 0,
             dma: [DmaChannel::default(); 7],
@@ -172,6 +178,7 @@ impl Bus {
             dicr: 0,
             timers: [Timer::default(); 3],
             timer2_eighths: 0,
+            dot_ticks: 0,
             mem_control: MEM_CONTROL_RESET,
             bios_read: access_cycles(MEM_CONTROL_RESET[4], MEM_CONTROL_RESET[8]),
             exp1_read: access_cycles(MEM_CONTROL_RESET[2], MEM_CONTROL_RESET[8]),
@@ -189,21 +196,34 @@ impl Bus {
 
     /// Let `cycles` CPU cycles pass: the timers count and VBlank comes.
     pub fn tick(&mut self, cycles: u32) {
+        let line = |c: u32| c * 11 / 7 / 3413;
+        let before = line(self.frame_cycles);
         self.frame_cycles += cycles;
+        let mut hblanks = line(self.frame_cycles) - before;
         if self.frame_cycles >= CYCLES_PER_FRAME {
             self.frame_cycles -= CYCLES_PER_FRAME;
             self.i_stat |= irq::VBLANK;
+            hblanks = line(self.frame_cycles) + 263 - before;
         }
+        // The dot clock: the GPU's (11/7 the CPU's) over the dot's width.
+        let m = self.gpu.display_mode;
+        let divider = if m & 1 << 6 != 0 { 7 } else { [10, 8, 5, 4][m as usize & 3] };
+        self.dot_ticks += cycles * 11;
+        let dots = self.dot_ticks / (7 * divider);
+        self.dot_ticks %= 7 * divider;
         for (n, t) in self.timers.iter_mut().enumerate() {
-            // Timer 2 counts at the system clock or an eighth of it; the
-            // dot clock (timer 0) and HBlank (timer 1) come with the GPU.
-            let counts = if n == 2 && t.mode & 2 << 8 != 0 {
-                self.timer2_eighths += cycles;
-                let c = self.timer2_eighths / 8;
-                self.timer2_eighths %= 8;
-                c
-            } else {
-                cycles
+            // Each timer's other source: the dot clock, HBlank, or the
+            // system clock / 8. Sync modes aren't modeled yet.
+            let counts = match n {
+                0 if t.mode & 1 << 8 != 0 => dots,
+                1 if t.mode & 1 << 8 != 0 => hblanks,
+                2 if t.mode & 2 << 8 != 0 => {
+                    self.timer2_eighths += cycles;
+                    let c = self.timer2_eighths / 8;
+                    self.timer2_eighths %= 8;
+                    c
+                }
+                _ => cycles,
             };
             let before = t.counter;
             t.counter += counts;
@@ -332,9 +352,11 @@ impl Bus {
             // CD-ROM: the index, the parameter FIFO empty and not full.
             0x1F80_1800 => self.cdrom_index as u32 | 0x18,
             0x1F80_1804..=0x1F80_180C => 0,
-            // GPU: GPUREAD, then GPUSTAT ready for commands, VRAM and DMA.
-            0x1F80_1810 => 0,
-            0x1F80_1814 => 0x1C00_0000,
+            0x1F80_1810 => self.gpu.read(),
+            0x1F80_1814 => {
+                let line = self.frame_cycles * 11 / 7 / 3413;
+                self.gpu.status(line & 1 != 0)
+            }
             0x1F80_1820..=0x1F80_1824 => 0,
             0x1F80_1C00..=0x1F80_1FFC => {
                 let i = (reg as usize - 0x1F80_1C00) / 2;
@@ -413,8 +435,8 @@ impl Bus {
                 }
             }
             0x1F80_1804..=0x1F80_180C => {}
-            // GPU commands, ignored until there is a GPU.
-            0x1F80_1810 | 0x1F80_1814 => {}
+            0x1F80_1810 => self.gp0(value),
+            0x1F80_1814 => self.gpu.gp1(value),
             0x1F80_1820..=0x1F80_1824 => {}
             0x1F80_1C00..=0x1F80_1FFC => {
                 let i = (reg as usize - 0x1F80_1C00) / 2;
@@ -426,6 +448,14 @@ impl Bus {
                 }
             }
             _ => self.missing(reg),
+        }
+    }
+
+    fn gp0(&mut self, word: u32) {
+        let before = self.gpu.irq;
+        self.gpu.gp0(word);
+        if self.gpu.irq && !before {
+            self.i_stat |= irq::GPU;
         }
     }
 
@@ -466,14 +496,30 @@ impl Bus {
                     addr = addr.wrapping_sub(4) & 0x1F_FFFC;
                 }
             }
-            // GPU linked list: walked, the commands dropped for now.
+            // GPU linked list: each node's words go to GP0.
             (2, 2) => {
                 for _ in 0..0x10_0000 {
                     let header = le(&self.ram, addr as usize, 4);
+                    for i in 1..=(header >> 24) {
+                        let word = le(&self.ram, (addr + 4 * i) as usize & (RAM_SIZE - 4), 4);
+                        self.gp0(word);
+                    }
                     if header & 0x80_0000 != 0 {
                         break;
                     }
                     addr = header & 0x1F_FFFC;
+                }
+            }
+            (2, _) => {
+                for _ in 0..words {
+                    if ch.chcr & 1 != 0 {
+                        let word = le(&self.ram, addr as usize, 4);
+                        self.gp0(word);
+                    } else {
+                        let word = self.gpu.read();
+                        set_le(&mut self.ram, addr as usize, 4, word);
+                    }
+                    addr = addr.wrapping_add(step) & 0x1F_FFFC;
                 }
             }
             // Other transfers: to RAM gives zeros, from RAM is dropped.

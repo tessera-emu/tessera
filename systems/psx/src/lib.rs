@@ -3,6 +3,7 @@
 //! goes: [`machine::Psx`] starts the BIOS (the plan's step 2).
 
 pub mod bus;
+pub mod gpu;
 pub mod gte;
 pub mod machine;
 

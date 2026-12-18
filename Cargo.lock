@@ -5622,6 +5622,7 @@ dependencies = [
 name = "tessera-psx"
 version = "0.1.0"
 dependencies = [
+ "png",
  "tessera-core",
  "tessera-cpu",
 ]

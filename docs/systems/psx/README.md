@@ -31,12 +31,16 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
   not yet checked against hardware tests.
 - **Starting the BIOS:** every BIOS version tried reaches its shell,
   headless (`systems/psx/tests/bios.rs`, with `TESSERA_PSX_BIOS` pointing
-  at the files). Nothing is drawn yet.
+  at the files).
 - **Timing:** cycles counted for every instruction, read, cache miss,
   multiply, divide and GTE command, checked against ps1-tests'
   measurements on hardware ([test ROMs](test-roms.md)).
 - **Test programs:** `.exe` files load after the BIOS starts, and what they
   print is kept.
+- **The GPU:** drawing into VRAM with the software rasterizer: polygons,
+  lines and rectangles, flat or shaded, textured, semi-transparent,
+  dithered and masked, matching hardware's pictures in ps1-tests
+  ([test ROMs](test-roms.md)). Nothing reaches the screen yet.
 
 ## Known gaps
 
