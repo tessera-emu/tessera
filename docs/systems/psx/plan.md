@@ -231,7 +231,9 @@ in this step: the timing items above.
   8-bit, mono and stereo, 37.8 and 18.9 kHz, the file/channel filter) and
   Play's audio tracks, both to the SPU at 44.1 kHz (2026-12-18). Blade's
   BIOS chime, intro, menu music and demo play, headless
-- [ ] Reverb
+- [x] Reverb: psx-spx's algorithm at 22.05 kHz, in the work area from
+  mBASE, written only while it's on (2026-12-18). The BIOS chime has its
+  tail
 - [ ] Volume sweeps (a sweeping volume plays at full), Gaussian
   interpolation (linear now), the capture buffers, the drive's volume
   matrix

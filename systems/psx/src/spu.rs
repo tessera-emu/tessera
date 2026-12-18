@@ -3,8 +3,9 @@
 //! pitch modulation, and the CD's audio mixed in (psx-spx's "Sound
 //! Processing Unit").
 //!
-//! One stereo sample every 768 CPU cycles (44.1 kHz). Not yet: reverb,
-//! volume sweeps (a sweeping volume plays at full), the capture buffers,
+//! One stereo sample every 768 CPU cycles (44.1 kHz). Reverb runs at
+//! half that, in its work area at the top of sound RAM. Not yet: volume
+//! sweeps (a sweeping volume plays at full), the capture buffers,
 //! and Gaussian interpolation (linear here).
 
 /// CPU cycles a sample.
@@ -63,6 +64,11 @@ pub struct Spu {
     pub out: Vec<f32>,
     /// The CD's audio, interleaved stereo, waiting to be mixed in.
     pub cd: std::collections::VecDeque<(i16, i16)>,
+    /// Reverb: where in its work area it is, in bytes; whether this sample
+    /// is the one of two it runs on; its last output.
+    reverb_at: usize,
+    reverb_turn: bool,
+    reverb_out: (i32, i32),
 }
 
 impl Default for Spu {
@@ -85,6 +91,9 @@ impl Spu {
             cycles: 0,
             out: Vec::new(),
             cd: Default::default(),
+            reverb_at: 0,
+            reverb_turn: false,
+            reverb_out: (0, 0),
         }
     }
 
@@ -200,6 +209,8 @@ impl Spu {
         let (mut left, mut right) = (0i32, 0i32);
         let pmon = self.regs[0xC8] as u32 | (self.regs[0xC9] as u32) << 16;
         let non = self.regs[0xCA] as u32 | (self.regs[0xCB] as u32) << 16;
+        let eon = self.regs[0xCC] as u32 | (self.regs[0xCD] as u32) << 16;
+        let (mut wet_l, mut wet_r) = (0i32, 0i32);
         let mut previous_out = 0;
         for n in 0..24 {
             let base = n * 8;
@@ -223,8 +234,16 @@ impl Spu {
             let out = (sample * self.voices[n].level) >> 15;
             self.voices[n].out = out;
             previous_out = out;
-            left += (out * volume(self.regs[base])) >> 15;
-            right += (out * volume(self.regs[base + 1])) >> 15;
+            let (l, r) = (
+                (out * volume(self.regs[base])) >> 15,
+                (out * volume(self.regs[base + 1])) >> 15,
+            );
+            left += l;
+            right += r;
+            if eon & 1 << n != 0 {
+                wet_l += l;
+                wet_r += r;
+            }
             self.advance(n, pitch);
         }
         let c = self.control();
@@ -235,6 +254,13 @@ impl Spu {
             left += (l as i32 * self.regs[0xD8] as i16 as i32) >> 15;
             right += (r as i32 * self.regs[0xD9] as i16 as i32) >> 15;
         }
+        self.reverb_turn = !self.reverb_turn;
+        if self.reverb_turn {
+            self.reverb_out =
+                self.reverb(wet_l.clamp(-0x8000, 0x7FFF), wet_r.clamp(-0x8000, 0x7FFF));
+        }
+        left += self.reverb_out.0;
+        right += self.reverb_out.1;
         let (mut l, mut r) = (
             (left * volume(self.regs[0xC0])) >> 15,
             (right * volume(self.regs[0xC1])) >> 15,
@@ -245,6 +271,70 @@ impl Spu {
         }
         self.out.push(l.clamp(-0x8000, 0x7FFF) as f32 / 32768.0);
         self.out.push(r.clamp(-0x8000, 0x7FFF) as f32 / 32768.0);
+    }
+
+    /// One step of reverb, at 22.05 kHz: psx-spx's algorithm, registers
+    /// 0x1F801DC0 on and the work area from mBASE to the end of sound RAM.
+    /// Its buffer is written only while reverb is on (SPUCNT bit 7).
+    fn reverb(&mut self, in_l: i32, in_r: i32) -> (i32, i32) {
+        let regs: [u16; 32] = self.regs[0xE0..0x100].try_into().unwrap();
+        let r = |i: usize| regs[i];
+        let v = |i: usize| r(i) as i16 as i32;
+        let base = self.regs[0xD1] as usize * 8;
+        let span = (RAM_SIZE - base).max(2);
+        let at = self.reverb_at.max(base);
+        // A buffer address from here: `off` in 8-byte units, `back`
+        // halfwords before, wrapped in the work area.
+        let addr =
+            |off: usize, back: usize| base + (at - base + off * 8 + span * 2 - back * 2) % span;
+        let get = |s: &Self, a: usize| i16::from_le_bytes([s.ram[a], s.ram[a + 1]]) as i32;
+        let on = self.control() & 0x80 != 0;
+        let put = |s: &mut Self, a: usize, value: i32| {
+            if on {
+                let b = (value.clamp(-0x8000, 0x7FFF) as i16).to_le_bytes();
+                s.ram[a] = b[0];
+                s.ram[a + 1] = b[1];
+            }
+        };
+        let mul = |a: i32, b: i32| (a * b) >> 15;
+        let (d_apf1, d_apf2) = (r(0) as usize, r(1) as usize);
+        let (iir, comb, wall, apf1, apf2) = (v(2), [v(3), v(4), v(5), v(6)], v(7), v(8), v(9));
+        let lin = mul(in_l, v(30));
+        let rin = mul(in_r, v(31));
+        // Same side, then different side reflections.
+        for (m, d, input) in [(10, 16, lin), (11, 17, rin), (18, 25, lin), (19, 24, rin)] {
+            let (m, d) = (r(m) as usize, r(d) as usize);
+            let prev = get(self, addr(m, 1));
+            let value = mul(input + mul(get(self, addr(d, 0)), wall) - prev, iir) + prev;
+            put(self, addr(m, 0), value);
+        }
+        // Early echo: four combs.
+        let comb_l = [12, 14, 20, 22]
+            .iter()
+            .zip(comb)
+            .map(|(&m, c)| mul(c, get(self, addr(r(m) as usize, 0))))
+            .sum::<i32>();
+        let comb_r = [13, 15, 21, 23]
+            .iter()
+            .zip(comb)
+            .map(|(&m, c)| mul(c, get(self, addr(r(m) as usize, 0))))
+            .sum::<i32>();
+        // Late reverb: two all-pass filters.
+        let mut outs = [comb_l, comb_r];
+        for (side, out) in outs.iter_mut().enumerate() {
+            for (m, d, vol) in [(26 + side, d_apf1, apf1), (28 + side, d_apf2, apf2)] {
+                let m = r(m) as usize;
+                let delayed = get(self, addr(m.wrapping_sub(d) & 0xFFFF, 0));
+                let x = (*out - mul(vol, delayed)).clamp(-0x8000, 0x7FFF);
+                put(self, addr(m, 0), x);
+                *out = mul(x, vol) + delayed;
+            }
+        }
+        self.reverb_at = base + (at - base + 2) % span;
+        (
+            mul(outs[0], volume(self.regs[0xC2])),
+            mul(outs[1], volume(self.regs[0xC3])),
+        )
     }
 
     /// The voice's sample now, between the last two (linear).
@@ -417,5 +507,23 @@ mod tests {
         spu.tick(CYCLES_PER_SAMPLE * 20);
         assert_eq!(spu.read(0xCE) & 1, 1, "ENDX says it ended");
         assert_eq!(spu.voices[0].phase, Phase::Off);
+    }
+
+    #[test]
+    fn reverb_writes_its_work_area_only_while_on() {
+        let mut spu = Spu::new();
+        spu.write(0xD1, 0xF000); // work area from 0x78000
+        spu.write(0xE0 + 2, 0x4000); // vIIR
+        spu.write(0xE0 + 30, 0x4000); // vLIN
+        spu.write(0xE0 + 31, 0x4000); // vRIN
+        spu.reverb(0x4000, 0x4000);
+        assert!(spu.ram[0x78000..].iter().all(|&b| b == 0), "off: untouched");
+        spu.write(0xD5, 0xC080);
+        spu.reverb(0x4000, 0x4000);
+        assert!(spu.ram[0x78000..].iter().any(|&b| b != 0), "on: written");
+        assert!(
+            spu.ram[..0x78000].iter().all(|&b| b == 0),
+            "nothing outside it"
+        );
     }
 }
