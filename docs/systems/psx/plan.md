@@ -270,8 +270,9 @@ in this step: the timing items above.
   blank disc, so OpenBIOS plays its boot animation; 26 times the fixed
   work a frame in a debug build, limit 52
 - [ ] Still from that list: sticks on the on-screen gamepad (to be
-  designed with the rest of the touch layout), rumble, and trying all of
-  it on Android
+  designed with the rest of the touch layout), and trying all of it on
+  Android. Rumble is in (2026-12-18): the motors as config command 0x4D
+  maps them
 - [x] Save states (`systems/psx/src/state.rs`): one field list per part,
   so saving and loading can't drift apart; everything but the BIOS and the
   disc. 3.7 MB, saved or loaded in under 1 ms on an M-series Mac. Saved

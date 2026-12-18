@@ -92,8 +92,16 @@ and R3 added. Its Analog button (3 on the keyboard, Select + L3 on a
 controller) turns the sticks on and off, unless the game has locked the
 mode; a game can also switch it itself. None of the four games tried does
 so at the start, so analog play needs the button or the setting. The
-sticks come from a controller's; the on-screen gamepad has none yet, and
-rumble isn't there yet.
+sticks come from a controller's; the on-screen gamepad has none yet. Its
+two motors rumble the controller once the game maps them, as DualShock
+games do: the small one at full strength, the large one at its speed. Tried on the Retroid Pocket 5 in 007: The World Is
+Not Enough, with its own sticks (2026-12-18). Its rumble doesn't reach
+Android controllers yet.
+
+## The picture
+
+Shown at 4:3 whatever size the game draws (256 to 640 pixels wide, 240
+or 480 lines), as a TV showed it, with or without aspect correction.
 
 ## Firmware
 

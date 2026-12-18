@@ -4069,7 +4069,7 @@ fn window_sizes(st: &State, ui: &ComponentInstance) -> Vec<(u32, u32)> {
         return Vec::new();
     };
     let fb = s.framebuffer();
-    let width = (fb.width as f32 * s.info().pixel_aspect).round() as u32;
+    let width = (fb.width as f32 * s.system().pixel_aspect()).round() as u32;
     let monitor = st.window.as_ref().and_then(|w| w.monitor_size(ui.window()));
     window_presets((width, fb.height), monitor, st.config.window.borderless)
 }
@@ -7075,10 +7075,13 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         (size.width, size.height),
         st.crt,
         st.config.video.scaling,
+        // Without aspect correction, only the console's own pixel shape
+        // goes: a picture whose shape is set by its size (the
+        // PlayStation's 4:3) keeps it.
         if st.config.video.aspect_correction {
-            session.info().pixel_aspect
+            session.system().pixel_aspect()
         } else {
-            1.0
+            session.system().pixel_aspect() / session.info().pixel_aspect
         },
     ) {
         st.stats.picture(p.w, p.h);

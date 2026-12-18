@@ -10,7 +10,10 @@
 //! The player turns the sticks on and off with the Analog button, unless
 //! the game locked the mode.
 //!
-//! Not yet: rumble, the multitap, and the cards' exact timing.
+//! Its two motors run as the game sets them, once it has said which bytes
+//! drive them (config command 0x4D).
+//!
+//! Not yet: the multitap, and the cards' exact timing.
 
 use tessera_core::{Button, InputState};
 
@@ -75,6 +78,12 @@ pub struct Sio {
     /// The pad is in config mode (ID 0xF3), taking the commands that set
     /// it up.
     config: bool,
+    /// Which of a read's six bytes drives a motor: 0 the small one (on or
+    /// off), 1 the large one (its speed), else none (0xFF).
+    rumble_map: [u8; 6],
+    /// The motors as last set: the small one on, the large one's speed.
+    pub small_motor: bool,
+    pub large_motor: u8,
     pub cards: [Option<Vec<u8>>; 2],
     /// Bit 3 of each card's flag: set until the first write.
     card_fresh: [bool; 2],
@@ -106,6 +115,9 @@ impl Sio {
             locked: false,
             analog_held: false,
             config: false,
+            rumble_map: [0xFF; 6],
+            small_motor: false,
+            large_motor: 0,
             cards: [None, None],
             card_fresh: [true; 2],
             mode: 0,
@@ -156,8 +168,8 @@ impl Sio {
             (0x47, _) => [0, 0, 2, 0, 1, 0],
             (0x4C, 0) => [0, 0, 0, 4, 0, 0],
             (0x4C, 1) => [0, 0, 0, 7, 0, 0],
-            // Rumble's mapping, unused: no motor yet.
-            (0x4D, _) => [0xFF; 6],
+            // The motors' mapping as it was; the bytes sent replace it.
+            (0x4D, _) => self.rumble_map,
             _ => [0; 6],
         };
         (reply, 6)
@@ -198,9 +210,18 @@ impl Sio {
             0x8 => self.mode = value,
             0xA => {
                 if value & 1 << 6 != 0 {
-                    // Reset.
+                    // Reset: the port's registers. The pad and the cards
+                    // keep their own state (games reset between reads).
                     *self = Self {
                         pad: self.pad,
+                        sticks: self.sticks,
+                        analog: self.analog,
+                        locked: self.locked,
+                        analog_held: self.analog_held,
+                        config: self.config,
+                        rumble_map: self.rumble_map,
+                        small_motor: self.small_motor,
+                        large_motor: self.large_motor,
                         cards: std::mem::take(&mut self.cards),
                         card_fresh: self.card_fresh,
                         ..Self::new()
@@ -326,6 +347,17 @@ impl Sio {
             _ => {
                 let (reply, len) = self.pad_reply(cmd, param);
                 let i = step as usize - 2;
+                if i < 6 {
+                    match cmd {
+                        0x42 => match self.rumble_map[i] {
+                            0 => self.small_motor = byte & 1 != 0,
+                            1 => self.large_motor = byte,
+                            _ => {}
+                        },
+                        0x4D if self.config => self.rumble_map[i] = byte,
+                        _ => {}
+                    }
+                }
                 let last = i + 1 >= len;
                 if last {
                     self.device = Device::Gone;
@@ -500,6 +532,9 @@ crate::state::fields!(Sio {
     locked,
     analog_held,
     config,
+    rumble_map,
+    small_motor,
+    large_motor,
     card_fresh,
     mode,
     ctrl,
@@ -587,6 +622,35 @@ mod tests {
         assert!(!sio.analog && sio.locked);
         press(&mut sio, true);
         assert!(!sio.analog, "locked digital");
+    }
+
+    #[test]
+    fn resetting_the_port_leaves_the_pad_in_its_mode() {
+        // libpad resets the port between exchanges (007: The World Is Not
+        // Enough), and the pad's config mode is the pad's, not the port's.
+        let mut sio = Sio::new();
+        talk(&mut sio, &[0x01, 0x43, 0, 1, 0]);
+        sio.write(0xA, 0x40);
+        assert_eq!(talk(&mut sio, &[0x01, 0x45, 0])[1], 0xF3);
+    }
+
+    #[test]
+    fn the_motors_run_once_mapped() {
+        let mut sio = Sio::new();
+        let exchange = |sio: &mut Sio, bytes: &[u8]| {
+            talk(sio, bytes);
+            sio.write(0xA, 0);
+        };
+        // Unmapped, a read's bytes move nothing.
+        exchange(&mut sio, &[0x01, 0x42, 0, 1, 0xFF]);
+        // Config mode; small motor on byte 0, large on byte 1; out again.
+        exchange(&mut sio, &[0x01, 0x43, 0, 1, 0]);
+        exchange(&mut sio, &[0x01, 0x4D, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF]);
+        exchange(&mut sio, &[0x01, 0x43, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(!sio.small_motor && sio.large_motor == 0);
+        exchange(&mut sio, &[0x01, 0x42, 0, 1, 0xC0]);
+        assert!(sio.small_motor);
+        assert_eq!(sio.large_motor, 0xC0);
     }
 
     #[test]

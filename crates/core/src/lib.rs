@@ -43,7 +43,9 @@ pub struct SystemInfo {
     pub frame_rate: f64,
     /// Rate of the interleaved stereo samples produced by [`System::drain_audio`].
     pub audio_sample_rate: u32,
-    /// Width ÷ height of one emulated pixel on the original display.
+    /// Width ÷ height of one emulated pixel on the original display, as
+    /// the aspect-correction setting applies it (1.0: square, or a system
+    /// whose shape [`System::pixel_aspect`] gives frame by frame).
     pub pixel_aspect: f32,
     /// The abstract buttons this system uses, with the label printed on the
     /// original controller. Drives input-mapping UIs.
@@ -65,6 +67,14 @@ pub trait System {
 
     /// The most recently completed frame.
     fn framebuffer(&self) -> &Framebuffer;
+
+    /// Width ÷ height of the frame's pixels as shown, aspect correction
+    /// included. A system whose picture's size changes (the PlayStation's
+    /// is always 4:3 on the TV, 256 to 640 pixels wide) works it out from
+    /// the frame.
+    fn pixel_aspect(&self) -> f32 {
+        self.info().pixel_aspect
+    }
 
     /// Move all audio generated since the last call into `out` as
     /// interleaved stereo `f32` samples in `[-1.0, 1.0]`.

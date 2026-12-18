@@ -22,7 +22,7 @@ const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 4;
+const STATE_VERSION: u16 = 5;
 
 pub struct PlayStation {
     /// The BIOS loaded for each region, in [`BIOS`]'s order (USA, Europe,
@@ -97,6 +97,11 @@ impl System for PlayStation {
 
     fn framebuffer(&self) -> &Framebuffer {
         &self.fb
+    }
+
+    /// A TV shows every width and height at 4:3.
+    fn pixel_aspect(&self) -> f32 {
+        4.0 / 3.0 * self.fb.height as f32 / self.fb.width as f32
     }
 
     /// The sound chip's samples; silence, a frame's worth, before the
@@ -229,6 +234,15 @@ impl System for PlayStation {
         }
     }
 
+    /// The DualShock's motors: the large one's speed, or full while the
+    /// small one runs.
+    fn rumble(&self) -> f32 {
+        self.machine.as_ref().map_or(0.0, |psx| {
+            let sio = &psx.bus.sio;
+            if sio.small_motor { 1.0 } else { sio.large_motor as f32 / 255.0 }
+        })
+    }
+
     fn settings(&self) -> &'static [SettingDef] {
         &[SettingDef {
             key: "analog",
@@ -323,6 +337,16 @@ mod tests {
         let mut w = StateWriter::new();
         ps.save_state(&mut w);
         w.into_bytes()
+    }
+
+    #[test]
+    fn every_picture_is_shown_at_4_3() {
+        let mut ps = PlayStation::new(Box::new(Blank));
+        for (w, h) in [(320, 240), (512, 240), (640, 480), (368, 240)] {
+            ps.fb = Framebuffer::new(w, h);
+            let shown = w as f32 * ps.pixel_aspect() / h as f32;
+            assert!((shown - 4.0 / 3.0).abs() < 1e-6, "{w}x{h}");
+        }
     }
 
     #[test]
