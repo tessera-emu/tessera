@@ -17,7 +17,7 @@ use tessera_core::{
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 1;
+const STATE_VERSION: u16 = 2;
 
 pub struct PlayStation {
     /// The BIOS loaded for each region, in [`BIOS`]'s order (USA, Europe,
@@ -89,6 +89,11 @@ impl System for PlayStation {
 
     fn framebuffer(&self) -> &Framebuffer {
         &self.fb
+    }
+
+    /// Any region's BIOS will do; with none there's no machine to run.
+    fn missing_firmware(&self) -> Option<&'static str> {
+        self.bios.iter().all(Option::is_none).then_some("a PlayStation BIOS")
     }
 
     /// The sound chip's samples; silence, a frame's worth, before the
@@ -306,5 +311,19 @@ mod tests {
         b.run_frame(&InputState::default());
         assert_eq!(state(&b), state(&a), "and runs on the same");
         assert_ne!(state(&b), saved, "time passed");
+    }
+
+    #[test]
+    fn the_memories_stay_put_when_a_queue_grows() {
+        let mut ps = machine();
+        ps.run_frame(&InputState::default());
+        let before = state(&ps);
+        ps.machine.as_mut().unwrap().bus.spu.cd.extend([(1, 2); 100]);
+        let after = state(&ps);
+        assert_eq!(after.len(), before.len() + 400);
+        // RAM, VRAM and sound RAM come first, so rewind finds them in the
+        // same place.
+        let memories = 2 * 1024 * 1024 + 2 * 1024 * 512 + 512 * 1024;
+        assert_eq!(after[..memories], before[..memories]);
     }
 }

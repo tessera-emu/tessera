@@ -5,6 +5,11 @@
 //! zero runs). Consecutive states differ in only a few hundred bytes, so a
 //! 20-second buffer for the Game Boy fits in a few megabytes. Rewinding pops
 //! from the newest end, undoing one delta at a time.
+//!
+//! States needn't be the same length (a system's queues fill and empty):
+//! the part they share is XORed, and the older state's extra bytes kept as
+//! they are. A cap on memory drops the oldest states first, so a game whose
+//! states differ a lot rewinds less far instead of filling memory.
 
 use std::collections::VecDeque;
 
@@ -13,28 +18,57 @@ pub struct RewindBuffer {
     /// `deltas[i]` turns state `i+1` back into state `i` (oldest first).
     deltas: VecDeque<Delta>,
     capacity: usize,
+    max_bytes: usize,
     bytes: usize,
 }
 
-enum Delta {
-    /// RLE-encoded XOR against the next newer state (same length).
-    Xor(Vec<u8>),
-    /// Full copy, used when the state size changed.
-    Full(Vec<u8>),
+/// The most memory a rewind buffer keeps by default: 20 seconds of a
+/// PlayStation movie can take more, and a phone has little to spare.
+pub const DEFAULT_MAX_BYTES: usize = 128 << 20;
+
+/// Turns a state back into the one before it.
+struct Delta {
+    /// The older state's length.
+    len: usize,
+    /// RLE-encoded XOR of the two states, over the length they share.
+    xor: Vec<u8>,
+    /// The older state's bytes past the newer one's end, if it was longer.
+    tail: Vec<u8>,
 }
 
 impl Delta {
-    fn len(&self) -> usize {
-        match self {
-            Delta::Xor(v) | Delta::Full(v) => v.len(),
+    fn new(older: &[u8], newer: &[u8]) -> Self {
+        let shared = older.len().min(newer.len());
+        Self {
+            len: older.len(),
+            xor: encode_xor(&older[..shared], &newer[..shared]),
+            tail: older[shared..].to_vec(),
         }
+    }
+
+    fn undo(&self, mut state: Vec<u8>) -> Vec<u8> {
+        state.truncate(self.len);
+        apply_xor(&self.xor, &mut state);
+        state.extend_from_slice(&self.tail);
+        state
+    }
+
+    fn len(&self) -> usize {
+        self.xor.len() + self.tail.len() + std::mem::size_of::<Self>()
     }
 }
 
 impl RewindBuffer {
-    /// `capacity` = number of states kept (including the newest).
+    /// `capacity` = number of states kept (including the newest), in at
+    /// most [`DEFAULT_MAX_BYTES`].
     pub fn new(capacity: usize) -> Self {
-        Self { newest: None, deltas: VecDeque::new(), capacity, bytes: 0 }
+        Self::with_max_bytes(capacity, DEFAULT_MAX_BYTES)
+    }
+
+    /// `capacity` states (including the newest), or fewer if they'd take
+    /// more than `max_bytes`. The newest is always kept.
+    pub fn with_max_bytes(capacity: usize, max_bytes: usize) -> Self {
+        Self { newest: None, deltas: VecDeque::new(), capacity, max_bytes, bytes: 0 }
     }
 
     pub fn len(&self) -> usize {
@@ -61,16 +95,20 @@ impl RewindBuffer {
             return;
         }
         if let Some(prev) = self.newest.take() {
-            let delta = if prev.len() == state.len() { Delta::Xor(encode_xor(&prev, &state)) } else { Delta::Full(prev) };
+            let delta = Delta::new(&prev, &state);
             self.bytes += delta.len();
             self.deltas.push_back(delta);
-            while self.deltas.len() + 1 > self.capacity {
-                if let Some(d) = self.deltas.pop_front() {
-                    self.bytes -= d.len();
-                }
+        }
+        while self.deltas.len() + 1 > self.capacity || (self.memory_with(&state) > self.max_bytes && !self.deltas.is_empty()) {
+            if let Some(d) = self.deltas.pop_front() {
+                self.bytes -= d.len();
             }
         }
         self.newest = Some(state);
+    }
+
+    fn memory_with(&self, newest: &[u8]) -> usize {
+        self.bytes + newest.len()
     }
 
     /// Remove and return the newest state. The state before it becomes the
@@ -79,14 +117,7 @@ impl RewindBuffer {
         let newest = self.newest.take()?;
         if let Some(delta) = self.deltas.pop_back() {
             self.bytes -= delta.len();
-            self.newest = Some(match delta {
-                Delta::Xor(rle) => {
-                    let mut prev = newest.clone();
-                    apply_xor(&rle, &mut prev);
-                    prev
-                }
-                Delta::Full(prev) => prev,
-            });
+            self.newest = Some(delta.undo(newest.clone()));
         }
         Some(newest)
     }
@@ -185,17 +216,56 @@ mod tests {
         for s in 0..50 {
             r.push(state(s));
         }
-        // 49 deltas of a 4 KiB state that differs in ~12 bytes each.
-        assert!(r.memory_bytes() < 4096 + 49 * 64, "{}", r.memory_bytes());
+        // 49 deltas of a 4 KiB state that differs in ~12 bytes each (and
+        // each delta's own few dozen bytes).
+        assert!(r.memory_bytes() < 4096 + 49 * 128, "{}", r.memory_bytes());
     }
 
     #[test]
-    fn size_change_falls_back_to_full_copy() {
+    fn states_of_other_lengths_walk_back() {
         let mut r = RewindBuffer::new(10);
-        r.push(vec![1, 2, 3]);
-        r.push(vec![4, 5]);
-        assert_eq!(r.pop().unwrap(), [4, 5]);
-        assert_eq!(r.pop().unwrap(), [1, 2, 3]);
+        for s in [vec![1, 2, 3], vec![4, 5], vec![4, 5, 6, 7], vec![], vec![9]] {
+            r.push(s);
+        }
+        let got: Vec<_> = std::iter::from_fn(|| r.pop()).collect();
+        assert_eq!(got, [vec![9], vec![], vec![4, 5, 6, 7], vec![4, 5], vec![1, 2, 3]]);
+    }
+
+    #[test]
+    fn a_change_of_length_keeps_the_delta_small() {
+        // A queue at the end of a big state grows and shrinks: the shared
+        // part still compares, as the PlayStation's states need.
+        let mut r = RewindBuffer::new(100);
+        let mut s = state(0);
+        for i in 0..50u8 {
+            s.truncate(4096);
+            s[100] = i;
+            s.extend(std::iter::repeat_n(i, (i % 7) as usize * 10));
+            r.push(s.clone());
+        }
+        assert!(r.memory_bytes() < 4096 + 70 + 49 * 200, "{}", r.memory_bytes());
+    }
+
+    #[test]
+    fn memory_is_capped() {
+        // Every state differs everywhere: each delta is about a state's size.
+        let mut r = RewindBuffer::with_max_bytes(100, 10_000);
+        for i in 0..50u8 {
+            r.push(vec![i; 1000]);
+        }
+        assert!(r.memory_bytes() <= 10_000, "{}", r.memory_bytes());
+        assert!(r.len() >= 5, "{}", r.len());
+        assert_eq!(r.pop().unwrap(), vec![49; 1000]);
+        assert_eq!(r.pop().unwrap(), vec![48; 1000]);
+    }
+
+    #[test]
+    fn the_newest_stays_however_big() {
+        let mut r = RewindBuffer::with_max_bytes(100, 10);
+        r.push(vec![1; 1000]);
+        r.push(vec![2; 1000]);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r.pop().unwrap(), vec![2; 1000]);
     }
 
     #[test]

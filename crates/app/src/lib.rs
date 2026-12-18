@@ -4924,7 +4924,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::AddGames => (
             "Add a game folder".into(),
             String::new(),
-            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios.".into(),
+            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios, or in a BIOS folder picked here.".into(),
         ),
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
@@ -6980,11 +6980,18 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
             return;
         }
     };
+    let stem = tessera_session::storage::GameFiles::new(&loaded.file.name).stem;
+    let session = Session::new(loaded, st.paths.clone(), st.config.clone());
+    // Not started, rather than a black screen: Folders says where firmware
+    // goes. Nothing of the session is kept.
+    if let Some(what) = session.missing_firmware() {
+        log::warn!("not starting {name}: it needs {what}");
+        toast(st, format!("{title} needs {what} (see Folders in Settings)"));
+        return;
+    }
     players::count_time(st, false);
     // Named as its saves are: after the game inside its zip, if any.
-    st.played
-        .started(&tessera_session::storage::GameFiles::new(&loaded.file.name).stem);
-    let session = Session::new(loaded, st.paths.clone(), st.config.clone());
+    st.played.started(&stem);
     log::info!(
         "playing {:?} on {} @ {:.4} fps",
         session.title(),

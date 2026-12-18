@@ -192,6 +192,13 @@ pub trait System {
         Err(format!("{file_name} is not a firmware file for this system"))
     }
 
+    /// What the game can't start without and doesn't have, said for its
+    /// player ("a PlayStation BIOS"); `None` when it can start. Asked once
+    /// the firmware found is loaded.
+    fn missing_firmware(&self) -> Option<&'static str> {
+        None
+    }
+
     // ----- feedback -----------------------------------------------------------
 
     /// Controller rumble strength over the last frame, 0.0 to 1.0.

@@ -866,7 +866,6 @@ fn edge_step(dx: i32, dy: i32) -> i64 {
 
 crate::state::fields!(Transfer { x, y, w, h, at });
 crate::state::fields!(Gpu {
-    vram,
     command,
     upload,
     download,

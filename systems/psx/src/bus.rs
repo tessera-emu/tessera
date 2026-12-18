@@ -791,7 +791,7 @@ crate::state::fields!(Timer { counter, mode, target });
 crate::state::fields!(DmaChannel { madr, bcr, chcr });
 // Not the BIOS (the player's), nor what's only for debugging.
 crate::state::fields!(Bus {
-    ram, scratchpad, gte, gpu, cdrom, sio, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
+    scratchpad, gte, gpu, cdrom, sio, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
     timer2_eighths, dot_ticks, mem_control, bios_read, exp1_read, ram_size, cache_control, icache, pending, spu, mdec,
     mdec_out_waiting, frame_cycles,
 });

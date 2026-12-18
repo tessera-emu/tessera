@@ -411,7 +411,6 @@ impl crate::state::Field for Device {
 }
 // Not the pad's buttons: they're the player's, frame by frame.
 crate::state::fields!(Sio {
-    cards,
     card_fresh,
     mode,
     ctrl,

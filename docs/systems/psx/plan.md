@@ -267,8 +267,20 @@ in this step: the timing items above.
   disc. 3.7 MB, saved or loaded in under 1 ms on an M-series Mac. Saved
   in Blade's movie and its demo, the next 300 frames' pictures and sound
   come out the same after loading (2026-12-18)
-- [ ] Rewind measured on the Retroid: it copies and compares a whole
-  state every two frames; take them less often if that's too much
+- [x] Rewind measured on the Retroid (2026-12-18): saving a state and its
+  delta take about 3 ms a frame, but during Armored Core's intro movie
+  every delta was a full copy, as the state's length changed with the
+  CD-ROM's queues: 2.2 GB in 20 seconds. Now the big memories come first
+  in a state, deltas compare states of different lengths over the part
+  they share, and rewind keeps at most 128 MB: the app holds 277 MB
+- [ ] **The app runs the PS1 about 4× slower than headless on the
+  Retroid** (2026-12-18): Armored Core's intro movie at 14 fps, 66 ms a
+  frame, where the `headless` example takes 15 ms on the same frames
+  (about 340,000 instructions a frame). Not rewind (8% of the time) or
+  memory: simpleperf puts 80% in the emulator itself (`Psx::step`,
+  `Bus::tick`, `fetch`), on the fastest core at full clock, same release
+  profile. Next: count instructions a frame in the app, to tell more work
+  from slower work
 - [ ] The determinism test, with a game
 - [ ] Emulation moved off the UI thread, if the Retroid's frame times need it
 - [ ] Disc change from the pause menu

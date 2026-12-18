@@ -5,11 +5,11 @@ runs them is being built, step by step, as [the plan](plan.md) lays out.
 
 | | |
 |---|---|
-| **Status** | In progress since 2026-12-17: discs are read and identified, and the CPU and GTE exist (the plan's steps 0 and 1); nothing runs yet |
+| **Status** | In progress since 2026-12-17: games play from the library, early (the plan's steps 2 to 5) |
 | **Code** | `systems/psx`; the CPU in `crates/cpu/src/mips.rs`; the recompiler in `crates/jit`; disc images in `crates/loader/src/disc`, behind the `Disc` trait in `crates/core/src/disc.rs` |
 | **Machines** | PlayStation, NTSC (USA, Japan) and PAL (Europe), once it runs |
 | **Games** | `.chd`, and `.cue` with its `.bin` files, in the ES-DE folder `psx` |
-| **Firmware** | Optional once games run; the files are below |
+| **Firmware** | A BIOS is needed for now (OpenBIOS isn't bundled yet); the files are below |
 | **Players** | One for now; two and the multitap come later (step 8) |
 
 Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
@@ -31,10 +31,13 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
   on-screen gamepad has L2 and R2. 242 fps (4.1× real time) on an
   M-series Mac, headless, in Blade.
   Save states, resume and rewind work: a state is the whole machine but
-  the BIOS and the disc, 3.7 MB.
+  the BIOS and the disc, 3.8 MB, its RAM, VRAM, sound RAM and cards first
+  so that rewind finds them in the same place when a queue's length
+  changes.
 - **The CPU:** an R3000A interpreter with the load and branch delays and
   exceptions, passing all 55,000 single-step tests ([test ROMs](test-roms.md)).
-  Not yet: the instruction cache and timing (step 2).
+  Cycles are counted with the instruction cache and access times, as
+  hardware measures them (step 2).
 - **The GTE:** every command, exact to the bit by psx-spx, with unit tests;
   not yet checked against hardware tests.
 - **Starting the BIOS:** every BIOS version tried reaches its shell,
@@ -65,7 +68,8 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 - **Games are early:** Blade plays, in the app at 60 fps on an M-series
   Mac. Of the other three tried, all reach their intros and Armored Core
   its demo; Start does nothing on Armored Core's title (the plan's step 3). No game runs
-  without a BIOS (OpenBIOS isn't bundled yet).
+  without a BIOS (OpenBIOS isn't bundled yet): the app says so instead of
+  starting.
 - **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
   `MODE2/2336`, and CHD files that need a parent. A disc that can't be read
   stays in the library and is tried again on the next scan.
@@ -79,10 +83,12 @@ None yet.
 
 ## Firmware
 
-A game plays with the BIOS of its own region. Each file below can also be
-another model's BIOS for the same region, named as that model's. When the
-core runs and none is found, the bundled OpenBIOS stands in (decided in
-[the plan](plan.md#decisions-needed)).
+A game plays with the BIOS of its own region, else any found. Each file
+below can also be another model's BIOS for the same region, named as that
+model's. One is needed for now: with none, a game isn't started. The
+bundled OpenBIOS will stand in (decided in
+[the plan](plan.md#decisions-needed)). Where firmware is found:
+[Using Tessera](../../guide/using-tessera.md#game-and-firmware-folders).
 
 | File | Needed? | What it adds |
 |---|---|---|

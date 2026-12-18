@@ -82,7 +82,9 @@ and screenshots to another folder (say, one that syncs): everything is
 copied, and the originals go only once every copy has worked; X moves
 them back. On Android, firmware goes in
 `Android/data/io.github.tessera_emu.tessera/files/bios`, where a file
-manager or `adb push` reaches it.
+manager or `adb push` reaches it; or add the folder you keep it in (a
+handheld's card often has `BIOS` beside `ROMs`) as a game folder, and
+Tessera copies what it needs from there.
 
 Firmware is found by file name in the data folder's `bios` folder and in
 any collections added there, up to two folder levels deep, so an existing
@@ -99,4 +101,9 @@ Game folders are used alongside any given on the command line. The
 library follows changes to them while the app runs. They're searched two
 levels deep, and two more inside a folder named for a system as
 [ES-DE](https://es-de.org) names them (`gb`, `gbc`). A `bios` folder beside
-those is searched for firmware without being added.
+those, or beside the game folder itself (a card's `ROMs` and `BIOS`), is
+searched for firmware without being added.
+
+A game that can't start without firmware it doesn't have (any PlayStation
+game, until Tessera comes with a free BIOS) isn't started: Tessera says
+what's missing instead.

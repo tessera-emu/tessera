@@ -189,7 +189,8 @@ pub struct PathSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Emulation {
-    /// How far back rewind can go. 0 disables rewind.
+    /// How far back rewind can go, in at most 128 MB (fewer seconds where
+    /// states change a lot). 0 disables rewind.
     pub rewind_seconds: u32,
     /// Capture a rewind point every N frames (higher = less memory, coarser rewind).
     pub rewind_interval: u32,

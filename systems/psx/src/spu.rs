@@ -506,7 +506,6 @@ crate::state::fields!(Voice {
 });
 // Not the samples made and waiting for the app.
 crate::state::fields!(Spu {
-    ram,
     regs,
     voices,
     endx,

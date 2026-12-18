@@ -243,7 +243,17 @@ fn boot_rom_is_found_in_an_existing_collection() {
     let beside = |cfg: &mut Config| cfg.paths.roms = vec![dir.path().join("roms")];
     std::fs::create_dir_all(dir.path().join("roms/BIOS/gb")).unwrap();
     std::fs::copy(library.join("Nintendo - Gameboy/gb_bios.bin"), dir.path().join("roms/BIOS/gb/dmg_boot.bin")).unwrap();
-    for (set, from) in [(&picked as &dyn Fn(&mut Config), "the collection"), (&beside, "the games' bios folder")] {
+    // And a handheld's card: ROMs and BIOS side by side.
+    let card = dir.path().join("card");
+    std::fs::create_dir_all(card.join("ROMs")).unwrap();
+    std::fs::create_dir_all(card.join("BIOS")).unwrap();
+    std::fs::copy(library.join("Nintendo - Gameboy/gb_bios.bin"), card.join("BIOS/dmg_boot.bin")).unwrap();
+    let on_card = |cfg: &mut Config| cfg.paths.roms = vec![card.join("ROMs")];
+    for (set, from) in [
+        (&picked as &dyn Fn(&mut Config), "the collection"),
+        (&beside, "the games' bios folder"),
+        (&on_card, "the BIOS folder beside the games"),
+    ] {
         let mut cfg = no_resume();
         set(&mut cfg);
         let mut s = open(dir.path(), cfg);

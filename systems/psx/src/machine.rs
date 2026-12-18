@@ -1,6 +1,8 @@
 //! The console: the CPU and everything on its bus.
 
 use crate::bus::Bus;
+use crate::state::Field;
+use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::mips::Cpu;
 
 /// Where the BIOS hands over to its shell, which shows the logo and the
@@ -109,4 +111,30 @@ impl Psx {
     }
 }
 
-crate::state::fields!(Psx { cpu, bus });
+/// The big memories first, each always the same size: main RAM, VRAM, sound
+/// RAM and the memory cards (the `Bus`, `Gpu`, `Spu` and `Sio` lists leave
+/// them out). Then the rest, which holds queues whose length changes from
+/// frame to frame: were the memories after them, they'd move with every
+/// change, and rewind, which compares two states byte by byte, would find
+/// them all different (`tessera_session::rewind`).
+impl Field for Psx {
+    fn put(&self, w: &mut StateWriter) {
+        let b = &self.bus;
+        b.ram.put(w);
+        b.gpu.vram.put(w);
+        b.spu.ram.put(w);
+        b.sio.cards.put(w);
+        self.cpu.put(w);
+        b.put(w);
+    }
+
+    fn take(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        let b = &mut self.bus;
+        b.ram.take(r)?;
+        b.gpu.vram.take(r)?;
+        b.spu.ram.take(r)?;
+        b.sio.cards.take(r)?;
+        self.cpu.take(r)?;
+        b.take(r)
+    }
+}
