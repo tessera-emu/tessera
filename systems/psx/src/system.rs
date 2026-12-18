@@ -2,8 +2,7 @@
 //! for the disc's region, the pad on port 1 and the game's memory card in
 //! slot 1, kept as its save file.
 //!
-//! Silent for now (no sound chip), and without save states (step 5 of
-//! docs/systems/psx/plan.md).
+//! Without save states yet (step 5 of docs/systems/psx/plan.md).
 
 use crate::cdrom::disc_region;
 use crate::machine::Psx;
@@ -87,12 +86,18 @@ impl System for PlayStation {
         &self.fb
     }
 
-    /// Silence, a frame's worth, until there's a sound chip.
+    /// The sound chip's samples; silence, a frame's worth, before the
+    /// machine starts.
     fn drain_audio(&mut self, out: &mut Vec<f32>) {
-        self.samples_owed += INFO.audio_sample_rate as f64 / INFO.frame_rate;
-        let n = self.samples_owed as usize;
-        self.samples_owed -= n as f64;
-        out.extend(std::iter::repeat_n(0.0, 2 * n));
+        match &mut self.machine {
+            Some(psx) => out.append(&mut psx.bus.spu.out),
+            None => {
+                self.samples_owed += INFO.audio_sample_rate as f64 / INFO.frame_rate;
+                let n = self.samples_owed as usize;
+                self.samples_owed -= n as f64;
+                out.extend(std::iter::repeat_n(0.0, 2 * n));
+            }
+        }
     }
 
     fn save_state(&self, w: &mut StateWriter) {

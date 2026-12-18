@@ -6,6 +6,7 @@
 //! `presses` holds buttons down for 6 frames from the frames given:
 //! `900:South,1500:Start` presses Cross at frame 900 and Start at 1500.
 //! `out.png` may have `{}` in it for a picture every 100 frames.
+//! `TESSERA_WAV=<file>` saves the sound too.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -50,6 +51,7 @@ fn main() {
         })
         .unwrap_or_default();
     let mut fb = Framebuffer::new(1, 1);
+    let mut sound = Vec::new();
     for frame in 0..frames {
         let mut input = InputState::default();
         for &(at, button) in &presses {
@@ -57,6 +59,7 @@ fn main() {
         }
         psx.bus.sio.set_input(&input);
         psx.run_frame();
+        sound.append(&mut psx.bus.spu.out);
         if out.contains("{}") && frame % 100 == 99 {
             save(
                 &mut psx,
@@ -66,6 +69,9 @@ fn main() {
         }
     }
     save(&mut psx, &mut fb, &out.replace("{}", "last"));
+    if let Some(wav) = std::env::var_os("TESSERA_WAV") {
+        write_wav(Path::new(&wav), &sound);
+    }
     println!(
         "{}x{} after {frames} frames, pc {:08x}",
         fb.width, fb.height, psx.cpu.pc
@@ -97,4 +103,27 @@ fn save(psx: &mut Psx, fb: &mut Framebuffer, path: &str) {
         .unwrap()
         .write_image_data(&fb.pixels)
         .unwrap();
+}
+
+/// 16-bit stereo at 44.1 kHz.
+fn write_wav(path: &Path, samples: &[f32]) {
+    let data: Vec<u8> = samples
+        .iter()
+        .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect();
+    let mut w = Vec::new();
+    w.extend(b"RIFF");
+    w.extend((36 + data.len() as u32).to_le_bytes());
+    w.extend(b"WAVEfmt ");
+    w.extend(16u32.to_le_bytes());
+    w.extend(1u16.to_le_bytes());
+    w.extend(2u16.to_le_bytes());
+    w.extend(44_100u32.to_le_bytes());
+    w.extend((44_100u32 * 4).to_le_bytes());
+    w.extend(4u16.to_le_bytes());
+    w.extend(16u16.to_le_bytes());
+    w.extend(b"data");
+    w.extend((data.len() as u32).to_le_bytes());
+    w.extend(data);
+    std::fs::write(path, w).expect("wav");
 }

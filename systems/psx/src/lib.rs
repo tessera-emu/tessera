@@ -8,6 +8,7 @@ pub mod gpu;
 pub mod gte;
 pub mod machine;
 pub mod sio;
+pub mod spu;
 pub mod system;
 
 pub use system::PlayStation;

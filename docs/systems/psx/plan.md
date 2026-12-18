@@ -226,7 +226,18 @@ in this step: the timing items above.
 **Done when:** one 3D and one 2D game are playable, silent, and save to the card.
 
 ### 4. Sound and video
-- [ ] SPU with reverb, XA and CD audio, MDEC
+- [x] SPU (`systems/psx/src/spu.rs`): sound RAM and its transfers (FIFO
+  and DMA), 24 ADPCM voices with pitch, volume and ADSR, noise, pitch
+  modulation, end flags and the SPU interrupt (2026-12-18)
+- [x] XA audio and CD audio (`cdrom.rs`): XA sectors decoded (4- and
+  8-bit, mono and stereo, 37.8 and 18.9 kHz, the file/channel filter) and
+  Play's audio tracks, both to the SPU at 44.1 kHz (2026-12-18). Blade's
+  BIOS chime, intro, menu music and demo play, headless
+- [ ] Reverb
+- [ ] Volume sweeps (a sweeping volume plays at full), Gaussian
+  interpolation (linear now), the capture buffers, the drive's volume
+  matrix
+- [ ] MDEC
 
 **Done when:** intros play in sync, and music and effects sound right by ear.
 

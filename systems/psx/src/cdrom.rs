@@ -9,8 +9,12 @@
 //! acknowledges it. The times are round figures near DuckStation's, not
 //! measured (docs/systems/psx/plan.md, step 3).
 //!
-//! Not yet: CD audio and XA audio (XA sectors are skipped while XA is on),
-//! the drive's volume, `.sbi` subchannel data, and changing discs.
+//! CD audio (Play) and XA audio (ADPCM sectors interleaved with data,
+//! played while XA is on) go to the sound chip at 44.1 kHz, through
+//! [`Cdrom::audio`].
+//!
+//! Not yet: the drive's own volume matrix, Play's position reports,
+//! `.sbi` subchannel data, and changing discs.
 
 use std::collections::VecDeque;
 use tessera_core::disc::{SECTOR_BYTES, msf, sector_at};
@@ -34,6 +38,7 @@ mod stat {
     pub const SHELL_OPEN: u8 = 1 << 4;
     pub const READING: u8 = 1 << 5;
     pub const SEEKING: u8 = 1 << 6;
+    pub const PLAYING: u8 = 1 << 7;
 }
 
 /// An interrupt waiting to be raised: after `delay` more cycles, once the
@@ -66,6 +71,12 @@ pub struct Cdrom {
     /// The next sector to read.
     position: u32,
     reading: bool,
+    /// Playing CD audio from `position`.
+    playing: bool,
+    muted: bool,
+    xa: Xa,
+    /// Sound for the sound chip, stereo at 44.1 kHz.
+    pub audio: VecDeque<(i16, i16)>,
     /// Cycles to the next sector while reading.
     sector_wait: u32,
     sector: Box<[u8; SECTOR_BYTES]>,
@@ -98,6 +109,10 @@ impl Cdrom {
             target: None,
             position: 0,
             reading: false,
+            playing: false,
+            muted: false,
+            xa: Xa::default(),
+            audio: VecDeque::new(),
             sector_wait: 0,
             sector: Box::new([0; SECTOR_BYTES]),
             sector_waiting: false,
@@ -207,7 +222,14 @@ impl Cdrom {
                 }
             }
         }
-        if self.reading {
+        if self.playing {
+            if self.sector_wait > cycles {
+                self.sector_wait -= cycles;
+            } else {
+                self.sector_wait = SECTOR;
+                self.play_sector();
+            }
+        } else if self.reading {
             if self.sector_wait > cycles {
                 self.sector_wait -= cycles;
             } else {
@@ -251,15 +273,40 @@ impl Cdrom {
             self.raise(INT_ERROR, vec![self.stat, 0x04]);
             return;
         }
-        // With XA on, XA audio sectors go to the sound chip, not the CPU.
+        // With XA on, XA audio sectors go to the sound chip, not the CPU:
+        // those of the file and channel the filter names, if it's on.
         let submode = self.sector[18];
         if self.mode & 0x40 != 0 && self.sector[15] == 2 && submode & 0x44 == 0x44 {
+            let wanted = self.mode & 0x08 == 0 || (self.sector[16], self.sector[17]) == self.filter;
+            if wanted && !self.muted {
+                self.xa.decode(&self.sector, &mut self.audio);
+            }
             return;
         }
         if self.int_flag != 0 {
             self.sector_waiting = true;
         } else {
             self.raise(INT_DATA, vec![self.stat]);
+        }
+    }
+
+    /// A sector of CD audio: 588 stereo samples.
+    fn play_sector(&mut self) {
+        let Some(disc) = &mut self.disc else { return };
+        let at = self.position;
+        self.position += 1;
+        if at >= disc.lead_out() || disc.read_sector(at, &mut self.sector).is_err() {
+            self.playing = false;
+            self.stat &= !stat::PLAYING;
+            return;
+        }
+        let audio = disc
+            .track_at(at)
+            .is_some_and(|t| t.kind == TrackKind::Audio);
+        if audio && !self.muted {
+            let s = |i: usize| i16::from_le_bytes([self.sector[i], self.sector[i + 1]]);
+            self.audio
+                .extend((0..588).map(|i| (s(4 * i), s(4 * i + 2))));
         }
     }
 
@@ -281,6 +328,11 @@ impl Cdrom {
 
     fn command(&mut self, cmd: u8) {
         self.busy = true;
+        // Anything that moves the head or stops ends CD audio.
+        if matches!(cmd, 0x06 | 0x08 | 0x09 | 0x0A | 0x15 | 0x16 | 0x1B) {
+            self.playing = false;
+            self.stat &= !stat::PLAYING;
+        }
         self.answers.clear();
         self.response.clear();
         let has_disc = self.disc.is_some();
@@ -357,8 +409,10 @@ impl Cdrom {
                 }
                 self.answer(ACK * 4, INT_COMPLETE, vec![self.stat]);
             }
-            // Mute, Demute.
-            0x0B | 0x0C => self.answer(ACK, INT_ACK, vec![s]),
+            0x0B | 0x0C => {
+                self.muted = cmd == 0x0B;
+                self.answer(ACK, INT_ACK, vec![s]);
+            }
             0x0D => {
                 self.filter = (self.param(), self.param());
                 self.answer(ACK, INT_ACK, vec![s]);
@@ -455,7 +509,31 @@ impl Cdrom {
                 self.answer(ACK * 20, INT_COMPLETE, vec![s]);
             }
             // Play, Forward, Backward: CD audio, not yet.
-            0x03..=0x05 => self.answer(ACK, INT_ACK, vec![s]),
+            // Play: from a track's start (the parameter, in BCD), or where
+            // Setloc pointed, or on from here.
+            0x03 => {
+                let track = self
+                    .params
+                    .front()
+                    .map(|&b| (b >> 4) * 10 + (b & 0xF))
+                    .filter(|&t| t != 0);
+                let start = match (&self.disc, track) {
+                    (Some(d), Some(t)) => {
+                        d.tracks().iter().find(|x| x.number == t).map(|x| x.start)
+                    }
+                    _ => None,
+                };
+                if let Some(p) = start.or(self.target.take()) {
+                    self.position = p;
+                }
+                self.reading = false;
+                self.playing = true;
+                self.sector_wait = SECTOR;
+                self.stat = (self.stat | stat::MOTOR | stat::PLAYING) & !stat::READING;
+                self.answer(ACK, INT_ACK, vec![self.stat]);
+            }
+            // Forward, Backward: not yet.
+            0x04 | 0x05 => self.answer(ACK, INT_ACK, vec![s]),
             _ => self.answer(ACK, INT_ERROR, vec![s | stat::ERROR, 0x40]),
         }
         self.params.clear();
@@ -586,6 +664,21 @@ mod tests {
     }
 
     #[test]
+    fn an_xa_sector_makes_its_time_of_sound() {
+        // Mono, 4-bit, 37.8 kHz: 4,032 samples, 0.107 s, so about 4,704
+        // at 44.1 kHz; one sample of 0x1000 (shift 0, no filter).
+        let mut sector = [0u8; SECTOR_BYTES];
+        sector[24 + 16] = 0x01;
+        let mut out = VecDeque::new();
+        Xa::default().decode(&sector, &mut out);
+        assert!((4_700..=4_710).contains(&out.len()), "{}", out.len());
+        assert!(
+            out.iter().any(|&(l, r)| l > 0 && r == l),
+            "the sample comes through, on both sides"
+        );
+    }
+
+    #[test]
     fn get_id_names_the_region() {
         let mut cd = drive();
         cd.write(1, 0x1A);
@@ -593,5 +686,83 @@ mod tests {
         let (int, response) = next(&mut cd);
         assert_eq!(int, INT_COMPLETE);
         assert_eq!(&response[4..8], b"SCEA");
+    }
+}
+
+/// XA ADPCM: 18 groups of 128 bytes in a form 2 sector, each 8 units of
+/// 28 four-bit samples (or 4 of eight-bit), left and right alternating in
+/// stereo; 37.8 or 18.9 kHz, taken to 44.1 kHz here.
+#[derive(Default)]
+struct Xa {
+    /// Each channel's last two samples, for the filter.
+    old: [[i32; 2]; 2],
+    /// Where the next output sample falls between the input's, 16 bits of
+    /// fraction, and the input samples around it.
+    phase: u32,
+    last: (i16, i16),
+}
+
+impl Xa {
+    fn decode(&mut self, sector: &[u8; SECTOR_BYTES], out: &mut VecDeque<(i16, i16)>) {
+        const POS: [i32; 4] = [0, 60, 115, 98];
+        const NEG: [i32; 4] = [0, 0, -52, -55];
+        let coding = sector[19];
+        let (stereo, half_rate, eight_bit) = (coding & 1 != 0, coding & 4 != 0, coding & 0x10 != 0);
+        let units = if eight_bit { 4 } else { 8 };
+        let mut samples: Vec<(i16, i16)> = Vec::with_capacity(4032);
+        let mut mono = Vec::new();
+        for g in 0..18 {
+            let group = &sector[24 + g * 128..24 + (g + 1) * 128];
+            for u in 0..units {
+                let header = group[4 + u];
+                let shift = (header & 0xF).min(12);
+                let filter = ((header >> 4) & 3) as usize;
+                let ch = if stereo { u & 1 } else { 0 };
+                let mut block = [0i16; 28];
+                for (j, slot) in block.iter_mut().enumerate() {
+                    let raw = if eight_bit {
+                        ((group[16 + j * 4 + u] as i16) << 8) >> shift
+                    } else {
+                        let b = group[16 + j * 4 + u / 2];
+                        let n = if u % 2 == 0 { b & 0xF } else { b >> 4 };
+                        ((n as i16) << 12) >> shift
+                    } as i32;
+                    let old = &mut self.old[ch];
+                    let s = (raw + ((old[0] * POS[filter] + old[1] * NEG[filter] + 32) >> 6))
+                        .clamp(-0x8000, 0x7FFF);
+                    old[1] = old[0];
+                    old[0] = s;
+                    *slot = s as i16;
+                }
+                if stereo {
+                    if u % 2 == 0 {
+                        samples.extend(block.iter().map(|&l| (l, 0)));
+                    } else {
+                        let start = samples.len() - 28;
+                        for (k, &r) in block.iter().enumerate() {
+                            samples[start + k].1 = r;
+                        }
+                    }
+                } else {
+                    mono.extend_from_slice(&block);
+                }
+            }
+        }
+        if !stereo {
+            samples = mono.into_iter().map(|m| (m, m)).collect();
+        }
+        // Linear resampling to 44.1 kHz.
+        let rate = if half_rate { 18_900 } else { 37_800 };
+        let step = (rate << 16) / 44_100;
+        for s in samples {
+            while self.phase < 1 << 16 {
+                let f = self.phase as i32;
+                let mix = |a: i16, b: i16| (a as i32 + (((b as i32 - a as i32) * f) >> 16)) as i16;
+                out.push_back((mix(self.last.0, s.0), mix(self.last.1, s.1)));
+                self.phase += step;
+            }
+            self.phase -= 1 << 16;
+            self.last = s;
+        }
     }
 }

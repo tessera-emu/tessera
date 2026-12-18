@@ -16,6 +16,7 @@
 use crate::cdrom::Cdrom;
 use crate::gpu::Gpu;
 use crate::sio::Sio;
+use crate::spu::Spu;
 use crate::gte::Gte;
 use tessera_cpu::mips::MipsBus;
 
@@ -30,6 +31,7 @@ pub mod irq {
     pub const DMA: u32 = 1 << 3;
     pub const TIMER0: u32 = 1 << 4;
     pub const CONTROLLER: u32 = 1 << 7;
+    pub const SPU: u32 = 1 << 9;
 }
 
 /// CPU cycles in an NTSC frame: 263 lines of 3,413 GPU cycles, the GPU
@@ -157,8 +159,7 @@ pub struct Bus {
     icache: Box<[CacheLine; 256]>,
     /// Cycles the accesses since the CPU last asked have cost.
     pending: u32,
-    /// The sound chip's registers, kept: the BIOS reads back what it wrote.
-    spu: Box<[u16; 512]>,
+    pub spu: Spu,
     /// Cycles into the current frame, for VBlank.
     frame_cycles: u32,
     /// The BIOS's last POST code (expansion 2, 0x1F802041).
@@ -197,7 +198,7 @@ impl Bus {
             cache_control: 0,
             icache: Box::new([CacheLine::default(); 256]),
             pending: 0,
-            spu: Box::new([0; 512]),
+            spu: Spu::new(),
             frame_cycles: 0,
             post: 0,
             unmapped: Vec::new(),
@@ -217,8 +218,14 @@ impl Bus {
         }
         self.cdrom.tick(cycles);
         self.cdrom_irq();
+        if !self.cdrom.audio.is_empty() {
+            self.spu.cd.extend(self.cdrom.audio.drain(..));
+        }
         if self.sio.tick(cycles) {
             self.i_stat |= irq::CONTROLLER;
+        }
+        if self.spu.tick(cycles) {
+            self.i_stat |= irq::SPU;
         }
         let line = |c: u32| c * 11 / 7 / 3413;
         let before = line(self.frame_cycles);
@@ -391,22 +398,14 @@ impl Bus {
             0x1F80_1820..=0x1F80_1824 => 0,
             0x1F80_1C00..=0x1F80_1FFC => {
                 let i = (reg as usize - 0x1F80_1C00) / 2;
-                let lo = self.spu_read(i);
-                let hi = self.spu_read(i + 1);
+                let lo = self.spu.read(i);
+                let hi = self.spu.read(i + 1);
                 lo as u32 | (hi as u32) << 16
             }
             _ => {
                 self.missing(reg);
                 0
             }
-        }
-    }
-
-    fn spu_read(&self, i: usize) -> u16 {
-        match i {
-            // SPUSTAT mirrors SPUCNT's mode bits.
-            0xD7 => self.spu[0xD5] & 0x3F,
-            _ => self.spu[i],
         }
     }
 
@@ -476,10 +475,10 @@ impl Bus {
             0x1F80_1C00..=0x1F80_1FFC => {
                 let i = (reg as usize - 0x1F80_1C00) / 2;
                 if mask & 0xFFFF != 0 {
-                    self.spu[i] = value as u16;
+                    self.spu.write(i, value as u16);
                 }
                 if mask & 0xFFFF_0000 != 0 {
-                    self.spu[i + 1] = (value >> 16) as u16;
+                    self.spu.write(i + 1, (value >> 16) as u16);
                 }
             }
             _ => self.missing(reg),
@@ -563,6 +562,18 @@ impl Bus {
                         break;
                     }
                     addr = header & 0x1F_FFFC;
+                }
+            }
+            (4, _) => {
+                for _ in 0..words {
+                    if ch.chcr & 1 != 0 {
+                        let word = le(&self.ram, addr as usize, 4);
+                        self.spu.dma_write(word);
+                    } else {
+                        let word = self.spu.dma_read();
+                        set_le(&mut self.ram, addr as usize, 4, word);
+                    }
+                    addr = addr.wrapping_add(step) & 0x1F_FFFC;
                 }
             }
             (3, _) => {
