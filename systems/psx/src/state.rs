@@ -90,8 +90,14 @@ impl Field for [u8] {
 /// VRAM: halfwords, little-endian.
 impl Field for [u16] {
     fn put(&self, w: &mut StateWriter) {
-        let bytes: Vec<u8> = self.iter().flat_map(|h| h.to_le_bytes()).collect();
-        w.blob(&bytes);
+        w.u32(self.len() as u32 * 2);
+        for chunk in self.chunks(256) {
+            let mut bytes = [0; 512];
+            for (b, h) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+                *b = h.to_le_bytes();
+            }
+            w.bytes(&bytes[..chunk.len() * 2]);
+        }
     }
     fn take(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let data = r.blob()?;

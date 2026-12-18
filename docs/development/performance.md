@@ -24,7 +24,8 @@ With `TESSERA_SKIN` set to a skin file, it measures that skin instead of
 the built-in one: a quick way to compare two versions of a change.
 
 Android (the device connected over adb, with a release build installed by
-`frontends/android/build-apk.ps1 -Release`):
+`frontends/android/build-apk.ps1 -Release`, or `build-apk.sh --release`
+on macOS and Linux):
 
 ```
 frontends/android/bench.ps1 -Games 20

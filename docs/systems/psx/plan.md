@@ -273,14 +273,15 @@ in this step: the timing items above.
   CD-ROM's queues: 2.2 GB in 20 seconds. Now the big memories come first
   in a state, deltas compare states of different lengths over the part
   they share, and rewind keeps at most 128 MB: the app holds 277 MB
-- [ ] **The app runs the PS1 about 4× slower than headless on the
-  Retroid** (2026-12-18): Armored Core's intro movie at 14 fps, 66 ms a
-  frame, where the `headless` example takes 15 ms on the same frames
-  (about 340,000 instructions a frame). Not rewind (8% of the time) or
-  memory: simpleperf puts 80% in the emulator itself (`Psx::step`,
-  `Bus::tick`, `fetch`), on the fastest core at full clock, same release
-  profile. Next: count instructions a frame in the app, to tell more work
-  from slower work
+- [x] **The app's 4× slowdown on the Retroid was a debug APK** (2026-12-18):
+  the 14 fps counted pictures drawn, and a debug build ran the game at
+  51 fps. A release APK runs Armored Core's intro movie at about 59 fps:
+  15.2 ms a frame emulating, 1.2 ms for rewind (3 ms before the state was
+  written into the last one's buffer). With so little to spare the app
+  catches up 4 frames per picture, so the movie shows about 18 pictures a
+  second; play is smooth. Judge speed on release builds only: headless on
+  the Retroid's fastest core, a debug build is 1.7× slower (54 against
+  90 fps over Armored Core's first 1,800 frames)
 - [ ] The determinism test, with a game
 - [ ] Emulation moved off the UI thread, if the Retroid's frame times need it
 - [ ] Disc change from the pause menu

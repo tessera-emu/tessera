@@ -20,6 +20,8 @@ pub struct RewindBuffer {
     capacity: usize,
     max_bytes: usize,
     bytes: usize,
+    /// The newest state's buffer once a delta replaces it, for the next.
+    spare: Vec<u8>,
 }
 
 /// The most memory a rewind buffer keeps by default: 20 seconds of a
@@ -68,7 +70,7 @@ impl RewindBuffer {
     /// `capacity` states (including the newest), or fewer if they'd take
     /// more than `max_bytes`. The newest is always kept.
     pub fn with_max_bytes(capacity: usize, max_bytes: usize) -> Self {
-        Self { newest: None, deltas: VecDeque::new(), capacity, max_bytes, bytes: 0 }
+        Self { newest: None, deltas: VecDeque::new(), capacity, max_bytes, bytes: 0, spare: Vec::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -98,6 +100,7 @@ impl RewindBuffer {
             let delta = Delta::new(&prev, &state);
             self.bytes += delta.len();
             self.deltas.push_back(delta);
+            self.spare = prev;
         }
         while self.deltas.len() + 1 > self.capacity || (self.memory_with(&state) > self.max_bytes && !self.deltas.is_empty()) {
             if let Some(d) = self.deltas.pop_front() {
@@ -122,6 +125,12 @@ impl RewindBuffer {
         Some(newest)
     }
 
+    /// A buffer to write the next state into: the one the last push
+    /// replaced, so states as big as the PlayStation's don't each allocate.
+    pub fn take_spare(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.spare)
+    }
+
     /// The newest state without removing it.
     pub fn peek(&self) -> Option<&[u8]> {
         self.newest.as_deref()
@@ -135,6 +144,10 @@ fn encode_xor(a: &[u8], b: &[u8]) -> Vec<u8> {
     let n = a.len();
     while i < n {
         let zero_start = i;
+        // Whole chunks first: compared as slices, they vectorize.
+        while i + 64 <= n && a[i..i + 64] == b[i..i + 64] {
+            i += 64;
+        }
         while i < n && a[i] == b[i] {
             i += 1;
         }

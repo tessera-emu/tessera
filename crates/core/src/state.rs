@@ -46,6 +46,13 @@ impl StateWriter {
         Self::default()
     }
 
+    /// A writer into `buf`, emptied first: an old state's buffer, reused
+    /// so a big state is written without allocating.
+    pub fn reusing(mut buf: Vec<u8>) -> Self {
+        buf.clear();
+        Self { buf }
+    }
+
     /// Begin a component section: a 4-byte tag plus a format version.
     pub fn section(&mut self, tag: [u8; 4], version: u16) {
         self.bytes(&tag);

@@ -444,7 +444,7 @@ impl Session {
         self.frames_since_rewind += 1;
         if self.frames_since_rewind >= self.config.emulation.rewind_interval.max(1) {
             self.frames_since_rewind = 0;
-            let mut w = StateWriter::new();
+            let mut w = StateWriter::reusing(self.rewind.take_spare());
             self.system.save_state(&mut w);
             self.rewind.push(w.into_bytes());
         }
