@@ -1,8 +1,10 @@
 //! The Sony PlayStation: what the rest of Tessera knows about it before
-//! it can run (docs/systems/psx/plan.md). The machine itself comes in the
-//! plan's later steps.
+//! it can run (docs/systems/psx/plan.md), and the machine as far as it
+//! goes: [`machine::Psx`] starts the BIOS (the plan's step 2).
 
+pub mod bus;
 pub mod gte;
+pub mod machine;
 
 use tessera_core::{BiosFile, Button, SystemInfo};
 

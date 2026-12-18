@@ -29,6 +29,9 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
   Not yet: the instruction cache and timing (step 2).
 - **The GTE:** every command, exact to the bit by psx-spx, with unit tests;
   not yet checked against hardware tests.
+- **Starting the BIOS:** every BIOS version tried reaches its shell,
+  headless (`systems/psx/tests/bios.rs`, with `TESSERA_PSX_BIOS` pointing
+  at the files). Nothing is drawn yet.
 
 ## Known gaps
 

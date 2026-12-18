@@ -147,6 +147,21 @@ all), and decision 2 is made: dynasm-rs.
   [ps1-tests](https://github.com/JaCzekanski/ps1-tests) (MIT)
 - [ ] `.exe` loading, for tests and homebrew
 
+**First pass** (2026-12-17): `systems/psx/src/bus.rs` and `machine.rs`.
+The memory map, the interrupt controller, VBlank, timers counting CPU
+cycles, DMA finishing at once (OTC fills its table; the GPU's linked list
+is walked and dropped), and registers that only answer for the GPU,
+CD-ROM, sound and controller ports. Each CPU instruction counts two cycles.
+`systems/psx/tests/bios.rs` runs each BIOS it finds until it hands over to
+its shell at 0x80030000: all 20 files in the library do (17 versions),
+in 0.1 s each. Still to do here:
+- [ ] Real timing: access costs, the instruction cache, GTE command times
+- [ ] DMA that takes time, and DMA to and from the GPU, CD-ROM and SPU
+- [ ] Timer sources (dot clock, HBlank, a slower system clock) and modes
+- [ ] `scph5000.bin` reaches 0x80030000 after 66,456 instructions, where
+  the others take 2.7 million: check whether that's its shell or a pass
+  through on the way
+
 **Done when:** OpenBIOS and a real BIOS reach their shell, headless.
 
 ### 3. First game
