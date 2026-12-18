@@ -62,8 +62,9 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 
 ## Known gaps
 
-- **Games are early:** Blade reaches its menus and plays its demo; others
-  stop at a title or loading screen (the plan's step 3). No game runs
+- **Games are early:** of the four tried, all reach their intros, Blade
+  and Armored Core their demos; none has been played to a level yet, and
+  Start does nothing on Armored Core's title (the plan's step 3). No game runs
   without a BIOS (OpenBIOS isn't bundled yet).
 - **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
   `MODE2/2336`, and CHD files that need a parent. A disc that can't be read

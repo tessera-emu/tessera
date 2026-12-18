@@ -202,23 +202,23 @@ in this step: the timing items above.
   (2026-12-18)
 - [ ] Gameplay. Headless, with buttons pressed by script
   (`--example psx_picture`), on the four discs on the SD card:
-  - Blade (USA, 3D): its logos, title and menus, and its attract-mode
-    demo: the 3D engine playing a level, HUD and all. Starting a game by
-    script hasn't worked yet (menus move, but timing the presses is
-    fiddly); the app will tell
-  - Armored Core (Europe, 3D): its language menu (the pad works) and
-    title screen; Start there doesn't take, and its intro movie shows
-    black
-  - Army Men: Green Rogue (USA, 3D): "Loading..." and no further. Its DMA
-    interrupt flags end up set and never acknowledged, which blocks the
-    interrupt its loader waits for
-  - Quake II (USA, 3D): black after the logo, the CD paused and the game
-    sending empty frames
+  - Blade (USA, 3D): its logos, title, menus and Activision movie, and
+    its attract-mode demo: the 3D engine playing a level, HUD and all.
+    Starting a game by script hasn't worked yet (menus move, but timing
+    the presses is fiddly); the app will tell
+  - Armored Core (Europe, 3D): its language menu, intro movie, title and
+    3D attract-mode demo. Start on the title still doesn't take: the pad
+    is read every frame with Start down, and nothing follows; to find
+  - Army Men: Green Rogue (USA, 3D): its logos and story movie
+  - Quake II (USA, 3D): its logos and opening movie
 
   Found on the way: the CD-ROM's data FIFO keeps its bytes when a game
   asks for data again (games read a sector in pieces) and empties when a
-  read starts; DMA ends after its transfer time, not at once. Movies came
-  with step 4's MDEC. No 2D game on the card yet
+  read starts; DMA ends after its transfer time, with the CPU waiting
+  through bursts and linked lists; enabling a DMA channel whose flag is
+  already up raises the interrupt (Quake II and Army Men were stuck
+  loading without it). Movies came with step 4's MDEC. No 2D game on the
+  card yet
 - [ ] Memory cards kept between runs (with the app, step 5)
 
 **Done when:** one 3D and one 2D game are playable, silent, and save to the card.

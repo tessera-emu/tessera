@@ -463,7 +463,13 @@ impl Bus {
                 // bytes written: a byte written to the enables leaves them
                 // be (Blade's movie player writes so mid-movie).
                 let flags = self.dicr & 0x7F00_0000 & !(value & mask & 0x7F00_0000);
+                let before = self.dicr_value() >> 31;
                 self.dicr = (v & 0x00FF_803F) | flags;
+                // Enabling a channel whose flag is up raises the interrupt
+                // then (Quake II's loader waits on that).
+                if before == 0 && self.dicr_value() >> 31 != 0 {
+                    self.i_stat |= irq::DMA;
+                }
             }
             0x1F80_1100..=0x1F80_112F => {
                 let t = &mut self.timers[(reg as usize - 0x1F80_1100) / 16];
@@ -641,7 +647,15 @@ impl Bus {
                 }
             }
         }
-        self.dma_busy[n] = cost.max(1);
+        // In bursts and linked lists the CPU waits for the transfer, as on
+        // hardware; block by block (on the device's requests) it runs
+        // between them.
+        if sync == 1 {
+            self.dma_busy[n] = cost.max(1);
+        } else {
+            self.pending += cost;
+            self.dma_finish(n);
+        }
     }
 
     fn mdec_out_retry(&mut self) {
