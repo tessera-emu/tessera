@@ -15,6 +15,7 @@
 
 use crate::cdrom::Cdrom;
 use crate::gpu::Gpu;
+use crate::mdec::Mdec;
 use crate::sio::Sio;
 use crate::spu::Spu;
 use crate::gte::Gte;
@@ -160,6 +161,10 @@ pub struct Bus {
     /// Cycles the accesses since the CPU last asked have cost.
     pending: u32,
     pub spu: Spu,
+    pub mdec: Mdec,
+    /// DMA channel 1 started before the MDEC had its pixels: it goes on
+    /// when they come.
+    mdec_out_waiting: bool,
     /// Cycles into the current frame, for VBlank.
     frame_cycles: u32,
     /// The BIOS's last POST code (expansion 2, 0x1F802041).
@@ -199,6 +204,8 @@ impl Bus {
             icache: Box::new([CacheLine::default(); 256]),
             pending: 0,
             spu: Spu::new(),
+            mdec: Mdec::new(),
+            mdec_out_waiting: false,
             frame_cycles: 0,
             post: 0,
             unmapped: Vec::new(),
@@ -395,7 +402,8 @@ impl Bus {
                 let line = self.frame_cycles * 11 / 7 / 3413;
                 self.gpu.status(line & 1 != 0)
             }
-            0x1F80_1820..=0x1F80_1824 => 0,
+            0x1F80_1820 => self.mdec.read(),
+            0x1F80_1824 => self.mdec.status(),
             0x1F80_1C00..=0x1F80_1FFC => {
                 let i = (reg as usize - 0x1F80_1C00) / 2;
                 let lo = self.spu.read(i);
@@ -451,8 +459,10 @@ impl Bus {
             0x1F80_10F0 => self.dpcr = merge(self.dpcr),
             0x1F80_10F4 => {
                 let v = merge(self.dicr);
-                // Flags (24 to 30) clear where ones are written.
-                let flags = self.dicr & 0x7F00_0000 & !(v & 0x7F00_0000);
+                // Flags (24 to 30) clear where ones are written, in the
+                // bytes written: a byte written to the enables leaves them
+                // be (Blade's movie player writes so mid-movie).
+                let flags = self.dicr & 0x7F00_0000 & !(value & mask & 0x7F00_0000);
                 self.dicr = (v & 0x00FF_803F) | flags;
             }
             0x1F80_1100..=0x1F80_112F => {
@@ -471,7 +481,11 @@ impl Bus {
             0x1F80_1804..=0x1F80_180C => {}
             0x1F80_1810 => self.gp0(value),
             0x1F80_1814 => self.gpu.gp1(value),
-            0x1F80_1820..=0x1F80_1824 => {}
+            0x1F80_1820 => {
+                self.mdec.write(value);
+                self.mdec_out_retry();
+            }
+            0x1F80_1824 => self.mdec.set_control(value),
             0x1F80_1C00..=0x1F80_1FFC => {
                 let i = (reg as usize - 0x1F80_1C00) / 2;
                 if mask & 0xFFFF != 0 {
@@ -520,6 +534,7 @@ impl Bus {
             if !enabled {
                 // Stopped by hand: no end, no interrupt.
                 self.dma_busy[n] = 0;
+                self.mdec_out_waiting &= n != 1;
             }
             return;
         }
@@ -564,6 +579,27 @@ impl Bus {
                     addr = header & 0x1F_FFFC;
                 }
             }
+            (0, _) => {
+                for _ in 0..words {
+                    let word = le(&self.ram, addr as usize, 4);
+                    self.mdec.write(word);
+                    addr = addr.wrapping_add(step) & 0x1F_FFFC;
+                }
+                self.mdec_out_retry();
+            }
+            // Out of the MDEC: waits until it has all the words asked for.
+            (1, _) => {
+                if self.mdec.output.len() < words as usize {
+                    self.mdec_out_waiting = true;
+                    return;
+                }
+                self.mdec_out_waiting = false;
+                for _ in 0..words {
+                    let word = self.mdec.read();
+                    set_le(&mut self.ram, addr as usize, 4, word);
+                    addr = addr.wrapping_add(step) & 0x1F_FFFC;
+                }
+            }
             (4, _) => {
                 for _ in 0..words {
                     if ch.chcr & 1 != 0 {
@@ -605,13 +641,13 @@ impl Bus {
                 }
             }
         }
-        // ponytail: the MDEC's channels end at once until there's an MDEC;
-        // timed, Blade's movie player waits on them forever.
-        if n <= 1 {
-            self.dma_finish(n);
-            return;
-        }
         self.dma_busy[n] = cost.max(1);
+    }
+
+    fn mdec_out_retry(&mut self) {
+        if self.mdec_out_waiting {
+            self.dma_maybe_start(1);
+        }
     }
 
     /// A transfer's end: the channel stops and may raise its interrupt.

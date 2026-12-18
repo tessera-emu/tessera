@@ -49,6 +49,7 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
 - **Sound:** the sound chip's 24 voices, XA audio and CD audio, without
   reverb yet. `TESSERA_WAV=<file>` with the `psx_picture` example below
   saves what's played.
+- **Movies:** the MDEC decodes them, in color and in gray.
 - **Discs, pad and memory card:** a disc boots through the BIOS to its
   PlayStation logo and on into the game; the pad's buttons reach it, and a
   memory card reads and writes.
@@ -59,7 +60,7 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
 
 - **Games are early:** Blade reaches its menus and plays its demo; others
   stop at a title or loading screen (the plan's step 3). No reverb, no
-  movies, no save states, and no game without a BIOS (OpenBIOS isn't
+  save states, and no game without a BIOS (OpenBIOS isn't
   bundled yet).
 - **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
   `MODE2/2336`, and CHD files that need a parent. A disc that can't be read

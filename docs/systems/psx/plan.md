@@ -217,10 +217,8 @@ in this step: the timing items above.
 
   Found on the way: the CD-ROM's data FIFO keeps its bytes when a game
   asks for data again (games read a sector in pieces) and empties when a
-  read starts; DMA ends after its transfer time, not at once, but the
-  MDEC's channels still end at once until there's an MDEC (Blade's movie
-  player waits on them). Movies need the MDEC and XA audio, step 4's. No
-  2D game on the card yet
+  read starts; DMA ends after its transfer time, not at once. Movies came
+  with step 4's MDEC. No 2D game on the card yet
 - [ ] Memory cards kept between runs (with the app, step 5)
 
 **Done when:** one 3D and one 2D game are playable, silent, and save to the card.
@@ -237,7 +235,13 @@ in this step: the timing items above.
 - [ ] Volume sweeps (a sweeping volume plays at full), Gaussian
   interpolation (linear now), the capture buffers, the drive's volume
   matrix
-- [ ] MDEC
+- [x] MDEC (`systems/psx/src/mdec.rs`): quantization and scale tables,
+  run-length blocks through the IDCT, color (24- and 15-bit) and gray
+  (8- and 4-bit), in by DMA 0 and out by DMA 1, which waits for its
+  pixels. Armored Core's intro and Blade's Activision logo play
+  (2026-12-18)
+- [x] DICR: a byte written to the enables no longer clears pending
+  flags, which had stopped Blade's movie halfway through a frame
 
 **Done when:** intros play in sync, and music and effects sound right by ear.
 

@@ -7,6 +7,7 @@ pub mod cdrom;
 pub mod gpu;
 pub mod gte;
 pub mod machine;
+pub mod mdec;
 pub mod sio;
 pub mod spu;
 pub mod system;
