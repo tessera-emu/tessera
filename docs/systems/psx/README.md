@@ -5,14 +5,14 @@ runs them is being built, step by step, as [the plan](plan.md) lays out.
 
 | | |
 |---|---|
-| **Status** | In progress since 2026-12-17: discs are read and identified (the plan's step 0); nothing runs yet |
-| **Code** | `systems/psx`; disc images in `crates/loader/src/disc`, behind the `Disc` trait in `crates/core/src/disc.rs` |
+| **Status** | In progress since 2026-12-17: discs are read and identified, and the CPU and GTE exist (the plan's steps 0 and 1); nothing runs yet |
+| **Code** | `systems/psx`; the CPU in `crates/cpu/src/mips.rs`; the recompiler in `crates/jit`; disc images in `crates/loader/src/disc`, behind the `Disc` trait in `crates/core/src/disc.rs` |
 | **Machines** | PlayStation, NTSC (USA, Japan) and PAL (Europe), once it runs |
 | **Games** | `.chd`, and `.cue` with its `.bin` files, in the ES-DE folder `psx` |
 | **Firmware** | Optional once games run; the files are below |
 | **Players** | One for now; two and the multitap come later (step 8) |
 
-Also here: [plan](plan.md).
+Also here: [plan](plan.md), [test ROMs](test-roms.md).
 
 ## What works
 
@@ -24,6 +24,11 @@ Also here: [plan](plan.md).
 - **Disc formats:** CHD files, and cue sheets in Redump's layout (a file for
   each track) or with every track in one file.
 - **Starting a game** says PlayStation games can't be played yet.
+- **The CPU:** an R3000A interpreter with the load and branch delays and
+  exceptions, passing all 55,000 single-step tests ([test ROMs](test-roms.md)).
+  Not yet: the instruction cache and timing (step 2).
+- **The GTE:** every command, exact to the bit by psx-spx, with unit tests;
+  not yet checked against hardware tests.
 
 ## Known gaps
 

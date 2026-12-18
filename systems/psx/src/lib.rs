@@ -2,6 +2,8 @@
 //! it can run (docs/systems/psx/plan.md). The machine itself comes in the
 //! plan's later steps.
 
+pub mod gte;
+
 use tessera_core::{BiosFile, Button, SystemInfo};
 
 /// The PlayStation's controller, as the digital pad has it.

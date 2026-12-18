@@ -32,7 +32,7 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 | `crates/core`         | Platform-agnostic core: `System` trait, cycle scheduler, `Bus`, save states, input, framebuffer, the `Disc` trait |
 | `crates/platform`     | Traits frontends implement: video, audio, input, storage |
 | `crates/cpu`          | CPU front ends shared across systems (SM83 started; MIPS, PPC, ARM… planned) |
-| `crates/jit`          | Shared IR + Cranelift recompiler (placeholder) |
+| `crates/jit`          | Shared IR and recompiler: executable memory, dynasm-rs for x86-64 and ARM64 (a spike so far) |
 | `crates/gpu`          | The GPU device Tessera owns (`ash` + wgpu), shared with Slint and, later, raw Vulkan renderers |
 | `crates/loader`       | Opens game files (plain, `.zip`, or `.cue`/`.bin` and `.chd` discs read a sector at a time), identifies the system, builds it. `--example headless` runs a game without a window; `--example discs` says what's on disc images |
 | `crates/session`      | Everything around a running game, shared by all frontends: config, input mapping, pacing, audio sync, saves, states, rewind, firmware search |
@@ -42,7 +42,7 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 | `frontends/desktop`   | Windows / Linux / macOS shell for `crates/app` (Slint winit backend) |
 | `frontends/android`   | Android shell for `crates/app` (Slint on `android-activity`); `build-apk.ps1` builds the APK |
 
-**Rule:** `core`, `cpu`, `jit` and `systems/*` never touch the OS. Everything
+**Rule:** `core`, `cpu` and `systems/*` never touch the OS; `jit` only for executable memory. Everything
 platform-specific lives in `platform` implementations inside a frontend.
 
 The docs are listed in [docs/README.md](docs/README.md), with the standard new
@@ -66,6 +66,8 @@ Test ROMs (Blargg's, Mooneye's and the acid2 tests) are not included.
 `tools/fetch-gb-test-roms.sh` downloads them into `test-roms/gb/`; then run
 `cargo test --release -p tessera-gb --test test_roms -- --nocapture`. See
 [docs/systems/gb/test-roms.md](docs/systems/gb/test-roms.md) for the results.
+The PlayStation's are fetched by `tools/fetch-psx-test-roms.sh`; see
+[docs/systems/psx/test-roms.md](docs/systems/psx/test-roms.md).
 
 How to use it (keys, touch controls, folders, firmware, the config file) is in
 [Using Tessera](docs/guide/using-tessera.md).

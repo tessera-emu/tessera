@@ -28,7 +28,7 @@ most of them.
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | BIOS: the user's own, or a free one? | Support both. The user's `scph5501.bin` (and other regions') is preferred. [OpenBIOS](https://github.com/pcsx-redux/nugget/tree/main/openbios) (MIT) is bundled as the fallback, so games run with no setup. PCSX-Redux, Beetle PSX and SwanStation already ship it, and its list names two incompatible games (Azure Dreams and Wipeout, both US) |
-| 2 | JIT backend: Cranelift or dynasm-rs? | Decide by measuring both on one real code block (step 1). The README assumes Cranelift; [the research](../../research/heavy-systems.md) leans to dynasm-rs. Cranelift is one backend for both CPU types; dynasm-rs means writing x86-64 and ARM64 by hand |
+| 2 | JIT backend: Cranelift or dynasm-rs? | **Decided (2026-12-17): dynasm-rs, the one backend for every system that needs a JIT**, from the spike's numbers (step 1). Compiles 15 to 30 times faster and adds about 20 KB to the binary, against Cranelift's 5.3 MB on Windows and 2.1 MB on Android. The cost: our own register allocator and optimization passes on the shared IR, and one lowering each for x86-64 and ARM64, written once for all systems. Its instruction sets reach the heaviest systems (SSE to AVX2, ARMv8.4 with NEON) |
 | 3 | Where does executable memory live? The README says `jit` never touches the OS | Exempt `crates/jit` only. `systems/psx` stays OS-free |
 | 4 | Hardware renderer: wgpu or raw Vulkan? | wgpu. Tessera's own Vulkan device isn't available on macOS, and the PS1 doesn't need what wgpu lacks |
 | 5 | First disc formats | `.cue`/`.bin` and `.chd`, then `.m3u` for multi-disc games. No `.pbp` at first |
@@ -80,16 +80,66 @@ same, through its picked folder. Starting one says PlayStation games can't
 be played yet.
 
 ### 1. CPU, GTE and the JIT spike
-- [ ] The interpreter and the GTE
-- [ ] `tools/fetch-psx-test-roms.sh`, pinned by SHA-256 like the Game Boy's
-- [ ] **Spike, the riskiest part, so it comes first:** allocate executable
+- [x] The interpreter (`crates/cpu/src/mips.rs`): load and branch delays,
+  a branch in a delay slot, exceptions and `RFE`, interrupts, COP0, and
+  COP2 handed to the system through `MipsBus`
+- [x] The GTE (`systems/psx/src/gte.rs`): every command, with the flag
+  register, the hardware's division table and its quirks. Unit tests only:
+  the single-step suite has no GTE tests after all
+- [x] `tools/fetch-psx-test-roms.sh`, pinned by SHA-256 like the Game Boy's
+  ([test ROMs](test-roms.md))
+- [x] **Spike, the riskiest part, so it comes first:** allocate executable
   memory, then emit, run and patch one block on macOS ARM64, Windows, Linux
   and the Retroid, with both backends. Compare compile time and speed.
-  macOS needs `MAP_JIT`, which doesn't appear in `cranelift-jit` 0.138.1's
-  own memory code, so expect to supply our own
+  Our own `ExecMemory` (`crates/jit/src/exec.rs`) does `MAP_JIT` on macOS,
+  `VirtualProtect` on Windows and `mprotect` elsewhere, never writable and
+  executable at once, and flushes ARM64's instruction cache by hand.
+  Cranelift was tested without `cranelift-jit`, its bytes put into
+  `ExecMemory`. `crates/jit/tests/spike.rs` checks compiled blocks against
+  the interpreter on 199 random blocks and links two blocks by patching
+  one; CI runs it on Linux (x86-64 and ARM64), Windows and macOS ARM64,
+  and it passes on the Retroid
+
+**Spike results** (`cargo run --release -p tessera-jit --example spike`):
+2,000 blocks of straight-line ALU code, 17.5 instructions on average.
+dynasm-rs keeps guest registers in memory (no register allocator);
+Cranelift keeps them in host registers.
+
+| | Compile a block | Host bytes per instruction | Run, per instruction | Against the interpreter |
+|---|---|---|---|---|
+| **Windows x86-64** (desktop) | | | | interpreter 10.5 ns |
+| dynasm-rs | 4.7 µs | 21.1 | 1.05 ns | 10× |
+| Cranelift | 144 µs | 13.8 | 0.70 ns | 15× |
+| Cranelift, optimizer off | 106 µs | 15.0 | 0.75 ns | 15× |
+| **Retroid Pocket 5** (Android, ARM64) | | | | interpreter 11.6 ns |
+| dynasm-rs | 9.5–10 µs | 18.3 | 1.15 ns | 10× |
+| Cranelift | 155 µs | 11.0 | 0.50–0.62 ns | 19–23× |
+
+So: Cranelift compiles 15 to 30 times slower and runs 1.5 to 2.3 times
+faster. At the PS1's 33.9 MHz both run the CPU in under 4% of a core, so
+code speed hardly matters here; compile time is what a player feels. A game
+loading new code from the disc can need hundreds of blocks at once, which
+is tens of milliseconds with Cranelift (200 blocks, 31 ms: two dropped
+frames) and a few with dynasm-rs (2 ms).
+
+What each adds to a release build (programs that compile one block, built
+with the app's release settings):
+
+| | Windows | Android |
+|---|---|---|
+| dynasm-rs | 20 KB | 17 KB |
+| Cranelift | 5.3 MB | 2.1 MB |
+
+Cranelift's faster code comes from keeping guest registers in host
+registers, which the dynasm-rs spike doesn't; a register allocator of our
+own closes most of that gap, as in Dolphin, PCSX2, DuckStation and
+dynarmic, which all emit code this way. With one backend for every system,
+size and compile time decided it (decision 2).
 
 **Done when:** the [r3000/GTE single-step tests](https://github.com/SingleStepTests/r3000)
 (MIT; generated from ares, so a floor, not proof) pass, and decision 2 is made.
+**Done** (2026-12-17): all 55,000 pass (the suite has no GTE tests after
+all), and decision 2 is made: dynasm-rs.
 
 ### 2. First picture
 - [ ] Bus, DMA, timers, interrupts
