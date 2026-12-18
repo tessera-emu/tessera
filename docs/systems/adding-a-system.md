@@ -237,11 +237,11 @@ the Library skin:
   - **Save states:** run, save a state, run on and note the frame and sound;
     load the state, run the same frames again, and get the same frame and
     sound.
-  - **Rewind:** the same, through rewind.
-  - **Recordings:**
+  - **Rewind** and **recordings:**
     `cargo run --release -p tessera-session --example replay -- <games>`
     records random play of each game and compares two playbacks, frame by
-    frame. If the system has a clock that catches up when a state loads,
+    frame; then it rewinds about two seconds and plays the same buttons on
+    from there, comparing memory frame by frame. If the system has a clock that catches up when a state loads,
     implement `load_state_as_saved` too, which must not.
 - [ ] **Headless run:**
   `cargo run --release -p tessera-loader --example headless -- <game> 3000`

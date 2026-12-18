@@ -293,7 +293,10 @@ in this step: the timing items above.
   second; play is smooth. Judge speed on release builds only: headless on
   the Retroid's fastest core, a debug build is 1.7× slower (54 against
   90 fps over Armored Core's first 1,800 frames)
-- [ ] The determinism test, with a game
+- [x] The determinism test, with games (2026-12-18): the `replay`
+  example, which now opens discs, records 1,800 frames of random play in
+  each of five games (on OpenBIOS) and plays them back exactly; rewound
+  118 frames, each plays the same buttons on to the same memory
 - [ ] Emulation moved off the UI thread, if the Retroid's frame times need it
 - [ ] Disc change from the pause menu
 - [ ] **The game's own frame rate in the FPS counter**, as DuckStation's G
