@@ -136,6 +136,8 @@ pub struct Bus {
     pub i_stat: u32,
     pub i_mask: u32,
     dma: [DmaChannel; 7],
+    /// Cycles left of each channel's transfer, 0 when idle.
+    dma_busy: [u32; 7],
     dpcr: u32,
     dicr: u32,
     timers: [Timer; 3],
@@ -182,6 +184,7 @@ impl Bus {
             i_stat: 0,
             i_mask: 0,
             dma: [DmaChannel::default(); 7],
+            dma_busy: [0; 7],
             dpcr: 0x0765_4321,
             dicr: 0,
             timers: [Timer::default(); 3],
@@ -204,6 +207,14 @@ impl Bus {
     /// Let `cycles` CPU cycles pass: the timers count, VBlank comes and the
     /// CD-ROM drive works.
     pub fn tick(&mut self, cycles: u32) {
+        for n in 0..7 {
+            if self.dma_busy[n] > 0 {
+                self.dma_busy[n] = self.dma_busy[n].saturating_sub(cycles);
+                if self.dma_busy[n] == 0 {
+                    self.dma_finish(n);
+                }
+            }
+        }
         self.cdrom.tick(cycles);
         self.cdrom_irq();
         if self.sio.tick(cycles) {
@@ -507,6 +518,10 @@ impl Bus {
         let enabled = ch.chcr & 1 << 24 != 0;
         let triggered = sync != 0 || ch.chcr & 1 << 28 != 0;
         if !enabled || !triggered {
+            if !enabled {
+                // Stopped by hand: no end, no interrupt.
+                self.dma_busy[n] = 0;
+            }
             return;
         }
         let step: u32 = if ch.chcr & 2 != 0 { 4u32.wrapping_neg() } else { 4 };
@@ -519,6 +534,11 @@ impl Bus {
             _ => 0,
         };
         let mut addr = ch.madr & 0x1F_FFFC;
+        // What the transfer takes, a word a cycle: it ends, and raises its
+        // interrupt, that much later (in `tick`), though the data moves
+        // now. Ending at once confused games' interrupt handlers (Army Men
+        // left a flag up that blocked every DMA interrupt after it).
+        let mut cost = words;
         match (n, sync) {
             // OTC: an empty ordering table, each entry pointing at the one
             // before, the last marking the end.
@@ -531,8 +551,10 @@ impl Bus {
             }
             // GPU linked list: each node's words go to GP0.
             (2, 2) => {
+                cost = 0;
                 for _ in 0..0x10_0000 {
                     let header = le(&self.ram, addr as usize, 4);
+                    cost += 1 + (header >> 24);
                     for i in 1..=(header >> 24) {
                         let word = le(&self.ram, (addr + 4 * i) as usize & (RAM_SIZE - 4), 4);
                         self.gp0(word);
@@ -572,6 +594,17 @@ impl Bus {
                 }
             }
         }
+        // ponytail: the MDEC's channels end at once until there's an MDEC;
+        // timed, Blade's movie player waits on them forever.
+        if n <= 1 {
+            self.dma_finish(n);
+            return;
+        }
+        self.dma_busy[n] = cost.max(1);
+    }
+
+    /// A transfer's end: the channel stops and may raise its interrupt.
+    fn dma_finish(&mut self, n: usize) {
         self.dma[n].chcr &= !(1 << 24 | 1 << 28);
         if self.dicr & 1 << (16 + n) != 0 {
             let before = self.dicr_value() >> 31;

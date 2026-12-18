@@ -150,9 +150,11 @@ impl Cdrom {
             }
             (2, 1) => self.int_enable = value & 0x1F,
             (3, 0) => {
-                // Request register: bit 7 moves the sector into the data
-                // FIFO, unless it still holds some; clear, the FIFO is
-                // emptied. Games ask again between two DMAs of a sector.
+                // Request register: bit 7 moves the newest sector into the
+                // data FIFO; clear, the FIFO is emptied. While it still
+                // holds bytes, asking again keeps them: games read a
+                // sector in pieces across two interrupts (Quake II, and
+                // Army Men's header first, its data at the next sector).
                 if value & 0x80 == 0 {
                     self.data.clear();
                 } else if self.data.is_empty() {
@@ -291,6 +293,8 @@ impl Cdrom {
                     self.answer(ACK, INT_ERROR, vec![s | stat::ERROR, 0x80]);
                 } else {
                     self.reading = false;
+                    // A new read starts with an empty data FIFO.
+                    self.data.clear();
                     let seek = self.target.take().map(|t| {
                         self.position = t;
                         SEEK
@@ -560,7 +564,10 @@ mod tests {
         assert_ne!(response[0] & stat::READING, 0);
         cd.write(3, 0x80);
         assert_eq!(cd.dma_word(), 20);
-        // The next sector follows; the rest of this one is dropped first.
+        // Asking again keeps the FIFO where it was.
+        cd.write(3, 0x80);
+        assert_eq!(cd.dma_word(), 0);
+        // Emptied, it takes the next sector.
         assert_eq!(next(&mut cd).0, INT_DATA);
         cd.write(3, 0x00);
         cd.write(3, 0x80);

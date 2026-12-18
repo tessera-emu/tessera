@@ -202,16 +202,25 @@ in this step: the timing items above.
   (2026-12-18)
 - [ ] Gameplay. Headless, with buttons pressed by script
   (`--example psx_picture`), on the four discs on the SD card:
+  - Blade (USA, 3D): its logos, title and menus, and its attract-mode
+    demo: the 3D engine playing a level, HUD and all. Starting a game by
+    script hasn't worked yet (menus move, but timing the presses is
+    fiddly); the app will tell
   - Armored Core (Europe, 3D): its language menu (the pad works) and
     title screen; Start there doesn't take, and its intro movie shows
     black
-  - Blade (USA, 3D): the Marvel logo, then black
-  - Army Men: Green Rogue (USA, 3D): "Loading..." and no further
+  - Army Men: Green Rogue (USA, 3D): "Loading..." and no further. Its DMA
+    interrupt flags end up set and never acknowledged, which blocks the
+    interrupt its loader waits for
   - Quake II (USA, 3D): black after the logo, the CD paused and the game
     sending empty frames
 
-  Movies need the MDEC and XA audio, which are step 4's; what else holds
-  them is to find. No 2D game on the card yet
+  Found on the way: the CD-ROM's data FIFO keeps its bytes when a game
+  asks for data again (games read a sector in pieces) and empties when a
+  read starts; DMA ends after its transfer time, not at once, but the
+  MDEC's channels still end at once until there's an MDEC (Blade's movie
+  player waits on them). Movies need the MDEC and XA audio, step 4's. No
+  2D game on the card yet
 - [ ] Memory cards kept between runs (with the app, step 5)
 
 **Done when:** one 3D and one 2D game are playable, silent, and save to the card.
