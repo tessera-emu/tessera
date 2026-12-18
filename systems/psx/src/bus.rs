@@ -167,6 +167,8 @@ pub struct Bus {
     mdec_out_waiting: bool,
     /// Cycles into the current frame, for VBlank.
     frame_cycles: u32,
+    /// The interlaced field being shown, which flips at each vblank.
+    odd_field: bool,
     /// The BIOS's last POST code (expansion 2, 0x1F802041).
     pub post: u8,
     /// The first addresses nothing answers at, for finding what's missing.
@@ -207,6 +209,7 @@ impl Bus {
             mdec: Mdec::new(),
             mdec_out_waiting: false,
             frame_cycles: 0,
+            odd_field: false,
             post: 0,
             unmapped: Vec::new(),
         })
@@ -240,6 +243,7 @@ impl Bus {
         let mut hblanks = line(self.frame_cycles) - before;
         if self.frame_cycles >= CYCLES_PER_FRAME {
             self.frame_cycles -= CYCLES_PER_FRAME;
+            self.odd_field = !self.odd_field;
             self.i_stat |= irq::VBLANK;
             hblanks = line(self.frame_cycles) + 263 - before;
         }
@@ -399,8 +403,14 @@ impl Bus {
             0x1F80_1804..=0x1F80_180C => 0,
             0x1F80_1810 => self.gpu.read(),
             0x1F80_1814 => {
+                // Bit 31: interlaced, 1 in the odd field from line 23
+                // (the frame here starts at the vblank) to the next
+                // vblank; else the line's parity. OpenBIOS's shell counts
+                // fields by it.
                 let line = self.frame_cycles * 11 / 7 / 3413;
-                self.gpu.status(line & 1 != 0)
+                let interlaced = self.gpu.display_mode & 1 << 5 != 0;
+                let bit31 = if interlaced { self.odd_field && line >= 23 } else { line & 1 != 0 };
+                self.gpu.status(bit31, self.odd_field)
             }
             0x1F80_1820 => self.mdec.read(),
             0x1F80_1824 => self.mdec.status(),
@@ -793,7 +803,7 @@ crate::state::fields!(DmaChannel { madr, bcr, chcr });
 crate::state::fields!(Bus {
     scratchpad, gte, gpu, cdrom, sio, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
     timer2_eighths, dot_ticks, mem_control, bios_read, exp1_read, ram_size, cache_control, icache, pending, spu, mdec,
-    mdec_out_waiting, frame_cycles,
+    mdec_out_waiting, frame_cycles, odd_field,
 });
 
 #[cfg(test)]
@@ -805,6 +815,25 @@ mod tests {
         // 7, 13 and 25 cycles for 8, 16 and 32 bits (ps1-tests), the
         // instruction's own cycle included.
         assert_eq!(access_cycles(MEM_CONTROL_RESET[4], MEM_CONTROL_RESET[8]), [6, 12, 24]);
+    }
+
+    #[test]
+    fn interlaced_gpustat_tells_the_fields_apart() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        let stat = |bus: &mut Bus| bus.read_value(0x1F80_1814, 4) >> 13;
+        assert_eq!(stat(&mut bus) & 1, 1, "bit 13 is 1 while not interlaced");
+        bus.gpu.gp1(0x0800_0027); // 640x480, interlaced
+        // In the middle of each field bits 31 and 13 differ, and the
+        // fields alternate (OpenBIOS's shell waits for both).
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            bus.tick(CYCLES_PER_FRAME / 2);
+            let s = stat(&mut bus);
+            assert_ne!(s >> 18 & 1, s & 1);
+            seen.push(s & 1);
+            bus.tick(CYCLES_PER_FRAME / 2);
+        }
+        assert_ne!(seen[0], seen[1]);
     }
 
     #[test]

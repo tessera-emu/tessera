@@ -181,12 +181,14 @@ impl Gpu {
         gpu
     }
 
-    /// GPUSTAT. `odd_line` is the line being sent to the TV.
-    pub fn status(&self, odd_line: bool) -> u32 {
+    /// GPUSTAT. `odd_line` is bit 31: the line being sent to the TV, or
+    /// interlaced, the odd field outside vblank. `odd_field` is the field.
+    pub fn status(&self, odd_line: bool, odd_field: bool) -> u32 {
         let mut s = self.draw_mode & 0x7FF;
         s |= (self.force_mask as u32) << 11 | (self.check_mask as u32) << 12;
-        // Interlace field: 1 while not interlaced.
-        s |= 1 << 13;
+        // Interlace field: 1 while not interlaced, else 0 in the odd field
+        // (OpenBIOS's 2024 shell waits for bits 13 and 31 to differ).
+        s |= ((self.display_mode & 1 << 5 == 0 || !odd_field) as u32) << 13;
         s |= (self.draw_mode >> 11 & 1) << 15;
         let m = self.display_mode;
         s |= (m >> 6 & 1) << 16 | (m & 3) << 17 | (m >> 2 & 1) << 19 | (m >> 3 & 1) << 20;
@@ -953,8 +955,8 @@ mod tests {
         g.gp0(0xC000_0000);
         g.gp0(5 | 7 << 16);
         g.gp0(2 | 1 << 16);
-        assert_ne!(g.status(false) & 1 << 27, 0);
+        assert_ne!(g.status(false, false) & 1 << 27, 0);
         assert_eq!(g.read(), 0x0002_0001);
-        assert_eq!(g.status(false) & 1 << 27, 0);
+        assert_eq!(g.status(false, false) & 1 << 27, 0);
     }
 }

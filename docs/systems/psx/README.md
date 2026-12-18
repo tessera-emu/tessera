@@ -9,7 +9,7 @@ runs them is being built, step by step, as [the plan](plan.md) lays out.
 | **Code** | `systems/psx`; the CPU in `crates/cpu/src/mips.rs`; the recompiler in `crates/jit`; disc images in `crates/loader/src/disc`, behind the `Disc` trait in `crates/core/src/disc.rs` |
 | **Machines** | PlayStation, NTSC (USA, Japan) and PAL (Europe), once it runs |
 | **Games** | `.chd`, and `.cue` with its `.bin` files, in the ES-DE folder `psx` |
-| **Firmware** | A BIOS is needed for now (OpenBIOS isn't bundled yet); the files are below |
+| **Firmware** | Optional: without a BIOS, the bundled OpenBIOS runs games; the files are below |
 | **Players** | One for now; two and the multitap come later (step 8) |
 
 Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
@@ -67,9 +67,10 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 
 - **Games are early:** Blade plays, in the app at 60 fps on an M-series
   Mac. Of the other three tried, all reach their intros and Armored Core
-  its demo; Start does nothing on Armored Core's title (the plan's step 3). No game runs
-  without a BIOS (OpenBIOS isn't bundled yet): the app says so instead of
-  starting.
+  its demo; Start does nothing on Armored Core's title (the plan's step 3).
+- **OpenBIOS isn't every game's:** its list names two that don't run on it,
+  Azure Dreams and Wipeout (both USA). A Sony BIOS, when found, is always
+  used instead.
 - **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
   `MODE2/2336`, and CHD files that need a parent. A disc that can't be read
   stays in the library and is tried again on the next scan.
@@ -85,9 +86,11 @@ None yet.
 
 A game plays with the BIOS of its own region, else any found. Each file
 below can also be another model's BIOS for the same region, named as that
-model's. One is needed for now: with none, a game isn't started. The
-bundled OpenBIOS will stand in (decided in
-[the plan](plan.md#decisions-needed)). Where firmware is found:
+model's. None is needed: without one, the bundled
+[OpenBIOS](https://github.com/pcsx-redux/nugget/tree/main/openbios) (MIT;
+Libreboot 20241206's build, `systems/psx/openbios.bin`) stands in. It shows
+its own short animation instead of Sony's logo, then starts the game.
+Where firmware is found:
 [Using Tessera](../../guide/using-tessera.md#game-and-firmware-folders).
 
 | File | Needed? | What it adds |

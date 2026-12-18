@@ -253,7 +253,11 @@ in this step: the timing items above.
   region's BIOS, the pad on port 1 and the memory card as the game's save
   file. A disc opens a sector at a time, a cue sheet's files found beside
   it, on Android too (2026-12-18)
-- [ ] Bundle OpenBIOS, for players without a BIOS
+- [x] Bundle OpenBIOS, for players without a BIOS (2026-12-18): Libreboot
+  20241206's build (its SHA-512 checked), used when no BIOS is found. Its
+  boot animation waits for GPUSTAT bits 13 and 31 to tell the interlaced
+  fields apart, which they now do. Blade, Armored Core, Quake II and Army
+  Men start on it
 - [x] From [adding-a-system.md](../adding-a-system.md) (2026-12-18):
   memory regions for cheats (main RAM, scratchpad); memory cards with a
   header load (their last 128 KB); RetroArch's Beetle PSX, Beetle PSX HW

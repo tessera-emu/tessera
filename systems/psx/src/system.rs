@@ -15,9 +15,14 @@ use tessera_core::{
     SystemInfo,
 };
 
+/// OpenBIOS (PCSX-Redux, MIT; packaging/licenses/openbios.txt), for players
+/// without a BIOS: Libreboot 20241206's build, `roms/playstation/openbios.bin`
+/// on its mirrors, SHA-512 b953da6507ba049e…. A few games don't run on it.
+const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
+
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 2;
+const STATE_VERSION: u16 = 3;
 
 pub struct PlayStation {
     /// The BIOS loaded for each region, in [`BIOS`]'s order (USA, Europe,
@@ -48,8 +53,8 @@ impl PlayStation {
         }
     }
 
-    /// The BIOS to start with: the disc's region's, else any.
-    fn bios(&self) -> Option<&[u8]> {
+    /// The BIOS to start with: the disc's region's, else any, else OpenBIOS.
+    fn bios(&self) -> &[u8] {
         let want = match self.region {
             b'E' => 1,
             b'I' => 2,
@@ -58,13 +63,12 @@ impl PlayStation {
         self.bios[want]
             .as_deref()
             .or_else(|| self.bios.iter().flatten().next().map(Vec::as_slice))
+            .unwrap_or(OPENBIOS)
     }
 
-    /// Start the machine once there's a BIOS: the disc goes in, the card
-    /// in its slot.
+    /// Start the machine: the disc goes in, the card in its slot.
     fn start(&mut self) {
-        let Some(bios) = self.bios() else { return };
-        let Ok(mut psx) = Psx::new(bios) else { return };
+        let Ok(mut psx) = Psx::new(self.bios()) else { return };
         psx.bus.cdrom.insert(self.disc.take());
         psx.bus.sio.insert_card(0, self.card.as_deref());
         self.machine = Some(psx);
@@ -89,11 +93,6 @@ impl System for PlayStation {
 
     fn framebuffer(&self) -> &Framebuffer {
         &self.fb
-    }
-
-    /// Any region's BIOS will do; with none there's no machine to run.
-    fn missing_firmware(&self) -> Option<&'static str> {
-        self.bios.iter().all(Option::is_none).then_some("a PlayStation BIOS")
     }
 
     /// The sound chip's samples; silence, a frame's worth, before the
@@ -133,7 +132,6 @@ impl System for PlayStation {
         if self.machine.is_none() {
             self.start();
         }
-        // Without a BIOS there's no machine to load into.
         let Some(psx) = &mut self.machine else {
             return Err(StateError::NotYet);
         };
@@ -247,10 +245,14 @@ impl System for PlayStation {
     }
 
     fn diagnostics(&self) -> Vec<String> {
-        match &self.machine {
+        let mut lines = match &self.machine {
             Some(psx) => vec![format!("pc {:08x}", psx.cpu.pc)],
-            None => vec!["no PlayStation BIOS found".into()],
+            None => vec!["not started".into()],
+        };
+        if self.bios.iter().all(Option::is_none) {
+            lines.push("no BIOS found: OpenBIOS, bundled".into());
         }
+        lines
     }
 }
 
@@ -297,6 +299,14 @@ mod tests {
         let mut w = StateWriter::new();
         ps.save_state(&mut w);
         w.into_bytes()
+    }
+
+    #[test]
+    fn without_a_bios_openbios_runs() {
+        let mut ps = PlayStation::new(Box::new(Blank));
+        ps.run_frame(&InputState::default());
+        assert!(ps.machine.is_some());
+        assert!(ps.diagnostics().iter().any(|l| l.contains("OpenBIOS")));
     }
 
     #[test]
