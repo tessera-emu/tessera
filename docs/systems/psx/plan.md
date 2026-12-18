@@ -202,10 +202,10 @@ in this step: the timing items above.
   (2026-12-18)
 - [ ] Gameplay. Headless, with buttons pressed by script
   (`--example psx_picture`), on the four discs on the SD card:
-  - Blade (USA, 3D): its logos, title, menus and Activision movie, and
-    its attract-mode demo: the 3D engine playing a level, HUD and all.
-    Starting a game by script hasn't worked yet (menus move, but timing
-    the presses is fiddly); the app will tell
+  - Blade (USA, 3D): **played in the app** on an M-series Mac with the
+    keyboard, at 60 fps (2026-12-18): the first PlayStation game played
+    in Tessera. Before that, headless: its logos, menus, Activision movie
+    and attract-mode demo. Saving to its memory card isn't tried yet
   - Armored Core (Europe, 3D): its language menu, intro movie, title and
     3D attract-mode demo. Start on the title still doesn't take: the pad
     is read every frame with Start down, and nothing follows; to find
