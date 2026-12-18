@@ -19,7 +19,7 @@ Source: ES-DE's `resources/systems/linux/es_systems.xml` (master, fetched
 Cores are libretro core names (`gambatte` is `gambatte_libretro`).
 
 Systems with documents of their own: the [Game Boy](gb/README.md), and the
-[PlayStation](psx/plan.md) (planned). To build one, see
+[PlayStation](psx/README.md) (in progress). To build one, see
 [Adding a system](adding-a-system.md).
 
 The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
@@ -78,10 +78,10 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `gamecom` | Tiger Electronics Game.com | mame |  |
 | `gamegear` | Sega Game Gear | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, smsplus, picodrive, blastem, mesen2 |  |
 | `gb` | Nintendo Game Boy | gambatte, sameboy, gearboy, tgbdual, DoubleCherryGB, irogb, mesen-s, mesen2, bsnes, mgba, vbam, skyemu | In progress (the Game Boy, Phases 1–5) |
-| `gba` | Nintendo Game Boy Advance | mgba, vbam, vba_next, gpsp, noods, skyemu, mesen2 | Phase 6, second |
+| `gba` | Nintendo Game Boy Advance | mgba, vbam, vba_next, gpsp, noods, skyemu, mesen2 | Phase 6, third |
 | `gbc` | Nintendo Game Boy Color | gambatte, sameboy, gearboy, tgbdual, DoubleCherryGB, irogb, mesen-s, mesen2, bsnes, mgba, vbam, skyemu | Phase 4 (Game Boy Color) |
 | `gc` | Nintendo GameCube | dolphin |  |
-| `genesis` | Sega Genesis | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, third |
+| `genesis` | Sega Genesis | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth |
 | `gmaster` | Hartung Game Master | mame |  |
 | `gx4000` | Amstrad GX4000 | cap32, crocods |  |
 | `intellivision` | Mattel Electronics Intellivision | freeintv, mame |  |
@@ -96,7 +96,7 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `mastersystem` | Sega Master System | genesis_plus_gx, genesis_plus_gx_wide, smsplus, gearsystem, picodrive, blastem, mesen2 |  |
 | `megacd` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
 | `megacdjp` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
-| `megadrive` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, third |
+| `megadrive` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth |
 | `megadrivejp` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
 | `megaduck` | Creatronic Mega Duck | sameduck, mame |  |
 | `mess` | Multi Emulator Super System | mess2015 |  |
@@ -118,7 +118,7 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `neogeo` | SNK Neo Geo | fbneo, geolith, mame |  |
 | `neogeocd` | SNK Neo Geo CD | neocd, fbneo, geolith |  |
 | `neogeocdjp` | SNK Neo Geo CD | neocd, fbneo, geolith |  |
-| `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Phase 6, first |
+| `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Phase 6, second |
 | `ngp` | SNK Neo Geo Pocket | mednafen_ngp, race |  |
 | `ngpc` | SNK Neo Geo Pocket Color | mednafen_ngp, race |  |
 | `odyssey2` | Magnavox Odyssey 2 | o2em, mame |  |
@@ -135,7 +135,7 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `ports` | Ports | ecwolf, cannonball, craft, mrboom, nxengine, doukutsu_rs, openlara, superbroswar |  |
 | `ps2` | Sony PlayStation 2 | pcee2, pcsx2 |  |
 | `psp` | Sony PlayStation Portable | ppsspp |  |
-| `psx` | Sony PlayStation | mednafen_psx, mednafen_psx_hw, pcsx_rearmed, swanstation | Phase 6, fourth |
+| `psx` | Sony PlayStation | mednafen_psx, mednafen_psx_hw, pcsx_rearmed, swanstation | Phase 6, first (in progress) |
 | `pv1000` | Casio PV-1000 | mame |  |
 | `quake` | Quake | tyrquake, vitaquake2, vitaquake2-rogue, vitaquake2-xatrix, vitaquake2-zaero, vitaquake3 |  |
 | `satellaview` | Nintendo Satellaview | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mesen-s, mesen2 |  |
@@ -150,7 +150,7 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `sfc` | Nintendo SFC (Super Famicom) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 |  |
 | `sg-1000` | Sega SG-1000 | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, blastem, bluemsx |  |
 | `sgb` | Nintendo Super Game Boy | mesen-s, mesen2, sameboy, mgba |  |
-| `snes` | Nintendo SNES (Super Nintendo) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 | Phase 6, third |
+| `snes` | Nintendo SNES (Super Nintendo) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 | Phase 6, fourth |
 | `snesna` | Nintendo SNES (Super Nintendo) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 |  |
 | `spectravideo` | Spectravideo | bluemsx |  |
 | `stv` | Sega Titan Video Game System | kronos, mame |  |

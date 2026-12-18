@@ -1,0 +1,89 @@
+# PlayStation
+
+Sony's first PlayStation (PS1). Its games show in the library; the core that
+runs them is being built, step by step, as [the plan](plan.md) lays out.
+
+| | |
+|---|---|
+| **Status** | In progress since 2026-12-17: discs are read and identified (the plan's step 0); nothing runs yet |
+| **Code** | `systems/psx`; disc images in `crates/loader/src/disc`, behind the `Disc` trait in `crates/core/src/disc.rs` |
+| **Machines** | PlayStation, NTSC (USA, Japan) and PAL (Europe), once it runs |
+| **Games** | `.chd`, and `.cue` with its `.bin` files, in the ES-DE folder `psx` |
+| **Firmware** | Optional once games run; the files are below |
+| **Players** | One for now; two and the multitap come later (step 8) |
+
+Also here: [plan](plan.md).
+
+## What works
+
+- **The library:** discs show with their title and the region they were
+  sold in, read a few sectors at a time: about 100 KB of a disc, never all
+  of it. Each disc of a multi-disc game keeps its number ("Disc 2").
+- **Identifying discs:** by the serial in `SYSTEM.CNF` (`SLUS-01272`), not by
+  hashing. The region is the license text's, else the serial's prefix.
+- **Disc formats:** CHD files, and cue sheets in Redump's layout (a file for
+  each track) or with every track in one file.
+- **Starting a game** says PlayStation games can't be played yet.
+
+## Known gaps
+
+- **No core yet:** games don't run (the plan's steps 1 to 8).
+- **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
+  `MODE2/2336`, and CHD files that need a parent. A disc that can't be read
+  stays in the library and is tried again on the next scan.
+- **No game names from a database:** titles come from file names. Redump's
+  DAT files can't be matched by hash, since discs aren't hashed; matching by
+  serial is still to come.
+
+## Options
+
+None yet.
+
+## Firmware
+
+A game plays with the BIOS of its own region. Each file below can also be
+another model's BIOS for the same region, named as that model's. When the
+core runs and none is found, the bundled OpenBIOS stands in (decided in
+[the plan](plan.md#decisions-needed)).
+
+| File | Needed? | What it adds |
+|---|---|---|
+| `scph5501.bin` (or `scph7003.bin`, `scph1001.bin`, `scph7001.bin`, `scph7501.bin`, `scph101.bin`) | Optional | The USA BIOS, 512 KB |
+| `scph5502.bin` (or `scph5552.bin`, `scph1002.bin`, `scph7002.bin`, `scph7502.bin`, `scph102.bin`) | Optional | The European BIOS, 512 KB |
+| `scph5500.bin` (or `scph1000.bin`, `scph3000.bin`, `scph3500.bin`, `scph7000.bin`, `scph100.bin`) | Optional | The Japanese BIOS, 512 KB |
+
+## How it's built
+
+- **The `Disc` trait** (`crates/core/src/disc.rs`) hands out 2,352-byte
+  sectors by their place on the disc, sector 0 being 00:02:00. A pregap the
+  image doesn't hold reads as silence. The core will ask it for sectors and
+  never open files, so `systems/psx` stays free of the OS.
+- **Cue sheets** (`crates/loader/src/disc/cue.rs`): a track ends where the
+  next one in the same file starts, or with its file. A 2,048-byte track gets
+  a sector header made for it.
+- **CHD** (`crates/loader/src/disc/chd.rs`): the tracks come from the file's
+  `CHT2` metadata, laid out as MAME's `cdrom_file` does: each track padded to
+  4 frames, a pregap in the file only when its type starts with `V`. The
+  last hunk read is kept. Audio is stored big-endian and swapped on the way
+  out.
+- **The PlayStation check** (`crates/loader/src/disc/mod.rs`): the license
+  text in sector 4, the ISO 9660 root folder from sector 16, then
+  `SYSTEM.CNF`'s `BOOT` line. A disc with neither that file nor `PSX.EXE`
+  nor the license isn't a PlayStation game's.
+- **`systems/psx`** holds what the app needs before the core exists: the
+  buttons (Cross is South, Circle East, Square West, Triangle North), the
+  BIOS files and the NTSC frame rate.
+
+To check disc images:
+`cargo run --release -p tessera-loader --example discs -- <file or folder> [--tracks] [--check]`.
+`--check` reads every sector and checks the time in each data sector's
+header.
+
+## Sources
+
+- [chd-rs](https://github.com/SnowflakePowered/chd-rs) (BSD-3-Clause), the
+  `chd` crate, which reads CHD files.
+- [MAME](https://github.com/mamedev/mame)'s `src/lib/util/cdrom.cpp`, for
+  how a CHD lays out a CD's tracks. No code was copied.
+- [psx-spx](https://psx-spx.consoledev.net/), the hardware reference the
+  plan's later steps build on.
