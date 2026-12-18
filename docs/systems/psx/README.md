@@ -40,7 +40,8 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
 - **The GPU:** drawing into VRAM with the software rasterizer: polygons,
   lines and rectangles, flat or shaded, textured, semi-transparent,
   dithered and masked, matching hardware's pictures in ps1-tests
-  ([test ROMs](test-roms.md)). Nothing reaches the screen yet.
+  ([test ROMs](test-roms.md)). The BIOS shows the Sony logo, headless,
+  then waits for the CD-ROM. Not in the app yet.
 
 ## Known gaps
 
@@ -90,6 +91,9 @@ core runs and none is found, the bundled OpenBIOS stands in (decided in
 - **`systems/psx`** holds what the app needs before the core exists: the
   buttons (Cross is South, Circle East, Square West, Triangle North), the
   BIOS files and the NTSC frame rate.
+
+To see what the BIOS shows after some frames:
+`cargo run --release -p tessera-psx --example picture -- <bios> <out.png> [frames]`.
 
 To check disc images:
 `cargo run --release -p tessera-loader --example discs -- <file or folder> [--tracks] [--check]`.

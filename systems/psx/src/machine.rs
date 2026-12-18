@@ -88,6 +88,14 @@ impl Psx {
         self.bus.tick((self.cpu.cycles - before) as u32);
     }
 
+    /// Run for a frame's worth of cycles (NTSC).
+    pub fn run_frame(&mut self) {
+        let end = self.cpu.cycles + crate::bus::CYCLES_PER_FRAME as u64;
+        while self.cpu.cycles < end {
+            self.step();
+        }
+    }
+
     /// Run until the PC is `pc`, at most `limit` instructions; how many it
     /// took, or `None`.
     pub fn run_to(&mut self, pc: u32, limit: u64) -> Option<u64> {

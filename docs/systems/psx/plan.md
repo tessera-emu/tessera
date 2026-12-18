@@ -148,8 +148,10 @@ all), and decision 2 is made: dynasm-rs.
   (MIT): 9 of the 11 with pictures from hardware match every pixel, the
   other two but known differences ([test ROMs](test-roms.md)). GP0 and
   GP1, VRAM transfers and copies, the CLUT cache, DMA to and from the GPU
-  (2026-12-18). Not yet: its timing, the texture cache, interlacing and
-  the display's own picture
+  (2026-12-18). Not yet: its timing, the texture cache and interlacing
+- [x] The picture on the TV (`Gpu::display`): the BIOS shows the Sony
+  logo, then waits for the CD-ROM in its event loop, which is step 3's.
+  `--example picture` saves it (2026-12-18)
 - [x] `.exe` loading, for tests and homebrew: `Psx::boot_exe` runs the
   BIOS to its shell, then the program; what it prints through the BIOS
   (`putchar`, A(3Ch) and B(3Dh)) is kept in `Psx::tty`
@@ -182,7 +184,8 @@ in 0.1 s each. Still to do here:
 - [ ] Timer sync modes
 - [ ] `scph5000.bin` reaches 0x80030000 after 66,456 instructions, where
   the others take 2.7 million: check whether that's its shell or a pass
-  through on the way
+  through on the way. Its picture stays black where the others show the
+  logo
 
 **Done when:** OpenBIOS and a real BIOS reach their shell, headless.
 

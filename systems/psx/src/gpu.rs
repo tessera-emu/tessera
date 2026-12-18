@@ -10,8 +10,10 @@
 //! ps1-tests' pictures of VRAM from hardware disagreed, hardware decided
 //! (systems/psx/tests/ps1_tests.rs).
 //!
-//! Not yet: timing (commands finish at once), the texture cache,
-//! interlaced drawing, and the display's own picture.
+//! Not yet: timing (commands finish at once), the texture cache and
+//! interlaced drawing.
+
+use tessera_core::Framebuffer;
 
 pub const VRAM_WIDTH: usize = 1024;
 pub const VRAM_HEIGHT: usize = 512;
@@ -213,6 +215,52 @@ impl Gpu {
             self.gpuread = lo | hi << 16;
         }
         self.gpuread
+    }
+
+    /// The picture on the TV: the display area of VRAM, at the width the
+    /// display mode sets and as many lines as the vertical range shows
+    /// (twice as many when interlaced at 480). Black while the display is
+    /// off.
+    pub fn display(&self, fb: &mut Framebuffer) {
+        let m = self.display_mode;
+        let width = if m & 1 << 6 != 0 {
+            368
+        } else {
+            [256, 320, 512, 640][m as usize & 3]
+        };
+        let lines = (self.v_range >> 10 & 0x3FF)
+            .saturating_sub(self.v_range & 0x3FF)
+            .min(288);
+        let height = if m & 0x24 == 0x24 { lines * 2 } else { lines }.max(1);
+        if (fb.width, fb.height) != (width, height) {
+            *fb = Framebuffer::new(width, height);
+        }
+        if self.display_disabled {
+            fb.pixels.fill(0);
+            return;
+        }
+        let deep = m & 1 << 4 != 0;
+        for y in 0..height as usize {
+            let row = ((self.display_y as usize + y) & 0x1FF) * VRAM_WIDTH;
+            for x in 0..width as usize {
+                let rgb = if deep {
+                    // 24-bit: three bytes a pixel, packed across the 16-bit
+                    // words.
+                    let byte = |i: usize| {
+                        let word = self.vram[row + ((self.display_x as usize + i / 2) & 0x3FF)];
+                        (word >> (8 * (i & 1))) as u8
+                    };
+                    [byte(3 * x), byte(3 * x + 1), byte(3 * x + 2)]
+                } else {
+                    let p = self.vram[row + ((self.display_x as usize + x) & 0x3FF)];
+                    [0, 5, 10].map(|s| {
+                        let c = (p >> s & 0x1F) as u8;
+                        c << 3 | c >> 2
+                    })
+                };
+                fb.set_pixel(x as u32, y as u32, [rgb[0], rgb[1], rgb[2], 0xFF]);
+            }
+        }
     }
 
     // --- GP1 ---------------------------------------------------------------
@@ -843,6 +891,20 @@ mod tests {
         assert_eq!(px(&g, 10, 14), 0);
         let drawn = g.vram.iter().filter(|&&p| p == white).count();
         assert_eq!(drawn, 4 + 3 + 2 + 1);
+    }
+
+    #[test]
+    fn the_display_shows_its_area_of_vram() {
+        let mut g = gpu();
+        g.gp1(0x0300_0000); // display on
+        g.gp1(0x0500_0000 | 16 | 8 << 10); // starts at (16, 8)
+        g.gp1(0x0800_0001); // 320 wide
+        g.vram[8 * VRAM_WIDTH + 17] = 0x1F; // red, one pixel in
+        let mut fb = Framebuffer::new(1, 1);
+        g.display(&mut fb);
+        assert_eq!((fb.width, fb.height), (320, 240));
+        assert_eq!(&fb.pixels[4..8], &[0xFF, 0, 0, 0xFF]);
+        assert_eq!(&fb.pixels[..4], &[0, 0, 0, 0xFF]);
     }
 
     #[test]
