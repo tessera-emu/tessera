@@ -3,9 +3,11 @@
 //! goes: [`machine::Psx`] starts the BIOS (the plan's step 2).
 
 pub mod bus;
+pub mod cdrom;
 pub mod gpu;
 pub mod gte;
 pub mod machine;
+pub mod sio;
 
 use tessera_core::{BiosFile, Button, SystemInfo};
 

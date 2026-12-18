@@ -2,10 +2,10 @@
 //! it: RAM, the BIOS, the scratchpad, the interrupt controller, DMA, the
 //! timers and the GTE.
 //!
-//! So far (docs/systems/psx/plan.md, step 2): enough for the BIOS to start,
-//! for test programs to time memory and for the GPU to draw. DMA finishes
-//! at once, and the CD-ROM, sound and controller ports answer without
-//! doing anything yet.
+//! So far (docs/systems/psx/plan.md, steps 2 and 3): the BIOS starts and
+//! boots discs, the GPU draws, the CD-ROM reads and the controller port
+//! talks to a pad and memory cards. DMA finishes at once, and the sound
+//! chip and MDEC answer without doing anything yet.
 //!
 //! **Timing.** Every read costs what ps1-tests' `cpu/access-time` measured
 //! on hardware ([`Bus::read_cycles`]); the BIOS and expansion 1 follow the
@@ -13,7 +13,9 @@
 //! measurements. Writes cost nothing extra: the write queue isn't modeled.
 //! Instruction fetches go through the 4 KB instruction cache.
 
+use crate::cdrom::Cdrom;
 use crate::gpu::Gpu;
+use crate::sio::Sio;
 use crate::gte::Gte;
 use tessera_cpu::mips::MipsBus;
 
@@ -27,6 +29,7 @@ pub mod irq {
     pub const CDROM: u32 = 1 << 2;
     pub const DMA: u32 = 1 << 3;
     pub const TIMER0: u32 = 1 << 4;
+    pub const CONTROLLER: u32 = 1 << 7;
 }
 
 /// CPU cycles in an NTSC frame: 263 lines of 3,413 GPU cycles, the GPU
@@ -126,6 +129,9 @@ pub struct Bus {
     scratchpad: [u8; 1024],
     pub gte: Gte,
     pub gpu: Gpu,
+    pub cdrom: Cdrom,
+    pub sio: Sio,
+    cdrom_line: bool,
     /// I_STAT and I_MASK.
     pub i_stat: u32,
     pub i_mask: u32,
@@ -151,7 +157,6 @@ pub struct Bus {
     pending: u32,
     /// The sound chip's registers, kept: the BIOS reads back what it wrote.
     spu: Box<[u16; 512]>,
-    cdrom_index: u8,
     /// Cycles into the current frame, for VBlank.
     frame_cycles: u32,
     /// The BIOS's last POST code (expansion 2, 0x1F802041).
@@ -171,6 +176,9 @@ impl Bus {
             scratchpad: [0; 1024],
             gte: Gte::new(),
             gpu: Gpu::new(),
+            cdrom: Cdrom::new(),
+            sio: Sio::new(),
+            cdrom_line: false,
             i_stat: 0,
             i_mask: 0,
             dma: [DmaChannel::default(); 7],
@@ -187,15 +195,20 @@ impl Bus {
             icache: Box::new([CacheLine::default(); 256]),
             pending: 0,
             spu: Box::new([0; 512]),
-            cdrom_index: 0,
             frame_cycles: 0,
             post: 0,
             unmapped: Vec::new(),
         })
     }
 
-    /// Let `cycles` CPU cycles pass: the timers count and VBlank comes.
+    /// Let `cycles` CPU cycles pass: the timers count, VBlank comes and the
+    /// CD-ROM drive works.
     pub fn tick(&mut self, cycles: u32) {
+        self.cdrom.tick(cycles);
+        self.cdrom_irq();
+        if self.sio.tick(cycles) {
+            self.i_stat |= irq::CONTROLLER;
+        }
         let line = |c: u32| c * 11 / 7 / 3413;
         let before = line(self.frame_cycles);
         self.frame_cycles += cycles;
@@ -284,6 +297,7 @@ impl Bus {
             0x0000_0000..0x0080_0000 => le(&self.ram, phys as usize & (RAM_SIZE - 1), size),
             0x1F00_0000..0x1F80_0000 | 0x1FA0_0000..0x1FC0_0000 => 0xFFFF_FFFF >> (32 - 8 * size),
             0x1F80_0000..0x1F80_0400 => le(&self.scratchpad, phys as usize & 0x3FF, size),
+            0x1F80_1800..0x1F80_1804 => (0..size).fold(0, |v, i| v | (self.cdrom.read(phys + i) as u32) << (8 * i)),
             0x1F80_1000..0x1F80_2000 => {
                 let word = self.io_read(phys & !3);
                 word >> (8 * (phys & 3)) & (0xFFFF_FFFF >> (32 - 8 * size))
@@ -303,6 +317,12 @@ impl Bus {
         match phys {
             0x0000_0000..0x0080_0000 => set_le(&mut self.ram, phys as usize & (RAM_SIZE - 1), size, value),
             0x1F80_0000..0x1F80_0400 => set_le(&mut self.scratchpad, phys as usize & 0x3FF, size, value),
+            0x1F80_1800..0x1F80_1804 => {
+                for i in 0..size {
+                    self.cdrom.write(phys + i, (value >> (8 * i)) as u8);
+                }
+                self.cdrom_irq();
+            }
             0x1F80_1000..0x1F80_2000 => {
                 let shift = 8 * (phys & 3);
                 self.io_write(phys & !3, size, value << shift, shift);
@@ -317,10 +337,11 @@ impl Bus {
     fn io_read(&mut self, reg: u32) -> u32 {
         match reg {
             0x1F80_1000..=0x1F80_1020 => self.mem_control[(reg as usize - 0x1F80_1000) / 4],
-            // Controller and memory card port: ready to send, nothing back.
-            0x1F80_1040 => 0xFFFF_FFFF,
-            0x1F80_1044 => 0b101,
-            0x1F80_1048..=0x1F80_105C => 0,
+            0x1F80_1040..=0x1F80_104C => {
+                let at = reg - 0x1F80_1040;
+                self.sio.read(at) as u32 | (self.sio.read(at + 2) as u32) << 16
+            }
+            0x1F80_1050..=0x1F80_105C => 0,
             0x1F80_1060 => self.ram_size,
             0x1F80_1070 => self.i_stat,
             0x1F80_1074 => self.i_mask,
@@ -350,7 +371,6 @@ impl Bus {
                 }
             }
             // CD-ROM: the index, the parameter FIFO empty and not full.
-            0x1F80_1800 => self.cdrom_index as u32 | 0x18,
             0x1F80_1804..=0x1F80_180C => 0,
             0x1F80_1810 => self.gpu.read(),
             0x1F80_1814 => {
@@ -391,7 +411,16 @@ impl Bus {
                 self.bios_read = access_cycles(self.mem_control[4], self.mem_control[8]);
                 self.exp1_read = access_cycles(self.mem_control[2], self.mem_control[8]);
             }
-            0x1F80_1040..=0x1F80_105C => {}
+            0x1F80_1040..=0x1F80_104C => {
+                let at = reg - 0x1F80_1040;
+                if mask & 0xFFFF != 0 {
+                    self.sio.write(at, value as u16);
+                }
+                if mask & 0xFFFF_0000 != 0 {
+                    self.sio.write(at + 2, (value >> 16) as u16);
+                }
+            }
+            0x1F80_1050..=0x1F80_105C => {}
             0x1F80_1060 => self.ram_size = merge(self.ram_size),
             // Writing I_STAT acknowledges: zeros clear.
             0x1F80_1070 => self.i_stat &= value | !mask,
@@ -429,11 +458,6 @@ impl Bus {
                     _ => {}
                 }
             }
-            0x1F80_1800 => {
-                if mask & 0xFF != 0 {
-                    self.cdrom_index = value as u8 & 3;
-                }
-            }
             0x1F80_1804..=0x1F80_180C => {}
             0x1F80_1810 => self.gp0(value),
             0x1F80_1814 => self.gpu.gp1(value),
@@ -449,6 +473,15 @@ impl Bus {
             }
             _ => self.missing(reg),
         }
+    }
+
+    /// The CD-ROM's interrupt, on its rising edge.
+    fn cdrom_irq(&mut self) {
+        let up = self.cdrom.irq();
+        if up && !self.cdrom_line {
+            self.i_stat |= irq::CDROM;
+        }
+        self.cdrom_line = up;
     }
 
     fn gp0(&mut self, word: u32) {
@@ -508,6 +541,13 @@ impl Bus {
                         break;
                     }
                     addr = header & 0x1F_FFFC;
+                }
+            }
+            (3, _) => {
+                for _ in 0..words {
+                    let word = self.cdrom.dma_word();
+                    set_le(&mut self.ram, addr as usize, 4, word);
+                    addr = addr.wrapping_add(step) & 0x1F_FFFC;
                 }
             }
             (2, _) => {

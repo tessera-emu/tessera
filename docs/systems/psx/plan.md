@@ -151,7 +151,7 @@ all), and decision 2 is made: dynasm-rs.
   (2026-12-18). Not yet: its timing, the texture cache and interlacing
 - [x] The picture on the TV (`Gpu::display`): the BIOS shows the Sony
   logo, then waits for the CD-ROM in its event loop, which is step 3's.
-  `--example picture` saves it (2026-12-18)
+  `tessera-loader`'s `--example psx_picture` saves it (2026-12-18)
 - [x] `.exe` loading, for tests and homebrew: `Psx::boot_exe` runs the
   BIOS to its shell, then the program; what it prints through the BIOS
   (`putchar`, A(3Ch) and B(3Dh)) is kept in `Psx::tty`
@@ -193,8 +193,26 @@ OpenBIOS does after 928,493 instructions, and every real BIOS tried
 in this step: the timing items above.
 
 ### 3. First game
-- [ ] CD-ROM, pad, memory card
-- [ ] A disc boots through the BIOS
+- [x] CD-ROM (`systems/psx/src/cdrom.rs`): the registers and FIFOs, the
+  commands a BIOS and games use, sectors at single and double speed, DMA.
+  Round-figure timing; XA sectors skipped, no CD audio (2026-12-18)
+- [x] Pad and memory card (`systems/psx/src/sio.rs`): a digital pad on
+  port 1, 128 KB cards that read, write and give their ID (2026-12-18)
+- [x] A disc boots through the BIOS: the PlayStation logo, then the game
+  (2026-12-18)
+- [ ] Gameplay. Headless, with buttons pressed by script
+  (`--example psx_picture`), on the four discs on the SD card:
+  - Armored Core (Europe, 3D): its language menu (the pad works) and
+    title screen; Start there doesn't take, and its intro movie shows
+    black
+  - Blade (USA, 3D): the Marvel logo, then black
+  - Army Men: Green Rogue (USA, 3D): "Loading..." and no further
+  - Quake II (USA, 3D): black after the logo, the CD paused and the game
+    sending empty frames
+
+  Movies need the MDEC and XA audio, which are step 4's; what else holds
+  them is to find. No 2D game on the card yet
+- [ ] Memory cards kept between runs (with the app, step 5)
 
 **Done when:** one 3D and one 2D game are playable, silent, and save to the card.
 

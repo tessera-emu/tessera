@@ -42,10 +42,17 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md).
   dithered and masked, matching hardware's pictures in ps1-tests
   ([test ROMs](test-roms.md)). The BIOS shows the Sony logo, headless,
   then waits for the CD-ROM. Not in the app yet.
+- **Discs, pad and memory card:** a disc boots through the BIOS to its
+  PlayStation logo and on into the game; the pad's buttons reach it, and a
+  memory card reads and writes (in memory only, so far).
+  `cargo run --release -p tessera-loader --example psx_picture -- <bios> <out.png> [frames] [disc] [presses]`
+  saves what's on the TV, with buttons pressed by script.
 
 ## Known gaps
 
-- **No core yet:** games don't run (the plan's steps 1 to 8).
+- **Games start but don't reach play yet:** they boot from the disc and
+  reach logos, menus and title screens, headless (the plan's step 3).
+  No sound, no movies, and not in the app.
 - **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
   `MODE2/2336`, and CHD files that need a parent. A disc that can't be read
   stays in the library and is tried again on the next scan.
@@ -91,9 +98,6 @@ core runs and none is found, the bundled OpenBIOS stands in (decided in
 - **`systems/psx`** holds what the app needs before the core exists: the
   buttons (Cross is South, Circle East, Square West, Triangle North), the
   BIOS files and the NTSC frame rate.
-
-To see what the BIOS shows after some frames:
-`cargo run --release -p tessera-psx --example picture -- <bios> <out.png> [frames]`.
 
 To check disc images:
 `cargo run --release -p tessera-loader --example discs -- <file or folder> [--tracks] [--check]`.
