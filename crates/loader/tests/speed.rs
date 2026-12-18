@@ -11,13 +11,16 @@ use std::hint::black_box;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use tessera_core::InputState;
+use tessera_core::disc::{DiscError, SECTOR_BYTES, Track, TrackKind};
+use tessera_core::{Disc, InputState, System};
 use tessera_loader::{SystemKind, load};
 
 /// A frame may take this much of [`work`]'s time: about twice what it takes
 /// when written. Raise one only for accuracy that's worth it, and say so in
 /// the performance notes.
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2)];
+/// The PlayStation measured 26 (OpenBIOS's animation, debug build, an
+/// M-series Mac, 2026-12-18).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 52.0)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -47,9 +50,24 @@ fn work() -> u32 {
     a
 }
 
-/// A game for the system that keeps it busy, made here; `None` for a
-/// system that doesn't run yet.
-fn game(kind: SystemKind) -> Option<(&'static str, Vec<u8>)> {
+/// A disc of blank data sectors: no game on it, so OpenBIOS (bundled, used
+/// without a BIOS) stays in its boot animation, which keeps the CPU, the
+/// GTE, the GPU and the sound chip busy.
+struct Blank;
+
+impl Disc for Blank {
+    fn tracks(&self) -> &[Track] {
+        const T: &[Track] = &[Track { number: 1, kind: TrackKind::Mode2, start: 0, pregap: 0, length: 1000 }];
+        T
+    }
+    fn read_sector(&mut self, _: u32, out: &mut [u8; SECTOR_BYTES]) -> Result<(), DiscError> {
+        out.fill(0);
+        Ok(())
+    }
+}
+
+/// A system that keeps busy, made here.
+fn game(kind: SystemKind) -> Box<dyn System> {
     match kind {
         SystemKind::GameBoy => {
             // The benchmark's: a loop that moves the background all through
@@ -59,9 +77,9 @@ fn game(kind: SystemKind) -> Option<(&'static str, Vec<u8>)> {
             rom[0x104..0x108].copy_from_slice(&[0xCE, 0xED, 0x66, 0x66]);
             // loop: LDH A,(LY); LDH (SCX),A; JR loop
             rom[0x150..0x156].copy_from_slice(&[0xF0, 0x44, 0xE0, 0x43, 0x18, 0xFA]);
-            Some(("speed.gb", rom))
+            load("speed.gb", rom).unwrap().system
         }
-        SystemKind::PlayStation => None,
+        SystemKind::PlayStation => Box::new(tessera_psx::PlayStation::new(Box::new(Blank))),
     }
 }
 
@@ -80,11 +98,8 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 #[test]
 fn no_system_got_much_slower() {
     for kind in SystemKind::ALL {
-        let Some((name, rom)) = game(kind) else {
-            continue;
-        };
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
-        let mut system = load(name, rom).unwrap().system;
+        let mut system = game(kind);
         let input = InputState::default();
         // Past the start, where the screen may be off.
         for _ in 0..60 {

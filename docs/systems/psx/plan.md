@@ -266,9 +266,12 @@ in this step: the timing items above.
 - [x] The DualShock (2026-12-18): digital at the start, analog by its
   Analog button (bindable; 3, Select + L3), the `analog` setting, or the
   game's config commands, which can lock the mode; both sticks, L3 and R3
+- [x] The speed check in `crates/loader/tests/speed.rs` (2026-12-18): a
+  blank disc, so OpenBIOS plays its boot animation; 26 times the fixed
+  work a frame in a debug build, limit 52
 - [ ] Still from that list: sticks on the on-screen gamepad (to be
-  designed with the rest of the touch layout), rumble, the speed check in `crates/loader/tests/speed.rs` (it needs
-  a BIOS-free made-up game), and trying all of it on Android
+  designed with the rest of the touch layout), rumble, and trying all of
+  it on Android
 - [x] Save states (`systems/psx/src/state.rs`): one field list per part,
   so saving and loading can't drift apart; everything but the BIOS and the
   disc. 3.7 MB, saved or loaded in under 1 ms on an M-series Mac. Saved

@@ -85,7 +85,8 @@ Two tests fail when something gets much slower, on every pull request:
   both built-in skins, as a grid and as a list, ask for no more than about a
   screen of a 3,000-game library.
 - `no_system_got_much_slower` (`crates/loader/tests/speed.rs`): each
-  system's time for a frame of a made-up game, next to a fixed piece of work
+  system's time for a frame of a made-up game (the PlayStation's: a blank
+  disc, so the bundled OpenBIOS plays its boot animation), next to a fixed piece of work
   timed on the same machine, since CI's machines differ. The limit is about
   twice what it takes, so it catches a large drop, not a few percent: use
   the benchmark for those. The log has the number on every run.
