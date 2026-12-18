@@ -11,8 +11,8 @@ use crate::sio::CARD_SIZE;
 use crate::state::Field;
 use crate::{BIOS, INFO};
 use tessera_core::{
-    Disc, Framebuffer, InputState, MemoryRegion, StateError, StateReader, StateWriter, System,
-    SystemInfo,
+    Disc, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader,
+    StateWriter, System, SystemInfo,
 };
 
 /// OpenBIOS (PCSX-Redux, MIT; packaging/licenses/openbios.txt), for players
@@ -22,7 +22,7 @@ const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 3;
+const STATE_VERSION: u16 = 4;
 
 pub struct PlayStation {
     /// The BIOS loaded for each region, in [`BIOS`]'s order (USA, Europe,
@@ -33,6 +33,8 @@ pub struct PlayStation {
     /// The region letter of the disc's license: A, E or I.
     region: u8,
     card: Option<Vec<u8>>,
+    /// The pad starts analog (the `analog` setting).
+    analog: bool,
     machine: Option<Psx>,
     fb: Framebuffer,
     /// Fractions of an audio sample owed from frames before.
@@ -47,6 +49,7 @@ impl PlayStation {
             disc: Some(disc),
             region,
             card: None,
+            analog: false,
             machine: None,
             fb: Framebuffer::new(320, 240),
             samples_owed: 0.0,
@@ -71,6 +74,7 @@ impl PlayStation {
         let Ok(mut psx) = Psx::new(self.bios()) else { return };
         psx.bus.cdrom.insert(self.disc.take());
         psx.bus.sio.insert_card(0, self.card.as_deref());
+        psx.bus.sio.analog = self.analog;
         self.machine = Some(psx);
     }
 }
@@ -222,6 +226,26 @@ impl System for PlayStation {
                 true
             }
             None => false,
+        }
+    }
+
+    fn settings(&self) -> &'static [SettingDef] {
+        &[SettingDef {
+            key: "analog",
+            label: "Start the pad in analog",
+            description: "The sticks are on from the start, as if Analog were pressed. A few early games want a digital pad.",
+            kind: SettingKind::Toggle,
+            default: "false",
+        }]
+    }
+
+    fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        match key {
+            "analog" => {
+                self.analog = value == "true";
+                Ok(())
+            }
+            _ => Err(format!("unknown setting {key:?}")),
         }
     }
 

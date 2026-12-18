@@ -25,6 +25,8 @@ pub enum Button {
     Start,
     Select,
     Home,
+    /// The DualShock's Analog button: the sticks on or off.
+    Analog,
 }
 
 /// Digital buttons as a bitmask plus two analog sticks and triggers.

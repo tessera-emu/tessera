@@ -363,8 +363,10 @@ impl Config {
     fn fill_missing_bindings(&mut self) {
         for (action, codes) in default_bindings() {
             let keys: Vec<String> = codes.iter().filter(|c| c.starts_with("Key:")).cloned().collect();
+            let is_rewind = action == "rewind";
             let saved = self.input.bindings.entry(action).or_insert_with(|| codes.clone());
-            if *saved == keys && keys != codes {
+            let old_rewind = is_rewind && *saved == crate::input::OLD_REWIND;
+            if (*saved == keys && keys != codes) || old_rewind {
                 *saved = codes;
             }
         }

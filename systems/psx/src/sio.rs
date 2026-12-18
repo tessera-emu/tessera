@@ -2,12 +2,15 @@
 //! comes back, and the device acknowledges each one it wants the next of
 //! with interrupt 7 (psx-spx's "Controllers and Memory Cards").
 //!
-//! Port 1 has a digital pad and both ports a memory card slot. The pad
-//! answers as a SCPH-1080 does; a card reads, writes and gives its ID as
-//! Sony's 128 KB cards do.
+//! Port 1 has a DualShock (SCPH-1200) and both ports a memory card slot.
+//! The pad starts digital, as a SCPH-1080 answers, and goes analog when the
+//! game asks it to through its config mode; a card reads, writes and gives
+//! its ID as Sony's 128 KB cards do.
 //!
-//! Not yet: analog pads (DualShock), rumble, the multitap, and the cards'
-//! exact timing.
+//! The player turns the sticks on and off with the Analog button, unless
+//! the game locked the mode.
+//!
+//! Not yet: rumble, the multitap, and the cards' exact timing.
 
 use tessera_core::{Button, InputState};
 
@@ -18,8 +21,10 @@ const PAD_ACK: u32 = 338;
 const CARD_ACK: u32 = 170;
 
 /// The pad's 16 buttons as it sends them, a bit each, 0 while pressed.
-const PAD_BITS: [(Button, u16); 14] = [
+const PAD_BITS: [(Button, u16); 16] = [
     (Button::Select, 0),
+    (Button::L3, 1),
+    (Button::R3, 2),
     (Button::Start, 3),
     (Button::Up, 4),
     (Button::Right, 5),
@@ -42,7 +47,9 @@ enum Device {
     Idle,
     /// Nothing answers until the port is deselected.
     Gone,
-    Pad(u8),
+    /// The pad: the step, the command, and the byte sent after the
+    /// command's `0x5A` (config commands' parameter).
+    Pad { step: u8, cmd: u8, param: u8 },
     /// A card command (`R`, `W` or `S`), the step, and the sector.
     Card {
         cmd: u8,
@@ -56,6 +63,18 @@ enum Device {
 pub struct Sio {
     /// Port 1's pad: the buttons, 0 while pressed.
     pub pad: u16,
+    /// The sticks as the pad sends them: right X and Y, left X and Y,
+    /// 0x80 centered, 0 up or left.
+    sticks: [u8; 4],
+    /// The pad sends its sticks (ID 0x73), not only buttons (0x41).
+    pub analog: bool,
+    /// The game locked the mode: the Analog button does nothing.
+    locked: bool,
+    /// The Analog button was down last frame.
+    analog_held: bool,
+    /// The pad is in config mode (ID 0xF3), taking the commands that set
+    /// it up.
+    config: bool,
     pub cards: [Option<Vec<u8>>; 2],
     /// Bit 3 of each card's flag: set until the first write.
     card_fresh: [bool; 2],
@@ -82,6 +101,11 @@ impl Sio {
     pub fn new() -> Self {
         Self {
             pad: 0xFFFF,
+            sticks: [0x80; 4],
+            analog: false,
+            locked: false,
+            analog_held: false,
+            config: false,
             cards: [None, None],
             card_fresh: [true; 2],
             mode: 0,
@@ -104,6 +128,39 @@ impl Sio {
                 pad
             }
         });
+        let held = input.is_pressed(Button::Analog);
+        if held && !self.analog_held && !self.locked {
+            self.analog = !self.analog;
+        }
+        self.analog_held = held;
+        let axis = |v: f32| ((v.clamp(-1.0, 1.0) + 1.0) * 127.5).round() as u8;
+        let (l, r) = (input.left_stick, input.right_stick);
+        self.sticks = [axis(r.0), axis(r.1), axis(l.0), axis(l.1)];
+    }
+
+    /// What the pad sends after `0x5A` for `cmd`, and how many bytes.
+    fn pad_reply(&self, cmd: u8, param: u8) -> ([u8; 6], usize) {
+        // A digital pad has no L3 or R3.
+        let pad = if self.analog || self.config { self.pad } else { self.pad | 6 };
+        let [r_x, r_y, l_x, l_y] = self.sticks;
+        let buttons = [pad as u8, (pad >> 8) as u8, r_x, r_y, l_x, l_y];
+        if !self.config {
+            return (buttons, if self.analog { 6 } else { 2 });
+        }
+        let reply = match (cmd, param) {
+            (0x42 | 0x43, _) => buttons,
+            // The pad's type and whether its Analog LED is lit.
+            (0x45, _) => [1, 2, self.analog as u8, 2, 1, 0],
+            (0x46, 0) => [0, 0, 1, 2, 0, 0x0A],
+            (0x46, 1) => [0, 0, 1, 1, 1, 0x14],
+            (0x47, _) => [0, 0, 2, 0, 1, 0],
+            (0x4C, 0) => [0, 0, 0, 4, 0, 0],
+            (0x4C, 1) => [0, 0, 0, 7, 0, 0],
+            // Rumble's mapping, unused: no motor yet.
+            (0x4D, _) => [0xFF; 6],
+            _ => [0; 6],
+        };
+        (reply, 6)
     }
 
     /// A blank card in `slot` (0 or 1), as a new one comes unformatted.
@@ -218,7 +275,7 @@ impl Sio {
         match self.device {
             Device::Idle => match byte {
                 0x01 if port == 0 => {
-                    self.device = Device::Pad(0);
+                    self.device = Device::Pad { step: 0, cmd: 0, param: 0 };
                     (0xFF, true)
                 }
                 0x81 if self.cards[port].is_some() => {
@@ -237,25 +294,49 @@ impl Sio {
                 }
             },
             Device::Gone => (0xFF, false),
-            Device::Pad(step) => {
-                self.device = Device::Pad(step + 1);
-                match step {
-                    // A digital pad: ID 0x5A41, then the buttons.
-                    0 if byte == 0x42 => (0x41, true),
-                    0 => {
-                        self.device = Device::Gone;
-                        (0xFF, false)
-                    }
-                    1 => (0x5A, true),
-                    2 => (self.pad as u8, true),
-                    3 => {
-                        self.device = Device::Gone;
-                        ((self.pad >> 8) as u8, false)
-                    }
-                    _ => (0xFF, false),
-                }
-            }
+            Device::Pad { step, cmd, param } => self.pad_byte(step, cmd, param, byte),
             Device::Card { .. } => self.card(port, byte),
+        }
+    }
+
+    /// The pad's answer to `byte`, at `step` bytes after the `0x01`: its ID
+    /// (0x41 digital, 0x73 analog, 0xF3 in config mode), `0x5A`, then the
+    /// command's reply. Config mode's own commands (0x44 to 0x4D) are
+    /// taken only there, and take effect at the exchange's end.
+    fn pad_byte(&mut self, step: u8, cmd: u8, param: u8, byte: u8) -> (u8, bool) {
+        let (cmd, param) = match step {
+            0 => (byte, 0),
+            2 => (cmd, byte),
+            _ => (cmd, param),
+        };
+        // Set mode's second byte: 3 locks the Analog button, else frees it.
+        if step == 3 && cmd == 0x44 && self.config {
+            self.locked = byte == 3;
+        }
+        self.device = Device::Pad { step: step + 1, cmd, param };
+        match step {
+            0 if byte == 0x42 || byte == 0x43 || (self.config && (0x40..=0x4F).contains(&byte)) => {
+                (if self.config { 0xF3 } else if self.analog { 0x73 } else { 0x41 }, true)
+            }
+            0 => {
+                self.device = Device::Gone;
+                (0xFF, false)
+            }
+            1 => (0x5A, true),
+            _ => {
+                let (reply, len) = self.pad_reply(cmd, param);
+                let i = step as usize - 2;
+                let last = i + 1 >= len;
+                if last {
+                    self.device = Device::Gone;
+                    match cmd {
+                        0x43 if param < 2 => self.config = param == 1,
+                        0x44 if self.config && param < 2 => self.analog = param == 1,
+                        _ => {}
+                    }
+                }
+                (reply.get(i).copied().unwrap_or(0xFF), !last)
+            }
         }
     }
 
@@ -373,7 +454,7 @@ impl crate::state::Field for Device {
         let (tag, f) = match *self {
             Device::Idle => (0, [0; 6]),
             Device::Gone => (1, [0; 6]),
-            Device::Pad(step) => (2, [step as u16, 0, 0, 0, 0, 0]),
+            Device::Pad { step, cmd, param } => (2, [step as u16, cmd as u16, param as u16, 0, 0, 0]),
             Device::Card {
                 cmd,
                 step,
@@ -397,7 +478,11 @@ impl crate::state::Field for Device {
         *self = match tag {
             0 => Device::Idle,
             1 => Device::Gone,
-            2 => Device::Pad(f[0] as u8),
+            2 => Device::Pad {
+                step: f[0] as u8,
+                cmd: f[1] as u8,
+                param: f[2] as u8,
+            },
             _ => Device::Card {
                 cmd: f[0] as u8,
                 step: f[1],
@@ -409,8 +494,12 @@ impl crate::state::Field for Device {
         Ok(())
     }
 }
-// Not the pad's buttons: they're the player's, frame by frame.
+// Not the pad's buttons or sticks: they're the player's, frame by frame.
 crate::state::fields!(Sio {
+    analog,
+    locked,
+    analog_held,
+    config,
     card_fresh,
     mode,
     ctrl,
@@ -453,6 +542,51 @@ mod tests {
             talk(&mut sio, &[0x01, 0x42, 0, 0, 0]),
             [0xFF, 0x41, 0x5A, 0xFF, 0xBF]
         );
+    }
+
+    #[test]
+    fn the_game_turns_the_pad_analog_and_reads_the_sticks() {
+        let mut sio = Sio::new();
+        let mut input = InputState::default();
+        input.left_stick = (1.0, -1.0);
+        input.set(Button::L3, true);
+        sio.set_input(&input);
+        let mut exchange = |bytes: &[u8]| {
+            let reply = talk(&mut sio, bytes);
+            sio.write(0xA, 0);
+            reply
+        };
+        // Config mode, analog on, config mode off: then ID 0x73 and the
+        // sticks (right centered; left pushed right and up), L3 down.
+        assert_eq!(exchange(&[0x01, 0x43, 0, 1, 0])[1], 0x41);
+        assert_eq!(exchange(&[0x01, 0x44, 0, 1, 3, 0, 0, 0, 0])[1], 0xF3);
+        assert_eq!(exchange(&[0x01, 0x45, 0, 0, 0, 0, 0, 0, 0])[3..6], [1, 2, 1]);
+        exchange(&[0x01, 0x43, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            exchange(&[0x01, 0x42, 0, 0, 0, 0, 0, 0, 0]),
+            [0xFF, 0x73, 0x5A, 0xFD, 0xFF, 0x80, 0x80, 0xFF, 0x00]
+        );
+    }
+
+    #[test]
+    fn the_analog_button_toggles_unless_the_game_locked_it() {
+        let mut sio = Sio::new();
+        let press = |sio: &mut Sio, on: bool| {
+            let mut input = InputState::default();
+            input.set(Button::Analog, on);
+            sio.set_input(&input);
+        };
+        press(&mut sio, true);
+        press(&mut sio, true);
+        assert!(sio.analog, "a press turns it on, holding doesn't flip it back");
+        press(&mut sio, false);
+        for bytes in [[0x01, 0x43, 0, 1, 0, 0, 0, 0, 0], [0x01, 0x44, 0, 0, 3, 0, 0, 0, 0]] {
+            talk(&mut sio, &bytes);
+            sio.write(0xA, 0);
+        }
+        assert!(!sio.analog && sio.locked);
+        press(&mut sio, true);
+        assert!(!sio.analog, "locked digital");
     }
 
     #[test]

@@ -25,10 +25,11 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
   each track) or with every track in one file.
 - **Playing in the app:** a game starts from the library (or a file
   dropped on the window) with the BIOS of its disc's region, else any
-  found. Port 1 has a digital pad; the memory card in slot 1 is the
+  found. Port 1 has a DualShock (below); the memory card in slot 1 is the
   game's save file (`saves/<game>.sav`, 128 KB, as Beetle PSX's; see
-  [saves](saves.md)). Main RAM and the scratchpad are open to cheats. The
-  on-screen gamepad has L2 and R2. 242 fps (4.1× real time) on an
+  [saves](saves.md)). Main RAM and the scratchpad are open to cheats. A
+  controller's triggers are L2 and R2 (rewind is Select + LT there), and
+  the on-screen gamepad has them too. 242 fps (4.1× real time) on an
   M-series Mac, headless, in Blade.
   Save states, resume and rewind work: a state is the whole machine but
   the BIOS and the disc, 3.8 MB, its RAM, VRAM, sound RAM and cards first
@@ -80,7 +81,19 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 
 ## Options
 
-None yet.
+| Setting | What it does |
+|---|---|
+| Start the pad in analog (`analog`, off) | The DualShock's sticks are on from the start, as if Analog were pressed. A few early games want a digital pad |
+
+## The DualShock
+
+Port 1's pad starts digital, as most games of its time expect, with L3
+and R3 added. Its Analog button (3 on the keyboard, Select + L3 on a
+controller) turns the sticks on and off, unless the game has locked the
+mode; a game can also switch it itself. None of the four games tried does
+so at the start, so analog play needs the button or the setting. The
+sticks come from a controller's; the on-screen gamepad has none yet, and
+rumble isn't there yet.
 
 ## Firmware
 

@@ -440,10 +440,11 @@ fn map(st: &mut State) {
         .filter(|(id, _)| held == Held::Pad(*id))
         .map(|(_, n)| n.clone())
         .collect();
-    let id = s.info().id;
-    st.link.mapper = Some(InputMapper::new(
-        &config.bindings_in(id, config.profile_for(id, &pad)),
-    ));
+    let info = s.info();
+    st.link.mapper = Some(InputMapper::new(&tessera_session::game_buttons_first(
+        config.bindings_in(info.id, config.profile_for(info.id, &pad)),
+        info.buttons,
+    )));
 }
 
 /// The pause menu's word for what the second player holds.

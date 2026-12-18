@@ -23,7 +23,11 @@ Default keys (remap them in `config.toml`):
 
 Gamepads are hot-pluggable, with a notice when one connects or
 disconnects; the left and right triggers rewind and fast-forward, and
-Select + Y (North) shows the frame-rate counter. A binding can be such a
+Select + Y (North) shows the frame-rate counter. On a system whose
+controller has L2 and R2 (the PlayStation), the triggers are those
+instead: a key or button bound to both a game's button and a hotkey is
+the game's. There, Select + LT rewinds and Select + RT fast-forwards
+until pressed again. A binding can be such a
 combo: `"Pad:Back+Pad:North"` acts while every part is held, and its
 buttons don't also act on their own meanwhile.
 

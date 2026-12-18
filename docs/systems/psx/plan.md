@@ -263,8 +263,11 @@ in this step: the timing items above.
   header load (their last 128 KB); RetroArch's Beetle PSX, Beetle PSX HW
   and PCSX-ReARMed saves convert ([saves](saves.md)); L2 and R2 on the
   on-screen gamepad; the `headless` example runs discs
-- [ ] Still from that list: sticks on the on-screen gamepad (with the
-  DualShock), the speed check in `crates/loader/tests/speed.rs` (it needs
+- [x] The DualShock (2026-12-18): digital at the start, analog by its
+  Analog button (bindable; 3, Select + L3), the `analog` setting, or the
+  game's config commands, which can lock the mode; both sticks, L3 and R3
+- [ ] Still from that list: sticks on the on-screen gamepad (to be
+  designed with the rest of the touch layout), rumble, the speed check in `crates/loader/tests/speed.rs` (it needs
   a BIOS-free made-up game), and trying all of it on Android
 - [x] Save states (`systems/psx/src/state.rs`): one field list per part,
   so saving and loading can't drift apart; everything but the BIOS and the

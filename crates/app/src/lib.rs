@@ -5596,11 +5596,15 @@ fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (Strin
                      button the controller's, and the other stays. X or Delete puts back the \
                      default. For {system} games, in the {profile} profile."
                 ),
-                None => format!(
-                    "{} Press A, then the buttons to use, or two together for a combo. X puts \
-                     back the default.",
-                    bindings::hotkey_help(row.action)
-                ),
+                None => {
+                    let taken = bindings::taken_note(&st.config, row.action);
+                    format!(
+                        "{}{}{taken} Press A, then the buttons to use, or two together for a \
+                         combo. X puts back the default.",
+                        bindings::hotkey_help(row.action),
+                        if taken.is_empty() { "" } else { " " },
+                    )
+                }
             };
             (value, false, help)
         }
@@ -6575,10 +6579,13 @@ fn bindings_changed(st: &mut State) {
 fn rebuild_mapper(st: &mut State) {
     let (bindings, profile) = match &st.session {
         Some(s) => {
-            let id = s.info().id;
-            let profile = st.config.profile_for(id, &st.controllers);
+            let info = s.info();
+            let profile = st.config.profile_for(info.id, &st.controllers);
             (
-                st.config.bindings_in(id, profile),
+                tessera_session::game_buttons_first(
+                    st.config.bindings_in(info.id, profile),
+                    info.buttons,
+                ),
                 profile.map(str::to_string),
             )
         }

@@ -18,7 +18,8 @@ pub use system::PlayStation;
 
 use tessera_core::{BiosFile, Button, SystemInfo};
 
-/// The PlayStation's controller, as the digital pad has it.
+/// The PlayStation's controller, the DualShock: L3 and R3 are its sticks
+/// pressed in.
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
     (Button::Down, "Down"),
@@ -32,6 +33,9 @@ const BUTTONS: &[(Button, &str)] = &[
     (Button::R1, "R1"),
     (Button::L2, "L2"),
     (Button::R2, "R2"),
+    (Button::L3, "L3"),
+    (Button::R3, "R3"),
+    (Button::Analog, "Analog"),
     (Button::Start, "Start"),
     (Button::Select, "Select"),
 ];
