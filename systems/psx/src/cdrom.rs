@@ -16,8 +16,10 @@
 //! Changing discs opens the lid ([`Cdrom::take`]) and closes it on the
 //! next ([`Cdrom::insert`]).
 //!
-//! Not yet: the drive's own volume matrix, Play's position reports, and
-//! `.sbi` subchannel data.
+//! Play reports where it is every ten sectors when the mode asks, and
+//! pauses at the end of its track.
+//!
+//! Not yet: the drive's own volume matrix, and `.sbi` subchannel data.
 
 use std::collections::VecDeque;
 use tessera_core::disc::{SECTOR_BYTES, msf, sector_at};
@@ -33,6 +35,8 @@ const SEEK: u32 = 150_000;
 const INT_DATA: u8 = 1;
 const INT_COMPLETE: u8 = 2;
 const INT_ACK: u8 = 3;
+/// Play reached the end of its track (auto pause).
+const INT_END: u8 = 4;
 const INT_ERROR: u8 = 5;
 
 mod stat {
@@ -51,8 +55,6 @@ struct Answer {
     delay: u32,
     int: u8,
     bytes: Vec<u8>,
-    /// Start reading when this one's raised (a read's seek is done).
-    then_read: bool,
 }
 
 pub struct Cdrom {
@@ -74,6 +76,10 @@ pub struct Cdrom {
     /// The next sector to read.
     position: u32,
     reading: bool,
+    /// Cycles until a read starts, once its seek is done. Apart from the
+    /// answers: games poll GetStat while the head seeks, and that mustn't
+    /// call the read off.
+    read_after: Option<u32>,
     /// Playing CD audio from `position`.
     playing: bool,
     muted: bool,
@@ -112,6 +118,7 @@ impl Cdrom {
             target: None,
             position: 0,
             reading: false,
+            read_after: None,
             playing: false,
             muted: false,
             xa: Xa::default(),
@@ -223,13 +230,16 @@ impl Cdrom {
                 if a.int == INT_ACK || a.int == INT_ERROR {
                     self.busy = false;
                 }
-                if a.then_read {
-                    self.stat = (self.stat & !stat::SEEKING) | stat::READING;
-                    self.reading = true;
-                    self.sector_wait = self.sector_time();
-                } else {
-                    self.raise(a.int, a.bytes);
-                }
+                self.raise(a.int, a.bytes);
+            }
+        }
+        if let Some(wait) = &mut self.read_after {
+            *wait = wait.saturating_sub(cycles);
+            if *wait == 0 {
+                self.read_after = None;
+                self.stat = (self.stat & !stat::SEEKING) | stat::READING;
+                self.reading = true;
+                self.sector_wait = self.sector_time();
             }
         }
         if self.playing {
@@ -261,7 +271,6 @@ impl Cdrom {
             delay,
             int,
             bytes,
-            then_read: false,
         });
     }
 
@@ -310,13 +319,42 @@ impl Cdrom {
             self.stat &= !stat::PLAYING;
             return;
         }
-        let audio = disc
-            .track_at(at)
-            .is_some_and(|t| t.kind == TrackKind::Audio);
-        if audio && !self.muted {
-            let s = |i: usize| i16::from_le_bytes([self.sector[i], self.sector[i + 1]]);
+        let Some(track) = disc.track_at(at).cloned() else { return };
+        let s = |i: usize| i16::from_le_bytes([self.sector[i], self.sector[i + 1]]);
+        if track.kind == TrackKind::Audio && !self.muted {
             self.audio
                 .extend((0..588).map(|i| (s(4 * i), s(4 * i + 2))));
+        }
+        // Reports (mode bit 2): where the head is, every ten sectors, as
+        // Mednafen has it: the absolute position, then the track's own
+        // (seconds with bit 7 set) when the frame's tens digit is odd; and
+        // the loudest sample, of one channel and then the other.
+        let (_, second, frame) = msf(at);
+        if self.mode & 0x04 != 0 && frame % 10 == 0 && self.int_flag == 0 {
+            let right = second & 1 != 0;
+            let peak = (0..588)
+                .map(|i| s(4 * i + if right { 2 } else { 0 }).unsigned_abs())
+                .max()
+                .unwrap_or(0)
+                .min(0x7FFF);
+            let (m, sec, f) = if (frame / 10) & 1 != 0 {
+                let rel = at.saturating_sub(track.start);
+                let (m, sec, f) = (rel / 75 / 60, rel / 75 % 60, rel % 75);
+                (bcd(m as u8), bcd(sec as u8) | 0x80, bcd(f as u8))
+            } else {
+                let (m, sec, f) = msf(at);
+                (bcd(m), bcd(sec), bcd(f))
+            };
+            let index = u8::from(at >= track.start);
+            let hi = (peak >> 8) as u8 | u8::from(right) << 7;
+            let report = vec![self.stat, bcd(track.number), index, m, sec, f, peak as u8, hi];
+            self.raise(INT_DATA, report);
+        }
+        // Auto pause (mode bit 1): the end of the track pauses, and says so.
+        if self.mode & 0x02 != 0 && at + 1 >= track.end() {
+            self.playing = false;
+            self.stat &= !stat::PLAYING;
+            self.answer(1, INT_END, vec![self.stat]);
         }
     }
 
@@ -342,6 +380,10 @@ impl Cdrom {
         if matches!(cmd, 0x06 | 0x08 | 0x09 | 0x0A | 0x15 | 0x16 | 0x1B) {
             self.playing = false;
             self.stat &= !stat::PLAYING;
+        }
+        // And a read still seeking, as does playing.
+        if matches!(cmd, 0x03 | 0x06 | 0x08 | 0x09 | 0x0A | 0x15 | 0x16 | 0x1B) {
+            self.read_after = None;
         }
         self.answers.clear();
         self.response.clear();
@@ -373,14 +415,10 @@ impl Cdrom {
                         self.stat |= stat::SEEKING;
                     }
                     self.answer(ACK, INT_ACK, vec![self.stat]);
-                    // Reading starts once the seek is done: no interrupt of
-                    // its own, the first sector says it.
-                    self.answers.push_back(Answer {
-                        delay: seek.unwrap_or(0) + 1,
-                        int: 0,
-                        bytes: vec![],
-                        then_read: true,
-                    });
+                    // Reading starts once the acknowledgment and the seek
+                    // are done: no interrupt of its own, the first sector
+                    // says it.
+                    self.read_after = Some(ACK + seek.unwrap_or(0) + 1);
                 }
             }
             0x07 => {
@@ -594,12 +632,7 @@ fn bcd(n: u8) -> u8 {
     (n / 10) << 4 | (n % 10)
 }
 
-crate::state::fields!(Answer {
-    delay,
-    int,
-    bytes,
-    then_read
-});
+crate::state::fields!(Answer { delay, int, bytes });
 crate::state::fields!(Xa { old, phase, last });
 // Not the disc: it goes back in as it is.
 crate::state::fields!(Cdrom {
@@ -617,6 +650,7 @@ crate::state::fields!(Cdrom {
     target,
     position,
     reading,
+    read_after,
     playing,
     muted,
     xa,
@@ -718,6 +752,55 @@ mod tests {
             out.iter().any(|&(l, r)| l > 0 && r == l),
             "the sample comes through, on both sides"
         );
+    }
+
+    #[test]
+    fn asking_the_status_while_seeking_leaves_the_read_on() {
+        // Castlevania: Symphony of the Night polls GetStat through every
+        // seek, which had called the read off.
+        let mut cd = drive();
+        for p in [0x00, 0x02, 0x20] {
+            cd.write(2, p);
+        }
+        cd.write(1, 0x02);
+        assert_eq!(next(&mut cd).0, INT_ACK);
+        cd.write(1, 0x06);
+        let (int, response) = next(&mut cd);
+        assert_eq!(int, INT_ACK);
+        assert_ne!(response[0] & stat::SEEKING, 0);
+        cd.write(1, 0x01);
+        assert_eq!(next(&mut cd).0, INT_ACK);
+        assert_eq!(next(&mut cd).0, INT_DATA);
+        cd.write(3, 0x80);
+        assert_eq!(cd.dma_word(), 20);
+    }
+
+    #[test]
+    fn play_reports_where_it_is_and_pauses_at_the_track_end() {
+        // Rayman waits for the reports before it goes on from its logo.
+        let mut cd = drive();
+        cd.write(2, 0x06); // report and auto pause
+        cd.write(1, 0x0E);
+        assert_eq!(next(&mut cd).0, INT_ACK);
+        for p in [0x00, 0x15, 0x00] {
+            cd.write(2, p); // 00:15:00, sector 975 of 1,000
+        }
+        cd.write(1, 0x02);
+        assert_eq!(next(&mut cd).0, INT_ACK);
+        cd.write(1, 0x03);
+        assert_eq!(next(&mut cd).0, INT_ACK);
+        // Sector 975's frame is 0: where it is on the disc.
+        let (int, report) = next(&mut cd);
+        assert_eq!(int, INT_DATA);
+        assert_eq!(&report[1..6], &[0x01, 0x01, 0x00, 0x15, 0x00]);
+        // Ten on, in the track: 985 is 13 s and 10 frames from its start.
+        let (int, report) = next(&mut cd);
+        assert_eq!(int, INT_DATA);
+        assert_eq!(&report[3..6], &[0x00, 0x13 | 0x80, 0x10]);
+        assert_eq!(next(&mut cd).0, INT_DATA);
+        let (int, response) = next(&mut cd);
+        assert_eq!(int, INT_END);
+        assert_eq!(response[0] & stat::PLAYING, 0);
     }
 
     #[test]

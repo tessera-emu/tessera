@@ -45,6 +45,10 @@ const BUTTONS: &[(Button, &str)] = &[
 /// on hardware.
 const FRAME_RATE: f64 = 33_868_800.0 * 11.0 / 7.0 / (263.0 * 3413.0);
 
+/// A frame in PAL: 314 lines of 3,406 GPU cycles, about 49.76 Hz. The
+/// system says so once the GPU is set to PAL, as the BIOS or the game does.
+const FRAME_RATE_PAL: f64 = 33_868_800.0 * 11.0 / 7.0 / (314.0 * 3406.0);
+
 pub const INFO: SystemInfo = SystemInfo {
     id: "psx",
     name: "Sony PlayStation",

@@ -221,9 +221,43 @@ in this step: the timing items above.
   read starts; DMA ends after its transfer time, with the CPU waiting
   through bursts and linked lists; enabling a DMA channel whose flag is
   already up raises the interrupt (Quake II and Army Men were stuck
-  loading without it). Movies came with step 4's MDEC. No 2D game on the
-  card yet
-- [ ] Memory cards kept between runs (with the app, step 5)
+  loading without it). Movies came with step 4's MDEC
+
+  The game sweep (2026-12-19), eight more discs headless, on the
+  Retroid's card too:
+  - Castlevania: Symphony of the Night (USA, 2D): **played**: its title,
+    formatting the blank card, New Game, the prologue and Richter on the
+    castle stairs. It had stopped black after the PlayStation logo: it
+    polls GetStat while the head seeks, and every command had cleared the
+    CD-ROM's pending answers, the read's start among them. The start is
+    now apart from the answers, and only stopping or moving the head
+    calls it off
+  - Rayman (USA, 2D): stuck on the Ubi Soft logo, waiting for Play's
+    position reports (mode bit 2), which weren't made. Now every ten
+    sectors, absolute and in-track by turns as Mednafen has them, and
+    auto pause (bit 1) ends a track with interrupt 4. Its intro plays
+  - Gran Turismo (Europe, PAL, 3D): stopped black after its notice, the
+    seek again; its intro movie and logo play. Two more fixes it showed:
+    - PAL ran at 59.29 Hz: a frame was always NTSC's 263 lines of 3,413
+      GPU cycles. The GPU's PAL bit now makes it 314 lines of 3,406, 49.76
+      Hz (psx-spx), and the session paces to the rate the system has once
+      the BIOS or the game sets it
+    - Its movie sat low, black above it (against DuckStation): the picture
+      was only the game's display range, 240 lines from line 19. It's now
+      the lines a TV shows, 16 to 256 in NTSC and 20 to 308 in PAL as
+      DuckStation crops them, with the range on its own lines: the movie
+      sits in the middle of 288
+  - Mega Man X4 (USA, 2D): its intro movie. Street Fighter Alpha 3 (USA,
+    2D): its attract mode. Spyro the Dragon (USA, 3D): its demo. Ape
+    Escape (USA, 3D): its title and load screen; its monkeys want the
+    sticks, to try by hand. Final Fantasy VII (USA, 3 discs): its opening
+  - Final Fantasy VII in the app on the Retroid: one library entry for the
+    three discs, "Disc 1 of 3" in the pause menu, and Disc 2 put in from
+    there
+- [x] Memory cards kept between runs (2026-12-19): Castlevania's card,
+  formatted in one run (`TESSERA_CARD` in `psx_picture`), opens in the
+  next as a formatted card with 15 free blocks. The app keeps the card as
+  the game's save file (step 5), and a game saved to it on the Retroid
 
 **Done when:** one 3D and one 2D game are playable, silent, and save to the card.
 

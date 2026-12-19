@@ -37,8 +37,8 @@ pub mod irq {
 
 /// CPU cycles in an NTSC frame: 263 lines of 3,413 GPU cycles, the GPU
 /// clock being the CPU's times 11/7 (53.2224 MHz; ps1-tests' `timers`
-/// measures a frame at about 571,270 CPU cycles on hardware). PAL comes
-/// with the GPU.
+/// measures a frame at about 571,270 CPU cycles on hardware). A PAL frame
+/// is 314 lines of 3,406: see [`Bus::frame_length`].
 /// The most cycles the devices are owed before they're ticked: about two
 /// microseconds, an instruction or a few dozen.
 const TICK_BATCH: u32 = 64;
@@ -222,8 +222,19 @@ impl Bus {
         })
     }
 
-    /// Let `cycles` CPU cycles pass: the timers count, VBlank comes and the
-    /// CD-ROM drive works.
+    /// The video standard the GPU is set to (GP1(08h) bit 3): lines in a
+    /// frame and GPU cycles in a line, 263 of 3,413 in NTSC, 314 of 3,406
+    /// in PAL (psx-spx). Both on the same clock, so PAL runs at 49.76 Hz.
+    fn standard(&self) -> (u32, u32) {
+        if self.gpu.display_mode & 1 << 3 != 0 { (314, 3406) } else { (263, 3413) }
+    }
+
+    /// CPU cycles in a frame of the standard the GPU is set to.
+    pub fn frame_length(&self) -> u32 {
+        let (lines, width) = self.standard();
+        lines * width * 7 / 11
+    }
+
     /// Let `cycles` pass for the rest of the machine. They're owed and paid
     /// in batches of [`TICK_BATCH`], or at once when the CPU reaches a
     /// device's registers ([`Bus::catch_up`]): ticking every device after
@@ -264,15 +275,17 @@ impl Bus {
         if self.spu.tick(cycles) {
             self.i_stat |= irq::SPU;
         }
-        let line = |c: u32| c * 11 / 7 / 3413;
+        let (lines, width) = self.standard();
+        let line = |c: u32| c * 11 / 7 / width;
         let before = line(self.frame_cycles);
         self.frame_cycles += cycles;
-        let mut hblanks = line(self.frame_cycles) - before;
-        if self.frame_cycles >= CYCLES_PER_FRAME {
-            self.frame_cycles -= CYCLES_PER_FRAME;
+        let mut hblanks = line(self.frame_cycles).saturating_sub(before);
+        let length = self.frame_length();
+        if self.frame_cycles >= length {
+            self.frame_cycles -= length;
             self.odd_field = !self.odd_field;
             self.i_stat |= irq::VBLANK;
-            hblanks = line(self.frame_cycles) + 263 - before;
+            hblanks = (line(self.frame_cycles) + lines).saturating_sub(before);
         }
         // The dot clock: the GPU's (11/7 the CPU's) over the dot's width.
         let m = self.gpu.display_mode;
@@ -440,7 +453,7 @@ impl Bus {
                 // (the frame here starts at the vblank) to the next
                 // vblank; else the line's parity. OpenBIOS's shell counts
                 // fields by it.
-                let line = self.frame_cycles * 11 / 7 / 3413;
+                let line = self.frame_cycles * 11 / 7 / self.standard().1;
                 let interlaced = self.gpu.display_mode & 1 << 5 != 0;
                 let bit31 = if interlaced { self.odd_field && line >= 23 } else { line & 1 != 0 };
                 self.gpu.status(bit31, self.odd_field)
@@ -842,6 +855,20 @@ crate::state::fields!(Bus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pal_frame_is_314_lines_at_49_76_hz() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        assert_eq!(bus.frame_length(), CYCLES_PER_FRAME);
+        bus.gpu.gp1(0x0800_0008); // PAL
+        let hz = 33_868_800.0 / bus.frame_length() as f64;
+        assert!((49.75..49.78).contains(&hz), "{hz}");
+        let vblank = |bus: &mut Bus| bus.read_value(0x1F80_1070, 4) & irq::VBLANK != 0;
+        bus.tick(CYCLES_PER_FRAME + 1000);
+        assert!(!vblank(&mut bus), "an NTSC frame's time isn't enough");
+        bus.tick(bus.frame_length() - CYCLES_PER_FRAME);
+        assert!(vblank(&mut bus));
+    }
 
     #[test]
     fn the_bios_reads_as_hardware_measures() {

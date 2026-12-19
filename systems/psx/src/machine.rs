@@ -90,9 +90,9 @@ impl Psx {
         self.bus.tick((self.cpu.cycles - before) as u32);
     }
 
-    /// Run for a frame's worth of cycles (NTSC).
+    /// Run for a frame's worth of cycles, NTSC or PAL as the GPU is set.
     pub fn run_frame(&mut self) {
-        let end = self.cpu.cycles + crate::bus::CYCLES_PER_FRAME as u64;
+        let end = self.cpu.cycles + self.bus.frame_length() as u64;
         while self.cpu.cycles < end {
             self.step();
         }

@@ -66,9 +66,9 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 
 ## Known gaps
 
-- **Games are early:** Blade, Armored Core and 007: The World Is Not
-  Enough play; Army Men and Quake II reach their intros, and their play
-  isn't tried yet (the plan's step 3).
+- **Games are early:** Blade, Armored Core, 007: The World Is Not Enough
+  and Castlevania: Symphony of the Night play; ten more reach their
+  intros or demos, and their play isn't tried yet (the plan's step 3).
 - **OpenBIOS isn't every game's:** its list names two that don't run on it,
   Azure Dreams and Wipeout (both USA). A Sony BIOS, when found, is always
   used instead.

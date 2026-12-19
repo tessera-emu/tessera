@@ -413,6 +413,13 @@ impl Session {
         };
         self.run_system(&input);
         self.frames_run += 1;
+        // A PlayStation's frame rate is the standard its GPU is set to,
+        // NTSC or PAL, which the BIOS or the game picks as it starts.
+        let rate = self.system.info().frame_rate;
+        if rate != self.info.frame_rate {
+            log::info!("frame rate now {rate:.4} fps");
+            self.info.frame_rate = rate;
+        }
         let strayed = match &mut self.movie {
             Some(MovieState::Recording { rec, .. }) => {
                 rec.check(self.system.as_ref());

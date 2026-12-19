@@ -22,7 +22,7 @@ const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 7;
+const STATE_VERSION: u16 = 8;
 
 /// How long the lid stays open when the player changes discs: a second.
 const LID_OPEN_FRAMES: u32 = 60;
@@ -106,7 +106,8 @@ impl PlayStation {
 
 impl System for PlayStation {
     fn info(&self) -> SystemInfo {
-        INFO
+        let pal = self.machine.as_ref().is_some_and(|psx| psx.bus.gpu.display_mode & 1 << 3 != 0);
+        SystemInfo { frame_rate: if pal { crate::FRAME_RATE_PAL } else { INFO.frame_rate }, ..INFO }
     }
 
     fn run_frame(&mut self, input: &InputState) {

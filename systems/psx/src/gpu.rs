@@ -225,10 +225,6 @@ impl Gpu {
         self.gpuread
     }
 
-    /// The picture on the TV: the display area of VRAM, at the width the
-    /// display mode sets and as many lines as the vertical range shows
-    /// (twice as many when interlaced at 480). Black while the display is
-    /// off.
     /// The VRAM the display shows: x, y, width and height in halfwords.
     fn shown(&self) -> (i32, i32, i32, i32) {
         let m = self.display_mode;
@@ -244,6 +240,13 @@ impl Gpu {
         std::mem::take(&mut self.new_picture)
     }
 
+    /// The picture on the TV: the lines a TV shows of the standard the GPU
+    /// is set to, 16 to 256 in NTSC and 20 to 308 in PAL (as DuckStation
+    /// crops them), with the display area of VRAM on the lines its vertical
+    /// range puts it and black around it; twice the lines when interlaced
+    /// at 480. Gran Turismo's PAL movies sit in the middle of the 288 lines
+    /// so, not low in 240. The width is the display mode's. Black while
+    /// the display is off.
     pub fn display(&self, fb: &mut Framebuffer) {
         let m = self.display_mode;
         let width = if m & 1 << 6 != 0 {
@@ -251,10 +254,10 @@ impl Gpu {
         } else {
             [256, 320, 512, 640][m as usize & 3]
         };
-        let lines = (self.v_range >> 10 & 0x3FF)
-            .saturating_sub(self.v_range & 0x3FF)
-            .min(288);
-        let height = if m & 0x24 == 0x24 { lines * 2 } else { lines }.max(1);
+        let (first, last) = if m & 1 << 3 != 0 { (20, 308) } else { (16, 256) };
+        let (top, bottom) = (self.v_range & 0x3FF, self.v_range >> 10 & 0x3FF);
+        let scale = if m & 0x24 == 0x24 { 2 } else { 1 };
+        let height = (last - first) * scale;
         if (fb.width, fb.height) != (width, height) {
             *fb = Framebuffer::new(width, height);
         }
@@ -264,7 +267,15 @@ impl Gpu {
         }
         let deep = m & 1 << 4 != 0;
         for y in 0..height as usize {
-            let row = ((self.display_y as usize + y) & 0x1FF) * VRAM_WIDTH;
+            let line = first + y as u32 / scale;
+            if line < top || line >= bottom {
+                for x in 0..width {
+                    fb.set_pixel(x, y as u32, [0, 0, 0, 0xFF]);
+                }
+                continue;
+            }
+            let shown = ((line - top) * scale) as usize + y % scale as usize;
+            let row = ((self.display_y as usize + shown) & 0x1FF) * VRAM_WIDTH;
             for x in 0..width as usize {
                 let rgb = if deep {
                     // 24-bit: three bytes a pixel, packed across the 16-bit
@@ -996,6 +1007,22 @@ mod tests {
         assert_eq!((fb.width, fb.height), (320, 240));
         assert_eq!(&fb.pixels[4..8], &[0xFF, 0, 0, 0xFF]);
         assert_eq!(&fb.pixels[..4], &[0, 0, 0, 0xFF]);
+    }
+
+    #[test]
+    fn pal_shows_288_lines_with_the_area_on_its_own() {
+        let mut g = gpu();
+        g.gp1(0x0300_0000);
+        g.gp1(0x0500_0000);
+        g.gp1(0x0800_0009); // 320 wide, PAL
+        g.gp1(0x0700_0000 | 68 | 260 << 10); // lines 68 to 260
+        g.vram[0] = 0x1F; // red, the area's first pixel
+        let mut fb = Framebuffer::new(1, 1);
+        g.display(&mut fb);
+        assert_eq!((fb.width, fb.height), (320, 288));
+        let at = |y: usize| fb.pixels[y * 320 * 4..y * 320 * 4 + 4].to_vec();
+        assert_eq!(at(47), [0, 0, 0, 0xFF], "line 67, above the area");
+        assert_eq!(at(48), [0xFF, 0, 0, 0xFF]);
     }
 
     #[test]

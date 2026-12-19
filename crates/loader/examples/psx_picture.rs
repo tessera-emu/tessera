@@ -6,7 +6,8 @@
 //! `presses` holds buttons down for 6 frames from the frames given:
 //! `900:South,1500:Start` presses Cross at frame 900 and Start at 1500.
 //! `out.png` may have `{}` in it for a picture every 100 frames.
-//! `TESSERA_WAV=<file>` saves the sound too.
+//! `TESSERA_WAV=<file>` saves the sound too. `TESSERA_CARD=<file>` is the
+//! memory card in slot 1: read at the start if it's there, written at the end.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -33,7 +34,8 @@ fn main() {
         let name = path.file_name().unwrap().to_string_lossy();
         let d = disc::open(&name, open(path).expect("disc"), &mut beside).expect("disc");
         psx.bus.cdrom.insert(Some(d));
-        psx.bus.sio.insert_card(0, None);
+        let card = std::env::var_os("TESSERA_CARD").and_then(|f| std::fs::read(f).ok());
+        psx.bus.sio.insert_card(0, card.as_deref());
     }
     let presses: Vec<(u32, Button)> = rest
         .get(2)
@@ -73,6 +75,9 @@ fn main() {
         }
     }
     save(&mut psx, &mut fb, &out.replace("{}", "last"));
+    if let (Some(file), Some(card)) = (std::env::var_os("TESSERA_CARD"), &psx.bus.sio.cards[0]) {
+        std::fs::write(file, card).expect("card");
+    }
     if let Some(wav) = std::env::var_os("TESSERA_WAV") {
         write_wav(Path::new(&wav), &sound);
     }
