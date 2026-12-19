@@ -392,6 +392,54 @@ its BIOS found.
 
 ---
 
+## Portable folders (before the NES)
+
+One layout on every device, the server included, so a handheld's SD card
+moves to another handheld, or a desktop, and everything comes with it:
+games, firmware, saves (decided 2026-12-19). It builds on ES-DE's
+layout (above), as handhelds' cards already hold it:
+
+```
+<root>/                  an SD card's root, a desktop drive, a server's share
+  ROMs/<system id>/      ES-DE's names: gb, gbc, psx, nes, snes, megadrive…
+  BIOS/                  any layout inside: flat, per system, merged collections
+  Tessera/               saves/, states/, screenshots/, per-game settings
+```
+
+ES-DE keeps its own data in an `ES-DE` folder the same way, which is why
+it carries over on a card. What belongs to the device (controls, screen,
+shaders, performance) stays on the device; what belongs to the games goes
+in `Tessera/`.
+
+- [ ] Firmware known by its checksum as well as its name and size: a good
+  file found under any name; a known bad copy (the library's
+  `scph5000.bin`) skipped and named in Settings › Folders; duplicates
+  across merged collections don't matter
+- [ ] Saves, states and screenshots in `<root>/Tessera` when it's there,
+  beside the `ROMs` the game came from; Tessera's own storage otherwise.
+  On desktop, `game_data` follows the same rule
+- [ ] Per-game settings (the system's options, palette, shader, cheats) in
+  `Tessera/` too, so they travel with the saves
+- [ ] Paths kept relative to the root, so a card read at
+  `/storage/4A21-0000`, `E:\` or `/media/…` is the same library, with the
+  same play history and favorites
+- [ ] `ROMs` and `roms`, `BIOS` and `bios` alike, as Linux tells them apart
+- [ ] Android: "All files access", as ES-DE and RetroArch use, so the
+  card's root is read as on desktop. The system's folder picker can't
+  grant a volume's root, so without it `ROMs`, `BIOS` and `Tessera` would
+  each need picking. Google Play limits that permission; Tessera ships
+  from GitHub for now, and the picker stays as the fallback
+- [ ] Moving an existing install: saves and states from Tessera's own
+  storage copied into `Tessera/` once, with nothing overwritten
+- [ ] The home server laid out the same: `library/ROMs`, `library/BIOS`
+  (the merged collection), so its share is a card's image
+
+**Exit criteria:** the Retroid's card, moved to another Android handheld
+and to a desktop, shows the same library with the same saves, states and
+firmware found, with no setup beyond the first grant.
+
+---
+
 ## Multiple screens (before the DS and 3DS)
 
 Today the app is one window: the skin leaves a rectangle for the game and
@@ -460,6 +508,7 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [x] The ES-DE folder layout (above), apart from the extensions systems share
 - [x] `prototypes/` and the old SDL3 + ash frontend code deleted, with CI's `--exclude` lists for them
 - [ ] The default for aspect correction, with the first system whose pixels aren't square
+- [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
 1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md)
 2. **NES** (6502): proves the multi-system library and settings UX
