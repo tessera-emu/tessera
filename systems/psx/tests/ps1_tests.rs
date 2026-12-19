@@ -188,10 +188,10 @@ fn timers_count_as_on_hardware() {
 }
 
 #[test]
-fn dma_works_as_on_hardware() {
+fn the_pass_fail_tests_pass_as_on_hardware() {
     // What these print is all pass/fail and transfers that end or time
     // out; the local `otc-test` is newer than its log and has two more.
-    for test in ["dma/otc-test", "dma/dpcr"] {
+    for test in ["dma/otc-test", "dma/dpcr", "gpu/gp0-e1", "gpu/mask-bit"] {
         let Some((bios, exe, log)) = setup(test) else { return };
         let out = run(&bios, &exe, "Done.", 2_000_000_000);
         println!("{out}");
@@ -213,7 +213,9 @@ fn gpu_lists_take_the_cpu_s_time_as_on_hardware() {
     };
     let mut psx = Psx::new(&bios).unwrap();
     psx.boot_exe(&exe).unwrap();
-    while ticks(&psx.tty).len() < 4 {
+    // Until the fourth line is printed whole.
+    let printed = |tty: &str| ticks(tty).len() == 4 && tty.rsplit("Work took").next().is_some_and(|l| l.contains('\n'));
+    while !printed(&psx.tty) {
         for _ in 0..10_000 {
             psx.step();
         }
@@ -317,4 +319,36 @@ fn dump(vram: &[u16], path: &Path) {
     let mut e = png::Encoder::new(std::fs::File::create(path).unwrap(), 1024, 512);
     e.set_color(png::ColorType::Rgb);
     e.write_header().unwrap().write_image_data(&px).unwrap();
+}
+
+
+/// How long the GPU takes to draw, fill, copy and move pictures in and out
+/// (400 of each, timed in lines by timer 1).
+#[test]
+fn the_gpu_draws_as_fast_as_on_hardware() {
+    let Some((bios, exe, log)) = setup("gpu/bandwidth") else { return };
+    let out = run(&bios, &exe, "Done", 2_000_000_000);
+    println!("{out}");
+    let lines = |text: &str| -> Vec<(String, f64)> {
+        text.lines()
+            .filter_map(|l| {
+                let (name, rest) = l.split_once("dT:")?;
+                let n = rest.split("hblanks:").nth(1)?.trim().trim_end_matches(|c: char| !c.is_ascii_digit());
+                Some((name.trim().to_string(), n.split(')').next()?.trim().parse().ok()?))
+            })
+            .collect()
+    };
+    let (want, got) = (lines(&log), lines(&out));
+    assert_eq!(want.len(), 14);
+    assert_eq!(got.len(), want.len(), "{out}");
+    for ((name, w), (_, g)) in want.iter().zip(&got) {
+        // Within 4% but fills (12% slow) and copies (8%), whose times are
+        // psx-spx's.
+        let limit = match name.as_str() {
+            "FillScreen GP0(2)" => 0.13,
+            "vramToVram" => 0.08,
+            _ => 0.04,
+        };
+        assert!((g - w).abs() / w < limit, "{name}: {g} lines, hardware {w}");
+    }
 }

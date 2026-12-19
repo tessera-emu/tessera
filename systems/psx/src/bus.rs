@@ -183,6 +183,9 @@ pub struct Bus {
     /// Which of the CPU's three turns between a GPU list's nodes is next
     /// (see [`Bus::run_list`]).
     list_turn: u32,
+    /// The end of a GPU block transfer that's spent waiting for the GPU to
+    /// take the words, when the CPU runs freely.
+    gpu_slack: u32,
 
     /// Cycles the devices haven't been ticked for yet ([`Bus::tick`]).
     owed: u32,
@@ -238,6 +241,7 @@ impl Bus {
             queue_left: 0,
             prepaid: 0,
             list_turn: 0,
+            gpu_slack: 0,
 
             owed: 0,
             spu: Spu::new(),
@@ -288,8 +292,11 @@ impl Bus {
     }
 
     fn advance(&mut self, cycles: u32) {
+        // The GPU's drawing time passes, with a linked list's nodes.
         if self.dma_busy[2] > 0 && self.dma[2].chcr >> 9 & 3 == 2 {
             self.run_list(cycles);
+        } else {
+            self.gpu.advance(cycles);
         }
         for n in 0..7 {
             if self.dma_busy[n] > 0 && !(n == 2 && self.dma[2].chcr >> 9 & 3 == 2) {
@@ -344,6 +351,7 @@ impl Bus {
             if self.frame_cycles >= length {
                 self.frame_cycles -= length;
                 self.odd_field = !self.odd_field;
+                self.gpu.field = self.odd_field;
                 self.i_stat |= irq::VBLANK;
             }
             let (hblank, vblank) = self.blanks();
@@ -555,7 +563,10 @@ impl Bus {
             return;
         }
         self.catch_up();
-        let wait = (2..7).filter(|&n| self.dma[n].chcr >> 9 & 3 == 1).map(|n| self.dma_busy[n]).max();
+        let wait = (2..7)
+            .filter(|&n| self.dma[n].chcr >> 9 & 3 == 1)
+            .map(|n| if n == 2 { self.dma_busy[2].saturating_sub(self.gpu_slack) } else { self.dma_busy[n] })
+            .max();
         self.stall(wait.unwrap_or(0));
     }
 
@@ -954,6 +965,14 @@ impl Bus {
             let (dma_window, cpu_window) = (1 << (ch.chcr >> 16 & 7), 1 << (ch.chcr >> 20 & 7));
             cost += words.div_ceil(dma_window) * (cpu_window + 6);
         }
+        // To the GPU, the transfer ends no sooner than it takes the last
+        // command (one waits in its FIFO); from it, once it's read the
+        // pixels out. In blocks, the CPU runs while the DMA waits for it.
+        if n == 2 {
+            let gpu = if ch.chcr & 1 != 0 { self.gpu.queued() } else { self.gpu.busy() };
+            self.gpu_slack = if sync == 1 { gpu.saturating_sub(cost) } else { 0 };
+            cost = cost.max(gpu);
+        }
         // In bursts the CPU waits for the transfer, as on hardware; block
         // by block (on the device's requests), or chopped, it runs between
         // them.
@@ -979,9 +998,15 @@ impl Bus {
     /// and the list ran off into memory (the game never started): the walk
     /// on hardware is faster than this, or the CPU slower beside it, by
     /// more than is known.
+    ///
+    /// A node waits until the GPU has started on everything before it (its
+    /// FIFO holds one command), the CPU running meanwhile.
     fn start_list(&mut self) {
         let (mut waited, mut time) = (0, 0);
+        self.gpu_slack = 0;
         for _ in 0..LIST_AT_ONCE {
+            time = time.max(self.gpu.queued());
+            self.gpu.idle_until(time);
             let cost = self.list_node();
             waited += cost;
             time += cost + self.list_gap();
@@ -1004,16 +1029,24 @@ impl Bus {
         let mut left = cycles;
         while left >= self.dma_busy[2] {
             left -= self.dma_busy[2];
+            self.gpu.advance(self.dma_busy[2]);
             if self.dma[2].madr & 0x80_0000 != 0 {
                 self.dma_busy[2] = 0;
                 self.dma_finish(2);
+                self.gpu.advance(left);
                 return;
+            }
+            let wait = self.gpu.queued();
+            if wait > 0 {
+                self.dma_busy[2] = wait;
+                continue;
             }
             let cost = self.list_node();
             self.pending += cost;
             self.dma_busy[2] = cost + self.list_gap();
         }
         self.dma_busy[2] -= left;
+        self.gpu.advance(left);
     }
 
     /// The node at MADR: its words to GP0, and MADR to the next, as on
@@ -1188,6 +1221,7 @@ crate::state::fields!(Bus {
     scratchpad, gte, gpu, cdrom, sio, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
     timer2_eighths, dot_ticks, mem_control, bios_read, exp1_read, ram_size, cache_control, icache, pending, spu, mdec,
     mdec_out_waiting, frame_cycles, odd_field, owed, hblank, vblank, taken, queue_left, list_turn,
+    gpu_slack,
 });
 
 #[cfg(test)]

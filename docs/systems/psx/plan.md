@@ -142,13 +142,33 @@ size and compile time decided it (decision 2).
 all), and decision 2 is made: dynasm-rs.
 
 ### 2. First picture
-- [ ] Bus, DMA, timers, interrupts
+- [x] Bus, DMA, timers, interrupts (timing done 2026-12-19, below)
 - [x] Software rasterizer (`systems/psx/src/gpu.rs`), checked against the
   GPU programs in [ps1-tests](https://github.com/JaCzekanski/ps1-tests)
   (MIT): 9 of the 11 with pictures from hardware match every pixel, the
   other two but known differences ([test ROMs](test-roms.md)). GP0 and
   GP1, VRAM transfers and copies, the CLUT cache, DMA to and from the GPU
-  (2026-12-18). Not yet: its timing, the texture cache and interlacing
+  (2026-12-18)
+- [x] The GPU's leftovers (2026-12-19):
+  - **Drawing time**: a command still draws at once, but the GPU stays
+    busy as long as hardware takes, from psx-spx's "Drawing Timings" for
+    the v2 GPU (every console but the first Japanese one): each kind of
+    primitive's setup, rows and pixels, fills, copies by the VRAM pages
+    they open, transfers in and out. GPUSTAT's bit 26 waits for it, and
+    bit 28 for a whole command waiting behind the one being drawn; GPU
+    DMA waits for room, a linked list's nodes too, the CPU running
+    meanwhile. Uploads take 0.62 cycles a pixel, `dma/chopping`'s big
+    blocks (psx-spx's 0.87 is the DMA's speed in blocks of 16)
+  - **The texture cache**: 256 lines of four halfwords, laid out by depth
+    as Mednafen has it, which textures are read through. A miss costs 9
+    cycles. Cleared by GP0(01), transfers and copies, and another texture
+    page; drawing into a texture without one leaves the old texels
+  - **Drawing in 480i** leaves out the lines of the field on the TV,
+    unless GP0(E1) allows drawing to the display (Mednafen), fills too.
+    The BIOS's logo is 480i: its two fields are now drawn a frame apart,
+    as on hardware, so its moving edges comb a little in a still
+  - `gpu/bandwidth` is within 4% of hardware in 11 of its 14 rows
+    ([test ROMs](test-roms.md)); `gp0-e1` and `mask-bit` pass
 - [x] The picture on the TV (`Gpu::display`): the BIOS shows the Sony
   logo, then waits for the CD-ROM in its event loop, which is step 3's.
   `tessera-loader`'s `--example psx_picture` saves it (2026-12-18)
@@ -225,7 +245,7 @@ timing items above are done (2026-12-19).
   port 1, 128 KB cards that read, write and give their ID (2026-12-18)
 - [x] A disc boots through the BIOS: the PlayStation logo, then the game
   (2026-12-18)
-- [ ] Gameplay. Headless, with buttons pressed by script
+- [x] Gameplay. Headless, with buttons pressed by script
   (`--example psx_picture`), on the four discs on the SD card:
   - Blade (USA, 3D): **played in the app** on an M-series Mac with the
     keyboard, at 60 fps (2026-12-18): the first PlayStation game played

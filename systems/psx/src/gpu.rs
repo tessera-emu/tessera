@@ -10,8 +10,10 @@
 //! ps1-tests' pictures of VRAM from hardware disagreed, hardware decided
 //! (systems/psx/tests/ps1_tests.rs).
 //!
-//! Not yet: timing (commands finish at once), the texture cache and
-//! interlaced drawing.
+//! Commands draw at once, but the GPU stays busy for as long as hardware
+//! takes to draw them (psx-spx's "Drawing Timings", measured on the v2 GPU
+//! of every console but the first Japanese one), and textures are read
+//! through the texture cache, as Mednafen has it.
 
 use tessera_core::Framebuffer;
 
@@ -142,6 +144,35 @@ pub struct Gpu {
     pub display_mode: u32,
     /// The last GP0(E2) to GP0(E5) as GP1(10) reads them back.
     info: [u32; 4],
+
+    /// Drawing time left, in hundredths of a CPU cycle, and how much of it
+    /// is the last command's (see [`Gpu::queued`]).
+    busy: u64,
+    last: u64,
+    /// The texture cache: 256 lines of four halfwords of VRAM, each tagged
+    /// with the address of its first. 4-bit textures use it as 4 lines
+    /// across by 64 down, the others 8 by 32 (Mednafen; psx-spx's 64×64,
+    /// 32×64 and 32×32 texels).
+    tex_tags: Box<[u32; 256]>,
+    tex_lines: Box<[[u16; 4]; 256]>,
+    /// Texture cache misses in the primitive being drawn, for its time.
+    misses: u64,
+    /// The field the TV shows, which drawing in 480i leaves alone (see
+    /// [`Gpu::skips`]). Set by the bus.
+    pub field: bool,
+}
+
+/// What drawing takes on the v2 GPU, in hundredths of a CPU cycle (psx-spx's
+/// "Drawing Timings"): a primitive's setup, then each row and pixel drawn.
+mod cost {
+    /// A texture cache line read from VRAM. An uncached texture costs 9.8
+    /// to 10.9 cycles a line more than a cached one at every depth in
+    /// psx-spx's table; ps1-tests' `gpu/bandwidth` comes to 8.5 to 9 in
+    /// its 4-bit rectangle and 15-bit quad, and is what's checked.
+    pub const MISS: u64 = 900;
+    /// Loading the CLUT: 16 colors, or 256.
+    pub const CLUT_16: u64 = 4000;
+    pub const CLUT_256: u64 = 27000;
 }
 
 impl Default for Gpu {
@@ -182,6 +213,12 @@ impl Gpu {
             v_range: 0,
             display_mode: 0,
             info: [0; 4],
+            busy: 0,
+            last: 0,
+            tex_tags: Box::new([u32::MAX; 256]),
+            tex_lines: Box::new([[0; 4]; 256]),
+            misses: 0,
+            field: false,
         };
         gpu.gp1(0);
         gpu
@@ -200,13 +237,18 @@ impl Gpu {
         s |= (m >> 6 & 1) << 16 | (m & 3) << 17 | (m >> 2 & 1) << 19 | (m >> 3 & 1) << 20;
         s |= (m >> 4 & 1) << 21 | (m >> 5 & 1) << 22;
         s |= (self.display_disabled as u32) << 23 | (self.irq as u32) << 24;
-        // Always ready for commands and DMA; ready to send while a download
-        // has pixels left.
+        // Ready for a command when done drawing, with no command or
+        // transfer under way; for a DMA block once nothing waits behind
+        // what's being drawn (Mednafen: the FIFO holds no whole command);
+        // to send while a download has pixels left.
+        let idle = self.busy == 0 && self.command.is_empty() && self.upload.is_none();
+        let ready = self.queued() == 0;
         let send = self.download.is_some() as u32;
-        s |= 1 << 26 | send << 27 | 1 << 28;
+        s |= (idle as u32) << 26 | send << 27 | (ready as u32) << 28;
         let request = match self.dma_direction {
             0 => 0,
-            1 | 2 => 1,
+            1 => 1,
+            2 => ready as u32,
             _ => send,
         };
         s |= request << 25 | self.dma_direction << 29;
@@ -233,6 +275,60 @@ impl Gpu {
         let lines = (self.v_range >> 10 & 0x3FF).saturating_sub(self.v_range & 0x3FF).min(288);
         let height = if m & 0x24 == 0x24 { lines * 2 } else { lines };
         (self.display_x as i32, self.display_y as i32, width, height.max(1) as i32)
+    }
+
+    /// Drawing time passing.
+    pub fn advance(&mut self, cycles: u32) {
+        self.busy = self.busy.saturating_sub(u64::from(cycles) * 100);
+    }
+
+    /// The CPU cycles until the GPU is done drawing.
+    pub fn busy(&self) -> u32 {
+        self.busy.div_ceil(100) as u32
+    }
+
+    /// The CPU cycles until the GPU starts on the last command it was
+    /// sent: until then, that command waits in its FIFO.
+    pub fn queued(&self) -> u32 {
+        self.busy.saturating_sub(self.last).div_ceil(100) as u32
+    }
+
+    /// Nothing for the GPU to do until `cycles` from now: what it's sent
+    /// next starts then (a DMA's node arriving later).
+    pub fn idle_until(&mut self, cycles: u32) {
+        self.busy = self.busy.max(u64::from(cycles) * 100);
+    }
+
+    /// A command's drawing time, in hundredths of a cycle.
+    fn charge(&mut self, time: u64) {
+        self.busy += time;
+        self.last = time;
+    }
+
+    fn clear_texture_cache(&mut self) {
+        self.tex_tags.fill(u32::MAX);
+    }
+
+    /// GP0(E1)'s texture page bits, from it or a textured polygon. Another
+    /// page, or a change between 4-bit textures and others (which use the
+    /// cache another way), or textures turned off or on, clear the texture
+    /// cache (Mednafen).
+    fn set_page(&mut self, mode: u32) {
+        let old = self.draw_mode;
+        let changed = |m: u32| (m & 0x1F, m >> 7 & 3 == 0, m >> 11 & 1);
+        if changed(old) != changed(mode) {
+            self.clear_texture_cache();
+        }
+        self.draw_mode = mode;
+    }
+
+    /// Whether drawing leaves out line `y`: in 480i, unless GP0(E1) allows
+    /// drawing to the display, the lines of the field the TV shows
+    /// (Mednafen's `LineSkipTest`), so a game can draw the other field.
+    fn skips(&self, y: i32) -> bool {
+        self.display_mode & 0x24 == 0x24
+            && self.draw_mode & 1 << 10 == 0
+            && (y & 1) as u32 == (self.display_y + self.field as u32) & 1
     }
 
     /// The display's horizontal and vertical ranges, GP1(06h) and (07h).
@@ -319,11 +415,13 @@ impl Gpu {
                     self.gp0(e << 24);
                 }
                 self.allow_texture_disable = false;
+                self.clear_texture_cache();
             }
             0x01 => {
                 self.command.clear();
                 self.upload = None;
                 self.clut_key = u32::MAX;
+                (self.busy, self.last) = (0, 0);
             }
             0x02 => self.irq = false,
             0x03 => self.display_disabled = value & 1 != 0,
@@ -351,7 +449,13 @@ impl Gpu {
 
     pub fn gp0(&mut self, word: u32) {
         if let Some(t) = &mut self.upload {
+            // 0.62 cycles a pixel and 1 a row: `dma/chopping`'s uploads in
+            // big blocks on hardware (psx-spx's 0.87 is with blocks of 16,
+            // the DMA's own speed). The last 16 words wait in the FIFO
+            // while the DMA ends, as there the GPU still reads busy.
+            let mut time = 0;
             for pixel in [word as u16, (word >> 16) as u16] {
+                time += 62 + if t.at.is_multiple_of(t.w) { 100 } else { 0 };
                 let at = t.next();
                 if !(self.check_mask && self.vram[at] & 0x8000 != 0) {
                     self.vram[at] = pixel | (self.force_mask as u16) << 15;
@@ -361,6 +465,8 @@ impl Gpu {
                     break;
                 }
             }
+            self.busy += time;
+            self.last = self.busy.min(16 * 124);
             return;
         }
         self.command.push(word);
@@ -413,19 +519,33 @@ impl Gpu {
         }
         match op {
             0x02 => self.fill(c),
-            0x01 => self.clut_key = u32::MAX,
+            0x01 => {
+                self.clut_key = u32::MAX;
+                self.clear_texture_cache();
+            }
             0x1F => self.irq = true,
             0x20..=0x3F => self.polygon(c),
             0x40..=0x5F => self.line(c),
             0x60..=0x7F => self.rectangle(c),
             0x80..=0x9F => self.copy(c),
-            0xA0..=0xBF => self.upload = Some(Transfer::new(c[1], c[2])),
-            0xC0..=0xDF => self.download = Some(Transfer::new(c[1], c[2])),
+            0xA0..=0xBF => {
+                self.upload = Some(Transfer::new(c[1], c[2]));
+                self.clear_texture_cache();
+                self.charge(8000);
+            }
+            0xC0..=0xDF => {
+                // 40 cycles, 2 a row and 1.09 a pixel.
+                let t = Transfer::new(c[1], c[2]);
+                self.download = Some(t);
+                self.clear_texture_cache();
+                self.charge(4000 + 200 * t.h as u64 + 109 * (t.w * t.h) as u64);
+            }
             0xE1 => {
-                self.draw_mode = c[0] & 0x3FFF;
+                let mut mode = c[0] & 0x3FFF;
                 if !self.allow_texture_disable {
-                    self.draw_mode &= !(1 << 11);
+                    mode &= !(1 << 11);
                 }
+                self.set_page(mode);
             }
             0xE2 => {
                 self.texture_window = c[0] & 0xF_FFFF;
@@ -461,12 +581,19 @@ impl Gpu {
         let (x0, y0) = ((c[1] & 0x3F0) as usize, (c[1] >> 16 & 0x1FF) as usize);
         let w = (((c[2] & 0x3FF) + 15) & !15) as usize;
         let h = (c[2] >> 16 & 0x1FF) as usize;
+        // 10 cycles, 5 a row and 0.08 a pixel.
+        let mut time = 1000;
         for y in 0..h {
+            if self.skips((y0 + y) as i32 & 0x1FF) {
+                continue;
+            }
+            time += 500 + 8 * w as u64;
             let row = ((y0 + y) & 0x1FF) * VRAM_WIDTH;
             for x in 0..w {
                 self.vram[row + ((x0 + x) & 0x3FF)] = color;
             }
         }
+        self.charge(time);
     }
 
     /// GP0(80): a rectangle of VRAM copied elsewhere in it, with the mask.
@@ -475,6 +602,13 @@ impl Gpu {
     fn copy(&mut self, c: &[u32]) {
         let from = Transfer::new(c[1], c[3]);
         let to = Transfer::new(c[2], c[3]);
+        // 50 cycles, 21 for each VRAM page a row opens (one every 128
+        // pixels across), and 1.26 a pixel, 0.25 more checking the mask.
+        let pages = (from.h * from.w.div_ceil(128)) as u64;
+        let pixels = (from.w * from.h) as u64;
+        let pixel = if self.check_mask { 151 } else { 126 };
+        self.charge(5000 + 2100 * pages + pixel * pixels);
+        self.clear_texture_cache();
         let mut buffer = [0u16; 128];
         for dy in 0..from.h {
             let (src_row, dst_row) = (
@@ -533,7 +667,7 @@ impl Gpu {
                         if !self.allow_texture_disable {
                             page &= !(1 << 11);
                         }
-                        self.draw_mode = keep | page;
+                        self.set_page(keep | page);
                     }
                     _ => {}
                 }
@@ -552,10 +686,22 @@ impl Gpu {
             raw,
             dither: self.draw_mode & 1 << 9 != 0 && (shaded || (textured && !raw)),
         };
-        self.triangle([v[0], v[1], v[2]], shading);
+        // Setup, then each row and pixel; a quad's setup is more than one
+        // triangle's, and each of its triangles costs its rows.
+        let semi = shading.semi.is_some();
+        let (setup, row, pixel) = match (textured, shaded) {
+            (false, false) => (5000, if semi { 500 } else { 200 }, if semi { 78 } else { 52 }),
+            (false, true) => (if quad { 33500 } else { 20000 }, if semi { 300 } else { 200 }, if semi { 104 } else { 101 }),
+            (true, false) => (if quad { 21500 } else { 13000 }, if semi { 300 } else { 200 }, if semi { 104 } else { 101 }),
+            (true, true) => (if quad { 49500 } else { 29500 }, if semi { 300 } else { 200 }, if semi { 104 } else { 101 }),
+        };
+        self.misses = 0;
+        let (mut rows, mut pixels) = self.triangle([v[0], v[1], v[2]], shading);
         if quad {
-            self.triangle([v[1], v[2], v[3]], shading);
+            let (r, p) = self.triangle([v[1], v[2], v[3]], shading);
+            (rows, pixels) = (rows + r, pixels + p);
         }
+        self.charge(setup + row * rows + pixel * pixels + cost::MISS * self.misses);
     }
 
     /// The texture a primitive uses, its palette loaded into the cache.
@@ -564,6 +710,7 @@ impl Gpu {
         let depth = m >> 7 & 3;
         let (key, count) = (clut & 0x7FFF, if depth == 0 { 16 } else { 256 });
         if depth < 2 && (key != self.clut_key || count > self.clut_loaded) {
+            self.busy += if count == 16 { cost::CLUT_16 } else { cost::CLUT_256 };
             let (x, y) = ((clut as usize & 0x3F) * 16, clut as usize >> 6 & 0x1FF);
             for (i, c) in self.clut_cache.iter_mut().take(count).enumerate() {
                 *c = self.vram[y * VRAM_WIDTH + ((x + i) & 0x3FF)];
@@ -577,7 +724,8 @@ impl Gpu {
         }
     }
 
-    fn triangle(&mut self, mut v: [Vertex; 3], shading: Shading) {
+    /// One triangle drawn; the rows and pixels it took.
+    fn triangle(&mut self, mut v: [Vertex; 3], shading: Shading) -> (u64, u64) {
         if v[0].y > v[1].y {
             v.swap(0, 1);
         }
@@ -592,13 +740,13 @@ impl Gpu {
             v.iter().map(|p| p.x).max().unwrap(),
         );
         if v[0].y == v[2].y || max_x - min_x >= 1024 || v[2].y - v[0].y >= 512 {
-            return;
+            return (0, 0);
         }
         let (a, b, cc) = (v[0], v[1], v[2]);
         let denom =
             (b.x - a.x) as i64 * (cc.y - b.y) as i64 - (cc.x - b.x) as i64 * (b.y - a.y) as i64;
         if denom == 0 {
-            return;
+            return (0, 0);
         }
         // Each attribute's change a pixel right and a line down, 12 bits of
         // fraction, cut toward zero (exact on ps1-tests' triangle and
@@ -637,7 +785,11 @@ impl Gpu {
 
         let y_start = a.y.max(self.draw_top);
         let y_end = cc.y.min(self.draw_bottom + 1);
+        let (mut rows, mut pixels) = (0, 0);
         for y in y_start..y_end {
+            if self.skips(y) {
+                continue;
+            }
             let long = edge_x(a.x) + long_step * (y - a.y) as i64;
             let short = if y < b.y {
                 edge_x(a.x) + upper_step * (y - a.y) as i64
@@ -651,6 +803,10 @@ impl Gpu {
             };
             let x_start = ((left >> 32) as i32).max(self.draw_left);
             let x_end = ((right >> 32) as i32).min(self.draw_right + 1);
+            if x_end > x_start {
+                rows += 1;
+                pixels += (x_end - x_start) as u64;
+            }
             for x in x_start..x_end {
                 let at = |i: usize| -> i32 {
                     let (dx, dy) = slopes[i];
@@ -660,6 +816,7 @@ impl Gpu {
                 self.pixel(x, y, [at(0), at(1), at(2)], (at(3), at(4)), shading);
             }
         }
+        (rows, pixels)
     }
 
     fn line(&mut self, c: &[u32]) {
@@ -698,15 +855,24 @@ impl Gpu {
             });
             at += 1;
         }
+        // 60 cycles a segment (more shaded), 1.02 a pixel, and 3.84 for
+        // each row it moves to (6.6 semi-transparent): what a vertical
+        // line's 4.86 a pixel and a 1:2 slope's 3.09 come to.
+        let setup = if shaded { 12500 } else { 6000 };
+        let row = if shading.semi.is_some() { 660 } else { 384 };
+        let mut time = 0;
         for pair in points.windows(2) {
-            self.segment(pair[0], pair[1], shading);
+            let (pixels, rows) = self.segment(pair[0], pair[1], shading);
+            time += setup + 102 * pixels + row * rows;
         }
+        self.charge(time);
     }
 
-    fn segment(&mut self, mut p0: Vertex, mut p1: Vertex, shading: Shading) {
+    /// One line drawn; its pixels, and the rows it moves to.
+    fn segment(&mut self, mut p0: Vertex, mut p1: Vertex, shading: Shading) -> (u64, u64) {
         let (dx, dy) = ((p1.x - p0.x).abs(), (p1.y - p0.y).abs());
         if dx >= 1024 || dy >= 512 {
-            return;
+            return (0, 0);
         }
         let k = dx.max(dy);
         if p0.x >= p1.x && k > 0 {
@@ -745,6 +911,7 @@ impl Gpu {
             let (px, py) = (sign11((x >> 32) as u32), sign11((y >> 32) as u32));
             if (self.draw_left..=self.draw_right).contains(&px)
                 && (self.draw_top..=self.draw_bottom).contains(&py)
+                && !self.skips(py)
             {
                 let color = col.map(|c| (c >> 12) as i32 & 0xFF);
                 self.pixel(px, py, color, (0, 0), shading);
@@ -755,6 +922,7 @@ impl Gpu {
                 col[i] += sc[i];
             }
         }
+        (k as u64 + 1, dy as u64)
     }
 
     fn rectangle(&mut self, c: &[u32]) {
@@ -798,36 +966,63 @@ impl Gpu {
         let u0 = if flip_x { u0 | 1 } else { u0 };
         let (x_start, x_end) = (x0.max(self.draw_left), (x0 + w).min(self.draw_right + 1));
         let (y_start, y_end) = (y0.max(self.draw_top), (y0 + h).min(self.draw_bottom + 1));
+        // 50 cycles, 2 a row (8 semi-transparent and untextured) and 0.53
+        // a pixel (0.78); opaque, in pairs, an odd width costing the even
+        // one below it.
+        let semi = shading.semi.is_some() && !textured;
+        let (row, pixel) = if semi { (800, 78) } else { (200, 53) };
+        let width = (x_end - x_start).max(0) as u64;
+        let width = if shading.semi.is_some() { width } else { width & !1 };
+        self.misses = 0;
+        let mut rows = 0;
         for y in y_start..y_end {
+            if self.skips(y) {
+                continue;
+            }
+            rows += 1;
             let v = (v0 + dv * (y - y0)) & 0xFF;
             for x in x_start..x_end {
                 let u = (u0 + du * (x - x0)) & 0xFF;
                 self.pixel(x, y, color, (u, v), shading);
             }
         }
+        let rows = if width > 0 { rows } else { 0 };
+        self.charge(5000 + row * rows + pixel * width * rows + cost::MISS * self.misses);
     }
 
     // --- Pixels ------------------------------------------------------------
 
-    fn texel(&self, t: &Texture, u: i32, v: i32) -> u16 {
+    fn texel(&mut self, t: &Texture, u: i32, v: i32) -> u16 {
         let w = self.texture_window;
         let (mask_x, mask_y, off_x, off_y) =
             (w & 0x1F, w >> 5 & 0x1F, w >> 10 & 0x1F, w >> 15 & 0x1F);
         let u = (u as u32 & !(mask_x * 8)) | ((off_x & mask_x) * 8);
         let v = (v as u32 & !(mask_y * 8)) | ((off_y & mask_y) * 8);
-        let row = ((t.page_y + v as usize) & 0x1FF) * VRAM_WIDTH;
-        let clut = |index: usize| self.clut_cache[index];
+        let x = (t.page_x + (u >> (2 - t.depth.min(2))) as usize) & 0x3FF;
+        let word = self.cached(((t.page_y + v as usize) & 0x1FF) * VRAM_WIDTH + x, t.depth == 0);
         match t.depth {
-            0 => {
-                let word = self.vram[row + ((t.page_x + u as usize / 4) & 0x3FF)];
-                clut((word >> ((u & 3) * 4) & 0xF) as usize)
-            }
-            1 => {
-                let word = self.vram[row + ((t.page_x + u as usize / 2) & 0x3FF)];
-                clut((word >> ((u & 1) * 8) & 0xFF) as usize)
-            }
-            _ => self.vram[row + ((t.page_x + u as usize) & 0x3FF)],
+            0 => self.clut_cache[(word >> ((u & 3) * 4) & 0xF) as usize],
+            1 => self.clut_cache[(word >> ((u & 1) * 8) & 0xFF) as usize],
+            _ => word,
         }
+    }
+
+    /// The halfword of VRAM at `at`, through the texture cache: a line of
+    /// four read on a miss, and kept until it's replaced or the cache
+    /// cleared, though VRAM changes under it.
+    fn cached(&mut self, at: usize, four_bit: bool) -> u16 {
+        let line = at & !3;
+        let index = if four_bit {
+            (at >> 2 & 0x3) | (at >> 8 & 0xFC)
+        } else {
+            (at >> 2 & 0x7) | (at >> 7 & 0xF8)
+        };
+        if self.tex_tags[index] != line as u32 {
+            self.tex_tags[index] = line as u32;
+            self.tex_lines[index].copy_from_slice(&self.vram[line..line + 4]);
+            self.misses += 1;
+        }
+        self.tex_lines[index][at & 3]
     }
 
     fn pixel(&mut self, x: i32, y: i32, color: [i32; 3], (u, v): (i32, i32), s: Shading) {
@@ -945,6 +1140,11 @@ crate::state::fields!(Gpu {
     v_range,
     display_mode,
     info,
+    busy,
+    last,
+    tex_tags,
+    tex_lines,
+    field,
 });
 
 #[cfg(test)]
@@ -1048,5 +1248,69 @@ mod tests {
         assert_ne!(g.status(false, false) & 1 << 27, 0);
         assert_eq!(g.read(), 0x0002_0001);
         assert_eq!(g.status(false, false) & 1 << 27, 0);
+    }
+
+    #[test]
+    fn drawing_keeps_the_gpu_busy_for_its_time() {
+        let mut g = gpu();
+        assert_ne!(g.status(false, false) & 1 << 26, 0);
+        // A flat 100×100 rectangle: 50 cycles, 2 a row, 0.53 a pixel.
+        g.gp0(0x6000_0000);
+        g.gp0(0);
+        g.gp0(100 | 100 << 16);
+        assert_eq!(g.busy(), 50 + 200 + 5300);
+        assert_eq!(g.status(false, false) & 1 << 26, 0);
+        assert_ne!(g.status(false, false) & 1 << 28, 0);
+        // Another waits behind it: no room for a DMA block until it starts.
+        g.gp0(0x6000_0000);
+        g.gp0(0);
+        g.gp0(100 | 100 << 16);
+        assert_eq!(g.status(false, false) & 1 << 28, 0);
+        g.advance(5550);
+        assert_ne!(g.status(false, false) & 1 << 28, 0);
+        g.advance(5550);
+        assert_ne!(g.status(false, false) & 1 << 26, 0);
+    }
+
+    #[test]
+    fn textures_come_through_the_cache_until_it_is_cleared() {
+        let mut g = gpu();
+        let texel = |g: &mut Gpu| {
+            // A raw 15-bit 1×1 rectangle from texture page 1 (64, 0).
+            g.gp0(0xE100_0101);
+            g.gp0(0x6500_0000);
+            g.gp0(0);
+            g.gp0(0);
+            g.gp0(1 | 1 << 16);
+            g.vram[0]
+        };
+        g.vram[64] = 0x1234;
+        assert_eq!(texel(&mut g), 0x1234);
+        // A fill leaves the cache as it was; GP0(01) clears it.
+        g.gp0(0x0200_00FF);
+        g.gp0(64);
+        g.gp0(16 | 1 << 16);
+        assert_eq!(texel(&mut g), 0x1234);
+        g.gp0(0x0100_0000);
+        assert_eq!(texel(&mut g), 0x001F);
+    }
+
+    #[test]
+    fn drawing_in_480i_leaves_the_shown_field_alone() {
+        let mut g = gpu();
+        g.gp1(0x0800_0027);
+        let fill = |g: &mut Gpu| {
+            g.gp0(0x0200_00FF);
+            g.gp0(0);
+            g.gp0(16 | 4 << 16);
+        };
+        // The even field shown: only odd lines drawn.
+        fill(&mut g);
+        let column = |g: &Gpu| (0..4).map(|y| g.vram[y * VRAM_WIDTH]).collect::<Vec<_>>();
+        assert_eq!(column(&g), [0, 0x1F, 0, 0x1F]);
+        // Drawing to the display allowed: every line.
+        g.gp0(0xE100_0400);
+        fill(&mut g);
+        assert_eq!(column(&g), [0x1F; 4]);
     }
 }

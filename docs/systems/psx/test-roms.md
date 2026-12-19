@@ -74,14 +74,16 @@ collects what it prints, and compares that with hardware's `psx.log`.
 | `timers`, target lines | Match |
 | `timers`, HBlank lines in a frame | 262 or 264 where hardware has 263 (known) |
 | `timers`, sync-mode lines | Match in shape: each mode pauses, resets, waits or stops where hardware's does |
-| `dma/otc-test`, `dma/dpcr` | Every line matches |
+| `dma/otc-test`, `dma/dpcr`, `gpu/gp0-e1`, `gpu/mask-bit` | Every line matches |
 | `dma/chain-looping` | Within 0.1% |
+| `gpu/bandwidth` | 11 of 14 within 4%, textured within 2.5%; copies 7.5% and fills 12% slow (known) |
 
 `dma/chopping` isn't in the test, as it prints a table to look at:
 transfers chopped into windows take within 2% of hardware's time, but
 with one- or two-word windows and a one-cycle CPU window (10% short).
-Block transfers are within 2% up to 16 words a block and 2–8% fast above
-that, where hardware's GPU is busy drawing (GPU speed isn't modeled).
+Uploads to the GPU in blocks are within 3.6% on average at every block
+size, and whether the GPU still reads busy after each matches hardware
+in 64 of 65.
 
 ### The GPU tests
 
@@ -114,12 +116,17 @@ hardware disagreed:
   GP0(01); an 8-bit palette serves a 4-bit texture without reloading.
 - **VRAM-to-VRAM copies** read 128 pixels of a row before writing them.
 
-Not compared yet: `gp0-e1`, `mask-bit` and `bandwidth` check what they
-print (`psx.log`), which needs a BIOS here; `animated-triangle`,
+`gp0-e1`, `mask-bit` and `bandwidth` check what they print (`psx.log`),
+with the BIOS, beside the DMA tests above. `animated-triangle`,
 `benchmark` and `version-detect` have nothing to compare.
 
 **Known differences**, listed in the test so a new one stands out:
 
+- **`gpu/bandwidth`'s fills and copies** take 12% and 7.5% longer here
+  than on the console that test was run on: their times are psx-spx's
+  ("Drawing Timings"), measured with a test of their own on other
+  consoles. Its two textured rows put a texture cache miss at 8.5 to 9
+  cycles where psx-spx's table has 9.8 to 10.9; it's 9 here.
 - **The sound chip's unaligned 32-bit read** (`SPUCNT` at 0x1F801DAA) is an
   `LWL`/`LWR` pair, two 16-bit reads: 36 cycles here, 39 on hardware.
   DuckStation and Mednafen read whole words and land further off.
