@@ -39,6 +39,10 @@ pub mod irq {
 /// clock being the CPU's times 11/7 (53.2224 MHz; ps1-tests' `timers`
 /// measures a frame at about 571,270 CPU cycles on hardware). PAL comes
 /// with the GPU.
+/// The most cycles the devices are owed before they're ticked: about two
+/// microseconds, an instruction or a few dozen.
+const TICK_BATCH: u32 = 64;
+
 pub const CYCLES_PER_FRAME: u32 = 263 * 3413 * 7 / 11;
 
 /// Memory control registers at reset: expansion 1 and 2's bases, then the
@@ -160,6 +164,8 @@ pub struct Bus {
     icache: Box<[CacheLine; 256]>,
     /// Cycles the accesses since the CPU last asked have cost.
     pending: u32,
+    /// Cycles the devices haven't been ticked for yet ([`Bus::tick`]).
+    owed: u32,
     pub spu: Spu,
     pub mdec: Mdec,
     /// DMA channel 1 started before the MDEC had its pixels: it goes on
@@ -205,6 +211,7 @@ impl Bus {
             cache_control: 0,
             icache: Box::new([CacheLine::default(); 256]),
             pending: 0,
+            owed: 0,
             spu: Spu::new(),
             mdec: Mdec::new(),
             mdec_out_waiting: false,
@@ -217,7 +224,27 @@ impl Bus {
 
     /// Let `cycles` CPU cycles pass: the timers count, VBlank comes and the
     /// CD-ROM drive works.
+    /// Let `cycles` pass for the rest of the machine. They're owed and paid
+    /// in batches of [`TICK_BATCH`], or at once when the CPU reaches a
+    /// device's registers ([`Bus::catch_up`]): ticking every device after
+    /// every instruction took half the time. A device's interrupt can come
+    /// up to a batch late.
     pub fn tick(&mut self, cycles: u32) {
+        self.owed += cycles;
+        if self.owed >= TICK_BATCH {
+            self.catch_up();
+        }
+    }
+
+    /// Pay the devices the cycles they're owed.
+    pub fn catch_up(&mut self) {
+        let cycles = std::mem::take(&mut self.owed);
+        if cycles > 0 {
+            self.advance(cycles);
+        }
+    }
+
+    fn advance(&mut self, cycles: u32) {
         for n in 0..7 {
             if self.dma_busy[n] > 0 {
                 self.dma_busy[n] = self.dma_busy[n].saturating_sub(cycles);
@@ -322,6 +349,9 @@ impl Bus {
     }
 
     fn read_value(&mut self, phys: u32, size: u32) -> u32 {
+        if (0x1F80_1000..0x1F80_2000).contains(&phys) {
+            self.catch_up();
+        }
         match phys {
             0x0000_0000..0x0080_0000 => le(&self.ram, phys as usize & (RAM_SIZE - 1), size),
             0x1F00_0000..0x1F80_0000 | 0x1FA0_0000..0x1FC0_0000 => 0xFFFF_FFFF >> (32 - 8 * size),
@@ -343,6 +373,9 @@ impl Bus {
 
     fn write(&mut self, addr: u32, size: u32, value: u32) {
         let phys = physical(addr);
+        if (0x1F80_1000..0x1F80_2000).contains(&phys) {
+            self.catch_up();
+        }
         match phys {
             0x0000_0000..0x0080_0000 => set_le(&mut self.ram, phys as usize & (RAM_SIZE - 1), size, value),
             0x1F80_0000..0x1F80_0400 => set_le(&mut self.scratchpad, phys as usize & 0x3FF, size, value),
@@ -803,7 +836,7 @@ crate::state::fields!(DmaChannel { madr, bcr, chcr });
 crate::state::fields!(Bus {
     scratchpad, gte, gpu, cdrom, sio, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
     timer2_eighths, dot_ticks, mem_control, bios_read, exp1_read, ram_size, cache_control, icache, pending, spu, mdec,
-    mdec_out_waiting, frame_cycles, odd_field,
+    mdec_out_waiting, frame_cycles, odd_field, owed,
 });
 
 #[cfg(test)]

@@ -18,9 +18,9 @@ use tessera_loader::{SystemKind, load};
 /// A frame may take this much of [`work`]'s time: about twice what it takes
 /// when written. Raise one only for accuracy that's worth it, and say so in
 /// the performance notes.
-/// The PlayStation measured 26 (OpenBIOS's animation, debug build, an
-/// M-series Mac, 2026-12-18).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 52.0)];
+/// The PlayStation measured 16 (OpenBIOS's animation, debug build, an
+/// M-series Mac, 2026-12-18, once its devices were ticked in batches).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.

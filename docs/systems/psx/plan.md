@@ -268,7 +268,8 @@ in this step: the timing items above.
   game's config commands, which can lock the mode; both sticks, L3 and R3
 - [x] The speed check in `crates/loader/tests/speed.rs` (2026-12-18): a
   blank disc, so OpenBIOS plays its boot animation; 26 times the fixed
-  work a frame in a debug build, limit 52
+  work a frame in a debug build (16 once the devices were ticked in
+  batches, limit 32)
 - [ ] Still from that list: sticks on the on-screen gamepad (to be
   designed with the rest of the touch layout), and trying all of it on
   Android. Rumble is in (2026-12-18): the motors as config command 0x4D
@@ -327,7 +328,13 @@ in this step: the timing items above.
 
   So a JIT can save at most about half; the other big half is ticking every
   device after every instruction, which an event scheduler (each device
-  run only when something of its is due) would cut. Power: running flat
+  run only when something of its is due) would cut.
+  **Done in part** (2026-12-18): the devices are owed their cycles and
+  ticked every 64, or at once when the CPU reaches their registers
+  (`Bus::tick`, `catch_up`). 007 runs at 123 fps on the Retroid instead of
+  72 (and about 455 on an M-series Mac instead of 250); ticking is down to
+  about 4%, the CPU now 77%. ps1-tests, the BIOS boots, five games' picture
+  counts and their replays and rewinds come out as before. Power: running flat
   out adds about 0.9 W to the 1.45 W the handheld draws over USB on the
   library (its battery full, so the USB input is what it uses); at 60 fps
   about 0.75 W. Battery draw unplugged is still to measure

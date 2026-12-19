@@ -29,7 +29,7 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
   game's save file (`saves/<game>.sav`, 128 KB, as Beetle PSX's; see
   [saves](saves.md)). Main RAM and the scratchpad are open to cheats. A
   controller's triggers are L2 and R2 (rewind is Select + LT there), and
-  the on-screen gamepad has them too. 242 fps (4.1× real time) on an
+  the on-screen gamepad has them too. 442 fps (7.5× real time) on an
   M-series Mac, headless, in Blade.
   Save states, resume and rewind work: a state is the whole machine but
   the BIOS and the disc, 3.8 MB, its RAM, VRAM, sound RAM and cards first
