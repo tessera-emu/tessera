@@ -272,9 +272,25 @@ in this step: the timing items above.
 - [x] Reverb: psx-spx's algorithm at 22.05 kHz, in the work area from
   mBASE, written only while it's on (2026-12-18). The BIOS chime has its
   tail
-- [ ] Volume sweeps (a sweeping volume plays at full), Gaussian
-  interpolation (linear now), the capture buffers, the drive's volume
-  matrix
+- [x] The rest of the sound (2026-12-19), from psx-spx:
+  - One envelope unit, its "Envelope Operation", for ADSR and volume
+    sweeps: the step scaled by shifts under 11, the counter's increment
+    by those over, an exponential rise slowed above 6000h, a rate of all
+    ones never moving. The voices' and main volumes sweep (they had
+    played at full), and read back where they've swept to
+  - Gaussian interpolation through Sony's table (512 entries, each four
+    summing to 7F7Fh..7F81h, checked), from a voice's last four samples
+  - The capture buffers: CD left and right and voices 1 and 3 at the
+    start of sound RAM, the interrupt there when transfers are set up
+    for it, and SPUSTAT bit 11
+  - The drive's volume matrix (ATV0-3, applied by ADPCTL) and XA's own
+    mute. Castlevania sets E0h, 1.75 times, for its opening
+  - Found on the way: the reverb's output volume is plain 16-bit, not
+    halved, so reverb had been twice as loud; CD audio goes into reverb
+    when SPUCNT bit 2 says; pitch modulation keeps psx-spx's sign glitch
+
+  Headless, Castlevania, Spyro, Rayman and Gran Turismo sound without
+  clipping; on the Retroid, they sound right by ear
 - [x] MDEC (`systems/psx/src/mdec.rs`): quantization and scale tables,
   run-length blocks through the IDCT, color (24- and 15-bit) and gray
   (8- and 4-bit), in by DMA 0 and out by DMA 1, which waits for its

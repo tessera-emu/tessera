@@ -19,7 +19,11 @@
 //! Play reports where it is every ten sectors when the mode asks, and
 //! pauses at the end of its track.
 //!
-//! Not yet: the drive's own volume matrix, and `.sbi` subchannel data.
+//! The drive's volume matrix mixes each side of its audio from both
+//! (mono, swapped or quieter), applied when the game says, and XA can be
+//! muted on its own.
+//!
+//! Not yet: `.sbi` subchannel data.
 
 use std::collections::VecDeque;
 use tessera_core::disc::{SECTOR_BYTES, msf, sector_at};
@@ -82,7 +86,15 @@ pub struct Cdrom {
     read_after: Option<u32>,
     /// Playing CD audio from `position`.
     playing: bool,
+    /// Mute and Demute (0Bh, 0Ch): no sound to the sound chip.
     muted: bool,
+    /// The volume matrix in use, left to left, left to right, right to
+    /// right and right to left (ATV0-3; 80h is full), and as written, until
+    /// the game applies it.
+    volume: [u8; 4],
+    volume_next: [u8; 4],
+    /// XA muted on its own (ADPCTL bit 0).
+    xa_muted: bool,
     xa: Xa,
     /// Sound for the sound chip, stereo at 44.1 kHz.
     pub audio: VecDeque<(i16, i16)>,
@@ -121,6 +133,9 @@ impl Cdrom {
             read_after: None,
             playing: false,
             muted: false,
+            volume: [0x80, 0, 0x80, 0],
+            volume_next: [0x80, 0, 0x80, 0],
+            xa_muted: false,
             xa: Xa::default(),
             audio: VecDeque::new(),
             sector_wait: 0,
@@ -210,9 +225,40 @@ impl Cdrom {
                     self.raise(INT_DATA, vec![self.stat]);
                 }
             }
-            // The volume registers and the sound map: CD audio isn't
-            // modeled yet.
+            // The volume matrix, applied by ADPCTL bit 5 (bit 0 mutes XA).
+            (2, 2) => self.volume_next[0] = value,
+            (3, 2) => self.volume_next[1] = value,
+            (1, 3) => self.volume_next[2] = value,
+            (2, 3) => self.volume_next[3] = value,
+            (3, 3) => {
+                self.xa_muted = value & 1 != 0;
+                if value & 0x20 != 0 {
+                    self.volume = self.volume_next;
+                }
+            }
+            // The sound map (sectors written by the CPU): not modeled.
             _ => {}
+        }
+    }
+
+    /// The audio from `from` on through the volume matrix: each side the
+    /// sum of both, 80h full, clipped (psx-spx: it saturates up to double,
+    /// as here); silent if `mute`.
+    fn mix(&mut self, from: usize, mute: bool) {
+        let [ll, lr, rr, rl] = self.volume.map(i32::from);
+        if !mute && (ll, lr, rr, rl) == (0x80, 0, 0x80, 0) {
+            return;
+        }
+        for s in self.audio.range_mut(from..) {
+            let (l, r) = (s.0 as i32, s.1 as i32);
+            *s = if mute {
+                (0, 0)
+            } else {
+                (
+                    ((l * ll + r * rl) >> 7).clamp(-0x8000, 0x7FFF) as i16,
+                    ((l * lr + r * rr) >> 7).clamp(-0x8000, 0x7FFF) as i16,
+                )
+            };
         }
     }
 
@@ -297,8 +343,11 @@ impl Cdrom {
         let submode = self.sector[18];
         if self.mode & 0x40 != 0 && self.sector[15] == 2 && submode & 0x44 == 0x44 {
             let wanted = self.mode & 0x08 == 0 || (self.sector[16], self.sector[17]) == self.filter;
-            if wanted && !self.muted {
+            if wanted {
+                // Decoded even when muted, so its filter stays in step.
+                let from = self.audio.len();
                 self.xa.decode(&self.sector, &mut self.audio);
+                self.mix(from, self.muted || self.xa_muted);
             }
             return;
         }
@@ -321,10 +370,13 @@ impl Cdrom {
         }
         let Some(track) = disc.track_at(at).cloned() else { return };
         let s = |i: usize| i16::from_le_bytes([self.sector[i], self.sector[i + 1]]);
-        if track.kind == TrackKind::Audio && !self.muted {
+        if track.kind == TrackKind::Audio {
+            let from = self.audio.len();
             self.audio
                 .extend((0..588).map(|i| (s(4 * i), s(4 * i + 2))));
+            self.mix(from, self.muted);
         }
+        let s = |i: usize| i16::from_le_bytes([self.sector[i], self.sector[i + 1]]);
         // Reports (mode bit 2): where the head is, every ten sectors, as
         // Mednafen has it: the absolute position, then the track's own
         // (seconds with bit 7 set) when the frame's tens digit is odd; and
@@ -653,6 +705,9 @@ crate::state::fields!(Cdrom {
     read_after,
     playing,
     muted,
+    volume,
+    volume_next,
+    xa_muted,
     xa,
     audio,
     sector_wait,
@@ -801,6 +856,25 @@ mod tests {
         let (int, response) = next(&mut cd);
         assert_eq!(int, INT_END);
         assert_eq!(response[0] & stat::PLAYING, 0);
+    }
+
+    #[test]
+    fn the_volume_matrix_mixes_both_sides_once_applied() {
+        let mut cd = drive();
+        cd.write(0, 2);
+        cd.write(2, 0x40); // left to left
+        cd.write(3, 0x40); // left to right
+        cd.write(0, 3);
+        cd.write(1, 0x40); // right to right
+        cd.write(2, 0x40); // right to left
+        cd.audio.push_back((0x1000, 0));
+        cd.mix(0, false);
+        assert_eq!(cd.audio[0], (0x1000, 0), "not yet applied");
+        cd.write(3, 0x20);
+        cd.mix(0, false);
+        assert_eq!(cd.audio[0], (0x800, 0x800), "mono");
+        cd.mix(0, true);
+        assert_eq!(cd.audio[0], (0, 0));
     }
 
     #[test]

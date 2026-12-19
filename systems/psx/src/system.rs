@@ -22,7 +22,7 @@ const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 8;
+const STATE_VERSION: u16 = 9;
 
 /// How long the lid stays open when the player changes discs: a second.
 const LID_OPEN_FRAMES: u32 = 60;

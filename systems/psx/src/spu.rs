@@ -3,14 +3,85 @@
 //! pitch modulation, and the CD's audio mixed in (psx-spx's "Sound
 //! Processing Unit").
 //!
-//! One stereo sample every 768 CPU cycles (44.1 kHz). Reverb runs at
-//! half that, in its work area at the top of sound RAM. Not yet: volume
-//! sweeps (a sweeping volume plays at full), the capture buffers,
-//! and Gaussian interpolation (linear here).
+//! One stereo sample every 768 CPU cycles (44.1 kHz). Voices are
+//! interpolated through Sony's Gaussian table from their last four
+//! samples; volumes sweep on the envelope unit ADSR uses; the CD's audio
+//! and voices 1 and 3 are captured to the first 4 KB of sound RAM. Reverb
+//! runs at half the rate, in its work area at the top of sound RAM.
 
 /// CPU cycles a sample.
 pub const CYCLES_PER_SAMPLE: u32 = 768;
 const RAM_SIZE: usize = 512 * 1024;
+
+/// The interpolation table, psx-spx's (each four entries a sample uses
+/// sum to 7F7Fh..7F81h, as it says).
+#[rustfmt::skip]
+const GAUSS: [i16; 512] = [
+    -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1,
+    0, 0, 0, 0, 0, 0, 0, 1,
+    1, 1, 1, 2, 2, 2, 3, 3,
+    3, 4, 4, 5, 5, 6, 7, 7,
+    8, 9, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 21, 22, 24,
+    25, 27, 28, 30, 32, 33, 35, 37,
+    39, 41, 44, 46, 48, 51, 53, 56,
+    58, 61, 64, 67, 70, 73, 77, 80,
+    84, 87, 91, 95, 99, 103, 107, 111,
+    116, 120, 125, 130, 135, 140, 145, 150,
+    156, 161, 167, 173, 179, 186, 192, 199,
+    205, 212, 219, 227, 234, 242, 250, 257,
+    266, 274, 283, 291, 300, 309, 319, 328,
+    338, 348, 358, 369, 379, 390, 401, 412,
+    424, 436, 448, 460, 473, 485, 498, 512,
+    525, 539, 553, 567, 582, 597, 612, 627,
+    643, 659, 675, 692, 708, 726, 743, 761,
+    779, 797, 816, 835, 854, 874, 894, 914,
+    935, 956, 977, 999, 1020, 1043, 1066, 1089,
+    1112, 1136, 1160, 1184, 1209, 1234, 1260, 1286,
+    1312, 1339, 1366, 1394, 1422, 1450, 1479, 1508,
+    1537, 1567, 1598, 1628, 1660, 1691, 1723, 1756,
+    1789, 1822, 1856, 1890, 1924, 1959, 1995, 2031,
+    2067, 2104, 2141, 2179, 2217, 2256, 2295, 2334,
+    2374, 2415, 2456, 2497, 2539, 2582, 2624, 2668,
+    2712, 2756, 2801, 2846, 2892, 2938, 2985, 3032,
+    3079, 3128, 3176, 3225, 3275, 3325, 3376, 3427,
+    3479, 3531, 3584, 3637, 3691, 3745, 3799, 3855,
+    3910, 3967, 4023, 4081, 4138, 4197, 4255, 4315,
+    4374, 4435, 4495, 4557, 4619, 4681, 4744, 4807,
+    4871, 4935, 5000, 5065, 5131, 5197, 5264, 5332,
+    5399, 5468, 5536, 5606, 5676, 5746, 5817, 5888,
+    5959, 6032, 6104, 6177, 6251, 6325, 6400, 6475,
+    6550, 6626, 6702, 6779, 6856, 6934, 7012, 7091,
+    7170, 7249, 7329, 7409, 7490, 7571, 7653, 7735,
+    7817, 7900, 7983, 8066, 8150, 8234, 8319, 8404,
+    8489, 8575, 8661, 8748, 8834, 8922, 9009, 9097,
+    9185, 9273, 9362, 9451, 9541, 9630, 9720, 9811,
+    9901, 9992, 10083, 10174, 10266, 10358, 10450, 10542,
+    10635, 10727, 10820, 10913, 11007, 11100, 11194, 11288,
+    11382, 11476, 11571, 11665, 11760, 11855, 11950, 12045,
+    12140, 12236, 12331, 12427, 12522, 12618, 12714, 12809,
+    12905, 13001, 13097, 13193, 13289, 13385, 13481, 13577,
+    13673, 13769, 13865, 13961, 14056, 14152, 14248, 14343,
+    14439, 14534, 14630, 14725, 14820, 14915, 15010, 15104,
+    15199, 15293, 15387, 15481, 15575, 15669, 15762, 15855,
+    15948, 16041, 16133, 16226, 16317, 16409, 16500, 16592,
+    16682, 16773, 16863, 16953, 17042, 17131, 17220, 17308,
+    17396, 17484, 17571, 17658, 17744, 17830, 17916, 18001,
+    18086, 18170, 18254, 18337, 18420, 18502, 18584, 18665,
+    18746, 18826, 18905, 18985, 19063, 19141, 19219, 19295,
+    19372, 19447, 19522, 19597, 19671, 19744, 19816, 19888,
+    19959, 20030, 20100, 20169, 20238, 20306, 20373, 20439,
+    20505, 20570, 20634, 20698, 20760, 20822, 20884, 20944,
+    21004, 21063, 21121, 21178, 21235, 21290, 21345, 21399,
+    21452, 21505, 21556, 21607, 21657, 21706, 21754, 21801,
+    21848, 21893, 21938, 21982, 22025, 22066, 22107, 22148,
+    22187, 22225, 22262, 22299, 22334, 22369, 22402, 22435,
+    22467, 22498, 22527, 22556, 22584, 22611, 22637, 22662,
+    22686, 22709, 22731, 22752, 22772, 22791, 22809, 22826,
+    22842, 22857, 22872, 22885, 22897, 22908, 22918, 22927,
+    22935, 22942, 22948, 22953, 22957, 22960, 22962, 22963,
+];
 
 /// ADPCM prediction filters.
 const POS: [i32; 5] = [0, 60, 115, 98, 122];
@@ -34,17 +105,90 @@ struct Voice {
     /// Position within the block's 28 samples, 12 bits of fraction.
     counter: u32,
     samples: [i16; 28],
-    /// The two samples before the block, for the filter and interpolation.
+    /// The two samples before the block, for the filter.
     old: [i32; 2],
-    /// The last two samples played, for interpolation.
-    previous: i16,
+    /// The last three samples of the block before, for interpolation.
+    previous: [i16; 3],
     flags: u8,
     phase: Phase,
     level: i32,
-    /// Samples until the envelope's next step.
-    wait: u32,
+    /// The envelope's step counter (see [`envelope_tick`]).
+    env_counter: u32,
     /// The last output, for the next voice's pitch modulation.
     out: i32,
+    /// Left and right volume, as they sweep.
+    volume: [Sweep; 2],
+}
+
+/// A volume register's current level: fixed, or sweeping on the envelope
+/// unit (bit 15).
+#[derive(Debug, Clone, Copy, Default)]
+struct Sweep {
+    level: i32,
+    counter: u32,
+}
+
+impl Sweep {
+    /// The register written: a fixed volume (bits 0-14, half the level)
+    /// applies at once; a sweep starts from where the level is.
+    fn set(&mut self, reg: u16) {
+        self.counter = 0;
+        if reg & 0x8000 == 0 {
+            self.level = ((reg << 1) as i16) as i32;
+        }
+    }
+
+    /// One sample's step of a sweep: bit 14 exponential, 13 decreasing, 12
+    /// negative, 6-0 the rate.
+    fn tick(&mut self, reg: u16) {
+        if reg & 0x8000 != 0 {
+            let (exp, dec, neg) = (reg & 0x4000 != 0, reg & 0x2000 != 0, reg & 0x1000 != 0);
+            self.level = envelope_tick(self.level, &mut self.counter, (reg & 0x7F) as u32, 0x7F, dec, exp, neg);
+        }
+    }
+}
+
+/// One 44.1 kHz tick of the envelope unit ADSR and volume sweeps share
+/// (psx-spx's "Envelope Operation"). `rate` is shift × 4 + step: the step
+/// (+7..+4 up, -8..-5 down) is scaled up by shifts under 11, and the
+/// counter's increment down by those over, the level moving each time it
+/// reaches 0x8000. A rate of all the ones in `mask` never moves. An
+/// exponential rise slows above 0x6000; an exponential fall is in
+/// proportion to the level.
+fn envelope_tick(level: i32, counter: &mut u32, rate: u32, mask: u32, dec: bool, exp: bool, neg: bool) -> i32 {
+    let shift = rate >> 2;
+    let base = 7 - (rate & 3) as i32;
+    let mut step = if dec ^ neg || dec && exp { !base } else { base };
+    step <<= 11u32.saturating_sub(shift);
+    let mut inc = 0x8000u32 >> shift.saturating_sub(11);
+    if rate & mask != mask {
+        inc = inc.max(1);
+    }
+    if exp && !dec && level > 0x6000 {
+        match shift {
+            0..10 => step >>= 2,
+            10 => {
+                step >>= 1;
+                inc >>= 1;
+            }
+            _ => inc >>= 2,
+        }
+    } else if exp && dec {
+        step = (step * level) >> 15;
+    }
+    *counter += inc;
+    if *counter & 0x8000 == 0 {
+        return level;
+    }
+    *counter = 0;
+    let level = level + step;
+    if !dec {
+        level.clamp(-0x8000, 0x7FFF)
+    } else if neg {
+        level.clamp(-0x8000, 0)
+    } else {
+        level.clamp(0, 0x7FFF)
+    }
 }
 
 pub struct Spu {
@@ -69,6 +213,10 @@ pub struct Spu {
     reverb_at: usize,
     reverb_turn: bool,
     reverb_out: (i32, i32),
+    /// Main volume left and right, as they sweep.
+    main: [Sweep; 2],
+    /// Where in the capture buffers the next sample goes, in bytes.
+    capture_at: usize,
 }
 
 impl Default for Spu {
@@ -94,6 +242,8 @@ impl Spu {
             reverb_at: 0,
             reverb_turn: false,
             reverb_out: (0, 0),
+            main: Default::default(),
+            capture_at: 0,
         }
     }
 
@@ -112,10 +262,15 @@ impl Spu {
             0xCF => (self.endx >> 16) as u16,
             0xD7 => {
                 let c = self.control();
-                // The mode bits, the IRQ flag, and the DMA request bits as
-                // the transfer mode asks.
-                (c & 0x3F) | (self.irq as u16) << 6 | (c & 0x20) << 2
+                // The mode bits, the IRQ flag, the DMA request bits as the
+                // transfer mode asks, and the capture buffers' half when
+                // transfers are set up for it.
+                let half = self.capture_at >= 0x200 && self.regs[0xD6] & 0xC != 0;
+                (c & 0x3F) | (self.irq as u16) << 6 | (c & 0x20) << 2 | (half as u16) << 11
             }
+            // Main and each voice's volumes where they've swept to.
+            0xDC | 0xDD => self.main[i - 0xDC].level as u16,
+            0x100..0x130 => self.voices[(i - 0x100) / 2].volume[i & 1].level as u16,
             _ => self.regs[i],
         }
     }
@@ -123,6 +278,8 @@ impl Spu {
     pub fn write(&mut self, i: usize, value: u16) {
         self.regs[i] = value;
         match i {
+            _ if i < 0xC0 && i % 8 < 2 => self.voices[i / 8].volume[i % 8].set(value),
+            0xC0 | 0xC1 => self.main[i - 0xC0].set(value),
             0xC4 => self.key_on(value as u32),
             0xC5 => self.key_on((value as u32) << 16),
             0xC6 => self.key_off(value as u32),
@@ -173,6 +330,7 @@ impl Spu {
                     address: start,
                     repeat: start,
                     phase: Phase::Attack,
+                    volume: self.voices[n].volume,
                     ..Voice::default()
                 };
                 self.decode(n);
@@ -185,7 +343,7 @@ impl Spu {
         for (n, v) in self.voices.iter_mut().enumerate() {
             if bits & 1 << n != 0 && v.phase != Phase::Off {
                 v.phase = Phase::Release;
-                v.wait = 0;
+                v.env_counter = 0;
             }
         }
     }
@@ -214,15 +372,20 @@ impl Spu {
         let mut previous_out = 0;
         for n in 0..24 {
             let base = n * 8;
-            let mut pitch = self.regs[base + 2] as i32;
+            // psx-spx's pitch counter: modulation takes the pitch as signed
+            // (a glitch above 7FFFh) and keeps the low 16 bits.
+            let mut pitch = self.regs[base + 2] as u32;
             if n > 0 && pmon & 1 << n != 0 {
-                pitch = (pitch * (previous_out + 0x8000)) >> 15;
+                pitch = ((pitch as i16 as i32 * (previous_out + 0x8000)) >> 15) as u32 & 0xFFFF;
             }
-            let pitch = pitch.clamp(0, 0x4000) as u32;
+            let pitch = pitch.min(0x4000);
             let v = self.voices[n];
             if v.phase == Phase::Off {
                 previous_out = 0;
                 self.voices[n].out = 0;
+                if n == 1 || n == 3 {
+                    self.capture(2 + n / 2, 0);
+                }
                 continue;
             }
             let sample = if non & 1 << n != 0 {
@@ -230,14 +393,18 @@ impl Spu {
             } else {
                 self.interpolate(n)
             };
+            let out = (sample * v.level) >> 15;
             self.envelope(n);
-            let out = (sample * self.voices[n].level) >> 15;
             self.voices[n].out = out;
             previous_out = out;
-            let (l, r) = (
-                (out * volume(self.regs[base])) >> 15,
-                (out * volume(self.regs[base + 1])) >> 15,
-            );
+            // Voices 1 and 3 after their envelope, to the capture buffers.
+            if n == 1 || n == 3 {
+                self.capture(2 + n / 2, out);
+            }
+            let (l, r) = ((out * v.volume[0].level) >> 15, (out * v.volume[1].level) >> 15);
+            for (side, sweep) in self.voices[n].volume.iter_mut().enumerate() {
+                sweep.tick(self.regs[base + side]);
+            }
             left += l;
             right += r;
             if eon & 1 << n != 0 {
@@ -247,12 +414,21 @@ impl Spu {
             self.advance(n, pitch);
         }
         let c = self.control();
-        // CD audio, with its own volume, when the CD input is on.
-        if let Some((l, r)) = self.cd.pop_front()
-            && c & 1 != 0
-        {
-            left += (l as i32 * self.regs[0xD8] as i16 as i32) >> 15;
-            right += (r as i32 * self.regs[0xD9] as i16 as i32) >> 15;
+        // CD audio: captured always, then with its own volume when the CD
+        // input is on, and into reverb when its reverb bit is.
+        let (cd_l, cd_r) = self.cd.pop_front().unwrap_or_default();
+        self.capture(0, cd_l as i32);
+        self.capture(1, cd_r as i32);
+        self.capture_at = (self.capture_at + 2) & 0x3FF;
+        if c & 1 != 0 {
+            let l = (cd_l as i32 * self.regs[0xD8] as i16 as i32) >> 15;
+            let r = (cd_r as i32 * self.regs[0xD9] as i16 as i32) >> 15;
+            left += l;
+            right += r;
+            if c & 4 != 0 {
+                wet_l += l;
+                wet_r += r;
+            }
         }
         self.reverb_turn = !self.reverb_turn;
         if self.reverb_turn {
@@ -261,16 +437,29 @@ impl Spu {
         }
         left += self.reverb_out.0;
         right += self.reverb_out.1;
-        let (mut l, mut r) = (
-            (left * volume(self.regs[0xC0])) >> 15,
-            (right * volume(self.regs[0xC1])) >> 15,
-        );
+        let (mut l, mut r) = ((left * self.main[0].level) >> 15, (right * self.main[1].level) >> 15);
+        for side in 0..2 {
+            self.main[side].tick(self.regs[0xC0 + side]);
+        }
         // Bit 15: on; bit 14: not muted.
         if c & 0xC000 != 0xC000 {
             (l, r) = (0, 0);
         }
         self.out.push(l.clamp(-0x8000, 0x7FFF) as f32 / 32768.0);
         self.out.push(r.clamp(-0x8000, 0x7FFF) as f32 / 32768.0);
+    }
+
+    /// Capture buffer `which` (CD left and right, voices 1 and 3, 1 KB
+    /// each): a sample where all four are. Writes there raise the
+    /// interrupt only when transfers are set up for it (1F801DACh bits 2-3).
+    fn capture(&mut self, which: usize, value: i32) {
+        let at = which * 0x400 + self.capture_at;
+        let b = (value.clamp(-0x8000, 0x7FFF) as i16).to_le_bytes();
+        self.ram[at] = b[0];
+        self.ram[at + 1] = b[1];
+        if self.regs[0xD6] & 0xC != 0 {
+            self.check_irq(at);
+        }
     }
 
     /// One step of reverb, at 22.05 kHz: psx-spx's algorithm, registers
@@ -331,24 +520,25 @@ impl Spu {
             }
         }
         self.reverb_at = base + (at - base + 2) % span;
+        // The output volumes are plain signed 16-bit, not halved.
         (
-            mul(outs[0], volume(self.regs[0xC2])),
-            mul(outs[1], volume(self.regs[0xC3])),
+            mul(outs[0], self.regs[0xC2] as i16 as i32),
+            mul(outs[1], self.regs[0xC3] as i16 as i32),
         )
     }
 
-    /// The voice's sample now, between the last two (linear).
+    /// The voice's sample now: psx-spx's 4-point Gaussian interpolation of
+    /// the newest four, bits 4-11 of the counter picking the curve.
     fn interpolate(&self, n: usize) -> i32 {
         let v = &self.voices[n];
-        let i = (v.counter >> 12) as usize;
-        let frac = (v.counter & 0xFFF) as i32;
-        let cur = v.samples[i.min(27)] as i32;
-        let prev = if i == 0 {
-            v.previous as i32
-        } else {
-            v.samples[i - 1] as i32
-        };
-        prev + (((cur - prev) * frac) >> 12)
+        let s = ((v.counter >> 12) as usize).min(27);
+        let i = ((v.counter >> 4) & 0xFF) as usize;
+        let back = |k: usize| if s >= k { v.samples[s - k] } else { v.previous[3 + s - k] } as i32;
+        let g = |k: usize| GAUSS[k] as i32;
+        ((g(0xFF - i) * back(3)) >> 15)
+            + ((g(0x1FF - i) * back(2)) >> 15)
+            + ((g(0x100 + i) * back(1)) >> 15)
+            + ((g(i) * back(0)) >> 15)
     }
 
     /// Move a voice on by its pitch, into the next block when it's played
@@ -358,7 +548,7 @@ impl Spu {
         while self.voices[n].counter >= 28 << 12 {
             self.voices[n].counter -= 28 << 12;
             let v = &mut self.voices[n];
-            v.previous = v.samples[27];
+            v.previous = [v.samples[25], v.samples[26], v.samples[27]];
             let flags = v.flags;
             if flags & 1 != 0 {
                 // The block ends a loop: on to the repeat address, or stop.
@@ -400,53 +590,31 @@ impl Spu {
         }
     }
 
-    /// One step of the voice's ADSR envelope, as psx-spx gives it.
+    /// One step of the voice's ADSR envelope, on the envelope unit: attack
+    /// and sustain take a shift and a step, decay and release a shift with
+    /// the step -8; decay is exponential, the rest as their mode bits say.
     fn envelope(&mut self, n: usize) {
         let (lo, hi) = (self.regs[n * 8 + 4], self.regs[n * 8 + 5]);
         let v = &mut self.voices[n];
-        if v.wait > 0 {
-            v.wait -= 1;
-            return;
-        }
-        // (exponential, decreasing, shift, step)
-        let (exp, dec, shift, step) = match v.phase {
-            Phase::Attack => (
-                lo & 0x8000 != 0,
-                false,
-                (lo >> 10) & 0x1F,
-                7 - ((lo >> 8) & 3) as i32,
-            ),
-            Phase::Decay => (true, true, (lo >> 4) & 0xF, -8),
-            Phase::Sustain => {
-                let dec = hi & 0x4000 != 0;
-                let s = ((hi >> 6) & 3) as i32;
-                (
-                    hi & 0x8000 != 0,
-                    dec,
-                    (hi >> 8) & 0x1F,
-                    if dec { -8 + s } else { 7 - s },
-                )
-            }
-            Phase::Release => (hi & 0x20 != 0, true, hi & 0x1F, -8),
+        // (rate, the rate that never moves, decreasing, exponential)
+        let (rate, mask, dec, exp) = match v.phase {
+            Phase::Attack => ((lo >> 8) & 0x7F, 0x7F, false, lo & 0x8000 != 0),
+            Phase::Decay => (((lo >> 4) & 0xF) << 2, 0x7C, true, true),
+            Phase::Sustain => ((hi >> 6) & 0x7F, 0x7F, hi & 0x4000 != 0, hi & 0x8000 != 0),
+            Phase::Release => ((hi & 0x1F) << 2, 0x7C, true, hi & 0x20 != 0),
             Phase::Off => return,
         };
-        let shift = shift as i32;
-        let mut cycles = 1u32 << (shift - 11).max(0);
-        let mut delta = step << (11 - shift).max(0);
-        if exp && !dec && v.level > 0x6000 {
-            cycles *= 4;
-        }
-        if exp && dec {
-            delta = (delta * v.level) >> 15;
-        }
-        v.wait = cycles - 1;
-        v.level = (v.level + delta).clamp(0, 0x7FFF);
+        v.level = envelope_tick(v.level, &mut v.env_counter, rate as u32, mask, dec, exp, false);
         let sustain = (((lo & 0xF) as i32) + 1) * 0x800;
-        match v.phase {
-            Phase::Attack if v.level >= 0x7FFF => v.phase = Phase::Decay,
-            Phase::Decay if v.level <= sustain => v.phase = Phase::Sustain,
-            Phase::Release if v.level == 0 => v.phase = Phase::Off,
-            _ => {}
+        let next = match v.phase {
+            Phase::Attack if v.level >= 0x7FFF => Phase::Decay,
+            Phase::Decay if v.level <= sustain => Phase::Sustain,
+            Phase::Release if v.level == 0 => Phase::Off,
+            phase => phase,
+        };
+        if next != v.phase {
+            v.phase = next;
+            v.env_counter = 0;
         }
     }
 
@@ -466,15 +634,6 @@ impl Spu {
     }
 }
 
-/// A volume register: fixed, bits 0-14 half the signed volume. A sweeping
-/// one (bit 15) plays at full for now.
-fn volume(reg: u16) -> i32 {
-    if reg & 0x8000 != 0 {
-        0x7FFF
-    } else {
-        ((reg << 1) as i16) as i32
-    }
-}
 
 impl crate::state::Field for Phase {
     fn put(&self, w: &mut tessera_core::StateWriter) {
@@ -501,9 +660,11 @@ crate::state::fields!(Voice {
     flags,
     phase,
     level,
-    wait,
-    out
+    env_counter,
+    out,
+    volume
 });
+crate::state::fields!(Sweep { level, counter });
 // Not the samples made and waiting for the app.
 crate::state::fields!(Spu {
     regs,
@@ -518,6 +679,8 @@ crate::state::fields!(Spu {
     reverb_at,
     reverb_turn,
     reverb_out,
+    main,
+    capture_at,
 });
 
 #[cfg(test)]
@@ -551,6 +714,66 @@ mod tests {
         spu.tick(CYCLES_PER_SAMPLE * 20);
         assert_eq!(spu.read(0xCE) & 1, 1, "ENDX says it ended");
         assert_eq!(spu.voices[0].phase, Phase::Off);
+    }
+
+    #[test]
+    fn gaussian_interpolation_weighs_the_last_four_samples() {
+        let mut spu = Spu::new();
+        let v = &mut spu.voices[0];
+        // At the start of a sample's curve, the one two back weighs most
+        // (59B3h), then the ones either side (12C7h, 1307h), the newest -1.
+        v.samples[0] = 0x4000;
+        v.counter = 2 << 12;
+        assert_eq!(spu.interpolate(0), (0x59B3 * 0x4000) >> 15);
+        // A steady level comes out at 7F80h/8000h of itself, the samples
+        // before the block included.
+        let v = &mut spu.voices[0];
+        v.previous = [0x1000; 3];
+        v.samples = [0x1000; 28];
+        for counter in [0, 1 << 12 | 0x7F0, 27 << 12 | 0xFF0] {
+            spu.voices[0].counter = counter;
+            assert!((0xFEC..=0xFF0).contains(&spu.interpolate(0)), "{counter:x}");
+        }
+    }
+
+    #[test]
+    fn volumes_sweep_up_and_down_on_the_envelope_unit() {
+        let mut spu = Spu::new();
+        spu.write(0xC0, 0); // main left, fixed at 0
+        spu.write(0xC0, 0x8000); // linear up, fastest: +7 << 11 a sample
+        spu.tick(CYCLES_PER_SAMPLE);
+        assert_eq!(spu.read(0xDC), 7 << 11);
+        spu.tick(CYCLES_PER_SAMPLE * 3);
+        assert_eq!(spu.read(0xDC), 0x7FFF, "up to full, and stays");
+        spu.write(0xC0, 0xA000 | 11 << 2); // linear down, -8 a sample
+        spu.tick(CYCLES_PER_SAMPLE * 10);
+        assert_eq!(spu.read(0xDC), 0x7FFF - 80);
+        spu.write(0xC0, 0xE000); // exponential down, fastest
+        spu.tick(CYCLES_PER_SAMPLE * 200);
+        assert_eq!(spu.read(0xDC), 0, "down to nothing");
+        spu.write(0xC1, 0x2000); // main right, fixed at 4000h
+        spu.write(0xC1, 0x807F); // a rate of all ones: never moves
+        spu.tick(CYCLES_PER_SAMPLE * 100);
+        assert_eq!(spu.read(0xDD), 0x4000);
+    }
+
+    #[test]
+    fn the_cd_audio_is_captured_to_the_first_kilobytes() {
+        let mut spu = Spu::new();
+        spu.cd.extend([(0x1234, -2), (5, 6)]);
+        spu.tick(CYCLES_PER_SAMPLE * 2);
+        assert_eq!(&spu.ram[..4], &[0x34, 0x12, 5, 0]);
+        assert_eq!(&spu.ram[0x400..0x404], &[0xFE, 0xFF, 6, 0]);
+        // Even with the CD input off, and with the IRQ there only when
+        // transfers are set up for it.
+        assert!(!spu.irq);
+        spu.write(0xD2, 0); // IRQ address 0
+        spu.write(0xD5, 0x0040); // IRQ on
+        spu.tick(CYCLES_PER_SAMPLE * 0x200);
+        assert!(!spu.irq);
+        spu.write(0xD6, 0x0004);
+        spu.tick(CYCLES_PER_SAMPLE * 0x200);
+        assert!(spu.irq);
     }
 
     #[test]
