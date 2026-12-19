@@ -302,11 +302,12 @@ in this step: the timing items above.
   playlists or `(Disc N)` names, one library entry each, Disc in the
   pause menu opening the lid for a second; in save states. Not tried with
   a real multi-disc game yet
-- [ ] **The game's own frame rate in the FPS counter**, as DuckStation's G
-  beside its V: how often the game shows a new picture (a display-area
-  change or a draw to the shown buffer), next to the emulated frames the
-  counter shows now. Armored Core plays at about 23 G at 60 V, so without it
-  a game drawing at 30 or 20 looks slow when it isn't
+- [x] **The game's own frame rate in the FPS counter** (2026-12-18), as
+  DuckStation's G beside its V: "59.3 fps · game 23", and a Game line in
+  the advanced panel. A new picture is the display moving to other VRAM, or
+  a draw, fill, copy or load where it's shown (a movie decoded straight
+  into it). Headless reports it too: Armored Core's intro movie shows about
+  30 a second, its opening averages 46 with the logos
 - [ ] **Measure the interpreter on the Retroid:** frame time, how it splits
   between the CPU, GPU and sound, and battery draw. The split says how much a
   JIT can save, since it only speeds up the CPU part

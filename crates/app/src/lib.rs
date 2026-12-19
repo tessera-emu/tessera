@@ -434,7 +434,9 @@ struct State {
     /// When each game was last played, and favorites.
     played: Played,
     /// When the FPS counter last measured, and the frame count then.
-    fps_since: Option<(Instant, u64)>,
+    /// When the counter last updated, with the frames run and the game's
+    /// pictures shown then.
+    fps_since: Option<(Instant, u64, Option<u64>)>,
     /// What the FPS counter gathers between updates.
     stats: stats::Stats,
     /// The time since the frame before and the display's rate, from the
@@ -3806,14 +3808,16 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
     };
     skin::set_if_changed(ui, "fast-forward", Value::Bool(s.fast_forwarding()));
     let frames = s.frames_run();
+    let pictures = s.system().game_frames();
     match st.fps_since {
-        Some((t0, f0)) if now.duration_since(t0) >= FPS_INTERVAL => {
+        Some((t0, f0, p0)) if now.duration_since(t0) >= FPS_INTERVAL => {
             let secs = now.duration_since(t0).as_secs_f64();
             let info = s.info();
             let fb = s.framebuffer();
             let rate = st.audio.sample_rate().max(1);
             let facts = stats::Facts {
                 fps: frames.saturating_sub(f0) as f64 / secs,
+                game_fps: pictures.zip(p0).map(|(p, p0)| p.saturating_sub(p0) as f64 / secs),
                 native: info.frame_rate,
                 fast_forward: s.fast_forwarding(),
                 rewinding: s.rewinding(),
@@ -3834,12 +3838,12 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
                 .map(|(label, value)| skin::stat_line(label, value))
                 .collect();
             skin::set(ui, "stats-detail", skin::model(lines));
-            st.fps_since = Some((now, frames));
+            st.fps_since = Some((now, frames, pictures));
         }
         Some(_) => {}
         None => {
             st.stats.reset();
-            st.fps_since = Some((now, frames));
+            st.fps_since = Some((now, frames, pictures));
         }
     }
 }

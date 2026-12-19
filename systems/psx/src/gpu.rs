@@ -123,6 +123,11 @@ pub struct Gpu {
     /// GP0(E6): set the mask bit on drawn pixels, skip pixels that have it.
     force_mask: bool,
     check_mask: bool,
+    /// Since the last [`Gpu::take_new_picture`], the display moved to other
+    /// VRAM or something was drawn, filled, copied or loaded where it is:
+    /// the game showed a new picture. For the FPS counter only, so not in
+    /// save states.
+    new_picture: bool,
     /// GP1(09): GP0(E1) may turn textures off.
     allow_texture_disable: bool,
 
@@ -162,6 +167,7 @@ impl Gpu {
             draw_top: 0,
             draw_right: 0,
             draw_bottom: 0,
+            new_picture: false,
             offset_x: 0,
             offset_y: 0,
             force_mask: false,
@@ -223,6 +229,21 @@ impl Gpu {
     /// display mode sets and as many lines as the vertical range shows
     /// (twice as many when interlaced at 480). Black while the display is
     /// off.
+    /// The VRAM the display shows: x, y, width and height in halfwords.
+    fn shown(&self) -> (i32, i32, i32, i32) {
+        let m = self.display_mode;
+        let width = if m & 1 << 6 != 0 { 368 } else { [256, 320, 512, 640][m as usize & 3] };
+        let width = if m & 1 << 4 != 0 { width * 3 / 2 } else { width };
+        let lines = (self.v_range >> 10 & 0x3FF).saturating_sub(self.v_range & 0x3FF).min(288);
+        let height = if m & 0x24 == 0x24 { lines * 2 } else { lines };
+        (self.display_x as i32, self.display_y as i32, width, height.max(1) as i32)
+    }
+
+    /// Whether the game showed a new picture since the last call.
+    pub fn take_new_picture(&mut self) -> bool {
+        std::mem::take(&mut self.new_picture)
+    }
+
     pub fn display(&self, fb: &mut Framebuffer) {
         let m = self.display_mode;
         let width = if m & 1 << 6 != 0 {
@@ -292,8 +313,9 @@ impl Gpu {
             0x03 => self.display_disabled = value & 1 != 0,
             0x04 => self.dma_direction = value & 3,
             0x05 => {
-                self.display_x = value & 0x3FE;
-                self.display_y = value >> 10 & 0x1FF;
+                let (x, y) = (value & 0x3FE, value >> 10 & 0x1FF);
+                self.new_picture |= (x, y) != (self.display_x, self.display_y);
+                (self.display_x, self.display_y) = (x, y);
             }
             0x06 => self.h_range = value & 0xFF_FFFF,
             0x07 => self.v_range = value & 0xF_FFFF,
@@ -361,6 +383,18 @@ impl Gpu {
 
     fn run(&mut self, c: &[u32]) {
         let op = c[0] >> 24;
+        // Where it writes: a drawing command anywhere in the drawing area.
+        let written = match op {
+            0x02 => Some(((c[1] & 0x3F0) as i32, (c[1] >> 16 & 0x1FF) as i32, (c[2] & 0x3FF) as i32, (c[2] >> 16 & 0x1FF) as i32)),
+            0x20..=0x7F => Some((self.draw_left, self.draw_top, self.draw_right - self.draw_left + 1, self.draw_bottom - self.draw_top + 1)),
+            0x80..=0x9F => Some(((c[2] & 0x3FF) as i32, (c[2] >> 16 & 0x1FF) as i32, (c[3] & 0x3FF) as i32, (c[3] >> 16 & 0x1FF) as i32)),
+            0xA0..=0xBF => Some(((c[1] & 0x3FF) as i32, (c[1] >> 16 & 0x1FF) as i32, (c[2] & 0x3FF) as i32, (c[2] >> 16 & 0x1FF) as i32)),
+            _ => None,
+        };
+        if let Some((x, y, w, h)) = written {
+            let (dx, dy, dw, dh) = self.shown();
+            self.new_picture |= x < dx + dw && dx < x + w.max(1) && y < dy + dh && dy < y + h.max(1);
+        }
         match op {
             0x02 => self.fill(c),
             0x01 => self.clut_key = u32::MAX,
@@ -924,6 +958,30 @@ mod tests {
         assert_eq!(px(&g, 10, 14), 0);
         let drawn = g.vram.iter().filter(|&&p| p == white).count();
         assert_eq!(drawn, 4 + 3 + 2 + 1);
+    }
+
+    #[test]
+    fn a_new_picture_is_a_flip_or_a_draw_where_the_display_is() {
+        let mut g = Gpu::new();
+        g.gp1(0x0800_0001); // 320 wide
+        g.take_new_picture();
+        // Drawing area at y 256, the display at 0: the back buffer.
+        g.gp0(0xE300_0000 | 256 << 10);
+        g.gp0(0xE400_0000 | 319 | 495 << 10);
+        g.gp0(0x6000_00FF);
+        g.gp0(0);
+        g.gp0(16 | 16 << 16);
+        assert!(!g.take_new_picture());
+        // Flip to it: a new picture; flipping to where it is isn't.
+        g.gp1(0x0500_0000 | 256 << 10);
+        assert!(g.take_new_picture());
+        g.gp1(0x0500_0000 | 256 << 10);
+        assert!(!g.take_new_picture());
+        // A fill where it's shown (a movie's frame loaded there, say) is.
+        g.gp0(0x0200_0000);
+        g.gp0(260 << 16);
+        g.gp0(16 | 16 << 16);
+        assert!(g.take_new_picture());
     }
 
     #[test]

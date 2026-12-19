@@ -211,6 +211,14 @@ pub trait System {
 
     // ----- feedback -----------------------------------------------------------
 
+    /// How many new pictures the game has shown so far, for a system whose
+    /// games draw at their own rate (a PlayStation game at 30 or 20 a
+    /// second while the console runs at 60): the FPS counter's "game".
+    /// `None` where every frame is a new picture.
+    fn game_frames(&self) -> Option<u64> {
+        None
+    }
+
     /// Controller rumble strength over the last frame, 0.0 to 1.0.
     fn rumble(&self) -> f32 {
         0.0

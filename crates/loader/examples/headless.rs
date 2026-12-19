@@ -140,6 +140,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let secs = start.elapsed().as_secs_f64();
     println!("{frames} frames in {secs:.3}s = {:.0} fps ({:.1}x real time)", frames as f64 / secs, frames as f64 / secs / info.frame_rate);
+    if let Some(pictures) = system.game_frames() {
+        println!("the game showed {pictures} new pictures ({:.1} a second)", pictures as f64 * info.frame_rate / frames as f64);
+    }
     for line in system.diagnostics() {
         println!("{line}");
     }

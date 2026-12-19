@@ -47,6 +47,8 @@ pub struct PlayStation {
     analog: bool,
     machine: Option<Psx>,
     fb: Framebuffer,
+    /// New pictures the game has shown ([`System::game_frames`]).
+    pictures: u64,
     /// Fractions of an audio sample owed from frames before.
     samples_owed: f64,
 }
@@ -74,6 +76,7 @@ impl PlayStation {
             analog: false,
             machine: None,
             fb: Framebuffer::new(320, 240),
+            pictures: 0,
             samples_owed: 0.0,
         }
     }
@@ -114,6 +117,7 @@ impl System for PlayStation {
             psx.bus.sio.set_input(input);
             psx.run_frame();
             psx.bus.gpu.display(&mut self.fb);
+            self.pictures += psx.bus.gpu.take_new_picture() as u64;
             if self.lid_open > 0 {
                 self.lid_open -= 1;
                 if self.lid_open == 0 {
@@ -121,6 +125,10 @@ impl System for PlayStation {
                 }
             }
         }
+    }
+
+    fn game_frames(&self) -> Option<u64> {
+        Some(self.pictures)
     }
 
     fn discs(&self) -> Vec<String> {
