@@ -542,6 +542,20 @@ So next, measured after each: loads and stores of RAM and the scratchpad
 inline, with the write queue's and DMA's waits as the bus has them; blocks
 linked straight to the next; the cache checks inline.
 
+**Loads and stores inline (2026-12-19).** Byte, halfword and word loads
+and stores of RAM and the scratchpad are compiled, with the bus's timing:
+a load of RAM costs 4 cycles more and goes fast only once the write queue
+has emptied and no DMA transfer is under way; a store goes into the queue
+unless it's full. The queue's count is kept against the block's own
+countdown, and DMA can only start in a call to the bus, so a flag set
+after each call is exact. Anything else (a misaligned address, I/O, KSEG1
+stores, a wait) runs on the interpreter as before. `LWL`, `LWR`, `SWL`
+and `SWR` still do. Eight games in lockstep for 1,800 frames, the
+ps1-tests and 20,000 random programs, now with a scratchpad, the write
+queue and DMA in their bus, are all the same. Speed, desktop, 1,500
+frames: Spyro 5.0 s against the interpreter's 7.0, 007 5.3 against 7.3,
+about 28% faster overall.
+
 **Done when:** the table at the top is answered.
 
 ### 7. Hardware renderer

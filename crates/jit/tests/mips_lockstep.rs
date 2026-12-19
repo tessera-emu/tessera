@@ -4,8 +4,11 @@
 //!
 //! The bus here is a small machine of its own, close to the PlayStation's
 //! in what matters to the CPU: an instruction cache of 256 four-word lines,
-//! reads and fetches that cost cycles, devices caught up every 64 cycles,
-//! and an interrupt line they raise, which a register acknowledges.
+//! a scratchpad, a write queue that loads wait for, a DMA transfer they
+//! wait for too, reads and fetches that cost cycles, devices caught up
+//! every 64 cycles, and an interrupt line they raise, which a register
+//! acknowledges. RAM and scratchpad accesses leave no trace in the log,
+//! since blocks make them themselves; the timing they leave behind does.
 
 use tessera_cpu::mips::{Cpu, MipsBus};
 use tessera_jit::mips::{Jit, JitBus};
@@ -14,6 +17,10 @@ const RAM: usize = 0x1_0000;
 const CODE: u32 = 0x8000_1000;
 const DATA: u32 = 0x8000_8000;
 const ACK: u32 = 0x1F80_1070;
+/// Writing it starts a "DMA transfer" of that many cycles.
+const DMA: u32 = 0x1F80_1080;
+const RAM_READ: u32 = 4;
+const RAM_WRITE: u32 = 8;
 
 #[derive(Clone, PartialEq, Debug)]
 struct Line {
@@ -25,8 +32,12 @@ struct Line {
 #[derive(Clone, PartialEq, Debug)]
 struct Bus {
     ram: Vec<u8>,
+    scratchpad: Vec<u8>,
     icache: Vec<Line>,
     pending: u32,
+    taken: u32,
+    queue: u32,
+    dma: u32,
     clock: u64,
     owed: u32,
     batches: u64,
@@ -36,15 +47,23 @@ struct Bus {
 }
 
 fn physical(addr: u32) -> u32 {
-    if addr >= 0x8000_0000 { addr & 0x1FFF_FFFF } else { addr }
+    if addr >= 0xC000_0000 { addr } else { addr & 0x1FFF_FFFF }
+}
+
+fn scratch(phys: u32) -> bool {
+    (0x1F80_0000..0x1F80_0400).contains(&phys)
 }
 
 impl Bus {
     fn new() -> Self {
         Self {
             ram: vec![0; RAM],
+            scratchpad: vec![0; 1024],
             icache: vec![Line { tag: 0xFFFF_FFFF, valid: 0, data: [0; 4] }; 256],
             pending: 0,
+            taken: 0,
+            queue: 0,
+            dma: 0,
             clock: 0,
             owed: 0,
             batches: 0,
@@ -58,17 +77,38 @@ impl Bus {
         u32::from_le_bytes(self.ram[at..at + 4].try_into().unwrap())
     }
 
+    fn now(&self) -> u32 {
+        1 + self.taken + self.pending
+    }
+
+    /// Loads wait for the write queue, then for DMA.
+    fn drain(&mut self) {
+        let wait = self.queue.saturating_sub(self.now());
+        self.queue = 0;
+        self.pending += wait;
+        self.pending += std::mem::take(&mut self.dma);
+    }
+
     fn read(&mut self, addr: u32, size: u32) -> u32 {
         let phys = physical(addr);
-        let value = if phys == ACK {
-            self.pending += 5;
-            self.line as u32
-        } else if phys < 0x0080_0000 {
-            self.pending += 2;
-            let at = phys as usize & (RAM - 1);
-            (0..size).fold(0, |v, i| v | (self.ram[(at + i as usize) & (RAM - 1)] as u32) << (8 * i))
-        } else {
-            0
+        if !scratch(phys) {
+            self.drain();
+        }
+        let bytes = |mem: &[u8], at: usize| (0..size as usize).fold(0, |v, i| v | (mem[(at + i) % mem.len()] as u32) << (8 * i));
+        if phys < 0x0080_0000 {
+            self.pending += RAM_READ;
+            return bytes(&self.ram, phys as usize);
+        }
+        if scratch(phys) {
+            return bytes(&self.scratchpad, phys as usize & 0x3FF);
+        }
+        let value = match phys {
+            ACK => {
+                self.pending += 5;
+                self.line as u32
+            }
+            DMA => self.dma,
+            _ => 0,
         };
         self.log.push((self.clock, 'r', addr, value));
         value
@@ -76,15 +116,30 @@ impl Bus {
 
     fn write(&mut self, addr: u32, size: u32, value: u32) {
         let phys = physical(addr);
-        self.log.push((self.clock, 'w', addr, value));
-        self.pending += 1;
-        if phys == ACK {
-            self.line = false;
-        } else if phys < 0x0080_0000 {
-            let at = phys as usize & (RAM - 1);
+        if (0xA000_0000..0xC000_0000).contains(&addr) {
+            self.drain();
+        }
+        let set = |mem: &mut [u8], at: usize| {
+            let len = mem.len();
             for i in 0..size as usize {
-                self.ram[(at + i) & (RAM - 1)] = (value >> (8 * i)) as u8;
+                mem[(at + i) % len] = (value >> (8 * i)) as u8;
             }
+        };
+        if phys < 0x0080_0000 {
+            // Into the write queue, four deep.
+            let left = self.queue.saturating_sub(self.now());
+            self.pending += left.saturating_sub(3 * RAM_WRITE);
+            self.queue = self.queue.max(self.now()) + RAM_WRITE;
+            return set(&mut self.ram, phys as usize);
+        }
+        if scratch(phys) {
+            return set(&mut self.scratchpad, phys as usize & 0x3FF);
+        }
+        self.log.push((self.clock, 'w', addr, value));
+        match phys {
+            ACK => self.line = false,
+            DMA => self.dma = value & 0x3F,
+            _ => {}
         }
     }
 
@@ -141,6 +196,7 @@ impl MipsBus for Bus {
         self.icache[(addr >> 4 & 0xFF) as usize].data[(addr >> 2 & 3) as usize] = value;
     }
     fn take_cycles(&mut self) -> u32 {
+        self.taken += self.pending;
         std::mem::take(&mut self.pending)
     }
     fn interrupts(&mut self) -> u8 {
@@ -154,6 +210,9 @@ impl JitBus for Bus {
     }
     fn tick(&mut self, cycles: u32) {
         self.clock += cycles as u64;
+        self.taken = 0;
+        self.queue = self.queue.saturating_sub(cycles);
+        self.dma = self.dma.saturating_sub(cycles);
         self.owed += cycles;
         if self.owed >= 64 {
             self.owed = 0;
@@ -179,6 +238,20 @@ impl JitBus for Bus {
         line.tag == physical(addr) >> 12
             && words.iter().enumerate().all(|(i, &w)| line.valid & 1 << (first + i) != 0 && line.data[first + i] == w)
     }
+
+    const RAM_READ: u32 = RAM_READ;
+    const RAM_WRITE: u32 = RAM_WRITE;
+    const RAM_MASK: u32 = RAM as u32 - 1;
+
+    fn memory(&mut self) -> (*mut u8, *mut u8) {
+        (self.ram.as_mut_ptr(), self.scratchpad.as_mut_ptr())
+    }
+    fn write_queue(&mut self) -> &mut u32 {
+        &mut self.queue
+    }
+    fn dma_idle(&self) -> bool {
+        self.dma == 0
+    }
 }
 
 struct Rng(u64);
@@ -195,11 +268,12 @@ impl Rng {
     }
 }
 
-/// Registers: 1 to 23 are the program's; 24 and 25 hold status values to
-/// move into SR; 26 and 27 belong to the exception handler; 28 points at
-/// data, 29 at the code, 30 at the acknowledge register; 31 links.
+/// Registers: 1 to 22 are the program's; 23 points at data through KSEG1;
+/// 24 and 25 hold status values to move into SR; 26 and 27 belong to the
+/// exception handler; 28 points at data, 29 at the code, 30 at the
+/// scratchpad and registers; 31 links.
 fn instruction(r: &mut Rng, at: u32, len: u32) -> u32 {
-    let dst = |r: &mut Rng| 1 + r.below(23);
+    let dst = |r: &mut Rng| 1 + r.below(22);
     let any = |r: &mut Rng| r.below(32);
     let (rs, rt, rd) = (any(r), any(r), dst(r));
     let imm = r.next() & 0xFFFF;
@@ -223,11 +297,15 @@ fn instruction(r: &mut Rng, at: u32, len: u32) -> u32 {
         30..=49 => itype([0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F][r.below(8) as usize], rs, dst(r), imm),
         50..=69 => {
             // Loads and stores at data, sometimes misaligned, sometimes into
-            // the code (which the cache doesn't see) or at the acknowledge.
+            // the code (which the cache doesn't see), the scratchpad,
+            // through KSEG1, or at a register.
             let op = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x28, 0x29, 0x2A, 0x2B, 0x2E][r.below(12) as usize];
             let (base, off) = match r.below(20) {
                 0 => (29, r.below(len * 4)),
                 1 => (30, 0x1070),
+                2 => (30, 0x1080),
+                3..=6 => (30, r.below(0x400)),
+                7 => (23, r.below(256)),
                 _ => (28, r.below(256)),
             };
             itype(op, base, if op >= 0x28 { any(r) } else { dst(r) }, off)
@@ -275,10 +353,12 @@ fn machine(seed: u64, len: u32) -> (Cpu, Bus) {
     }
     bus.log.clear();
     bus.pending = 0;
+    bus.queue = 0;
     let mut cpu = Cpu { pc: CODE, ..Cpu::default() };
     for reg in &mut cpu.regs[1..24] {
         *reg = r.next();
     }
+    cpu.regs[23] = DATA + 0x2000_0000;
     cpu.regs[24] = 0;
     cpu.regs[25] = 0x0000_0401;
     cpu.regs[28] = DATA;

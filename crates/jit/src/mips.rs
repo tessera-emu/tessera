@@ -3,11 +3,13 @@
 //! with the same results to the cycle.
 //!
 //! The interpreter is the reference, and the recompiler hands it whatever
-//! is hard. A block compiles the ALU instructions, jumps and branches itself;
-//! every other instruction (loads and stores, multiply and divide,
-//! coprocessors, exceptions) is a call that runs the interpreter for that
-//! one instruction, with its cycles paid as the machine pays them. Making
-//! those native comes next, one kind at a time, checked the same way.
+//! is hard. A block compiles the ALU instructions, jumps and branches
+//! itself, and loads and stores of RAM and the scratchpad that need no
+//! waiting (`lower_access`). Everything else (other addresses, waits,
+//! unaligned loads and stores, multiply and divide, coprocessors,
+//! exceptions) is a call that runs the interpreter for that one
+//! instruction, with its cycles paid as the machine pays them. More is
+//! made native one kind at a time, checked the same way.
 //!
 //! What keeps the results identical:
 //! - **The instruction cache decides what runs**, as on hardware. At each
@@ -52,6 +54,27 @@ pub trait JitBus: MipsBus {
     /// Whether the instruction cache holds `words` from `addr` on, all in
     /// one line, so fetching them costs nothing.
     fn cache_holds(&self, addr: u32, words: &[u32]) -> bool;
+
+    // What blocks load and store themselves, as the PlayStation's bus
+    // does: RAM (mirrored under `RAM_MASK` in the first 8 MB) and the 1 KB
+    // scratchpad at 1F80_0000h. Anything else is the interpreter's.
+
+    /// What a load from RAM costs beyond the instruction's own cycle.
+    const RAM_READ: u32;
+    /// How long a store takes to leave the write queue for RAM; the queue
+    /// holds four.
+    const RAM_WRITE: u32;
+    const RAM_MASK: u32;
+
+    /// Main RAM and the scratchpad.
+    fn memory(&mut self) -> (*mut u8, *mut u8);
+
+    /// Cycles until the stores in the write queue have all reached RAM. A
+    /// load from anywhere but the scratchpad waits for them first.
+    fn write_queue(&mut self) -> &mut u32;
+
+    /// No DMA transfer is under way that a load would wait for.
+    fn dma_idle(&self) -> bool;
 }
 
 /// At most this many instructions in a block.
@@ -89,6 +112,17 @@ struct Ctx<B> {
     left: i32,
     /// `left` at the last payment: what's run since is `base - left`.
     base: i32,
+    /// When the write queue is empty, as a value of `left`: it has
+    /// `left - queue_at` cycles of stores still to write (none if that's 0
+    /// or less). The bus's own count is set from it at each payment.
+    queue_at: i32,
+    /// 1 when no DMA transfer is under way that loads would wait for. Only
+    /// the bus starts one, so it's set again after every call into it.
+    dma_idle: u32,
+    /// The block's own values.
+    temps: [u32; 4],
+    ram: *mut u8,
+    scratchpad: *mut u8,
     /// The block found a word it wasn't compiled from.
     stale: bool,
     /// Stop once the clock reaches this.
@@ -107,7 +141,20 @@ impl<B: JitBus> Ctx<B> {
         let (cpu, bus) = unsafe { (&mut *self.cpu, &mut *self.bus) };
         cpu.cycles += unpaid as u64;
         bus.tick(unpaid);
+        *bus.write_queue() = (self.left - self.queue_at).max(0) as u32;
         self.base = self.left;
+    }
+
+    /// Take up the bus's timing where a block goes on after a call into it.
+    ///
+    /// # Safety
+    /// As [`Ctx::settle`].
+    unsafe fn resume(&mut self, left: i32) {
+        let bus = unsafe { &mut *self.bus };
+        self.left = left;
+        self.base = left;
+        self.queue_at = left - (*bus.write_queue()).min(i32::MAX as u32 / 2) as i32;
+        self.dma_idle = bus.dma_idle() as u32;
     }
 
     /// Set the countdown afresh and say whether the block must stop: the
@@ -120,10 +167,9 @@ impl<B: JitBus> Ctx<B> {
     /// As [`Ctx::settle`].
     unsafe fn must_stop(&mut self, stopping: bool) -> bool {
         let (cpu, bus) = unsafe { (&mut *self.cpu, &mut *self.bus) };
-        let left = self.limit.saturating_sub(cpu.cycles).min(bus.cycles_to_catch_up() as u64).min(i32::MAX as u64);
-        self.left = left as i32;
-        self.base = self.left;
+        let left = self.limit.saturating_sub(cpu.cycles).min(bus.cycles_to_catch_up() as u64).min(i32::MAX as u64 / 2);
         let cause = with_lines(cpu, bus);
+        unsafe { self.resume(left as i32) };
         let stop = stopping || left == 0 || interrupt_due(cpu, cause) || cpu.cop0.sr & (sr::ISC | sr::KUC) != 0;
         if !stop {
             cpu.cop0.cause = cause;
@@ -204,16 +250,113 @@ unsafe extern "C" fn check<B: JitBus>(ctx: *mut u8, line: usize) -> u32 {
 
 // Where the interpreter keeps what blocks read and write.
 const fn reg(r: u32) -> Slot {
-    Slot(offset_of!(Cpu, regs) as u32 + 4 * r)
+    Slot::State(offset_of!(Cpu, regs) as u32 + 4 * r)
 }
-const HI: Slot = Slot(offset_of!(Cpu, hi) as u32);
-const LO: Slot = Slot(offset_of!(Cpu, lo) as u32);
-const PC: Slot = Slot(offset_of!(Cpu, pc) as u32);
+const HI: Slot = Slot::State(offset_of!(Cpu, hi) as u32);
+const LO: Slot = Slot::State(offset_of!(Cpu, lo) as u32);
+const PC: Slot = Slot::State(offset_of!(Cpu, pc) as u32);
 const LOAD_REG: Byte = Byte(offset_of!(Cpu, load.0) as u32);
-const LOAD_VALUE: Slot = Slot(offset_of!(Cpu, load.1) as u32);
+const LOAD_VALUE: Slot = Slot::State(offset_of!(Cpu, load.1) as u32);
 const IN_SLOT: Byte = Byte(offset_of!(Cpu, delay.slot) as u32);
 const TAKE: Byte = Byte(offset_of!(Cpu, delay.take) as u32);
-const TARGET: Slot = Slot(offset_of!(Cpu, delay.target) as u32);
+const TARGET: Slot = Slot::State(offset_of!(Cpu, delay.target) as u32);
+
+// And where the block keeps its own. The context's layout up to `ram`
+// doesn't depend on the bus, so any bus type gives the offsets.
+type AnyCtx = Ctx<()>;
+const LEFT: Slot = Slot::Ctx(offset_of!(AnyCtx, left) as u32);
+const QUEUE_AT: Slot = Slot::Ctx(offset_of!(AnyCtx, queue_at) as u32);
+const DMA_IDLE: Slot = Slot::Ctx(offset_of!(AnyCtx, dma_idle) as u32);
+const fn temp(n: u32) -> Slot {
+    Slot::Ctx(offset_of!(AnyCtx, temps) as u32 + 4 * n)
+}
+const RAM: u32 = offset_of!(AnyCtx, ram) as u32;
+const SCRATCHPAD: u32 = offset_of!(AnyCtx, scratchpad) as u32;
+
+/// A load or store a block does itself: its size, and for loads whether
+/// it's extended by sign.
+fn access(w: u32) -> Option<(bool, u8, bool)> {
+    Some(match w >> 26 {
+        0x20 => (true, 1, true),
+        0x21 => (true, 2, true),
+        0x23 => (true, 4, false),
+        0x24 => (true, 1, false),
+        0x25 => (true, 2, false),
+        0x28 => (false, 1, false),
+        0x29 => (false, 2, false),
+        0x2B => (false, 4, false),
+        _ => return None,
+    })
+}
+
+/// Lower a load or store of RAM or the scratchpad, which goes to `slow`
+/// (before changing anything) for whatever the bus must do itself: a
+/// misaligned or other address, or a wait. `pending` is the register a
+/// load from before lands in. Timing as `Bus::read` and `Bus::write` have
+/// it on the PlayStation.
+fn lower_access<B: JitBus>(b: &mut ir::Block, w: u32, (load, size, signed): (bool, u8, bool), pending: Option<u32>, slow: Label) {
+    let (rs, rt) = (w >> 21 & 31, w >> 16 & 31);
+    let simm = w as u16 as i16 as i32 as u32;
+    let (addr, phys, t, value) = (temp(0), temp(1), temp(2), temp(3));
+    let s = Src::Slot;
+    let (ram, done) = (b.label(), b.label());
+    b.push(Op::Alu { op: Alu::Add, dst: addr, a: src(rs), b: Src::Imm(simm) });
+    if size > 1 {
+        b.push(Op::Alu { op: Alu::And, dst: t, a: s(addr), b: Src::Imm(size as u32 - 1) });
+        b.push(Op::Branch { cond: Cond::Ne, a: s(t), b: Src::Imm(0), to: slow });
+    }
+    // Stores through KSEG1 wait for the write queue; KSEG2 is registers.
+    let top = if load { 0xC000_0000 } else { 0xA000_0000 };
+    b.push(Op::Branch { cond: Cond::GeU, a: s(addr), b: Src::Imm(top), to: slow });
+    b.push(Op::Alu { op: Alu::And, dst: phys, a: s(addr), b: Src::Imm(0x1FFF_FFFF) });
+    b.push(Op::Branch { cond: Cond::LtU, a: s(phys), b: Src::Imm(0x0080_0000), to: ram });
+    b.push(Op::Alu { op: Alu::Sub, dst: t, a: s(phys), b: Src::Imm(0x1F80_0000) });
+    b.push(Op::Branch { cond: Cond::GeU, a: s(t), b: Src::Imm(0x400), to: slow });
+    // The scratchpad: no waiting, no cost.
+    if load {
+        b.push(Op::Load { size, signed, dst: value, ptr: SCRATCHPAD, index: phys, mask: 0x3FF });
+    } else {
+        b.push(Op::Store { size, ptr: SCRATCHPAD, index: phys, mask: 0x3FF, value: src(rt) });
+    }
+    b.push(Op::Jump(done));
+    // RAM. `t` is what's left of the write queue as the instruction starts.
+    b.push(Op::Label(ram));
+    b.push(Op::Alu { op: Alu::Sub, dst: t, a: s(LEFT), b: s(QUEUE_AT) });
+    if load {
+        // It waits for the queue to empty (its first cycle passes first)
+        // and for DMA; then the queue is empty.
+        b.push(Op::Branch { cond: Cond::Gt, a: s(t), b: Src::Imm(1), to: slow });
+        b.push(Op::Branch { cond: Cond::Eq, a: s(DMA_IDLE), b: Src::Imm(0), to: slow });
+        b.push(Op::Load { size, signed, dst: value, ptr: RAM, index: phys, mask: B::RAM_MASK });
+        b.push(Op::Mov { dst: QUEUE_AT, src: s(LEFT) });
+        b.push(Op::Alu { op: Alu::Sub, dst: LEFT, a: s(LEFT), b: Src::Imm(B::RAM_READ) });
+    } else {
+        // Into the queue, unless it's full: it holds four.
+        let at_least_one = b.label();
+        b.push(Op::Branch { cond: Cond::Gt, a: s(t), b: Src::Imm(1 + 3 * B::RAM_WRITE), to: slow });
+        b.push(Op::Branch { cond: Cond::Ge, a: s(t), b: Src::Imm(1), to: at_least_one });
+        b.push(Op::Mov { dst: t, src: Src::Imm(1) });
+        b.push(Op::Label(at_least_one));
+        b.push(Op::Alu { op: Alu::Add, dst: t, a: s(t), b: Src::Imm(B::RAM_WRITE) });
+        b.push(Op::Alu { op: Alu::Sub, dst: QUEUE_AT, a: s(LEFT), b: s(t) });
+        b.push(Op::Store { size, ptr: RAM, index: phys, mask: B::RAM_MASK, value: src(rt) });
+    }
+    b.push(Op::Label(done));
+    // The load from before lands, unless this one replaces it; this one
+    // starts.
+    if let Some(p) = pending
+        && !(load && p == rt)
+    {
+        b.push(Op::Mov { dst: reg(p), src: s(LOAD_VALUE) });
+    }
+    if load && rt != 0 {
+        b.push(Op::Mov { dst: LOAD_VALUE, src: s(value) });
+        b.push(Op::StoreByte { dst: LOAD_REG, value: rt as u8 });
+    } else if pending.is_some() {
+        b.push(Op::Mov { dst: LOAD_VALUE, src: Src::Imm(0) });
+        b.push(Op::StoreByte { dst: LOAD_REG, value: 0 });
+    }
+}
 
 fn src(r: u32) -> Src {
     if r == 0 { Src::Imm(0) } else { Src::Slot(reg(r)) }
@@ -412,11 +555,13 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     let mut b = ir::Block::default();
     let labels = |b: &mut ir::Block| -> Vec<Label> { (0..n).map(|_| b.label()).collect() };
     let (chk, body, after, miss_l, pay_l) = (labels(&mut b), labels(&mut b), labels(&mut b), labels(&mut b), labels(&mut b));
+    let slow_l = labels(&mut b);
     let (end, ret) = (b.label(), b.label());
     let site = |i: usize| &sites[i] as *const Site as usize;
     let line = |i: usize| &lines[i] as *const Line as usize;
 
     let mut native = vec![false; n];
+    let mut accesses = vec![false; n];
     let mut pending = (pending != 0).then_some(pending);
     for i in 0..n {
         let (at, w) = code[i];
@@ -428,6 +573,15 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         // A branch in a delay slot counts from the first one's target: the
         // interpreter's.
         let in_slot = ends_in_branch && i == n - 1;
+        if let Some(acc) = access(w) {
+            lower_access::<B>(&mut b, w, acc, pending, slow_l[i]);
+            b.push(Op::Countdown { n: 1, to: pay_l[i] });
+            native[i] = true;
+            accesses[i] = true;
+            pending = loads(w);
+            b.push(Op::Label(after[i]));
+            continue;
+        }
         match if in_slot && is_branch(w) { None } else { lower(&mut b, at, w) } {
             Some(written) => {
                 native[i] = true;
@@ -480,6 +634,12 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         b.push(Op::Label(miss_l[i]));
         b.push(Op::Call { f: miss::<B>, arg: site(i), to: ret, when_zero: false });
         b.push(Op::Jump(if i + 1 < n { chk[i + 1] } else { end }));
+        if accesses[i] {
+            // What the bus must do itself, the interpreter does.
+            b.push(Op::Label(slow_l[i]));
+            b.push(Op::Call { f: step::<B>, arg: site(i), to: ret, when_zero: false });
+            b.push(Op::Jump(after[i]));
+        }
         if native[i] {
             b.push(Op::Label(pay_l[i]));
             b.push(Op::Call { f: pay::<B>, arg: (i + 1 == n) as usize, to: after[i], when_zero: true });
@@ -610,11 +770,25 @@ impl<B: JitBus> Jit<B> {
 
     fn run(&mut self, key: u64, entry: Entry, cpu: &mut Cpu, bus: &mut B, limit: u64) {
         self.stats.blocks_run += 1;
-        let left = limit.saturating_sub(cpu.cycles).min(bus.cycles_to_catch_up() as u64).min(i32::MAX as u64) as i32;
-        let mut ctx = Ctx::<B> { left, base: left, stale: false, limit, cpu, bus };
+        let left = limit.saturating_sub(cpu.cycles).min(bus.cycles_to_catch_up() as u64).min(i32::MAX as u64 / 2) as i32;
+        let (ram, scratchpad) = bus.memory();
+        let mut ctx = Ctx::<B> {
+            left,
+            base: left,
+            queue_at: 0,
+            dma_idle: 0,
+            temps: [0; 4],
+            ram,
+            scratchpad,
+            stale: false,
+            limit,
+            cpu,
+            bus,
+        };
         // SAFETY: the block was compiled for this bus type, and the CPU and
         // bus behind the context aren't touched otherwise until it returns.
         unsafe {
+            ctx.resume(left);
             entry(ctx.cpu as *mut u8, &mut ctx as *mut Ctx<B> as *mut u8);
             ctx.settle();
         }

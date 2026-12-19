@@ -1243,6 +1243,20 @@ impl tessera_jit::mips::JitBus for Bus {
         line.tag == physical(addr) >> 12
             && words.iter().enumerate().all(|(i, &w)| line.valid & 1 << (first + i) != 0 && line.data[first + i] == w)
     }
+
+    const RAM_READ: u32 = RAM_READ;
+    const RAM_WRITE: u32 = RAM_WRITE;
+    const RAM_MASK: u32 = RAM_SIZE as u32 - 1;
+
+    fn memory(&mut self) -> (*mut u8, *mut u8) {
+        (self.ram.as_mut_ptr(), self.scratchpad.as_mut_ptr())
+    }
+    fn write_queue(&mut self) -> &mut u32 {
+        &mut self.queue_left
+    }
+    fn dma_idle(&self) -> bool {
+        self.dma_busy.iter().all(|&b| b == 0)
+    }
 }
 
 crate::state::fields!(CacheLine { tag, valid, data });

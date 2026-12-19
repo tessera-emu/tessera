@@ -5,19 +5,25 @@
 //! registers, as the interpreter keeps them) and a **context** the front end
 //! defines, which starts with the countdown: an `i32` of cycles left before
 //! the block must hand time to the rest of the machine. Values are 32 bits,
-//! in slots of the state named by their byte offset; flags are bytes.
+//! in slots of the state or the context named by their byte offset (the
+//! context's hold the front end's own values: temporaries, timing); flags
+//! are bytes of the state.
 //!
-//! Anything more than moving and computing values is a call to a host
-//! function, `f(context, argument) -> u32`, which the block branches on.
-//! Control flow is labels and jumps within the block, so slow paths can sit
-//! out of the way at its end.
+//! Guest memory the front end can reach directly is a host pointer in the
+//! context, read and written at an index under a mask. Anything else is a
+//! call to a host function, `f(context, argument) -> u32`, which the block
+//! branches on. Control flow is labels and jumps within the block, so slow
+//! paths can sit out of the way at its end.
 //!
-//! This first form keeps every value in the state's memory. A register
-//! allocator over it comes later (docs/systems/psx/plan.md, step 6).
+//! This first form keeps every value in memory. A register allocator over
+//! it comes later (docs/systems/psx/plan.md, step 6).
 
-/// A 32-bit value in the state, by byte offset.
+/// A 32-bit value, by byte offset in the state or the context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Slot(pub u32);
+pub enum Slot {
+    State(u32),
+    Ctx(u32),
+}
 
 /// A byte in the state, by byte offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +60,7 @@ pub enum Cond {
     Gt,
     Ge,
     LtU,
+    GeU,
 }
 
 /// A place in the block to jump to; the front end numbers them from 0.
@@ -82,6 +89,12 @@ pub enum Op {
     BranchByte { byte: Byte, to: Label },
     Jump(Label),
     Label(Label),
+    /// `dst = memory[index & mask]`, `size` bytes (1, 2 or 4), extended by
+    /// sign if `signed`, where memory is the host pointer at `ptr` in the
+    /// context.
+    Load { size: u8, signed: bool, dst: Slot, ptr: u32, index: Slot, mask: u32 },
+    /// `memory[index & mask] = value`, the low `size` bytes.
+    Store { size: u8, ptr: u32, index: Slot, mask: u32, value: Src },
     /// Take `n` cycles from the countdown; at 0 or below, jump to `to`.
     Countdown { n: u32, to: Label },
     /// Call `f(context, arg)`, then jump to `to` when its result is 0

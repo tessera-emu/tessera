@@ -1,11 +1,15 @@
 //! The IR lowered to x86-64 with dynasm-rs.
 //!
 //! The state pointer lives in r12 and the context in rbx, both kept across
-//! calls under the Windows and System V conventions alike. eax and ecx are
-//! scratch. Every slot is read from and written to memory: no allocation
-//! yet.
+//! calls under the Windows and System V conventions alike. eax, ecx and
+//! edx are scratch. Every slot is read from and written to memory: no
+//! allocation yet.
 
-use crate::ir::{Alu, Block, Cond, Op, Src};
+// dynasm's registers chosen at run time (`Rd(r)`) convert their number
+// with `.into()`, even from the type it wants.
+#![allow(clippy::useless_conversion)]
+
+use crate::ir::{Alu, Block, Cond, Op, Slot, Src};
 use dynasmrt::{DynamicLabel, DynasmApi, DynasmLabelApi, VecAssembler, dynasm};
 
 type Asm = VecAssembler<dynasmrt::x64::X64Relocation>;
@@ -17,19 +21,45 @@ macro_rules! x64 {
     ($a:expr; $($t:tt)*) => { dynasm!($a ; .arch x64 ; $($t)*) };
 }
 
-fn eax(a: &mut Asm, src: Src) {
-    match src {
-        Src::Slot(s) => x64!(a; mov eax, [r12 + s.0 as i32]),
-        Src::Imm(v) => x64!(a; mov eax, v as i32),
+const STATE: u8 = 12;
+const CTX: u8 = 3;
+const EAX: u8 = 0;
+const ECX: u8 = 1;
+
+/// A slot's base register and offset.
+fn place(s: Slot) -> (u8, i32) {
+    match s {
+        Slot::State(o) => (STATE, o as i32),
+        Slot::Ctx(o) => (CTX, o as i32),
     }
 }
 
-/// `cmp eax, b`, for the flags.
+/// Register `r` (eax, ecx) = src.
+fn get(a: &mut Asm, r: u8, src: Src) {
+    match src {
+        Src::Slot(s) => {
+            let (b, o) = place(s);
+            x64!(a; mov Rd(r), [Rq(b) + o]);
+        }
+        Src::Imm(v) => x64!(a; mov Rd(r), v as i32),
+    }
+}
+
+/// slot = eax.
+fn put(a: &mut Asm, s: Slot) {
+    let (b, o) = place(s);
+    x64!(a; mov [Rq(b) + o], eax);
+}
+
+/// The flags of `x - b`, with x in eax.
 fn compare(a: &mut Asm, x: Src, b: Src) {
-    eax(a, x);
+    get(a, EAX, x);
     match b {
-        Src::Slot(s) => x64!(a; cmp eax, [r12 + s.0 as i32]),
         Src::Imm(v) => x64!(a; cmp eax, v as i32),
+        _ => {
+            get(a, ECX, b);
+            x64!(a; cmp eax, ecx);
+        }
     }
 }
 
@@ -43,6 +73,7 @@ fn set(a: &mut Asm, cond: Cond) {
         Cond::Gt => x64!(a; setg al),
         Cond::Ge => x64!(a; setge al),
         Cond::LtU => x64!(a; setb al),
+        Cond::GeU => x64!(a; setae al),
     }
 }
 
@@ -55,7 +86,18 @@ fn jump_if(a: &mut Asm, cond: Cond, l: DynamicLabel) {
         Cond::Gt => x64!(a; jg =>l),
         Cond::Ge => x64!(a; jge =>l),
         Cond::LtU => x64!(a; jb =>l),
+        Cond::GeU => x64!(a; jae =>l),
     }
+}
+
+/// rcx = the memory pointer at `ptr` in the context, rdx = index & mask.
+fn address(a: &mut Asm, ptr: u32, index: Slot, mask: u32) {
+    let (b, o) = place(index);
+    x64!(a
+        ; mov rcx, [rbx + ptr as i32]
+        ; mov edx, [Rq(b) + o]
+        ; and edx, mask as i32
+    );
 }
 
 /// Lower a block to machine code, entered at its start.
@@ -72,7 +114,7 @@ pub fn lower(block: &Block) -> Result<Vec<u8>, String> {
     for op in &block.ops {
         match *op {
             Op::Alu { op, dst, a: x, b } => {
-                eax(&mut a, x);
+                get(&mut a, EAX, x);
                 match (op, b) {
                     (Alu::Shl | Alu::Shr | Alu::Sar, Src::Imm(n)) => {
                         let n = (n & 31) as i8;
@@ -82,23 +124,12 @@ pub fn lower(block: &Block) -> Result<Vec<u8>, String> {
                             _ => x64!(a; sar eax, n),
                         }
                     }
-                    (Alu::Shl | Alu::Shr | Alu::Sar, Src::Slot(s)) => {
-                        x64!(a; mov ecx, [r12 + s.0 as i32]);
+                    (Alu::Shl | Alu::Shr | Alu::Sar, b) => {
+                        get(&mut a, ECX, b);
                         match op {
                             Alu::Shl => x64!(a; shl eax, cl),
                             Alu::Shr => x64!(a; shr eax, cl),
                             _ => x64!(a; sar eax, cl),
-                        }
-                    }
-                    (_, Src::Slot(s)) => {
-                        let at = s.0 as i32;
-                        match op {
-                            Alu::Add => x64!(a; add eax, [r12 + at]),
-                            Alu::Sub => x64!(a; sub eax, [r12 + at]),
-                            Alu::And => x64!(a; and eax, [r12 + at]),
-                            Alu::Or => x64!(a; or eax, [r12 + at]),
-                            Alu::Xor => x64!(a; xor eax, [r12 + at]),
-                            _ => x64!(a; or eax, [r12 + at] ; not eax),
                         }
                     }
                     (_, Src::Imm(v)) => {
@@ -112,17 +143,29 @@ pub fn lower(block: &Block) -> Result<Vec<u8>, String> {
                             _ => x64!(a; or eax, v ; not eax),
                         }
                     }
+                    (_, b) => {
+                        get(&mut a, ECX, b);
+                        match op {
+                            Alu::Add => x64!(a; add eax, ecx),
+                            Alu::Sub => x64!(a; sub eax, ecx),
+                            Alu::And => x64!(a; and eax, ecx),
+                            Alu::Or => x64!(a; or eax, ecx),
+                            Alu::Xor => x64!(a; xor eax, ecx),
+                            _ => x64!(a; or eax, ecx ; not eax),
+                        }
+                    }
                 }
-                x64!(a; mov [r12 + dst.0 as i32], eax);
+                put(&mut a, dst);
             }
             Op::Mov { dst, src } => {
-                eax(&mut a, src);
-                x64!(a; mov [r12 + dst.0 as i32], eax);
+                get(&mut a, EAX, src);
+                put(&mut a, dst);
             }
             Op::Set { cond, dst, a: x, b } => {
                 compare(&mut a, x, b);
                 set(&mut a, cond);
-                x64!(a; movzx eax, al ; mov [r12 + dst.0 as i32], eax);
+                x64!(a; movzx eax, al);
+                put(&mut a, dst);
             }
             Op::SetByte { cond, dst, a: x, b } => {
                 compare(&mut a, x, b);
@@ -145,6 +188,28 @@ pub fn lower(block: &Block) -> Result<Vec<u8>, String> {
             Op::Label(l) => {
                 let l = labels[l.0 as usize];
                 x64!(a; =>l);
+            }
+            Op::Load { size, signed, dst, ptr, index, mask } => {
+                address(&mut a, ptr, index, mask);
+                match (size, signed) {
+                    (1, false) => x64!(a; movzx eax, BYTE [rcx + rdx]),
+                    (1, true) => x64!(a; movsx eax, BYTE [rcx + rdx]),
+                    (2, false) => x64!(a; movzx eax, WORD [rcx + rdx]),
+                    (2, true) => x64!(a; movsx eax, WORD [rcx + rdx]),
+                    (4, _) => x64!(a; mov eax, [rcx + rdx]),
+                    _ => return Err(format!("no {size}-byte loads")),
+                }
+                put(&mut a, dst);
+            }
+            Op::Store { size, ptr, index, mask, value } => {
+                get(&mut a, EAX, value);
+                address(&mut a, ptr, index, mask);
+                match size {
+                    1 => x64!(a; mov [rcx + rdx], al),
+                    2 => x64!(a; mov [rcx + rdx], ax),
+                    4 => x64!(a; mov [rcx + rdx], eax),
+                    _ => return Err(format!("no {size}-byte stores")),
+                }
             }
             Op::Countdown { n, to } => {
                 let l = labels[to.0 as usize];
