@@ -22,14 +22,24 @@ const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 5;
+const STATE_VERSION: u16 = 6;
+
+/// How long the lid stays open when the player changes discs: a second.
+const LID_OPEN_FRAMES: u32 = 60;
 
 pub struct PlayStation {
     /// The BIOS loaded for each region, in [`BIOS`]'s order (USA, Europe,
     /// Japan).
     bios: [Option<Vec<u8>>; 3],
-    /// The disc, until the machine starts and takes it.
-    disc: Option<Box<dyn Disc>>,
+    /// The game's discs; the one in the drive is out of here, in the
+    /// machine's.
+    discs: Vec<Option<Box<dyn Disc>>>,
+    /// The discs' names, for the player (`Disc 2`).
+    disc_names: Vec<String>,
+    /// The disc in the drive, or going in once the lid closes.
+    current: usize,
+    /// Frames until the lid closes on a changed disc; 0 while it's shut.
+    lid_open: u32,
     /// The region letter of the disc's license: A, E or I.
     region: u8,
     card: Option<Vec<u8>>,
@@ -42,11 +52,23 @@ pub struct PlayStation {
 }
 
 impl PlayStation {
-    pub fn new(mut disc: Box<dyn Disc>) -> Self {
-        let region = disc_region(disc.as_mut());
+    pub fn new(disc: Box<dyn Disc>) -> Self {
+        Self::with_discs(vec![disc], vec!["Disc 1".into()], 0)
+    }
+
+    /// A game on several discs, named `names`, starting with `first`.
+    pub fn with_discs(discs: Vec<Box<dyn Disc>>, names: Vec<String>, first: usize) -> Self {
+        let mut discs: Vec<Option<Box<dyn Disc>>> = discs.into_iter().map(Some).collect();
+        let region = match discs[first].as_mut() {
+            Some(d) => disc_region(d.as_mut()),
+            None => b'A',
+        };
         Self {
             bios: [None, None, None],
-            disc: Some(disc),
+            discs,
+            disc_names: names,
+            current: first,
+            lid_open: 0,
             region,
             card: None,
             analog: false,
@@ -72,7 +94,7 @@ impl PlayStation {
     /// Start the machine: the disc goes in, the card in its slot.
     fn start(&mut self) {
         let Ok(mut psx) = Psx::new(self.bios()) else { return };
-        psx.bus.cdrom.insert(self.disc.take());
+        psx.bus.cdrom.insert(self.discs[self.current].take());
         psx.bus.sio.insert_card(0, self.card.as_deref());
         psx.bus.sio.analog = self.analog;
         self.machine = Some(psx);
@@ -92,7 +114,39 @@ impl System for PlayStation {
             psx.bus.sio.set_input(input);
             psx.run_frame();
             psx.bus.gpu.display(&mut self.fb);
+            if self.lid_open > 0 {
+                self.lid_open -= 1;
+                if self.lid_open == 0 {
+                    psx.bus.cdrom.insert(self.discs[self.current].take());
+                }
+            }
         }
+    }
+
+    fn discs(&self) -> Vec<String> {
+        if self.disc_names.len() > 1 { self.disc_names.clone() } else { Vec::new() }
+    }
+
+    fn current_disc(&self) -> usize {
+        self.current
+    }
+
+    /// The lid opens, the disc comes out, and a second later it closes on
+    /// disc `i`, as a player would swap them.
+    fn change_disc(&mut self, i: usize) -> Result<(), String> {
+        if i >= self.discs.len() {
+            return Err(format!("there's no disc {}", i + 1));
+        }
+        let Some(psx) = &mut self.machine else {
+            self.current = i;
+            return Ok(());
+        };
+        if self.lid_open == 0 {
+            self.discs[self.current] = psx.bus.cdrom.take();
+        }
+        self.current = i;
+        self.lid_open = LID_OPEN_FRAMES;
+        Ok(())
     }
 
     fn framebuffer(&self) -> &Framebuffer {
@@ -123,6 +177,8 @@ impl System for PlayStation {
         w.section(STATE_TAG, STATE_VERSION);
         w.bool(self.machine.is_some());
         if let Some(psx) = &self.machine {
+            w.u8(self.current as u8);
+            w.u32(self.lid_open);
             psx.put(w);
         }
     }
@@ -138,13 +194,27 @@ impl System for PlayStation {
         if !r.bool()? {
             return Ok(());
         }
+        let (current, lid_open) = (r.u8()? as usize, r.u32()?);
+        if current >= self.discs.len() {
+            return Err(StateError::UnexpectedEof);
+        }
         if self.machine.is_none() {
             self.start();
         }
         let Some(psx) = &mut self.machine else {
             return Err(StateError::NotYet);
         };
-        psx.take(r)
+        psx.take(r)?;
+        // The drive gets the disc the state's had: none while its lid is
+        // open.
+        if let Some(d) = psx.bus.cdrom.swap_disc(None) {
+            self.discs[self.current] = Some(d);
+        }
+        (self.current, self.lid_open) = (current, lid_open);
+        if lid_open == 0 {
+            psx.bus.cdrom.swap_disc(self.discs[current].take());
+        }
+        Ok(())
     }
 
     fn reset(&mut self) {
@@ -154,8 +224,11 @@ impl System for PlayStation {
                     .as_deref()
                     .map_or_else(|| vec![0; CARD_SIZE], |c| c.to_vec()),
             );
-            self.disc = psx.bus.cdrom.take();
+            if let Some(d) = psx.bus.cdrom.take() {
+                self.discs[self.current] = Some(d);
+            }
         }
+        self.lid_open = 0;
         self.start();
     }
 
@@ -328,9 +401,39 @@ mod tests {
         {
             bios[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
         }
-        let mut ps = PlayStation::new(Box::new(Blank));
+        let mut ps = PlayStation::with_discs(vec![Box::new(Blank), Box::new(Blank)], vec!["Disc 1".into(), "Disc 2".into()], 0);
         ps.load_bios("scph5501.bin", &bios).unwrap();
         ps
+    }
+
+    fn in_drive(ps: &mut PlayStation) -> bool {
+        let psx = ps.machine.as_mut().unwrap();
+        let d = psx.bus.cdrom.swap_disc(None);
+        let there = d.is_some();
+        psx.bus.cdrom.swap_disc(d);
+        there
+    }
+
+    #[test]
+    fn changing_discs_opens_the_lid_for_a_second() {
+        let mut ps = machine();
+        let none = InputState::default();
+        ps.run_frame(&none);
+        ps.change_disc(1).unwrap();
+        assert!(!in_drive(&mut ps), "the lid is open");
+        // A state taken now has the lid open, and loads so.
+        let open = state(&ps);
+        for _ in 0..LID_OPEN_FRAMES {
+            ps.run_frame(&none);
+        }
+        assert!(in_drive(&mut ps) && ps.current_disc() == 1);
+        ps.load_state(&mut StateReader::new(&open)).unwrap();
+        assert!(!in_drive(&mut ps));
+        for _ in 0..LID_OPEN_FRAMES {
+            ps.run_frame(&none);
+        }
+        assert!(in_drive(&mut ps));
+        assert_eq!(ps.discs.iter().filter(|d| d.is_some()).count(), 1, "the other disc is out");
     }
 
     fn state(ps: &PlayStation) -> Vec<u8> {

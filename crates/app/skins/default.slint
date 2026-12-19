@@ -3148,8 +3148,9 @@ export component App inherits Window {
         // Over anything a skin built on this one adds.
         z: 10;
         x: parent.width - self.width - 24px;
-        // Under the recording's words, when they're up.
-        y: screen == 1 && movie != "" ? 60px : 24px;
+        // Under the recording's words, when they're up, and under the
+        // pause menu's "Paused".
+        y: screen == 1 && movie != "" ? 60px : screen == 2 && slot-action == "" && !touch-arranging ? 24px + 40px + 8px : 24px;
         width: 280px;
         height: self.preferred-height;
         spacing: 8px;

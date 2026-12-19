@@ -545,6 +545,17 @@ impl Session {
         self.pacer.reset();
     }
 
+    /// Put in disc `i` of a game on several discs ([`System::discs`]).
+    pub fn change_disc(&mut self, i: usize) {
+        if self.movie_blocks("change discs") {
+            return;
+        }
+        match self.system.change_disc(i) {
+            Ok(()) => self.notify(format!("{} in", self.system.discs().get(i).map_or("Disc", String::as_str))),
+            Err(e) => self.notify(e),
+        }
+    }
+
     pub fn reset(&mut self) {
         if self.movie_blocks("reset") {
             return;

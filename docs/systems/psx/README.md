@@ -72,8 +72,8 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 - **OpenBIOS isn't every game's:** its list names two that don't run on it,
   Azure Dreams and Wipeout (both USA). A Sony BIOS, when found, is always
   used instead.
-- **Disc formats not read yet:** `.m3u` for changing discs, `.cue` tracks of
-  `MODE2/2336`, and CHD files that need a parent. A disc that can't be read
+- **Disc formats not read yet:** `.cue` tracks of `MODE2/2336`, and CHD
+  files that need a parent. A disc that can't be read
   stays in the library and is tried again on the next scan.
 - **No game names from a database:** titles come from file names. Redump's
   DAT files can't be matched by hash, since discs aren't hashed; matching by
@@ -97,6 +97,17 @@ two motors rumble the controller once the game maps them, as DualShock
 games do: the small one at full strength, the large one at its speed. Tried on the Retroid Pocket 5 in 007: The World Is
 Not Enough, with its own sticks (2026-12-18). Its rumble doesn't reach
 Android controllers yet.
+
+## Games on several discs
+
+A game's discs are found when it starts: those an `.m3u` playlist lists
+(a name a line, beside it or in a folder below it), or without one, the
+files beside it named alike but for `(Disc N)`. The library shows the
+game once: as its playlist, which hides its discs, or as its first disc
+without the number. The pause menu's Disc steps through them: the lid
+opens, and closes on the next disc a second into the game. Save states
+keep which disc is in. Tried with stand-in sets only: no game on several
+discs is on hand.
 
 ## The picture
 

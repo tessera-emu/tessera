@@ -178,6 +178,8 @@ enum MenuItem {
     Unplug,
     /// What the second player of a linked pair holds.
     SecondPlayer,
+    /// A game on several discs: the disc in the drive, stepped through.
+    Disc,
     Settings,
     TouchControls,
     WindowSize,
@@ -200,6 +202,7 @@ impl MenuItem {
             MenuItem::Link => "Link cable",
             MenuItem::Unplug => "Unplug the cable",
             MenuItem::SecondPlayer => "Second player",
+            MenuItem::Disc => "Disc",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
@@ -221,6 +224,7 @@ impl MenuItem {
             MenuItem::Recordings => "record",
             MenuItem::Link | MenuItem::Unplug => "link",
             MenuItem::SecondPlayer => "pad",
+            MenuItem::Disc => "load",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
             MenuItem::WindowSize
@@ -284,6 +288,11 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
         _ => {}
     }
+    // A game on several discs can change them, after the state items.
+    if st.session.as_ref().is_some_and(|s| !s.system().discs().is_empty()) {
+        let at = st.menu.iter().position(|&m| m == MenuItem::LoadState).map_or(1, |i| i + 1);
+        st.menu.insert(at, MenuItem::Disc);
+    }
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
@@ -310,6 +319,10 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
         },
         MenuItem::Recordings => recordings::menu_detail(st),
         MenuItem::SecondPlayer => link::held_name(st),
+        MenuItem::Disc => st.session.as_ref().map_or_else(String::new, |s| {
+            let discs = s.system().discs();
+            format!("{} of {}", s.system().current_disc() + 1, discs.len())
+        }),
         MenuItem::Fullscreen => on_off(st.config.window.fullscreen),
         MenuItem::Borderless => on_off(st.config.window.borderless),
         MenuItem::WindowSize => {
@@ -3956,6 +3969,9 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Picture => {
                 step_picture(st, ui, a == NavAction::Right)
             }
+            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Disc => {
+                step_disc(st, ui, a == NavAction::Right)
+            }
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::SecondPlayer => {
                 link::step_held(st, a == NavAction::Right);
                 set_menu(st, ui);
@@ -4005,6 +4021,7 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                 }
                 MenuItem::WindowSize => step_window_size(st, ui, true),
                 MenuItem::Picture => step_picture(st, ui, true),
+                MenuItem::Disc => step_disc(st, ui, true),
                 MenuItem::Fullscreen => {
                     toggle_fullscreen(st, ui);
                     set_menu(st, ui);
@@ -4088,6 +4105,19 @@ fn window_scale(st: &State, ui: &ComponentInstance) -> Option<u32> {
 }
 
 /// The pause menu's Picture: step the scaling, as Settings › Video does.
+/// The next disc in (or the one before), wrapping around: the lid opens,
+/// and closes on it a second into the game.
+fn step_disc(st: &mut State, ui: &ComponentInstance, forward: bool) {
+    if let Some(s) = st.session.as_mut() {
+        let n = s.system().discs().len();
+        if n > 1 {
+            let i = (s.system().current_disc() + if forward { 1 } else { n - 1 }) % n;
+            s.change_disc(i);
+            set_menu(st, ui);
+        }
+    }
+}
+
 fn step_picture(st: &mut State, ui: &ComponentInstance, forward: bool) {
     if let Some(entry) = settings::by_key("scaling") {
         change_setting(st, ui, entry, forward);

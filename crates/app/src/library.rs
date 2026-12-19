@@ -559,7 +559,8 @@ fn run(
     send(shown(&entries, &gone), true);
 }
 
-/// The entries not `gone`, sorted by title (a DAT may have renamed some).
+/// The entries not `gone`, sorted by title (a DAT may have renamed some),
+/// a game on several discs once.
 fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
     let mut shown: Vec<Entry> = entries
         .iter()
@@ -567,8 +568,59 @@ fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
         .filter(|(_, g)| !**g)
         .map(|(e, _)| e.clone())
         .collect();
+    one_per_set(&mut shown);
     shown.sort_by_cached_key(|e| e.title.to_lowercase());
     shown
+}
+
+/// A game on several discs shows once: as its `.m3u` playlist, which hides
+/// the discs named like it in its folder and below; else as its lowest
+/// `(Disc N)` beside the others, titled without the number. Loading it
+/// finds the rest ([`tessera_loader::disc::open_set`]).
+fn one_per_set(entries: &mut Vec<Entry>) {
+    use tessera_loader::disc::disc_number;
+    // The name's stem without its disc number: what a set's files share.
+    let set = |name: &str| {
+        let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+        match disc_number(stem) {
+            Some((_, tag)) => format!("{}{}", stem[..tag.start].trim_end(), stem[tag.end..].trim_end()).to_lowercase(),
+            None => stem.to_lowercase(),
+        }
+    };
+    let lists: Vec<(String, String)> = entries
+        .iter()
+        .filter(|e| e.name.to_ascii_lowercase().ends_with(".m3u"))
+        .map(|e| (folder_of(&e.location).to_string(), set(&e.name)))
+        .collect();
+    let mut lowest: HashMap<(String, String), u32> = HashMap::new();
+    let mut count: HashMap<(String, String), usize> = HashMap::new();
+    for e in entries.iter() {
+        if let Some((n, _)) = disc_number(&e.name) {
+            let key = (folder_of(&e.location).to_string(), set(&e.name));
+            *count.entry(key.clone()).or_default() += 1;
+            let low = lowest.entry(key).or_insert(n);
+            *low = (*low).min(n);
+        }
+    }
+    entries.retain_mut(|e| {
+        let Some((n, _)) = disc_number(&e.name) else {
+            return true;
+        };
+        let stem = set(&e.name);
+        if lists.iter().any(|(folder, s)| *s == stem && e.location.starts_with(folder.as_str())) {
+            return false;
+        }
+        let key = (folder_of(&e.location).to_string(), stem);
+        if lowest[&key] != n {
+            return false;
+        }
+        if count[&key] > 1
+            && let Some((_, tag)) = disc_number(&e.title)
+        {
+            e.title = format!("{}{}", e.title[..tag.start].trim_end(), &e.title[tag.end..]);
+        }
+        true
+    });
 }
 
 /// The files of the listing by the folder they're in and their name, to
@@ -647,8 +699,14 @@ fn read_one(
     let bytes = Arc::new(AtomicUsize::new(0));
     let wrap = |file: Box<dyn ReadSeek>| -> Box<dyn ReadSeek> { Box::new(Counted { file, bytes: bytes.clone() }) };
     let mut open_beside = |other: &str| -> io::Result<Box<dyn ReadSeek>> {
-        let at = beside.find(location, other).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{other} isn't beside it")))?;
-        Ok(wrap(folders.open(at)?))
+        let at = match beside.find(location, other) {
+            Some(at) => at.clone(),
+            // In a folder beside it (a playlist's `Discs/Game (Disc 1).chd`):
+            // where its name says.
+            None if other.contains(['/', '\\']) => self::beside(location, other),
+            None => return Err(io::Error::new(io::ErrorKind::NotFound, format!("{other} isn't beside it"))),
+        };
+        Ok(wrap(folders.open(&at)?))
     };
     let result = tessera_loader::identify_file(name, wrap(file), &mut open_beside);
     let bytes = bytes.load(Ordering::Relaxed);
@@ -963,6 +1021,7 @@ fn known_games(files: Vec<FoundFile>, known: &HashMap<String, Known>) -> Vec<Ent
         Some(k) if k.size == e.size && k.modified == e.modified => apply(e, k),
         _ => true,
     });
+    one_per_set(&mut entries);
     entries.sort_by_cached_key(|e| e.title.to_lowercase());
     entries
 }
@@ -1116,6 +1175,35 @@ fn file_title(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_on_several_discs_shows_once() {
+        let file = |location: &str| FoundFile {
+            name: location.rsplit('/').next().unwrap().into(),
+            folder: "psx".into(),
+            location: location.into(),
+            size: 1,
+            modified: 1,
+        };
+        let titles = |locations: &[&str]| {
+            let mut e = games(locations.iter().map(|l| file(l)).collect());
+            one_per_set(&mut e);
+            let mut t: Vec<String> = e.into_iter().map(|e| format!("{} {}", e.title, e.name)).collect();
+            t.sort();
+            t
+        };
+        assert_eq!(
+            titles(&["/r/psx/FF7 (USA) (Disc 2).chd", "/r/psx/FF7 (USA) (Disc 1).chd", "/r/psx/FF7 (USA) (Disc 3).chd", "/r/psx/Blade (USA).chd"]),
+            ["Blade Blade (USA).chd", "FF7 FF7 (USA) (Disc 1).chd"]
+        );
+        // A playlist hides its discs, beside it or in a folder below.
+        assert_eq!(
+            titles(&["/r/psx/FF7 (USA).m3u", "/r/psx/FF7/FF7 (USA) (Disc 1).chd", "/r/psx/FF7/FF7 (USA) (Disc 2).chd"]),
+            ["FF7 FF7 (USA).m3u"]
+        );
+        // A lone disc keeps its number.
+        assert_eq!(titles(&["/r/psx/Game (Disc 2).chd"]), ["Game (Disc 2) Game (Disc 2).chd"]);
+    }
 
     #[test]
     fn a_cue_sheets_file_is_found_beside_it() {

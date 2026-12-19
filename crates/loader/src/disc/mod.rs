@@ -19,8 +19,9 @@ impl<T: Read + Seek + Send> ReadSeek for T {}
 /// `.cue` sheet names.
 pub type Beside<'a> = dyn FnMut(&str) -> io::Result<Box<dyn ReadSeek>> + 'a;
 
-/// The extensions of disc images, lower case.
-pub const DISC_EXTENSIONS: [&str; 2] = ["cue", "chd"];
+/// The extensions of disc images, lower case; and of playlists of a
+/// game's discs (`.m3u`).
+pub const DISC_EXTENSIONS: [&str; 3] = ["cue", "chd", "m3u"];
 
 /// Whether `name` is a disc image's, by its extension.
 pub fn is_disc(name: &str) -> bool {
@@ -28,18 +29,106 @@ pub fn is_disc(name: &str) -> bool {
     DISC_EXTENSIONS.iter().any(|e| lower.rsplit_once('.').is_some_and(|(_, x)| x == *e))
 }
 
-/// The disc in `file`, named `name`. A cue sheet's files are opened with
-/// `beside`.
+/// The disc in `file`, named `name`: a playlist's first. A cue sheet's
+/// files are opened with `beside`.
 pub fn open(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Box<dyn Disc>, DiscError> {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".chd") {
         return Ok(Box::new(ChdDisc::open(file)?));
     }
-    // A sheet is a few lines; anything much longer isn't one.
-    let mut sheet = Vec::new();
-    file.take(64 * 1024).read_to_end(&mut sheet).map_err(|e| DiscError(format!("can't read the cue sheet: {e}")))?;
-    let sheet = String::from_utf8_lossy(&sheet);
-    Ok(Box::new(CueDisc::open(&sheet, beside)?))
+    let text = read_text(file)?;
+    if lower.ends_with(".m3u") {
+        let first = playlist(&text).into_iter().next().ok_or_else(|| DiscError(format!("{name} lists no disc")))?;
+        return open_listed(&first, beside);
+    }
+    Ok(Box::new(CueDisc::open(&text, beside)?))
+}
+
+/// A cue sheet's or a playlist's text: a few lines, so anything much
+/// longer isn't one.
+fn read_text(file: Box<dyn ReadSeek>) -> Result<String, DiscError> {
+    let mut text = Vec::new();
+    file.take(64 * 1024).read_to_end(&mut text).map_err(|e| DiscError(format!("can't read the sheet: {e}")))?;
+    Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
+/// A disc a playlist names, which may be in a folder beside it
+/// (`Discs/Game (Disc 1).cue`): its cue sheet's files are beside it there.
+fn open_listed(name: &str, beside: &mut Beside) -> Result<Box<dyn Disc>, DiscError> {
+    let file = beside(name).map_err(|e| DiscError(format!("can't open {name}: {e}")))?;
+    let dir = &name[..name.rfind(['/', '\\']).map_or(0, |i| i + 1)];
+    open(name, file, &mut |other: &str| beside(&format!("{dir}{other}")))
+}
+
+/// The discs an `.m3u` playlist lists: a name a line, `#` lines skipped.
+pub fn playlist(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()
+}
+
+/// The disc number in a name (`Game (USA) (Disc 2).chd`: 2), and where
+/// its tag is.
+pub fn disc_number(name: &str) -> Option<(u32, std::ops::Range<usize>)> {
+    let mut from = 0;
+    while let Some(i) = name[from..].find("(Disc ") {
+        let start = from + i;
+        let digits = name[start + 6..].bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && name[start + 6 + digits..].starts_with(')') {
+            return Some((name[start + 6..start + 6 + digits].parse().ok()?, start..start + 7 + digits));
+        }
+        from = start + 1;
+    }
+    None
+}
+
+/// A game's discs, in order, with a name for each (`Disc 2`) and which
+/// one to start with.
+pub struct DiscSet {
+    pub discs: Vec<Box<dyn Disc>>,
+    pub names: Vec<String>,
+    pub first: usize,
+}
+
+/// The discs of the game in `file`, named `name`: a playlist's; or for a
+/// disc named `(Disc N)`, it and the others beside it named alike but for
+/// the number; or just it. The set starts at `file`'s disc (a playlist's
+/// first).
+pub fn open_set(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<DiscSet, DiscError> {
+    let label = |n: &str| match disc_number(n) {
+        Some((k, _)) => format!("Disc {k}"),
+        None => n.rsplit(['/', '\\']).next().unwrap_or(n).rsplit_once('.').map_or(n, |(stem, _)| stem).to_string(),
+    };
+    if name.to_ascii_lowercase().ends_with(".m3u") {
+        let listed = playlist(&read_text(file)?);
+        if listed.is_empty() {
+            return Err(DiscError(format!("{name} lists no disc")));
+        }
+        let discs = listed.iter().map(|n| open_listed(n, beside)).collect::<Result<_, _>>()?;
+        return Ok(DiscSet { discs, names: listed.iter().map(|n| label(n)).collect(), first: 0 });
+    }
+    let own = open(name, file, beside)?;
+    let Some((number, tag)) = disc_number(name) else {
+        return Ok(DiscSet { discs: vec![own], names: vec![label(name)], first: 0 });
+    };
+    let (mut discs, mut names, mut own) = (Vec::new(), Vec::new(), Some(own));
+    // Up to the first number past this one's that isn't there.
+    for k in 1..=20 {
+        let other = format!("{}(Disc {k}){}", &name[..tag.start], &name[tag.end..]);
+        let disc = if k == number {
+            own.take()
+        } else {
+            match beside(&other) {
+                Ok(f) => Some(open(&other, f, beside)?),
+                Err(_) if k > number => break,
+                Err(_) => None,
+            }
+        };
+        if let Some(d) = disc {
+            discs.push(d);
+            names.push(label(&other));
+        }
+    }
+    let first = names.iter().position(|n| *n == format!("Disc {number}")).unwrap_or(0);
+    Ok(DiscSet { discs, names, first })
 }
 
 /// The regions a disc can say it's for.

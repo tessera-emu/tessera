@@ -215,6 +215,25 @@ pub trait System {
     fn rumble(&self) -> f32 {
         0.0
     }
+
+    // ----- discs -------------------------------------------------------------
+
+    /// A game on several discs: their names, for the player (`Disc 2`).
+    /// Empty for one disc or a cartridge.
+    fn discs(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Which of [`System::discs`] is in the drive.
+    fn current_disc(&self) -> usize {
+        0
+    }
+
+    /// Put disc `i` of [`System::discs`] in, as the player would: the
+    /// lid opens, and closes on it a moment later.
+    fn change_disc(&mut self, _i: usize) -> Result<(), String> {
+        Err("this game has one disc".into())
+    }
 }
 
 /// A firmware file a system can use.

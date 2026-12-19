@@ -363,11 +363,12 @@ fn file_title(name: &str) -> String {
 }
 
 /// A disc game, ready to run: read a sector at a time from `file`, a cue
-/// sheet's files opened with `beside`. Its save is its memory card.
+/// sheet's files opened with `beside`, with the game's other discs
+/// ([`disc::open_set`]). Its save is its memory card.
 pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Loaded, LoadError> {
-    let disc = disc::open(name, file, beside).map_err(LoadError::Disc)?;
+    let set = disc::open_set(name, file, beside).map_err(LoadError::Disc)?;
     Ok(Loaded {
-        system: Box::new(tessera_psx::PlayStation::new(disc)),
+        system: Box::new(tessera_psx::PlayStation::with_discs(set.discs, set.names, set.first)),
         kind: SystemKind::PlayStation,
         title: file_title(name),
         file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
@@ -501,5 +502,36 @@ mod tests {
         assert_eq!(l.kind, SystemKind::PlayStation);
         assert_eq!(l.title, "Game");
         assert_eq!(l.system.info().id, "psx");
+    }
+
+    #[test]
+    fn a_games_other_discs_come_with_it() {
+        let sheet = |bin: &str| format!("FILE \"{bin}\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n");
+        let files: std::collections::HashMap<String, Vec<u8>> = [
+            ("Game (Disc 1).cue".to_string(), sheet("Game (Disc 1).bin").into_bytes()),
+            ("Game (Disc 2).cue".into(), sheet("Game (Disc 2).bin").into_bytes()),
+            ("Game (Disc 1).bin".into(), vec![0; 2352 * 20]),
+            ("Game (Disc 2).bin".into(), vec![0; 2352 * 20]),
+            ("Discs/Game (Disc 1).cue".into(), sheet("Game (Disc 1).bin").into_bytes()),
+            ("Discs/Game (Disc 1).bin".into(), vec![0; 2352 * 20]),
+            ("Discs/Game (Disc 2).cue".into(), sheet("Game (Disc 2).bin").into_bytes()),
+            ("Discs/Game (Disc 2).bin".into(), vec![0; 2352 * 20]),
+        ]
+        .into();
+        let mut beside = |name: &str| -> std::io::Result<Box<dyn ReadSeek>> {
+            let data = files.get(name).ok_or(std::io::ErrorKind::NotFound)?;
+            Ok(Box::new(Cursor::new(data.clone())))
+        };
+        // Named "(Disc 2)": disc 1 beside it is found, and it starts on 2.
+        let open = |name: &str, beside: &mut Beside| load_disc(name, beside(name).unwrap(), beside).unwrap().system;
+        let l = open("Game (Disc 2).cue", &mut beside);
+        assert_eq!((l.discs(), l.current_disc()), (vec!["Disc 1".to_string(), "Disc 2".into()], 1));
+        // A playlist, its discs in a folder beside it.
+        let m3u = "# Game\nDiscs/Game (Disc 1).cue\nDiscs/Game (Disc 2).cue\n";
+        let l = load_disc("Game.m3u", Box::new(Cursor::new(m3u.as_bytes().to_vec())), &mut beside).unwrap();
+        assert_eq!((l.system.discs().len(), l.system.current_disc()), (2, 0));
+        // One disc alone is no set.
+        let mut lone = |_: &str| -> std::io::Result<Box<dyn ReadSeek>> { Ok(Box::new(Cursor::new(vec![0u8; 2352 * 20]))) };
+        assert!(load_disc("Game.cue", Box::new(Cursor::new(sheet("Game.bin").into_bytes())), &mut lone).unwrap().system.discs().is_empty());
     }
 }

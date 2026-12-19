@@ -298,7 +298,10 @@ in this step: the timing items above.
   each of five games (on OpenBIOS) and plays them back exactly; rewound
   118 frames, each plays the same buttons on to the same memory
 - [ ] Emulation moved off the UI thread, if the Retroid's frame times need it
-- [ ] Disc change from the pause menu
+- [x] Disc change from the pause menu (2026-12-18): sets from `.m3u`
+  playlists or `(Disc N)` names, one library entry each, Disc in the
+  pause menu opening the lid for a second; in save states. Not tried with
+  a real multi-disc game yet
 - [ ] **The game's own frame rate in the FPS counter**, as DuckStation's G
   beside its V: how often the game shows a new picture (a display-area
   change or a draw to the shown buffer), next to the emulated frames the

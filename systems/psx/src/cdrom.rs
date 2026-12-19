@@ -13,8 +13,11 @@
 //! played while XA is on) go to the sound chip at 44.1 kHz, through
 //! [`Cdrom::audio`].
 //!
-//! Not yet: the drive's own volume matrix, Play's position reports,
-//! `.sbi` subchannel data, and changing discs.
+//! Changing discs opens the lid ([`Cdrom::take`]) and closes it on the
+//! next ([`Cdrom::insert`]).
+//!
+//! Not yet: the drive's own volume matrix, Play's position reports, and
+//! `.sbi` subchannel data.
 
 use std::collections::VecDeque;
 use tessera_core::disc::{SECTOR_BYTES, msf, sector_at};
@@ -130,11 +133,18 @@ impl Cdrom {
         self.reading = false;
     }
 
-    /// Take the disc out.
+    /// Open the lid and take the disc out.
     pub fn take(&mut self) -> Option<Box<dyn Disc>> {
         self.stat = stat::SHELL_OPEN;
         self.reading = false;
+        self.playing = false;
         self.disc.take()
+    }
+
+    /// Put `disc` where the drive's is, changing nothing else: a save
+    /// state's drive gets back the disc it had. The one there comes out.
+    pub fn swap_disc(&mut self, disc: Option<Box<dyn Disc>>) -> Option<Box<dyn Disc>> {
+        std::mem::replace(&mut self.disc, disc)
     }
 
     /// Whether the interrupt line is up.
