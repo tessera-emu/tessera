@@ -54,8 +54,12 @@ fn main() {
     let mut sound = Vec::new();
     for frame in 0..frames {
         let mut input = InputState::default();
+        // Only presses under way: a later press of the same button mustn't
+        // let go of an earlier one.
         for &(at, button) in &presses {
-            input.set(button, (at..at + 6).contains(&frame));
+            if (at..at + 6).contains(&frame) {
+                input.set(button, true);
+            }
         }
         psx.bus.sio.set_input(&input);
         psx.run_frame();

@@ -207,8 +207,12 @@ in this step: the timing items above.
     in Tessera. Before that, headless: its logos, menus, Activision movie
     and attract-mode demo. Saving to its memory card isn't tried yet
   - Armored Core (Europe, 3D): its language menu, intro movie, title and
-    3D attract-mode demo. Start on the title still doesn't take: the pad
-    is read every frame with Start down, and nothing follows; to find
+    3D attract-mode demo. **Played** headless (2026-12-19): Start on the
+    title, Scenario Mode, New Game, a pilot's name, and the first mission,
+    on the Europe disc and the USA v1.1, and in the app on the Retroid
+    (the USA disc, on OpenBIOS, at 60 fps). Start had done nothing because
+    Sony's pad library resets the port between exchanges, and that reset
+    wiped the pad's state (fixed with the DualShock, 2026-12-18)
   - Army Men: Green Rogue (USA, 3D): its logos and story movie
   - Quake II (USA, 3D): its logos and opening movie
 
