@@ -285,15 +285,17 @@ in this step: the timing items above.
   CD-ROM's queues: 2.2 GB in 20 seconds. Now the big memories come first
   in a state, deltas compare states of different lengths over the part
   they share, and rewind keeps at most 128 MB: the app holds 277 MB
-- [x] **The app's 4× slowdown on the Retroid was a debug APK** (2026-12-18):
-  the 14 fps counted pictures drawn, and a debug build ran the game at
-  51 fps. A release APK runs Armored Core's intro movie at about 59 fps:
-  15.2 ms a frame emulating, 1.2 ms for rewind (3 ms before the state was
-  written into the last one's buffer). With so little to spare the app
-  catches up 4 frames per picture, so the movie shows about 18 pictures a
-  second; play is smooth. Judge speed on release builds only: headless on
-  the Retroid's fastest core, a debug build is 1.7× slower (54 against
-  90 fps over Armored Core's first 1,800 frames)
+- [x] **The app's "4× slowdown" on the Retroid wasn't one** (2026-12-18):
+  the counter's 14 fps (and its 66 ms frame time) counted pictures drawn,
+  not frames run, and Armored Core's intro movie draws few. The release
+  APK measured then ran the movie at about 59 fps: 15.2 ms a frame
+  emulating, 1.2 ms for rewind (3 ms before the state was written into the
+  last one's buffer). With so little to spare the app catches up 4 frames
+  per picture, so the movie shows about 18 pictures a second; play is
+  smooth. The counter now shows the game's own picture rate beside the
+  frame rate. Judge speed on release builds only: headless on the
+  Retroid's fastest core, a debug build is 1.7× slower (54 against 90 fps
+  over Armored Core's first 1,800 frames)
 - [x] The determinism test, with games (2026-12-18): the `replay`
   example, which now opens discs, records 1,800 frames of random play in
   each of five games (on OpenBIOS) and plays them back exactly; rewound
