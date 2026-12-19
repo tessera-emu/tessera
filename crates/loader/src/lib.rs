@@ -13,14 +13,16 @@ use std::fmt;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use tessera_core::{System, SystemInfo};
+use tessera_core::{DiscError, System, SystemInfo};
 
+pub mod disc;
 mod saves;
 mod sha1;
 mod systems;
+pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{GAME_BOY, GAME_BOY_COLOR, GameSystem, SYSTEMS, folder_key};
+pub use systems::{GAME_BOY, GAME_BOY_COLOR, GameSystem, PLAYSTATION, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -30,6 +32,7 @@ pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemKind {
     GameBoy,
+    PlayStation,
 }
 
 impl SystemKind {
@@ -37,15 +40,17 @@ impl SystemKind {
     pub fn links(self) -> bool {
         match self {
             SystemKind::GameBoy => true,
+            SystemKind::PlayStation => false,
         }
     }
 
-    pub const ALL: [SystemKind; 1] = [SystemKind::GameBoy];
+    pub const ALL: [SystemKind; 2] = [SystemKind::GameBoy, SystemKind::PlayStation];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).info(),
+            SystemKind::PlayStation => tessera_psx::INFO,
         }
     }
 
@@ -54,6 +59,7 @@ impl SystemKind {
     pub fn label(self) -> &'static str {
         match self {
             SystemKind::GameBoy => "Game Boy",
+            SystemKind::PlayStation => "PlayStation",
         }
     }
 
@@ -61,6 +67,7 @@ impl SystemKind {
     pub fn bios_files(self) -> &'static [tessera_core::BiosFile] {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).bios_files(),
+            SystemKind::PlayStation => tessera_psx::BIOS,
         }
     }
 
@@ -68,6 +75,7 @@ impl SystemKind {
     pub fn settings(self) -> &'static [tessera_core::SettingDef] {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).settings(),
+            SystemKind::PlayStation => &[],
         }
     }
 
@@ -76,7 +84,15 @@ impl SystemKind {
         match self {
             // .sgb = Super Game Boy-enhanced; plays as a regular Game Boy game.
             SystemKind::GameBoy => &["gb", "gbc", "sgb"],
+            // Its .bin files go by the .cue sheet that names them.
+            SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
         }
+    }
+
+    /// Whether its games are on discs, which are read in pieces and never
+    /// whole.
+    pub fn uses_discs(self) -> bool {
+        self == SystemKind::PlayStation
     }
 
     /// Identify a system from a file name's extension.
@@ -98,12 +114,23 @@ pub fn extensions() -> Vec<&'static str> {
     SystemKind::ALL.iter().flat_map(|k| k.extensions()).copied().chain(["zip"]).collect()
 }
 
-/// A title from a file name's stem, without No-Intro's and GoodTools' tags:
-/// "Aladdin (U) [S][!]" is "Aladdin".
+/// A title from a file name's stem, without No-Intro's, Redump's and
+/// GoodTools' tags: "Aladdin (U) [S][!]" is "Aladdin". A disc's number
+/// stays, so a game's discs tell apart: "Final Fantasy VII (USA) (Disc 2)"
+/// is "Final Fantasy VII (Disc 2)".
 pub fn clean_title(stem: &str) -> String {
     let cut = stem.find(['(', '[']).unwrap_or(stem.len());
     let t = stem[..cut].trim();
-    if t.is_empty() { stem.to_string() } else { t.to_string() }
+    if t.is_empty() {
+        return stem.to_string();
+    }
+    let disc = stem[cut..].split('(').map(|tag| tag.split(')').next().unwrap_or("").trim()).find(|tag| {
+        tag.strip_prefix("Disc ").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    });
+    match disc {
+        Some(disc) => format!("{t} ({disc})"),
+        None => t.to_string(),
+    }
 }
 
 #[derive(Debug)]
@@ -117,6 +144,12 @@ pub enum LoadError {
     Io(std::io::Error),
     /// The system rejected the ROM (bad header etc.).
     InvalidRom(Box<dyn std::error::Error + Send + Sync>),
+    /// The disc image couldn't be read.
+    Disc(DiscError),
+    /// A disc image of something that isn't a game Tessera knows.
+    NotAGameDisc { name: String },
+    /// A system whose games show in the library but don't run yet.
+    NotPlayableYet { system: &'static str },
 }
 
 impl fmt::Display for LoadError {
@@ -132,6 +165,9 @@ impl fmt::Display for LoadError {
             Self::Archive(e) => write!(f, "could not read archive: {e}"),
             Self::Io(e) => write!(f, "could not decompress: {e}"),
             Self::InvalidRom(e) => write!(f, "invalid ROM: {e}"),
+            Self::Disc(e) => write!(f, "{e}"),
+            Self::NotAGameDisc { name } => write!(f, "{name:?} isn't a disc of a game Tessera plays"),
+            Self::NotPlayableYet { system } => write!(f, "{system} games can't be played yet"),
         }
     }
 }
@@ -219,9 +255,15 @@ pub struct Identity {
     /// there is none.
     pub header_title: String,
     /// Hashes of the game itself (inside its zip, if any), as DAT files
-    /// list them.
-    pub crc32: u32,
-    pub sha1: [u8; 20],
+    /// list them. `None` for a disc, which isn't read whole.
+    pub crc32: Option<u32>,
+    pub sha1: Option<[u8; 20]>,
+    /// A disc's serial, as on its case (`SLUS-00594`); empty for a
+    /// cartridge or a disc that doesn't give one.
+    pub serial: String,
+    /// Where a disc was sold (`USA`, `Europe`, `Japan`), as it says;
+    /// empty if it doesn't, and for a cartridge.
+    pub region: &'static str,
 }
 
 /// Unpack and identify a game file, reading its header and hashing it.
@@ -234,6 +276,8 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             Some(h) => (&GAME_BOY, h.is_color().then_some(&GAME_BOY_COLOR), h.title),
             None => (&GAME_BOY, None, String::new()),
         },
+        // Discs aren't read whole: `identify_file`.
+        SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
     };
     Ok(Identity {
         kind,
@@ -241,8 +285,38 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         system,
         also,
         header_title,
-        crc32: crc32fast::hash(&file.data),
-        sha1: sha1::sha1(&file.data),
+        crc32: Some(crc32fast::hash(&file.data)),
+        sha1: Some(sha1::sha1(&file.data)),
+        serial: String::new(),
+        region: "",
+    })
+}
+
+/// [`identify`] a game file read in pieces: a disc image only as far as
+/// telling what's on it takes (a few sectors), a cartridge whole. A cue
+/// sheet's files are opened with `beside`.
+pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Identity, LoadError> {
+    if !disc::is_disc(name) {
+        let mut data = Vec::new();
+        // No cartridge or zip of one comes near this.
+        file.take(MAX_ENTRY_BYTES + 1).read_to_end(&mut data).map_err(LoadError::Io)?;
+        if data.len() as u64 > MAX_ENTRY_BYTES {
+            return Err(LoadError::EntryTooLarge { name: name.to_string(), size: data.len() as u64 });
+        }
+        return identify(name, data);
+    }
+    let mut d = disc::open(name, file, beside).map_err(LoadError::Disc)?;
+    let ps = disc::playstation(d.as_mut()).map_err(LoadError::Disc)?.ok_or_else(|| LoadError::NotAGameDisc { name: name.to_string() })?;
+    Ok(Identity {
+        kind: SystemKind::PlayStation,
+        file_name: name.to_string(),
+        system: &PLAYSTATION,
+        also: None,
+        header_title: String::new(),
+        crc32: None,
+        sha1: None,
+        serial: ps.serial,
+        region: ps.region,
     })
 }
 
@@ -267,6 +341,7 @@ pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError>
         let file = unpack(name, data)?;
         match SystemKind::from_file_name(&file.name) {
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
+            Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -287,6 +362,19 @@ fn file_title(name: &str) -> String {
     clean_title(&Path::new(name).file_stem().unwrap_or_default().to_string_lossy())
 }
 
+/// A disc game, ready to run: read a sector at a time from `file`, a cue
+/// sheet's files opened with `beside`, with the game's other discs
+/// ([`disc::open_set`]). Its save is its memory card.
+pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Loaded, LoadError> {
+    let set = disc::open_set(name, file, beside).map_err(LoadError::Disc)?;
+    Ok(Loaded {
+        system: Box::new(tessera_psx::PlayStation::with_discs(set.discs, set.names, set.first)),
+        kind: SystemKind::PlayStation,
+        title: file_title(name),
+        file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
+    })
+}
+
 /// Unpack, identify and build in one step.
 pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
     let file = unpack(name, data)?;
@@ -298,6 +386,8 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = gb.cartridge().map_or_else(String::new, |c| c.header.title.clone());
             (Box::new(gb), title)
         }
+        // Discs are read in pieces: `load_disc`.
+        SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
     Ok(Loaded { system, kind, title, file })
@@ -382,8 +472,8 @@ mod tests {
         // For both: a Game Boy game that plays in color.
         assert_eq!((plain.system.id, plain.also), ("gb", Some(&GAME_BOY_COLOR)));
         assert_eq!(plain.header_title, "COLORFUL");
-        assert_eq!(plain.crc32, crc32fast::hash(&rom));
-        assert_eq!(plain.sha1, sha1(&rom));
+        assert_eq!(plain.crc32, Some(crc32fast::hash(&rom)));
+        assert_eq!(plain.sha1, Some(sha1(&rom)));
         // Zipped, the hashes are the game's, not the zip's.
         let zipped = identify("Colorful.zip", make_zip(&[("Inside.gbc", &rom)])).unwrap();
         assert_eq!(zipped.file_name, "Inside.gbc");
@@ -399,5 +489,49 @@ mod tests {
         // A title ends at the first unprintable byte.
         assert_eq!(identify("Odd.gb", gb_rom(b"ODD\tTITLE")).unwrap().header_title, "ODD");
         assert!(matches!(identify("notes.zip", make_zip(&[("a.txt", b"hi")])), Err(LoadError::NoGameInArchive { .. })));
+    }
+
+    #[test]
+    fn a_disc_game_loads_without_being_read_whole() {
+        let sheet = "FILE \"Game.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n";
+        let mut beside = |name: &str| -> std::io::Result<Box<dyn ReadSeek>> {
+            assert_eq!(name, "Game.bin");
+            Ok(Box::new(Cursor::new(vec![0u8; 2352 * 20])))
+        };
+        let l = load_disc("Game (USA).cue", Box::new(Cursor::new(sheet.as_bytes().to_vec())), &mut beside).unwrap();
+        assert_eq!(l.kind, SystemKind::PlayStation);
+        assert_eq!(l.title, "Game");
+        assert_eq!(l.system.info().id, "psx");
+    }
+
+    #[test]
+    fn a_games_other_discs_come_with_it() {
+        let sheet = |bin: &str| format!("FILE \"{bin}\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n");
+        let files: std::collections::HashMap<String, Vec<u8>> = [
+            ("Game (Disc 1).cue".to_string(), sheet("Game (Disc 1).bin").into_bytes()),
+            ("Game (Disc 2).cue".into(), sheet("Game (Disc 2).bin").into_bytes()),
+            ("Game (Disc 1).bin".into(), vec![0; 2352 * 20]),
+            ("Game (Disc 2).bin".into(), vec![0; 2352 * 20]),
+            ("Discs/Game (Disc 1).cue".into(), sheet("Game (Disc 1).bin").into_bytes()),
+            ("Discs/Game (Disc 1).bin".into(), vec![0; 2352 * 20]),
+            ("Discs/Game (Disc 2).cue".into(), sheet("Game (Disc 2).bin").into_bytes()),
+            ("Discs/Game (Disc 2).bin".into(), vec![0; 2352 * 20]),
+        ]
+        .into();
+        let mut beside = |name: &str| -> std::io::Result<Box<dyn ReadSeek>> {
+            let data = files.get(name).ok_or(std::io::ErrorKind::NotFound)?;
+            Ok(Box::new(Cursor::new(data.clone())))
+        };
+        // Named "(Disc 2)": disc 1 beside it is found, and it starts on 2.
+        let open = |name: &str, beside: &mut Beside| load_disc(name, beside(name).unwrap(), beside).unwrap().system;
+        let l = open("Game (Disc 2).cue", &mut beside);
+        assert_eq!((l.discs(), l.current_disc()), (vec!["Disc 1".to_string(), "Disc 2".into()], 1));
+        // A playlist, its discs in a folder beside it.
+        let m3u = "# Game\nDiscs/Game (Disc 1).cue\nDiscs/Game (Disc 2).cue\n";
+        let l = load_disc("Game.m3u", Box::new(Cursor::new(m3u.as_bytes().to_vec())), &mut beside).unwrap();
+        assert_eq!((l.system.discs().len(), l.system.current_disc()), (2, 0));
+        // One disc alone is no set.
+        let mut lone = |_: &str| -> std::io::Result<Box<dyn ReadSeek>> { Ok(Box::new(Cursor::new(vec![0u8; 2352 * 20]))) };
+        assert!(load_disc("Game.cue", Box::new(Cursor::new(sheet("Game.bin").into_bytes())), &mut lone).unwrap().system.discs().is_empty());
     }
 }

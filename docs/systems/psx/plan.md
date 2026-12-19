@@ -28,7 +28,7 @@ most of them.
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | BIOS: the user's own, or a free one? | Support both. The user's `scph5501.bin` (and other regions') is preferred. [OpenBIOS](https://github.com/pcsx-redux/nugget/tree/main/openbios) (MIT) is bundled as the fallback, so games run with no setup. PCSX-Redux, Beetle PSX and SwanStation already ship it, and its list names two incompatible games (Azure Dreams and Wipeout, both US) |
-| 2 | JIT backend: Cranelift or dynasm-rs? | Decide by measuring both on one real code block (step 1). The README assumes Cranelift; [the research](../../research/heavy-systems.md) leans to dynasm-rs. Cranelift is one backend for both CPU types; dynasm-rs means writing x86-64 and ARM64 by hand |
+| 2 | JIT backend: Cranelift or dynasm-rs? | **Decided (2026-12-17): dynasm-rs, the one backend for every system that needs a JIT**, from the spike's numbers (step 1). Compiles 15 to 30 times faster and adds about 20 KB to the binary, against Cranelift's 5.3 MB on Windows and 2.1 MB on Android. The cost: our own register allocator and optimization passes on the shared IR, and one lowering each for x86-64 and ARM64, written once for all systems. Its instruction sets reach the heaviest systems (SSE to AVX2, ARMv8.4 with NEON) |
 | 3 | Where does executable memory live? The README says `jit` never touches the OS | Exempt `crates/jit` only. `systems/psx` stays OS-free |
 | 4 | Hardware renderer: wgpu or raw Vulkan? | wgpu. Tessera's own Vulkan device isn't available on macOS, and the PS1 doesn't need what wgpu lacks |
 | 5 | First disc formats | `.cue`/`.bin` and `.chd`, then `.m3u` for multi-disc games. No `.pbp` at first |
@@ -60,57 +60,284 @@ request or a few.
   systems keyed by id, the Open dialog's extensions from the loader, save
   transfer and `headless` no longer Game Boy only
 - [x] `Identity` without Game Boy fields (PR #74)
-- [ ] Random-access file reading in the loader (the library hashes whole files
-  today, and zip entries stop at 512 MiB), including Android's picked folders
-- [ ] `.cue`/`.bin` and `.chd` readers. The [`chd`](https://github.com/SnowflakePowered/chd-rs)
-  crate is pure Rust, BSD-3-Clause
-- [ ] Disc games identified by the serial in `SYSTEM.CNF`, not by hashing
+- [x] Random-access file reading in the loader and the library
+  (`GameFolders::open`), Android's picked folders included. Discs are read a
+  sector at a time; cartridges and zips are still read whole
+- [x] `.cue`/`.bin` and `.chd` readers (`crates/loader/src/disc`), behind the
+  `Disc` trait in `tessera-core`. The [`chd`](https://github.com/SnowflakePowered/chd-rs)
+  crate is pure Rust, BSD-3-Clause. Not yet: `.cue` tracks of
+  `MODE2/2336`, and CHD files that need a parent
+- [x] Disc games identified by the serial in `SYSTEM.CNF`, not by hashing;
+  the region from the license text in sector 4, else the serial's prefix.
+  `systems/psx` holds what the app knows before the core exists: the
+  buttons, the BIOS files and the frame rate
 
 **Done when:** a disc image shows in the library with its title and region,
-without being read whole.
+without being read whole. **Done** (2026-12-17): all 2,112 discs in a real
+library identified, none failing, in about 60 ms and 100 KB each; every
+sector of three of them read back with the right header. On the Retroid the
+same, through its picked folder. Starting one says PlayStation games can't
+be played yet.
 
 ### 1. CPU, GTE and the JIT spike
-- [ ] The interpreter and the GTE
-- [ ] `tools/fetch-psx-test-roms.sh`, pinned by SHA-256 like the Game Boy's
-- [ ] **Spike, the riskiest part, so it comes first:** allocate executable
+- [x] The interpreter (`crates/cpu/src/mips.rs`): load and branch delays,
+  a branch in a delay slot, exceptions and `RFE`, interrupts, COP0, and
+  COP2 handed to the system through `MipsBus`
+- [x] The GTE (`systems/psx/src/gte.rs`): every command, with the flag
+  register, the hardware's division table and its quirks. Unit tests only:
+  the single-step suite has no GTE tests after all
+- [x] `tools/fetch-psx-test-roms.sh`, pinned by SHA-256 like the Game Boy's
+  ([test ROMs](test-roms.md))
+- [x] **Spike, the riskiest part, so it comes first:** allocate executable
   memory, then emit, run and patch one block on macOS ARM64, Windows, Linux
   and the Retroid, with both backends. Compare compile time and speed.
-  macOS needs `MAP_JIT`, which doesn't appear in `cranelift-jit` 0.138.1's
-  own memory code, so expect to supply our own
+  Our own `ExecMemory` (`crates/jit/src/exec.rs`) does `MAP_JIT` on macOS,
+  `VirtualProtect` on Windows and `mprotect` elsewhere, never writable and
+  executable at once, and flushes ARM64's instruction cache by hand.
+  Cranelift was tested without `cranelift-jit`, its bytes put into
+  `ExecMemory`. `crates/jit/tests/spike.rs` checks compiled blocks against
+  the interpreter on 199 random blocks and links two blocks by patching
+  one; CI runs it on Linux (x86-64 and ARM64), Windows and macOS ARM64,
+  and it passes on the Retroid
+
+**Spike results** (`cargo run --release -p tessera-jit --example spike`):
+2,000 blocks of straight-line ALU code, 17.5 instructions on average.
+dynasm-rs keeps guest registers in memory (no register allocator);
+Cranelift keeps them in host registers.
+
+| | Compile a block | Host bytes per instruction | Run, per instruction | Against the interpreter |
+|---|---|---|---|---|
+| **Windows x86-64** (desktop) | | | | interpreter 10.5 ns |
+| dynasm-rs | 4.7 µs | 21.1 | 1.05 ns | 10× |
+| Cranelift | 144 µs | 13.8 | 0.70 ns | 15× |
+| Cranelift, optimizer off | 106 µs | 15.0 | 0.75 ns | 15× |
+| **Retroid Pocket 5** (Android, ARM64) | | | | interpreter 11.6 ns |
+| dynasm-rs | 9.5–10 µs | 18.3 | 1.15 ns | 10× |
+| Cranelift | 155 µs | 11.0 | 0.50–0.62 ns | 19–23× |
+
+So: Cranelift compiles 15 to 30 times slower and runs 1.5 to 2.3 times
+faster. At the PS1's 33.9 MHz both run the CPU in under 4% of a core, so
+code speed hardly matters here; compile time is what a player feels. A game
+loading new code from the disc can need hundreds of blocks at once, which
+is tens of milliseconds with Cranelift (200 blocks, 31 ms: two dropped
+frames) and a few with dynasm-rs (2 ms).
+
+What each adds to a release build (programs that compile one block, built
+with the app's release settings):
+
+| | Windows | Android |
+|---|---|---|
+| dynasm-rs | 20 KB | 17 KB |
+| Cranelift | 5.3 MB | 2.1 MB |
+
+Cranelift's faster code comes from keeping guest registers in host
+registers, which the dynasm-rs spike doesn't; a register allocator of our
+own closes most of that gap, as in Dolphin, PCSX2, DuckStation and
+dynarmic, which all emit code this way. With one backend for every system,
+size and compile time decided it (decision 2).
 
 **Done when:** the [r3000/GTE single-step tests](https://github.com/SingleStepTests/r3000)
 (MIT; generated from ares, so a floor, not proof) pass, and decision 2 is made.
+**Done** (2026-12-17): all 55,000 pass (the suite has no GTE tests after
+all), and decision 2 is made: dynasm-rs.
 
 ### 2. First picture
 - [ ] Bus, DMA, timers, interrupts
-- [ ] Software rasterizer, checked against the GPU programs in
-  [ps1-tests](https://github.com/JaCzekanski/ps1-tests) (MIT)
-- [ ] `.exe` loading, for tests and homebrew
+- [x] Software rasterizer (`systems/psx/src/gpu.rs`), checked against the
+  GPU programs in [ps1-tests](https://github.com/JaCzekanski/ps1-tests)
+  (MIT): 9 of the 11 with pictures from hardware match every pixel, the
+  other two but known differences ([test ROMs](test-roms.md)). GP0 and
+  GP1, VRAM transfers and copies, the CLUT cache, DMA to and from the GPU
+  (2026-12-18). Not yet: its timing, the texture cache and interlacing
+- [x] The picture on the TV (`Gpu::display`): the BIOS shows the Sony
+  logo, then waits for the CD-ROM in its event loop, which is step 3's.
+  `tessera-loader`'s `--example psx_picture` saves it (2026-12-18)
+- [x] `.exe` loading, for tests and homebrew: `Psx::boot_exe` runs the
+  BIOS to its shell, then the program; what it prints through the BIOS
+  (`putchar`, A(3Ch) and B(3Dh)) is kept in `Psx::tty`
+
+**First pass** (2026-12-17): `systems/psx/src/bus.rs` and `machine.rs`.
+The memory map, the interrupt controller, VBlank, timers counting CPU
+cycles, DMA finishing at once (OTC fills its table; the GPU's linked list
+is walked and dropped), and registers that only answer for the GPU,
+CD-ROM, sound and controller ports.
+`systems/psx/tests/bios.rs` runs each BIOS it finds until it hands over to
+its shell at 0x80030000: all 20 files in the library do (17 versions),
+in 0.1 s each. Still to do here:
+- [x] Timing (2026-12-18): the CPU counts cycles; reads cost what
+  ps1-tests' `cpu/access-time` measures on hardware, the BIOS and
+  expansion 1 by the memory control registers; the 4 KB instruction cache
+  (fills from the missed word, isolated stores clear it); `MFHI`/`MFLO`
+  wait for multiplies (6, 9 or 13 cycles) and divides (36); reading the
+  GTE or starting a command waits for the one before (psx-spx's cycle
+  counts); a GTE command about to run when an interrupt comes runs first.
+  `LWL`/`LWR` read only the bytes they need. Every read in `access-time`
+  is within half a cycle of hardware but one, and `timers` matches to 2
+  cycles ([test ROMs](test-roms.md)). The frame is 571,212 CPU cycles (the
+  GPU at the CPU's 11/7), so the frame rate is 59.29 Hz, not 59.83
+- [ ] A load's wait overlapping the independent instructions after it
+  (Mednafen's model): probably the 2 cycles `timers` is over
+- [ ] The write queue (four stores deep; reads in KSEG1 wait for it)
+- [ ] DMA that takes time, and DMA to and from the GPU, CD-ROM and SPU
+- [x] Timer sources: the dot clock, HBlank and the system clock / 8
+  (2026-12-18)
+- [ ] Timer sync modes
+- [x] `scph5000.bin` reaching 0x80030000 after 66,456 instructions,
+  where the others take 2.7 million, with a black picture: a bad copy of
+  the file. A good one (SHA-1 `ffa7f9a7…`) takes 2.7 million and shows the
+  logo (2026-12-18)
 
 **Done when:** OpenBIOS and a real BIOS reach their shell, headless.
+OpenBIOS does after 928,493 instructions, and every real BIOS tried
+(2026-12-18); OpenBIOS's picture stays black, as it draws no logo. Left
+in this step: the timing items above.
 
 ### 3. First game
-- [ ] CD-ROM, pad, memory card
-- [ ] A disc boots through the BIOS
+- [x] CD-ROM (`systems/psx/src/cdrom.rs`): the registers and FIFOs, the
+  commands a BIOS and games use, sectors at single and double speed, DMA.
+  Round-figure timing; XA sectors skipped, no CD audio (2026-12-18)
+- [x] Pad and memory card (`systems/psx/src/sio.rs`): a digital pad on
+  port 1, 128 KB cards that read, write and give their ID (2026-12-18)
+- [x] A disc boots through the BIOS: the PlayStation logo, then the game
+  (2026-12-18)
+- [ ] Gameplay. Headless, with buttons pressed by script
+  (`--example psx_picture`), on the four discs on the SD card:
+  - Blade (USA, 3D): **played in the app** on an M-series Mac with the
+    keyboard, at 60 fps (2026-12-18): the first PlayStation game played
+    in Tessera. Before that, headless: its logos, menus, Activision movie
+    and attract-mode demo. Saving to its memory card isn't tried yet
+  - Armored Core (Europe, 3D): its language menu, intro movie, title and
+    3D attract-mode demo. Start on the title still doesn't take: the pad
+    is read every frame with Start down, and nothing follows; to find
+  - Army Men: Green Rogue (USA, 3D): its logos and story movie
+  - Quake II (USA, 3D): its logos and opening movie
+
+  Found on the way: the CD-ROM's data FIFO keeps its bytes when a game
+  asks for data again (games read a sector in pieces) and empties when a
+  read starts; DMA ends after its transfer time, with the CPU waiting
+  through bursts and linked lists; enabling a DMA channel whose flag is
+  already up raises the interrupt (Quake II and Army Men were stuck
+  loading without it). Movies came with step 4's MDEC. No 2D game on the
+  card yet
+- [ ] Memory cards kept between runs (with the app, step 5)
 
 **Done when:** one 3D and one 2D game are playable, silent, and save to the card.
 
 ### 4. Sound and video
-- [ ] SPU with reverb, XA and CD audio, MDEC
+- [x] SPU (`systems/psx/src/spu.rs`): sound RAM and its transfers (FIFO
+  and DMA), 24 ADPCM voices with pitch, volume and ADSR, noise, pitch
+  modulation, end flags and the SPU interrupt (2026-12-18)
+- [x] XA audio and CD audio (`cdrom.rs`): XA sectors decoded (4- and
+  8-bit, mono and stereo, 37.8 and 18.9 kHz, the file/channel filter) and
+  Play's audio tracks, both to the SPU at 44.1 kHz (2026-12-18). Blade's
+  BIOS chime, intro, menu music and demo play, headless
+- [x] Reverb: psx-spx's algorithm at 22.05 kHz, in the work area from
+  mBASE, written only while it's on (2026-12-18). The BIOS chime has its
+  tail
+- [ ] Volume sweeps (a sweeping volume plays at full), Gaussian
+  interpolation (linear now), the capture buffers, the drive's volume
+  matrix
+- [x] MDEC (`systems/psx/src/mdec.rs`): quantization and scale tables,
+  run-length blocks through the IDCT, color (24- and 15-bit) and gray
+  (8- and 4-bit), in by DMA 0 and out by DMA 1, which waits for its
+  pixels. Armored Core's intro and Blade's Activision logo play
+  (2026-12-18)
+- [x] DICR: a byte written to the enables no longer clears pending
+  flags, which had stopped Blade's movie halfway through a frame
 
 **Done when:** intros play in sync, and music and effects sound right by ear.
 
 ### 5. In the app
-- [ ] Everything in [adding-a-system.md](../adding-a-system.md): library,
-  settings, icons, on-screen gamepad (needs L2/R2 and sticks), RetroArch saves
-- [ ] Save states, rewind and the determinism test. A state is about 3.6 MB
-  (RAM, VRAM, sound RAM), and today's rewind copies and compares a whole one
-  every two frames: measure it on the Retroid, and take them less often if needed
-- [ ] Emulation moved off the UI thread, if the Retroid's frame times need it
-- [ ] Disc change from the pause menu
-- [ ] **Measure the interpreter on the Retroid:** frame time, how it splits
-  between the CPU, GPU and sound, and battery draw. The split says how much a
-  JIT can save, since it only speeds up the CPU part
+- [x] Playing from the library, early (pulled forward from here, to judge
+  step 3): `tessera_psx::PlayStation` is the `System`, with the disc's
+  region's BIOS, the pad on port 1 and the memory card as the game's save
+  file. A disc opens a sector at a time, a cue sheet's files found beside
+  it, on Android too (2026-12-18)
+- [x] Bundle OpenBIOS, for players without a BIOS (2026-12-18): Libreboot
+  20241206's build (its SHA-512 checked), used when no BIOS is found. Its
+  boot animation waits for GPUSTAT bits 13 and 31 to tell the interlaced
+  fields apart, which they now do. Blade, Armored Core, Quake II and Army
+  Men start on it
+- [x] From [adding-a-system.md](../adding-a-system.md) (2026-12-18):
+  memory regions for cheats (main RAM, scratchpad); memory cards with a
+  header load (their last 128 KB); RetroArch's Beetle PSX, Beetle PSX HW
+  and PCSX-ReARMed saves convert ([saves](saves.md)); L2 and R2 on the
+  on-screen gamepad; the `headless` example runs discs
+- [x] The DualShock (2026-12-18): digital at the start, analog by its
+  Analog button (bindable; 3, Select + L3), the `analog` setting, or the
+  game's config commands, which can lock the mode; both sticks, L3 and R3
+- [x] The speed check in `crates/loader/tests/speed.rs` (2026-12-18): a
+  blank disc, so OpenBIOS plays its boot animation; 26 times the fixed
+  work a frame in a debug build (16 once the devices were ticked in
+  batches, limit 32)
+- [ ] Still from that list: sticks on the on-screen gamepad (to be
+  designed with the rest of the touch layout), and trying all of it on
+  Android. Rumble is in (2026-12-18): the motors as config command 0x4D
+  maps them
+- [x] Save states (`systems/psx/src/state.rs`): one field list per part,
+  so saving and loading can't drift apart; everything but the BIOS and the
+  disc. 3.7 MB, saved or loaded in under 1 ms on an M-series Mac. Saved
+  in Blade's movie and its demo, the next 300 frames' pictures and sound
+  come out the same after loading (2026-12-18)
+- [x] Rewind measured on the Retroid (2026-12-18): saving a state and its
+  delta take about 3 ms a frame, but during Armored Core's intro movie
+  every delta was a full copy, as the state's length changed with the
+  CD-ROM's queues: 2.2 GB in 20 seconds. Now the big memories come first
+  in a state, deltas compare states of different lengths over the part
+  they share, and rewind keeps at most 128 MB: the app holds 277 MB
+- [x] **The app's 4× slowdown on the Retroid was a debug APK** (2026-12-18):
+  the 14 fps counted pictures drawn, and a debug build ran the game at
+  51 fps. A release APK runs Armored Core's intro movie at about 59 fps:
+  15.2 ms a frame emulating, 1.2 ms for rewind (3 ms before the state was
+  written into the last one's buffer). With so little to spare the app
+  catches up 4 frames per picture, so the movie shows about 18 pictures a
+  second; play is smooth. Judge speed on release builds only: headless on
+  the Retroid's fastest core, a debug build is 1.7× slower (54 against
+  90 fps over Armored Core's first 1,800 frames)
+- [x] The determinism test, with games (2026-12-18): the `replay`
+  example, which now opens discs, records 1,800 frames of random play in
+  each of five games (on OpenBIOS) and plays them back exactly; rewound
+  118 frames, each plays the same buttons on to the same memory
+- [ ] Emulation moved off the UI thread, if the Retroid's frame times need
+  it. Not yet (2026-12-18): play holds 60 fps in a release build; only the
+  heaviest movies fall behind (15.2 ms of 16.7 emulating), and fewer device
+  ticks (below) would cure those first
+- [x] Disc change from the pause menu (2026-12-18): sets from `.m3u`
+  playlists or `(Disc N)` names, one library entry each, Disc in the
+  pause menu opening the lid for a second; in save states. Not tried with
+  a real multi-disc game yet
+- [x] **The game's own frame rate in the FPS counter** (2026-12-18), as
+  DuckStation's G beside its V: "59.3 fps · game 23", and a Game line in
+  the advanced panel. A new picture is the display moving to other VRAM, or
+  a draw, fill, copy or load where it's shown (a movie decoded straight
+  into it). Headless reports it too: Armored Core's intro movie shows about
+  30 a second, its opening averages 46 with the logos
+- [x] **Measure the interpreter on the Retroid** (2026-12-18): 007: The
+  World Is Not Enough in play, headless, release, on the fastest core
+  (2.84 GHz): 72 fps flat out, 33 of its own pictures a second.
+  simpleperf, 10 s twice, the same both times:
+
+  | Part | Share | What |
+  |---|---|---|
+  | CPU | 48% | `Psx::step` 25%, `fetch` 18%, memory 5% |
+  | Device ticks | 29% | `Bus::tick`: timers, DMA and IRQs, every instruction |
+  | CD-ROM | 8% | `Cdrom::tick`, also every instruction |
+  | Sound | 6% | `Spu::tick` |
+  | GPU | 8% | pixels 4%, the picture 2%, triangles 2% |
+  | GTE | under 1% | |
+
+  So a JIT can save at most about half; the other big half is ticking every
+  device after every instruction, which an event scheduler (each device
+  run only when something of its is due) would cut.
+  **Done in part** (2026-12-18): the devices are owed their cycles and
+  ticked every 64, or at once when the CPU reaches their registers
+  (`Bus::tick`, `catch_up`). 007 runs at 123 fps on the Retroid instead of
+  72 (and about 455 on an M-series Mac instead of 250); ticking is down to
+  about 4%, the CPU now 77%. ps1-tests, the BIOS boots, five games' picture
+  counts and their replays and rewinds come out as before. Power: running flat
+  out adds about 0.9 W to the 1.45 W the handheld draws over USB on the
+  library (its battery full, so the USB input is what it uses); at 60 fps
+  about 0.75 W. Battery draw unplugged is still to measure
 
 **Done when:** games play from the library on desktop and the Retroid.
 This is the first version worth releasing, with no JIT and at native resolution.

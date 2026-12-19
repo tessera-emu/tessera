@@ -27,6 +27,26 @@ impl GameFrom {
         }
         .context("reading the file")
     }
+
+    /// A disc game, read in pieces; a cue sheet's files are beside it.
+    pub fn load_disc(&self, st: &State, name: &str) -> Result<tessera_loader::Loaded> {
+        let loaded = match self {
+            GameFrom::Library(location) => {
+                let file = st.folders.open(location).context("opening the disc")?;
+                let mut beside = |other: &str| st.folders.open(&library::beside(location, other));
+                tessera_loader::load_disc(name, file, &mut beside)
+            }
+            GameFrom::File(path) => {
+                let open = |p: &Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
+                    Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
+                };
+                let dir = path.parent().unwrap_or(Path::new(""));
+                let mut beside = |other: &str| open(&dir.join(other));
+                tessera_loader::load_disc(name, open(path).context("opening the disc")?, &mut beside)
+            }
+        };
+        Ok(loaded?)
+    }
 }
 
 /// A game to play: its file's name, its title and system as the library
@@ -420,10 +440,11 @@ fn map(st: &mut State) {
         .filter(|(id, _)| held == Held::Pad(*id))
         .map(|(_, n)| n.clone())
         .collect();
-    let id = s.info().id;
-    st.link.mapper = Some(InputMapper::new(
-        &config.bindings_in(id, config.profile_for(id, &pad)),
-    ));
+    let info = s.info();
+    st.link.mapper = Some(InputMapper::new(&tessera_session::game_buttons_first(
+        config.bindings_in(info.id, config.profile_for(info.id, &pad)),
+        info.buttons,
+    )));
 }
 
 /// The pause menu's word for what the second player holds.

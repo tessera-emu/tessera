@@ -1,4 +1,4 @@
-//! Runs the Game Boy test-ROM suites headlessly (docs/gb-test-retain(|r| boots.get(r.model).is_some_and(|b| b.1.is_some()))oms.md).
+//! Runs the Game Boy test-ROM suites headlessly (docs/systems/gb/test-roms.md).
 //! Results are read from the CPU registers (Mooneye's ROMs leave 3 5 8 13
 //! 21 34 in B to L, or six 0x42 on failure), the serial port (Blargg's
 //! `cpu_instrs` and `instr_timing` print "Passed"), the signature block in

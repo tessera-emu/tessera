@@ -158,6 +158,8 @@ case "${1:-}" in
         "$here/licenses/docboy.txt"
       section "mGBA (Mozilla Public License 2.0): the MBC7's EEPROM and the TAMA5 cartridge are ported from it" \
         "$here/licenses/mgba.txt"
+      section "OpenBIOS (MIT License), from PCSX-Redux: the PlayStation's BIOS when the player has none" \
+        "$here/licenses/openbios.txt"
       glslang="$(source_of glslang-sys)"
       section "glslang (BSD-3-Clause and others, as listed), built into librashader" \
         "$glslang/native/glslang/LICENSE.txt"

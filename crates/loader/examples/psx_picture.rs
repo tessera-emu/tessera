@@ -1,0 +1,129 @@
+//! Start a PlayStation BIOS, with a disc in or not, and save what's on the
+//! TV after some frames as a PNG.
+//!
+//!   cargo run --release -p tessera-loader --example psx_picture -- <bios> <out.png> [frames] [disc] [presses]
+//!
+//! `presses` holds buttons down for 6 frames from the frames given:
+//! `900:South,1500:Start` presses Cross at frame 900 and Start at 1500.
+//! `out.png` may have `{}` in it for a picture every 100 frames.
+//! `TESSERA_WAV=<file>` saves the sound too.
+
+use std::fs::File;
+use std::io::BufReader;
+use std::path::Path;
+
+use tessera_core::{Button, Framebuffer, InputState};
+use tessera_loader::{ReadSeek, disc};
+use tessera_psx::machine::Psx;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [bios, out, rest @ ..] = &args[..] else {
+        eprintln!("usage: psx_picture <bios> <out.png> [frames] [disc]");
+        std::process::exit(2);
+    };
+    let frames: u32 = rest.first().map_or(600, |f| f.parse().expect("frames"));
+    let mut psx = Psx::new(&std::fs::read(bios).expect("bios")).expect("bios");
+    if let Some(path) = rest.get(1).map(Path::new) {
+        let open = |p: &Path| -> std::io::Result<Box<dyn ReadSeek>> {
+            Ok(Box::new(BufReader::new(File::open(p)?)))
+        };
+        let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let mut beside = |name: &str| open(&dir.join(name));
+        let name = path.file_name().unwrap().to_string_lossy();
+        let d = disc::open(&name, open(path).expect("disc"), &mut beside).expect("disc");
+        psx.bus.cdrom.insert(Some(d));
+        psx.bus.sio.insert_card(0, None);
+    }
+    let presses: Vec<(u32, Button)> = rest
+        .get(2)
+        .map(|p| {
+            p.split(',')
+                .map(|one| {
+                    let (frame, name) = one.split_once(':').expect("frame:Button");
+                    let button = BUTTONS
+                        .iter()
+                        .find(|b| format!("{b:?}") == name)
+                        .expect("button");
+                    (frame.parse().expect("frame"), *button)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut fb = Framebuffer::new(1, 1);
+    let mut sound = Vec::new();
+    for frame in 0..frames {
+        let mut input = InputState::default();
+        for &(at, button) in &presses {
+            input.set(button, (at..at + 6).contains(&frame));
+        }
+        psx.bus.sio.set_input(&input);
+        psx.run_frame();
+        sound.append(&mut psx.bus.spu.out);
+        if out.contains("{}") && frame % 100 == 99 {
+            save(
+                &mut psx,
+                &mut fb,
+                &out.replace("{}", &format!("{:05}", frame + 1)),
+            );
+        }
+    }
+    save(&mut psx, &mut fb, &out.replace("{}", "last"));
+    if let Some(wav) = std::env::var_os("TESSERA_WAV") {
+        write_wav(Path::new(&wav), &sound);
+    }
+    println!(
+        "{}x{} after {frames} frames, pc {:08x}",
+        fb.width, fb.height, psx.cpu.pc
+    );
+}
+
+const BUTTONS: [Button; 14] = [
+    Button::Up,
+    Button::Down,
+    Button::Left,
+    Button::Right,
+    Button::South,
+    Button::East,
+    Button::West,
+    Button::North,
+    Button::L1,
+    Button::R1,
+    Button::L2,
+    Button::R2,
+    Button::Start,
+    Button::Select,
+];
+
+fn save(psx: &mut Psx, fb: &mut Framebuffer, path: &str) {
+    psx.bus.gpu.display(fb);
+    let mut e = png::Encoder::new(File::create(path).expect("out"), fb.width, fb.height);
+    e.set_color(png::ColorType::Rgba);
+    e.write_header()
+        .unwrap()
+        .write_image_data(&fb.pixels)
+        .unwrap();
+}
+
+/// 16-bit stereo at 44.1 kHz.
+fn write_wav(path: &Path, samples: &[f32]) {
+    let data: Vec<u8> = samples
+        .iter()
+        .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect();
+    let mut w = Vec::new();
+    w.extend(b"RIFF");
+    w.extend((36 + data.len() as u32).to_le_bytes());
+    w.extend(b"WAVEfmt ");
+    w.extend(16u32.to_le_bytes());
+    w.extend(1u16.to_le_bytes());
+    w.extend(2u16.to_le_bytes());
+    w.extend(44_100u32.to_le_bytes());
+    w.extend((44_100u32 * 4).to_le_bytes());
+    w.extend(4u16.to_le_bytes());
+    w.extend(16u16.to_le_bytes());
+    w.extend(b"data");
+    w.extend((data.len() as u32).to_le_bytes());
+    w.extend(data);
+    std::fs::write(path, w).expect("wav");
+}

@@ -111,7 +111,8 @@ neither. Its size is the game's screen, 160 × 144 for the Game Boy.
 two words ("Super Mario Land" → "SM"), for a placeholder without a picture.
 `detail` is a line about the game where a screen has one (the TV home's
 "Saved to slot 2 just now" when its newest save slot is newer than its
-last start, else "Played 2 days ago"), else empty. `favorite` is true for a starred game. `played`
+last start, else "Played 2 days ago"; in the library's games, where a disc
+was sold, "USA", "Europe" or "Japan"), else empty. `favorite` is true for a starred game. `played`
 is when it was last played, for the list view: "Just now", "12 minutes
 ago", "Yesterday", "3 days ago", "Last week", "2 weeks ago", "4 months ago"
 (shorter units on 4:3: "12 min ago", "2 wk ago"), or "—" for never. If

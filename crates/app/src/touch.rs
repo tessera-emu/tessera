@@ -228,16 +228,22 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
         }
     }
 
-    // Shoulders along the top corners.
+    // Shoulders along the top corners; L2 and R2, where there are, beside
+    // them toward the middle.
     let (sh_w, sh_h) = (2.0 * u, 0.7 * u);
-    for (b, left) in [(Button::L1, true), (Button::R1, false)] {
+    for (b, left, inner) in [
+        (Button::L1, true, 0.0),
+        (Button::R1, false, 0.0),
+        (Button::L2, true, sh_w + 0.2 * u),
+        (Button::R2, false, sh_w + 0.2 * u),
+    ] {
         if has(b) {
             out.push(Control {
                 kind: Kind::Shoulder,
                 button: b,
                 hotkey: None,
                 label: label(b),
-                x: if left { 0.3 * u } else { w - 0.3 * u - sh_w },
+                x: if left { 0.3 * u + inner } else { w - 0.3 * u - sh_w - inner },
                 y: 0.3 * u,
                 width: sh_w,
                 height: sh_h,
@@ -483,6 +489,17 @@ mod tests {
         let (a, b) = (find(&c, Button::East), find(&c, Button::South));
         assert!(a.x > b.x && a.y < b.y);
         assert_eq!(a.label, "A");
+    }
+
+    #[test]
+    fn l2_and_r2_sit_beside_l1_and_r1() {
+        let ps1 = [(Button::South, "Cross"), (Button::L1, "L1"), (Button::R1, "R1"), (Button::L2, "L2"), (Button::R2, "R2")];
+        let c = layout(&ps1, (960.0, 540.0), (180.0, 0.0, 600.0, 540.0));
+        let (l1, l2) = (find(&c, Button::L1), find(&c, Button::L2));
+        let (r1, r2) = (find(&c, Button::R1), find(&c, Button::R2));
+        assert_eq!((l2.y, r2.y), (l1.y, r1.y), "on the same row");
+        assert!(l2.x >= l1.x + l1.width && r2.x + r2.width <= r1.x, "inside, not over them");
+        assert_eq!((l2.label.as_str(), r2.label.as_str()), ("L2", "R2"));
     }
 
     #[test]

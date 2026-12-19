@@ -1,15 +1,19 @@
 //! Check that games replay exactly: play each with random buttons, record
 //! it, and play the recording back twice in a new session, comparing the
-//! machine's memory, and every frame's picture and sound.
+//! machine's memory, and every frame's picture and sound. Then rewind: play
+//! on noting each frame's memory, rewind, and play the same buttons on
+//! from the frame it went back to, which must give the same memory.
 //!
 //!     cargo run --release -p tessera-session --example replay -- [--frames 3600] <file>...
+//!
+//! Discs run on the bundled OpenBIOS (there's no BIOS in its empty home).
 
 use std::path::Path;
 use std::time::Duration;
 
 use tessera_core::{Button, InputState};
 use tessera_platform::AudioOutput;
-use tessera_session::{Config, Movie, Paths, Recording, Session, recording::checksum};
+use tessera_session::{Action, Config, Movie, Paths, Recording, Session, recording::checksum};
 
 /// Sums up the sound it's given.
 struct Listen(u32);
@@ -29,8 +33,20 @@ impl AudioOutput for Listen {
 
 fn open(path: &Path, home: &Path) -> Result<Session, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let loaded = tessera_loader::load(&name, data).map_err(|e| e.to_string())?;
+    let loaded = if tessera_loader::disc::is_disc(&name) {
+        // A disc a sector at a time, a cue sheet's files beside it; without
+        // a BIOS in the empty home, the bundled OpenBIOS.
+        let open = |p: &Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
+            Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
+        };
+        let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        let mut beside = |n: &str| open(&dir.join(n));
+        tessera_loader::load_disc(&name, open(path).map_err(|e| e.to_string())?, &mut beside)
+    } else {
+        let data = std::fs::read(path).map_err(|e| e.to_string())?;
+        tessera_loader::load(&name, data)
+    }
+    .map_err(|e| e.to_string())?;
     Ok(Session::new(loaded, Paths::new(home, home), Config::default()))
 }
 
@@ -91,10 +107,58 @@ fn check(path: &Path, frames: u32) -> Result<String, String> {
         if runs[0] != runs[1] {
             return Err(format!("two playbacks differ (picture, sound): {runs:X?}"));
         }
-        Ok(format!("{} KB", size.div_ceil(1024)))
+        let back = rewind(path, &home)?;
+        Ok(format!("{} KB; rewound {back} frames", size.div_ceil(1024)))
     })();
     let _ = std::fs::remove_dir_all(&home);
     result
+}
+
+/// Random buttons, a new set every 8 frames, Start among them.
+fn random_inputs(n: usize) -> Vec<InputState> {
+    let mut seed = 7u32;
+    let mut input = InputState::default();
+    (0..n)
+        .map(|i| {
+            if i.is_multiple_of(8) {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                input = InputState::default();
+                for (b, button) in [Button::Up, Button::Down, Button::Left, Button::Right, Button::East, Button::South, Button::Start].into_iter().enumerate() {
+                    input.set(button, seed >> (10 + 2 * b) & 3 == 0);
+                }
+            }
+            input
+        })
+        .collect()
+}
+
+/// Play 1,500 frames noting each one's memory, rewind for 60 updates, find
+/// the frame that brought back, and play on from there with the same
+/// buttons: every frame's memory must match. How far back it went.
+fn rewind(path: &Path, home: &Path) -> Result<usize, String> {
+    let mut s = open(path, home)?;
+    let inputs = random_inputs(1500);
+    let mut audio = Listen(0);
+    let mut sums = Vec::new();
+    for input in &inputs {
+        step(&mut s, input, &mut audio);
+        sums.push(checksum(s.system()));
+    }
+    let frame = Duration::from_secs_f64(1.0 / s.info().frame_rate);
+    s.hotkey(Action::Rewind, true);
+    for _ in 0..60 {
+        s.update(frame, &InputState::default(), &mut audio);
+    }
+    s.hotkey(Action::Rewind, false);
+    let now = checksum(s.system());
+    let at = sums.iter().rposition(|&c| c == now).ok_or("rewind brought back no frame that was played")?;
+    for (i, input) in inputs.iter().enumerate().skip(at + 1) {
+        step(&mut s, input, &mut audio);
+        if checksum(s.system()) != sums[i] {
+            return Err(format!("memory differs {} frames after rewinding", i - at));
+        }
+    }
+    Ok(inputs.len() - 1 - at)
 }
 
 fn main() {

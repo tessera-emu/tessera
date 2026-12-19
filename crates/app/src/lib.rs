@@ -60,6 +60,7 @@ mod touch;
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource, Pad};
 pub use library::{DirFolders, FoundFile, GameFolders};
+pub use tessera_loader::ReadSeek;
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
 pub use tessera_loader::extensions as game_extensions;
@@ -177,6 +178,8 @@ enum MenuItem {
     Unplug,
     /// What the second player of a linked pair holds.
     SecondPlayer,
+    /// A game on several discs: the disc in the drive, stepped through.
+    Disc,
     Settings,
     TouchControls,
     WindowSize,
@@ -199,6 +202,7 @@ impl MenuItem {
             MenuItem::Link => "Link cable",
             MenuItem::Unplug => "Unplug the cable",
             MenuItem::SecondPlayer => "Second player",
+            MenuItem::Disc => "Disc",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
@@ -220,6 +224,7 @@ impl MenuItem {
             MenuItem::Recordings => "record",
             MenuItem::Link | MenuItem::Unplug => "link",
             MenuItem::SecondPlayer => "pad",
+            MenuItem::Disc => "load",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
             MenuItem::WindowSize
@@ -283,6 +288,11 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
         _ => {}
     }
+    // A game on several discs can change them, after the state items.
+    if st.session.as_ref().is_some_and(|s| !s.system().discs().is_empty()) {
+        let at = st.menu.iter().position(|&m| m == MenuItem::LoadState).map_or(1, |i| i + 1);
+        st.menu.insert(at, MenuItem::Disc);
+    }
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
@@ -309,6 +319,10 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
         },
         MenuItem::Recordings => recordings::menu_detail(st),
         MenuItem::SecondPlayer => link::held_name(st),
+        MenuItem::Disc => st.session.as_ref().map_or_else(String::new, |s| {
+            let discs = s.system().discs();
+            format!("{} of {}", s.system().current_disc() + 1, discs.len())
+        }),
         MenuItem::Fullscreen => on_off(st.config.window.fullscreen),
         MenuItem::Borderless => on_off(st.config.window.borderless),
         MenuItem::WindowSize => {
@@ -420,7 +434,9 @@ struct State {
     /// When each game was last played, and favorites.
     played: Played,
     /// When the FPS counter last measured, and the frame count then.
-    fps_since: Option<(Instant, u64)>,
+    /// When the counter last updated, with the frames run and the game's
+    /// pictures shown then.
+    fps_since: Option<(Instant, u64, Option<u64>)>,
     /// What the FPS counter gathers between updates.
     stats: stats::Stats,
     /// The time since the frame before and the display's rate, from the
@@ -2709,7 +2725,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 2] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -2719,6 +2735,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 2] = [
         "gbc",
         include_bytes!("../systems/consoles/gbc.svg"),
         include_bytes!("../systems/controllers/gbc.svg"),
+    ),
+    (
+        "psx",
+        include_bytes!("../systems/consoles/psx.svg"),
+        include_bytes!("../systems/controllers/psx.svg"),
     ),
 ];
 
@@ -3787,14 +3808,16 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
     };
     skin::set_if_changed(ui, "fast-forward", Value::Bool(s.fast_forwarding()));
     let frames = s.frames_run();
+    let pictures = s.system().game_frames();
     match st.fps_since {
-        Some((t0, f0)) if now.duration_since(t0) >= FPS_INTERVAL => {
+        Some((t0, f0, p0)) if now.duration_since(t0) >= FPS_INTERVAL => {
             let secs = now.duration_since(t0).as_secs_f64();
             let info = s.info();
             let fb = s.framebuffer();
             let rate = st.audio.sample_rate().max(1);
             let facts = stats::Facts {
                 fps: frames.saturating_sub(f0) as f64 / secs,
+                game_fps: pictures.zip(p0).map(|(p, p0)| p.saturating_sub(p0) as f64 / secs),
                 native: info.frame_rate,
                 fast_forward: s.fast_forwarding(),
                 rewinding: s.rewinding(),
@@ -3815,12 +3838,12 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
                 .map(|(label, value)| skin::stat_line(label, value))
                 .collect();
             skin::set(ui, "stats-detail", skin::model(lines));
-            st.fps_since = Some((now, frames));
+            st.fps_since = Some((now, frames, pictures));
         }
         Some(_) => {}
         None => {
             st.stats.reset();
-            st.fps_since = Some((now, frames));
+            st.fps_since = Some((now, frames, pictures));
         }
     }
 }
@@ -3950,6 +3973,9 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Picture => {
                 step_picture(st, ui, a == NavAction::Right)
             }
+            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Disc => {
+                step_disc(st, ui, a == NavAction::Right)
+            }
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::SecondPlayer => {
                 link::step_held(st, a == NavAction::Right);
                 set_menu(st, ui);
@@ -3999,6 +4025,7 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                 }
                 MenuItem::WindowSize => step_window_size(st, ui, true),
                 MenuItem::Picture => step_picture(st, ui, true),
+                MenuItem::Disc => step_disc(st, ui, true),
                 MenuItem::Fullscreen => {
                     toggle_fullscreen(st, ui);
                     set_menu(st, ui);
@@ -4063,7 +4090,7 @@ fn window_sizes(st: &State, ui: &ComponentInstance) -> Vec<(u32, u32)> {
         return Vec::new();
     };
     let fb = s.framebuffer();
-    let width = (fb.width as f32 * s.info().pixel_aspect).round() as u32;
+    let width = (fb.width as f32 * s.system().pixel_aspect()).round() as u32;
     let monitor = st.window.as_ref().and_then(|w| w.monitor_size(ui.window()));
     window_presets((width, fb.height), monitor, st.config.window.borderless)
 }
@@ -4082,6 +4109,19 @@ fn window_scale(st: &State, ui: &ComponentInstance) -> Option<u32> {
 }
 
 /// The pause menu's Picture: step the scaling, as Settings › Video does.
+/// The next disc in (or the one before), wrapping around: the lid opens,
+/// and closes on it a second into the game.
+fn step_disc(st: &mut State, ui: &ComponentInstance, forward: bool) {
+    if let Some(s) = st.session.as_mut() {
+        let n = s.system().discs().len();
+        if n > 1 {
+            let i = (s.system().current_disc() + if forward { 1 } else { n - 1 }) % n;
+            s.change_disc(i);
+            set_menu(st, ui);
+        }
+    }
+}
+
 fn step_picture(st: &mut State, ui: &ComponentInstance, forward: bool) {
     if let Some(entry) = settings::by_key("scaling") {
         change_setting(st, ui, entry, forward);
@@ -4918,7 +4958,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::AddGames => (
             "Add a game folder".into(),
             String::new(),
-            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios.".into(),
+            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios, or in a BIOS folder picked here.".into(),
         ),
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
@@ -5590,11 +5630,15 @@ fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (Strin
                      button the controller's, and the other stays. X or Delete puts back the \
                      default. For {system} games, in the {profile} profile."
                 ),
-                None => format!(
-                    "{} Press A, then the buttons to use, or two together for a combo. X puts \
-                     back the default.",
-                    bindings::hotkey_help(row.action)
-                ),
+                None => {
+                    let taken = bindings::taken_note(&st.config, row.action);
+                    format!(
+                        "{}{}{taken} Press A, then the buttons to use, or two together for a \
+                         combo. X puts back the default.",
+                        bindings::hotkey_help(row.action),
+                        if taken.is_empty() { "" } else { " " },
+                    )
+                }
             };
             (value, false, help)
         }
@@ -6569,10 +6613,13 @@ fn bindings_changed(st: &mut State) {
 fn rebuild_mapper(st: &mut State) {
     let (bindings, profile) = match &st.session {
         Some(s) => {
-            let id = s.info().id;
-            let profile = st.config.profile_for(id, &st.controllers);
+            let info = s.info();
+            let profile = st.config.profile_for(info.id, &st.controllers);
             (
-                st.config.bindings_in(id, profile),
+                tessera_session::game_buttons_first(
+                    st.config.bindings_in(info.id, profile),
+                    info.buttons,
+                ),
                 profile.map(str::to_string),
             )
         }
@@ -6854,7 +6901,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
                 e.in_color(),
                 thumb,
                 &monogram(&e.title),
-                "",
+                e.region(),
                 st.played.is_favorite(&stem),
                 &played_when(st.played.last_played(&stem), now, short),
             )
@@ -6958,10 +7005,15 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
 
 /// Start a game (its system "" if unknown) in place of any running.
 fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
-    let data = game.from.read(st);
     let link::Game { name, title, system, .. } = &game;
     let (name, title, system) = (name.as_str(), title.as_str(), system.as_str());
-    let loaded = match data.and_then(|d| Ok(tessera_loader::load(name, d)?)) {
+    // A disc is read in pieces, never whole.
+    let loaded = if SystemKind::from_file_name(name).is_some_and(SystemKind::uses_discs) {
+        game.from.load_disc(st, name)
+    } else {
+        game.from.read(st).and_then(|d| Ok(tessera_loader::load(name, d)?))
+    };
+    let loaded = match loaded {
         Ok(l) => l,
         Err(e) => {
             log::error!("could not start {name}: {e:#}");
@@ -6969,11 +7021,18 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
             return;
         }
     };
+    let stem = tessera_session::storage::GameFiles::new(&loaded.file.name).stem;
+    let session = Session::new(loaded, st.paths.clone(), st.config.clone());
+    // Not started, rather than a black screen: Folders says where firmware
+    // goes. Nothing of the session is kept.
+    if let Some(what) = session.missing_firmware() {
+        log::warn!("not starting {name}: it needs {what}");
+        toast(st, format!("{title} needs {what} (see Folders in Settings)"));
+        return;
+    }
     players::count_time(st, false);
     // Named as its saves are: after the game inside its zip, if any.
-    st.played
-        .started(&tessera_session::storage::GameFiles::new(&loaded.file.name).stem);
-    let session = Session::new(loaded, st.paths.clone(), st.config.clone());
+    st.played.started(&stem);
     log::info!(
         "playing {:?} on {} @ {:.4} fps",
         session.title(),
@@ -7050,10 +7109,13 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         (size.width, size.height),
         st.crt,
         st.config.video.scaling,
+        // Without aspect correction, only the console's own pixel shape
+        // goes: a picture whose shape is set by its size (the
+        // PlayStation's 4:3) keeps it.
         if st.config.video.aspect_correction {
-            session.info().pixel_aspect
+            session.system().pixel_aspect()
         } else {
-            1.0
+            session.system().pixel_aspect() / session.info().pixel_aspect
         },
     ) {
         st.stats.picture(p.w, p.h);

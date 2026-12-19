@@ -1,11 +1,19 @@
 [package]
 name = "tessera-jit"
-description = "Shared IR and Cranelift-based dynamic recompiler (placeholder)"
+description = "Shared IR and dynamic recompiler: executable memory, and dynasm-rs for x86-64 and ARM64"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# cranelift-codegen / cranelift-frontend / cranelift-jit will be added
-# once the first JIT-backed system (PS1) begins.
+dynasmrt = "5.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Memory", "Win32_System_Diagnostics_Debug", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tessera-cpu.workspace = true

@@ -307,6 +307,12 @@ impl Session {
         }
     }
 
+    /// What the game can't start without and doesn't have, if anything
+    /// ([`System::missing_firmware`]): a session to drop, not to play.
+    pub fn missing_firmware(&self) -> Option<&'static str> {
+        self.system.missing_firmware()
+    }
+
     /// Notices raised since the last call.
     pub fn take_notices(&mut self) -> Vec<Notice> {
         std::mem::take(&mut self.notices)
@@ -438,7 +444,7 @@ impl Session {
         self.frames_since_rewind += 1;
         if self.frames_since_rewind >= self.config.emulation.rewind_interval.max(1) {
             self.frames_since_rewind = 0;
-            let mut w = StateWriter::new();
+            let mut w = StateWriter::reusing(self.rewind.take_spare());
             self.system.save_state(&mut w);
             self.rewind.push(w.into_bytes());
         }
@@ -537,6 +543,17 @@ impl Session {
         }
         self.rewinding = on;
         self.pacer.reset();
+    }
+
+    /// Put in disc `i` of a game on several discs ([`System::discs`]).
+    pub fn change_disc(&mut self, i: usize) {
+        if self.movie_blocks("change discs") {
+            return;
+        }
+        match self.system.change_disc(i) {
+            Ok(()) => self.notify(format!("{} in", self.system.discs().get(i).map_or("Disc", String::as_str))),
+            Err(e) => self.notify(e),
+        }
     }
 
     pub fn reset(&mut self) {
@@ -1064,13 +1081,19 @@ pub fn find_bios(bios: &tessera_core::BiosFile, system_id: &str, roots: &[PathBu
 }
 
 /// The firmware folders a session searches: the config's, then Tessera's own,
-/// then a `bios` folder in a game folder, where ES-DE has it beside the
-/// systems'.
+/// then for each game folder a `bios` folder in it, where ES-DE has it beside
+/// the systems', or beside it, as handhelds' cards have `ROMs` and `BIOS`
+/// side by side; or the game folder itself, if it's named so.
 pub fn bios_roots(config: &Config, paths: &Paths) -> Vec<PathBuf> {
     let mut roots = config.paths.bios.clone();
     roots.push(paths.bios.clone());
     let names = ["bios", "BIOS", "Bios"];
-    roots.extend(config.paths.roms.iter().filter_map(|r| names.iter().map(|n| r.join(n)).find(|p| p.is_dir())));
+    let named = |dir: &Path| names.iter().map(|n| dir.join(n)).find(|p| p.is_dir());
+    for r in &config.paths.roms {
+        let is_bios = r.file_name().is_some_and(|n| names.iter().any(|b| n.eq_ignore_ascii_case(b)));
+        let found = [is_bios.then(|| r.clone()), named(r), r.parent().and_then(named)];
+        roots.extend(found.into_iter().flatten().filter(|p| !roots.contains(p)).collect::<Vec<_>>());
+    }
     roots
 }
 

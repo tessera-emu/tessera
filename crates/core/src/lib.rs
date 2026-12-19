@@ -11,6 +11,7 @@
 
 pub mod bus;
 pub mod cheats;
+pub mod disc;
 pub mod input;
 pub mod memory;
 pub mod retroarch;
@@ -21,6 +22,7 @@ pub mod video;
 
 pub use bus::Bus;
 pub use cheats::{CheatFormat, RamPatch};
+pub use disc::{Disc, DiscError, Track, TrackKind};
 pub use input::{Button, InputState};
 pub use memory::MemoryRegion;
 pub use retroarch::CoreSave;
@@ -41,7 +43,9 @@ pub struct SystemInfo {
     pub frame_rate: f64,
     /// Rate of the interleaved stereo samples produced by [`System::drain_audio`].
     pub audio_sample_rate: u32,
-    /// Width ÷ height of one emulated pixel on the original display.
+    /// Width ÷ height of one emulated pixel on the original display, as
+    /// the aspect-correction setting applies it (1.0: square, or a system
+    /// whose shape [`System::pixel_aspect`] gives frame by frame).
     pub pixel_aspect: f32,
     /// The abstract buttons this system uses, with the label printed on the
     /// original controller. Drives input-mapping UIs.
@@ -63,6 +67,14 @@ pub trait System {
 
     /// The most recently completed frame.
     fn framebuffer(&self) -> &Framebuffer;
+
+    /// Width ÷ height of the frame's pixels as shown, aspect correction
+    /// included. A system whose picture's size changes (the PlayStation's
+    /// is always 4:3 on the TV, 256 to 640 pixels wide) works it out from
+    /// the frame.
+    fn pixel_aspect(&self) -> f32 {
+        self.info().pixel_aspect
+    }
 
     /// Move all audio generated since the last call into `out` as
     /// interleaved stereo `f32` samples in `[-1.0, 1.0]`.
@@ -190,11 +202,45 @@ pub trait System {
         Err(format!("{file_name} is not a firmware file for this system"))
     }
 
+    /// What the game can't start without and doesn't have, said for its
+    /// player ("a PlayStation BIOS"); `None` when it can start. Asked once
+    /// the firmware found is loaded.
+    fn missing_firmware(&self) -> Option<&'static str> {
+        None
+    }
+
     // ----- feedback -----------------------------------------------------------
+
+    /// How many new pictures the game has shown so far, for a system whose
+    /// games draw at their own rate (a PlayStation game at 30 or 20 a
+    /// second while the console runs at 60): the FPS counter's "game".
+    /// `None` where every frame is a new picture.
+    fn game_frames(&self) -> Option<u64> {
+        None
+    }
 
     /// Controller rumble strength over the last frame, 0.0 to 1.0.
     fn rumble(&self) -> f32 {
         0.0
+    }
+
+    // ----- discs -------------------------------------------------------------
+
+    /// A game on several discs: their names, for the player (`Disc 2`).
+    /// Empty for one disc or a cartridge.
+    fn discs(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Which of [`System::discs`] is in the drive.
+    fn current_disc(&self) -> usize {
+        0
+    }
+
+    /// Put disc `i` of [`System::discs`] in, as the player would: the
+    /// lid opens, and closes on it a moment later.
+    fn change_disc(&mut self, _i: usize) -> Result<(), String> {
+        Err("this game has one disc".into())
     }
 }
 

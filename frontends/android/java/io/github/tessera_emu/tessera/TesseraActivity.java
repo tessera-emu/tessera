@@ -233,10 +233,27 @@ public class TesseraActivity extends NativeActivity {
         for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
             Uri tree = p.getUri();
             if (p.isReadPermission() && DocumentsContract.isTreeUri(tree)) {
-                walk(tree, DocumentsContract.getTreeDocumentId(tree), "", depth, depth, seen, skipped, named, out);
+                String root = DocumentsContract.getTreeDocumentId(tree);
+                // A folder picked that is a BIOS folder (a handheld's card
+                // has one beside ROMs): what's in it is firmware.
+                String folder = folderKey(displayName(tree, root)).equals("bios") ? "bios" : "";
+                walk(tree, root, folder, depth, depth, seen, skipped, named, out);
             }
         }
         return out.toString();
+    }
+
+    /** A document's name, or "" if it can't be had. */
+    private String displayName(Uri tree, String id) {
+        Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+        try (Cursor c = getContentResolver().query(doc, new String[] {Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                return c.getString(0);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "cannot name " + doc + ": " + e);
+        }
+        return "";
     }
 
     /** List `dir`, in `folder` as listFiles has it, and `depth` more levels

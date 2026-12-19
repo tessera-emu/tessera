@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
 use tessera_core::SystemInfo;
-use tessera_session::{Action, Config, default_bindings};
+use tessera_loader::SystemKind;
+use tessera_session::{Action, Config, default_bindings, game_buttons_first};
 
 /// How long a capture waits for the first press before giving up.
 pub const CAPTURE_WAIT: Duration = Duration::from_secs(5);
@@ -87,6 +88,37 @@ pub fn hotkey_help(action: Action) -> &'static str {
         Action::Fullscreen => "Switches the window to fullscreen and back.",
         _ => "",
     }
+}
+
+/// Where a hotkey's key or button is a system's own button instead, for
+/// its help: "On Sony PlayStation, the controller's L2 is the game's L2
+/// instead."
+pub fn taken_note(config: &Config, action: Action) -> String {
+    let name = action.name();
+    let mut notes = Vec::new();
+    for kind in SystemKind::ALL {
+        let info = kind.info();
+        let all = config.bindings_for_system(info.id);
+        let kept = game_buttons_first(all.clone(), info.buttons);
+        for code in all.get(name).into_iter().flatten() {
+            if kept.get(name).is_some_and(|k| k.contains(code)) {
+                continue;
+            }
+            let label = info.buttons.iter().find_map(|(b, label)| {
+                let a = Action::ALL.into_iter().find(|a| a.button() == Some(*b))?;
+                all.get(a.name())?.contains(code).then_some(*label)
+            });
+            if let Some(label) = label {
+                let code = describe_code(code);
+                let code = match code.strip_prefix("Pad ") {
+                    Some(button) => format!("the controller's {button}"),
+                    None => code,
+                };
+                notes.push(format!("On {}, {code} is the game's {label} instead.", info.name));
+            }
+        }
+    }
+    notes.join(" ")
 }
 
 /// Bindings as the user reads them: "Z · Pad South", or "None".
@@ -382,6 +414,16 @@ mod tests {
         id: "gb",
         profile: None,
     };
+
+    #[test]
+    fn hotkeys_say_where_a_system_takes_their_button() {
+        let c = Config::default();
+        assert_eq!(
+            taken_note(&c, Action::Rewind),
+            "On Sony PlayStation, the controller's L2 is the game's L2 instead."
+        );
+        assert_eq!(taken_note(&c, Action::SaveState), "");
+    }
 
     #[test]
     fn describes_keys_buttons_and_combos() {

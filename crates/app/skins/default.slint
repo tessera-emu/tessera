@@ -365,8 +365,8 @@ component GameCard inherits Card {
 }
 
 // A game in the list: its thumbnail, the title (starred if a favorite),
-// its system (not inside a system, where they're all the same) and when it
-// was last played.
+// where a disc was sold (`detail`), its system (not inside a system, where
+// they're all the same) and when it was last played.
 component GameRow inherits Card {
     in property <Game> game;
     in property <bool> purple;
@@ -410,6 +410,13 @@ component GameRow inherits Card {
                 vertical-alignment: center;
             }
             if game.favorite : Icon { name: "star"; size: 14px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
+            if game.detail != "" : Text {
+                horizontal-stretch: 0;
+                text: game.detail;
+                color: root.muted;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
             Rectangle { horizontal-stretch: 1; }
         }
         // A column of its own, so GB and GBC line up.
@@ -3141,8 +3148,9 @@ export component App inherits Window {
         // Over anything a skin built on this one adds.
         z: 10;
         x: parent.width - self.width - 24px;
-        // Under the recording's words, when they're up.
-        y: screen == 1 && movie != "" ? 60px : 24px;
+        // Under the recording's words, when they're up, and under the
+        // pause menu's "Paused".
+        y: screen == 1 && movie != "" ? 60px : screen == 2 && slot-action == "" && !touch-arranging ? 24px + 40px + 8px : 24px;
         width: 280px;
         height: self.preferred-height;
         spacing: 8px;
