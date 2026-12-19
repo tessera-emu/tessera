@@ -445,11 +445,102 @@ timing items above are done (2026-12-19).
 This is the first version worth releasing, with no JIT and at native resolution.
 
 ### 6. JIT
-- [ ] Block cache, with invalidation when code memory is written
-- [ ] Guest registers kept in host registers; cycles counted per block
-- [ ] A lockstep mode that runs the interpreter beside it and stops at the
-  first difference
+
+**Where it starts (2026-12-19).** The interpreter on the Retroid (cores 4
+to 7, 3,600 frames from power-on, `headless`): 007 The World Is Not Enough
+140 fps, Spyro the Dragon 113, Armored Core 132. In Spyro's profile the CPU
+takes about 62% of the time (`Psx::step` 32%, `Bus::fetch` 23%, loads and
+stores the rest), the GPU about 15%, and `Bus::advance` 13.6% (it was about
+4% before the timers' sync modes; worth its own look, apart from the JIT).
+So a CPU that cost nothing would make the whole about 2.6 times faster, and
+a JIT four times the interpreter's speed about 1.9 times.
+
+**Design.**
+- **Where the code lives.** All of it in `crates/jit`: the IR, the MIPS
+  front end (`jit::mips`), the x86-64 and ARM64 lowerings and the block
+  cache. `tessera-cpu` stays the interpreter, unchanged, and the JIT works
+  on the interpreter's own `Cpu`, so either can run any instruction.
+  `systems/psx` holds a `Jit` and calls it in place of `Cpu::step`, with no
+  `unsafe`. Compiled code reaches the bus through `extern "C"` functions
+  generic over the bus, so each system gets its own, with no dynamic calls.
+  The bus implements a small trait (`JitBus`) for what the JIT asks of it:
+  the cycles until the devices are next paid, an instruction cache line,
+  and paying an instruction's cycles (`Bus::tick`).
+- **Identical results.** The interpreter is the reference: the JIT does
+  what it would, cycle for cycle, and hands it whatever is hard:
+  - A block starts only with no load or branch in flight and no interrupt
+    waiting, at an address the instruction cache serves (RAM through KUSEG
+    or KSEG0, the cache on). The BIOS running from ROM through KSEG1, and
+    anything uncached, stays on the interpreter.
+  - A block ends after a jump or branch and its delay slot, a `SYSCALL`,
+    `BREAK`, `RFE` or move to coprocessor 0, or before an instruction it
+    doesn't compile. It doesn't run on past the BIOS's call addresses (A0h,
+    B0h, C0h), where the console catches what programs print.
+  - **The instruction cache, checked as the CPU would read it.** For each
+    cache line a block covers, it checks at run time the line's tag, its
+    valid bits and its words against the ones compiled. That is what the
+    CPU would fetch, so self-modifying code needs no tracking of writes:
+    the cache decides, as on hardware. When a check fails, the block stops
+    there and the interpreter runs the instruction, which fills the line. A
+    block whose words have changed is compiled again.
+  - **Device time.** The bus pays the devices in batches of 64 cycles, and
+    the interrupt lines change only then or at an I/O access. A block is
+    given the cycles left before the next batch. A stretch of instructions
+    of fixed cost is checked once, at its start; one that doesn't fit runs
+    on the interpreter. Each load and store is a call that does what the
+    interpreter does around it (pay the cycles so far, access, add what it
+    cost) and says whether to stop: when the devices were paid, or the
+    access was I/O.
+  - Load delay slots are worked out while compiling; a load still landing
+    at the end is left in `Cpu::load`, as the interpreter leaves it.
+  - An instruction that may raise an exception (overflow, a misaligned or
+    kernel address from user mode) stops the block before it if it would,
+    and the interpreter takes the exception.
+  - Multiply and divide set `hilo_ready` from the cycle count, kept current
+    where it is needed; `MFHI` and `MFLO` wait for it. GTE moves and
+    commands are calls.
+- **Lockstep.** Two consoles from the same BIOS and disc, one on the JIT
+  and one on the interpreter: after each block the interpreter runs to the
+  same point, and the CPUs are compared (registers, PC, delays, coprocessor
+  0, cycles), RAM every frame. It stops at the first difference and names
+  the block. In `crates/jit`, random blocks over a flat memory are checked
+  against the interpreter the same way.
+- **Speed, step by step**, measured after each: first, guest registers kept
+  in `Cpu` and every access a call; then RAM and scratchpad accesses inline
+  when nothing waits on them, blocks linked to each other, and guest
+  registers in host registers (an allocator over the IR, shared with later
+  systems).
+- x86-64 first, checked in lockstep on desktop; then ARM64 for the Retroid.
+
+- [x] The MIPS front end and the IR; x86-64 lowering; the block cache
+  (`crates/jit/src/{ir,mips,x64}.rs`). On by `TESSERA_PSX_JIT` for now,
+  in the app, `headless`, `psx_picture` and the ps1-tests
+- [x] Lockstep against the interpreter, random blocks and real games:
+  `crates/jit/tests/mips_lockstep.rs` (200 random programs in CI,
+  `TESSERA_JIT_SEEDS` for more) and the `psx_lockstep` example
+- [ ] ARM64 lowering
+- [ ] Inline RAM accesses, block linking, guest registers in host registers
 - [ ] A setting to turn it off
+
+**First version (2026-12-19): identical, not yet faster.** Six games
+(Spyro, 007 The World Is Not Enough, Armored Core, Gran Turismo, Final
+Fantasy VII, Crash Bandicoot) ran 1,800 frames each in lockstep: the CPUs
+the same after every block, about 330 million of them, and RAM and VRAM
+every frame. The ps1-tests pass on it, their timing tests included, and
+20,000 random programs match the interpreter's bus accesses to the cycle.
+On desktop it's about 15% faster than the interpreter overall (Spyro,
+1,500 frames: 6.1 s against 7.1 s). Why not more yet:
+- Every load and store is still the interpreter's (a call that decodes and
+  runs the one instruction), and they're about a third of the code.
+- Blocks are short: about 21 cycles each, 30,000 a frame, and each goes
+  back to the driver, which looks the next one up in a hash map.
+- About 10% of instructions stay on the interpreter: the BIOS's routines in
+  ROM, which the cache doesn't serve (slow on hardware too), and delay slots
+  after a block stopped at a branch.
+
+So next, measured after each: loads and stores of RAM and the scratchpad
+inline, with the write queue's and DMA's waits as the bus has them; blocks
+linked straight to the next; the cache checks inline.
 
 **Done when:** the table at the top is answered.
 

@@ -1,0 +1,626 @@
+//! The R3000A recompiler (docs/systems/psx/plan.md, step 6): blocks of
+//! MIPS code compiled through the IR, run on the interpreter's own [`Cpu`],
+//! with the same results to the cycle.
+//!
+//! The interpreter is the reference, and the recompiler hands it whatever
+//! is hard. A block compiles the ALU instructions, jumps and branches itself;
+//! every other instruction (loads and stores, multiply and divide,
+//! coprocessors, exceptions) is a call that runs the interpreter for that
+//! one instruction, with its cycles paid as the machine pays them. Making
+//! those native comes next, one kind at a time, checked the same way.
+//!
+//! What keeps the results identical:
+//! - **The instruction cache decides what runs**, as on hardware. At each
+//!   cache line a block reaches, it checks that the cache holds the words it
+//!   was compiled from. When it doesn't, the interpreter runs that
+//!   instruction (fetching it, at a miss's cost) and the block goes on, or
+//!   stops if the word it found differs: then the block is compiled again.
+//!   So code written over needs no tracking of writes.
+//! - **The machine is paid when the interpreter would pay it.** Each
+//!   instruction takes its cycles from a countdown that ends where the bus
+//!   next catches its devices up ([`JitBus::cycles_to_catch_up`]). There the
+//!   block pays, and stops if an interrupt is now due, so interrupts land on
+//!   the same instruction.
+//! - Load and branch delays are worked out while compiling. A block starts
+//!   only with no branch pending, and is compiled for the register a load in
+//!   flight is landing in, if any.
+
+use crate::exec::ExecMemory;
+use crate::ir::{self, Alu, Byte, Cond, Label, Op, Slot, Src};
+use crate::host::Entry;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::marker::PhantomData;
+use std::mem::offset_of;
+use tessera_cpu::mips::{Cpu, MipsBus, sr};
+
+/// What the recompiler needs of a bus beyond what the interpreter does.
+pub trait JitBus: MipsBus {
+    /// How many cycles the CPU may run before the rest of the machine is
+    /// next caught up: paying that many through [`JitBus::tick`] does it.
+    fn cycles_to_catch_up(&self) -> u32;
+
+    /// Pay an instruction's cycles, as the machine does after each one.
+    fn tick(&mut self, cycles: u32);
+
+    /// The word the CPU would run at `addr` if it's fetched through the
+    /// instruction cache: the cache's copy if it holds one, else memory's.
+    /// `None` where the cache doesn't serve fetches (uncached addresses, or
+    /// the cache off) or there's no memory to run.
+    fn code_word(&self, addr: u32) -> Option<u32>;
+
+    /// Whether the instruction cache holds `words` from `addr` on, all in
+    /// one line, so fetching them costs nothing.
+    fn cache_holds(&self, addr: u32, words: &[u32]) -> bool;
+}
+
+/// At most this many instructions in a block.
+const MAX_BLOCK: usize = 64;
+
+/// Executable memory for compiled blocks; full, it's emptied and blocks are
+/// compiled again.
+const CODE_SIZE: usize = 32 << 20;
+
+/// An instruction the interpreter may run for a block: where it is, where
+/// the block expects to go on after it (`STOPS` to stop after it either
+/// way), and the word the block was compiled from.
+#[derive(Debug, Clone, Copy)]
+struct Site {
+    pc: u32,
+    next: u32,
+    word: u32,
+}
+
+const STOPS: u32 = u32::MAX;
+
+/// The words of a block from one instruction to the end of its cache line.
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    pc: u32,
+    len: u32,
+    words: [u32; 4],
+}
+
+/// What a running block reaches through its context pointer. The countdown
+/// comes first, where the lowering expects it.
+#[repr(C)]
+struct Ctx<B> {
+    /// Cycles left before the block must pay the machine.
+    left: i32,
+    /// `left` at the last payment: what's run since is `base - left`.
+    base: i32,
+    /// The block found a word it wasn't compiled from.
+    stale: bool,
+    /// Stop once the clock reaches this.
+    limit: u64,
+    cpu: *mut Cpu,
+    bus: *mut B,
+}
+
+impl<B: JitBus> Ctx<B> {
+    /// Pay the cycles run since the last payment.
+    ///
+    /// # Safety
+    /// `cpu` and `bus` are valid and not otherwise borrowed.
+    unsafe fn settle(&mut self) {
+        let unpaid = (self.base - self.left) as u32;
+        let (cpu, bus) = unsafe { (&mut *self.cpu, &mut *self.bus) };
+        cpu.cycles += unpaid as u64;
+        bus.tick(unpaid);
+        self.base = self.left;
+    }
+
+    /// Set the countdown afresh and say whether the block must stop: the
+    /// time is up, an interrupt is due, or the CPU is somewhere blocks
+    /// don't run. If not, the next instruction starts as the interpreter
+    /// starts one: the cause bits follow the interrupt lines. (Stopped, the
+    /// interpreter does that itself.)
+    ///
+    /// # Safety
+    /// As [`Ctx::settle`].
+    unsafe fn must_stop(&mut self, stopping: bool) -> bool {
+        let (cpu, bus) = unsafe { (&mut *self.cpu, &mut *self.bus) };
+        let left = self.limit.saturating_sub(cpu.cycles).min(bus.cycles_to_catch_up() as u64).min(i32::MAX as u64);
+        self.left = left as i32;
+        self.base = self.left;
+        let cause = with_lines(cpu, bus);
+        let stop = stopping || left == 0 || interrupt_due(cpu, cause) || cpu.cop0.sr & (sr::ISC | sr::KUC) != 0;
+        if !stop {
+            cpu.cop0.cause = cause;
+        }
+        stop
+    }
+}
+
+/// The cause register as the next instruction will find it: its bits for
+/// the interrupt lines follow them.
+fn with_lines(cpu: &Cpu, bus: &mut impl MipsBus) -> u32 {
+    let lines = bus.interrupts() as u32;
+    (cpu.cop0.cause & !0xFC00) | (lines & 0x3F) << 10
+}
+
+fn interrupt_due(cpu: &Cpu, cause: u32) -> bool {
+    cpu.cop0.sr & sr::IEC != 0 && cpu.cop0.sr & cause & 0xFF00 != 0
+}
+
+/// Run one instruction on the interpreter and pay for it.
+fn interpret(cpu: &mut Cpu, bus: &mut impl JitBus) {
+    let before = cpu.cycles;
+    cpu.step(bus);
+    bus.tick((cpu.cycles - before) as u32);
+}
+
+/// The countdown ran out: pay, and stop if an interrupt is due or the time
+/// is up. Returns 1 to stop. `last` says the block ends here anyway, so no
+/// next instruction starts.
+unsafe extern "C" fn pay<B: JitBus>(ctx: *mut u8, last: usize) -> u32 {
+    let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    unsafe {
+        ctx.settle();
+        if last != 0 {
+            return 1;
+        }
+        ctx.must_stop(false) as u32
+    }
+}
+
+/// Run the instruction at a site on the interpreter. Returns 1 to stop:
+/// for what [`Ctx::must_stop`] stops for, or because the CPU didn't go on
+/// to the next instruction (an exception, a jump).
+unsafe extern "C" fn step<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
+    let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    let site = unsafe { &*(site as *const Site) };
+    unsafe { ctx.settle() };
+    let (cpu, bus) = unsafe { (&mut *ctx.cpu, &mut *ctx.bus) };
+    cpu.pc = site.pc;
+    interpret(cpu, bus);
+    let moved = cpu.pc != site.next;
+    unsafe { ctx.must_stop(moved) as u32 }
+}
+
+/// The cache didn't hold an instruction: run it on the interpreter, which
+/// fetches it, as [`step`]. If the word it would fetch isn't the one
+/// compiled, stop before it instead, and mark the block stale.
+unsafe extern "C" fn miss<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
+    let c = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    let s = unsafe { &*(site as *const Site) };
+    if unsafe { (*c.bus).code_word(s.pc) } != Some(s.word) {
+        unsafe {
+            c.settle();
+            (*c.cpu).pc = s.pc;
+        }
+        c.stale = true;
+        return 1;
+    }
+    unsafe { step::<B>(ctx, site) }
+}
+
+/// Whether the cache holds a line's words.
+unsafe extern "C" fn check<B: JitBus>(ctx: *mut u8, line: usize) -> u32 {
+    let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    let line = unsafe { &*(line as *const Line) };
+    unsafe { (*ctx.bus).cache_holds(line.pc, &line.words[..line.len as usize]) as u32 }
+}
+
+// Where the interpreter keeps what blocks read and write.
+const fn reg(r: u32) -> Slot {
+    Slot(offset_of!(Cpu, regs) as u32 + 4 * r)
+}
+const HI: Slot = Slot(offset_of!(Cpu, hi) as u32);
+const LO: Slot = Slot(offset_of!(Cpu, lo) as u32);
+const PC: Slot = Slot(offset_of!(Cpu, pc) as u32);
+const LOAD_REG: Byte = Byte(offset_of!(Cpu, load.0) as u32);
+const LOAD_VALUE: Slot = Slot(offset_of!(Cpu, load.1) as u32);
+const IN_SLOT: Byte = Byte(offset_of!(Cpu, delay.slot) as u32);
+const TAKE: Byte = Byte(offset_of!(Cpu, delay.take) as u32);
+const TARGET: Slot = Slot(offset_of!(Cpu, delay.target) as u32);
+
+fn src(r: u32) -> Src {
+    if r == 0 { Src::Imm(0) } else { Src::Slot(reg(r)) }
+}
+
+fn is_branch(w: u32) -> bool {
+    match w >> 26 {
+        0 => matches!(w & 63, 0x08 | 0x09),
+        1..=7 => true,
+        _ => false,
+    }
+}
+
+/// The register an instruction starts a load into, landing after the next.
+fn loads(w: u32) -> Option<u32> {
+    let (op, rs, rt) = (w >> 26, w >> 21 & 31, w >> 16 & 31);
+    let load = match op {
+        0x20..=0x26 => true,
+        0x10 => rs == 0,
+        0x12 => w & 1 << 25 == 0 && (rs == 0 || rs == 2),
+        _ => false,
+    };
+    (load && rt != 0).then_some(rt)
+}
+
+/// Lower an instruction the block runs itself; `None` if it's one for the
+/// interpreter. `Some(reg)` names the register it writes, if any.
+fn lower(b: &mut ir::Block, pc: u32, w: u32) -> Option<Option<u32>> {
+    let (op, rs, rt, rd, sa) = (w >> 26, w >> 21 & 31, w >> 16 & 31, w >> 11 & 31, w >> 6 & 31);
+    let simm = w as u16 as i16 as i32 as u32;
+    let zimm = w & 0xFFFF;
+    let (next, link) = (pc.wrapping_add(4), pc.wrapping_add(8));
+    let relative = next.wrapping_add(simm << 2);
+    let alu = |b: &mut ir::Block, op, dst: u32, a, x| {
+        if dst == 0 {
+            return Some(None);
+        }
+        b.push(Op::Alu { op, dst: reg(dst), a, b: x });
+        Some(Some(dst))
+    };
+    let set = |b: &mut ir::Block, cond, dst: u32, a, x| {
+        if dst == 0 {
+            return Some(None);
+        }
+        b.push(Op::Set { cond, dst: reg(dst), a, b: x });
+        Some(Some(dst))
+    };
+    let mov = |b: &mut ir::Block, dst: u32, value| {
+        if dst == 0 {
+            return None;
+        }
+        b.push(Op::Mov { dst: reg(dst), src: value });
+        Some(dst)
+    };
+    // A branch: whether it's taken and where, for after the delay slot.
+    let branch = |b: &mut ir::Block, take: Option<(Cond, Src, Src)>, target: Src| {
+        match take {
+            Some((cond, a, x)) => b.push(Op::SetByte { cond, dst: TAKE, a, b: x }),
+            None => b.push(Op::StoreByte { dst: TAKE, value: 1 }),
+        }
+        b.push(Op::StoreByte { dst: IN_SLOT, value: 1 });
+        b.push(Op::Mov { dst: TARGET, src: target });
+    };
+    match op {
+        0 => match w & 63 {
+            0x00 => alu(b, Alu::Shl, rd, src(rt), Src::Imm(sa)),
+            0x02 => alu(b, Alu::Shr, rd, src(rt), Src::Imm(sa)),
+            0x03 => alu(b, Alu::Sar, rd, src(rt), Src::Imm(sa)),
+            0x04 => alu(b, Alu::Shl, rd, src(rt), src(rs)),
+            0x06 => alu(b, Alu::Shr, rd, src(rt), src(rs)),
+            0x07 => alu(b, Alu::Sar, rd, src(rt), src(rs)),
+            0x08 => {
+                branch(b, None, src(rs));
+                Some(None)
+            }
+            0x09 => {
+                // The target is read before the link is written: rd may be rs.
+                branch(b, None, src(rs));
+                Some(mov(b, rd, Src::Imm(link)))
+            }
+            0x11 => {
+                b.push(Op::Mov { dst: HI, src: src(rs) });
+                Some(None)
+            }
+            0x13 => {
+                b.push(Op::Mov { dst: LO, src: src(rs) });
+                Some(None)
+            }
+            0x21 => alu(b, Alu::Add, rd, src(rs), src(rt)),
+            0x23 => alu(b, Alu::Sub, rd, src(rs), src(rt)),
+            0x24 => alu(b, Alu::And, rd, src(rs), src(rt)),
+            0x25 => alu(b, Alu::Or, rd, src(rs), src(rt)),
+            0x26 => alu(b, Alu::Xor, rd, src(rs), src(rt)),
+            0x27 => alu(b, Alu::Nor, rd, src(rs), src(rt)),
+            0x2A => set(b, Cond::Lt, rd, src(rs), src(rt)),
+            0x2B => set(b, Cond::LtU, rd, src(rs), src(rt)),
+            _ => None,
+        },
+        // BLTZ, BGEZ and the linking two, decoded as the R3000A does (only
+        // bit 16, and bits 17 to 20 for linking).
+        1 => {
+            let cond = if rt & 1 != 0 { Cond::Ge } else { Cond::Lt };
+            branch(b, Some((cond, src(rs), Src::Imm(0))), Src::Imm(relative));
+            Some(if rt & 0x1E == 0x10 { mov(b, 31, Src::Imm(link)) } else { None })
+        }
+        2 | 3 => {
+            branch(b, None, Src::Imm((next & 0xF000_0000) | (w & 0x03FF_FFFF) << 2));
+            Some(if op == 3 { mov(b, 31, Src::Imm(link)) } else { None })
+        }
+        4..=7 => {
+            let take = match op {
+                4 => (Cond::Eq, src(rs), src(rt)),
+                5 => (Cond::Ne, src(rs), src(rt)),
+                6 => (Cond::Le, src(rs), Src::Imm(0)),
+                _ => (Cond::Gt, src(rs), Src::Imm(0)),
+            };
+            branch(b, Some(take), Src::Imm(relative));
+            Some(None)
+        }
+        0x09 => alu(b, Alu::Add, rt, src(rs), Src::Imm(simm)),
+        0x0A => set(b, Cond::Lt, rt, src(rs), Src::Imm(simm)),
+        0x0B => set(b, Cond::LtU, rt, src(rs), Src::Imm(simm)),
+        0x0C => alu(b, Alu::And, rt, src(rs), Src::Imm(zimm)),
+        0x0D => alu(b, Alu::Or, rt, src(rs), Src::Imm(zimm)),
+        0x0E => alu(b, Alu::Xor, rt, src(rs), Src::Imm(zimm)),
+        0x0F => Some(mov(b, rt, Src::Imm(zimm << 16))),
+        _ => None,
+    }
+}
+
+/// A block's code and the records its calls point at, which must stay put
+/// while it lives.
+struct Compiled {
+    entry: Entry,
+    /// The first is the block's first instruction.
+    sites: Box<[Site]>,
+    _lines: Box<[Line]>,
+}
+
+/// A block's words, from `pc`: up to a jump or branch and its delay slot,
+/// a watched address, or what the cache doesn't serve.
+fn gather(bus: &impl JitBus, pc: u32, watch: &[u32]) -> Vec<(u32, u32)> {
+    let mut code: Vec<(u32, u32)> = Vec::new();
+    let watched = |addr: u32| watch.contains(&(addr & 0x1FFF_FFFF));
+    let mut at = pc;
+    while code.len() < MAX_BLOCK {
+        if (!code.is_empty() && watched(at)) || at & 3 != 0 {
+            break;
+        }
+        let Some(word) = bus.code_word(at) else { break };
+        let slot = code.last().is_some_and(|&(_, w)| is_branch(w));
+        code.push((at, word));
+        if slot {
+            return code;
+        }
+        at = at.wrapping_add(4);
+    }
+    // A branch whose delay slot couldn't come too waits for the next block.
+    if code.last().is_some_and(|&(_, w)| is_branch(w)) {
+        code.pop();
+    }
+    code
+}
+
+/// Compile the code from `pc`, with a load into `pending` landing after its
+/// first instruction (0 for none). `None` if there's nothing to compile.
+fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watch: &[u32]) -> Result<Option<Compiled>, String> {
+    let code = gather(bus, pc, watch);
+    let n = code.len();
+    if n == 0 {
+        return Ok(None);
+    }
+    let ends_in_branch = n >= 2 && is_branch(code[n - 2].1);
+    let sites: Box<[Site]> = code
+        .iter()
+        .enumerate()
+        .map(|(i, &(pc, word))| Site { pc, next: if i == n - 1 { STOPS } else { pc.wrapping_add(4) }, word })
+        .collect();
+    let lines: Box<[Line]> = (0..n)
+        .map(|i| {
+            let pc = code[i].0;
+            let mut words = [0; 4];
+            let mut len = 0;
+            for &(at, w) in &code[i..] {
+                if at >> 4 != pc >> 4 {
+                    break;
+                }
+                words[len] = w;
+                len += 1;
+            }
+            Line { pc, len: len as u32, words }
+        })
+        .collect();
+    let line_start = |i: usize| i == 0 || code[i].0 & 0xF == 0;
+
+    let mut b = ir::Block::default();
+    let labels = |b: &mut ir::Block| -> Vec<Label> { (0..n).map(|_| b.label()).collect() };
+    let (chk, body, after, miss_l, pay_l) = (labels(&mut b), labels(&mut b), labels(&mut b), labels(&mut b), labels(&mut b));
+    let (end, ret) = (b.label(), b.label());
+    let site = |i: usize| &sites[i] as *const Site as usize;
+    let line = |i: usize| &lines[i] as *const Line as usize;
+
+    let mut native = vec![false; n];
+    let mut pending = (pending != 0).then_some(pending);
+    for i in 0..n {
+        let (at, w) = code[i];
+        if line_start(i) {
+            b.push(Op::Label(chk[i]));
+            b.push(Op::Call { f: check::<B>, arg: line(i), to: miss_l[i], when_zero: true });
+        }
+        b.push(Op::Label(body[i]));
+        // A branch in a delay slot counts from the first one's target: the
+        // interpreter's.
+        let in_slot = ends_in_branch && i == n - 1;
+        match if in_slot && is_branch(w) { None } else { lower(&mut b, at, w) } {
+            Some(written) => {
+                native[i] = true;
+                // The load from before lands, unless this overruled it.
+                if let Some(p) = pending.take() {
+                    if written != Some(p) {
+                        b.push(Op::Mov { dst: reg(p), src: Src::Slot(LOAD_VALUE) });
+                    }
+                    b.push(Op::StoreByte { dst: LOAD_REG, value: 0 });
+                    b.push(Op::Mov { dst: LOAD_VALUE, src: Src::Imm(0) });
+                }
+                b.push(Op::Countdown { n: 1, to: pay_l[i] });
+            }
+            None => {
+                b.push(Op::Call { f: step::<B>, arg: site(i), to: ret, when_zero: false });
+                pending = loads(w);
+            }
+        }
+        b.push(Op::Label(after[i]));
+    }
+
+    // The end: on to the branch's target, or the next instruction.
+    b.push(Op::Label(end));
+    let fall = code[n - 1].0.wrapping_add(4);
+    if ends_in_branch {
+        let (taken, done) = (b.label(), b.label());
+        b.push(Op::BranchByte { byte: TAKE, to: taken });
+        b.push(Op::Mov { dst: PC, src: Src::Imm(fall) });
+        b.push(Op::Jump(done));
+        b.push(Op::Label(taken));
+        b.push(Op::Mov { dst: PC, src: Src::Slot(TARGET) });
+        b.push(Op::Label(done));
+        b.push(Op::StoreByte { dst: IN_SLOT, value: 0 });
+        b.push(Op::StoreByte { dst: TAKE, value: 0 });
+        b.push(Op::Mov { dst: TARGET, src: Src::Imm(0) });
+    } else {
+        b.push(Op::Mov { dst: PC, src: Src::Imm(fall) });
+    }
+    b.push(Op::Label(ret));
+    b.push(Op::Return);
+
+    // Out of the way: cache checks within a line after a miss, the misses,
+    // and paying the machine.
+    for i in 0..n {
+        if !line_start(i) {
+            b.push(Op::Label(chk[i]));
+            b.push(Op::Call { f: check::<B>, arg: line(i), to: miss_l[i], when_zero: true });
+            b.push(Op::Jump(body[i]));
+        }
+        b.push(Op::Label(miss_l[i]));
+        b.push(Op::Call { f: miss::<B>, arg: site(i), to: ret, when_zero: false });
+        b.push(Op::Jump(if i + 1 < n { chk[i + 1] } else { end }));
+        if native[i] {
+            b.push(Op::Label(pay_l[i]));
+            b.push(Op::Call { f: pay::<B>, arg: (i + 1 == n) as usize, to: after[i], when_zero: true });
+            if i + 1 < n {
+                b.push(Op::Mov { dst: PC, src: Src::Imm(code[i].0.wrapping_add(4)) });
+                b.push(Op::Return);
+            } else {
+                b.push(Op::Jump(after[i]));
+            }
+        }
+    }
+
+    let bytes = crate::host::lower(&b)?;
+    let Some(offset) = mem.push(&bytes) else { return Err("full".into()) };
+    // SAFETY: the bytes are a lowered block, entered at their start.
+    let entry = unsafe { std::mem::transmute::<*const u8, Entry>(mem.address(offset)) };
+    Ok(Some(Compiled { entry, sites, _lines: lines }))
+}
+
+/// A block's key, the guest address and the register a load is landing in,
+/// hashed cheaply.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("keys are u64")
+    }
+    fn write_u64(&mut self, key: u64) {
+        let h = key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = h ^ h >> 32;
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Counts, for measuring.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stats {
+    pub blocks_run: u64,
+    pub interpreted: u64,
+    pub compiled: u64,
+    pub stale: u64,
+    /// Of `interpreted`: delay slots a block stopped before.
+    pub in_slot: u64,
+    /// Of `interpreted`: code the cache doesn't serve.
+    pub uncached: u64,
+}
+
+/// The recompiler for one machine's CPU and bus.
+pub struct Jit<B> {
+    mem: ExecMemory,
+    blocks: HashMap<u64, Compiled, BuildHasherDefault<KeyHasher>>,
+    watch: Vec<u32>,
+    pub stats: Stats,
+    _bus: PhantomData<fn(&mut B)>,
+}
+
+impl<B: JitBus> Jit<B> {
+    /// A recompiler whose blocks never run on past the physical addresses
+    /// in `watch`, so the machine can catch the CPU arriving at them.
+    /// Fails where there's no lowering for the host yet.
+    pub fn new(watch: &[u32]) -> Result<Self, String> {
+        if !crate::host::SUPPORTED {
+            return Err("no recompiler for this processor yet".into());
+        }
+        Ok(Self {
+            mem: ExecMemory::new(CODE_SIZE).map_err(|e| e.to_string())?,
+            blocks: HashMap::default(),
+            watch: watch.to_vec(),
+            stats: Stats::default(),
+            _bus: PhantomData,
+        })
+    }
+
+    /// Run a block, or one instruction on the interpreter where a block
+    /// can't run, stopping by `limit` on the CPU's clock as the interpreter
+    /// would: at the first instruction to end at or past it.
+    pub fn step(&mut self, cpu: &mut Cpu, bus: &mut B, limit: u64) {
+        match self.ready(cpu, bus, limit) {
+            Some((key, entry)) => self.run(key, entry, cpu, bus, limit),
+            None => {
+                self.stats.interpreted += 1;
+                interpret(cpu, bus);
+            }
+        }
+    }
+
+    /// The block to run next, compiled if it must be; `None` to interpret.
+    fn ready(&mut self, cpu: &mut Cpu, bus: &mut B, limit: u64) -> Option<(u64, Entry)> {
+        self.stats.in_slot += cpu.delay.slot as u64;
+        if cpu.delay.slot || cpu.cycles >= limit || cpu.cop0.sr & (sr::ISC | sr::KUC) != 0 || cpu.pc & 3 != 0 {
+            return None;
+        }
+        // As the interpreter starts an instruction.
+        let cause = with_lines(cpu, bus);
+        if interrupt_due(cpu, cause) {
+            return None;
+        }
+        cpu.cop0.cause = cause;
+        let key = cpu.pc as u64 | (cpu.load.0 as u64) << 32;
+        // A block whose first word has changed is compiled again here, so
+        // a block always runs at least its first instruction.
+        match self.blocks.get(&key) {
+            Some(b) if Some(b.sites[0].word) == bus.code_word(cpu.pc) => return Some((key, b.entry)),
+            Some(_) => {
+                self.stats.stale += 1;
+                self.blocks.remove(&key);
+            }
+            None => {}
+        }
+        let mut compiled = compile(&mut self.mem, bus, cpu.pc, cpu.load.0 as u32, &self.watch);
+        if compiled.as_ref().is_err_and(|e| e == "full") {
+            self.blocks.clear();
+            self.mem.clear();
+            compiled = compile(&mut self.mem, bus, cpu.pc, cpu.load.0 as u32, &self.watch);
+        }
+        let Some(block) = compiled.expect("a block compiles") else {
+            self.stats.uncached += 1;
+            return None;
+        };
+        self.stats.compiled += 1;
+        let entry = block.entry;
+        self.blocks.insert(key, block);
+        Some((key, entry))
+    }
+
+    fn run(&mut self, key: u64, entry: Entry, cpu: &mut Cpu, bus: &mut B, limit: u64) {
+        self.stats.blocks_run += 1;
+        let left = limit.saturating_sub(cpu.cycles).min(bus.cycles_to_catch_up() as u64).min(i32::MAX as u64) as i32;
+        let mut ctx = Ctx::<B> { left, base: left, stale: false, limit, cpu, bus };
+        // SAFETY: the block was compiled for this bus type, and the CPU and
+        // bus behind the context aren't touched otherwise until it returns.
+        unsafe {
+            entry(ctx.cpu as *mut u8, &mut ctx as *mut Ctx<B> as *mut u8);
+            ctx.settle();
+        }
+        if ctx.stale {
+            self.stats.stale += 1;
+            self.blocks.remove(&key);
+        }
+    }
+}

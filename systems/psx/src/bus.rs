@@ -1213,6 +1213,38 @@ impl MipsBus for Bus {
     }
 }
 
+/// What the recompiler asks of the bus (`tessera_jit::mips`).
+impl tessera_jit::mips::JitBus for Bus {
+    fn cycles_to_catch_up(&self) -> u32 {
+        TICK_BATCH - self.owed + self.prepaid
+    }
+    fn tick(&mut self, cycles: u32) {
+        Bus::tick(self, cycles)
+    }
+    fn code_word(&self, addr: u32) -> Option<u32> {
+        if addr >= 0xA000_0000 || self.cache_control & cache::ENABLE == 0 {
+            return None;
+        }
+        let phys = physical(addr);
+        let line = &self.icache[(addr >> 4 & 0xFF) as usize];
+        let word = (addr >> 2 & 3) as usize;
+        if line.tag == phys >> 12 && line.valid & 1 << word != 0 {
+            return Some(line.data[word]);
+        }
+        match phys {
+            0x0000_0000..0x0080_0000 => Some(le(&self.ram, phys as usize & (RAM_SIZE - 1), 4)),
+            0x1FC0_0000..0x1FC8_0000 => Some(le(&self.bios, phys as usize & (BIOS_SIZE - 1), 4)),
+            _ => None,
+        }
+    }
+    fn cache_holds(&self, addr: u32, words: &[u32]) -> bool {
+        let line = &self.icache[(addr >> 4 & 0xFF) as usize];
+        let first = (addr >> 2 & 3) as usize;
+        line.tag == physical(addr) >> 12
+            && words.iter().enumerate().all(|(i, &w)| line.valid & 1 << (first + i) != 0 && line.data[first + i] == w)
+    }
+}
+
 crate::state::fields!(CacheLine { tag, valid, data });
 crate::state::fields!(Timer { counter, mode, target, hold });
 crate::state::fields!(DmaChannel { madr, bcr, chcr });

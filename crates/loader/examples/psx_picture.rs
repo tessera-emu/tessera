@@ -8,6 +8,7 @@
 //! `out.png` may have `{}` in it for a picture every 100 frames.
 //! `TESSERA_WAV=<file>` saves the sound too. `TESSERA_CARD=<file>` is the
 //! memory card in slot 1: read at the start if it's there, written at the end.
+//! `TESSERA_PSX_JIT` runs the CPU on the recompiler.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -25,6 +26,9 @@ fn main() {
     };
     let frames: u32 = rest.first().map_or(600, |f| f.parse().expect("frames"));
     let mut psx = Psx::new(&std::fs::read(bios).expect("bios")).expect("bios");
+    if std::env::var_os("TESSERA_PSX_JIT").is_some() {
+        psx.use_recompiler(true).expect("recompiler");
+    }
     if let Some(path) = rest.get(1).map(Path::new) {
         let open = |p: &Path| -> std::io::Result<Box<dyn ReadSeek>> {
             Ok(Box::new(BufReader::new(File::open(p)?)))
@@ -85,6 +89,9 @@ fn main() {
         "{}x{} after {frames} frames, pc {:08x}",
         fb.width, fb.height, psx.cpu.pc
     );
+    if let Some(jit) = &psx.jit {
+        println!("{:?}", jit.stats);
+    }
 }
 
 const BUTTONS: [Button; 14] = [

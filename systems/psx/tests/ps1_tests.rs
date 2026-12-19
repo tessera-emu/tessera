@@ -5,6 +5,9 @@
 //! so and passes. Local only, like every ROM suite.
 //!
 //!   TESSERA_PSX_BIOS=path/to/scph5501.bin cargo test --release -p tessera-psx --test ps1_tests -- --nocapture
+//!
+//! `TESSERA_PSX_JIT` runs them on the recompiler, which must pass them all
+//! the same.
 
 use std::path::{Path, PathBuf};
 use tessera_psx::machine::{ExeHeader, Psx};
@@ -30,18 +33,25 @@ fn setup(test: &str) -> Option<(Vec<u8>, Vec<u8>, String)> {
     Some((std::fs::read(bios).unwrap(), exe, log))
 }
 
+/// A console with this BIOS, on the recompiler if `TESSERA_PSX_JIT` says.
+fn console(bios: &[u8]) -> Psx {
+    let mut psx = Psx::new(bios).unwrap();
+    if std::env::var_os("TESSERA_PSX_JIT").is_some() {
+        psx.use_recompiler(true).unwrap();
+    }
+    psx
+}
+
 /// Run a test program until it prints `done` or `cycles` pass; what it
 /// printed.
 fn run(bios: &[u8], exe: &[u8], done: &str, cycles: u64) -> String {
-    let mut psx = Psx::new(bios).unwrap();
+    let mut psx = console(bios);
     psx.boot_exe(exe).unwrap();
     let start = psx.cpu.cycles;
-    // Looking for `done` in what's printed after every few thousand
-    // instructions: after each one took minutes once the log grew.
+    // Looking for `done` in what's printed every so often: after each
+    // instruction took minutes once the log grew.
     while psx.cpu.cycles - start < cycles && !psx.tty.contains(done) {
-        for _ in 0..10_000 {
-            psx.step();
-        }
+        psx.run_until(psx.cpu.cycles + 30_000);
     }
     psx.tty
 }
@@ -211,14 +221,12 @@ fn gpu_lists_take_the_cpu_s_time_as_on_hardware() {
             .filter_map(|l| l.split("Work took ").nth(1)?.split(' ').next()?.parse().ok())
             .collect()
     };
-    let mut psx = Psx::new(&bios).unwrap();
+    let mut psx = console(&bios);
     psx.boot_exe(&exe).unwrap();
     // Until the fourth line is printed whole.
     let printed = |tty: &str| ticks(tty).len() == 4 && tty.rsplit("Work took").next().is_some_and(|l| l.contains('\n'));
     while !printed(&psx.tty) {
-        for _ in 0..10_000 {
-            psx.step();
-        }
+        psx.run_until(psx.cpu.cycles + 30_000);
     }
     println!("{}", psx.tty);
     let (want, got) = (ticks(&log), ticks(&psx.tty));
@@ -239,7 +247,7 @@ fn without_bios(exe: &[u8]) -> Psx {
     for (i, w) in [0x401A_7000u32, 0x275A_0004, 0x0340_0008, 0x4200_0010].iter().enumerate() {
         bios[0x180 + 4 * i..0x184 + 4 * i].copy_from_slice(&w.to_le_bytes());
     }
-    let mut psx = Psx::new(&bios).unwrap();
+    let mut psx = console(&bios);
     for vector in [0xA0, 0xB0, 0xC0] {
         // jr ra; nop
         psx.bus.ram[vector..vector + 4].copy_from_slice(&0x03E0_0008u32.to_le_bytes());
@@ -293,9 +301,7 @@ fn gpu_tests_draw_what_hardware_draws() {
         let dir = gpu.join(&name);
         let (Ok(exe), true) = (std::fs::read(dir.join(format!("{name}.exe"))), dir.join("vram.png").is_file()) else { continue };
         let mut psx = without_bios(&exe);
-        while psx.cpu.cycles < 100_000_000 {
-            psx.step();
-        }
+        psx.run_until(100_000_000);
         let want = picture(&dir.join("vram.png"));
         let (w, h) = GPU_AREA.iter().find(|a| a.0 == name).map_or((1024, 512), |a| a.1);
         let off = (0..h)

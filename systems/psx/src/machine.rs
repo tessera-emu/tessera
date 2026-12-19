@@ -4,6 +4,7 @@ use crate::bus::Bus;
 use crate::state::Field;
 use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::mips::Cpu;
+use tessera_jit::mips::Jit;
 
 /// Where the BIOS hands over to its shell, which shows the logo and the
 /// memory card screen (and where emulators load `.exe` files).
@@ -15,7 +16,14 @@ pub struct Psx {
     /// What programs printed through the BIOS (its `putchar`, A(3Ch) and
     /// B(3Dh)): test programs report this way.
     pub tty: String,
+    /// The recompiler, when it's on ([`Psx::use_recompiler`]): it runs the
+    /// CPU in blocks, with the interpreter's results to the cycle.
+    pub jit: Option<Jit<Bus>>,
 }
+
+/// Where programs call the BIOS: blocks stop there, so [`Psx`] sees what
+/// they print.
+const BIOS_CALLS: [u32; 2] = [0xA0, 0xB0];
 
 /// A `PS-X EXE`'s header: where it goes and how it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +60,14 @@ impl ExeHeader {
 impl Psx {
     /// A console with this BIOS, at reset.
     pub fn new(bios: &[u8]) -> Result<Self, String> {
-        Ok(Self { cpu: Cpu::new(), bus: Bus::new(bios)?, tty: String::new() })
+        Ok(Self { cpu: Cpu::new(), bus: Bus::new(bios)?, tty: String::new(), jit: None })
+    }
+
+    /// Run the CPU on the recompiler, or not. Fails where there's none for
+    /// this processor yet.
+    pub fn use_recompiler(&mut self, on: bool) -> Result<(), String> {
+        self.jit = if on { Some(Jit::new(&BIOS_CALLS)?) } else { None };
+        Ok(())
     }
 
     /// Start the BIOS and, where it hands over to its shell, run a
@@ -80,21 +95,39 @@ impl Psx {
     /// One instruction, and the time it took passes for the rest of the
     /// machine.
     pub fn step(&mut self) {
-        let pc = self.cpu.pc & 0x1FFF_FFFF;
-        let call = self.cpu.regs[9];
-        if (pc == 0xA0 && call == 0x3C) || (pc == 0xB0 && call == 0x3D) {
-            self.tty.push(self.cpu.regs[4] as u8 as char);
-        }
+        self.catch_printing();
         let before = self.cpu.cycles;
         self.cpu.step(&mut self.bus);
         self.bus.tick((self.cpu.cycles - before) as u32);
     }
 
+    /// A character printed through the BIOS, as the CPU arrives to print it.
+    fn catch_printing(&mut self) {
+        let pc = self.cpu.pc & 0x1FFF_FFFF;
+        let call = self.cpu.regs[9];
+        if (pc == 0xA0 && call == 0x3C) || (pc == 0xB0 && call == 0x3D) {
+            self.tty.push(self.cpu.regs[4] as u8 as char);
+        }
+    }
+
     /// Run for a frame's worth of cycles, NTSC or PAL as the GPU is set.
     pub fn run_frame(&mut self) {
-        let end = self.cpu.cycles + self.bus.frame_length() as u64;
+        self.run_until(self.cpu.cycles + self.bus.frame_length() as u64);
+    }
+
+    /// Run until the CPU's clock reaches `end`, on the recompiler if it's
+    /// on: to the end of the instruction that reaches it.
+    pub fn run_until(&mut self, end: u64) {
         while self.cpu.cycles < end {
-            self.step();
+            self.catch_printing();
+            match &mut self.jit {
+                Some(jit) => jit.step(&mut self.cpu, &mut self.bus, end),
+                None => {
+                    let before = self.cpu.cycles;
+                    self.cpu.step(&mut self.bus);
+                    self.bus.tick((self.cpu.cycles - before) as u32);
+                }
+            }
         }
     }
 

@@ -97,6 +97,11 @@ impl PlayStation {
     /// Start the machine: the disc goes in, the card in its slot.
     fn start(&mut self) {
         let Ok(mut psx) = Psx::new(self.bios()) else { return };
+        // For now the recompiler is tried by asking for it; a setting
+        // replaces this once it passes (docs/systems/psx/plan.md, step 6).
+        if std::env::var_os("TESSERA_PSX_JIT").is_some() {
+            let _ = psx.use_recompiler(true);
+        }
         psx.bus.cdrom.insert(self.discs[self.current].take());
         psx.bus.sio.insert_card(0, self.card.as_deref());
         psx.bus.sio.analog = self.analog;

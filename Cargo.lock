@@ -5625,6 +5625,7 @@ dependencies = [
  "png",
  "tessera-core",
  "tessera-cpu",
+ "tessera-jit",
 ]
 
 [[package]]
