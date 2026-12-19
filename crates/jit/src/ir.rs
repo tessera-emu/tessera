@@ -71,6 +71,11 @@ pub struct Label(pub u32);
 /// argument, it returns a value the block branches on.
 pub type Helper = unsafe extern "C" fn(*mut u8, usize) -> u32;
 
+/// A host function that finds where a block goes on: given the context and
+/// the call's argument, the address of another block's body (past its
+/// entry), or 0.
+pub type Linker = unsafe extern "C" fn(*mut u8, usize) -> usize;
+
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
     /// `dst = a op b`.
@@ -100,6 +105,9 @@ pub enum Op {
     /// Call `f(context, arg)`, then jump to `to` when its result is 0
     /// (`when_zero`) or isn't.
     Call { f: Helper, arg: usize, to: Label, when_zero: bool },
+    /// Call `f(context, arg)`; if it gives an address, go on there, in
+    /// another block with the same state and context. If not, go on.
+    Chain { f: Linker, arg: usize },
     /// Leave the block.
     Return,
 }

@@ -1238,6 +1238,9 @@ impl tessera_jit::mips::JitBus for Bus {
         }
     }
     fn cache_holds(&self, addr: u32, words: &[u32]) -> bool {
+        if self.cache_control & cache::ENABLE == 0 {
+            return false;
+        }
         let line = &self.icache[(addr >> 4 & 0xFF) as usize];
         let first = (addr >> 2 & 3) as usize;
         line.tag == physical(addr) >> 12

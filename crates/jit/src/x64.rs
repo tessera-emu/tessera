@@ -101,7 +101,9 @@ fn address(a: &mut Asm, ptr: u32, index: Slot, mask: u32) {
 }
 
 /// Lower a block to machine code, entered at its start.
-pub fn lower(block: &Block) -> Result<Vec<u8>, String> {
+/// Lower a block: its code, and where its body starts, past the entry,
+/// for [`Op::Chain`] to go on to.
+pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
     let mut a = Asm::new(0);
     let labels: Vec<DynamicLabel> = (0..block.labels).map(|_| a.new_dynamic_label()).collect();
     // Two pushes and 40 bytes keep the stack 16-byte aligned for calls,
@@ -111,6 +113,7 @@ pub fn lower(block: &Block) -> Result<Vec<u8>, String> {
     x64!(a; mov r12, rcx ; mov rbx, rdx);
     #[cfg(not(windows))]
     x64!(a; mov r12, rdi ; mov rbx, rsi);
+    let body = a.offset().0;
     for op in &block.ops {
         match *op {
             Op::Alu { op, dst, a: x, b } => {
@@ -228,8 +231,17 @@ pub fn lower(block: &Block) -> Result<Vec<u8>, String> {
                     x64!(a; jnz =>l);
                 }
             }
+            Op::Chain { f, arg } => {
+                #[cfg(windows)]
+                x64!(a; mov rcx, rbx ; mov rdx, QWORD arg as i64);
+                #[cfg(not(windows))]
+                x64!(a; mov rdi, rbx ; mov rsi, QWORD arg as i64);
+                // Blocks share the entry's frame: the body is entered with
+                // the stack as it is here.
+                x64!(a; mov rax, QWORD f as usize as i64 ; call rax ; test rax, rax ; jz >no ; jmp rax ; no:);
+            }
             Op::Return => x64!(a; add rsp, 40 ; pop r12 ; pop rbx ; ret),
         }
     }
-    a.finalize().map_err(|e| format!("{e:?}"))
+    Ok((a.finalize().map_err(|e| format!("{e:?}"))?, body))
 }

@@ -556,6 +556,19 @@ queue and DMA in their bus, are all the same. Speed, desktop, 1,500
 frames: Spyro 5.0 s against the interpreter's 7.0, 007 5.3 against 7.3,
 about 28% faster overall.
 
+**Blocks linked (2026-12-19).** A block that ends with cycles left goes
+straight on to the next compiled one, without returning to the machine:
+the interrupt lines, the status register and the clock's limit change
+only when the block pays or calls into the bus, and those decide whether
+to stop. The block it goes on to checks its words against the cache as
+any block does. 90–98% of blocks are now reached that way. The cache
+check also now fails with the cache off, which a block could have missed
+before. Same checks as above, plus pictures from Rayman and Castlevania
+through the machine's own loop. Speed: Spyro 4.6 s, 007 4.9, Crash 5.1,
+against 7.2–7.5 on the interpreter, about 36% faster. What's left is
+mostly the rest of the machine and the instructions still interpreted;
+a profile decides what comes next.
+
 **Done when:** the table at the top is answered.
 
 ### 7. Hardware renderer

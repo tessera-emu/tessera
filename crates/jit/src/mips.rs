@@ -26,6 +26,11 @@
 //! - Load and branch delays are worked out while compiling. A block starts
 //!   only with no branch pending, and is compiled for the register a load in
 //!   flight is landing in, if any.
+//! - **Blocks go straight on to the next** when one ends with time left
+//!   (`link`): nothing the interpreter checks before an instruction can
+//!   have changed without a payment or a call into the bus, which check it
+//!   themselves. Blocks at addresses the machine watches are entered only
+//!   from it.
 
 use crate::exec::ExecMemory;
 use crate::ir::{self, Alu, Byte, Cond, Label, Op, Slot, Src};
@@ -51,8 +56,8 @@ pub trait JitBus: MipsBus {
     /// the cache off) or there's no memory to run.
     fn code_word(&self, addr: u32) -> Option<u32>;
 
-    /// Whether the instruction cache holds `words` from `addr` on, all in
-    /// one line, so fetching them costs nothing.
+    /// Whether the instruction cache is on and holds `words` from `addr`
+    /// on, all in one line, so fetching them costs nothing.
     fn cache_holds(&self, addr: u32, words: &[u32]) -> bool;
 
     // What blocks load and store themselves, as the PlayStation's bus
@@ -129,6 +134,11 @@ struct Ctx<B> {
     limit: u64,
     cpu: *mut Cpu,
     bus: *mut B,
+    /// The blocks to go on to, and the key of the one running.
+    blocks: *const Blocks,
+    key: u64,
+    /// Blocks gone on to, for the count.
+    linked: u64,
 }
 
 impl<B: JitBus> Ctx<B> {
@@ -239,6 +249,28 @@ unsafe extern "C" fn miss<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
         return 1;
     }
     unsafe { step::<B>(ctx, site) }
+}
+
+/// A block ran to its end with time left: where it goes on, if that's
+/// compiled. Nothing has happened since the last instruction began that
+/// the interpreter would start the next one differently for: only paying
+/// the machine and calls into the bus change the interrupt lines, the
+/// status register or the clock's limit, and each of those decides
+/// whether to stop itself. The block it goes on to checks its own words
+/// against the cache first, as every block does.
+unsafe extern "C" fn link<B: JitBus>(ctx: *mut u8, _: usize) -> usize {
+    let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    let cpu = unsafe { &*ctx.cpu };
+    // Misaligned or uncached code has no block, so stops here.
+    let key = cpu.pc as u64 | (cpu.load.0 as u64) << 32;
+    match unsafe { (*ctx.blocks).get(&key) } {
+        Some(b) if b.linkable => {
+            ctx.key = key;
+            ctx.linked += 1;
+            b.body
+        }
+        _ => 0,
+    }
 }
 
 /// Whether the cache holds a line's words.
@@ -491,6 +523,9 @@ fn lower(b: &mut ir::Block, pc: u32, w: u32) -> Option<Option<u32>> {
 /// while it lives.
 struct Compiled {
     entry: Entry,
+    /// Where blocks going on to it enter, and whether they may.
+    body: usize,
+    linkable: bool,
     /// The first is the block's first instruction.
     sites: Box<[Site]>,
     _lines: Box<[Line]>,
@@ -620,6 +655,9 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     } else {
         b.push(Op::Mov { dst: PC, src: Src::Imm(fall) });
     }
+    // With time left, straight on to the next block.
+    b.push(Op::Branch { cond: Cond::Le, a: Src::Slot(LEFT), b: Src::Imm(0), to: ret });
+    b.push(Op::Chain { f: link::<B>, arg: 0 });
     b.push(Op::Label(ret));
     b.push(Op::Return);
 
@@ -652,11 +690,15 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         }
     }
 
-    let bytes = crate::host::lower(&b)?;
+    let (bytes, body) = crate::host::lower(&b)?;
     let Some(offset) = mem.push(&bytes) else { return Err("full".into()) };
+    let start = mem.address(offset);
     // SAFETY: the bytes are a lowered block, entered at their start.
-    let entry = unsafe { std::mem::transmute::<*const u8, Entry>(mem.address(offset)) };
-    Ok(Some(Compiled { entry, sites, _lines: lines }))
+    let entry = unsafe { std::mem::transmute::<*const u8, Entry>(start) };
+    // The machine watches for the CPU arriving at a watched address, so
+    // blocks there are entered only from it.
+    let linkable = !watch.contains(&(pc & 0x1FFF_FFFF));
+    Ok(Some(Compiled { entry, body: start as usize + body, linkable, sites, _lines: lines }))
 }
 
 /// A block's key, the guest address and the register a load is landing in,
@@ -681,6 +723,8 @@ impl Hasher for KeyHasher {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stats {
     pub blocks_run: u64,
+    /// Of `blocks_run`: gone on to from another block.
+    pub linked: u64,
     pub interpreted: u64,
     pub compiled: u64,
     pub stale: u64,
@@ -690,10 +734,12 @@ pub struct Stats {
     pub uncached: u64,
 }
 
+type Blocks = HashMap<u64, Compiled, BuildHasherDefault<KeyHasher>>;
+
 /// The recompiler for one machine's CPU and bus.
 pub struct Jit<B> {
     mem: ExecMemory,
-    blocks: HashMap<u64, Compiled, BuildHasherDefault<KeyHasher>>,
+    blocks: Blocks,
     watch: Vec<u32>,
     pub stats: Stats,
     _bus: PhantomData<fn(&mut B)>,
@@ -784,6 +830,9 @@ impl<B: JitBus> Jit<B> {
             limit,
             cpu,
             bus,
+            blocks: &self.blocks,
+            key,
+            linked: 0,
         };
         // SAFETY: the block was compiled for this bus type, and the CPU and
         // bus behind the context aren't touched otherwise until it returns.
@@ -792,9 +841,11 @@ impl<B: JitBus> Jit<B> {
             entry(ctx.cpu as *mut u8, &mut ctx as *mut Ctx<B> as *mut u8);
             ctx.settle();
         }
+        self.stats.blocks_run += ctx.linked;
+        self.stats.linked += ctx.linked;
         if ctx.stale {
             self.stats.stale += 1;
-            self.blocks.remove(&key);
+            self.blocks.remove(&ctx.key);
         }
     }
 }

@@ -36,7 +36,7 @@ mod host {
     #[cfg(not(target_arch = "x86_64"))]
     pub type Entry = unsafe extern "C" fn(*mut u8, *mut u8);
     #[cfg(not(target_arch = "x86_64"))]
-    pub fn lower(_: &crate::ir::Block) -> Result<Vec<u8>, String> {
+    pub fn lower(_: &crate::ir::Block) -> Result<(Vec<u8>, usize), String> {
         Err("no lowering for this processor yet".into())
     }
 }
