@@ -297,7 +297,10 @@ in this step: the timing items above.
   example, which now opens discs, records 1,800 frames of random play in
   each of five games (on OpenBIOS) and plays them back exactly; rewound
   118 frames, each plays the same buttons on to the same memory
-- [ ] Emulation moved off the UI thread, if the Retroid's frame times need it
+- [ ] Emulation moved off the UI thread, if the Retroid's frame times need
+  it. Not yet (2026-12-18): play holds 60 fps in a release build; only the
+  heaviest movies fall behind (15.2 ms of 16.7 emulating), and fewer device
+  ticks (below) would cure those first
 - [x] Disc change from the pause menu (2026-12-18): sets from `.m3u`
   playlists or `(Disc N)` names, one library entry each, Disc in the
   pause menu opening the lid for a second; in save states. Not tried with
@@ -308,9 +311,26 @@ in this step: the timing items above.
   a draw, fill, copy or load where it's shown (a movie decoded straight
   into it). Headless reports it too: Armored Core's intro movie shows about
   30 a second, its opening averages 46 with the logos
-- [ ] **Measure the interpreter on the Retroid:** frame time, how it splits
-  between the CPU, GPU and sound, and battery draw. The split says how much a
-  JIT can save, since it only speeds up the CPU part
+- [x] **Measure the interpreter on the Retroid** (2026-12-18): 007: The
+  World Is Not Enough in play, headless, release, on the fastest core
+  (2.84 GHz): 72 fps flat out, 33 of its own pictures a second.
+  simpleperf, 10 s twice, the same both times:
+
+  | Part | Share | What |
+  |---|---|---|
+  | CPU | 48% | `Psx::step` 25%, `fetch` 18%, memory 5% |
+  | Device ticks | 29% | `Bus::tick`: timers, DMA and IRQs, every instruction |
+  | CD-ROM | 8% | `Cdrom::tick`, also every instruction |
+  | Sound | 6% | `Spu::tick` |
+  | GPU | 8% | pixels 4%, the picture 2%, triangles 2% |
+  | GTE | under 1% | |
+
+  So a JIT can save at most about half; the other big half is ticking every
+  device after every instruction, which an event scheduler (each device
+  run only when something of its is due) would cut. Power: running flat
+  out adds about 0.9 W to the 1.45 W the handheld draws over USB on the
+  library (its battery full, so the USB input is what it uses); at 60 fps
+  about 0.75 W. Battery draw unplugged is still to measure
 
 **Done when:** games play from the library on desktop and the Retroid.
 This is the first version worth releasing, with no JIT and at native resolution.
