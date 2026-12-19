@@ -175,13 +175,38 @@ in 0.1 s each. Still to do here:
   is within half a cycle of hardware but one, and `timers` matches to 2
   cycles ([test ROMs](test-roms.md)). The frame is 571,212 CPU cycles (the
   GPU at the CPU's 11/7), so the frame rate is 59.29 Hz, not 59.83
-- [ ] A load's wait overlapping the independent instructions after it
-  (Mednafen's model): probably the 2 cycles `timers` is over
-- [ ] The write queue (four stores deep; reads in KSEG1 wait for it)
-- [ ] DMA that takes time, and DMA to and from the GPU, CD-ROM and SPU
+- [x] ~~A load's wait overlapping the independent instructions after it
+  (Mednafen's model)~~: tried and taken out (2026-12-19). In
+  `access-time` on hardware, a RAM read followed by independent
+  instructions still takes its whole 5 cycles (I/O 3); overlapping them
+  made it 1. `timers`' 2 cycles over are something else
+- [x] The write queue (2026-12-19): four stores deep, a RAM store taking 8
+  cycles (`dma/chain-looping`'s work loop measures it: 16,040 ticks on
+  hardware, 11,000 without the queue). Reads wait for it to empty, but
+  from the scratchpad and the cache control register; so do writes to
+  KSEG1 and cache misses; a fifth store waits for room
+- [x] DMA that takes time (2026-12-19): the CD-ROM at its memory control
+  register's speed a word, the SPU 33/8 cycles, the others 17/16, and 10
+  more a block for blocks; the CPU waits out a transfer when it next
+  reads RAM or I/O, but for the MDEC's, and a chopped one runs beside it.
+  A GPU linked list takes the CPU 37.5% of the time for empty nodes
+  (37.4% on hardware) and ends when that's over; its nodes go to the GPU
+  as it starts, as walking them as time passed let the BIOS rewrite the
+  end of its last list first, and no game started. One over 4,096 nodes
+  goes a node at a time, and one that loops runs until stopped; MADR
+  follows the nodes. A channel starts only with its DPCR
+  bit set, or when it's set later; a write to a busy channel's control is
+  ignored; the control registers' fixed bits are as `dma/otc-test` reads
+  them. `dma/otc-test`, `dma/dpcr` and `dma/chain-looping` match hardware
+  ([test ROMs](test-roms.md))
 - [x] Timer sources: the dot clock, HBlank and the system clock / 8
   (2026-12-18)
-- [ ] Timer sync modes
+- [x] Timer sync modes (2026-12-19): timers 0 and 1 pause in, reset at,
+  count only in, or wait for their blank (HBlank from GP1(06)'s range,
+  VBlank from GP1(07)'s); timer 2 stops in modes 0 and 3. Writing the
+  counter or mode holds the count a cycle, and a reset at the target two,
+  as hardware's readings show. `timers`' sync-mode lines match hardware's
+  in shape (the exact readings depend on where in a line the test starts)
 - [x] `scph5000.bin` reaching 0x80030000 after 66,456 instructions,
   where the others take 2.7 million, with a black picture: a bad copy of
   the file. A good one (SHA-1 `ffa7f9a7…`) takes 2.7 million and shows the
@@ -189,8 +214,8 @@ in 0.1 s each. Still to do here:
 
 **Done when:** OpenBIOS and a real BIOS reach their shell, headless.
 OpenBIOS does after 928,493 instructions, and every real BIOS tried
-(2026-12-18); OpenBIOS's picture stays black, as it draws no logo. Left
-in this step: the timing items above.
+(2026-12-18); OpenBIOS's picture stays black, as it draws no logo. The
+timing items above are done (2026-12-19).
 
 ### 3. First game
 - [x] CD-ROM (`systems/psx/src/cdrom.rs`): the registers and FIFOs, the
@@ -246,11 +271,12 @@ in this step: the timing items above.
       was only the game's display range, 240 lines from line 19. It's now
       the lines a TV shows, 16 to 256 in NTSC and 20 to 308 in PAL as
       DuckStation crops them, with the range on its own lines: the movie
-      sits in the middle of 288
+      sits in the middle of 288. Played on the Retroid at 49.7 fps
   - Mega Man X4 (USA, 2D): its intro movie. Street Fighter Alpha 3 (USA,
     2D): its attract mode. Spyro the Dragon (USA, 3D): its demo. Ape
-    Escape (USA, 3D): its title and load screen; its monkeys want the
-    sticks, to try by hand. Final Fantasy VII (USA, 3 discs): its opening
+    Escape (USA, 3D): its title and load screen, and **played** by hand
+    on the Retroid with the sticks. Final Fantasy VII (USA, 3 discs): its
+    opening
   - Final Fantasy VII in the app on the Retroid: one library entry for the
     three discs, "Disc 1 of 3" in the pause menu, and Disc 2 put in from
     there

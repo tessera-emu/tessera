@@ -235,6 +235,11 @@ impl Gpu {
         (self.display_x as i32, self.display_y as i32, width, height.max(1) as i32)
     }
 
+    /// The display's horizontal and vertical ranges, GP1(06h) and (07h).
+    pub fn ranges(&self) -> (u32, u32) {
+        (self.h_range, self.v_range)
+    }
+
     /// Whether the game showed a new picture since the last call.
     pub fn take_new_picture(&mut self) -> bool {
         std::mem::take(&mut self.new_picture)

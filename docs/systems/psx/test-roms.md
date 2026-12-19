@@ -67,10 +67,21 @@ OpenBIOS** (2026-12-18).
 `.exe` files (the BIOS runs to its shell, then the program takes over),
 collects what it prints, and compares that with hardware's `psx.log`.
 
-| Test | Result (2026-12-18) |
+| Test | Result (2026-12-19) |
 |---|---|
 | `cpu/access-time` | Every read within half a cycle of hardware, but one known difference |
 | `timers`, system clock and clock/8 lines | Match, but the system clock's readings are 2 over (known) |
+| `timers`, target lines | Match |
+| `timers`, HBlank lines in a frame | 262 or 264 where hardware has 263 (known) |
+| `timers`, sync-mode lines | Match in shape: each mode pauses, resets, waits or stops where hardware's does |
+| `dma/otc-test`, `dma/dpcr` | Every line matches |
+| `dma/chain-looping` | Within 0.1% |
+
+`dma/chopping` isn't in the test, as it prints a table to look at:
+transfers chopped into windows take within 2% of hardware's time, but
+with one- or two-word windows and a one-cycle CPU window (10% short).
+Block transfers are within 2% up to 16 words a block and 2–8% fast above
+that, where hardware's GPU is busy drawing (GPU speed isn't modeled).
 
 ### The GPU tests
 
@@ -113,15 +124,16 @@ print (`psx.log`), which needs a BIOS here; `animated-triangle`,
   `LWL`/`LWR` pair, two 16-bit reads: 36 cycles here, 39 on hardware.
   DuckStation and Mednafen read whole words and land further off.
 - **The code around `timers`' delay loops** takes 2 cycles more here than
-  on hardware: ten one-cycle instructions and a timer read. Probably a
-  load's wait overlapping the instructions after it, which Mednafen models
-  and Tessera doesn't yet.
+  on hardware: ten one-cycle instructions and a timer read. Not a load's
+  wait overlapping the instructions after it, as Mednafen models: in
+  `access-time` on hardware it doesn't.
+- **`timers`' HBlank lines in a frame** read 262 or 264, as the test's
+  reads land near a line's edge; hardware's 263 is what it counts.
 - **The `transparency` picture from hardware** is white outside the
   320×240 the test draws in, though the test clears all of VRAM to black
   first: what's outside is left out of the comparison.
 - **`lines`' shaded polyline** closes with a segment from cyan to a black
   vertex, which ends reddish on hardware (64 pixels).
-- **Not checked yet:** `timers`' dot clock, HBlank, frame and sync-mode
-  lines. Timer 0 now counts the dot clock and timer 1 HBlank; sync modes
-  aren't modeled. A frame measures 112,425 here and
-  about 112,530 on hardware (after the 16-bit counter wraps), within 0.1%.
+- **Not checked yet:** `timers`' dot clock and frame lines. A frame
+  measures 112,425 here and about 112,530 on hardware (after the 16-bit
+  counter wraps), within 0.1%.

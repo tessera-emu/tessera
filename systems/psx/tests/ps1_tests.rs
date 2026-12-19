@@ -36,8 +36,12 @@ fn run(bios: &[u8], exe: &[u8], done: &str, cycles: u64) -> String {
     let mut psx = Psx::new(bios).unwrap();
     psx.boot_exe(exe).unwrap();
     let start = psx.cpu.cycles;
+    // Looking for `done` in what's printed after every few thousand
+    // instructions: after each one took minutes once the log grew.
     while psx.cpu.cycles - start < cycles && !psx.tty.contains(done) {
-        psx.step();
+        for _ in 0..10_000 {
+            psx.step();
+        }
     }
     psx.tty
 }
@@ -88,12 +92,14 @@ fn access_time_matches_hardware() {
 }
 
 /// `timers`: how many counts a delay loop of known length takes, by clock
-/// source. Only the system clock's lines for now; the dot clock and HBlank
-/// come with the GPU.
+/// source; the sync modes; the counter at the target; the mode register.
+/// The dot clock's and HBlank's lines, and most sync-mode lines, depend on
+/// where in a line or frame each run starts, which differs with every
+/// cycle the code before it takes: those are compared by their shape.
 #[test]
-fn timers_count_the_system_clock() {
+fn timers_count_as_on_hardware() {
     let Some((bios, exe, log)) = setup("timers") else { return };
-    let out = run(&bios, &exe, "Testing Timer0 sync modes", 400_000_000);
+    let out = run(&bios, &exe, "Done.", 4_000_000_000);
     println!("{out}");
     let lines = |text: &str| -> Vec<String> {
         text.lines()
@@ -118,6 +124,106 @@ fn timers_count_the_system_clock() {
         let eighths = w.contains("/8");
         let want = if eighths { usual(w) } else { usual(w) + OVER };
         assert!(usual(g).abs_diff(want) <= u32::from(eighths), "\nhardware: {w}\nhere:     {g}");
+    }
+
+    let values = |l: &str| -> Vec<u32> {
+        l.rsplit(':').next().unwrap().split(',').filter_map(|v| v.trim().parse().ok()).collect()
+    };
+    // A frame of HBlanks is a frame's lines, 263 (here 262 or 264 at
+    // times: the reading lands near a line's HBlank).
+    let hblanks = out.lines().find(|l| l.contains("Hblank,") && l.contains("frame delay")).expect("the HBlank frame line");
+    assert!(values(hblanks)[1..].iter().all(|v| v.abs_diff(263) <= 1), "{hblanks}");
+
+    // Each sync mode's line, by its shape: timer 2's modes 0 and 3 stop
+    // it, and 1 and 2 count every sample. For timers 0 and 1, mode 0 never
+    // goes back (it pauses in the blank); 1 counts every sample but one,
+    // where it goes back to 0 at the blank; 2 reads 0 outside the blank;
+    // 3 waits for one and then counts every sample. Counting HBlanks, a
+    // line holds only 0s and 1s.
+    let mut timer = ' ';
+    let mut sync_lines = 0;
+    for l in out.lines() {
+        if let Some(rest) = l.strip_prefix("Testing Timer") {
+            timer = rest.chars().next().unwrap();
+            continue;
+        }
+        let Some(mode) = l.strip_prefix(['0', '1', '2', '3']).and(l.chars().next()) else { continue };
+        if !l.contains(" = ") {
+            continue;
+        }
+        sync_lines += 1;
+        // Each reading ends in a comma; the description has none.
+        let v: Vec<u32> = l.split(',').filter_map(|c| c.split_whitespace().last()?.parse().ok()).collect();
+        assert_eq!(v.len(), 10, "{l}");
+        let rising = v.windows(2).filter(|w| w[1] > w[0]).count();
+        let ok = match (timer, mode) {
+            ('2', '0' | '3') => v.iter().all(|&x| x == 0),
+            ('2', _) => rising == 9,
+            _ if v.iter().all(|&x| x <= 1) => true,
+            (_, '0') => v.windows(2).all(|w| w[1] >= w[0]),
+            (_, '1') => rising >= 8,
+            (_, '2') => v.contains(&0) || rising == 9,
+            _ => v.windows(2).all(|w| w[0] == 0 || w[1] > w[0]),
+        };
+        assert!(ok, "timer {timer}: {l}");
+    }
+    assert_eq!(sync_lines, 4 * 14, "the program didn't print every sync mode line");
+
+    // The counter at the target, as printed (the hardware log has no
+    // mode register lines after it).
+    // Known: hardware reads 0 after the target twice as often as each
+    // other value, since 0 lasts two cycles there; so it does here, but
+    // the read loop takes 16 cycles here, a multiple of 4, so its readings
+    // keep landing on the same values (0, 3, 7), and the test's "Counter
+    // reset AFTER reaching target" (a reading of 10) fails. On hardware a
+    // RAM read takes 5.1 to 5.3 cycles on average, not 5, which spreads
+    // them.
+    let flags = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|l| l.starts_with("Reached") || l.starts_with("Target + 1"))
+            .map(|l| l.trim_end().to_string())
+            .collect()
+    };
+    assert_eq!(flags(&out), flags(&log));
+}
+
+#[test]
+fn dma_works_as_on_hardware() {
+    // What these print is all pass/fail and transfers that end or time
+    // out; the local `otc-test` is newer than its log and has two more.
+    for test in ["dma/otc-test", "dma/dpcr"] {
+        let Some((bios, exe, log)) = setup(test) else { return };
+        let out = run(&bios, &exe, "Done.", 2_000_000_000);
+        println!("{out}");
+        assert!(!out.contains("fail"), "{test} failed");
+        for line in log.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
+            assert!(out.lines().any(|l| l.trim_end() == line), "{test}: no {line:?}");
+        }
+    }
+}
+
+/// The CPU's work beside GPU linked lists that end, and that loop.
+#[test]
+fn gpu_lists_take_the_cpu_s_time_as_on_hardware() {
+    let Some((bios, exe, log)) = setup("dma/chain-looping") else { return };
+    let ticks = |text: &str| -> Vec<f64> {
+        text.lines()
+            .filter_map(|l| l.split("Work took ").nth(1)?.split(' ').next()?.parse().ok())
+            .collect()
+    };
+    let mut psx = Psx::new(&bios).unwrap();
+    psx.boot_exe(&exe).unwrap();
+    while ticks(&psx.tty).len() < 4 {
+        for _ in 0..10_000 {
+            psx.step();
+        }
+    }
+    println!("{}", psx.tty);
+    let (want, got) = (ticks(&log), ticks(&psx.tty));
+    assert_eq!(want.len(), 4);
+    for (w, g) in want.iter().zip(&got) {
+        // Within 0.2%: 25,656 here where hardware has 25,632 and 25,640.
+        assert!((g - w).abs() / w < 0.002, "{got:?}, hardware {want:?}");
     }
 }
 

@@ -110,6 +110,11 @@ fn access_cycles(delay: u32, com: u32) -> [u32; 3] {
 /// The cost of a read from somewhere fixed, beyond the instruction's own
 /// cycle: ps1-tests' measurements on hardware, rounded.
 const RAM_READ: u32 = 4;
+/// A store's time to reach RAM from the write queue, from the store's
+/// cycle: a loop storing a variable and reading it back takes 5 cycles
+/// more a turn on hardware than without the wait (ps1-tests'
+/// `dma/chain-looping`, 16 against 11).
+const RAM_WRITE: u32 = 8;
 const IO_READ: u32 = 2;
 const CDROM_READ: [u32; 3] = [7, 13, 25];
 const SPU_READ: [u32; 3] = [17, 17, 38];
@@ -121,6 +126,9 @@ struct Timer {
     counter: u32,
     mode: u32,
     target: u32,
+    /// System clock counts still to pass without counting, after a write
+    /// or a reset at the target (see [`Bus::count`]).
+    hold: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -164,6 +172,18 @@ pub struct Bus {
     icache: Box<[CacheLine; 256]>,
     /// Cycles the accesses since the CPU last asked have cost.
     pending: u32,
+    /// Cycles the CPU has taken in this instruction so far.
+    taken: u32,
+    /// Cycles from this instruction's start until the write queue is
+    /// empty (see [`Bus::queue_write`]).
+    queue_left: u32,
+    /// Cycles of this instruction the rest of the machine has already run
+    /// (see [`Bus::stall`]).
+    prepaid: u32,
+    /// Which of the CPU's three turns between a GPU list's nodes is next
+    /// (see [`Bus::run_list`]).
+    list_turn: u32,
+
     /// Cycles the devices haven't been ticked for yet ([`Bus::tick`]).
     owed: u32,
     pub spu: Spu,
@@ -175,6 +195,9 @@ pub struct Bus {
     frame_cycles: u32,
     /// The interlaced field being shown, which flips at each vblank.
     odd_field: bool,
+    /// Whether it's HBlank and VBlank, the gates of timers 0 and 1.
+    hblank: bool,
+    vblank: bool,
     /// The BIOS's last POST code (expansion 2, 0x1F802041).
     pub post: u8,
     /// The first addresses nothing answers at, for finding what's missing.
@@ -211,12 +234,19 @@ impl Bus {
             cache_control: 0,
             icache: Box::new([CacheLine::default(); 256]),
             pending: 0,
+            taken: 0,
+            queue_left: 0,
+            prepaid: 0,
+            list_turn: 0,
+
             owed: 0,
             spu: Spu::new(),
             mdec: Mdec::new(),
             mdec_out_waiting: false,
             frame_cycles: 0,
             odd_field: false,
+            hblank: true,
+            vblank: true,
             post: 0,
             unmapped: Vec::new(),
         })
@@ -241,7 +271,9 @@ impl Bus {
     /// every instruction took half the time. A device's interrupt can come
     /// up to a batch late.
     pub fn tick(&mut self, cycles: u32) {
-        self.owed += cycles;
+        self.queue_left = self.queue_left.saturating_sub(cycles);
+        self.taken = 0;
+        self.owed += cycles - std::mem::take(&mut self.prepaid).min(cycles);
         if self.owed >= TICK_BATCH {
             self.catch_up();
         }
@@ -256,8 +288,11 @@ impl Bus {
     }
 
     fn advance(&mut self, cycles: u32) {
+        if self.dma_busy[2] > 0 && self.dma[2].chcr >> 9 & 3 == 2 {
+            self.run_list(cycles);
+        }
         for n in 0..7 {
-            if self.dma_busy[n] > 0 {
+            if self.dma_busy[n] > 0 && !(n == 2 && self.dma[2].chcr >> 9 & 3 == 2) {
                 self.dma_busy[n] = self.dma_busy[n].saturating_sub(cycles);
                 if self.dma_busy[n] == 0 {
                     self.dma_finish(n);
@@ -275,57 +310,172 @@ impl Bus {
         if self.spu.tick(cycles) {
             self.i_stat |= irq::SPU;
         }
-        let (lines, width) = self.standard();
-        let line = |c: u32| c * 11 / 7 / width;
-        let before = line(self.frame_cycles);
-        self.frame_cycles += cycles;
-        let mut hblanks = line(self.frame_cycles).saturating_sub(before);
-        let length = self.frame_length();
-        if self.frame_cycles >= length {
-            self.frame_cycles -= length;
-            self.odd_field = !self.odd_field;
-            self.i_stat |= irq::VBLANK;
-            hblanks = (line(self.frame_cycles) + lines).saturating_sub(before);
-        }
-        // The dot clock: the GPU's (11/7 the CPU's) over the dot's width.
-        let m = self.gpu.display_mode;
-        let divider = if m & 1 << 6 != 0 { 7 } else { [10, 8, 5, 4][m as usize & 3] };
-        self.dot_ticks += cycles * 11;
-        let dots = self.dot_ticks / (7 * divider);
-        self.dot_ticks %= 7 * divider;
-        for (n, t) in self.timers.iter_mut().enumerate() {
-            // Each timer's other source: the dot clock, HBlank, or the
-            // system clock / 8. Sync modes aren't modeled yet.
-            let counts = match n {
-                0 if t.mode & 1 << 8 != 0 => dots,
-                1 if t.mode & 1 << 8 != 0 => hblanks,
-                2 if t.mode & 2 << 8 != 0 => {
-                    self.timer2_eighths += cycles;
-                    let c = self.timer2_eighths / 8;
-                    self.timer2_eighths %= 8;
-                    c
+        // The frame, its blanks and the timers, in pieces that end at the
+        // blanks' edges, so the timers' sync modes see them where they are.
+        let mut left = cycles;
+        while left > 0 {
+            let step = left.min(self.to_next_edge());
+            left -= step;
+            // Each timer's other source: the dot clock (the GPU's, 11/7
+            // the CPU's, over the dot's width), HBlank (counted at its
+            // start, below), or the system clock / 8.
+            let m = self.gpu.display_mode;
+            let divider = if m & 1 << 6 != 0 { 7 } else { [10, 8, 5, 4][m as usize & 3] };
+            self.dot_ticks += step * 11;
+            let dots = self.dot_ticks / (7 * divider);
+            self.dot_ticks %= 7 * divider;
+            self.timer2_eighths += step;
+            let eighths = self.timer2_eighths / 8;
+            self.timer2_eighths %= 8;
+            for n in 0..3 {
+                if self.counting(n) {
+                    let source = self.timers[n].mode >> 8 & 3;
+                    let counts = match n {
+                        0 if source & 1 != 0 => dots,
+                        1 if source & 1 != 0 => 0,
+                        2 if source & 2 != 0 => eighths,
+                        _ => step,
+                    };
+                    self.count(n, counts);
                 }
-                _ => cycles,
-            };
+            }
+            self.frame_cycles += step;
+            let length = self.frame_length();
+            if self.frame_cycles >= length {
+                self.frame_cycles -= length;
+                self.odd_field = !self.odd_field;
+                self.i_stat |= irq::VBLANK;
+            }
+            let (hblank, vblank) = self.blanks();
+            if hblank != self.hblank {
+                self.hblank = hblank;
+                self.gate(0, hblank);
+                if hblank && self.timers[1].mode & 1 << 8 != 0 && self.counting(1) {
+                    self.count(1, 1);
+                }
+            }
+            if vblank != self.vblank {
+                self.vblank = vblank;
+                self.gate(1, vblank);
+            }
+        }
+    }
+
+    /// HBlank in a line, in GPU cycles: outside the display's horizontal
+    /// range (GP1(06h)), from its end to its start in the next line. The
+    /// reset range if it's empty.
+    fn hblank_range(&self, width: u32) -> (u32, u32) {
+        let h = self.gpu.ranges().0;
+        let (x1, x2) = (h & 0xFFF, (h >> 12 & 0xFFF).min(width));
+        if x1 < x2 { (x1, x2) } else { (0x200, 0xC00) }
+    }
+
+    /// Lines of VBlank at a frame's start (a frame here starts with it):
+    /// those outside the vertical range (GP1(07h)).
+    fn vblank_lines(&self, lines: u32) -> u32 {
+        let v = self.gpu.ranges().1;
+        let shown = (v >> 10 & 0x3FF).saturating_sub(v & 0x3FF);
+        if shown == 0 || shown >= lines { lines - 240 } else { lines - shown }
+    }
+
+    /// Whether it's HBlank, and VBlank, now.
+    fn blanks(&self) -> (bool, bool) {
+        let (lines, width) = self.standard();
+        let tick = self.frame_cycles * 11 / 7;
+        let (x1, x2) = self.hblank_range(width);
+        let at = tick % width;
+        (at < x1 || at >= x2, tick / width < self.vblank_lines(lines))
+    }
+
+    /// CPU cycles to the next edge of HBlank (VBlank's are at a line's
+    /// start), or to the frame's end.
+    fn to_next_edge(&self) -> u32 {
+        let width = self.standard().1;
+        let (x1, x2) = self.hblank_range(width);
+        let tick = self.frame_cycles * 11 / 7;
+        let at = tick % width;
+        let edge = [x1, x2, width].into_iter().filter(|&e| e > at).min().unwrap_or(width);
+        let cycle = ((tick - at + edge) * 7).div_ceil(11);
+        cycle.saturating_sub(self.frame_cycles).min(self.frame_length() - self.frame_cycles).max(1)
+    }
+
+    /// Whether timer `n` counts now, by its sync mode (bits 0-2) and its
+    /// gate, HBlank for timer 0 and VBlank for 1 (psx-spx): mode 0 pauses
+    /// in the gate, 1 runs (reset at the gate), 2 runs only in it, 3 waits
+    /// for it once. Timer 2 stops in modes 0 and 3.
+    fn counting(&self, n: usize) -> bool {
+        let mode = self.timers[n].mode;
+        if mode & 1 == 0 {
+            return true;
+        }
+        let gate = [self.hblank, self.vblank, false][n];
+        match (n, mode >> 1 & 3) {
+            (2, sync) => sync == 1 || sync == 2,
+            (_, 0) => !gate,
+            (_, 1) => true,
+            (_, 2) => gate,
+            _ => false,
+        }
+    }
+
+    /// Timer `n`'s gate coming on or going off: modes 1 and 2 reset the
+    /// counter as it comes on, mode 2 as it goes too (hardware reads 0
+    /// outside it, in ps1-tests' `timers`), and mode 3 runs free from then.
+    fn gate(&mut self, n: usize, on: bool) {
+        let t = &mut self.timers[n];
+        if t.mode & 1 == 0 {
+            return;
+        }
+        match (t.mode >> 1 & 3, on) {
+            (1, true) | (2, _) => t.counter = 0,
+            (3, true) => t.mode &= !1,
+            _ => {}
+        }
+    }
+
+    /// Timer `n` on by `counts`, as psx-spx's "Reset and Wrap" has it: up
+    /// to the target and then 0 (bit 3), or to FFFFh and then 0, setting
+    /// the flags (and maybe the interrupt) as it reaches either. After the
+    /// target, 0 lasts two cycles (ps1-tests' `timers` reads it twice as
+    /// often as the others, counting the system clock); after FFFFh, one.
+    /// A counter set above the target goes on to FFFFh first.
+    fn count(&mut self, n: usize, counts: u32) {
+        let t = &mut self.timers[n];
+        let (mut left, target) = (counts, t.target);
+        let mut fire = false;
+        while left > 0 {
+            if t.hold > 0 {
+                let held = left.min(t.hold);
+                t.hold -= held;
+                left -= held;
+                continue;
+            }
+            let at_target = t.mode & 1 << 3 != 0 && t.counter <= target;
+            let end = if at_target { target } else { 0xFFFF };
             let before = t.counter;
-            t.counter += counts;
-            let target = t.target.max(1);
-            let mut fire = false;
+            let wraps = left > end - before;
+            if wraps {
+                t.counter = end;
+                left -= end - before + 1;
+            } else {
+                t.counter += left;
+                left = 0;
+            }
             if before < target && t.counter >= target {
                 t.mode |= 1 << 11;
                 fire |= t.mode & 1 << 4 != 0;
-                if t.mode & 1 << 3 != 0 {
-                    t.counter -= target;
-                }
             }
-            if t.counter > 0xFFFF {
-                t.counter &= 0xFFFF;
+            if t.counter == 0xFFFF && before < 0xFFFF {
                 t.mode |= 1 << 12;
                 fire |= t.mode & 1 << 5 != 0;
             }
-            if fire {
-                self.i_stat |= irq::TIMER0 << n;
+            if wraps {
+                t.counter = 0;
+                t.hold = u32::from(at_target && counts_cycles(n, t.mode));
             }
+        }
+        if fire {
+            self.i_stat |= irq::TIMER0 << n;
         }
     }
 
@@ -357,8 +507,66 @@ impl Bus {
 
     fn read(&mut self, addr: u32, size: u32) -> u32 {
         let phys = physical(addr);
+        if !(0x1F80_0000..0x1F80_0400).contains(&phys) && phys != 0xFFFE_0130 {
+            self.drain_queue();
+        }
         self.pending += self.read_cycles(phys, size);
         self.read_value(phys, size)
+    }
+
+    /// Cycles into this instruction: its own first one, and what it has
+    /// cost since.
+    fn now(&self) -> u32 {
+        1 + self.taken + self.pending
+    }
+
+    /// A read waits for the stores in the write queue to reach memory
+    /// (psx-spx: a read of a location just written flushes the queue, as
+    /// does any access through KSEG1; here every read does, which is the
+    /// same with one store in it, the usual case).
+    fn drain_queue(&mut self) {
+        let wait = self.queue_left.saturating_sub(self.now());
+        self.queue_left = 0;
+        self.stall(wait);
+        self.wait_for_dma();
+    }
+
+    /// The CPU waits `cycles` in the middle of an instruction: the rest of
+    /// the machine runs them now, so what it reads next is as it is after
+    /// the wait (a timer, a DMA channel finishing), and not again when the
+    /// instruction's cycles are paid ([`Bus::tick`]).
+    fn stall(&mut self, cycles: u32) {
+        if cycles > 0 {
+            self.pending += cycles;
+            self.catch_up();
+            self.advance(cycles);
+            self.prepaid += cycles;
+        }
+    }
+
+    /// While a DMA transfer runs block by block, the CPU waits for it at
+    /// a read of RAM or a register (psx-spx's "CPU Operation during DMA";
+    /// it runs from the cache and the scratchpad). The GPU, CD-ROM and SPU
+    /// take blocks as fast as they come, so here it waits for the whole
+    /// transfer; the MDEC's come as it decodes, and a chopped transfer
+    /// leaves the CPU its windows, so those don't wait.
+    fn wait_for_dma(&mut self) {
+        if self.dma_busy.iter().all(|&b| b == 0) {
+            return;
+        }
+        self.catch_up();
+        let wait = (2..7).filter(|&n| self.dma[n].chcr >> 9 & 3 == 1).map(|n| self.dma_busy[n]).max();
+        self.stall(wait.unwrap_or(0));
+    }
+
+    /// A store to RAM goes into the write queue, four deep, and the CPU
+    /// goes on unless it's full. Each takes [`RAM_WRITE`] cycles to reach
+    /// RAM, one after another.
+    fn queue_write(&mut self) {
+        let left = self.queue_left.saturating_sub(self.now());
+        self.stall(left.saturating_sub(3 * RAM_WRITE));
+        let now = self.now();
+        self.queue_left = self.queue_left.max(now) + RAM_WRITE;
     }
 
     fn read_value(&mut self, phys: u32, size: u32) -> u32 {
@@ -386,6 +594,12 @@ impl Bus {
 
     fn write(&mut self, addr: u32, size: u32, value: u32) {
         let phys = physical(addr);
+        if (0xA000_0000..0xC000_0000).contains(&addr) {
+            self.drain_queue();
+        }
+        if phys < 0x0080_0000 {
+            self.queue_write();
+        }
         if (0x1F80_1000..0x1F80_2000).contains(&phys) {
             self.catch_up();
         }
@@ -506,13 +720,25 @@ impl Bus {
                     0 => ch.madr = merge(ch.madr) & 0xFF_FFFF,
                     4 => ch.bcr = merge(ch.bcr),
                     8 => {
-                        ch.chcr = merge(ch.chcr);
+                        // The OTC's control has only its start bits; it
+                        // always counts back (psx-spx, ps1-tests'
+                        // `dma/otc-test`).
+                        ch.chcr = if n == 6 { merge(ch.chcr) & 0x5100_0000 | 2 } else { merge(ch.chcr) & 0x7177_0703 };
                         self.dma_maybe_start(n);
                     }
                     _ => {}
                 }
             }
-            0x1F80_10F0 => self.dpcr = merge(self.dpcr),
+            0x1F80_10F0 => {
+                // A channel waiting for its enable here starts as it comes.
+                let before = self.dpcr;
+                self.dpcr = merge(self.dpcr);
+                for n in 0..7 {
+                    if self.dpcr & !before & 8 << (4 * n) != 0 {
+                        self.dma_maybe_start(n);
+                    }
+                }
+            }
             0x1F80_10F4 => {
                 let v = merge(self.dicr);
                 // Flags (24 to 30) clear where ones are written, in the
@@ -528,13 +754,21 @@ impl Bus {
                 }
             }
             0x1F80_1100..=0x1F80_112F => {
-                let t = &mut self.timers[(reg as usize - 0x1F80_1100) / 16];
+                let n = (reg as usize - 0x1F80_1100) / 16;
+                let t = &mut self.timers[n];
                 match reg & 0xF {
-                    0 => t.counter = merge(t.counter) & 0xFFFF,
+                    // Either write holds the counter for two cycles (psx-
+                    // spx), at the value written or at 0: a count of the
+                    // system clock.
+                    0 => {
+                        t.counter = merge(t.counter) & 0xFFFF;
+                        t.hold = u32::from(counts_cycles(n, t.mode));
+                    }
                     4 => {
                         // Writing the mode resets the counter.
                         t.mode = (merge(t.mode) & 0x3FF) | 1 << 10;
                         t.counter = 0;
+                        t.hold = u32::from(counts_cycles(n, t.mode));
                     }
                     8 => t.target = merge(t.target) & 0xFFFF,
                     _ => {}
@@ -586,18 +820,31 @@ impl Bus {
         self.dicr | (master as u32) << 31
     }
 
-    /// Run a channel that's been started, all at once.
+    /// Run a channel that's been started: its data moves at once (a GPU
+    /// linked list's node by node, in [`Bus::run_list`]) and it ends when
+    /// the time it takes has passed.
     fn dma_maybe_start(&mut self, n: usize) {
         let ch = self.dma[n];
         let sync = ch.chcr >> 9 & 3;
         let enabled = ch.chcr & 1 << 24 != 0;
-        let triggered = sync != 0 || ch.chcr & 1 << 28 != 0;
-        if !enabled || !triggered {
+        // Only the OTC waits for the start bit when the device's request
+        // doesn't start it: a GPU transfer in sync mode 0 runs without it
+        // on hardware (ps1-tests' `dma/chopping`), the OTC doesn't
+        // (`dma/otc-test`). And nothing starts while DPCR has the channel
+        // off (`dma/dpcr`).
+        let triggered = sync != 0 || ch.chcr & 1 << 28 != 0 || n != 6;
+        let allowed = self.dpcr & 8 << (4 * n) != 0;
+        if !enabled || !triggered || !allowed || self.dma_busy[n] > 0 {
             if !enabled {
                 // Stopped by hand: no end, no interrupt.
                 self.dma_busy[n] = 0;
                 self.mdec_out_waiting &= n != 1;
             }
+            return;
+        }
+        self.dma[n].chcr &= !(1 << 28);
+        if (n, sync) == (2, 2) {
+            self.start_list();
             return;
         }
         let step: u32 = if ch.chcr & 2 != 0 { 4u32.wrapping_neg() } else { 4 };
@@ -614,7 +861,7 @@ impl Bus {
         // interrupt, that much later (in `tick`), though the data moves
         // now. Ending at once confused games' interrupt handlers (Army Men
         // left a flag up that blocked every DMA interrupt after it).
-        let mut cost = words;
+        let cost = words;
         match (n, sync) {
             // OTC: an empty ordering table, each entry pointing at the one
             // before, the last marking the end.
@@ -625,22 +872,7 @@ impl Bus {
                     addr = addr.wrapping_sub(4) & 0x1F_FFFC;
                 }
             }
-            // GPU linked list: each node's words go to GP0.
-            (2, 2) => {
-                cost = 0;
-                for _ in 0..0x10_0000 {
-                    let header = le(&self.ram, addr as usize, 4);
-                    cost += 1 + (header >> 24);
-                    for i in 1..=(header >> 24) {
-                        let word = le(&self.ram, (addr + 4 * i) as usize & (RAM_SIZE - 4), 4);
-                        self.gp0(word);
-                    }
-                    if header & 0x80_0000 != 0 {
-                        break;
-                    }
-                    addr = header & 0x1F_FFFC;
-                }
-            }
+
             (0, _) => {
                 for _ in 0..words {
                     let word = le(&self.ram, addr as usize, 4);
@@ -703,15 +935,105 @@ impl Bus {
                 }
             }
         }
-        // In bursts and linked lists the CPU waits for the transfer, as on
-        // hardware; block by block (on the device's requests) it runs
-        // between them.
-        if sync == 1 {
+        // What it takes, by channel (psx-spx's "DMA Transfer Rates"): a
+        // word a cycle and one more every 16 (DRAM's row loads), the SPU
+        // 4 1/8, the CD-ROM as its memory timing says (24 with the BIOS's,
+        // 40 with most games'); and 10 more a block, which fits ps1-tests'
+        // `dma/chopping` to 1% where the GPU keeps up.
+        let blocks = if sync == 1 { ch.bcr >> 16 } else { 0 };
+        let mut cost = match n {
+            3 => words * access_cycles(self.mem_control[6], self.mem_control[8])[2],
+            4 => words * 33 / 8,
+            _ => cost * 17 / 16,
+        } + blocks * 10;
+        // Chopping: the CPU runs a window of cycles after each window of
+        // words; each costs 6 more, and a window of 1 cycle is 7
+        // (`dma/chopping`, to 2%).
+        let chopped = sync == 0 && ch.chcr & 1 << 8 != 0;
+        if chopped {
+            let (dma_window, cpu_window) = (1 << (ch.chcr >> 16 & 7), 1 << (ch.chcr >> 20 & 7));
+            cost += words.div_ceil(dma_window) * (cpu_window + 6);
+        }
+        // In bursts the CPU waits for the transfer, as on hardware; block
+        // by block (on the device's requests), or chopped, it runs between
+        // them.
+        if sync == 1 || chopped {
             self.dma_busy[n] = cost.max(1);
         } else {
             self.pending += cost;
             self.dma_finish(n);
         }
+    }
+
+    /// A GPU linked list starting: its nodes go to GP0 now, up to
+    /// [`LIST_AT_ONCE`] of them, and it ends when the time they take has
+    /// passed. A node's header and words take a cycle each (and one more
+    /// every 16 words), the CPU waiting; then the CPU runs for 2, 2 and 1
+    /// cycles by turns before the next (psx-spx: the CPU runs between
+    /// nodes). That's 37.5% of the time for empty nodes, as
+    /// `dma/chain-looping` measures on hardware (37.4%).
+    ///
+    /// Sending the nodes as the list starts is early for the later ones,
+    /// but walking them as time passes let the BIOS's shell rewrite the
+    /// primitives at the end of its last list before the walk got there,
+    /// and the list ran off into memory (the game never started): the walk
+    /// on hardware is faster than this, or the CPU slower beside it, by
+    /// more than is known.
+    fn start_list(&mut self) {
+        let (mut waited, mut time) = (0, 0);
+        for _ in 0..LIST_AT_ONCE {
+            let cost = self.list_node();
+            waited += cost;
+            time += cost + self.list_gap();
+            if self.dma[2].madr & 0x80_0000 != 0 {
+                self.pending += waited;
+                self.dma_busy[2] = time;
+                return;
+            }
+        }
+        // Longer than that, it may loop: node by node from here.
+        self.pending += waited;
+        self.dma_busy[2] = 1;
+    }
+
+    /// A GPU linked list as `cycles` pass: it ends when its last node's
+    /// time is over, or (one longer than [`LIST_AT_ONCE`] nodes) goes on a
+    /// node at a time, as [`Bus::start_list`] times them. A list that
+    /// loops runs until it's stopped.
+    fn run_list(&mut self, cycles: u32) {
+        let mut left = cycles;
+        while left >= self.dma_busy[2] {
+            left -= self.dma_busy[2];
+            if self.dma[2].madr & 0x80_0000 != 0 {
+                self.dma_busy[2] = 0;
+                self.dma_finish(2);
+                return;
+            }
+            let cost = self.list_node();
+            self.pending += cost;
+            self.dma_busy[2] = cost + self.list_gap();
+        }
+        self.dma_busy[2] -= left;
+    }
+
+    /// The node at MADR: its words to GP0, and MADR to the next, as on
+    /// hardware. What it takes, the CPU waiting.
+    fn list_node(&mut self) -> u32 {
+        let addr = self.dma[2].madr & 0x1F_FFFC;
+        let header = le(&self.ram, addr as usize, 4);
+        let words = header >> 24;
+        for i in 1..=words {
+            let word = le(&self.ram, (addr + 4 * i) as usize & (RAM_SIZE - 4), 4);
+            self.gp0(word);
+        }
+        self.dma[2].madr = header & 0xFF_FFFF;
+        1 + words + words / 16
+    }
+
+    /// The CPU's turn after a list's node: 2, 2 and 1 cycles by turns.
+    fn list_gap(&mut self) -> u32 {
+        self.list_turn = (self.list_turn + 1) % 3;
+        if self.list_turn == 2 { 1 } else { 2 }
     }
 
     fn mdec_out_retry(&mut self) {
@@ -730,6 +1052,19 @@ impl Bus {
                 self.i_stat |= irq::DMA;
             }
         }
+    }
+}
+
+/// The most nodes of a GPU linked list sent as it starts (see
+/// [`Bus::start_list`]): more than an ordering table has.
+const LIST_AT_ONCE: u32 = 4096;
+
+/// Whether timer `n`, in this mode, counts the system clock (rather than
+/// the dot clock, HBlank or the system clock / 8).
+fn counts_cycles(n: usize, mode: u32) -> bool {
+    match n {
+        2 => mode & 2 << 8 == 0,
+        _ => mode & 1 << 8 == 0,
     }
 }
 
@@ -770,6 +1105,7 @@ impl Bus {
         if line.tag == tag && line.valid & 1 << word != 0 {
             return line.data[word];
         }
+        self.drain_queue();
         let end = if self.cache_control & cache::REFILL == 0 { (word / 2 + 1) * 2 } else { 4 };
         let base = phys & !0xF;
         let mut line = if line.tag == tag { line } else { CacheLine { tag, ..CacheLine::default() } };
@@ -801,8 +1137,10 @@ impl MipsBus for Bus {
         }
     }
     fn take_cycles(&mut self) -> u32 {
+        self.taken += self.pending;
         std::mem::take(&mut self.pending)
     }
+
     fn load8(&mut self, addr: u32) -> u8 {
         self.read(addr, 1) as u8
     }
@@ -843,13 +1181,13 @@ impl MipsBus for Bus {
 }
 
 crate::state::fields!(CacheLine { tag, valid, data });
-crate::state::fields!(Timer { counter, mode, target });
+crate::state::fields!(Timer { counter, mode, target, hold });
 crate::state::fields!(DmaChannel { madr, bcr, chcr });
 // Not the BIOS (the player's), nor what's only for debugging.
 crate::state::fields!(Bus {
     scratchpad, gte, gpu, cdrom, sio, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
     timer2_eighths, dot_ticks, mem_control, bios_read, exp1_read, ram_size, cache_control, icache, pending, spu, mdec,
-    mdec_out_waiting, frame_cycles, odd_field, owed,
+    mdec_out_waiting, frame_cycles, odd_field, owed, hblank, vblank, taken, queue_left, list_turn,
 });
 
 #[cfg(test)]
@@ -868,6 +1206,22 @@ mod tests {
         assert!(!vblank(&mut bus), "an NTSC frame's time isn't enough");
         bus.tick(bus.frame_length() - CYCLES_PER_FRAME);
         assert!(vblank(&mut bus));
+    }
+
+    #[test]
+    fn timer1_counts_every_line_s_hblank() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        bus.write(0x1F80_1114, 4, 1 << 8); // HBlank source, no sync
+        for step in [1, 7, 64, 1000] {
+            bus.write(0x1F80_1110, 4, 0);
+            let mut left = CYCLES_PER_FRAME;
+            while left > 0 {
+                let n = left.min(step);
+                bus.tick(n);
+                left -= n;
+            }
+            assert_eq!(bus.read_value(0x1F80_1110, 4), 263, "in steps of {step}");
+        }
     }
 
     #[test]
