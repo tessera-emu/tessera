@@ -569,6 +569,81 @@ against 7.2–7.5 on the interpreter, about 36% faster. What's left is
 mostly the rest of the machine and the instructions still interpreted;
 a profile decides what comes next.
 
+**Profile (2026-12-19).** samply, Spyro on the recompiler, 1,500 frames,
+about 5,000 samples, by where each sample was:
+
+| Where | Share |
+|---|---|
+| The rest of the machine | 44% |
+| — catching the devices up every 64 cycles (`Bus::advance`: timers, blanks, DMA, the dot clock's divisions) | 24% |
+| — sound (`Spu::tick`, making samples) | 8% |
+| — drawing (`Gpu::pixel`, `triangle`) | 9% |
+| — the CD drive | 3% |
+| The recompiler's own work | 24% |
+| — finding the next block (`link`, a hash lookup) | 7% |
+| — cache checks (`check`, a call per line) | 7% |
+| — calls for interpreted instructions, settling | 8% |
+| Interpreted instructions (fetch, decode, run) | 15% |
+| Compiled code itself | 11% |
+| Reading the disc | 3% |
+
+So, in order of what they'd save:
+1. **Catching the devices up when something happens, not every 64
+   cycles.** Each device says how far off its next event is (a timer
+   reaching its target, a blank's edge, a sector, a DMA finishing), and
+   the machine runs to the nearest. Interrupts then land on their cycle,
+   not up to a batch late, so it's more accurate as well as faster.
+2. **Compiling the BIOS ROM.** Of the 6.5M instructions interpreted,
+   5.1M are the BIOS's own code, run uncached from ROM. ROM can't change,
+   so its blocks need no cache checks, only an uncached fetch's cost per
+   instruction. The other 1.4M are blocks starting in a delay slot.
+3. **Cache checks inline and blocks jumping straight to each other**:
+   a compare of the line's tag and valid bits in the block, and each exit
+   remembering the block it last went to.
+4. Then GTE, multiply and divide in compiled code; drawing waits for the
+   hardware renderer (step 7).
+
+**Devices run to their next event.** The machine pays the devices what
+the CPU owes them when one of them could next do something the CPU
+would see, and stops there to work out the one after: a timer's
+interrupt (from its count, target and source), a blank's edge, a DMA
+transfer's end or a GPU list's next node, an answer or sector from the
+CD drive, a pad's or card's byte, the SPU's next sample when its
+interrupt is armed. A write to a device's registers works it out again;
+a read catches the devices up first. A wait inside an instruction short
+of the next event (most are the write queue's, a few cycles) is paid
+with the instruction's cycles. So each interrupt comes up at the end of
+the instruction it happens in.
+
+What changed with it:
+- The timers' "Counter reset AFTER reaching target" now passes; the
+  64-cycle batches made it fail.
+- The CD drive's first sector after a seek counted the time of the seek
+  too, by up to a batch: its time now starts when the seek ends. The
+  same pictures come out whether waits are paid at once or with the
+  instruction (80 checked, five games), which is how this one showed.
+- While DMA has the bus, the write queue doesn't drain (`hold_bus`).
+  `dma/chain-looping` gives 25,664 against hardware's 25,632; it was
+  24,048 once the queue drained during the waits.
+- A BIOS call taken again after an interrupt prints its character once.
+- The recompiler takes the machine's waits into its countdown, and gives
+  them back when the next instruction is interpreted, so it stays
+  identical (`mips_lockstep`, 20,000 programs; eight games, 1,800
+  frames).
+
+1,500 frames, desktop:
+
+| Game | Recompiler before | Recompiler now | Interpreter now |
+|---|---|---|---|
+| Spyro | 4.6 s | 3.5 s | 5.9 s |
+| 007 | 4.9 s | 3.9 s | 6.3 s |
+| Crash | 5.1 s | 3.8 s | 6.0 s |
+
+The interpreter took 7.2–7.5 s before. The first version was slower
+than the batches (5.4 s for Spyro): every wait for the write queue or a
+DMA transfer, 17 million in those frames, ran the devices and worked
+out the next event. Paying the short ones with the instruction fixed it.
+
 **Done when:** the table at the top is answered.
 
 ### 7. Hardware renderer

@@ -3,7 +3,7 @@
 use crate::bus::Bus;
 use crate::state::Field;
 use tessera_core::{StateError, StateReader, StateWriter};
-use tessera_cpu::mips::Cpu;
+use tessera_cpu::mips::{Cpu, MipsBus, sr};
 use tessera_jit::mips::Jit;
 
 /// Where the BIOS hands over to its shell, which shows the logo and the
@@ -104,6 +104,15 @@ impl Psx {
     /// A character printed through the BIOS, as the CPU arrives to print it.
     fn catch_printing(&mut self) {
         let pc = self.cpu.pc & 0x1FFF_FFFF;
+        if pc != 0xA0 && pc != 0xB0 {
+            return;
+        }
+        // An interrupt taken here comes back here: the call counts when it
+        // runs.
+        let (sr, lines) = (self.cpu.cop0.sr, (self.bus.interrupts() as u32 & 0x3F) << 10);
+        if sr & sr::IEC != 0 && sr & ((self.cpu.cop0.cause & !0xFC00) | lines) & 0xFF00 != 0 {
+            return;
+        }
         let call = self.cpu.regs[9];
         if (pc == 0xA0 && call == 0x3C) || (pc == 0xB0 && call == 0x3D) {
             self.tty.push(self.cpu.regs[4] as u8 as char);

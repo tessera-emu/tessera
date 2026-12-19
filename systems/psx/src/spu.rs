@@ -350,6 +350,13 @@ impl Spu {
 
     // --- Running -----------------------------------------------------------
 
+    /// Cycles until the SPU could raise its interrupt: at its next sample,
+    /// when it's on and not up already. (Its other work, the CPU sees only
+    /// by asking.)
+    pub fn next_event(&self) -> u32 {
+        if self.control() & 1 << 6 != 0 && !self.irq { CYCLES_PER_SAMPLE - self.cycles } else { u32::MAX }
+    }
+
     /// Let `cycles` pass, making a sample every [`CYCLES_PER_SAMPLE`];
     /// whether the SPU's interrupt went up.
     pub fn tick(&mut self, cycles: u32) -> bool {

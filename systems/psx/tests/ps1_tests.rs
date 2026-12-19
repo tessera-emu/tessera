@@ -180,17 +180,16 @@ fn timers_count_as_on_hardware() {
     assert_eq!(sync_lines, 4 * 14, "the program didn't print every sync mode line");
 
     // The counter at the target, as printed (the hardware log has no
-    // mode register lines after it).
-    // Known: hardware reads 0 after the target twice as often as each
-    // other value, since 0 lasts two cycles there; so it does here, but
-    // the read loop takes 16 cycles here, a multiple of 4, so its readings
-    // keep landing on the same values (0, 3, 7), and the test's "Counter
-    // reset AFTER reaching target" (a reading of 10) fails. On hardware a
-    // RAM read takes 5.1 to 5.3 cycles on average, not 5, which spreads
-    // them.
+    // mode register lines after it). Hardware reads 0 after the target
+    // twice as often as each other value, since 0 lasts two cycles there;
+    // so it does here. "Counter reset AFTER reaching target" needs a
+    // reading of 10 among them. While the devices were caught up every 64
+    // cycles, the readings of the read loop (16 cycles) kept landing on
+    // the same values and missed it; caught up at their events, they
+    // don't.
     let flags = |text: &str| -> Vec<String> {
         text.lines()
-            .filter(|l| l.starts_with("Reached") || l.starts_with("Target + 1"))
+            .filter(|l| l.starts_with("Reached") || l.starts_with("Counter reset") || l.starts_with("Target + 1"))
             .map(|l| l.trim_end().to_string())
             .collect()
     };

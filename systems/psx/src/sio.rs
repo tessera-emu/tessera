@@ -243,6 +243,15 @@ impl Sio {
         }
     }
 
+    /// Cycles until [`Sio::tick`] next does something: a byte arriving,
+    /// or its acknowledgment.
+    pub fn next_event(&self) -> u32 {
+        match (self.transfer, self.ack_wait) {
+            (Some((left, ..)), _) | (None, Some(left)) => left,
+            _ => u32::MAX,
+        }
+    }
+
     /// Let `cycles` pass; whether interrupt 7 is raised.
     pub fn tick(&mut self, cycles: u32) -> bool {
         if let Some((left, byte, ack)) = &mut self.transfer {

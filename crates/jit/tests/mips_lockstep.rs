@@ -138,7 +138,7 @@ impl Bus {
         self.log.push((self.clock, 'w', addr, value));
         match phys {
             ACK => self.line = false,
-            DMA => self.dma = value & 0x3F,
+            DMA => self.dma = value & 0xFF,
             _ => {}
         }
     }
@@ -217,6 +217,15 @@ impl JitBus for Bus {
         if self.owed >= 64 {
             self.owed = 0;
             self.batches += 1;
+            // A transfer under way, or every third catch-up a device, has
+            // the bus for a while: the CPU waits, and so does the write
+            // queue.
+            if self.dma > 0 || self.batches.is_multiple_of(3) {
+                if self.queue > self.now() {
+                    self.queue += 3;
+                }
+                self.pending += 3;
+            }
             if self.batches.is_multiple_of(5) {
                 self.line = true;
             }
@@ -251,6 +260,9 @@ impl JitBus for Bus {
     }
     fn dma_idle(&self) -> bool {
         self.dma == 0
+    }
+    fn give_back_cycles(&mut self, cycles: u32) {
+        self.pending += cycles;
     }
 }
 

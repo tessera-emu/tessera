@@ -3,7 +3,7 @@
 //! interpreter catches up to the same cycle and the CPUs must match; after
 //! every frame, RAM and VRAM too.
 //!
-//!   cargo run --release -p tessera-loader --example psx_lockstep -- <bios> <disc> [frames]
+//!   cargo run --release -p tessera-loader --example psx_lockstep -- <bios> <disc or .exe> [frames]
 
 use std::fs::File;
 use std::io::BufReader;
@@ -14,6 +14,11 @@ use tessera_psx::machine::Psx;
 
 fn console(bios: &[u8], path: &Path) -> Psx {
     let mut psx = Psx::new(bios).expect("bios");
+    // A test program, started as the BIOS hands over to its shell.
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        psx.boot_exe(&std::fs::read(path).expect("exe")).expect("boot");
+        return psx;
+    }
     let open = |p: &Path| -> std::io::Result<Box<dyn ReadSeek>> { Ok(Box::new(BufReader::new(File::open(p)?))) };
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     let mut beside = |name: &str| open(&dir.join(name));
@@ -26,7 +31,7 @@ fn console(bios: &[u8], path: &Path) -> Psx {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [bios, disc, rest @ ..] = &args[..] else {
-        eprintln!("usage: psx_lockstep <bios> <disc> [frames]");
+        eprintln!("usage: psx_lockstep <bios> <disc or .exe> [frames]");
         std::process::exit(2);
     };
     let frames: u32 = rest.first().map_or(600, |f| f.parse().expect("frames"));

@@ -39,10 +39,6 @@ pub mod irq {
 /// clock being the CPU's times 11/7 (53.2224 MHz; ps1-tests' `timers`
 /// measures a frame at about 571,270 CPU cycles on hardware). A PAL frame
 /// is 314 lines of 3,406: see [`Bus::frame_length`].
-/// The most cycles the devices are owed before they're ticked: about two
-/// microseconds, an instruction or a few dozen.
-const TICK_BATCH: u32 = 64;
-
 pub const CYCLES_PER_FRAME: u32 = 263 * 3413 * 7 / 11;
 
 /// Memory control registers at reset: expansion 1 and 2's bases, then the
@@ -189,6 +185,12 @@ pub struct Bus {
 
     /// Cycles the devices haven't been ticked for yet ([`Bus::tick`]).
     owed: u32,
+    /// How many may pass before one of them could next do something the
+    /// CPU would see ([`Bus::next_event`]).
+    until_event: u32,
+    /// Of this instruction's cycles, waits the devices haven't run yet
+    /// ([`Bus::stall`]).
+    stalled: u32,
     pub spu: Spu,
     pub mdec: Mdec,
     /// DMA channel 1 started before the MDEC had its pixels: it goes on
@@ -244,6 +246,8 @@ impl Bus {
             gpu_slack: 0,
 
             owed: 0,
+            until_event: 1,
+            stalled: 0,
             spu: Spu::new(),
             mdec: Mdec::new(),
             mdec_out_waiting: false,
@@ -269,16 +273,20 @@ impl Bus {
         lines * width * 7 / 11
     }
 
-    /// Let `cycles` pass for the rest of the machine. They're owed and paid
-    /// in batches of [`TICK_BATCH`], or at once when the CPU reaches a
-    /// device's registers ([`Bus::catch_up`]): ticking every device after
-    /// every instruction took half the time. A device's interrupt can come
-    /// up to a batch late.
+    /// Let `cycles` pass for the rest of the machine. They're owed, and
+    /// paid when one of the devices could next do something the CPU would
+    /// see ([`Bus::next_event`]: an interrupt, a transfer's end, an edge
+    /// of a blank the timers follow) or when the CPU reaches a device's
+    /// registers ([`Bus::catch_up`]). So an interrupt comes up at the end
+    /// of the instruction it happens in, as the CPU sees it on hardware.
+    /// (Ticking every device after every instruction took half the time;
+    /// every 64 cycles, a quarter, with interrupts up to that late.)
     pub fn tick(&mut self, cycles: u32) {
         self.queue_left = self.queue_left.saturating_sub(cycles);
         self.taken = 0;
+        self.stalled = 0;
         self.owed += cycles - std::mem::take(&mut self.prepaid).min(cycles);
-        if self.owed >= TICK_BATCH {
+        if self.owed >= self.until_event {
             self.catch_up();
         }
     }
@@ -286,9 +294,70 @@ impl Bus {
     /// Pay the devices the cycles they're owed.
     pub fn catch_up(&mut self) {
         let cycles = std::mem::take(&mut self.owed);
+        self.run_devices(cycles);
+    }
+
+    /// Run the devices `cycles`, stopping at each event to work out the
+    /// next: so each happens on its own cycle, however the CPU's time
+    /// comes in.
+    fn run_devices(&mut self, mut cycles: u32) {
+        while cycles >= self.until_event {
+            let step = self.until_event;
+            self.advance(step);
+            cycles -= step;
+            self.until_event = self.next_event();
+        }
         if cycles > 0 {
             self.advance(cycles);
+            self.until_event -= cycles;
         }
+    }
+
+    /// Cycles until one of the devices could next do something the CPU
+    /// would see without asking it (an asked device is caught up first):
+    /// raise an interrupt, end a transfer (which moves memory, or a GPU
+    /// list's next node), or reach an edge of a blank, which the timers
+    /// may count or wait for. Never later than that; earlier is only
+    /// slower. What the CPU writes to the devices changes it, so it's
+    /// worked out again after each write; reading changes nothing that
+    /// decides when they act.
+    fn next_event(&self) -> u32 {
+        let mut next = self.to_next_edge();
+        for &busy in &self.dma_busy {
+            if busy > 0 {
+                next = next.min(busy);
+            }
+        }
+        next = next.min(self.cdrom.next_event()).min(self.sio.next_event()).min(self.spu.next_event());
+        for n in 0..3 {
+            next = next.min(self.timer_event(n));
+        }
+        next.max(1)
+    }
+
+    /// Cycles until timer `n` could raise its interrupt, counting as it
+    /// counts now: it changes how only at a blank's edge, or when written.
+    fn timer_event(&self, n: usize) -> u32 {
+        let t = &self.timers[n];
+        if t.mode & 3 << 4 == 0 || !self.counting(n) {
+            return u32::MAX;
+        }
+        let Some(counts) = counts_to_irq(t.counter, t.target, t.mode) else { return u32::MAX };
+        let source = t.mode >> 8 & 3;
+        match n {
+            0 if source & 1 != 0 => (7 * self.dot_divider() * counts).saturating_sub(self.dot_ticks).div_ceil(11),
+            // HBlanks, at the edges.
+            1 if source & 1 != 0 => u32::MAX,
+            2 if source & 2 != 0 => (8 * counts).saturating_sub(self.timer2_eighths),
+            _ => t.hold + counts,
+        }
+    }
+
+    /// The GPU's dots are this many of its cycles wide, by the display
+    /// mode.
+    fn dot_divider(&self) -> u32 {
+        let m = self.gpu.display_mode;
+        if m & 1 << 6 != 0 { 7 } else { [10, 8, 5, 4][m as usize & 3] }
     }
 
     fn advance(&mut self, cycles: u32) {
@@ -326,8 +395,7 @@ impl Bus {
             // Each timer's other source: the dot clock (the GPU's, 11/7
             // the CPU's, over the dot's width), HBlank (counted at its
             // start, below), or the system clock / 8.
-            let m = self.gpu.display_mode;
-            let divider = if m & 1 << 6 != 0 { 7 } else { [10, 8, 5, 4][m as usize & 3] };
+            let divider = self.dot_divider();
             self.dot_ticks += step * 11;
             let dots = self.dot_ticks / (7 * divider);
             self.dot_ticks %= 7 * divider;
@@ -539,17 +607,34 @@ impl Bus {
         self.wait_for_dma();
     }
 
-    /// The CPU waits `cycles` in the middle of an instruction: the rest of
-    /// the machine runs them now, so what it reads next is as it is after
-    /// the wait (a timer, a DMA channel finishing), and not again when the
-    /// instruction's cycles are paid ([`Bus::tick`]).
+    /// The CPU waits `cycles` in the middle of an instruction. If the
+    /// wait reaches the devices' next event, the rest of the machine runs
+    /// them now, so what it reads next is as it is after the wait (a
+    /// timer, a DMA channel finishing), and not again when the
+    /// instruction's cycles are paid ([`Bus::tick`]). Short of it, nothing
+    /// the CPU could see happens meanwhile, unless it asks a device, which
+    /// runs them first ([`Bus::run_stalls`]); else they're paid with the
+    /// instruction's. Most waits, for the write queue, are a few cycles.
     fn stall(&mut self, cycles: u32) {
-        if cycles > 0 {
-            self.pending += cycles;
-            self.catch_up();
-            self.advance(cycles);
-            self.prepaid += cycles;
+        if cycles == 0 {
+            return;
         }
+        let at = self.owed + (self.taken + self.pending).saturating_sub(self.prepaid);
+        self.pending += cycles;
+        self.stalled += cycles;
+        if at + cycles < self.until_event {
+            return;
+        }
+        self.catch_up();
+        self.run_stalls();
+    }
+
+    /// Run the devices through this instruction's waits so far, as they
+    /// were run when each came.
+    fn run_stalls(&mut self) {
+        let cycles = std::mem::take(&mut self.stalled);
+        self.run_devices(cycles);
+        self.prepaid += cycles;
     }
 
     /// While a DMA transfer runs block by block, the CPU waits for it at
@@ -562,12 +647,28 @@ impl Bus {
         if self.dma_busy.iter().all(|&b| b == 0) {
             return;
         }
-        self.catch_up();
+        // As the devices are once paid what they're owed and the waits so
+        // far: a transfer's end is an event, so none ends in those.
         let wait = (2..7)
-            .filter(|&n| self.dma[n].chcr >> 9 & 3 == 1)
-            .map(|n| if n == 2 { self.dma_busy[2].saturating_sub(self.gpu_slack) } else { self.dma_busy[n] })
+            .filter(|&n| self.dma_busy[n] > 0 && self.dma[n].chcr >> 9 & 3 == 1)
+            .map(|n| {
+                let left = self.dma_busy[n].saturating_sub(self.owed + self.stalled);
+                if n == 2 { left.saturating_sub(self.gpu_slack) } else { left }
+            })
             .max();
         self.stall(wait.unwrap_or(0));
+    }
+
+    /// The CPU waits `cycles` while a DMA transfer has the bus. The write
+    /// queue can't reach RAM meanwhile either: what it holds waits too.
+    /// (`dma/chain-looping`'s CPU work, beside a list that loops, takes
+    /// 25,664 timer ticks so, as on hardware's 25,632; without, the queue
+    /// emptied in the waits and it took 24,048.)
+    fn hold_bus(&mut self, cycles: u32) {
+        if self.queue_left > self.now() {
+            self.queue_left += cycles;
+        }
+        self.pending += cycles;
     }
 
     /// A store to RAM goes into the write queue, four deep, and the CPU
@@ -583,6 +684,7 @@ impl Bus {
     fn read_value(&mut self, phys: u32, size: u32) -> u32 {
         if (0x1F80_1000..0x1F80_2000).contains(&phys) {
             self.catch_up();
+            self.run_stalls();
         }
         match phys {
             0x0000_0000..0x0080_0000 => le(&self.ram, phys as usize & (RAM_SIZE - 1), size),
@@ -613,6 +715,7 @@ impl Bus {
         }
         if (0x1F80_1000..0x1F80_2000).contains(&phys) {
             self.catch_up();
+            self.run_stalls();
         }
         match phys {
             0x0000_0000..0x0080_0000 => set_le(&mut self.ram, phys as usize & (RAM_SIZE - 1), size, value),
@@ -631,6 +734,9 @@ impl Bus {
             0x1F00_0000..0x1F80_0000 | 0x1F80_2000..0x1F80_4000 | 0x1FC0_0000..0x1FC8_0000 => {}
             0xFFFE_0130 => self.cache_control = value,
             _ => self.missing(phys),
+        }
+        if (0x1F80_1000..0x1F80_2000).contains(&phys) {
+            self.until_event = self.next_event();
         }
     }
 
@@ -979,7 +1085,7 @@ impl Bus {
         if sync == 1 || chopped {
             self.dma_busy[n] = cost.max(1);
         } else {
-            self.pending += cost;
+            self.hold_bus(cost);
             self.dma_finish(n);
         }
     }
@@ -1011,13 +1117,13 @@ impl Bus {
             waited += cost;
             time += cost + self.list_gap();
             if self.dma[2].madr & 0x80_0000 != 0 {
-                self.pending += waited;
+                self.hold_bus(waited);
                 self.dma_busy[2] = time;
                 return;
             }
         }
         // Longer than that, it may loop: node by node from here.
-        self.pending += waited;
+        self.hold_bus(waited);
         self.dma_busy[2] = 1;
     }
 
@@ -1042,7 +1148,7 @@ impl Bus {
                 continue;
             }
             let cost = self.list_node();
-            self.pending += cost;
+            self.hold_bus(cost);
             self.dma_busy[2] = cost + self.list_gap();
         }
         self.dma_busy[2] -= left;
@@ -1091,6 +1197,31 @@ impl Bus {
 /// The most nodes of a GPU linked list sent as it starts (see
 /// [`Bus::start_list`]): more than an ordering table has.
 const LIST_AT_ONCE: u32 = 4096;
+
+/// How many counts until a timer at `counter` raises its interrupt, as
+/// [`Bus::count`] counts: reaching the target from below (mode bit 4) or
+/// FFFFh (bit 5), going on to 0 after the target (bit 3) or after FFFFh.
+/// `None` if it never will.
+fn counts_to_irq(counter: u32, target: u32, mode: u32) -> Option<u32> {
+    let (mut at, mut counts) = (counter, 0);
+    // This lap, and the next from 0.
+    for _ in 0..2 {
+        let end = if mode & 1 << 3 != 0 && at <= target { target } else { 0xFFFF };
+        let mut first = None;
+        if mode & 1 << 4 != 0 && at < target {
+            first = Some(target - at);
+        }
+        if mode & 1 << 5 != 0 && end == 0xFFFF && at < 0xFFFF {
+            first = Some(first.map_or(0xFFFF - at, |f: u32| f.min(0xFFFF - at)));
+        }
+        if let Some(f) = first {
+            return Some(counts + f);
+        }
+        counts += end - at + 1;
+        at = 0;
+    }
+    None
+}
 
 /// Whether timer `n`, in this mode, counts the system clock (rather than
 /// the dot clock, HBlank or the system clock / 8).
@@ -1216,7 +1347,7 @@ impl MipsBus for Bus {
 /// What the recompiler asks of the bus (`tessera_jit::mips`).
 impl tessera_jit::mips::JitBus for Bus {
     fn cycles_to_catch_up(&self) -> u32 {
-        TICK_BATCH - self.owed + self.prepaid
+        self.until_event.saturating_sub(self.owed) + self.prepaid
     }
     fn tick(&mut self, cycles: u32) {
         Bus::tick(self, cycles)
@@ -1260,6 +1391,9 @@ impl tessera_jit::mips::JitBus for Bus {
     fn dma_idle(&self) -> bool {
         self.dma_busy.iter().all(|&b| b == 0)
     }
+    fn give_back_cycles(&mut self, cycles: u32) {
+        self.pending += cycles;
+    }
 }
 
 crate::state::fields!(CacheLine { tag, valid, data });
@@ -1270,7 +1404,7 @@ crate::state::fields!(Bus {
     scratchpad, gte, gpu, cdrom, sio, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
     timer2_eighths, dot_ticks, mem_control, bios_read, exp1_read, ram_size, cache_control, icache, pending, spu, mdec,
     mdec_out_waiting, frame_cycles, odd_field, owed, hblank, vblank, taken, queue_left, list_turn,
-    gpu_slack,
+    gpu_slack, until_event,
 });
 
 #[cfg(test)]

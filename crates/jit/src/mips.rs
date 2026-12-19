@@ -80,6 +80,10 @@ pub trait JitBus: MipsBus {
 
     /// No DMA transfer is under way that a load would wait for.
     fn dma_idle(&self) -> bool;
+
+    /// Give back cycles taken with [`MipsBus::take_cycles`], for the next
+    /// instruction to take.
+    fn give_back_cycles(&mut self, cycles: u32);
 }
 
 /// At most this many instructions in a block.
@@ -128,6 +132,10 @@ struct Ctx<B> {
     temps: [u32; 4],
     ram: *mut u8,
     scratchpad: *mut u8,
+    /// Cycles the machine charged the CPU as it was paid, taken into the
+    /// countdown for the next instruction, and `left` just after.
+    waits: u32,
+    waits_at: i32,
     /// The block found a word it wasn't compiled from.
     stale: bool,
     /// Stop once the clock reaches this.
@@ -150,9 +158,13 @@ impl<B: JitBus> Ctx<B> {
         let unpaid = (self.base - self.left) as u32;
         let (cpu, bus) = unsafe { (&mut *self.cpu, &mut *self.bus) };
         cpu.cycles += unpaid as u64;
+        // The write queue as it was before the unpaid cycles, which the
+        // payment takes off it: the machine may hold it back meanwhile.
+        let queue = self.left - self.queue_at;
+        *bus.write_queue() = if queue > 0 { queue as u32 + unpaid } else { 0 };
         bus.tick(unpaid);
-        *bus.write_queue() = (self.left - self.queue_at).max(0) as u32;
         self.base = self.left;
+        self.queue_at = self.left - (*bus.write_queue()).min(i32::MAX as u32 / 2) as i32;
     }
 
     /// Take up the bus's timing where a block goes on after a call into it.
@@ -163,6 +175,7 @@ impl<B: JitBus> Ctx<B> {
         let bus = unsafe { &mut *self.bus };
         self.left = left;
         self.base = left;
+        self.waits = 0;
         self.queue_at = left - (*bus.write_queue()).min(i32::MAX as u32 / 2) as i32;
         self.dma_idle = bus.dma_idle() as u32;
     }
@@ -183,8 +196,39 @@ impl<B: JitBus> Ctx<B> {
         let stop = stopping || left == 0 || interrupt_due(cpu, cause) || cpu.cop0.sr & (sr::ISC | sr::KUC) != 0;
         if !stop {
             cpu.cop0.cause = cause;
+            unsafe { self.take_waits() };
         }
         stop
+    }
+
+    /// Cycles the machine charged the CPU as it was paid (waiting for a
+    /// DMA transfer that has the bus): the interpreter adds them to the
+    /// next instruction's, so the block does.
+    ///
+    /// # Safety
+    /// As [`Ctx::settle`].
+    unsafe fn take_waits(&mut self) {
+        self.waits = unsafe { (*self.bus).take_cycles() }.min(i32::MAX as u32 / 4);
+        self.left -= self.waits as i32;
+        self.waits_at = self.left;
+    }
+
+    /// Pay before the interpreter runs an instruction. Cycles taken for it
+    /// as waits go back to the machine, for the interpreter to count with
+    /// the instruction's own, as it does; once an instruction has run
+    /// since (the countdown has moved), they were its.
+    ///
+    /// # Safety
+    /// As [`Ctx::settle`].
+    unsafe fn settle_for_interpreter(&mut self) {
+        let waits = if self.left == self.waits_at { std::mem::take(&mut self.waits) } else { 0 };
+        self.left += waits as i32;
+        unsafe {
+            self.settle();
+            if waits > 0 {
+                (*self.bus).give_back_cycles(waits);
+            }
+        }
     }
 }
 
@@ -226,7 +270,7 @@ unsafe extern "C" fn pay<B: JitBus>(ctx: *mut u8, last: usize) -> u32 {
 unsafe extern "C" fn step<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
     let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
     let site = unsafe { &*(site as *const Site) };
-    unsafe { ctx.settle() };
+    unsafe { ctx.settle_for_interpreter() };
     let (cpu, bus) = unsafe { (&mut *ctx.cpu, &mut *ctx.bus) };
     cpu.pc = site.pc;
     interpret(cpu, bus);
@@ -242,7 +286,7 @@ unsafe extern "C" fn miss<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
     let s = unsafe { &*(site as *const Site) };
     if unsafe { (*c.bus).code_word(s.pc) } != Some(s.word) {
         unsafe {
-            c.settle();
+            c.settle_for_interpreter();
             (*c.cpu).pc = s.pc;
         }
         c.stale = true;
@@ -826,6 +870,8 @@ impl<B: JitBus> Jit<B> {
             temps: [0; 4],
             ram,
             scratchpad,
+            waits: 0,
+            waits_at: 0,
             stale: false,
             limit,
             cpu,
@@ -838,6 +884,7 @@ impl<B: JitBus> Jit<B> {
         // bus behind the context aren't touched otherwise until it returns.
         unsafe {
             ctx.resume(left);
+            ctx.take_waits();
             entry(ctx.cpu as *mut u8, &mut ctx as *mut Ctx<B> as *mut u8);
             ctx.settle();
         }

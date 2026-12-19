@@ -267,7 +267,29 @@ impl Cdrom {
         u32::from_le_bytes([0; 4].map(|_| self.data.pop_front().unwrap_or(0)))
     }
 
-    /// Let `cycles` pass: answers come due and sectors are read.
+    /// Cycles until [`Cdrom::tick`] next does something: an answer, the
+    /// read starting, a sector. An answer waits for the one before to be
+    /// acknowledged, which is a write.
+    pub fn next_event(&self) -> u32 {
+        let mut next = u32::MAX;
+        if let Some(a) = self.answers.front()
+            && self.int_flag == 0
+        {
+            next = a.delay;
+        }
+        if let Some(wait) = self.read_after {
+            next = next.min(wait);
+        }
+        if self.playing || self.reading {
+            next = next.min(self.sector_wait);
+        }
+        next
+    }
+
+    /// Let `cycles` pass: answers come due and sectors are read. The same
+    /// however they're split: the first sector's time starts when the
+    /// seek ends, and one that comes due early in them is followed by the
+    /// next on time.
     pub fn tick(&mut self, cycles: u32) {
         if let Some(a) = self.answers.front_mut() {
             a.delay = a.delay.saturating_sub(cycles);
@@ -279,28 +301,31 @@ impl Cdrom {
                 self.raise(a.int, a.bytes);
             }
         }
-        if let Some(wait) = &mut self.read_after {
-            *wait = wait.saturating_sub(cycles);
-            if *wait == 0 {
+        // Of them, those since the seek ended.
+        let mut since = cycles;
+        if let Some(wait) = self.read_after {
+            if wait > cycles {
+                self.read_after = Some(wait - cycles);
+            } else {
+                since = cycles - wait;
                 self.read_after = None;
                 self.stat = (self.stat & !stat::SEEKING) | stat::READING;
                 self.reading = true;
                 self.sector_wait = self.sector_time();
             }
         }
-        if self.playing {
-            if self.sector_wait > cycles {
-                self.sector_wait -= cycles;
+        if self.playing || self.reading {
+            if self.sector_wait > since {
+                self.sector_wait -= since;
             } else {
-                self.sector_wait = SECTOR;
-                self.play_sector();
-            }
-        } else if self.reading {
-            if self.sector_wait > cycles {
-                self.sector_wait -= cycles;
-            } else {
-                self.sector_wait = self.sector_time();
-                self.read_sector();
+                let late = since - self.sector_wait;
+                if self.playing {
+                    self.sector_wait = SECTOR.saturating_sub(late).max(1);
+                    self.play_sector();
+                } else {
+                    self.sector_wait = self.sector_time().saturating_sub(late).max(1);
+                    self.read_sector();
+                }
             }
         }
     }
