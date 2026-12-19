@@ -12,7 +12,7 @@ log.workspace = true
 ash.workspace = true
 # Must be the wgpu Slint uses (`slint::wgpu_30`), so the device can be
 # handed to it. Vulkan only, plus WGSL for our shaders.
-wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "wgsl"] }
+wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
 spin_on = "0.1"
 
 # On Apple platforms wgpu's `vulkan` feature does nothing: Vulkan there runs
