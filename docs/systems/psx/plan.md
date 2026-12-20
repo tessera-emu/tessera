@@ -547,7 +547,7 @@ a JIT four times the interpreter's speed about 1.9 times.
 - [x] No second fetch for instructions blocks hand the interpreter
 - [x] Waiting loops skipped, exactly: polling a register until it changes
 - [x] GTE measured in play (2026-12-19): too little to compile yet
-- [ ] Guest registers in host registers
+- [x] Guest registers in host registers (2026-12-20), and the countdown
 - [x] A setting to turn it off (2026-12-19): `recompiler`, on by default,
   in the app and `headless` (`--setting recompiler=false` for the
   interpreter). It can change while a game runs, since the machine is the
@@ -930,6 +930,42 @@ the time, cache misses included) is mostly the hardware behind it: loads and sto
 to I/O (drawing behind writes to the GPU, the CD-ROM, sound) and cache
 misses that run the events due. That's for the hardware renderer and
 the parts themselves, not the recompiler.
+
+**Guest registers in host registers (2026-12-20).** Each block keeps the
+slots it reads at least twice in host registers (`ir::cached`, shared by
+both lowerings): ten on x86-64 (rsi, rdi, rbp, r8 to r11, r13 to r15),
+seventeen on ARM64 (x21 to x28, x2 to x8, x14, x15). They're loaded where
+the block's body starts and again after every call, and every write goes
+to memory as well as the register. So memory is always right, and
+nothing else changes: leaving, going on to the next block and the
+interpreter all read `Cpu` as before. The countdown is one of them. It
+was a load, a subtraction and a store in the context for every
+instruction, each waiting on the last one's store; in a register the
+chain is one subtraction per instruction (still stored, for the calls).
+Every block's entry saves the callee-saved registers it may use, since
+blocks go on in each other's frame. A test checks what the allocator
+takes; leaving out the reload after a call fails the first random
+program.
+
+Checked as before: 20,000 random programs on both machines, and nine
+games for 1,800 frames in lockstep on the desktop and eight on the
+Retroid, all the same.
+
+| 3,600 frames on the Retroid | Before | Now |
+|---|---|---|
+| 007 The World Is Not Enough | 418 fps | 443 fps |
+| Spyro the Dragon | 249 fps | 250 fps |
+| Armored Core (USA v1.1) | 381 fps | 400 fps |
+
+On the desktop it's within the runs' noise (Spyro 622 to 621 fps, best
+of three): there an instruction reads memory as fast as a register, and
+the compiled code was already a small share of the time. Spyro gains
+least on the Retroid for the same reason: its time is the GPU and the
+instructions handed to the interpreter. Keeping registers across blocks,
+and writing them to memory only when leaving, would save the loads at
+each block's start and the stores, but every way out of a block would
+then have to write them back, so that waits for a profile showing it's
+worth it.
 
 
 **Done when:** the table at the top is answered.

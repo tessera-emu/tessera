@@ -15,8 +15,11 @@
 //! branches on. Control flow is labels and jumps within the block, so slow
 //! paths can sit out of the way at its end.
 //!
-//! This first form keeps every value in memory. A register allocator over
-//! it comes later (docs/systems/psx/plan.md, step 6).
+//! Memory is where every value lives. A lowering may also keep a slot a
+//! block reads often in a host register ([`cached`]): loaded when the
+//! block's body starts and again after every call, and written to memory
+//! as well as the register, so memory is always right for whatever reads
+//! it (calls, the next block, the machine).
 
 /// A 32-bit value, by byte offset in the state or the context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +147,65 @@ pub struct Block {
     pub labels: u32,
 }
 
+/// The countdown, the context's first slot.
+pub const COUNTDOWN: Slot = Slot::Ctx(0);
+
+/// The slots of `block` worth keeping in host registers, most read first,
+/// at most `max`: those read at least twice, [`Op::Countdown`] reading
+/// [`COUNTDOWN`]. Not a state slot a byte of the block overlaps.
+pub fn cached(block: &Block, max: usize) -> Vec<Slot> {
+    let mut reads: Vec<(Slot, u32)> = Vec::new();
+    let mut read = |s: Src| {
+        if let Src::Slot(s) = s {
+            match reads.iter_mut().find(|r| r.0 == s) {
+                Some(r) => r.1 += 1,
+                None => reads.push((s, 1)),
+            }
+        }
+    };
+    let mut bytes = Vec::new();
+    for op in &block.ops {
+        match *op {
+            Op::Alu { a, b, .. } | Op::Set { a, b, .. } | Op::Branch { a, b, .. } => {
+                read(a);
+                read(b);
+            }
+            Op::SetByte { dst, a, b, .. } => {
+                read(a);
+                read(b);
+                bytes.push(dst.0);
+            }
+            Op::Mov { src, .. } => read(src),
+            Op::Load { index, .. } => read(Src::Slot(index)),
+            Op::Store { index, value, .. } => {
+                read(Src::Slot(index));
+                read(value);
+            }
+            Op::StoreByte { dst, .. } => bytes.push(dst.0),
+            Op::BranchByte { byte, .. } => bytes.push(byte.0),
+            Op::Chain { byte, .. } => bytes.push(byte.0),
+            Op::Countdown { .. } => read(Src::Slot(COUNTDOWN)),
+            Op::Jump(_) | Op::Label(_) | Op::Call { .. } | Op::Test { .. } | Op::Return => {}
+        }
+    }
+    reads.retain(|&(s, n)| {
+        n >= 2
+            && match s {
+                Slot::Ctx(_) => true,
+                Slot::State(o) => !bytes.iter().any(|&b| (o..o + 4).contains(&b)),
+            }
+    });
+    // Most read first; ties by place, so the same block lowers the same.
+    reads.sort_by_key(|&(s, n)| {
+        let at = match s {
+            Slot::State(o) => o,
+            Slot::Ctx(o) => 1 << 31 | o,
+        };
+        (std::cmp::Reverse(n), at)
+    });
+    reads.into_iter().take(max).map(|(s, _)| s).collect()
+}
+
 impl Block {
     pub fn label(&mut self) -> Label {
         self.labels += 1;
@@ -152,5 +214,30 @@ impl Block {
 
     pub fn push(&mut self, op: Op) {
         self.ops.push(op);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_takes_what_is_read_twice_most_read_first() {
+        let (r1, r2, r3, flag) = (Slot::State(4), Slot::State(8), Slot::State(12), Slot::State(16));
+        let mut b = Block::default();
+        let l = b.label();
+        b.push(Op::Alu { op: Alu::Add, dst: r1, a: Src::Slot(r2), b: Src::Slot(r2) });
+        b.push(Op::Mov { dst: r3, src: Src::Slot(r2) });
+        b.push(Op::Alu { op: Alu::Or, dst: r2, a: Src::Slot(r1), b: Src::Slot(r1) });
+        b.push(Op::Mov { dst: r1, src: Src::Slot(r3) });
+        // Read twice, but a byte of it is written too.
+        b.push(Op::Branch { cond: Cond::Eq, a: Src::Slot(flag), b: Src::Slot(flag), to: l });
+        b.push(Op::StoreByte { dst: Byte(17), value: 1 });
+        b.push(Op::Countdown { n: 1, to: l });
+        b.push(Op::Countdown { n: 1, to: l });
+        b.push(Op::Label(l));
+        b.push(Op::Return);
+        assert_eq!(cached(&b, 8), vec![r2, r1, COUNTDOWN]);
+        assert_eq!(cached(&b, 1), vec![r2]);
     }
 }

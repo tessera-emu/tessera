@@ -2,14 +2,15 @@
 //!
 //! The state pointer lives in r12 and the context in rbx, both kept across
 //! calls under the Windows and System V conventions alike. eax, ecx and
-//! edx are scratch. Every slot is read from and written to memory: no
-//! allocation yet.
+//! edx are scratch. The slots a block reads most ([`ir::cached`]) are kept
+//! in rsi, rdi, rbp and r8 to r15 (bar r12) as well as memory: loaded where
+//! the body starts and after each call, written to both.
 
 // dynasm's registers chosen at run time (`Rd(r)`) convert their number
 // with `.into()`, even from the type it wants.
 #![allow(clippy::useless_conversion)]
 
-use crate::ir::{Alu, Block, Cond, Op, Slot, Src};
+use crate::ir::{self, Alu, Block, Cond, Op, Slot, Src};
 use dynasmrt::{DynamicLabel, DynasmApi, DynasmLabelApi, VecAssembler, dynasm};
 
 type Asm = VecAssembler<dynasmrt::x64::X64Relocation>;
@@ -26,6 +27,25 @@ const CTX: u8 = 3;
 const EAX: u8 = 0;
 const ECX: u8 = 1;
 
+/// The host registers slots are kept in. The callee-saved ones among them
+/// (rbp, r13 to r15, and rsi and rdi on Windows) are saved by the entry.
+const HOME: [u8; 10] = [13, 14, 15, 5, 6, 7, 8, 9, 10, 11];
+
+/// The slots kept in host registers, with theirs.
+type Kept = [(Slot, u8)];
+
+fn kept(k: &Kept, s: Slot) -> Option<u8> {
+    k.iter().find(|&&(t, _)| t == s).map(|&(_, r)| r)
+}
+
+/// Load the kept slots from memory.
+fn reload(a: &mut Asm, k: &Kept) {
+    for &(s, r) in k {
+        let (b, o) = place(s);
+        x64!(a; mov Rd(r), [Rq(b) + o]);
+    }
+}
+
 /// A slot's base register and offset.
 fn place(s: Slot) -> (u8, i32) {
     match s {
@@ -35,31 +55,40 @@ fn place(s: Slot) -> (u8, i32) {
 }
 
 /// Register `r` (eax, ecx) = src.
-fn get(a: &mut Asm, r: u8, src: Src) {
+fn get(a: &mut Asm, k: &Kept, r: u8, src: Src) {
     match src {
-        Src::Slot(s) => {
-            let (b, o) = place(s);
-            x64!(a; mov Rd(r), [Rq(b) + o]);
-        }
+        Src::Slot(s) => match kept(k, s) {
+            Some(h) => x64!(a; mov Rd(r), Rd(h)),
+            None => {
+                let (b, o) = place(s);
+                x64!(a; mov Rd(r), [Rq(b) + o]);
+            }
+        },
         Src::Imm(v) => x64!(a; mov Rd(r), v as i32),
     }
 }
 
 /// slot = eax.
-fn put(a: &mut Asm, s: Slot) {
+fn put(a: &mut Asm, k: &Kept, s: Slot) {
     let (b, o) = place(s);
     x64!(a; mov [Rq(b) + o], eax);
+    if let Some(h) = kept(k, s) {
+        x64!(a; mov Rd(h), eax);
+    }
 }
 
 /// The flags of `x - b`, with x in eax.
-fn compare(a: &mut Asm, x: Src, b: Src) {
-    get(a, EAX, x);
+fn compare(a: &mut Asm, k: &Kept, x: Src, b: Src) {
+    get(a, k, EAX, x);
     match b {
         Src::Imm(v) => x64!(a; cmp eax, v as i32),
-        _ => {
-            get(a, ECX, b);
-            x64!(a; cmp eax, ecx);
-        }
+        Src::Slot(s) => match kept(k, s) {
+            Some(h) => x64!(a; cmp eax, Rd(h)),
+            None => {
+                get(a, k, ECX, b);
+                x64!(a; cmp eax, ecx);
+            }
+        },
     }
 }
 
@@ -91,13 +120,16 @@ fn jump_if(a: &mut Asm, cond: Cond, l: DynamicLabel) {
 }
 
 /// rcx = the memory pointer at `ptr` in the context, rdx = index & mask.
-fn address(a: &mut Asm, ptr: u32, index: Slot, mask: u32) {
-    let (b, o) = place(index);
-    x64!(a
-        ; mov rcx, [rbx + ptr as i32]
-        ; mov edx, [Rq(b) + o]
-        ; and edx, mask as i32
-    );
+fn address(a: &mut Asm, k: &Kept, ptr: u32, index: Slot, mask: u32) {
+    x64!(a; mov rcx, [rbx + ptr as i32]);
+    match kept(k, index) {
+        Some(h) => x64!(a; mov edx, Rd(h)),
+        None => {
+            let (b, o) = place(index);
+            x64!(a; mov edx, [Rq(b) + o]);
+        }
+    }
+    x64!(a; and edx, mask as i32);
 }
 
 /// Lower a block to machine code, entered at its start.
@@ -106,18 +138,22 @@ fn address(a: &mut Asm, ptr: u32, index: Slot, mask: u32) {
 pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
     let mut a = Asm::new(0);
     let labels: Vec<DynamicLabel> = (0..block.labels).map(|_| a.new_dynamic_label()).collect();
-    // Two pushes and 40 bytes keep the stack 16-byte aligned for calls,
-    // with the 32 bytes Windows' callee may spill its arguments to.
-    x64!(a; push rbx ; push r12 ; sub rsp, 40);
+    let k: Vec<(Slot, u8)> = ir::cached(block, HOME.len()).into_iter().zip(HOME).collect();
+    let k = &k[..];
+    // Eight pushes and 40 bytes keep the stack 16-byte aligned for calls,
+    // with the 32 bytes Windows' callee may spill its arguments to. Every
+    // block saves the same, as blocks go on in each other's frame.
+    x64!(a; push rbx ; push r12 ; push rbp ; push r13 ; push r14 ; push r15 ; push rsi ; push rdi ; sub rsp, 40);
     #[cfg(windows)]
     x64!(a; mov r12, rcx ; mov rbx, rdx);
     #[cfg(not(windows))]
     x64!(a; mov r12, rdi ; mov rbx, rsi);
     let body = a.offset().0;
+    reload(&mut a, k);
     for op in &block.ops {
         match *op {
             Op::Alu { op, dst, a: x, b } => {
-                get(&mut a, EAX, x);
+                get(&mut a, k, EAX, x);
                 match (op, b) {
                     (Alu::Shl | Alu::Shr | Alu::Sar, Src::Imm(n)) => {
                         let n = (n & 31) as i8;
@@ -128,7 +164,7 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                         }
                     }
                     (Alu::Shl | Alu::Shr | Alu::Sar, b) => {
-                        get(&mut a, ECX, b);
+                        get(&mut a, k, ECX, b);
                         match op {
                             Alu::Shl => x64!(a; shl eax, cl),
                             Alu::Shr => x64!(a; shr eax, cl),
@@ -147,7 +183,7 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                         }
                     }
                     (_, b) => {
-                        get(&mut a, ECX, b);
+                        get(&mut a, k, ECX, b);
                         match op {
                             Alu::Add => x64!(a; add eax, ecx),
                             Alu::Sub => x64!(a; sub eax, ecx),
@@ -158,26 +194,26 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                         }
                     }
                 }
-                put(&mut a, dst);
+                put(&mut a, k, dst);
             }
             Op::Mov { dst, src } => {
-                get(&mut a, EAX, src);
-                put(&mut a, dst);
+                get(&mut a, k, EAX, src);
+                put(&mut a, k, dst);
             }
             Op::Set { cond, dst, a: x, b } => {
-                compare(&mut a, x, b);
+                compare(&mut a, k, x, b);
                 set(&mut a, cond);
                 x64!(a; movzx eax, al);
-                put(&mut a, dst);
+                put(&mut a, k, dst);
             }
             Op::SetByte { cond, dst, a: x, b } => {
-                compare(&mut a, x, b);
+                compare(&mut a, k, x, b);
                 set(&mut a, cond);
                 x64!(a; mov [r12 + dst.0 as i32], al);
             }
             Op::StoreByte { dst, value } => x64!(a; mov BYTE [r12 + dst.0 as i32], value as i8),
             Op::Branch { cond, a: x, b, to } => {
-                compare(&mut a, x, b);
+                compare(&mut a, k, x, b);
                 jump_if(&mut a, cond, labels[to.0 as usize]);
             }
             Op::BranchByte { byte, to } => {
@@ -193,7 +229,7 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                 x64!(a; =>l);
             }
             Op::Load { size, signed, dst, ptr, index, mask } => {
-                address(&mut a, ptr, index, mask);
+                address(&mut a, k, ptr, index, mask);
                 match (size, signed) {
                     (1, false) => x64!(a; movzx eax, BYTE [rcx + rdx]),
                     (1, true) => x64!(a; movsx eax, BYTE [rcx + rdx]),
@@ -202,11 +238,11 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                     (4, _) => x64!(a; mov eax, [rcx + rdx]),
                     _ => return Err(format!("no {size}-byte loads")),
                 }
-                put(&mut a, dst);
+                put(&mut a, k, dst);
             }
             Op::Store { size, ptr, index, mask, value } => {
-                get(&mut a, EAX, value);
-                address(&mut a, ptr, index, mask);
+                get(&mut a, k, EAX, value);
+                address(&mut a, k, ptr, index, mask);
                 match size {
                     1 => x64!(a; mov [rcx + rdx], al),
                     2 => x64!(a; mov [rcx + rdx], ax),
@@ -216,7 +252,11 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
             }
             Op::Countdown { n, to } => {
                 let l = labels[to.0 as usize];
-                x64!(a; sub DWORD [rbx], n as i32 ; jle =>l);
+                match kept(k, ir::COUNTDOWN) {
+                    // In a register it's no chain of loads and stores.
+                    Some(h) => x64!(a; sub Rd(h), n as i32 ; mov [rbx], Rd(h) ; jle =>l),
+                    None => x64!(a; sub DWORD [rbx], n as i32 ; jle =>l),
+                }
             }
             Op::Call { f, arg, to, when_zero } => {
                 #[cfg(windows)]
@@ -224,7 +264,9 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                 #[cfg(not(windows))]
                 x64!(a; mov rdi, rbx ; mov rsi, QWORD arg as i64);
                 let l = labels[to.0 as usize];
-                x64!(a; mov rax, QWORD f as usize as i64 ; call rax ; test eax, eax);
+                x64!(a; mov rax, QWORD f as usize as i64 ; call rax);
+                reload(&mut a, k);
+                x64!(a; test eax, eax);
                 if when_zero {
                     x64!(a; jz =>l);
                 } else {
@@ -268,8 +310,9 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                 #[cfg(not(windows))]
                 x64!(a; mov rdi, rbx ; mov rsi, rcx);
                 x64!(a; mov rax, QWORD f as usize as i64 ; call rax ; test rax, rax ; jz >no ; jmp rax ; no:);
+                reload(&mut a, k);
             }
-            Op::Return => x64!(a; add rsp, 40 ; pop r12 ; pop rbx ; ret),
+            Op::Return => x64!(a; add rsp, 40 ; pop rdi ; pop rsi ; pop r15 ; pop r14 ; pop r13 ; pop rbp ; pop r12 ; pop rbx ; ret),
         }
     }
     Ok((a.finalize().map_err(|e| format!("{e:?}"))?, body))
