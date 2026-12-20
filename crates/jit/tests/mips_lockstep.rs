@@ -11,7 +11,10 @@
 //! log, since blocks make them themselves; the timing they leave behind
 //! does.
 //! A third of the programs run from ROM through KSEG1, fetched as the
-//! PlayStation fetches its BIOS, at a cost a register sets.
+//! PlayStation fetches its BIOS, at a cost a register sets. A status
+//! register changes only as the devices are caught up, as the
+//! PlayStation's GPU and controller status do at their events, for loops
+//! that wait on it, which blocks skip turns of.
 
 use tessera_cpu::mips::{Cpu, MipsBus};
 use tessera_jit::mips::{Jit, JitBus};
@@ -29,6 +32,8 @@ const DMA: u32 = 0x1F80_1080;
 /// Writing it turns the instruction cache off (low two bits set) or
 /// on, as the PlayStation's cache control does.
 const CACHE: u32 = 0x1F80_1090;
+/// Reads the count of catch-ups.
+const STATUS: u32 = 0x1F80_10A0;
 const RAM_READ: u32 = 4;
 const RAM_WRITE: u32 = 8;
 
@@ -135,6 +140,10 @@ impl Bus {
             self.pending += self.rom_fetch;
             return bytes(&self.rom, phys as usize & (ROM - 1));
         }
+        if let Some(value) = self.status(phys, size) {
+            self.pending += 3;
+            return value;
+        }
         let value = match phys {
             ACK => {
                 self.pending += 5;
@@ -180,6 +189,10 @@ impl Bus {
 
     fn cached(addr: u32) -> bool {
         addr < 0xA000_0000
+    }
+
+    fn status(&self, phys: u32, size: u32) -> Option<u32> {
+        (STATUS..STATUS + 4).contains(&phys).then(|| (self.batches as u32) >> (8 * (phys & 3)) & (u32::MAX >> (32 - 8 * size)))
     }
 }
 
@@ -309,6 +322,14 @@ impl JitBus for Bus {
     fn give_back_cycles(&mut self, cycles: u32) {
         self.pending += cycles;
     }
+    fn steady(&self, addr: u32, size: u32) -> Option<(u32, u32)> {
+        let phys = physical(addr);
+        if phys < 0x0080_0000 {
+            let at = phys as usize & (RAM - 1);
+            return Some(((0..size as usize).fold(0, |v, i| v | (self.ram[(at + i) % RAM] as u32) << (8 * i)), u32::MAX));
+        }
+        self.status(phys, size).map(|v| (v, u32::MAX))
+    }
 }
 
 struct Rng(u64);
@@ -357,12 +378,13 @@ fn instruction(r: &mut Rng, code: u32, at: u32, len: u32) -> u32 {
             // the code (which the cache doesn't see), the scratchpad,
             // through KSEG1, or at a register.
             let op = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x28, 0x29, 0x2A, 0x2B, 0x2E][r.below(12) as usize];
-            let (base, off) = match r.below(22) {
+            let (base, off) = match r.below(24) {
                 0 => (29, r.below(len * 4)),
                 1 => (30, 0x1070),
                 2 => (30, 0x1080),
                 20 => (30, 0x1010),
                 21 => (30, 0x1090),
+                22 | 23 => (30, 0x10A0 + r.below(4)),
                 3..=6 => (30, r.below(0x400)),
                 7 => (23, r.below(256)),
                 _ => (28, r.below(256)),
@@ -430,6 +452,59 @@ fn machine(seed: u64, len: u32) -> (Cpu, Bus) {
     cpu.regs[29] = code;
     cpu.regs[30] = 0x1F80_0000;
     (cpu, bus)
+}
+
+/// Wait until a bit of the status register changes, count, and wait
+/// again, from RAM and from ROM: blocks skip turns of the waiting loop,
+/// and must leave all as the interpreter does.
+#[test]
+fn waiting_loops_skipped_exactly() {
+    let Ok(mut jit) = Jit::<Bus>::new(&[]) else { return };
+    let program = [
+        0x8FC1_10A0, // start: lw r1, STATUS(r30)
+        0x0000_0000,
+        0x3021_0010, // andi r1, r1, 16
+        0x8FC2_10A0, // wait: lw r2, STATUS(r30)
+        0x0000_0000,
+        0x3042_0010, // andi r2, r2, 16
+        0x1041_FFFC, // beq r2, r1, wait
+        0x0000_0000,
+        0x2463_0001, // addiu r3, r3, 1
+        0x0800_0000, // j start
+        0x0000_0000,
+    ];
+    for code in [CODE, ROM_CODE] {
+        jit.clear();
+        let mut bus = Bus::new();
+        // Turns from ROM short enough to skip some between catch-ups.
+        bus.rom_fetch = 2;
+        for (i, &w) in program.iter().enumerate() {
+            let w = if w == 0x0800_0000 { w | (code >> 2 & 0x03FF_FFFF) } else { w };
+            let at = physical(code) as usize + 4 * i;
+            if code == ROM_CODE {
+                bus.rom[at & (ROM - 1)..][..4].copy_from_slice(&w.to_le_bytes());
+            } else {
+                bus.ram[at..at + 4].copy_from_slice(&w.to_le_bytes());
+            }
+        }
+        let mut a = Cpu { pc: code, ..Cpu::default() };
+        a.regs[30] = 0x1F80_0000;
+        let (mut abus, mut b, mut bbus) = (bus.clone(), a.clone(), bus);
+        let skipped = jit.stats.skipped;
+        while b.cycles < 100_000 {
+            let start = b.clone();
+            jit.step(&mut b, &mut bbus, 100_000);
+            while a.cycles < b.cycles {
+                let before = a.cycles;
+                a.step(&mut abus);
+                abus.tick((a.cycles - before) as u32);
+            }
+            assert!(a == b && abus == bbus, "{code:08x}, the block at {:08x}\nstart {start:x?}\ninterpreter {a:x?}\nrecompiler {b:x?}", start.pc);
+        }
+        assert!(b.regs[3] > 80, "{:?}", b.regs[3]);
+        eprintln!("{code:08x}: {} skipped", jit.stats.skipped - skipped);
+        assert!(jit.stats.skipped > skipped + 100, "{:?}", jit.stats);
+    }
 }
 
 /// `TESSERA_JIT_SEEDS` runs more programs than the 200 CI runs.

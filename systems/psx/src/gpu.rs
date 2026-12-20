@@ -227,6 +227,22 @@ impl Gpu {
     /// GPUSTAT. `odd_line` is bit 31: the line being sent to the TV, or
     /// interlaced, the odd field outside vblank. `odd_field` is the field.
     pub fn status(&self, odd_line: bool, odd_field: bool) -> u32 {
+        self.status_at(self.busy, odd_line, odd_field)
+    }
+
+    /// GPUSTAT as it will read `cycles` from now if nothing is sent
+    /// meanwhile, and for how many cycles after that it surely still will
+    /// (only the drawing time running out changes it, and bit 31 and the
+    /// field, at the frame's events).
+    pub fn status_after(&self, cycles: u32, odd_line: bool, odd_field: bool) -> (u32, u32) {
+        let busy = self.busy.saturating_sub(u64::from(cycles) * 100);
+        let ends = [busy, busy.saturating_sub(self.last)].map(|t| t.div_ceil(100) as u32);
+        let stays = ends.into_iter().filter(|&t| t > 0).min().unwrap_or(u32::MAX);
+        (self.status_at(busy, odd_line, odd_field), stays)
+    }
+
+    /// GPUSTAT with `busy` hundredths of a cycle of drawing left.
+    fn status_at(&self, busy: u64, odd_line: bool, odd_field: bool) -> u32 {
         let mut s = self.draw_mode & 0x7FF;
         s |= (self.force_mask as u32) << 11 | (self.check_mask as u32) << 12;
         // Interlace field: 1 while not interlaced, else 0 in the odd field
@@ -241,8 +257,8 @@ impl Gpu {
         // transfer under way; for a DMA block once nothing waits behind
         // what's being drawn (Mednafen: the FIFO holds no whole command);
         // to send while a download has pixels left.
-        let idle = self.busy == 0 && self.command.is_empty() && self.upload.is_none();
-        let ready = self.queued() == 0;
+        let idle = busy == 0 && self.command.is_empty() && self.upload.is_none();
+        let ready = busy.saturating_sub(self.last) == 0;
         let send = self.download.is_some() as u32;
         s |= (idle as u32) << 26 | send << 27 | (ready as u32) << 28;
         let request = match self.dma_direction {
@@ -1322,6 +1338,32 @@ mod tests {
         assert_ne!(g.status(false, false) & 1 << 27, 0);
         assert_eq!(g.read(), 0x0002_0001);
         assert_eq!(g.status(false, false) & 1 << 27, 0);
+    }
+
+    #[test]
+    fn status_after_matches_the_time_passing() {
+        // Two rectangles of 5,550 cycles, DMA requests following room.
+        let drawing = || {
+            let mut g = gpu();
+            g.gp1(0x0400_0002);
+            for _ in 0..2 {
+                g.gp0(0x6000_0000);
+                g.gp0(0);
+                g.gp0(100 | 100 << 16);
+            }
+            g
+        };
+        let g = drawing();
+        // From cycles along, what it reads stays until it says.
+        for cycles in [0, 1, 5549, 5550, 5551, 11_099, 11_100, 11_101, 20_000] {
+            let (status, stays) = g.status_after(cycles, true, false);
+            for later in [0, 1, stays.saturating_sub(1), stays].into_iter().map(|d| cycles.saturating_add(d)).filter(|&t| t < 30_000) {
+                let mut h = drawing();
+                h.advance(later);
+                let same = h.status(true, false) == status;
+                assert_eq!(same, later - cycles < stays, "{cycles} + {}", later - cycles);
+            }
+        }
     }
 
     #[test]

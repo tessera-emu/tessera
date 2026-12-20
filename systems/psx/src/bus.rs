@@ -789,16 +789,7 @@ impl Bus {
             // CD-ROM: the index, the parameter FIFO empty and not full.
             0x1F80_1804..=0x1F80_180C => 0,
             0x1F80_1810 => self.gpu.read(),
-            0x1F80_1814 => {
-                // Bit 31: interlaced, 1 in the odd field from line 23
-                // (the frame here starts at the vblank) to the next
-                // vblank; else the line's parity. OpenBIOS's shell counts
-                // fields by it.
-                let line = self.frame_cycles * 11 / 7 / self.standard().1;
-                let interlaced = self.gpu.display_mode & 1 << 5 != 0;
-                let bit31 = if interlaced { self.odd_field && line >= 23 } else { line & 1 != 0 };
-                self.gpu.status(bit31, self.odd_field)
-            }
+            0x1F80_1814 => self.gpu.status(self.gpustat_bit31(), self.odd_field),
             0x1F80_1820 => self.mdec.read(),
             0x1F80_1824 => self.mdec.status(),
             0x1F80_1C00..=0x1F80_1FFC => {
@@ -940,6 +931,16 @@ impl Bus {
     }
 
     // --- DMA ---------------------------------------------------------------
+
+    /// GPUSTAT's bit 31: interlaced, 1 in the odd field from line 23 (the
+    /// frame here starts at the vblank) to the next vblank; else the
+    /// line's parity. OpenBIOS's shell counts fields by it. It changes
+    /// only at a line's start, an event.
+    fn gpustat_bit31(&self) -> bool {
+        let line = self.frame_cycles * 11 / 7 / self.standard().1;
+        let interlaced = self.gpu.display_mode & 1 << 5 != 0;
+        if interlaced { self.odd_field && line >= 23 } else { line & 1 != 0 }
+    }
 
     fn dicr_value(&self) -> u32 {
         let master = self.dicr & 1 << 15 != 0
@@ -1406,6 +1407,35 @@ impl tessera_jit::mips::JitBus for Bus {
     }
     fn give_back_cycles(&mut self, cycles: u32) {
         self.pending += cycles;
+    }
+    fn steady(&self, addr: u32, size: u32) -> Option<(u32, u32)> {
+        let phys = physical(addr);
+        // A register's bytes, as `read_value` takes them from its word.
+        let part = |word: u32| word >> (8 * (phys & 3)) & (u32::MAX >> (32 - 8 * size));
+        let reg = phys & !3;
+        // The devices are `owed` cycles behind the bus: nothing happens
+        // to them before the next event but the GPU's drawing.
+        let value = match reg {
+            0x0000_0000..0x0080_0000 => le(&self.ram, phys as usize & (RAM_SIZE - 1), size),
+            0x1F80_0000..0x1F80_0400 => le(&self.scratchpad, phys as usize & 0x3FF, size),
+            // Interrupts are raised at events.
+            0x1F80_1070 => part(self.i_stat),
+            0x1F80_1074 => part(self.i_mask),
+            // Only a transfer, or a write, changes them.
+            0x1F80_1080..=0x1F80_10EF => {
+                let ch = &self.dma[(reg as usize - 0x1F80_1080) / 16];
+                part([ch.madr, ch.bcr, ch.chcr, 0][(reg as usize & 0xF) / 4])
+            }
+            0x1F80_10F0 => part(self.dpcr),
+            0x1F80_10F4 => part(self.dicr_value()),
+            0x1F80_1044 => part(self.sio.status() as u32),
+            0x1F80_1814 => {
+                let (status, stays) = self.gpu.status_after(self.owed, self.gpustat_bit31(), self.odd_field);
+                return Some((part(status), stays));
+            }
+            _ => return None,
+        };
+        Some((value, u32::MAX))
     }
 }
 

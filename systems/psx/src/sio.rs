@@ -192,16 +192,17 @@ impl Sio {
     pub fn read(&mut self, reg: u32) -> u16 {
         match reg {
             0x0 => self.rx.take().map_or(0xFF, u16::from),
-            0x4 => {
-                1 | (self.rx.is_some() as u16) << 1
-                    | (self.transfer.is_none() as u16) << 2
-                    | (self.irq as u16) << 9
-            }
+            0x4 => self.status(),
             0x8 => self.mode,
             0xA => self.ctrl,
             0xE => self.baud,
             _ => 0,
         }
+    }
+
+    /// JOY_STAT, which only the port's events change.
+    pub fn status(&self) -> u16 {
+        1 | (self.rx.is_some() as u16) << 1 | (self.transfer.is_none() as u16) << 2 | (self.irq as u16) << 9
     }
 
     pub fn write(&mut self, reg: u32, value: u16) {

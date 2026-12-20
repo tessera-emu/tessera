@@ -37,6 +37,11 @@
 //!   have changed without a payment or a call into the bus, which check it
 //!   themselves. Blocks at addresses the machine watches are entered only
 //!   from it.
+//! - **Loops that wait on hardware skip turns** (`poll`): a block that
+//!   goes back to itself and only loads and computes repeats a turn exactly
+//!   while it starts as the last did and its loads read the same. The bus
+//!   says how long each value read surely stays ([`JitBus::steady`]); the
+//!   turns up to then, short of the next event, pass as time alone.
 
 use crate::exec::ExecMemory;
 use crate::ir::{self, Alu, Byte, ChainCell, Cond, Label, Op, Slot, Src};
@@ -109,6 +114,15 @@ pub trait JitBus: MipsBus {
     /// Give back cycles taken with [`MipsBus::take_cycles`], for the next
     /// instruction to take.
     fn give_back_cycles(&mut self, cycles: u32);
+
+    /// For skipping loops that wait on hardware: what a load of `size`
+    /// bytes at `addr` (aligned) would read at the time the bus has been
+    /// paid to, zero-extended, and for how many cycles after that it surely
+    /// still would, while no DMA transfer is under way and only loads run
+    /// (a value that changes only at the machine's events counts as
+    /// `u32::MAX`). `None` if the bus can't tell, or if the load would
+    /// change anything but the time.
+    fn steady(&self, addr: u32, size: u32) -> Option<(u32, u32)>;
 }
 
 /// Where a line of the instruction cache keeps its parts, as byte offsets:
@@ -134,10 +148,11 @@ const CODE_SIZE: usize = 32 << 20;
 
 /// An instruction the interpreter may run for a block: where it is, where
 /// the block expects to go on after it (`STOPS` to stop after it either
-/// way), the word the block was compiled from, the block's key, and
-/// whether the cache holds the word wherever the block runs it (it does in
-/// RAM: the block checks a line before running into it, and only stopping
-/// changes the cache).
+/// way), the word the block was compiled from, the block's key, whether
+/// the cache holds the word wherever the block runs it (it does in RAM: the
+/// block checks a line before running into it, and only stopping changes
+/// the cache), and whether the block is a loop that waits ([`waits`]),
+/// whose loads are kept for [`poll`].
 #[derive(Debug, Clone, Copy)]
 struct Site {
     pc: u32,
@@ -145,6 +160,30 @@ struct Site {
     word: u32,
     block: u64,
     cached: bool,
+    poll: bool,
+}
+
+/// A load the interpreter ran for a waiting loop's turn: where, its size,
+/// and what it read (`None` into r0).
+#[derive(Debug, Clone, Copy, Default)]
+struct Read {
+    addr: u32,
+    size: u32,
+    value: Option<u32>,
+}
+
+/// What a waiting loop's block keeps from its last turn, for [`poll`]: when
+/// it ended, how long it took (0 if unknown), [`Jit`]'s count of what had
+/// run by then (0 for none: the turn before isn't known), and the
+/// registers it left.
+#[derive(Debug, Clone, Copy)]
+struct Poll {
+    start: u32,
+    at: u64,
+    turn: u64,
+    runs: u64,
+    regs: [u32; 32],
+    load: (u8, u32),
 }
 
 const STOPS: u32 = u32::MAX;
@@ -192,6 +231,15 @@ struct Ctx<B> {
     bus: *mut B,
     /// The blocks to go on to.
     blocks: *const Blocks,
+    /// [`Jit`]'s count of blocks entered and instructions interpreted
+    /// before this run; with `entered`, what has run.
+    runs: u64,
+    /// The loads a waiting loop's turn has had the interpreter run (more
+    /// than fit: one too many).
+    reads: [Read; 4],
+    reads_n: u32,
+    /// Turns of waiting loops skipped.
+    skipped: u64,
 }
 
 impl<B: JitBus> Ctx<B> {
@@ -345,7 +393,22 @@ unsafe fn run_site<B: JitBus>(ctx: *mut u8, site: usize, cached: bool) -> u32 {
     unsafe { ctx.settle_for_interpreter() };
     let (cpu, bus) = unsafe { (&mut *ctx.cpu, &mut *ctx.bus) };
     cpu.pc = site.pc;
-    interpret(cpu, bus, cached.then_some(site.word));
+    let w = site.word;
+    // A waiting loop's load: where it reads, the base read as the
+    // interpreter reads it.
+    let read = (site.poll && access(w).is_some_and(|(load, ..)| load)).then(|| {
+        cpu.regs[(w >> 21 & 31) as usize].wrapping_add(w as u16 as i16 as i32 as u32)
+    });
+    interpret(cpu, bus, cached.then_some(w));
+    if let Some(addr) = read {
+        let rt = (w >> 16 & 31) as u8;
+        let value = (rt != 0 && cpu.load.0 == rt).then_some(cpu.load.1);
+        let size = access(w).map_or(0, |(_, size, _)| size as u32);
+        if let Some(r) = ctx.reads.get_mut(ctx.reads_n as usize) {
+            *r = Read { addr, size, value };
+        }
+        ctx.reads_n = (ctx.reads_n + 1).min(ctx.reads.len() as u32 + 1);
+    }
     let moved = cpu.pc != site.next || bus.cache_on() as u32 != ctx.cache_on;
     unsafe { ctx.must_stop(moved) as u32 }
 }
@@ -395,6 +458,78 @@ unsafe extern "C" fn move_from_hilo<B: JitBus>(ctx: *mut u8, word: usize) -> u32
         cpu.regs[rd] = if w & 63 == 0x10 { cpu.hi } else { cpu.lo };
     }
     0
+}
+
+/// The end of a turn of a waiting loop ([`waits`]): skip the turns after
+/// it that would only repeat it. A turn repeats the last when it started
+/// as that one did (the registers this one left are the last one's) and
+/// its loads read the same. Once two turns in a row have taken the same
+/// time, with nothing else run between them and no DMA transfer under way
+/// (the CPU's time can't change but at an event), the next turns each take
+/// that long too, and read what this one did as long as the bus says each
+/// load's value stays ([`JitBus::steady`]). So whole turns are skipped up
+/// to before the first of those ends, or the next event: the time passes,
+/// and nothing else changes, as the interpreter would leave it. The
+/// devices are caught up once for the time instead of at each read, which
+/// leaves them as they'd be: they run event by event. Returns 0.
+unsafe extern "C" fn poll<B: JitBus>(ctx: *mut u8, cell: usize) -> u32 {
+    let c = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    let p = unsafe { &mut *(cell as *mut Poll) };
+    let reads = std::mem::take(&mut c.reads_n) as usize;
+    let (cpu, bus) = unsafe { (&*c.cpu, &*c.bus) };
+    if cpu.pc != p.start {
+        p.runs = 0;
+        return 0;
+    }
+    let unpaid = (c.base - c.left) as u64;
+    let now = cpu.cycles + unpaid;
+    let runs = c.runs + c.entered as u64;
+    let repeats = p.runs != 0 && p.runs + 1 == runs && now > p.at && p.regs == cpu.regs && p.load == cpu.load;
+    let turn = if repeats { now - p.at } else { 0 };
+    let mut at = now;
+    if turn > 0 && turn == p.turn && c.left > 1 && bus.dma_idle() && reads <= c.reads.len() {
+        // Short of the next event, and of the first load to read otherwise.
+        let mut window = (c.left - 1) as u64;
+        for r in &c.reads[..reads] {
+            let mask = u32::MAX >> (32 - 8 * r.size);
+            window = match bus.steady(r.addr, r.size) {
+                Some((value, stays)) if r.value.is_none_or(|v| v & mask == value) => window.min((stays as u64).saturating_sub(unpaid)),
+                _ => 0,
+            };
+        }
+        let skip = window / turn;
+        if skip > 0 {
+            c.left -= (skip * turn) as i32;
+            at += skip * turn;
+            c.skipped += skip;
+        }
+    }
+    *p = Poll { start: p.start, at, turn, runs, regs: cpu.regs, load: cpu.load };
+    0
+}
+
+/// Whether a block is a loop that waits: it goes back to its first
+/// instruction, and does nothing but loads and ALU work (no stores, no
+/// coprocessor, no multiply or divide), so a turn that starts as the last
+/// one did and reads what it read repeats it exactly.
+fn waits(code: &[(u32, u32)]) -> bool {
+    let n = code.len();
+    if n < 2 || !is_branch(code[n - 2].1) {
+        return false;
+    }
+    let (at, w) = code[n - 2];
+    let next = at.wrapping_add(4);
+    let target = match w >> 26 {
+        1 | 4..=7 => next.wrapping_add((w as u16 as i16 as i32 as u32) << 2),
+        2 => (next & 0xF000_0000) | (w & 0x03FF_FFFF) << 2,
+        _ => return false,
+    };
+    let only_reads = |w: u32| match w >> 26 {
+        0 => matches!(w & 63, 0x00 | 0x02 | 0x03 | 0x04 | 0x06 | 0x07 | 0x20..=0x27 | 0x2A | 0x2B),
+        0x08..=0x0F => true,
+        _ => access(w).is_some_and(|(load, ..)| load),
+    };
+    target == code[0].0 && code.iter().enumerate().all(|(i, &(_, w))| i == n - 2 || only_reads(w))
 }
 
 /// A block ran to its end with time left: where it goes on, if that's
@@ -778,6 +913,8 @@ struct Compiled {
     sites: Box<[Site]>,
     /// Where the block last went on to.
     _exit: Box<UnsafeCell<ChainCell>>,
+    /// A waiting loop's last turn.
+    _poll: Option<Box<UnsafeCell<Poll>>>,
 }
 
 /// The word a block would be compiled from at `addr`: through the cache, or
@@ -825,10 +962,18 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     let rom = bus.rom_word(pc).is_some();
     let ends_in_branch = n >= 2 && is_branch(code[n - 2].1);
     let key = pc as u64 | (pending as u64) << 32;
+    let waiting = waits(&code).then(|| Box::new(UnsafeCell::new(Poll { start: pc, at: 0, turn: 0, runs: 0, regs: [0; 32], load: (0, 0) })));
     let sites: Box<[Site]> = code
         .iter()
         .enumerate()
-        .map(|(i, &(pc, word))| Site { pc, next: if i == n - 1 { STOPS } else { pc.wrapping_add(4) }, word, block: key, cached: !rom })
+        .map(|(i, &(pc, word))| Site {
+            pc,
+            next: if i == n - 1 { STOPS } else { pc.wrapping_add(4) },
+            word,
+            block: key,
+            cached: !rom,
+            poll: waiting.is_some(),
+        })
         .collect();
     // The block's words from each instruction to the end of its line.
     let line = |i: usize| -> Vec<u32> { code[i..].iter().take_while(|&&(at, _)| at >> 4 == code[i].0 >> 4).map(|&(_, w)| w).collect() };
@@ -916,6 +1061,11 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     } else {
         b.push(Op::Mov { dst: PC, src: Src::Imm(fall) });
     }
+    if let Some(p) = &waiting {
+        let next = b.label();
+        b.push(Op::Call { f: poll::<B>, arg: p.get() as usize, to: next, when_zero: false });
+        b.push(Op::Label(next));
+    }
     // With time left, straight on to the next block.
     b.push(Op::Branch { cond: Cond::Le, a: Src::Slot(LEFT), b: Src::Imm(0), to: ret });
     b.push(Op::Chain { f: link::<B>, cell: exit.get() as usize, key: PC, byte: LOAD_REG, generation: GENERATION });
@@ -968,7 +1118,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     // The machine watches for the CPU arriving at a watched address, so
     // blocks there are entered only from it.
     let linkable = !watch.contains(&(pc & 0x1FFF_FFFF));
-    Ok(Some(Compiled { entry, body: start as usize + body, linkable, sites, _exit: exit }))
+    Ok(Some(Compiled { entry, body: start as usize + body, linkable, sites, _exit: exit, _poll: waiting }))
 }
 
 /// A block's key, the guest address and the register a load is landing in,
@@ -1002,6 +1152,8 @@ pub struct Stats {
     pub in_slot: u64,
     /// Of `interpreted`: code the cache doesn't serve.
     pub uncached: u64,
+    /// Turns of loops waiting on hardware skipped.
+    pub skipped: u64,
 }
 
 type Blocks = HashMap<u64, Compiled, BuildHasherDefault<KeyHasher>>;
@@ -1014,6 +1166,9 @@ pub struct Jit<B> {
     /// Counts the blocks gone, so the cells blocks kept of where they went
     /// on to are taken only while those are all still there.
     generation: u32,
+    /// Blocks entered and instructions interpreted, so a waiting loop can
+    /// tell its turns came one straight after another.
+    runs: u64,
     pub stats: Stats,
     _bus: PhantomData<fn(&mut B)>,
 }
@@ -1031,6 +1186,7 @@ impl<B: JitBus> Jit<B> {
             blocks: HashMap::default(),
             watch: watch.to_vec(),
             generation: 0,
+            runs: 0,
             stats: Stats::default(),
             _bus: PhantomData,
         })
@@ -1042,6 +1198,13 @@ impl<B: JitBus> Jit<B> {
         self.blocks.clear();
         self.mem.clear();
         self.gone();
+    }
+
+    /// The CPU ran other than through [`Jit::step`], or its state was
+    /// replaced (a state loaded): what waiting loops kept of their last
+    /// turns is out of date.
+    pub fn ran_outside(&mut self) {
+        self.runs += 2;
     }
 
     /// A block went: every cell is out of date. (`u32::MAX` is a cell's
@@ -1064,6 +1227,7 @@ impl<B: JitBus> Jit<B> {
             Some(entry) => self.run(entry, cpu, bus, limit),
             None => {
                 self.stats.interpreted += 1;
+                self.runs += 1;
                 interpret(cpu, bus, None);
             }
         }
@@ -1128,6 +1292,10 @@ impl<B: JitBus> Jit<B> {
             cpu,
             bus,
             blocks: &self.blocks,
+            runs: self.runs,
+            reads: [Read::default(); 4],
+            reads_n: 0,
+            skipped: 0,
         };
         // SAFETY: the block was compiled for this bus type, and the CPU and
         // bus behind the context aren't touched otherwise until it returns.
@@ -1139,6 +1307,8 @@ impl<B: JitBus> Jit<B> {
         }
         self.stats.blocks_run += ctx.entered as u64;
         self.stats.linked += ctx.entered as u64 - 1;
+        self.stats.skipped += ctx.skipped;
+        self.runs += ctx.entered as u64;
         if let Some(key) = ctx.stale {
             self.remove(key);
         }

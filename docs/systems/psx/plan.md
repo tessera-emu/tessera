@@ -527,7 +527,7 @@ a JIT four times the interpreter's speed about 1.9 times.
 - [x] The picture converted a line at a time; blocks stop when the
   cache turns on or off
 - [x] No second fetch for instructions blocks hand the interpreter
-- [ ] Waiting loops skipped, exactly: polling a register until it changes
+- [x] Waiting loops skipped, exactly: polling a register until it changes
 - [ ] GTE compiled, once measured in play
 - [ ] Guest registers in host registers
 - [x] A setting to turn it off (2026-12-19): `recompiler`, on by default,
@@ -849,6 +849,48 @@ bit 31 changes only at a line's edge and DMA's busy bit at a transfer's
 end, both events already, but GPU status's ready bits follow the GPU's
 drawing time, which isn't. The waits are the games' idle time, so
 skipping them saves power at 60 fps as much as it raises the fps here.
+
+**Waiting loops skipped (2026-12-19).** A block that goes back to its
+own start and only loads and computes (no stores, coprocessors,
+multiply or divide) is a waiting loop. At the end of each turn it
+compares: the registers it left with the last turn's, and whether the
+turn came straight after the last with nothing else run between. Once
+two such turns in a row took the same time, the next ones would too, as
+long as each load reads what it just did. The bus answers how long that
+holds (`JitBus::steady`): for RAM and the scratchpad, interrupt status
+and mask, the DMA registers and the controller port's status, until the
+next event, since only events and the CPU's own stores change them; for
+GPU status, until the GPU's drawing time ends its busy or ready bits
+(`Gpu::status_after`), with bit 31 changing at a line's edge, an event.
+Other registers (timers, the CD-ROM, sound, GPUREAD) aren't skipped:
+they change with time or a read changes them. The turns that fit
+before the first of those, and before the next event, pass as time
+alone; nothing happens in them but the time. Never while a DMA transfer
+is under way, since loads wait for it. Running the CPU outside the
+recompiler, or loading a state, forgets the last turns.
+
+Checked as before: the nine games against the interpreter for 1,800
+frames on the desktop and eight on the Retroid, the same with 1.2 to
+8.9 million turns skipped in each; 20,000 random programs, whose bus
+has a register now that changes only at its catch-ups, as GPU and
+controller status do; and a test of loops waiting on it from RAM and
+ROM. Planted errors fail them: ignoring a change in the value read,
+skipping before two turns agree, and skipping past the event. A test
+checks GPU status ahead against the drawing time really passing, and
+catches being a cycle late.
+
+| 3,600 frames on the Retroid | Before | Now |
+|---|---|---|
+| 007 The World Is Not Enough | 422 fps | 427 fps |
+| Spyro the Dragon | 247 fps | 250 fps |
+| Armored Core (USA v1.1) | 352 fps | 389 fps |
+
+On the desktop, best of three runs of 1,500 frames: 007 507 to 527 fps,
+Spyro 620 to 666, Armored Core 523 to 545. Spyro and 007 gain little:
+of their waits, the one on DMA channel 2 runs beside a GPU linked-list
+transfer, which isn't skipped, and Spyro's reads of timer 1 change with
+time. Skipping beside a linked list would need the list's progress, and
+the CPU's turns between its nodes, worked out ahead.
 
 
 **Done when:** the table at the top is answered.

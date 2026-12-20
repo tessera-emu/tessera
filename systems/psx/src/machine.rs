@@ -95,6 +95,9 @@ impl Psx {
     /// One instruction, and the time it took passes for the rest of the
     /// machine.
     pub fn step(&mut self) {
+        if let Some(jit) = &mut self.jit {
+            jit.ran_outside();
+        }
         self.catch_printing();
         let before = self.cpu.cycles;
         self.cpu.step(&mut self.bus);
@@ -171,6 +174,9 @@ impl Field for Psx {
     }
 
     fn take(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        if let Some(jit) = &mut self.jit {
+            jit.ran_outside();
+        }
         let b = &mut self.bus;
         b.ram.take(r)?;
         b.gpu.vram.take(r)?;
