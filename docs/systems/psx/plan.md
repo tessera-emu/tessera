@@ -1143,8 +1143,15 @@ through both BIOS intros, which `psx_hw_check` now also counts.
   names them (`SLES_022.07.sbi`, so each of a set's discs finds its
   own), not inside a `.7z`. Dino Crisis (Europe) now plays past its check
   into the game, and Final Fantasy IX (Europe, discs 1 and 2 tried) gets
-  to its memory card menu instead of staying black. Each release has its
-  own marks: the Italian FF IX's (SLES-02968) didn't start the English
+  to its memory card menu instead of staying black. Spyro 2 (Europe)
+  checks at the start and Wip3out (Europe) once past its menus, and each
+  plays the same either way as far as tried (Spyro's demo, 4,000 frames;
+  a Wip3out race, 7,500), so what a copy loses comes later. With their
+  `.sbi`, all 16 marks each reads (minute 3, of the 32 listed; the other
+  16 are LibCrypt's spare copy of the key) give the position before, and
+  the game reads one more sector at each; without it, none do. Each release
+  has its own marks: the Italian FF IX's (SLES-02968) didn't start the
+  English one
 - [x] A second player (2026-12-20), on a pad in port 2: the pause menu's
   Player 2 gives them a controller (or the keyboard on the
   desktop), as for linked Game Boys. Port 2 has a pad only while someone
