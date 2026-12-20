@@ -524,6 +524,8 @@ a JIT four times the interpreter's speed about 1.9 times.
 - [x] Going between blocks inline: cache checks, jumps
 - [x] Less for the interpreter: write-queue waits, overflow traps,
   multiply and divide
+- [x] The picture converted a line at a time; blocks stop when the
+  cache turns on or off
 - [ ] Stopping cheaper: `must_stop` and `settle` after the interpreter
 - [ ] I/O registers without the whole interpreter
 - [ ] GTE compiled, once measured in play
@@ -795,6 +797,33 @@ the random programs fail.
 On the desktop (1,500 frames): Spyro 398 to 506 fps, 007 369 to 422,
 Armored Core 354 to 438. Lockstep the same on all eight games for 1,800
 frames on both machines, 20,000 random programs, and the ps1-tests.
+
+**The picture, and the cache turned off (2026-12-19).** Profiled again on
+the Retroid, `Gpu::display` was the largest function left: 8.7% of
+Spyro's run and 12.8% of 007's. It converted VRAM a pixel at a time,
+through a bounds-checked `set_pixel`. Now it goes a line at a time, each
+VRAM row a whole array, so wrapping past its end needs no other check; a
+test checks it against the old one, kept beside it, on random VRAM in
+all 128 display modes and areas that wrap. Instructions blocks hand the
+interpreter, with stopping after them, were 22% of Spyro's run and 9% of
+007's.
+
+| 3,600 frames on the Retroid | Before | Now |
+|---|---|---|
+| 007 The World Is Not Enough | 383 fps | 409 fps |
+| Spyro the Dragon | 225 fps | 237 fps |
+| Armored Core (USA v1.1) | 326 fps | 343 fps |
+
+On the desktop: Spyro 506 to 583 fps, 007 422 to 477, Armored Core 438
+to 477.
+
+And a gap closed: blocks check the cache a line at a time, so an
+instruction the interpreter ran for a block that turned the cache off or
+on (a write to the cache control) left the rest of its line running as
+if it hadn't. Such a block now stops after it. The random programs'
+bus has a register for it now, and without the fix the 372nd program
+failed.
+
 
 **Done when:** the table at the top is answered.
 

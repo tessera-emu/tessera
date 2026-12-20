@@ -367,33 +367,34 @@ impl Gpu {
             return;
         }
         let deep = m & 1 << 4 != 0;
-        for y in 0..height as usize {
+        let x0 = self.display_x as usize;
+        // A line at a time, each VRAM row a whole array, so wrapping past
+        // its end needs no other check.
+        for (y, out) in fb.pixels.chunks_exact_mut(width as usize * 4).enumerate() {
             let line = first + y as u32 / scale;
             if line < top || line >= bottom {
-                for x in 0..width {
-                    fb.set_pixel(x, y as u32, [0, 0, 0, 0xFF]);
-                }
+                out.as_chunks_mut::<4>().0.fill([0, 0, 0, 0xFF]);
                 continue;
             }
             let shown = ((line - top) * scale) as usize + y % scale as usize;
-            let row = ((self.display_y as usize + shown) & 0x1FF) * VRAM_WIDTH;
-            for x in 0..width as usize {
-                let rgb = if deep {
-                    // 24-bit: three bytes a pixel, packed across the 16-bit
-                    // words.
-                    let byte = |i: usize| {
-                        let word = self.vram[row + ((self.display_x as usize + i / 2) & 0x3FF)];
-                        (word >> (8 * (i & 1))) as u8
-                    };
-                    [byte(3 * x), byte(3 * x + 1), byte(3 * x + 2)]
-                } else {
-                    let p = self.vram[row + ((self.display_x as usize + x) & 0x3FF)];
-                    [0, 5, 10].map(|s| {
-                        let c = (p >> s & 0x1F) as u8;
+            let at = ((self.display_y as usize + shown) & 0x1FF) * VRAM_WIDTH;
+            let row: &[u16; VRAM_WIDTH] = self.vram[at..at + VRAM_WIDTH].try_into().expect("a row");
+            if deep {
+                // 24-bit: three bytes a pixel, packed across the 16-bit
+                // words.
+                let byte = |i: usize| (row[(x0 + i / 2) & 0x3FF] >> (8 * (i & 1))) as u8;
+                for (x, p) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    *p = [byte(3 * x), byte(3 * x + 1), byte(3 * x + 2), 0xFF];
+                }
+            } else {
+                for (x, p) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let v = row[(x0 + x) & 0x3FF];
+                    let c = |s: u16| {
+                        let c = (v >> s & 0x1F) as u8;
                         c << 3 | c >> 2
-                    })
-                };
-                fb.set_pixel(x as u32, y as u32, [rgb[0], rgb[1], rgb[2], 0xFF]);
+                    };
+                    *p = [c(0), c(5), c(10), 0xFF];
+                }
             }
         }
     }
@@ -1198,6 +1199,79 @@ mod tests {
         g.gp0(260 << 16);
         g.gp0(16 | 16 << 16);
         assert!(g.take_new_picture());
+    }
+
+    /// `display` as it was first written, a pixel at a time: the faster
+    /// one must match it.
+    fn display_by_pixel(g: &Gpu, fb: &mut Framebuffer) {
+        let m = g.display_mode;
+        let width = if m & 1 << 6 != 0 { 368 } else { [256, 320, 512, 640][m as usize & 3] };
+        let (first, last) = if m & 1 << 3 != 0 { (20, 308) } else { (16, 256) };
+        let (top, bottom) = (g.v_range & 0x3FF, g.v_range >> 10 & 0x3FF);
+        let scale = if m & 0x24 == 0x24 { 2 } else { 1 };
+        let height = (last - first) * scale;
+        *fb = Framebuffer::new(width, height);
+        if g.display_disabled {
+            return;
+        }
+        let deep = m & 1 << 4 != 0;
+        for y in 0..height as usize {
+            let line = first + y as u32 / scale;
+            if line < top || line >= bottom {
+                for x in 0..width {
+                    fb.set_pixel(x, y as u32, [0, 0, 0, 0xFF]);
+                }
+                continue;
+            }
+            let shown = ((line - top) * scale) as usize + y % scale as usize;
+            let row = ((g.display_y as usize + shown) & 0x1FF) * VRAM_WIDTH;
+            for x in 0..width as usize {
+                let rgb = if deep {
+                    let byte = |i: usize| {
+                        let word = g.vram[row + ((g.display_x as usize + i / 2) & 0x3FF)];
+                        (word >> (8 * (i & 1))) as u8
+                    };
+                    [byte(3 * x), byte(3 * x + 1), byte(3 * x + 2)]
+                } else {
+                    let p = g.vram[row + ((g.display_x as usize + x) & 0x3FF)];
+                    [0, 5, 10].map(|s| {
+                        let c = (p >> s & 0x1F) as u8;
+                        c << 3 | c >> 2
+                    })
+                };
+                fb.set_pixel(x as u32, y as u32, [rgb[0], rgb[1], rgb[2], 0xFF]);
+            }
+        }
+    }
+
+    #[test]
+    fn the_display_matches_converting_a_pixel_at_a_time() {
+        let mut g = gpu();
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as u32
+        };
+        for v in g.vram.iter_mut() {
+            *v = next() as u16;
+        }
+        g.gp1(0x0300_0000);
+        for mode in 0..0x80u32 {
+            // The area anywhere, wrapping past VRAM's right and bottom
+            // edges too, and the vertical range anywhere.
+            let (x, y) = (next() & 0x3FE, next() & 0x1FF);
+            g.gp1(0x0500_0000 | x | y << 10);
+            let (top, len) = (next() % 300, next() % 300);
+            g.gp1(0x0700_0000 | top | (top + len).min(0x3FF) << 10);
+            g.gp1(0x0800_0000 | mode);
+            let (mut fast, mut slow) = (Framebuffer::new(1, 1), Framebuffer::new(1, 1));
+            g.display(&mut fast);
+            display_by_pixel(&g, &mut slow);
+            assert_eq!((fast.width, fast.height), (slow.width, slow.height), "mode {mode:#x}");
+            assert!(fast.pixels == slow.pixels, "mode {mode:#x}, area at ({x}, {y}), lines {top} to {}", top + len);
+        }
     }
 
     #[test]

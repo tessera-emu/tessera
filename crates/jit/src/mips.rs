@@ -317,8 +317,10 @@ unsafe extern "C" fn pay<B: JitBus>(ctx: *mut u8, last: usize) -> u32 {
 }
 
 /// Run the instruction at a site on the interpreter. Returns 1 to stop:
-/// for what [`Ctx::must_stop`] stops for, or because the CPU didn't go on
-/// to the next instruction (an exception, a jump).
+/// for what [`Ctx::must_stop`] stops for, because the CPU didn't go on to
+/// the next instruction (an exception, a jump), or because it turned the
+/// instruction cache on or off, which the block's checks, a line at a
+/// time, wouldn't see until its next line.
 unsafe extern "C" fn step<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
     let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
     let site = unsafe { &*(site as *const Site) };
@@ -326,7 +328,7 @@ unsafe extern "C" fn step<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
     let (cpu, bus) = unsafe { (&mut *ctx.cpu, &mut *ctx.bus) };
     cpu.pc = site.pc;
     interpret(cpu, bus);
-    let moved = cpu.pc != site.next;
+    let moved = cpu.pc != site.next || bus.cache_on() as u32 != ctx.cache_on;
     unsafe { ctx.must_stop(moved) as u32 }
 }
 

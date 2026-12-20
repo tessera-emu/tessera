@@ -3,7 +3,7 @@
 //! instruction cache, and the same bus accesses at the same times.
 //!
 //! The bus here is a small machine of its own, close to the PlayStation's
-//! in what matters to the CPU: an instruction cache of 256 four-word lines,
+//! in what matters to the CPU: an instruction cache of 256 four-word lines (a register turns it off and on),
 //! a scratchpad, a write queue that loads wait for, a DMA transfer they
 //! wait for too, reads and fetches that cost cycles, devices caught up
 //! every 64 cycles, and an interrupt line they raise, which a register
@@ -26,6 +26,9 @@ const DATA: u32 = 0x8000_8000;
 const ACK: u32 = 0x1F80_1070;
 /// Writing it starts a "DMA transfer" of that many cycles.
 const DMA: u32 = 0x1F80_1080;
+/// Writing it turns the instruction cache off (low two bits set) or
+/// on, as the PlayStation's cache control does.
+const CACHE: u32 = 0x1F80_1090;
 const RAM_READ: u32 = 4;
 const RAM_WRITE: u32 = 8;
 
@@ -50,6 +53,7 @@ struct Bus {
     ram: Vec<u8>,
     rom: Vec<u8>,
     rom_fetch: u32,
+    cache_off: bool,
     scratchpad: Vec<u8>,
     icache: Vec<Line>,
     pending: u32,
@@ -82,6 +86,7 @@ impl Bus {
             ram: vec![0; RAM],
             rom: vec![0; ROM],
             rom_fetch: 6,
+            cache_off: false,
             scratchpad: vec![0; 1024],
             icache: vec![Line { tag: 0xFFFF_FFFF, valid: 0, data: [0; 4] }; 256],
             pending: 0,
@@ -168,6 +173,7 @@ impl Bus {
             ACK => self.line = false,
             DMA => self.dma = value & 0xFF,
             ROM_DELAY => self.rom_fetch = 2 + (value & 15),
+            CACHE => self.cache_off = value & 3 == 3,
             _ => {}
         }
     }
@@ -202,7 +208,7 @@ impl MipsBus for Bus {
             // As the PlayStation reads its BIOS: as a load.
             return self.read(addr, 4);
         }
-        if !Self::cached(addr) {
+        if !Self::cached(addr) || self.cache_off {
             self.pending += 4;
             return self.word(phys);
         }
@@ -267,7 +273,7 @@ impl JitBus for Bus {
     }
     fn code_word(&self, addr: u32) -> Option<u32> {
         let phys = physical(addr);
-        if !Self::cached(addr) || phys >= 0x0080_0000 {
+        if !Self::cached(addr) || self.cache_off || phys >= 0x0080_0000 {
             return None;
         }
         let line = &self.icache[(addr >> 4 & 0xFF) as usize];
@@ -281,7 +287,7 @@ impl JitBus for Bus {
         self.rom_fetch
     }
     fn cache_on(&self) -> bool {
-        true
+        !self.cache_off
     }
     fn icache(&mut self) -> *mut u8 {
         self.icache.as_mut_ptr() as *mut u8
@@ -351,11 +357,12 @@ fn instruction(r: &mut Rng, code: u32, at: u32, len: u32) -> u32 {
             // the code (which the cache doesn't see), the scratchpad,
             // through KSEG1, or at a register.
             let op = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x28, 0x29, 0x2A, 0x2B, 0x2E][r.below(12) as usize];
-            let (base, off) = match r.below(21) {
+            let (base, off) = match r.below(22) {
                 0 => (29, r.below(len * 4)),
                 1 => (30, 0x1070),
                 2 => (30, 0x1080),
                 20 => (30, 0x1010),
+                21 => (30, 0x1090),
                 3..=6 => (30, r.below(0x400)),
                 7 => (23, r.below(256)),
                 _ => (28, r.below(256)),
