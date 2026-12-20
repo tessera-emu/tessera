@@ -122,9 +122,18 @@ impl Psx {
         }
     }
 
-    /// Run for a frame's worth of cycles, NTSC or PAL as the GPU is set.
+    /// Run to the next vblank, where the TV's picture is taken: a frame,
+    /// NTSC or PAL as the GPU is set. Running a frame's length from wherever
+    /// the last one stopped drifted from vblank, and a game that draws as
+    /// soon as it comes had sometimes begun the next picture (in 480i the
+    /// newer field, half cleared, showed as lines).
     pub fn run_frame(&mut self) {
-        self.run_until(self.cpu.cycles + self.bus.frame_length() as u64);
+        let start = self.bus.vblanks;
+        while self.bus.vblanks == start {
+            let left = self.bus.to_vblank().max(1);
+            self.run_until(self.cpu.cycles + left as u64);
+            self.bus.catch_up();
+        }
     }
 
     /// Run until the CPU's clock reaches `end`, on the recompiler if it's

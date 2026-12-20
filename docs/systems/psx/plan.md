@@ -166,7 +166,9 @@ all), and decision 2 is made: dynasm-rs.
   - **Drawing in 480i** leaves out the lines of the field on the TV,
     unless GP0(E1) allows drawing to the display (Mednafen), fills too.
     The BIOS's logo is 480i: its two fields are now drawn a frame apart,
-    as on hardware, so its moving edges comb a little in a still
+    as on hardware. A TV shows one field at a time; the picture shows
+    both, filling in the older field where the newer one moved (see
+    step 7's first results)
   - `gpu/bandwidth` is within 4% of hardware in 11 of its 14 rows
     ([test ROMs](test-roms.md)); `gp0-e1` and `mask-bit` pass
 - [x] The picture on the TV (`Gpu::display`): the BIOS shows the Sony
@@ -976,14 +978,13 @@ and the 20 games look right at 4x.
 ### First results (2026-12-19)
 
 At 1×, VRAM after every 100th frame matches the software GPU's halfword for
-halfword: in 10 of the 12 ps1-tests GPU programs over 200 frames, and in 9
-games over 1,500 to 1,800 frames (Spyro, Crash, Tenchu, Final Fantasy VII,
-Gran Turismo, Driver 2, Castlevania, Ape Escape, Rayman). The two programs
-that differ do so for known reasons:
-
-- clut-cache: the software GPU keeps the PS1's stale CLUT cache; the
-  renderer reads the CLUT as it is. Hardware renderers elsewhere do the same.
-- gp0-e1: one triangle a step darker in places; still to look at.
+halfword: in 16 of the 17 ps1-tests GPU programs (checked again 2026-12-20,
+every 5th frame over 300, at 1×, 2× and 4×), and in 9 games over 1,500 to
+1,800 frames (Spyro, Crash, Tenchu, Final Fantasy VII, Gran Turismo, Driver
+2, Castlevania, Ape Escape, Rayman). gp0-e1's darker triangle went with the
+later GPU fixes. The one that differs, clut-cache, does so by design: the
+software GPU keeps the PS1's stale CLUT cache, and the renderer reads the
+CLUT as it is, as hardware renderers elsewhere do.
 
 Getting there took one fix: a color is kept as c/31 in 8 bits, and blending
 B/2 + F/2 leaves halves, so it's read back as `floor(c * 31 + 0.25)`, which
@@ -1014,6 +1015,23 @@ stay within what its native pixels can sample: its corners' range, and the
 values at the corners of its box less the right and bottom edges (which
 the PS1 never draws). Rayman's demo (from frame 12,000, with no input) is
 the frame to look at.
+
+Lines through the BIOS intros (2026-12-20): both BIOSes draw their intros
+in 480i, where the GPU leaves out the field the TV shows, so the two
+fields in VRAM are a frame apart, and showing both at once drew lines
+through everything that moved or faded: OpenBIOS's turning diamond, the
+Sony BIOS's fade between its screens. A TV shows one field at a time.
+The picture (`Gpu::display`, and the same in `hw.rs`'s display pass) now
+fills in the older field's lines from the newer lines above and below
+wherever those changed since the last frame, and keeps both where nothing
+moved, at full detail: a motion-adaptive deinterlacer, in the picture only
+(VRAM is as the console leaves it; a movie uploaded to the screen has no
+older field and is left alone). Finding the newer field showed a second
+problem: `run_frame` ran a frame's length of cycles from wherever the last
+one stopped, which drifted from vblank, so OpenBIOS had already begun the
+next picture (cleared half the screen) when it was taken. A frame now
+ends at vblank. The two renderers' pictures match pixel for pixel at 1×
+through both BIOS intros, which `psx_hw_check` now also counts.
 
 ### 8. Compatibility
 - [x] The list grown from 20 to 50 games, NTSC and PAL (2026-12-19): 52

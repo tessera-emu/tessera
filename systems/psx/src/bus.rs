@@ -213,6 +213,9 @@ pub struct Bus {
     mdec_out_waiting: bool,
     /// Cycles into the current frame, for VBlank.
     frame_cycles: u32,
+    /// VBlanks so far, for [`crate::machine::Psx::run_frame`] to stop at.
+    /// Not in save states: only ever compared with itself.
+    pub vblanks: u64,
     /// The interlaced field being shown, which flips at each vblank.
     odd_field: bool,
     /// Whether it's HBlank and VBlank, the gates of timers 0 and 1.
@@ -268,6 +271,7 @@ impl Bus {
             mdec: Mdec::new(),
             mdec_out_waiting: false,
             frame_cycles: 0,
+            vblanks: 0,
             odd_field: false,
             hblank: true,
             vblank: true,
@@ -287,6 +291,12 @@ impl Bus {
     pub fn frame_length(&self) -> u32 {
         let (lines, width) = self.standard();
         lines * width * 7 / 11
+    }
+
+    /// The CPU's cycles to the next vblank, as far as the devices know:
+    /// what's left of the frame, less what they're owed.
+    pub fn to_vblank(&self) -> u32 {
+        self.frame_length().saturating_sub(self.frame_cycles + self.owed)
     }
 
     /// Let `cycles` pass for the rest of the machine. They're owed, and
@@ -436,6 +446,7 @@ impl Bus {
                 self.frame_cycles -= length;
                 self.odd_field = !self.odd_field;
                 self.gpu.field = self.odd_field;
+                self.vblanks += 1;
                 self.i_stat |= irq::VBLANK;
             }
             let (hblank, vblank) = self.blanks();

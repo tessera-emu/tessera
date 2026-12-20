@@ -55,12 +55,16 @@ fn main() {
     psx.use_recompiler(true).expect("recompiler");
     psx.bus.gpu.recording = Some(Recording { draws: Vec::new(), full: true });
     let mut worst = 0;
+    // The software picture every frame, as the system makes it: 480i's
+    // older field is filled in from what changed since the last one.
+    let mut fb = Framebuffer::new(1, 1);
     for frame in 1..=frames {
         psx.run_frame();
         let info = psx.bus.gpu.display_info();
         let mut rec = psx.bus.gpu.recording.take().unwrap();
         renderer.render(&mut rec, &psx.bus.gpu.vram, &info);
         psx.bus.gpu.recording = Some(rec);
+        psx.bus.gpu.display(&mut fb);
         if frame % every == 0 || frame == frames {
             let hw = renderer.read_vram();
             let sw = &psx.bus.gpu.vram;
@@ -69,10 +73,12 @@ fn main() {
             let sample: Vec<String> = differ.iter().take(4).map(|&i| format!("({}, {}) {:04x}/{:04x}", i % 1024, i / 1024, sw[i], hw[i])).collect();
             let bbox = differ.iter().fold([1024, 512, 0, 0], |b, &i| [b[0].min(i % 1024), b[1].min(i / 1024), b[2].max(i % 1024), b[3].max(i / 1024)]);
             println!("frame {frame}: {} halfwords differ {} in {bbox:?}", differ.len(), sample.join(" "));
+            let (w, h, pixels) = renderer.read_picture().expect("a picture");
+            if (w, h) == (fb.width, fb.height) {
+                let off = (0..pixels.len()).step_by(4).filter(|&i| pixels[i..i + 3] != fb.pixels[i..i + 3]).count();
+                println!("  picture: {off} pixels differ");
+            }
             if let Some(out) = out {
-                let mut fb = Framebuffer::new(1, 1);
-                psx.bus.gpu.display(&mut fb);
-                let (w, h, pixels) = renderer.read_picture().expect("a picture");
                 save(&out.replace("{}", &format!("{frame:05}")), &fb, (w, h, &pixels));
             }
         }

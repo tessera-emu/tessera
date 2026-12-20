@@ -195,6 +195,9 @@ const DISPLAY_SHADER: &str = r#"
 struct D { scale: u32, x: u32, y: u32, first: u32, top: u32, bottom: u32, lines: u32, flags: u32 };
 @group(0) @binding(0) var<uniform> d: D;
 @group(0) @binding(1) var vram: texture_2d<f32>;
+// Last frame's picture before the older field was filled in (flags bit 5:
+// there is one).
+@group(0) @binding(2) var prev: texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     var p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -211,8 +214,41 @@ fn byte_at(row: u32, i: u32) -> u32 {
     return (raw_at(d.x + i / 2u, row) >> (8u * (i & 1u))) & 0xFFu;
 }
 
-@fragment fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+struct Out { @location(0) picture: vec4<f32>, @location(1) woven: vec4<f32> };
+
+fn bytes(c: vec4<f32>) -> vec4<u32> {
+    return vec4<u32>(round(c * 255.0));
+}
+
+// The picture, and both fields as VRAM has them. In 480i while drawing
+// leaves out the TV's field (flags bit 3; bit 4 the newer field's row
+// parity), the older field's lines are filled from the newer lines above
+// and below where those changed since last frame: `Gpu::display`.
+@fragment fn fs(@builtin(position) pos: vec4<f32>) -> Out {
     let o = vec2<u32>(pos.xy);
+    let w = woven(o);
+    var out = Out(w, w);
+    let n = o / d.scale;
+    if ((d.flags & 8u) != 0u && ((d.y + n.y) & 1u) != ((d.flags >> 4u) & 1u)) {
+        let s = d.scale;
+        let h = textureDimensions(prev).y;
+        let up = select(o.y + s, o.y - s, o.y >= s);
+        let down = select(up, o.y + s, o.y + s < h);
+        let a = woven(vec2(o.x, up));
+        let b = woven(vec2(o.x, down));
+        var moved = (d.flags & 32u) == 0u;
+        if (!moved) {
+            moved = any(bytes(a) != bytes(textureLoad(prev, vec2(o.x, up), 0)))
+                || any(bytes(b) != bytes(textureLoad(prev, vec2(o.x, down), 0)));
+        }
+        if (moved) {
+            out.picture = vec4(vec3<f32>((bytes(a).rgb + bytes(b).rgb + 1u) / 2u) / 255.0, 1.0);
+        }
+    }
+    return out;
+}
+
+fn woven(o: vec2<u32>) -> vec4<f32> {
     let n = o / d.scale;
     let sub = o % d.scale;
     if ((d.flags & 2u) != 0u) {
@@ -277,8 +313,11 @@ pub struct Renderer {
     display_pipeline: wgpu::RenderPipeline,
     display_layout: wgpu::BindGroupLayout,
     display_uniforms: wgpu::Buffer,
-    display_bind_group: wgpu::BindGroup,
     out: Option<(wgpu::Texture, (u32, u32))>,
+    /// The picture before the older 480i field is filled in, this frame's
+    /// and last frame's, taking turns (`woven.2` is this frame's); and
+    /// whether last frame's is there.
+    woven: Option<([wgpu::Texture; 2], usize, bool)>,
     /// VRAM drawn since the copy textures are read from was made: left,
     /// top, right, bottom (exclusive), at 1×.
     dirty: Option<[i32; 4]>,
@@ -390,7 +429,11 @@ impl Renderer {
 
         let display_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("psx display"),
-            entries: &[entry(0, uniform), entry(1, tex(wgpu::TextureSampleType::Float { filterable: false }))],
+            entries: &[
+                entry(0, uniform),
+                entry(1, tex(wgpu::TextureSampleType::Float { filterable: false })),
+                entry(2, tex(wgpu::TextureSampleType::Float { filterable: false })),
+            ],
         });
         let display_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("psx display"), source: wgpu::ShaderSource::Wgsl(DISPLAY_SHADER.into()) });
         let display_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("psx display"), bind_group_layouts: &[Some(&display_layout)], immediate_size: 0 });
@@ -405,13 +448,12 @@ impl Renderer {
                 module: &display_module,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL }), Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
             multiview_mask: None,
             cache: None,
         });
         let display_uniforms = buffer("psx display", 32, B::UNIFORM | B::COPY_DST);
-        let display_bind_group = Self::bind_display(device, &display_layout, &display_uniforms, &vram);
         let bind_group = Self::bind(device, &layout, &uniforms, &prims, &read, &staging);
         Self {
             device: device.clone(),
@@ -430,7 +472,7 @@ impl Renderer {
             display_pipeline,
             display_layout,
             display_uniforms,
-            display_bind_group,
+            woven: None,
             out: None,
             dirty: Some([0, 0, 1024, 512]),
             fresh: true,
@@ -473,13 +515,14 @@ impl Renderer {
         (texture("psx vram", T::RENDER_ATTACHMENT | T::TEXTURE_BINDING | T::COPY_SRC), texture("psx vram read", T::TEXTURE_BINDING | T::COPY_DST))
     }
 
-    fn bind_display(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, uniforms: &wgpu::Buffer, vram: &wgpu::Texture) -> wgpu::BindGroup {
+    fn bind_display(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, uniforms: &wgpu::Buffer, vram: &wgpu::Texture, prev: &wgpu::Texture) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("psx display"),
             layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&vram.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&prev.create_view(&Default::default())) },
             ],
         })
     }
@@ -495,10 +538,10 @@ impl Renderer {
         }
         (self.vram, self.read) = Self::vram_textures(&self.device, scale);
         self.bind_group = Self::bind(&self.device, &self.layout, &self.uniforms, &self.prims, &self.read, &self.staging);
-        self.display_bind_group = Self::bind_display(&self.device, &self.display_layout, &self.display_uniforms, &self.vram);
         self.queue.write_buffer(&self.uniforms, 0, &scale.to_ne_bytes());
         self.scale = scale;
         self.out = None;
+        self.woven = None;
         self.dirty = Some([0, 0, 1024, 512]);
         self.fresh = true;
     }
@@ -676,38 +719,50 @@ impl Renderer {
 
         let size = (display.width * s, display.height * s);
         if self.out.as_ref().map(|o| o.1) != Some(size) {
-            let t = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("psx picture"),
-                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            self.out = Some((t, size));
+            let texture = |label, usage| {
+                self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | usage,
+                    view_formats: &[],
+                })
+            };
+            let woven = [texture("psx fields", wgpu::TextureUsages::empty()), texture("psx fields", wgpu::TextureUsages::empty())];
+            self.out = Some((texture("psx picture", wgpu::TextureUsages::COPY_SRC), size));
+            self.woven = Some((woven, 0, false));
         }
         let d = display;
-        let flags = d.deep as u32 | (d.disabled as u32) << 1 | ((self.colors == Colors::True) as u32) << 2;
+        let (woven, turn, known) = self.woven.as_mut().expect("made with the picture");
+        let fresh = d.fresh.map_or(0, |f| 8 | (f & 1) << 4);
+        let flags = d.deep as u32 | (d.disabled as u32) << 1 | ((self.colors == Colors::True) as u32) << 2 | fresh | (*known as u32) << 5;
         let words = [s, d.x, d.y, d.first, d.top, d.bottom, d.lines, flags];
         self.queue.write_buffer(&self.display_uniforms, 0, &words.iter().flat_map(|w| w.to_ne_bytes()).collect::<Vec<u8>>());
+        let group = Self::bind_display(&self.device, &self.display_layout, &self.display_uniforms, &self.vram, &woven[*turn ^ 1]);
         {
             let target = self.out.as_ref().unwrap().0.create_view(&Default::default());
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("psx display"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target,
+            let fields = woven[*turn].create_view(&Default::default());
+            let attach = |view| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
+                })
+            };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("psx display"),
+                color_attachments: &[attach(&target), attach(&fields)],
                 ..Default::default()
             });
             pass.set_pipeline(&self.display_pipeline);
-            pass.set_bind_group(0, &self.display_bind_group, &[]);
+            pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
+        (*turn, *known) = (*turn ^ 1, true);
         self.queue.submit([enc.finish()]);
     }
 

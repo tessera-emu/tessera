@@ -85,6 +85,11 @@ pub struct DisplayInfo {
     /// 24-bit color.
     pub deep: bool,
     pub disabled: bool,
+    /// In 480i, while drawing leaves out the field the TV shows: the
+    /// parity of the VRAM rows drawn last, the newer field. The other
+    /// field's lines are a frame older, so where the newer one moved they're
+    /// filled from its lines above and below (see `Gpu::display`).
+    pub fresh: Option<u32>,
 }
 
 /// What frames left for the hardware renderer (`System::hardware_video`):

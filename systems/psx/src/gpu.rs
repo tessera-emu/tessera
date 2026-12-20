@@ -165,6 +165,13 @@ pub struct Gpu {
     /// The field the TV shows, which drawing in 480i leaves alone (see
     /// [`Gpu::skips`]). Set by the bus.
     pub field: bool,
+    /// The parity of the VRAM rows the last drawing command drew, when it
+    /// left out the TV's field; `None` when it drew every line. For the
+    /// picture only (`DisplayInfo::fresh`), so not in save states.
+    drawn_rows: Option<u32>,
+    /// The last picture [`Gpu::display`] made before filling in the older
+    /// field, to see where the newer one moved; and a spare.
+    woven: (Vec<u8>, Vec<u8>),
     /// What's drawn, while a hardware renderer wants it (`draws.rs`). Not
     /// in save states: loading one starts the list over from all of VRAM.
     pub recording: Option<Recording>,
@@ -227,6 +234,8 @@ impl Gpu {
             tex_lines: Box::new([[0; 4]; 256]),
             misses: 0,
             field: false,
+            drawn_rows: None,
+            woven: (Vec::new(), Vec::new()),
             recording: None,
         };
         gpu.gp1(0);
@@ -373,7 +382,43 @@ impl Gpu {
     /// at 480. Gran Turismo's PAL movies sit in the middle of the 288 lines
     /// so, not low in 240. The width is the display mode's. Black while
     /// the display is off.
-    pub fn display(&self, fb: &mut Framebuffer) {
+    ///
+    /// In 480i while drawing leaves out the TV's field, the two fields in
+    /// VRAM are a frame apart, and showing both at once draws lines through
+    /// anything that moves or fades (both BIOSes' intros, every 480i game in
+    /// motion); a TV shows one field at a time and never shows them. So
+    /// where the newer field changed since its last frame, the older one's
+    /// lines are made from the newer lines above and below; where nothing
+    /// moved, both stay, at full detail (a motion-adaptive deinterlacer).
+    /// Only the picture: VRAM is as the console leaves it.
+    pub fn display(&mut self, fb: &mut Framebuffer) {
+        self.weave(fb);
+        let Some(fresh) = self.display_info().fresh else {
+            return;
+        };
+        let (mut woven, prev) = (std::mem::take(&mut self.woven.1), std::mem::take(&mut self.woven.0));
+        woven.clear();
+        woven.extend_from_slice(&fb.pixels);
+        let (w, h) = (fb.width as usize * 4, fb.height as usize);
+        let known = prev.len() == woven.len();
+        for y in (0..h).filter(|&y| (self.display_y as usize + y) as u32 & 1 != fresh) {
+            let up = if y > 0 { y - 1 } else { y + 1 };
+            let down = if y + 1 < h { y + 1 } else { up };
+            for x in (0..w).step_by(4) {
+                let (a, b) = (up * w + x, down * w + x);
+                let moved = !known || woven[a..a + 4] != prev[a..a + 4] || woven[b..b + 4] != prev[b..b + 4];
+                if moved {
+                    for c in 0..3 {
+                        fb.pixels[y * w + x + c] = (woven[a + c] as u16 + woven[b + c] as u16).div_ceil(2) as u8;
+                    }
+                }
+            }
+        }
+        self.woven = (woven, prev);
+    }
+
+    /// Both fields as VRAM has them.
+    fn weave(&self, fb: &mut Framebuffer) {
         let m = self.display_mode;
         let width = if m & 1 << 6 != 0 {
             368
@@ -441,6 +486,7 @@ impl Gpu {
             lines,
             deep: m & 1 << 4 != 0,
             disabled: self.display_disabled,
+            fresh: self.drawn_rows.filter(|_| lines == 2 && !self.display_disabled && m & 1 << 4 == 0),
         }
     }
 
@@ -565,7 +611,17 @@ impl Gpu {
         };
         if let Some((x, y, w, h)) = written {
             let (dx, dy, dw, dh) = self.shown();
-            self.new_picture |= x < dx + dw && dx < x + w.max(1) && y < dy + dh && dy < y + h.max(1);
+            let shown = x < dx + dw && dx < x + w.max(1) && y < dy + dh && dy < y + h.max(1);
+            self.new_picture |= shown;
+            // Uploads and copies write every line: a movie has no older field.
+            if shown && op >= 0x80 {
+                self.drawn_rows = None;
+            }
+        }
+        if matches!(op, 0x02 | 0x20..=0x7F) {
+            let skipping = self.display_mode & 0x24 == 0x24 && self.draw_mode & 1 << 10 == 0;
+
+            self.drawn_rows = skipping.then_some((self.display_y + self.field as u32 + 1) & 1);
         }
         match op {
             0x02 => self.fill(c),
