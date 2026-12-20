@@ -526,8 +526,8 @@ a JIT four times the interpreter's speed about 1.9 times.
   multiply and divide
 - [x] The picture converted a line at a time; blocks stop when the
   cache turns on or off
-- [ ] Stopping cheaper: `must_stop` and `settle` after the interpreter
-- [ ] I/O registers without the whole interpreter
+- [x] No second fetch for instructions blocks hand the interpreter
+- [ ] Waiting loops skipped, exactly: polling a register until it changes
 - [ ] GTE compiled, once measured in play
 - [ ] Guest registers in host registers
 - [x] A setting to turn it off (2026-12-19): `recompiler`, on by default,
@@ -823,6 +823,32 @@ on (a write to the cache control) left the rest of its line running as
 if it hadn't. Such a block now stops after it. The random programs'
 bus has a register for it now, and without the fix the 372nd program
 failed.
+
+**Around the interpreter (2026-12-19).** The interpreter fetched again,
+through the cache, each instruction a block handed it: 6.5% of Spyro's
+run on the Retroid. In RAM a block only runs into a line it has checked
+the cache holds, and only stopping changes the cache, so the fetch was
+always a free hit of the word the block already had. Blocks now give it
+the word (`Cpu::step_cached`); ROM code, fetched at a cost, and misses,
+which fill the cache, still fetch. Retroid: 007 409 to 422 fps, Spyro
+237 to 247, Armored Core 343 to 352.
+
+What's left around the interpreter (Spyro: 19%, with `interpret`,
+`must_stop`, `settle` and `execute`) is mostly I/O reads, and counting
+them by address shows nearly all are loops waiting on hardware: GPU
+status until its line bit flips (PsyQ's VSync, at the same address in
+Spyro and 007), DMA channel 2's control until a transfer ends, the
+controller port's status until a byte arrives, and timer 1. A read's
+cost is paying the machine and catching the devices up first, which is
+what keeps it exact, so a cheaper path for I/O reads would gain little.
+Skipping the waits would: a block that only polls (ALU work on the
+value, no stores, the same result each time round) could jump ahead by
+whole turns of the loop to just before the value can next change. That
+needs each register to say how long its value surely stays: GPU status
+bit 31 changes only at a line's edge and DMA's busy bit at a transfer's
+end, both events already, but GPU status's ready bits follow the GPU's
+drawing time, which isn't. The waits are the games' idle time, so
+skipping them saves power at 60 fps as much as it raises the fps here.
 
 
 **Done when:** the table at the top is answered.

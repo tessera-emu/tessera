@@ -134,13 +134,17 @@ const CODE_SIZE: usize = 32 << 20;
 
 /// An instruction the interpreter may run for a block: where it is, where
 /// the block expects to go on after it (`STOPS` to stop after it either
-/// way), the word the block was compiled from, and the block's key.
+/// way), the word the block was compiled from, the block's key, and
+/// whether the cache holds the word wherever the block runs it (it does in
+/// RAM: the block checks a line before running into it, and only stopping
+/// changes the cache).
 #[derive(Debug, Clone, Copy)]
 struct Site {
     pc: u32,
     next: u32,
     word: u32,
     block: u64,
+    cached: bool,
 }
 
 const STOPS: u32 = u32::MAX;
@@ -295,10 +299,14 @@ fn interrupt_due(cpu: &Cpu, cause: u32) -> bool {
     cpu.cop0.sr & sr::IEC != 0 && cpu.cop0.sr & cause & 0xFF00 != 0
 }
 
-/// Run one instruction on the interpreter and pay for it.
-fn interpret(cpu: &mut Cpu, bus: &mut impl JitBus) {
+/// Run one instruction on the interpreter and pay for it: `word`, if the
+/// cache is known to hold it, or what it fetches.
+fn interpret(cpu: &mut Cpu, bus: &mut impl JitBus, word: Option<u32>) {
     let before = cpu.cycles;
-    cpu.step(bus);
+    match word {
+        Some(w) => cpu.step_cached(bus, w),
+        None => cpu.step(bus),
+    }
     bus.tick((cpu.cycles - before) as u32);
 }
 
@@ -322,12 +330,22 @@ unsafe extern "C" fn pay<B: JitBus>(ctx: *mut u8, last: usize) -> u32 {
 /// instruction cache on or off, which the block's checks, a line at a
 /// time, wouldn't see until its next line.
 unsafe extern "C" fn step<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
+    let cached = unsafe { (*(site as *const Site)).cached };
+    unsafe { run_site::<B>(ctx, site, cached) }
+}
+
+/// [`step`], fetching the instruction unless `cached`.
+///
+/// # Safety
+/// As [`step`]'s: `ctx` is the running block's and `site` one of its
+/// sites.
+unsafe fn run_site<B: JitBus>(ctx: *mut u8, site: usize, cached: bool) -> u32 {
     let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
     let site = unsafe { &*(site as *const Site) };
     unsafe { ctx.settle_for_interpreter() };
     let (cpu, bus) = unsafe { (&mut *ctx.cpu, &mut *ctx.bus) };
     cpu.pc = site.pc;
-    interpret(cpu, bus);
+    interpret(cpu, bus, cached.then_some(site.word));
     let moved = cpu.pc != site.next || bus.cache_on() as u32 != ctx.cache_on;
     unsafe { ctx.must_stop(moved) as u32 }
 }
@@ -346,7 +364,8 @@ unsafe extern "C" fn miss<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
         c.stale = Some(s.block);
         return 1;
     }
-    unsafe { step::<B>(ctx, site) }
+    // Fetched, to fill the cache and pay for it.
+    unsafe { run_site::<B>(ctx, site, false) }
 }
 
 /// MULT, MULTU, DIV or DIVU (`word`), as the interpreter runs it, from the
@@ -809,7 +828,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     let sites: Box<[Site]> = code
         .iter()
         .enumerate()
-        .map(|(i, &(pc, word))| Site { pc, next: if i == n - 1 { STOPS } else { pc.wrapping_add(4) }, word, block: key })
+        .map(|(i, &(pc, word))| Site { pc, next: if i == n - 1 { STOPS } else { pc.wrapping_add(4) }, word, block: key, cached: !rom })
         .collect();
     // The block's words from each instruction to the end of its line.
     let line = |i: usize| -> Vec<u32> { code[i..].iter().take_while(|&&(at, _)| at >> 4 == code[i].0 >> 4).map(|&(_, w)| w).collect() };
@@ -1045,7 +1064,7 @@ impl<B: JitBus> Jit<B> {
             Some(entry) => self.run(entry, cpu, bus, limit),
             None => {
                 self.stats.interpreted += 1;
-                interpret(cpu, bus);
+                interpret(cpu, bus, None);
             }
         }
     }

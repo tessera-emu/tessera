@@ -231,6 +231,18 @@ impl Cpu {
 
     /// Run one instruction (or take an interrupt before it).
     pub fn step(&mut self, bus: &mut impl MipsBus) {
+        self.step_with(bus, None);
+    }
+
+    /// As [`Cpu::step`], for an instruction the caller knows the cache
+    /// holds (a recompiler that has checked): `word`, which fetching it
+    /// would give at no cost, so it isn't fetched again.
+    pub fn step_cached(&mut self, bus: &mut impl MipsBus, word: u32) {
+        self.step_with(bus, Some(word));
+    }
+
+    #[inline(always)]
+    fn step_with(&mut self, bus: &mut impl MipsBus, word: Option<u32>) {
         let pc = self.pc;
         let delay = std::mem::take(&mut self.delay);
         let mut s = Step { landing: std::mem::take(&mut self.load), started: (0, 0) };
@@ -245,7 +257,7 @@ impl Cpu {
             // interrupt is taken; EPC still points at it, so handlers
             // (the BIOS's included) step over it.
             if pc & 3 == 0 && self.cop0.sr & sr::CU2 != 0 {
-                let next = bus.fetch(pc);
+                let next = word.unwrap_or_else(|| bus.fetch(pc));
                 if next >> 25 == 0x25 {
                     self.gte_command(next, bus);
                 }
@@ -258,7 +270,7 @@ impl Cpu {
             self.cop0.bad_vaddr = pc;
             return self.exception(Exception::AddressLoad, 0, pc, delay, &mut s);
         }
-        let op = Op(bus.fetch(pc));
+        let op = Op(word.unwrap_or_else(|| bus.fetch(pc)));
         self.cycles += bus.take_cycles() as u64;
         self.pc = if delay.slot && delay.take { delay.target } else { pc.wrapping_add(4) };
         let result = self.execute(op, bus, &mut s);
