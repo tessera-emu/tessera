@@ -1016,7 +1016,36 @@ the PS1 never draws). Rayman's demo (from frame 12,000, with no input) is
 the frame to look at.
 
 ### 8. Compatibility
-- [ ] The list grown from 20 to 50 games, NTSC and PAL
+- [x] The list grown from 20 to 50 games, NTSC and PAL (2026-12-19): 52
+  more discs, all run headless by `psx_sweep` for 90 seconds each, on
+  their region's BIOS, with Start and Cross pressed every two seconds
+  after the logos. 50 get to their menus, demos or play: Ace Combat 3,
+  Breath of Fire III, Bushido Blade, Chrono Cross, Colin McRae Rally,
+  Crash Bandicoot 2 and 3, Crash Team Racing, Croc, Driver, Einhänder,
+  Final Fantasy Tactics and VIII, Gran Turismo 2, Jet Moto, Jumping
+  Flash!, Legacy of Kain: Soul Reaver, The Legend of Dragoon, Medal of
+  Honor, MediEvil, Mega Man Legends, Metal Gear Solid (Europe), Metal
+  Slug X, Need for Speed III, Oddworld: Abe's Oddysee (Europe),
+  Pandemonium!, PaRappa the Rapper, Parasite Eve, Ridge Racer, R4,
+  Resident Evil 1 to 3, Silent Hill, Soul Blade (Europe), Spyro 2
+  (Europe) and 3, Strider 2, Suikoden II, Syphon Filter (Europe), Tekken
+  3, Tony Hawk's Pro Skater 2, Twisted Metal 2, Vagrant Story, Valkyrie
+  Profile, Vib-Ribbon (Europe), Wild Arms, Wip3out (Europe), WipEout and
+  Xenogears. Those that stop at a memory card prompt (Final Fantasy VIII,
+  Resident Evil 2 and 3, Suikoden II) do so as on a console with a blank
+  card. The sweep prints, for each disc, the pictures it showed, the
+  different screens in its last third (1 is stuck) and where the CPU
+  ended; `TESSERA_CD_TRACE` in `psx_picture` prints the CD-ROM's
+  commands, for finding out what a stuck game waits for. Found on the
+  way:
+  - WipEout stopped on its notice once Start skipped the intro: its
+    serial library reads back the link port's baud (SIO1, 1F80105Eh) and
+    divides by it, and the port read 0 (the compiler's divide-by-zero
+    `break`). The port now keeps its mode, control and baud with nothing
+    plugged in, and says it's ready to send
+  - The other two are LibCrypt discs, below: Dino Crisis (Europe) loops
+    on a checksum, and Final Fantasy IX (Europe) stays black. Both ask
+    for the head's position (GetlocP) sector by sector before stopping
 - [ ] LibCrypt-protected PAL games (`.sbi` files), multitap and a second player
   (needs [local multiplayer](../../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5))
 

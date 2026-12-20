@@ -152,6 +152,11 @@ pub struct Bus {
     pub gpu: Gpu,
     pub cdrom: Cdrom,
     pub sio: Sio,
+    /// The serial port (SIO1, the link cable) with nothing plugged in:
+    /// its mode, control, misc and baud registers as written (a word
+    /// each pair, from 0x1F801058). WipEout reads the baud back and
+    /// divides by it.
+    link: [u32; 2],
     cdrom_line: bool,
     /// I_STAT and I_MASK.
     pub i_stat: u32,
@@ -232,6 +237,7 @@ impl Bus {
             gpu: Gpu::new(),
             cdrom: Cdrom::new(),
             sio: Sio::new(),
+            link: [0, 0],
             cdrom_line: false,
             i_stat: 0,
             i_mask: 0,
@@ -757,7 +763,10 @@ impl Bus {
                 let at = reg - 0x1F80_1040;
                 self.sio.read(at) as u32 | (self.sio.read(at + 2) as u32) << 16
             }
-            0x1F80_1050..=0x1F80_105C => 0,
+            // Nothing received; status: ready to send, all sent.
+            0x1F80_1050 => 0,
+            0x1F80_1054 => 0x5,
+            0x1F80_1058 | 0x1F80_105C => self.link[(reg as usize - 0x1F80_1058) / 4],
             0x1F80_1060 => self.ram_size,
             0x1F80_1070 => self.i_stat,
             0x1F80_1074 => self.i_mask,
@@ -826,7 +835,10 @@ impl Bus {
                     self.sio.write(at + 2, (value >> 16) as u16);
                 }
             }
-            0x1F80_1050..=0x1F80_105C => {}
+            // Control's acknowledge and reset bits (4 and 6) don't stay.
+            0x1F80_1058 => self.link[0] = merge(self.link[0]) & !(0x50 << 16),
+            0x1F80_105C => self.link[1] = merge(self.link[1]),
+            0x1F80_1050 | 0x1F80_1054 => {}
             0x1F80_1060 => self.ram_size = merge(self.ram_size),
             // Writing I_STAT acknowledges: zeros clear.
             0x1F80_1070 => self.i_stat &= value | !mask,
@@ -1451,7 +1463,7 @@ crate::state::fields!(Timer { counter, mode, target, hold });
 crate::state::fields!(DmaChannel { madr, bcr, chcr });
 // Not the BIOS (the player's), nor what's only for debugging.
 crate::state::fields!(Bus {
-    scratchpad, gte, gpu, cdrom, sio, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
+    scratchpad, gte, gpu, cdrom, sio, link, cdrom_line, i_stat, i_mask, dma, dma_busy, dpcr, dicr, timers,
     timer2_eighths, dot_ticks, mem_control, bios_read, exp1_read, ram_size, cache_control, icache, pending, spu, mdec,
     mdec_out_waiting, frame_cycles, odd_field, owed, hblank, vblank, taken, queue_left, list_turn,
     gpu_slack, until_event,
@@ -1473,6 +1485,18 @@ mod tests {
         assert!(!vblank(&mut bus), "an NTSC frame's time isn't enough");
         bus.tick(bus.frame_length() - CYCLES_PER_FRAME);
         assert!(vblank(&mut bus));
+    }
+
+    #[test]
+    fn the_link_port_keeps_its_settings_with_nothing_plugged_in() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        // WipEout's serial library divides by the baud it reads back.
+        bus.write(0x1F80_105E, 2, 0x00DC);
+        bus.write(0x1F80_1058, 2, 0x004E);
+        bus.write(0x1F80_105A, 2, 0x0050); // acknowledge, reset: not kept
+        assert_eq!(bus.read_value(0x1F80_105E, 2), 0x00DC);
+        assert_eq!(bus.read_value(0x1F80_1058, 4), 0x004E);
+        assert_eq!(bus.read_value(0x1F80_1054, 4) & 5, 5, "ready to send, all sent");
     }
 
     #[test]

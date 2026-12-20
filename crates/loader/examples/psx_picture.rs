@@ -8,7 +8,8 @@
 //! `out.png` may have `{}` in it for a picture every 100 frames.
 //! `TESSERA_WAV=<file>` saves the sound too. `TESSERA_CARD=<file>` is the
 //! memory card in slot 1: read at the start if it's there, written at the end.
-//! `TESSERA_PSX_JIT` runs the CPU on the recompiler.
+//! `TESSERA_PSX_JIT` runs the CPU on the recompiler. `TESSERA_CD_TRACE`
+//! prints the CD-ROM's commands and interrupts.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -38,6 +39,7 @@ fn main() {
         let name = path.file_name().unwrap().to_string_lossy();
         let d = disc::open(&name, open(path).expect("disc"), &mut beside).expect("disc");
         psx.bus.cdrom.insert(Some(d));
+        psx.bus.cdrom.trace = std::env::var_os("TESSERA_CD_TRACE").is_some();
         let card = std::env::var_os("TESSERA_CARD").and_then(|f| std::fs::read(f).ok());
         psx.bus.sio.insert_card(0, card.as_deref());
     }

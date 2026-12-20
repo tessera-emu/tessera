@@ -104,6 +104,9 @@ pub struct Cdrom {
     /// A sector read while an interrupt was still up, raised once it's
     /// acknowledged.
     sector_waiting: bool,
+    /// Commands and the interrupts they raise to stderr, for finding out
+    /// what a stuck game waits for (`psx_picture`'s `TESSERA_CD_TRACE`).
+    pub trace: bool,
 }
 
 impl Default for Cdrom {
@@ -141,6 +144,7 @@ impl Cdrom {
             sector_wait: 0,
             sector: Box::new([0; SECTOR_BYTES]),
             sector_waiting: false,
+            trace: false,
         }
     }
 
@@ -333,6 +337,9 @@ impl Cdrom {
     // --- Inside ------------------------------------------------------------
 
     fn raise(&mut self, int: u8, bytes: Vec<u8>) {
+        if self.trace && int != INT_DATA {
+            eprintln!("cd   int {int} {bytes:02x?}");
+        }
         self.int_flag = int;
         self.response = bytes.into();
     }
@@ -452,6 +459,9 @@ impl Cdrom {
     }
 
     fn command(&mut self, cmd: u8) {
+        if self.trace {
+            eprintln!("cd {cmd:02x} {:02x?} at {}", self.params, self.position);
+        }
         self.busy = true;
         // Anything that moves the head or stops ends CD audio.
         if matches!(cmd, 0x06 | 0x08 | 0x09 | 0x0A | 0x15 | 0x16 | 0x1B) {
