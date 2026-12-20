@@ -1175,8 +1175,11 @@ through both BIOS intros, which `psx_hw_check` now also counts.
   empty. Tried in Crash Bash headless (`TESSERA_MULTITAP=1` in
   `psx_picture`): four players each moved their own cursor on the
   character select. With the tap in port 2, the game reads it but offers
-  one player, as its manual asks for the tap in port 1; not yet compared
-  with DuckStation
+  one player, as its manual asks for the tap in port 1. DuckStation
+  (2026-12-20, scph5501, four pads on the tap) agrees: Battle Mode's
+  "Select number of players" offers 1 to 4 with the tap in port 1, and
+  only 1 with it in port 2, where Start on the tap's pads does nothing;
+  Tessera's screens are the same
 
 ## Risks
 
