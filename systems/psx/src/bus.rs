@@ -865,8 +865,8 @@ impl Bus {
                 let flags = self.dicr & 0x7F00_0000 & !(value & mask & 0x7F00_0000);
                 let before = self.dicr_value() >> 31;
                 self.dicr = (v & 0x00FF_803F) | flags;
-                // Enabling a channel whose flag is up raises the interrupt
-                // then (Quake II's loader waits on that).
+                // Turning on the master enable with a flag up raises the
+                // interrupt then (Quake II's loader waits on that).
                 if before == 0 && self.dicr_value() >> 31 != 0 {
                     self.i_stat |= irq::DMA;
                 }
@@ -942,9 +942,16 @@ impl Bus {
         if interlaced { self.odd_field && line >= 23 } else { line & 1 != 0 }
     }
 
+    /// DICR as read: bit 31 is up with a bus error (bit 15), or with the
+    /// master enable (bit 23) and any channel's flag up, whatever the
+    /// channels' enables now are (Mednafen and DuckStation agree; psx-spx's
+    /// "flags AND enables" isn't what games see). The enables only decide
+    /// whether a transfer's end raises its flag. Tenchu's startup turns
+    /// the enables off with old flags still up, and re-enabling the CD-ROM
+    /// channel must not then call its handler for a sector never sent.
     fn dicr_value(&self) -> u32 {
         let master = self.dicr & 1 << 15 != 0
-            || (self.dicr & 1 << 23 != 0 && (self.dicr >> 16) & (self.dicr >> 24) & 0x7F != 0);
+            || (self.dicr & 1 << 23 != 0 && self.dicr & 0x7F00_0000 != 0);
         self.dicr | (master as u32) << 31
     }
 
@@ -1482,6 +1489,37 @@ mod tests {
             }
             assert_eq!(bus.read_value(0x1F80_1110, 4), 263, "in steps of {step}");
         }
+    }
+
+    #[test]
+    fn dicr_bit_31_follows_any_flag_under_the_master_enable() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        let dicr = |bus: &mut Bus| bus.read_value(0x1F80_10F4, 4);
+        let dma_irq = |bus: &mut Bus| bus.read_value(0x1F80_1070, 4) & irq::DMA != 0;
+        let ack = |bus: &mut Bus| bus.write(0x1F80_1070, 4, !irq::DMA);
+        // A channel's end raises its flag only while its enable is on.
+        bus.write(0x1F80_10F4, 4, 1 << 23 | 1 << 19);
+        bus.dma_finish(2);
+        assert_eq!(dicr(&mut bus), 1 << 23 | 1 << 19);
+        bus.dma_finish(3);
+        assert_eq!(dicr(&mut bus), 1 << 31 | 1 << 27 | 1 << 23 | 1 << 19);
+        assert!(dma_irq(&mut bus));
+        ack(&mut bus);
+        // Enables off (Tenchu's startup): the flag stays, bit 31 drops.
+        bus.write(0x1F80_10F4, 4, 0);
+        assert_eq!(dicr(&mut bus), 1 << 27);
+        // The master enable back on, with another channel's enable: the
+        // flag up raises the interrupt again, though channel 3's is off.
+        bus.write(0x1F80_10F4, 4, 1 << 23 | 1 << 20);
+        assert_eq!(dicr(&mut bus) >> 31, 1);
+        assert!(dma_irq(&mut bus));
+        ack(&mut bus);
+        // Its handler clears the flag; channel 3's enable then raises
+        // nothing.
+        bus.write(0x1F80_10F4, 4, 1 << 27 | 1 << 23 | 1 << 20);
+        bus.write(0x1F80_10F4, 4, 1 << 23 | 1 << 20 | 1 << 19);
+        assert_eq!(dicr(&mut bus), 1 << 23 | 1 << 20 | 1 << 19);
+        assert!(!dma_irq(&mut bus));
     }
 
     #[test]
