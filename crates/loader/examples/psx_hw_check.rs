@@ -6,7 +6,8 @@
 //!
 //! Every 100 frames (and at the end) it prints how many halfwords of VRAM
 //! differ, and with `out` (which has `{}` in it) saves the software and
-//! hardware pictures side by side.
+//! hardware pictures side by side. `TESSERA_PGXP` draws with the corners
+//! the GTE projected (PGXP), so VRAM differs where there's 3D.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -14,7 +15,7 @@ use std::path::Path;
 
 use tessera_core::Framebuffer;
 use tessera_loader::{ReadSeek, disc};
-use tessera_psx::draws::{Colors, Recording};
+use tessera_psx::draws::{Colors, Draw, Recording};
 use tessera_psx::hw::Renderer;
 use tessera_psx::machine::Psx;
 
@@ -54,14 +55,23 @@ fn main() {
     let mut psx = console(&std::fs::read(bios).expect("bios"), Path::new(game));
     psx.use_recompiler(true).expect("recompiler");
     psx.bus.gpu.recording = Some(Recording { draws: Vec::new(), full: true });
+    psx.bus.set_pgxp(std::env::var_os("TESSERA_PGXP").is_some());
     let mut worst = 0;
     // The software picture every frame, as the system makes it: 480i's
     // older field is filled in from what changed since the last one.
     let mut fb = Framebuffer::new(1, 1);
+    // Triangles drawn since the last report, and how many at finer corners.
+    let (mut triangles, mut fine) = (0, 0);
     for frame in 1..=frames {
         psx.run_frame();
         let info = psx.bus.gpu.display_info();
         let mut rec = psx.bus.gpu.recording.take().unwrap();
+        for d in &rec.draws {
+            if let Draw::Triangle { fine: f, .. } = d {
+                triangles += 1;
+                fine += f.is_some() as u32;
+            }
+        }
         renderer.render(&mut rec, &psx.bus.gpu.vram, &info);
         psx.bus.gpu.recording = Some(rec);
         psx.bus.gpu.display(&mut fb);
@@ -73,6 +83,10 @@ fn main() {
             let sample: Vec<String> = differ.iter().take(4).map(|&i| format!("({}, {}) {:04x}/{:04x}", i % 1024, i / 1024, sw[i], hw[i])).collect();
             let bbox = differ.iter().fold([1024, 512, 0, 0], |b, &i| [b[0].min(i % 1024), b[1].min(i / 1024), b[2].max(i % 1024), b[3].max(i / 1024)]);
             println!("frame {frame}: {} halfwords differ {} in {bbox:?}", differ.len(), sample.join(" "));
+            if psx.bus.gte.pgxp {
+                println!("  triangles: {triangles}, {fine} at finer corners");
+                (triangles, fine) = (0, 0);
+            }
             let (w, h, pixels) = renderer.read_picture().expect("a picture");
             if (w, h) == (fb.width, fb.height) {
                 let off = (0..pixels.len()).step_by(4).filter(|&i| pixels[i..i + 3] != fb.pixels[i..i + 3]).count();

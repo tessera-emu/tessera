@@ -73,6 +73,13 @@ pub const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Choice(&[("console", "As the console"), ("fine", "Fine"), ("off", "Off")]),
         default: "console",
     },
+    SettingDef {
+        key: "pgxp",
+        label: "Precise geometry (PGXP)",
+        description: "The GPU resolutions draw 3D where the game worked out its corners, finer than the PlayStation's whole pixels, so polygons stop shaking and the seams between them close. The game runs the same; only the picture changes. Software draws as the console did.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
 ];
 
 /// How long the lid stays open when the player changes discs: a second.
@@ -105,6 +112,9 @@ pub struct PlayStation {
     resolution: u32,
     /// How the hardware renderer dithers (the `dithering` setting).
     colors: Colors,
+    /// The hardware renderer draws corners where the GTE projected them
+    /// (the `pgxp` setting).
+    pgxp: bool,
     /// What frames left for the hardware renderer.
     video: Option<Frame>,
     machine: Option<Psx>,
@@ -140,6 +150,7 @@ impl PlayStation {
             recompiler: true,
             resolution: 0,
             colors: Colors::Console,
+            pgxp: false,
             video: None,
             machine: None,
             fb: Framebuffer::new(320, 240),
@@ -181,6 +192,7 @@ impl PlayStation {
     fn record(&mut self) {
         if let Some(psx) = &mut self.machine {
             psx.bus.gpu.recording = (self.resolution > 0).then(|| Recording { draws: Vec::new(), full: true });
+            psx.bus.set_pgxp(self.pgxp && self.resolution > 0);
         }
         if self.resolution == 0 {
             self.video = None;
@@ -472,6 +484,14 @@ impl System for PlayStation {
                 self.recompiler = value == "true";
                 if let Some(psx) = &mut self.machine {
                     let _ = psx.use_recompiler(self.recompiler);
+                }
+                Ok(())
+            }
+            // Only the picture changes, so it can change while the game runs.
+            "pgxp" => {
+                self.pgxp = value == "true";
+                if let Some(psx) = &mut self.machine {
+                    psx.bus.set_pgxp(self.pgxp && self.resolution > 0);
                 }
                 Ok(())
             }

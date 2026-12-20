@@ -18,7 +18,7 @@ use crate::gpu::Gpu;
 use crate::mdec::Mdec;
 use crate::sio::Sio;
 use crate::spu::Spu;
-use crate::gte::Gte;
+use crate::gte::{Fine, Gte};
 use tessera_cpu::mips::MipsBus;
 
 pub const RAM_SIZE: usize = 2 << 20;
@@ -150,6 +150,11 @@ pub struct Bus {
     pub scratchpad: [u8; 1024],
     pub gte: Gte,
     pub gpu: Gpu,
+    /// With PGXP: for each word of RAM, the finer corner `SWC2` last stored
+    /// there, with the word it stored. DMA hands it to the GPU with a word
+    /// read from there that's still the same. Not the machine's: save
+    /// states leave it out.
+    pgxp: Option<Box<[Fine]>>,
     pub cdrom: Cdrom,
     pub sio: Sio,
     /// The serial port (SIO1, the link cable) with nothing plugged in:
@@ -238,6 +243,7 @@ impl Bus {
             scratchpad: [0; 1024],
             gte: Gte::new(),
             gpu: Gpu::new(),
+            pgxp: None,
             cdrom: Cdrom::new(),
             sio: Sio::new(),
             link: [0, 0],
@@ -447,6 +453,7 @@ impl Bus {
                 self.odd_field = !self.odd_field;
                 self.gpu.field = self.odd_field;
                 self.vblanks += 1;
+                self.gte.frame = self.vblanks as u32;
                 self.i_stat |= irq::VBLANK;
             }
             let (hblank, vblank) = self.blanks();
@@ -945,11 +952,41 @@ impl Bus {
         self.cdrom_line = up;
     }
 
+    /// A word for GP0 from the CPU, with a corner the GTE just projected
+    /// as it, finer (PGXP).
     fn gp0(&mut self, word: u32) {
+        let fine = self.gte.recent(word);
+        self.gp0_fine(word, fine);
+    }
+
+    /// A word DMA read from RAM at `addr` for GP0, with the finer corner
+    /// `SWC2` left there if the word is still the one it stored, else one
+    /// the GTE just projected as it (PGXP). A shadow entry never written
+    /// has no depth.
+    fn gp0_from(&mut self, addr: u32, word: u32) {
+        let Some(shadow) = &self.pgxp else {
+            return self.gp0_fine(word, None);
+        };
+        let f = shadow[(addr as usize & (RAM_SIZE - 1)) / 4];
+        let fine = if f.word == word && f.z != 0 { Some(f) } else { self.gte.recent(word) };
+        self.gp0_fine(word, fine);
+    }
+
+    fn gp0_fine(&mut self, word: u32, fine: Option<Fine>) {
         let before = self.gpu.irq;
-        self.gpu.gp0(word);
+        self.gpu.gp0_fine(word, fine);
         if self.gpu.irq && !before {
             self.i_stat |= irq::GPU;
+        }
+    }
+
+    /// PGXP on or off: the GTE keeps where it projects corners, finer than
+    /// whole pixels, and RAM's shadow keeps where `SWC2` stores them, for
+    /// the GPU to hand the hardware renderer. The machine runs the same.
+    pub fn set_pgxp(&mut self, on: bool) {
+        self.gte.set_pgxp(on);
+        if on != self.pgxp.is_some() {
+            self.pgxp = on.then(|| vec![Fine::default(); RAM_SIZE / 4].into_boxed_slice());
         }
     }
 
@@ -1075,7 +1112,7 @@ impl Bus {
                 for _ in 0..words {
                     if ch.chcr & 1 != 0 {
                         let word = le(&self.ram, addr as usize, 4);
-                        self.gp0(word);
+                        self.gp0_from(addr, word);
                     } else {
                         let word = self.gpu.read();
                         set_le(&mut self.ram, addr as usize, 4, word);
@@ -1203,8 +1240,9 @@ impl Bus {
         let header = le(&self.ram, addr as usize, 4);
         let words = header >> 24;
         for i in 1..=words {
-            let word = le(&self.ram, (addr + 4 * i) as usize & (RAM_SIZE - 4), 4);
-            self.gp0(word);
+            let at = (addr + 4 * i) & (RAM_SIZE as u32 - 4);
+            let word = le(&self.ram, at as usize, 4);
+            self.gp0_from(at, word);
         }
         self.dma[2].madr = header & 0xFF_FFFF;
         1 + words + words / 16
@@ -1372,6 +1410,15 @@ impl MipsBus for Bus {
     }
     fn set_cop2_data(&mut self, reg: u32, value: u32) {
         self.gte.write_data(reg, value)
+    }
+    fn store_cop2(&mut self, reg: u32, addr: u32, value: u32) {
+        self.write(addr, 4, value);
+        if let Some(shadow) = &mut self.pgxp
+            && let Some(fine) = self.gte.fine(reg)
+            && physical(addr) < 0x80_0000
+        {
+            shadow[(physical(addr) as usize & (RAM_SIZE - 1)) / 4] = fine;
+        }
     }
     fn cop2_control(&mut self, reg: u32) -> u32 {
         self.gte.read_control(reg)

@@ -53,10 +53,24 @@ pub enum Draw {
     /// color (red, green, blue) and texture coordinates (u, v) are
     /// `(base + dx * (x - core.x) + dy * (y - core.y)) >> 12`, each cut to
     /// 8 bits.
-    Triangle { v: [[i32; 2]; 3], core: [i32; 2], base: [i32; 5], slopes: [[i32; 2]; 5], state: DrawState },
+    ///
+    /// With PGXP, `fine` has its corners as the GTE projected them, for
+    /// the renderer to draw it there instead.
+    Triangle { v: [[i32; 2]; 3], core: [i32; 2], base: [i32; 5], slopes: [[i32; 2]; 5], state: DrawState, fine: Option<Box<FineCorners>> },
     /// A rectangle: texel `u + (x - x0)` across (less, flipped), and the
     /// same down; one color. A line is its pixels as 1×1 rectangles.
     Rect { x: i32, y: i32, w: i32, h: i32, u: u8, v: u8, flip_x: bool, flip_y: bool, color: [u8; 3], state: DrawState },
+}
+
+/// A triangle's corners finer than whole pixels (PGXP), in 1/65536 of a
+/// pixel with the drawing offset added; a corner the GTE didn't project
+/// (or one changed since) is at its whole pixel. With each corner's color
+/// and texture coordinates (red, green, blue, u, v), the renderer fits the
+/// triangle's planes to these corners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FineCorners {
+    pub v: [[i32; 2]; 3],
+    pub values: [[i32; 5]; 3],
 }
 
 /// The list, kept while a hardware renderer wants it.

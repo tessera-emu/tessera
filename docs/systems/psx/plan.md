@@ -1025,7 +1025,8 @@ picture.
 - [x] 2× to 4×, each sub-pixel sampled at its own corner; the `dithering`
   setting: as the console (by the PS1's pixel), fine (by the picture's), or
   off with 8-bit colors (true color)
-- [ ] Optional: PGXP, which steadies the PS1's wobbly polygons
+- [x] Optional: PGXP, which steadies the PS1's wobbly polygons (the `pgxp`
+  setting, off by default; see below)
 
 **Done when:** it matches the software renderer closely at 1x on the GPU tests,
 and the 20 games look right at 4x.
@@ -1102,6 +1103,45 @@ one stopped, which drifted from vblank, so OpenBIOS had already begun the
 next picture (cleared half the screen) when it was taken. A frame now
 ends at vblank. The two renderers' pictures match pixel for pixel at 1×
 through both BIOS intros, which `psx_hw_check` now also counts.
+
+### PGXP (2026-12-20)
+
+The GTE works out where a corner goes with more precision than it keeps:
+SXY is whole pixels, so 3D shakes as it moves and polygons part at their
+seams. With the `pgxp` setting on (and a GPU resolution), the GTE also
+keeps where each corner it projects lands in 1/65536 of a pixel, from the
+same sums (and only near the whole pixel it gave the game). That has to
+get to the GPU beside the game's own word:
+
+- `SWC2` stores it in a shadow of RAM (`MipsBus::store_cop2`, which the
+  recompiler reaches too), and DMA hands it to the GPU with a word read
+  from there that's still the one stored.
+- Games that take corners through the CPU's registers (`MFC2`) and store
+  them themselves are found by the word: a table of the corners projected
+  in the last 8 frames. With 2 frames, Spyro's demo found half its
+  triangles' corners: it projects some scenery only every few frames. With
+  8, nearly all, the same as with no limit.
+
+The GPU records the finer corners with a triangle (`FineCorners`), and the
+renderer fits its planes to them. Texture coordinates stay within those
+the console samples at the whole corners: Crash Bandicoot's logo is
+polygons side by side whose right edges the console never draws, and the
+finer edge reached past them, a dark line through the logo, until it
+used the same limits as the whole-pixel triangles.
+
+Nothing of it is the machine's: save states leave it out, the software
+renderer draws as the console, and the game runs the same. The hardware
+VRAM differs from the software one where there's 3D, by design.
+
+Triangles drawn at finer corners in `psx_hw_check` (3,000 frames into the
+demos): Crash Bandicoot all but 20 of 881,684, Spyro 99% (998,342 of
+1,006,855), Ape Escape 88% (168,297 of 191,440). Rayman's pictures are
+byte for byte the same with it on. On the Retroid, Spyro's demo at 4×
+with it on runs at full speed.
+
+Still to do, if wanted: textures in perspective (from each corner's depth,
+which is kept), and lines and rectangles, which have no corners from the
+GTE.
 
 ### 8. Compatibility
 - [x] The list grown from 20 to 50 games, NTSC and PAL (2026-12-19): 52

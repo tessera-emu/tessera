@@ -89,8 +89,46 @@ pub struct Gte {
     pub data: [u32; 32],
     /// Control registers 0 to 31.
     pub control: [u32; 32],
+    /// PGXP: keep where corners are projected finer than whole pixels.
+    /// Not the machine's: nothing the game sees depends on it, and save
+    /// states leave it out.
+    pub pgxp: bool,
+    /// With PGXP, SXY0 to SXY2 finer, where the GTE projected them.
+    pub fine: [Option<Fine>; 3],
+    /// With PGXP, the corners projected in the last frames, by their SXY
+    /// word: for those a game takes into the CPU's registers (`MFC2`) and
+    /// stores from there, which RAM's shadow doesn't see. Each with the
+    /// frame it was projected in.
+    pub recent: Vec<(Fine, u32)>,
+    /// The frame now, for `recent`: the machine's vblanks.
+    pub frame: u32,
 }
 
+/// `recent`'s size: a power of two.
+const RECENT: usize = 1 << 13;
+/// How many frames before the GPU is handed a corner it may have been
+/// projected. Spyro the Dragon projects some of its scenery every few
+/// frames: in its demo, 2 frames find about half its triangles' corners,
+/// 8 nearly all (99%), as many as with no limit. Kept short so that 2D
+/// drawn where an old corner was isn't moved.
+const RECENT_FRAMES: u32 = 8;
+
+/// A projected corner finer than the PlayStation's whole pixels (PGXP):
+/// screen x and y in 1/65536 of a pixel, before the GPU's drawing offset,
+/// and its depth (as SZ3) in 1/4096. `word` is the SXY it goes with, so a
+/// register or word that has changed since is never taken for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Fine {
+    pub word: u32,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+
+fn recent_slot(word: u32) -> usize {
+    (word ^ word >> 15).wrapping_mul(0x9E37_79B1) as usize >> (32 - 13) & (RECENT - 1)
+}
 
 fn sext16(v: u32) -> u32 {
     v as u16 as i16 as i32 as u32
@@ -142,6 +180,7 @@ impl Gte {
                 self.data[r::SXY0] = self.data[r::SXY0 + 1];
                 self.data[r::SXY0 + 1] = self.data[r::SXY0 + 2];
                 self.data[r::SXY0 + 2] = value;
+                self.fine = [self.fine[1], self.fine[2], None];
             }
             r::IRGB => {
                 self.data[r::IRGB] = value & 0x7FFF;
@@ -325,6 +364,56 @@ impl Gte {
         self.data[r::SXY0] = self.data[r::SXY0 + 1];
         self.data[r::SXY0 + 1] = self.data[r::SXY0 + 2];
         self.data[r::SXY0 + 2] = (x as u16 as u32) | (y as u16 as u32) << 16;
+        self.fine = [self.fine[1], self.fine[2], None];
+    }
+
+    /// PGXP on or off.
+    pub fn set_pgxp(&mut self, on: bool) {
+        self.pgxp = on;
+        self.recent = if on { vec![(Fine::default(), 0); RECENT] } else { Vec::new() };
+    }
+
+    /// A corner projected in the last few frames that the GPU was handed
+    /// as `word`, finer, if there's one (PGXP). Two corners on the same
+    /// whole pixel share a slot: the later is taken for both.
+    pub fn recent(&self, word: u32) -> Option<Fine> {
+        let &(f, frame) = self.recent.get(recent_slot(word))?;
+        (f.word == word && f.z != 0 && self.frame.wrapping_sub(frame) <= RECENT_FRAMES).then_some(f)
+    }
+
+    /// The finer position of the corner `SWC2` or `MFC2` of `reg` reads,
+    /// if PGXP has one for it.
+    pub fn fine(&self, reg: u32) -> Option<Fine> {
+        let i = match reg {
+            12..=14 => reg as usize - 12,
+            15 => 2,
+            _ => return None,
+        };
+        self.fine[i].filter(|f| f.word == self.data[r::SXY0 + i])
+    }
+
+    /// The corner just pushed onto the screen XY FIFO, finer (PGXP): `acc`
+    /// is MAC1 to MAC3 before the shift, which the GTE then cuts to whole
+    /// IR values, a 17-bit quotient and whole pixels. Here it's divided as
+    /// it is.
+    fn fine_corner(&self, acc: [i64; 3], shift: u32) -> Option<Fine> {
+        let word = self.data[r::SXY0 + 2];
+        let z = acc[2] as f64 / 4096.0;
+        if z < 1.0 {
+            return None;
+        }
+        let k = (self.control[c::H] & 0xFFFF) as f64 / z;
+        let ir = |v: i64| v as f64 / (1u64 << shift) as f64;
+        let x = self.control[c::OFX] as i32 as f64 / 65536.0 + ir(acc[0]) * k;
+        let y = self.control[c::OFY] as i32 as f64 / 65536.0 + ir(acc[1]) * k;
+        // Saturation or a quotient too big leave the whole pixel far from
+        // it: only corners within about a pixel of the PlayStation's are
+        // kept.
+        let (sx, sy) = (word as i16 as f64, (word >> 16) as i16 as f64);
+        if !(sx - 1.0..sx + 2.0).contains(&x) || !(sy - 1.0..sy + 2.0).contains(&y) {
+            return None;
+        }
+        Some(Fine { word, x: (x * 65536.0) as i32, y: (y * 65536.0) as i32, z: acc[2].clamp(0, i32::MAX as i64) as i32 })
     }
 
     /// Push MAC1 to MAC3 / 16 onto the color FIFO, saturated to a byte,
@@ -368,11 +457,13 @@ impl Gte {
         let v = self.vertex(n);
         let t = self.vector3(c::TRANSLATION);
         let mut z = 0;
+        let mut accs = [0; 3];
         for i in 0..3 {
             let mut acc = t[i] << 12;
             for j in 0..3 {
                 acc = self.check44(i + 1, acc + m[i][j] * v[j]);
             }
+            accs[i] = acc;
             self.set_mac(i + 1, acc, cmd.shift);
             if i == 2 {
                 z = acc;
@@ -399,6 +490,14 @@ impl Gte {
         self.check32(sx);
         self.check32(sy);
         self.push_sxy(sx >> 16, sy >> 16);
+        if self.pgxp {
+            self.fine[2] = self.fine_corner(accs, cmd.shift);
+            if let Some(f) = self.fine[2]
+                && !self.recent.is_empty()
+            {
+                self.recent[recent_slot(f.word)] = (f, self.frame);
+            }
+        }
         if last {
             let dqa = self.control[c::DQA] as i32 as i64;
             let dqb = self.control[c::DQB] as i32 as i64;
@@ -709,6 +808,34 @@ mod tests {
         assert_eq!(g.read_data(19), 0x1000, "SZ3");
         assert_eq!(g.read_data(14), ((120 + 0x100) << 16) | (160 + 0x80), "SXY2");
         assert_eq!(g.read_control(31), 0);
+    }
+
+    #[test]
+    fn pgxp_keeps_where_a_corner_projects_finer() {
+        let mut g = Gte::new();
+        g.set_pgxp(true);
+        identity(&mut g);
+        g.write_control(c::H as u32, 0x800);
+        g.write_control(c::OFX as u32, 160 << 16);
+        g.write_control(c::OFY as u32, 120 << 16);
+        g.write_data(0, 0x0201_0101); // x 0x101, y 0x201: half pixels
+        g.write_data(1, 0x1000);
+        g.command(RTPS);
+        let word = g.read_data(14);
+        let f = g.fine(14).expect("a finer corner");
+        assert_eq!(f.word, word);
+        assert_eq!((f.x, f.y), ((160 * 2 + 0x101) << 15, (120 * 2 + 0x201) << 15));
+        assert_eq!(g.fine(15), Some(f), "SXYP reads SXY2");
+        assert_eq!(g.recent(word), Some(f));
+        // A corner the game writes itself has none.
+        g.write_data(14, word + 1);
+        assert_eq!(g.fine(14), None);
+        // Nor without PGXP.
+        let mut g = Gte::new();
+        identity(&mut g);
+        g.write_data(1, 0x1000);
+        g.command(RTPS);
+        assert_eq!(g.fine(14), None);
     }
 
     #[test]

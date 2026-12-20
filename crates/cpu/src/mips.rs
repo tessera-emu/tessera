@@ -67,6 +67,12 @@ pub trait MipsBus {
         0
     }
     fn set_cop2_data(&mut self, _reg: u32, _value: u32) {}
+    /// `SWC2`: GTE data register `reg`, read as `value`, stored at `addr`.
+    /// A plain store by default; the PlayStation's also keeps where a
+    /// screen position came from, for PGXP.
+    fn store_cop2(&mut self, _reg: u32, addr: u32, value: u32) {
+        self.store32(addr, value);
+    }
     /// Its control registers (`CFC2`, `CTC2`).
     fn cop2_control(&mut self, _reg: u32) -> u32 {
         0
@@ -601,7 +607,7 @@ impl Cpu {
                 if self.isolated() {
                     bus.cache_store(a, value);
                 } else {
-                    bus.store32(a, value);
+                    bus.store_cop2(op.rt() as u32, a, value);
                 }
             }
             // LWC0/1/3 and SWC0/1/3.

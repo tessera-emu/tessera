@@ -17,7 +17,8 @@
 
 use tessera_core::Framebuffer;
 
-use crate::draws::{DisplayInfo, Draw, DrawState, Recording, TextureState};
+use crate::draws::{DisplayInfo, Draw, DrawState, FineCorners, Recording, TextureState};
+use crate::gte::Fine;
 
 pub const VRAM_WIDTH: usize = 1024;
 pub const VRAM_HEIGHT: usize = 512;
@@ -34,6 +35,9 @@ const DITHER: [[i32; 4]; 4] = [
 struct Vertex {
     x: i32,
     y: i32,
+    /// Where the GTE put it, finer (PGXP), in 1/65536 of a pixel, the
+    /// drawing offset added.
+    fine: Option<[i32; 2]>,
     /// Color, 8 bits a channel.
     c: [i32; 3],
     u: i32,
@@ -103,6 +107,8 @@ pub struct Gpu {
     pub vram: Box<[u16]>,
     /// The GP0 command being collected.
     command: Vec<u32>,
+    /// Beside each of its words, the finer corner DMA found with it (PGXP).
+    command_fine: Vec<Option<Fine>>,
     /// Pixels coming in through GP0 after a CPU-to-VRAM command.
     upload: Option<Transfer>,
     /// Pixels going out through GPUREAD after a VRAM-to-CPU command.
@@ -201,6 +207,7 @@ impl Gpu {
         let mut gpu = Self {
             vram: vec![0; VRAM_WIDTH * VRAM_HEIGHT].into_boxed_slice(),
             command: Vec::with_capacity(16),
+            command_fine: Vec::with_capacity(16),
             upload: None,
             download: None,
             gpuread: 0,
@@ -540,6 +547,12 @@ impl Gpu {
     // --- GP0 ---------------------------------------------------------------
 
     pub fn gp0(&mut self, word: u32) {
+        self.gp0_fine(word, None);
+    }
+
+    /// A GP0 word, with where the GTE projected it finer if it's a corner
+    /// (PGXP), for the recording.
+    pub fn gp0_fine(&mut self, word: u32, fine: Option<Fine>) {
         if let Some(t) = &mut self.upload {
             let rect = (t.x, t.y, t.w, t.h);
             // 0.62 cycles a pixel and 1 a row: `dma/chopping`'s uploads in
@@ -566,6 +579,10 @@ impl Gpu {
             return;
         }
         self.command.push(word);
+        // A command begun before a state was loaded has none for its
+        // words before.
+        self.command_fine.resize(self.command.len() - 1, None);
+        self.command_fine.push(fine);
         let op = self.command[0] >> 24;
         let complete = match op {
             0x02 => self.command.len() == 3,
@@ -581,6 +598,7 @@ impl Gpu {
             self.run(&command);
             self.command = command;
             self.command.clear();
+            self.command_fine.clear();
         }
     }
 
@@ -815,6 +833,7 @@ impl Gpu {
             ];
             vertex.x = sign11(c[at]) + self.offset_x;
             vertex.y = sign11(c[at] >> 16) + self.offset_y;
+            vertex.fine = self.command_fine.get(at).copied().flatten().map(|f| [f.x + (self.offset_x << 16), f.y + (self.offset_y << 16)]);
             at += 1;
             if textured {
                 let uv = c[at];
@@ -940,6 +959,12 @@ impl Gpu {
             base: base.map(|b| b as i32),
             slopes: slopes.map(|(dx, dy)| [dx.clamp(i32::MIN as i64, i32::MAX as i64) as i32, dy.clamp(i32::MIN as i64, i32::MAX as i64) as i32]),
             state: g.draw_state(&shading),
+            fine: [a, b, cc].iter().any(|p| p.fine.is_some()).then(|| {
+                Box::new(FineCorners {
+                    v: [a, b, cc].map(|p| p.fine.unwrap_or([p.x << 16, p.y << 16])),
+                    values: [a, b, cc].map(|p| [p.c[0], p.c[1], p.c[2], p.u, p.v]),
+                })
+            }),
         });
 
         let long_step = edge_step(cc.x - a.x, cc.y - a.y);

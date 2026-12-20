@@ -29,7 +29,7 @@ use std::ops::Range;
 
 use tessera_gpu::wgpu;
 
-use crate::draws::{Colors, DisplayInfo, Draw, DrawState, Frame, Recording, TextureState};
+use crate::draws::{Colors, DisplayInfo, Draw, DrawState, FineCorners, Frame, Recording, TextureState};
 
 const SHADER: &str = r#"
 struct Prim { d: array<i32, 25> };
@@ -97,11 +97,20 @@ fn cut(c: i32, dither: i32) -> u32 {
             var v = (native + i32(round(f32(dx) * fr.x + f32(dy) * fr.y))) >> 12u;
             // Between native pixels a texture coordinate stays within the
             // corners' (or the native pixel's own), so a triangle's edge
-            // doesn't reach a texel outside its part of the texture.
+            // doesn't reach a texel outside its part of the texture. A
+            // triangle at its finer corners (PGXP, 0x8000) stays within its
+            // corners', and its colors within a byte.
+            let fine = (flags & 0x8000u) != 0u;
             if (k >= 3) {
                 let lim = (d[24] >> (u32(k - 3) * 16u)) & 0xFFFF;
                 let n = native >> 12u;
-                v = clamp(v, min(n, lim & 0xFF), max(n, lim >> 8u));
+                if (fine) {
+                    v = clamp(v, lim & 0xFF, lim >> 8u);
+                } else {
+                    v = clamp(v, min(n, lim & 0xFF), max(n, lim >> 8u));
+                }
+            } else if (fine) {
+                v = clamp(v, 0, 255);
             }
             vals[k] = v & 0xFF;
         }
@@ -591,7 +600,9 @@ impl Renderer {
         for draw in recording.draws.drain(..) {
             match draw {
                 Draw::Pixels { x, y, w, h, data } => b.pixels(x as u32, y as u32, w as u32, h as u32, &data, &mut self.dirty),
-                Draw::Triangle { v, core, base, slopes, state } => {
+                // At its finer corners (PGXP), sampling the texels the PS1
+                // would at its whole ones.
+                Draw::Triangle { v, core: c, base: bs, slopes: sl, fine: Some(f), state } if let Some((core, base, slopes)) = fine_planes(&f) => {
                     let mut d = [0i32; PRIM_WORDS];
                     d[1] = core[0];
                     d[2] = core[1];
@@ -600,28 +611,27 @@ impl Renderer {
                         d[8 + k] = slopes[k][0];
                         d[13 + k] = slopes[k][1];
                     }
-                    // The range of texture coordinates the PS1 can sample
-                    // in it, u's least and most, then v's: within the
-                    // corners' and within the values at the corners of its
-                    // box less the right and bottom edges, which it never
-                    // draws (a flipped sprite's last pixel samples u0 + 1,
-                    // never u0, the texel beside it in the page).
+                    d[24] = uv_limits(v, c, bs, sl);
+                    let p = f.v.map(|[x, y]| [x as f32 / 65536.0, y as f32 / 65536.0]);
+                    let corners = p.map(|[x, y]| [x + half, y + half]);
+                    let (xs, ys) = (p.map(|c| c[0]), p.map(|c| c[1]));
+                    let lo = |s: [f32; 3]| s.iter().fold(f32::MAX, |a, &b| a.min(b)).floor() as i32;
+                    let hi = |s: [f32; 3]| s.iter().fold(f32::MIN, |a, &b| a.max(b)).ceil() as i32 + 1;
+                    let bbox = [lo(xs), lo(ys), hi(xs), hi(ys)];
+                    b.primitive(d, 0x8000, &corners, bbox, &state, &mut self.dirty);
+                }
+                Draw::Triangle { v, core, base, slopes, state, .. } => {
+                    let mut d = [0i32; PRIM_WORDS];
+                    d[1] = core[0];
+                    d[2] = core[1];
+                    d[3..8].copy_from_slice(&base);
+                    for k in 0..5 {
+                        d[8 + k] = slopes[k][0];
+                        d[13 + k] = slopes[k][1];
+                    }
+                    d[24] = uv_limits(v, core, base, slopes);
                     let xs = v.map(|p| p[0]);
                     let ys = v.map(|p| p[1]);
-                    let (x0, y0) = (*xs.iter().min().unwrap(), *ys.iter().min().unwrap());
-                    let (x1, y1) = ((*xs.iter().max().unwrap() - 1).max(x0), (*ys.iter().max().unwrap() - 1).max(y0));
-                    for k in 3..5 {
-                        let at = |x: i32, y: i32| ((base[k] as i64 + slopes[k][0] as i64 * (x - core[0]) as i64 + slopes[k][1] as i64 * (y - core[1]) as i64) >> 12) as i32;
-                        let corners = v.map(|[x, y]| at(x, y));
-                        let edges = [at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)];
-                        let (cl, ch) = (*corners.iter().min().unwrap(), *corners.iter().max().unwrap());
-                        let (bl, bh) = (*edges.iter().min().unwrap(), *edges.iter().max().unwrap());
-                        let (mut lo, mut hi) = (cl.max(bl), ch.min(bh));
-                        if lo > hi {
-                            (lo, hi) = (bl, bh);
-                        }
-                        d[24] |= (lo.clamp(0, 255) | hi.clamp(0, 255) << 8) << ((k - 3) * 16);
-                    }
                     let corners = v.map(|[x, y]| [x as f32 + half, y as f32 + half]);
                     let bbox = [*xs.iter().min().unwrap(), *ys.iter().min().unwrap(), *xs.iter().max().unwrap() + 1, *ys.iter().max().unwrap() + 1];
                     b.primitive(d, 0, &[corners[0], corners[1], corners[2]], bbox, &state, &mut self.dirty);
@@ -947,6 +957,63 @@ impl Builder {
 }
 
 /// Where a texture reads VRAM: its page and its palette's row.
+/// The range of texture coordinates the PS1 can sample in a triangle, u's
+/// least and most, then v's, a byte each: within the corners' and within
+/// the values at the corners of its box less the right and bottom edges,
+/// which it never draws (a flipped sprite's last pixel samples u0 + 1,
+/// never u0, the texel beside it in the page).
+fn uv_limits(v: [[i32; 2]; 3], core: [i32; 2], base: [i32; 5], slopes: [[i32; 2]; 5]) -> i32 {
+    let xs = v.map(|p| p[0]);
+    let ys = v.map(|p| p[1]);
+    let (x0, y0) = (*xs.iter().min().unwrap(), *ys.iter().min().unwrap());
+    let (x1, y1) = ((*xs.iter().max().unwrap() - 1).max(x0), (*ys.iter().max().unwrap() - 1).max(y0));
+    let mut limits = 0;
+    for k in 3..5 {
+        let at = |x: i32, y: i32| ((base[k] as i64 + slopes[k][0] as i64 * (x - core[0]) as i64 + slopes[k][1] as i64 * (y - core[1]) as i64) >> 12) as i32;
+        let corners = v.map(|[x, y]| at(x, y));
+        let edges = [at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)];
+        let (cl, ch) = (*corners.iter().min().unwrap(), *corners.iter().max().unwrap());
+        let (bl, bh) = (*edges.iter().min().unwrap(), *edges.iter().max().unwrap());
+        let (mut lo, mut hi) = (cl.max(bl), ch.min(bh));
+        if lo > hi {
+            (lo, hi) = (bl, bh);
+        }
+        limits |= (lo.clamp(0, 255) | hi.clamp(0, 255) << 8) << ((k - 3) * 16);
+    }
+    limits
+}
+
+/// A triangle's planes as the software GPU records them: where they're
+/// measured from, the values there and their steps.
+type Planes = ([i32; 2], [i32; 5], [[i32; 2]; 5]);
+
+/// A triangle's planes fitted to its finer corners (PGXP), as the software
+/// GPU's are to its whole ones: where they're measured from (a whole
+/// pixel), the values there in 1/4096 with a half added for rounding, and
+/// their steps a pixel right and down. `None` for corners nearly in a
+/// line, which keep the whole ones.
+fn fine_planes(f: &FineCorners) -> Option<Planes> {
+    let p = f.v.map(|[x, y]| [x as f64 / 65536.0, y as f64 / 65536.0]);
+    let (e1, e2) = ([p[1][0] - p[0][0], p[1][1] - p[0][1]], [p[2][0] - p[0][0], p[2][1] - p[0][1]]);
+    let det = e1[0] * e2[1] - e2[0] * e1[1];
+    if det.abs() < 1.0 / 16.0 {
+        return None;
+    }
+    let core = [p[0][0].floor() as i32, p[0][1].floor() as i32];
+    let mut base = [0; 5];
+    let mut slopes = [[0; 2]; 5];
+    for k in 0..5 {
+        let a = f.values.map(|v| v[k] as f64);
+        let (a1, a2) = (a[1] - a[0], a[2] - a[0]);
+        let dx = (a1 * e2[1] - a2 * e1[1]) / det;
+        let dy = (e1[0] * a2 - e2[0] * a1) / det;
+        let at = a[0] + dx * (core[0] as f64 - p[0][0]) + dy * (core[1] as f64 - p[0][1]);
+        base[k] = (at * 4096.0).round() as i32 + 2048;
+        slopes[k] = [(dx * 4096.0).round() as i32, (dy * 4096.0).round() as i32];
+    }
+    Some((core, base, slopes))
+}
+
 fn reads(t: &TextureState) -> [[i32; 4]; 2] {
     let width = [64, 128, 256, 256][t.depth as usize & 3];
     let (x, y) = (t.page_x as i32, t.page_y as i32);
@@ -971,4 +1038,27 @@ fn grow(dirty: &mut Option<[i32; 4]>, r: [i32; 4]) {
         None => r,
         Some(d) => [d[0].min(r[0]), d[1].min(r[1]), d[2].max(r[2]), d[3].max(r[3])],
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finer_planes_meet_the_values_at_the_corners() {
+        let at = |x: f64, y: f64| [(x * 65536.0) as i32, (y * 65536.0) as i32];
+        let f = FineCorners { v: [at(10.25, 5.5), at(60.75, 8.0), at(20.5, 40.25)], values: [[0, 128, 255, 0, 64], [255, 0, 0, 63, 64], [0, 255, 0, 0, 127]] };
+        let (core, base, slopes) = fine_planes(&f).expect("planes");
+        assert_eq!(core, [10, 5]);
+        for (p, values) in f.v.iter().zip(f.values) {
+            let (x, y) = (p[0] as f64 / 65536.0 - core[0] as f64, p[1] as f64 / 65536.0 - core[1] as f64);
+            for k in 0..5 {
+                let got = base[k] as f64 + slopes[k][0] as f64 * x + slopes[k][1] as f64 * y - 2048.0;
+                assert!((got / 4096.0 - values[k] as f64).abs() < 0.05, "value {k} at {p:?}: {}", got / 4096.0);
+            }
+        }
+        // Corners in a line have no planes.
+        let line = FineCorners { v: [at(0.0, 0.0), at(10.0, 10.0), at(20.0, 20.0)], ..f };
+        assert_eq!(fine_planes(&line), None);
+    }
 }
