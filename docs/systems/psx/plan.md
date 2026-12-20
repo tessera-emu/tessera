@@ -440,8 +440,11 @@ timing items above are done (2026-12-19).
   ticks (below) would cure those first
 - [x] Disc change from the pause menu (2026-12-18): sets from `.m3u`
   playlists or `(Disc N)` names, one library entry each, Disc in the
-  pause menu opening the lid for a second; in save states. Not tried with
-  a real multi-disc game yet
+  pause menu opening the lid for a second; in save states. Tried in Final
+  Fantasy VII (USA, three `.chd` named `(Disc N)`) on the Retroid
+  (2026-12-20): one library entry, Disc reading "1 of 3"; with Disc 2 in
+  at the title, New Game asked "Please insert DISC 1", and once Disc 1 was
+  back in, the opening movie played
 - [x] **The game's own frame rate in the FPS counter** (2026-12-18), as
   DuckStation's G beside its V: "59.3 fps · game 23", and a Game line in
   the advanced panel. A new picture is the display moving to other VRAM, or
@@ -1076,7 +1079,12 @@ fits. 5×, 6× and 9× match the software GPU's VRAM at the corners in
 Tenchu over 1,800 frames, and 9× in Crash and Rayman; the desktop runs 9×
 at three times full speed. The Retroid's screen is 1080p, but its GPU
 holds 5× just short of full speed (98% on Judge Dredd's menu, against
-100% with no late frames at 4×), so 4× stays its best.
+100% with no late frames at 4×), so 4× stays its best. At 9× there
+(Armored Core, 2026-12-20) the game still runs at full speed, with no
+gaps in the sound, but only about 18 pictures a second reach the screen
+(35 ms a frame): the app runs the frames it's behind on between them. The
+counter's Speed line says "100%" then, since it counts frames emulated,
+not pictures shown.
 
 Lines through the BIOS intros (2026-12-20): both BIOSes draw their intros
 in 480i, where the GPU leaves out the field the TV shows, so the two
