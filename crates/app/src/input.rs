@@ -35,9 +35,9 @@ pub struct InputFrame {
     pub controllers: Vec<String>,
     /// Each of them by itself, for a game with more than one player.
     pub pads: Vec<Pad>,
-    /// Fingers on the screen now, in physical pixels from the window's
-    /// top left.
-    pub touches: Vec<(f32, f32)>,
+    /// Fingers on the screen now, by an id each keeps while it's down, in
+    /// physical pixels from the window's top left.
+    pub touches: Vec<(u64, f32, f32)>,
     /// A finger went down since the last poll.
     pub touch_began: bool,
 }

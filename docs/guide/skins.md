@@ -137,12 +137,18 @@ export struct TouchControl { kind: string, label: string, x: float, y: float, wi
 
 `kind` is `"dpad"`, `"round"` (a face button), `"pill"` (Select and Start,
 and rewind and fast-forward under a portrait picture), `"shoulder"`, `"tab"`
-(rewind or fast-forward in a top corner beside the picture) or `"menu"` (the
-button that opens the pause menu); `label` is what the original controller
-prints on it ("A"), or an icon name for the rest: `"rewind"`,
-`"fast-forward"` or `"pause"` (the menu). The menu button comes last. `pressed` says a finger is on it; for the d-pad, `dx` and `dy` say
-which way it's held, each -1, 0 or 1 (right and down are positive).
-While the gamepad is arranged, `pressed` marks the control being carried.
+(rewind or fast-forward in a top corner beside the picture), `"stick"` (an
+analog stick, labeled `"L3"` or `"R3"`) or `"menu"` (the button that opens
+the pause menu); `label` is what the original controller prints on it
+("A"; a PlayStation's face buttons are `"Cross"`, `"Circle"`, `"Square"`
+and `"Triangle"`, and its Analog button `"Analog"`), or an icon name for
+the rest: `"rewind"`, `"fast-forward"` or `"pause"` (the menu). A d-pad
+labeled `"split"` is four separate keys, as a PlayStation's is. The menu
+button comes last. `pressed` says a finger is on it; for the d-pad, `dx`
+and `dy` say which way it's held, each -1, 0 or 1 (right and down are
+positive), and for a stick how far it's pushed, each -1 to 1 within a
+circle. While the gamepad is arranged, `pressed` marks the control being
+carried.
 
 And `SettingRow`:
 

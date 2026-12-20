@@ -474,6 +474,8 @@ struct State {
     touch_laid_out_for: Option<[f32; 6]>,
     /// How the controls looked when last sent to the skin.
     touch_looks: Vec<touch::Pressed>,
+    /// The fingers on the gamepad, and the stick each has.
+    touch_fingers: touch::Fingers,
     /// The hotkeys held on the gamepad (rewind, fast-forward).
     touch_hotkeys: Vec<Action>,
     /// The screen has been touched this run: the pause menu offers to
@@ -829,6 +831,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         touch_controls: Vec::new(),
         touch_laid_out_for: None,
         touch_looks: Vec::new(),
+        touch_fingers: touch::Fingers::default(),
         touch_hotkeys: Vec::new(),
         touch_used: false,
         arranging: false,
@@ -2306,6 +2309,7 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
     skin::set_if_changed(ui, "touch-opacity", Value::Number(opacity.into()));
     let Some(session) = st.session.as_ref().filter(|_| shown) else {
         st.drag = None;
+        st.touch_fingers = touch::Fingers::default();
         return touch::Touched::default();
     };
 
@@ -2343,15 +2347,17 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
             );
         }
         st.touch_laid_out_for = Some(key);
+        st.touch_fingers = touch::Fingers::default();
     }
 
-    let fingers: Vec<(f32, f32)> = frame
+    let fingers: Vec<(u64, f32, f32)> = frame
         .touches
         .iter()
-        .map(|&(x, y)| (x / sf, y / sf))
+        .map(|&(id, x, y)| (id, x / sf, y / sf))
         .collect();
     let mut touched = if st.arranging {
-        relaid |= drag_control(st, &fingers, frame.touch_began, screen);
+        let at: Vec<(f32, f32)> = fingers.iter().map(|&(_, x, y)| (x, y)).collect();
+        relaid |= drag_control(st, &at, frame.touch_began, screen);
         let mut looks = vec![touch::Pressed::default(); st.touch_controls.len()];
         if let Some((i, _)) = st.drag {
             looks[i].on = true;
@@ -2361,7 +2367,7 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
             ..Default::default()
         }
     } else {
-        touch::press(&st.touch_controls, &fingers)
+        touch::press(&st.touch_controls, &fingers, &mut st.touch_fingers)
     };
     if relaid || touched.looks != st.touch_looks {
         let controls: Vec<Value> = st
@@ -2493,11 +2499,18 @@ fn merge(a: InputState, b: InputState) -> InputState {
     let mut out = a;
     for button in [
         Up, Down, Left, Right, South, East, West, North, L1, R1, L2, R2, L3, R3, Start, Select,
-        Home,
+        Home, Analog,
     ] {
         if b.is_pressed(button) {
             out.set(button, true);
         }
+    }
+    // A stick pushed on the screen, over a controller's left alone.
+    if b.left_stick != (0.0, 0.0) {
+        out.left_stick = b.left_stick;
+    }
+    if b.right_stick != (0.0, 0.0) {
+        out.right_stick = b.right_stick;
     }
     out
 }

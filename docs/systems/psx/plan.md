@@ -388,10 +388,26 @@ timing items above are done (2026-12-19).
   blank disc, so OpenBIOS plays its boot animation; 26 times the fixed
   work a frame in a debug build (16 once the devices were ticked in
   batches, limit 32)
-- [ ] Still from that list: sticks on the on-screen gamepad (to be
-  designed with the rest of the touch layout), and trying all of it on
-  Android. Rumble is in (2026-12-18): the motors as config command 0x4D
-  maps them
+- [x] Still from that list: sticks on the on-screen gamepad, and trying
+  all of it on Android (2026-12-20). Rumble is in (2026-12-18): the motors
+  as config command 0x4D maps them. The gamepad looks like a DualShock
+  for the PlayStation: the face buttons' shapes in their colors (each lit
+  in its own), the d-pad as four arrow keys, two sticks inward of and below
+  the d-pad and the face buttons, and the Analog button between them
+  (`touch.rs`; any controller with L3 and R3 gets the sticks). Where the
+  controls go over the picture on a screen wider than tall (the Retroid,
+  4:3 on 16:9), every system's are 15% smaller and out at the edges,
+  where games have least, the sticks straight under the d-pad and the face
+  buttons; the frame-rate counter moves to the top middle, between the
+  shoulder buttons. A finger
+  that lands on a stick keeps it until it's lifted, wherever it goes (over
+  the d-pad, off the edge), so the platforms now give each finger an id;
+  it's pushed all the way at three quarters of its radius, within a circle.
+  On the Retroid, Ape Escape asked for a DualShock until Analog was tapped,
+  and the left stick moved its title menu. Pressing the sticks in (L3, R3)
+  isn't on the screen; few games use it. Also fixed on the way: four face
+  buttons beside the picture could reach off a 915-wide screen, and on an
+  upright phone L2 and R2, and Select and rewind, overlapped
 - [x] Save states (`systems/psx/src/state.rs`): one field list per part,
   so saving and loading can't drift apart; everything but the BIOS and the
   disc. 3.7 MB, saved or loaded in under 1 ms on an M-series Mac. Saved
