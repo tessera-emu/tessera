@@ -520,6 +520,9 @@ a JIT four times the interpreter's speed about 1.9 times.
 - [x] ARM64 lowering
 - [x] Inline RAM accesses, block linking
 - [x] The BIOS ROM compiled
+- [x] Profile and power on the Retroid
+- [ ] Going between blocks inline: cache checks, jumps, the countdown
+- [ ] GTE, multiply and divide compiled
 - [ ] Guest registers in host registers
 - [x] A setting to turn it off (2026-12-19): `recompiler`, on by default,
   in the app and `headless` (`--setting recompiler=false` for the
@@ -689,8 +692,42 @@ The interpreter is faster than where this step started (007 140, Spyro
 113) for device events. These are the whole machine's speeds: Spyro
 draws more, which the recompiler doesn't touch. Against the budget of
 5 ms a frame, 007 takes 3.5 ms and Armored Core 4.4, but Spyro 6.1.
-Whether the CPU itself is twice as fast, and what it saves in battery,
-wants a profile and a power measurement on the Retroid.
+**Profile and power on the Retroid (2026-12-19).** simpleperf on the
+same runs, by part of the machine (compiled code is the samples outside
+the binary, which the function list spreads too thin to show):
+
+| Share of time | Spyro, recompiler | Spyro, interpreter | 007, recompiler | 007, interpreter |
+|---|---|---|---|---|
+| Compiled code | 10% | | 16% | |
+| Between blocks: `link`, `check`, `must_stop`, `settle` | 24% | | 29% | |
+| Instructions blocks hand the interpreter (`step`) | 26% | | 15% | |
+| Interpreter, with its bus accesses | | 56% | | 63% |
+| Bus, timers, DMA, scheduling | 10% | 21% | 11% | 22% |
+| GPU | 24% | 19% | 17% | 10% |
+| SPU, MDEC, CD-ROM, CHD | 5% | 4% | 10% | 6% |
+
+The GPU's time is the same in both (5.4 s of Spyro's run, 2.2 s of
+007's), as it should be. The CPU with the bus: 007 2.4 times as fast
+(8.3 s against 19.8), Spyro 1.4 (15.5 s against 21.4). Spyro is a 3D
+game, and blocks hand the interpreter its GTE, multiply and divide one
+instruction at a time; the interpreter fetches each again through the
+cache, so `Cpu::step` and `fetch` alone take 16% of its run. And going
+from block to block costs a quarter of the time on the Retroid, twice
+its share on the desktop. `Gpu::display`, the picture converted for the
+screen every frame, takes 6 to 10%.
+
+Power in the app, Rayman from Reset, 3 minutes each, the battery's
+current read on the device every second, over wireless adb so the cable
+didn't charge it, brightness fixed: recompiler 1.77 W, interpreter
+2.07 W, recompiler again 1.76 W. The Retroid takes 1.16 W on its home
+screen, so the recompiler's emulation takes a third less power above
+that (0.60 W against 0.91), and the whole device lasts about 17% longer.
+Rayman is a 2D game; a 3D one should save more.
+
+So the order for the rest of the step: going between blocks inline
+(the cache check, the jump to the next block, the countdown's checks
+without a call), then GTE, multiply and divide compiled. `display`
+converting only a new picture is a small separate win.
 
 **Done when:** the table at the top is answered.
 
