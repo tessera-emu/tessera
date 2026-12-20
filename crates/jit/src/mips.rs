@@ -37,7 +37,8 @@
 //!   from it.
 
 use crate::exec::ExecMemory;
-use crate::ir::{self, Alu, Byte, Cond, Label, Op, Slot, Src};
+use crate::ir::{self, Alu, Byte, ChainCell, Cond, Label, Op, Slot, Src};
+use std::cell::UnsafeCell;
 use crate::host::Entry;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -60,9 +61,15 @@ pub trait JitBus: MipsBus {
     /// the cache off) or there's no memory to run.
     fn code_word(&self, addr: u32) -> Option<u32>;
 
-    /// Whether the instruction cache is on and holds `words` from `addr`
-    /// on, all in one line, so fetching them costs nothing.
-    fn cache_holds(&self, addr: u32, words: &[u32]) -> bool;
+    /// Whether the instruction cache is on. It changes only in a call into
+    /// the bus.
+    fn cache_on(&self) -> bool;
+
+    /// The instruction cache's lines, laid out as [`CACHE_LINE`] says, for
+    /// blocks to check they hold the words compiled: 256 of them, the one
+    /// for `addr` at `addr >> 4 & 0xFF`. It stays where it is while the bus
+    /// does.
+    fn icache(&mut self) -> *mut u8;
 
     /// The word at `addr` if the CPU fetches it uncached from memory that
     /// never changes, whatever the cache does (the PlayStation's BIOS ROM
@@ -100,6 +107,20 @@ pub trait JitBus: MipsBus {
     fn give_back_cycles(&mut self, cycles: u32);
 }
 
+/// Where a line of the instruction cache keeps its parts, as byte offsets:
+/// a `u32` tag (the physical address over 4 KB), a byte of valid bits (one a
+/// word), and the four words. A bus's lines are `#[repr(C)]` in this order.
+pub struct CacheLine {
+    pub size: u32,
+    pub tag: u32,
+    pub valid: u32,
+    pub data: u32,
+}
+
+/// The lines as a `#[repr(C)]` struct of `u32`, `u8` and `[u32; 4]` lays
+/// them out.
+pub const CACHE_LINE: CacheLine = CacheLine { size: 24, tag: 0, valid: 4, data: 8 };
+
 /// At most this many instructions in a block.
 const MAX_BLOCK: usize = 64;
 
@@ -109,23 +130,17 @@ const CODE_SIZE: usize = 32 << 20;
 
 /// An instruction the interpreter may run for a block: where it is, where
 /// the block expects to go on after it (`STOPS` to stop after it either
-/// way), and the word the block was compiled from.
+/// way), the word the block was compiled from, and the block's key.
 #[derive(Debug, Clone, Copy)]
 struct Site {
     pc: u32,
     next: u32,
     word: u32,
+    block: u64,
 }
 
 const STOPS: u32 = u32::MAX;
 
-/// The words of a block from one instruction to the end of its cache line.
-#[derive(Debug, Clone, Copy)]
-struct Line {
-    pc: u32,
-    len: u32,
-    words: [u32; 4],
-}
 
 /// What a running block reaches through its context pointer. The countdown
 /// comes first, where the lowering expects it.
@@ -146,23 +161,29 @@ struct Ctx<B> {
     rom_fetch: u32,
     /// The block's own values.
     temps: [u32; 6],
+    /// 1 while the instruction cache is on; set again after every call into
+    /// the bus.
+    cache_on: u32,
+    /// [`Jit`]'s count of blocks gone, which ends every [`ChainCell`]
+    /// filled in before.
+    generation: u32,
+    /// Blocks entered, the first included.
+    entered: u32,
     ram: *mut u8,
     scratchpad: *mut u8,
+    icache: *mut u8,
     /// Cycles the machine charged the CPU as it was paid, taken into the
     /// countdown for the next instruction, and `left` just after.
     waits: u32,
     waits_at: i32,
-    /// The block found a word it wasn't compiled from.
-    stale: bool,
+    /// A block found a word it wasn't compiled from: this one's key.
+    stale: Option<u64>,
     /// Stop once the clock reaches this.
     limit: u64,
     cpu: *mut Cpu,
     bus: *mut B,
-    /// The blocks to go on to, and the key of the one running.
+    /// The blocks to go on to.
     blocks: *const Blocks,
-    key: u64,
-    /// Blocks gone on to, for the count.
-    linked: u64,
 }
 
 impl<B: JitBus> Ctx<B> {
@@ -195,6 +216,7 @@ impl<B: JitBus> Ctx<B> {
         self.queue_at = left - (*bus.write_queue()).min(i32::MAX as u32 / 2) as i32;
         self.dma_idle = bus.dma_idle() as u32;
         self.rom_fetch = bus.rom_fetch_cycles();
+        self.cache_on = bus.cache_on() as u32;
     }
 
     /// Set the countdown afresh and say whether the block must stop: the
@@ -306,39 +328,33 @@ unsafe extern "C" fn miss<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
             c.settle_for_interpreter();
             (*c.cpu).pc = s.pc;
         }
-        c.stale = true;
+        c.stale = Some(s.block);
         return 1;
     }
     unsafe { step::<B>(ctx, site) }
 }
 
 /// A block ran to its end with time left: where it goes on, if that's
-/// compiled. Nothing has happened since the last instruction began that
-/// the interpreter would start the next one differently for: only paying
-/// the machine and calls into the bus change the interrupt lines, the
-/// status register or the clock's limit, and each of those decides
-/// whether to stop itself. The block it goes on to checks its own words
-/// against the cache first, as every block does.
-unsafe extern "C" fn link<B: JitBus>(ctx: *mut u8, _: usize) -> usize {
+/// compiled, kept in the block's cell for next time. Nothing has happened
+/// since the last instruction began that the interpreter would start the
+/// next one differently for: only paying the machine and calls into the
+/// bus change the interrupt lines, the status register or the clock's
+/// limit, and each of those decides whether to stop itself. The block it
+/// goes on to checks its own words against the cache first, as every block
+/// does.
+unsafe extern "C" fn link<B: JitBus>(ctx: *mut u8, cell: usize) -> usize {
     let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
     let cpu = unsafe { &*ctx.cpu };
     // Misaligned or uncached code (but ROM) has no block, so stops here.
     let key = cpu.pc as u64 | (cpu.load.0 as u64) << 32;
     match unsafe { (*ctx.blocks).get(&key) } {
         Some(b) if b.linkable => {
-            ctx.key = key;
-            ctx.linked += 1;
+            let cell = cell as *mut ChainCell;
+            unsafe { *cell = ChainCell { key: cpu.pc, byte: cpu.load.0 as u32, generation: ctx.generation, to: b.body } };
             b.body
         }
         _ => 0,
     }
-}
-
-/// Whether the cache holds a line's words.
-unsafe extern "C" fn check<B: JitBus>(ctx: *mut u8, line: usize) -> u32 {
-    let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
-    let line = unsafe { &*(line as *const Line) };
-    unsafe { (*ctx.bus).cache_holds(line.pc, &line.words[..line.len as usize]) as u32 }
 }
 
 // Where the interpreter keeps what blocks read and write.
@@ -364,8 +380,12 @@ const ROM_FETCH: Slot = Slot::Ctx(offset_of!(AnyCtx, rom_fetch) as u32);
 const fn temp(n: u32) -> Slot {
     Slot::Ctx(offset_of!(AnyCtx, temps) as u32 + 4 * n)
 }
+const CACHE_ON: Slot = Slot::Ctx(offset_of!(AnyCtx, cache_on) as u32);
+const GENERATION: Slot = Slot::Ctx(offset_of!(AnyCtx, generation) as u32);
+const ENTERED: Slot = Slot::Ctx(offset_of!(AnyCtx, entered) as u32);
 const RAM: u32 = offset_of!(AnyCtx, ram) as u32;
 const SCRATCHPAD: u32 = offset_of!(AnyCtx, scratchpad) as u32;
+const ICACHE: u32 = offset_of!(AnyCtx, icache) as u32;
 
 /// A load or store a block does itself: its size, and for loads whether
 /// it's extended by sign.
@@ -472,6 +492,23 @@ fn fetch_from_rom(b: &mut ir::Block, access: bool, slow: Label) {
     b.push(Op::Label(empty));
     b.push(Op::Mov { dst: QUEUE_AT, src: s(LEFT) });
     b.push(Op::Alu { op: Alu::Sub, dst: LEFT, a: s(LEFT), b: s(ROM_FETCH) });
+}
+
+/// Go to `miss` unless the instruction cache is on and holds `words` from
+/// `pc` on, all in its line, so fetching them costs nothing: the line's tag
+/// is `pc`'s (the R3000A's physical address, the top three bits off),
+/// their valid bits are set, and its words are these.
+fn check_line(b: &mut ir::Block, pc: u32, words: &[u32], miss: Label) {
+    let l = CACHE_LINE;
+    let (base, first) = ((pc >> 4 & 0xFF) * l.size, pc >> 2 & 3);
+    let valid = ((1 << words.len()) - 1) << first;
+    b.push(Op::Branch { cond: Cond::Eq, a: Src::Slot(CACHE_ON), b: Src::Imm(0), to: miss });
+    let mut test = |size, offset, mask, value| b.push(Op::Test { size, ptr: ICACHE, offset, mask, cond: Cond::Ne, value, to: miss });
+    test(4, base + l.tag, u32::MAX, (pc & 0x1FFF_FFFF) >> 12);
+    test(1, base + l.valid, valid, valid);
+    for (k, &w) in (first..).zip(words) {
+        test(4, base + l.data + 4 * k, u32::MAX, w);
+    }
 }
 
 fn src(r: u32) -> Src {
@@ -612,7 +649,8 @@ struct Compiled {
     linkable: bool,
     /// The first is the block's first instruction.
     sites: Box<[Site]>,
-    _lines: Box<[Line]>,
+    /// Where the block last went on to.
+    _exit: Box<UnsafeCell<ChainCell>>,
 }
 
 /// The word a block would be compiled from at `addr`: through the cache, or
@@ -659,27 +697,16 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     }
     let rom = bus.rom_word(pc).is_some();
     let ends_in_branch = n >= 2 && is_branch(code[n - 2].1);
+    let key = pc as u64 | (pending as u64) << 32;
     let sites: Box<[Site]> = code
         .iter()
         .enumerate()
-        .map(|(i, &(pc, word))| Site { pc, next: if i == n - 1 { STOPS } else { pc.wrapping_add(4) }, word })
+        .map(|(i, &(pc, word))| Site { pc, next: if i == n - 1 { STOPS } else { pc.wrapping_add(4) }, word, block: key })
         .collect();
-    let lines: Box<[Line]> = (0..n)
-        .map(|i| {
-            let pc = code[i].0;
-            let mut words = [0; 4];
-            let mut len = 0;
-            for &(at, w) in &code[i..] {
-                if at >> 4 != pc >> 4 {
-                    break;
-                }
-                words[len] = w;
-                len += 1;
-            }
-            Line { pc, len: len as u32, words }
-        })
-        .collect();
+    // The block's words from each instruction to the end of its line.
+    let line = |i: usize| -> Vec<u32> { code[i..].iter().take_while(|&&(at, _)| at >> 4 == code[i].0 >> 4).map(|&(_, w)| w).collect() };
     let line_start = |i: usize| i == 0 || code[i].0 & 0xF == 0;
+    let exit = Box::new(UnsafeCell::new(ChainCell::EMPTY));
 
     let mut b = ir::Block::default();
     let labels = |b: &mut ir::Block| -> Vec<Label> { (0..n).map(|_| b.label()).collect() };
@@ -687,8 +714,9 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     let (slow_l, undo_l) = (labels(&mut b), labels(&mut b));
     let (end, ret) = (b.label(), b.label());
     let site = |i: usize| &sites[i] as *const Site as usize;
-    let line = |i: usize| &lines[i] as *const Line as usize;
 
+    // Counted, for the stats.
+    b.push(Op::Alu { op: Alu::Add, dst: ENTERED, a: Src::Slot(ENTERED), b: Src::Imm(1) });
     let mut native = vec![false; n];
     let mut accesses = vec![false; n];
     let mut pending = (pending != 0).then_some(pending);
@@ -696,7 +724,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         let (at, w) = code[i];
         if !rom && line_start(i) {
             b.push(Op::Label(chk[i]));
-            b.push(Op::Call { f: check::<B>, arg: line(i), to: miss_l[i], when_zero: true });
+            check_line(&mut b, at, &line(i), miss_l[i]);
         }
         b.push(Op::Label(body[i]));
         // A branch in a delay slot counts from the first one's target: the
@@ -760,7 +788,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     }
     // With time left, straight on to the next block.
     b.push(Op::Branch { cond: Cond::Le, a: Src::Slot(LEFT), b: Src::Imm(0), to: ret });
-    b.push(Op::Chain { f: link::<B>, arg: 0 });
+    b.push(Op::Chain { f: link::<B>, cell: exit.get() as usize, key: PC, byte: LOAD_REG, generation: GENERATION });
     b.push(Op::Label(ret));
     b.push(Op::Return);
 
@@ -770,7 +798,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         if !rom {
             if !line_start(i) {
                 b.push(Op::Label(chk[i]));
-                b.push(Op::Call { f: check::<B>, arg: line(i), to: miss_l[i], when_zero: true });
+                check_line(&mut b, code[i].0, &line(i), miss_l[i]);
                 b.push(Op::Jump(body[i]));
             }
             b.push(Op::Label(miss_l[i]));
@@ -810,7 +838,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     // The machine watches for the CPU arriving at a watched address, so
     // blocks there are entered only from it.
     let linkable = !watch.contains(&(pc & 0x1FFF_FFFF));
-    Ok(Some(Compiled { entry, body: start as usize + body, linkable, sites, _lines: lines }))
+    Ok(Some(Compiled { entry, body: start as usize + body, linkable, sites, _exit: exit }))
 }
 
 /// A block's key, the guest address and the register a load is landing in,
@@ -853,6 +881,9 @@ pub struct Jit<B> {
     mem: ExecMemory,
     blocks: Blocks,
     watch: Vec<u32>,
+    /// Counts the blocks gone, so the cells blocks kept of where they went
+    /// on to are taken only while those are all still there.
+    generation: u32,
     pub stats: Stats,
     _bus: PhantomData<fn(&mut B)>,
 }
@@ -869,6 +900,7 @@ impl<B: JitBus> Jit<B> {
             mem: ExecMemory::new(CODE_SIZE).map_err(|e| e.to_string())?,
             blocks: HashMap::default(),
             watch: watch.to_vec(),
+            generation: 0,
             stats: Stats::default(),
             _bus: PhantomData,
         })
@@ -879,6 +911,19 @@ impl<B: JitBus> Jit<B> {
     pub fn clear(&mut self) {
         self.blocks.clear();
         self.mem.clear();
+        self.gone();
+    }
+
+    /// A block went: every cell is out of date. (`u32::MAX` is a cell's
+    /// that was never filled in.)
+    fn gone(&mut self) {
+        self.generation = (self.generation + 1) % u32::MAX;
+    }
+
+    fn remove(&mut self, key: u64) {
+        self.stats.stale += 1;
+        self.blocks.remove(&key);
+        self.gone();
     }
 
     /// Run a block, or one instruction on the interpreter where a block
@@ -886,7 +931,7 @@ impl<B: JitBus> Jit<B> {
     /// would: at the first instruction to end at or past it.
     pub fn step(&mut self, cpu: &mut Cpu, bus: &mut B, limit: u64) {
         match self.ready(cpu, bus, limit) {
-            Some((key, entry)) => self.run(key, entry, cpu, bus, limit),
+            Some(entry) => self.run(entry, cpu, bus, limit),
             None => {
                 self.stats.interpreted += 1;
                 interpret(cpu, bus);
@@ -895,7 +940,7 @@ impl<B: JitBus> Jit<B> {
     }
 
     /// The block to run next, compiled if it must be; `None` to interpret.
-    fn ready(&mut self, cpu: &mut Cpu, bus: &mut B, limit: u64) -> Option<(u64, Entry)> {
+    fn ready(&mut self, cpu: &mut Cpu, bus: &mut B, limit: u64) -> Option<Entry> {
         self.stats.in_slot += cpu.delay.slot as u64;
         if cpu.delay.slot || cpu.cycles >= limit || cpu.cop0.sr & (sr::ISC | sr::KUC) != 0 || cpu.pc & 3 != 0 {
             return None;
@@ -910,17 +955,13 @@ impl<B: JitBus> Jit<B> {
         // A block whose first word has changed is compiled again here, so
         // a block always runs at least its first instruction.
         match self.blocks.get(&key) {
-            Some(b) if Some(b.sites[0].word) == word_at(bus, cpu.pc) => return Some((key, b.entry)),
-            Some(_) => {
-                self.stats.stale += 1;
-                self.blocks.remove(&key);
-            }
+            Some(b) if Some(b.sites[0].word) == word_at(bus, cpu.pc) => return Some(b.entry),
+            Some(_) => self.remove(key),
             None => {}
         }
         let mut compiled = compile(&mut self.mem, bus, cpu.pc, cpu.load.0 as u32, &self.watch);
         if compiled.as_ref().is_err_and(|e| e == "full") {
-            self.blocks.clear();
-            self.mem.clear();
+            self.clear();
             compiled = compile(&mut self.mem, bus, cpu.pc, cpu.load.0 as u32, &self.watch);
         }
         let Some(block) = compiled.expect("a block compiles") else {
@@ -930,13 +971,13 @@ impl<B: JitBus> Jit<B> {
         self.stats.compiled += 1;
         let entry = block.entry;
         self.blocks.insert(key, block);
-        Some((key, entry))
+        Some(entry)
     }
 
-    fn run(&mut self, key: u64, entry: Entry, cpu: &mut Cpu, bus: &mut B, limit: u64) {
-        self.stats.blocks_run += 1;
+    fn run(&mut self, entry: Entry, cpu: &mut Cpu, bus: &mut B, limit: u64) {
         let left = limit.saturating_sub(cpu.cycles).min(bus.cycles_to_catch_up() as u64).min(i32::MAX as u64 / 2) as i32;
         let (ram, scratchpad) = bus.memory();
+        let icache = bus.icache();
         let mut ctx = Ctx::<B> {
             left,
             base: left,
@@ -944,17 +985,19 @@ impl<B: JitBus> Jit<B> {
             dma_idle: 0,
             rom_fetch: 0,
             temps: [0; 6],
+            cache_on: 0,
+            generation: self.generation,
+            entered: 0,
             ram,
             scratchpad,
+            icache,
             waits: 0,
             waits_at: 0,
-            stale: false,
+            stale: None,
             limit,
             cpu,
             bus,
             blocks: &self.blocks,
-            key,
-            linked: 0,
         };
         // SAFETY: the block was compiled for this bus type, and the CPU and
         // bus behind the context aren't touched otherwise until it returns.
@@ -964,11 +1007,10 @@ impl<B: JitBus> Jit<B> {
             entry(ctx.cpu as *mut u8, &mut ctx as *mut Ctx<B> as *mut u8);
             ctx.settle();
         }
-        self.stats.blocks_run += ctx.linked;
-        self.stats.linked += ctx.linked;
-        if ctx.stale {
-            self.stats.stale += 1;
-            self.blocks.remove(&ctx.key);
+        self.stats.blocks_run += ctx.entered as u64;
+        self.stats.linked += ctx.entered as u64 - 1;
+        if let Some(key) = ctx.stale {
+            self.remove(key);
         }
     }
 }

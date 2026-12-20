@@ -30,11 +30,20 @@ const RAM_READ: u32 = 4;
 const RAM_WRITE: u32 = 8;
 
 #[derive(Clone, PartialEq, Debug)]
+#[repr(C)]
 struct Line {
     tag: u32,
     valid: u8,
     data: [u32; 4],
 }
+
+const _: () = {
+    let l = tessera_jit::mips::CACHE_LINE;
+    assert!(size_of::<Line>() == l.size as usize);
+    assert!(std::mem::offset_of!(Line, tag) == l.tag as usize);
+    assert!(std::mem::offset_of!(Line, valid) == l.valid as usize);
+    assert!(std::mem::offset_of!(Line, data) == l.data as usize);
+};
 
 #[derive(Clone, PartialEq, Debug)]
 struct Bus {
@@ -271,11 +280,11 @@ impl JitBus for Bus {
     fn rom_fetch_cycles(&self) -> u32 {
         self.rom_fetch
     }
-    fn cache_holds(&self, addr: u32, words: &[u32]) -> bool {
-        let line = &self.icache[(addr >> 4 & 0xFF) as usize];
-        let first = (addr >> 2 & 3) as usize;
-        line.tag == physical(addr) >> 12
-            && words.iter().enumerate().all(|(i, &w)| line.valid & 1 << (first + i) != 0 && line.data[first + i] == w)
+    fn cache_on(&self) -> bool {
+        true
+    }
+    fn icache(&mut self) -> *mut u8 {
+        self.icache.as_mut_ptr() as *mut u8
     }
 
     const RAM_READ: u32 = RAM_READ;

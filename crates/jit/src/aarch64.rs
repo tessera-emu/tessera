@@ -284,10 +284,53 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                     a64!(a; cbnz w0, =>l);
                 }
             }
-            Op::Chain { f, arg } => {
+            Op::Test { size, ptr, offset, mask, cond, value, to } => {
+                if !ptr.is_multiple_of(8) || ptr >= 8 << 12 {
+                    return Err(format!("pointer offset {ptr} out of reach"));
+                }
+                a64!(a; ldr x11, [x20, ptr]);
+                match size {
+                    4 if offset.is_multiple_of(4) && offset < 4 << 12 => a64!(a; ldr w9, [x11, offset]),
+                    1 if offset < 1 << 12 => a64!(a; ldrb w9, [x11, offset]),
+                    4 => {
+                        imm(&mut a, 12, offset);
+                        a64!(a; ldr w9, [x11, x12]);
+                    }
+                    1 => {
+                        imm(&mut a, 12, offset);
+                        a64!(a; ldrb w9, [x11, x12]);
+                    }
+                    _ => return Err(format!("no {size}-byte tests")),
+                }
+                if mask != u32::MAX {
+                    if mask != 0 && mask & mask.wrapping_add(1) == 0 {
+                        a64!(a; and w9, w9, mask);
+                    } else {
+                        imm(&mut a, 13, mask);
+                        a64!(a; and w9, w9, w13);
+                    }
+                }
+                if value < 1 << 12 {
+                    a64!(a; cmp w9, value);
+                } else {
+                    imm(&mut a, W10, value);
+                    a64!(a; cmp w9, w10);
+                }
+                jump_if(&mut a, cond, labels[to.0 as usize]);
+            }
+            Op::Chain { f, cell, key, byte: at, generation } => {
                 // Blocks share the entry's frame: the body is entered with
                 // the stack as it is here.
-                call(&mut a, f as usize, arg);
+                let ((kb, ko), (gb, go), bo) = (place(key)?, place(generation)?, byte(at.0)?);
+                imm64(&mut a, 11, cell as u64);
+                a64!(a
+                    ; ldr w9, [X(kb), ko] ; ldr w10, [x11] ; cmp w9, w10 ; b.ne >ask
+                    ; ldrb w9, [x19, bo] ; ldr w10, [x11, 4] ; cmp w9, w10 ; b.ne >ask
+                    ; ldr w9, [X(gb), go] ; ldr w10, [x11, 8] ; cmp w9, w10 ; b.ne >ask
+                    ; ldr x16, [x11, 16] ; br x16
+                    ; ask:
+                );
+                call(&mut a, f as usize, cell);
                 a64!(a; cbz x0, >no ; br x0 ; no:);
             }
             Op::Return => a64!(a

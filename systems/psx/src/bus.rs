@@ -57,13 +57,23 @@ const MEM_CONTROL_RESET: [u32; 9] = [
 ];
 
 /// One line of the instruction cache: four words, a tag (the physical
-/// address above the 4 KB the cache covers) and a valid bit per word.
+/// address above the 4 KB the cache covers) and a valid bit per word. Laid
+/// out as the recompiler's blocks read it.
 #[derive(Debug, Clone, Copy, Default)]
+#[repr(C)]
 struct CacheLine {
     tag: u32,
     valid: u8,
     data: [u32; 4],
 }
+
+const _: () = {
+    let l = tessera_jit::mips::CACHE_LINE;
+    assert!(size_of::<CacheLine>() == l.size as usize);
+    assert!(std::mem::offset_of!(CacheLine, tag) == l.tag as usize);
+    assert!(std::mem::offset_of!(CacheLine, valid) == l.valid as usize);
+    assert!(std::mem::offset_of!(CacheLine, data) == l.data as usize);
+};
 
 /// Cache control (0xFFFE0130) bits.
 mod cache {
@@ -1374,14 +1384,11 @@ impl tessera_jit::mips::JitBus for Bus {
     fn rom_fetch_cycles(&self) -> u32 {
         self.bios_read[2]
     }
-    fn cache_holds(&self, addr: u32, words: &[u32]) -> bool {
-        if self.cache_control & cache::ENABLE == 0 {
-            return false;
-        }
-        let line = &self.icache[(addr >> 4 & 0xFF) as usize];
-        let first = (addr >> 2 & 3) as usize;
-        line.tag == physical(addr) >> 12
-            && words.iter().enumerate().all(|(i, &w)| line.valid & 1 << (first + i) != 0 && line.data[first + i] == w)
+    fn cache_on(&self) -> bool {
+        self.cache_control & cache::ENABLE != 0
+    }
+    fn icache(&mut self) -> *mut u8 {
+        self.icache.as_mut_ptr() as *mut u8
     }
 
     const RAM_READ: u32 = RAM_READ;

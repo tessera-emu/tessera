@@ -72,9 +72,28 @@ pub struct Label(pub u32);
 pub type Helper = unsafe extern "C" fn(*mut u8, usize) -> u32;
 
 /// A host function that finds where a block goes on: given the context and
-/// the call's argument, the address of another block's body (past its
-/// entry), or 0.
+/// the [`ChainCell`] of the [`Op::Chain`] calling it, the address of another
+/// block's body (past its entry), or 0. It may fill the cell in.
 pub type Linker = unsafe extern "C" fn(*mut u8, usize) -> usize;
+
+/// Where an [`Op::Chain`] last went on to, for it to go there again without
+/// calling its linker: while the state's `key` slot and `byte` match, and
+/// the context's generation does (the front end changes it when a block
+/// goes, which ends every cell). The linker fills it in.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct ChainCell {
+    pub key: u32,
+    pub byte: u32,
+    pub generation: u32,
+    pub to: usize,
+}
+
+impl ChainCell {
+    /// A cell that matches nothing until it's filled in: no generation is
+    /// `u32::MAX`.
+    pub const EMPTY: Self = Self { key: 0, byte: 0, generation: u32::MAX, to: 0 };
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
@@ -105,9 +124,15 @@ pub enum Op {
     /// Call `f(context, arg)`, then jump to `to` when its result is 0
     /// (`when_zero`) or isn't.
     Call { f: Helper, arg: usize, to: Label, when_zero: bool },
-    /// Call `f(context, arg)`; if it gives an address, go on there, in
-    /// another block with the same state and context. If not, go on.
-    Chain { f: Linker, arg: usize },
+    /// Jump to `to` when `(memory[offset] & mask) cond value`, `size` bytes
+    /// (1 or 4) read without sign, where memory is the host pointer at `ptr`
+    /// in the context.
+    Test { size: u8, ptr: u32, offset: u32, mask: u32, cond: Cond, value: u32, to: Label },
+    /// Go on in another block, with the same state and context: where
+    /// `cell` (a [`ChainCell`]) says, if it matches the state's `key` slot
+    /// and `byte` and the context's `generation`; else where `f(context,
+    /// cell)` says, if it gives an address. If neither, go on.
+    Chain { f: Linker, cell: usize, key: Slot, byte: Byte, generation: Slot },
     /// Leave the block.
     Return,
 }

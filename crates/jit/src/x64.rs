@@ -231,13 +231,42 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                     x64!(a; jnz =>l);
                 }
             }
-            Op::Chain { f, arg } => {
-                #[cfg(windows)]
-                x64!(a; mov rcx, rbx ; mov rdx, QWORD arg as i64);
-                #[cfg(not(windows))]
-                x64!(a; mov rdi, rbx ; mov rsi, QWORD arg as i64);
+            Op::Test { size, ptr, offset, mask, cond, value, to } => {
+                let o = offset as i32;
+                x64!(a; mov rcx, [rbx + ptr as i32]);
+                match size {
+                    1 => x64!(a; movzx eax, BYTE [rcx + o]),
+                    4 => x64!(a; mov eax, [rcx + o]),
+                    _ => return Err(format!("no {size}-byte tests")),
+                }
+                if mask != u32::MAX {
+                    x64!(a; and eax, mask as i32);
+                }
+                x64!(a; cmp eax, value as i32);
+                jump_if(&mut a, cond, labels[to.0 as usize]);
+            }
+            Op::Chain { f, cell, key, byte, generation } => {
                 // Blocks share the entry's frame: the body is entered with
                 // the stack as it is here.
+                let ((kb, ko), (gb, go)) = (place(key), place(generation));
+                x64!(a
+                    ; mov rcx, QWORD cell as i64
+                    ; mov eax, [Rq(kb) + ko]
+                    ; cmp eax, [rcx]
+                    ; jne >ask
+                    ; movzx eax, BYTE [r12 + byte.0 as i32]
+                    ; cmp eax, [rcx + 4]
+                    ; jne >ask
+                    ; mov eax, [Rq(gb) + go]
+                    ; cmp eax, [rcx + 8]
+                    ; jne >ask
+                    ; jmp QWORD [rcx + 16]
+                    ; ask:
+                );
+                #[cfg(windows)]
+                x64!(a; mov rdx, rcx ; mov rcx, rbx);
+                #[cfg(not(windows))]
+                x64!(a; mov rdi, rbx ; mov rsi, rcx);
                 x64!(a; mov rax, QWORD f as usize as i64 ; call rax ; test rax, rax ; jz >no ; jmp rax ; no:);
             }
             Op::Return => x64!(a; add rsp, 40 ; pop r12 ; pop rbx ; ret),

@@ -521,7 +521,8 @@ a JIT four times the interpreter's speed about 1.9 times.
 - [x] Inline RAM accesses, block linking
 - [x] The BIOS ROM compiled
 - [x] Profile and power on the Retroid
-- [ ] Going between blocks inline: cache checks, jumps, the countdown
+- [x] Going between blocks inline: cache checks, jumps
+- [ ] Stopping cheaper: `must_stop` and `settle` after the interpreter
 - [ ] GTE, multiply and divide compiled
 - [ ] Guest registers in host registers
 - [x] A setting to turn it off (2026-12-19): `recompiler`, on by default,
@@ -728,6 +729,34 @@ So the order for the rest of the step: going between blocks inline
 (the cache check, the jump to the next block, the countdown's checks
 without a call), then GTE, multiply and divide compiled. `display`
 converting only a new picture is a small separate win.
+
+**Going between blocks inline (2026-12-19).** Each line's cache check is
+now compiled into the block: whether the cache is on (kept in the
+context, set again after every call into the bus), the line's tag, its
+valid bits and its words, read straight from the bus's lines, which are
+`#[repr(C)]` with the layout the recompiler checks at compile time. And
+each block keeps a cell of where it last went on to, with the PC and
+load delay it went on at and a count of blocks gone; while all three
+match, it jumps there without a call, and else asks `link`, which fills
+the cell in. Removing a block, or all of them, changes the count, so no
+cell leads to code that's gone. Lockstep against the interpreter: the
+same on all eight games for 1,800 frames, on the desktop and the
+Retroid, with the same counts on both; 20,000 random programs; the
+ps1-tests.
+
+| Retroid, 3,600 frames | Before | Inline | |
+|---|---|---|---|
+| 007 The World Is Not Enough | 286 fps | 326 fps | +14% |
+| Spyro the Dragon | 164 fps | 175 fps | +7% |
+| Armored Core (USA v1.1) | 228 fps | 252 fps | +11% |
+
+On the desktop Spyro went from 361 to 398 fps. Compiled code is now 17%
+of Spyro's run and 30% of 007's, `link` and `check` have left the
+profile, and `must_stop` and `settle` take 12% of Spyro's and 7% of
+007's: they run after every instruction a block hands the interpreter,
+and when the countdown runs out. Spyro's gain is smallest because most
+of its time between blocks was those, for its GTE, multiply and divide.
+Compiling those is the larger win, and takes most of the calls with it.
 
 **Done when:** the table at the top is answered.
 
