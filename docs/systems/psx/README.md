@@ -84,6 +84,7 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 | Setting | What it does |
 |---|---|
 | Start the pad in analog (`analog`, off) | The DualShock's sticks are on from the start, as if Analog were pressed. A few early games want a digital pad |
+| Recompiler (`recompiler`, on) | The game's code runs compiled for the device's processor (x86-64 or ARM64), with the same results as an instruction at a time, which off does. It can change while a game runs |
 
 ## The DualShock
 

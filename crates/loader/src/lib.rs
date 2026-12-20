@@ -75,7 +75,7 @@ impl SystemKind {
     pub fn settings(self) -> &'static [tessera_core::SettingDef] {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).settings(),
-            SystemKind::PlayStation => &[],
+            SystemKind::PlayStation => tessera_psx::system::SETTINGS,
         }
     }
 

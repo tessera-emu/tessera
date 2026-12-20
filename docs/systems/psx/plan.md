@@ -512,8 +512,8 @@ a JIT four times the interpreter's speed about 1.9 times.
 - x86-64 first, checked in lockstep on desktop; then ARM64 for the Retroid.
 
 - [x] The MIPS front end and the IR; x86-64 lowering; the block cache
-  (`crates/jit/src/{ir,mips,x64}.rs`). On by `TESSERA_PSX_JIT` for now,
-  in the app, `headless`, `psx_picture` and the ps1-tests
+  (`crates/jit/src/{ir,mips,x64}.rs`). In `psx_picture` and the
+  ps1-tests, on by `TESSERA_PSX_JIT`
 - [x] Lockstep against the interpreter, random blocks and real games:
   `crates/jit/tests/mips_lockstep.rs` (200 random programs in CI,
   `TESSERA_JIT_SEEDS` for more) and the `psx_lockstep` example
@@ -521,7 +521,13 @@ a JIT four times the interpreter's speed about 1.9 times.
 - [x] Inline RAM accesses, block linking
 - [x] The BIOS ROM compiled
 - [ ] Guest registers in host registers
-- [ ] A setting to turn it off
+- [x] A setting to turn it off (2026-12-19): `recompiler`, on by default,
+  in the app and `headless` (`--setting recompiler=false` for the
+  interpreter). It can change while a game runs, since the machine is the
+  same either way; the diagnostics say which CPU runs. The PlayStation's
+  options are on its settings page now, `analog` too, which the page
+  never showed; with them it gets the shader rows other systems have.
+  Turned off and on while Rayman ran on the Retroid, without a stall
 
 **First version (2026-12-19): identical, not yet faster.** Six games
 (Spyro, 007 The World Is Not Enough, Armored Core, Gran Turismo, Final

@@ -24,6 +24,24 @@ const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
 const STATE_VERSION: u16 = 11;
 
+/// The PlayStation's options, for its settings page.
+pub const SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "analog",
+        label: "Start the pad in analog",
+        description: "The sticks are on from the start, as if Analog were pressed. A few early games want a digital pad.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+    SettingDef {
+        key: "recompiler",
+        label: "Recompiler",
+        description: "Run the game's code compiled for this device's processor: faster, with the same results. Off runs it an instruction at a time, which is slower.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+];
+
 /// How long the lid stays open when the player changes discs: a second.
 const LID_OPEN_FRAMES: u32 = 60;
 
@@ -45,6 +63,8 @@ pub struct PlayStation {
     card: Option<Vec<u8>>,
     /// The pad starts analog (the `analog` setting).
     analog: bool,
+    /// The CPU runs on the recompiler (the `recompiler` setting).
+    recompiler: bool,
     machine: Option<Psx>,
     fb: Framebuffer,
     /// New pictures the game has shown ([`System::game_frames`]).
@@ -74,6 +94,7 @@ impl PlayStation {
             region,
             card: None,
             analog: false,
+            recompiler: true,
             machine: None,
             fb: Framebuffer::new(320, 240),
             pictures: 0,
@@ -97,11 +118,9 @@ impl PlayStation {
     /// Start the machine: the disc goes in, the card in its slot.
     fn start(&mut self) {
         let Ok(mut psx) = Psx::new(self.bios()) else { return };
-        // For now the recompiler is tried by asking for it; a setting
-        // replaces this once it passes (docs/systems/psx/plan.md, step 6).
-        if std::env::var_os("TESSERA_PSX_JIT").is_some() {
-            let _ = psx.use_recompiler(true);
-        }
+        // Where there's no recompiler for the processor, the interpreter
+        // runs.
+        let _ = psx.use_recompiler(self.recompiler);
         psx.bus.cdrom.insert(self.discs[self.current].take());
         psx.bus.sio.insert_card(0, self.card.as_deref());
         psx.bus.sio.analog = self.analog;
@@ -331,19 +350,22 @@ impl System for PlayStation {
     }
 
     fn settings(&self) -> &'static [SettingDef] {
-        &[SettingDef {
-            key: "analog",
-            label: "Start the pad in analog",
-            description: "The sticks are on from the start, as if Analog were pressed. A few early games want a digital pad.",
-            kind: SettingKind::Toggle,
-            default: "false",
-        }]
+        SETTINGS
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
             "analog" => {
                 self.analog = value == "true";
+                Ok(())
+            }
+            // The machine is the same either way, so it can change while
+            // the game runs.
+            "recompiler" => {
+                self.recompiler = value == "true";
+                if let Some(psx) = &mut self.machine {
+                    let _ = psx.use_recompiler(self.recompiler);
+                }
                 Ok(())
             }
             _ => Err(format!("unknown setting {key:?}")),
@@ -371,7 +393,10 @@ impl System for PlayStation {
 
     fn diagnostics(&self) -> Vec<String> {
         let mut lines = match &self.machine {
-            Some(psx) => vec![format!("pc {:08x}", psx.cpu.pc)],
+            Some(psx) => vec![
+                format!("pc {:08x}", psx.cpu.pc),
+                if psx.jit.is_some() { "CPU: recompiler".into() } else { "CPU: interpreter".into() },
+            ],
             None => vec!["not started".into()],
         };
         if self.bios.iter().all(Option::is_none) {
