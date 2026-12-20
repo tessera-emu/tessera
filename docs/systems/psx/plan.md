@@ -955,7 +955,7 @@ picture.
 - It costs the CPU what it does now (games run at 400 fps on the Retroid
   with the software renderer); what it adds is the resolution, and later
   PGXP and true color.
-- The system's own setting picks software or 1× to 4×. The app asks the
+- The system's own setting picks software or 1× to 9×. The app asks the
   system for its list (`System::hardware_video`) and the loader for the
   system's renderer, so neither the core nor the app knows about the PS1.
 
@@ -1015,6 +1015,16 @@ stay within what its native pixels can sample: its corners' range, and the
 values at the corners of its box less the right and bottom edges (which
 the PS1 never draws). Rayman's demo (from frame 12,000, with no input) is
 the frame to look at.
+
+Up to 9× (2026-12-20): the setting goes on to 9×, the key steps named by
+the screen most games' 240 lines fill: 3× (720p), 5× (1080p), 6× (1440p),
+9× (4K). A GPU whose largest texture can't hold
+VRAM at the scale asked (1024 × 9 = 9,216 wide) draws at the largest that
+fits. 5×, 6× and 9× match the software GPU's VRAM at the corners in
+Tenchu over 1,800 frames, and 9× in Crash and Rayman; the desktop runs 9×
+at three times full speed. The Retroid's screen is 1080p, but its GPU
+holds 5× just short of full speed (98% on Judge Dredd's menu, against
+100% with no late frames at 4×), so 4× stays its best.
 
 Lines through the BIOS intros (2026-12-20): both BIOSes draw their intros
 in 480i, where the GPU leaves out the field the TV shows, so the two

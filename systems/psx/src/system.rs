@@ -51,8 +51,19 @@ pub const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "resolution",
         label: "Resolution",
-        description: "Draw the picture on the GPU at a multiple of the PlayStation's resolution: sharper 3D, the same game. Software draws it on the processor, as the console did.",
-        kind: SettingKind::Choice(&[("software", "Software"), ("1", "1×"), ("2", "2×"), ("3", "3×"), ("4", "4×")]),
+        description: "Draw the picture on the GPU at a multiple of the PlayStation's resolution: sharper 3D, the same game. The screen sizes are where most games' 240 lines fill that screen. Software draws it on the processor, as the console did.",
+        kind: SettingKind::Choice(&[
+            ("software", "Software"),
+            ("1", "1×"),
+            ("2", "2×"),
+            ("3", "3× (720p)"),
+            ("4", "4×"),
+            ("5", "5× (1080p)"),
+            ("6", "6× (1440p)"),
+            ("7", "7×"),
+            ("8", "8×"),
+            ("9", "9× (4K)"),
+        ]),
         default: "software",
     },
     SettingDef {
@@ -473,7 +484,7 @@ impl System for PlayStation {
                 Ok(())
             }
             "resolution" => {
-                let scale = if value == "software" { 0 } else { value.parse::<u32>().map_err(|_| format!("resolution {value:?}"))?.clamp(1, 4) };
+                let scale = if value == "software" { 0 } else { value.parse::<u32>().map_err(|_| format!("resolution {value:?}"))?.clamp(1, 9) };
                 if scale != self.resolution {
                     self.resolution = scale;
                     self.record();

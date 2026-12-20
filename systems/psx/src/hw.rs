@@ -341,9 +341,15 @@ impl tessera_gpu::HardwareRenderer for Renderer {
 }
 
 impl Renderer {
-    /// A renderer at `scale` times the PS1's resolution (1 to 8).
+    /// The scale to draw at for `scale` (1 to 9): at most what fits the
+    /// GPU's largest texture, VRAM being 1024 wide times the scale.
+    fn fit(device: &wgpu::Device, scale: u32) -> u32 {
+        scale.clamp(1, (device.limits().max_texture_dimension_2d / 1024).clamp(1, 9))
+    }
+
+    /// A renderer at `scale` times the PS1's resolution (1 to 9).
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, scale: u32) -> Self {
-        let scale = scale.clamp(1, 8);
+        let scale = Self::fit(device, scale);
         let texture = |label, format, (w, h): (u32, u32), usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -527,12 +533,12 @@ impl Renderer {
         })
     }
 
-    /// Draw at `scale` (1 to 8) from now on: new textures, the same
+    /// Draw at `scale` (1 to 9) from now on: new textures, the same
     /// pipelines (compiling them again took most of a second on the
     /// Retroid, long enough for a held key to repeat), and VRAM filled
     /// again from the software GPU's.
     pub fn rescale(&mut self, scale: u32) {
-        let scale = scale.clamp(1, 8);
+        let scale = Self::fit(&self.device, scale);
         if scale == self.scale {
             return;
         }
