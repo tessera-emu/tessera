@@ -7104,8 +7104,12 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     if std::mem::take(&mut st.skin_needs_picture) {
         pass.new_picture();
     }
+    // A system drawing on the GPU (its setting) leaves its picture there.
+    let id = session.info().id;
+    let hw = pass.hardware(id, session.hardware_video());
     if let Some(p) = pass.draw(
         session.framebuffer(),
+        hw.as_ref(),
         (size.width, size.height),
         st.crt,
         st.config.video.scaling,

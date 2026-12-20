@@ -286,6 +286,12 @@ impl Session {
         self.system.as_ref()
     }
 
+    /// What the system's frames left for its hardware renderer
+    /// ([`System::hardware_video`]); it changes nothing in the game.
+    pub fn hardware_video(&mut self) -> Option<&mut dyn std::any::Any> {
+        self.system.hardware_video()
+    }
+
     /// Frames emulated so far: the frame rate is how fast this grows.
     pub fn frames_run(&self) -> u64 {
         self.frames_run

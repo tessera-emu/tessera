@@ -300,6 +300,13 @@ timing items above are done (2026-12-19).
   - Final Fantasy VII in the app on the Retroid: one library entry for the
     three discs, "Disc 1 of 3" in the pause menu, and Disc 2 put in from
     there
+  - Two said to be among the hardest, added to the checks (2026-12-19):
+    Tenchu: Stealth Assassins (USA, 3D) and Driver 2 (USA, disc 1, 3D).
+    Driver 2 plays its intro movie as it was. Tenchu stopped black at
+    its intro movie until DICR's bit 31 was fixed (step 4). On the
+    Retroid's card too: the recompiler the same as the interpreter for
+    1,800 frames in both, and 3,600 frames at 484 fps (Tenchu) and 409
+    fps (Driver 2)
 - [x] Memory cards kept between runs (2026-12-19): Castlevania's card,
   formatted in one run (`TESSERA_CARD` in `psx_picture`), opens in the
   next as a formatted card with 15 free blocks. The app keeps the card as
@@ -344,6 +351,15 @@ timing items above are done (2026-12-19).
   (2026-12-18)
 - [x] DICR: a byte written to the enables no longer clears pending
   flags, which had stopped Blade's movie halfway through a frame
+- [x] DICR bit 31 (2026-12-19): up with the master enable and any flag
+  up, whatever the channels' enables, as Mednafen and DuckStation have
+  it (psx-spx's "flags AND enables" isn't it). The enables decide only
+  whether a transfer's end raises its flag. Tenchu: Stealth Assassins
+  had stopped black at its intro movie: its startup turns the enables
+  off with flags still up, and when it enabled the CD-ROM channel again
+  the old flag raised the interrupt, its handler marked a stream sector
+  read that never came, and the movie decoder got a file table. Its
+  intro plays now; Quake II and Army Men's pictures are unchanged
 
 **Done when:** intros play in sync, and music and effects sound right by ear.
 
@@ -528,7 +544,7 @@ a JIT four times the interpreter's speed about 1.9 times.
   cache turns on or off
 - [x] No second fetch for instructions blocks hand the interpreter
 - [x] Waiting loops skipped, exactly: polling a register until it changes
-- [ ] GTE compiled, once measured in play
+- [x] GTE measured in play (2026-12-19): too little to compile yet
 - [ ] Guest registers in host registers
 - [x] A setting to turn it off (2026-12-19): `recompiler`, on by default,
   in the app and `headless` (`--setting recompiler=false` for the
@@ -892,17 +908,89 @@ transfer, which isn't skipped, and Spyro's reads of timer 1 change with
 time. Skipping beside a linked list would need the list's progress, and
 the CPU's turns between its nodes, worked out ahead.
 
+**The GTE measured in play (2026-12-19).** The recompiler hands GTE
+instructions to the interpreter. Timed there with the CPU's time-stamp
+counter, over 3,600 frames from the BIOS on (commands, register moves,
+and LWC2/SWC2 together, as a share of all the time):
+
+| Game | GTE instructions | Their time | Inside the commands |
+|---|---|---|---|
+| Crash Bandicoot | 26 million | 6.1% | 1.4% |
+| Spyro the Dragon | 31 million | 5.6% | 1.1% |
+| Ape Escape | 13 million | 3.3% | 0.3% |
+| Gran Turismo (its intro and menus) | 21 million | 2.8% | 0.0% |
+| Driver 2, Tenchu, Final Fantasy VII | 0.4 to 2.9 million | under 1% | 0.0% |
+
+Compiled, the commands would still do their arithmetic, so at most about
+5% would come back, in the busiest 3D game. Not worth a second code path
+for both CPUs yet. The rest of what's handed over (about half of all
+the time, cache misses included) is mostly the hardware behind it: loads and stores
+to I/O (drawing behind writes to the GPU, the CD-ROM, sound) and cache
+misses that run the events due. That's for the hardware renderer and
+the parts themselves, not the recompiler.
+
 
 **Done when:** the table at the top is answered.
 
 ### 7. Hardware renderer
-- [ ] Drawing on the GPU with wgpu at 1x to 4x resolution, the picture handed
-  to `GamePass` without a copy through the CPU
-- [ ] VRAM read back for save states, screenshots and games that read it
+How (decided 2026-12-19): **the software GPU stays the machine**, and the
+hardware renderer draws the same things again, on the GPU, for the
+picture.
+- The software GPU's VRAM is still what the CPU, DMA, save states and
+  rewind see, and its drawing time is still the timing. With the hardware
+  renderer on, it also records what it draws: each triangle as it
+  rasterizes it (vertices with the offset applied, colors, texture
+  coordinates, and the state that colors it), each rectangle and line,
+  and for fills, uploads and copies the pixels they left.
+- The renderer (`systems/psx/src/hw.rs`, wgpu from `tessera-gpu`) replays
+  that list each frame into its own VRAM, a texture at N×, and takes the
+  picture from there, handed to `GamePass` as a texture.
+- Nothing is read back from the GPU, which stalls (mobile GPUs worst). A
+  game reading VRAM reads the software copy; save states, rewind and
+  determinism don't depend on the GPU. A state load, a reset or turning
+  the renderer on fills its VRAM from the software one. What an upload
+  puts in is at 1× (pixels repeated); copies keep the detail.
+- It costs the CPU what it does now (games run at 400 fps on the Retroid
+  with the software renderer); what it adds is the resolution, and later
+  PGXP and true color.
+- The system's own setting picks software or 1× to 4×. The app asks the
+  system for its list (`System::hardware_video`) and the loader for the
+  system's renderer, so neither the core nor the app knows about the PS1.
+
+- [x] The list recorded by the software GPU (`draws.rs`)
+- [x] Replayed at 1×: fills, uploads and copies; triangles and rectangles
+  flat, shaded and textured (4-, 8- and 15-bit, CLUTs, texture windows);
+  semi-transparency, the mask bit, dithering; lines; 480i (`hw.rs`)
+- [x] A headless check: the GPU's VRAM against the software one, on the GPU
+  tests and game frames (`psx_hw_check`)
+- [x] In the app: the `resolution` setting, and `GamePass` drawing from the
+  renderer's texture; 24-bit movies drawn by its display pass
+- [ ] 2× to 4× work (geometry and textures); dithering still per PS1 pixel,
+  to scale, or off (true color)
 - [ ] Optional: PGXP, which steadies the PS1's wobbly polygons
 
 **Done when:** it matches the software renderer closely at 1x on the GPU tests,
 and the 20 games look right at 4x.
+
+### First results (2026-12-19)
+
+At 1×, VRAM after every 100th frame matches the software GPU's halfword for
+halfword: in 10 of the 12 ps1-tests GPU programs over 200 frames, and in 9
+games over 1,500 to 1,800 frames (Spyro, Crash, Tenchu, Final Fantasy VII,
+Gran Turismo, Driver 2, Castlevania, Ape Escape, Rayman). The two programs
+that differ do so for known reasons:
+
+- clut-cache: the software GPU keeps the PS1's stale CLUT cache; the
+  renderer reads the CLUT as it is. Hardware renderers elsewhere do the same.
+- gp0-e1: one triangle a step darker in places; still to look at.
+
+Getting there took one fix: a color is kept as c/31 in 8 bits, and blending
+B/2 + F/2 leaves halves, so it's read back as `floor(c * 31 + 0.25)`, which
+cuts the half off as the PS1 does (rounding had made some a step brighter).
+
+In the app, 4× runs at full speed on the desktop (GTX 1070) and on the
+Retroid: Tenchu at 59.3 fps, 9.2 ms a frame. Loading a state starts the
+renderer over from the state's VRAM.
 
 ### 8. Compatibility
 - [ ] The list grown from 20 to 50 games, NTSC and PAL

@@ -17,6 +17,8 @@
 
 use tessera_core::Framebuffer;
 
+use crate::draws::{DisplayInfo, Draw, DrawState, Recording, TextureState};
+
 pub const VRAM_WIDTH: usize = 1024;
 pub const VRAM_HEIGHT: usize = 512;
 
@@ -55,6 +57,9 @@ struct Texture {
     page_x: usize,
     page_y: usize,
     depth: u32,
+    /// The palette's start, in halfwords.
+    clut_x: usize,
+    clut_y: usize,
 }
 
 /// A transfer of pixels in progress: through GP0 into VRAM, or out of it
@@ -160,6 +165,9 @@ pub struct Gpu {
     /// The field the TV shows, which drawing in 480i leaves alone (see
     /// [`Gpu::skips`]). Set by the bus.
     pub field: bool,
+    /// What's drawn, while a hardware renderer wants it (`draws.rs`). Not
+    /// in save states: loading one starts the list over from all of VRAM.
+    pub recording: Option<Recording>,
 }
 
 /// What drawing takes on the v2 GPU, in hundredths of a CPU cycle (psx-spx's
@@ -219,6 +227,7 @@ impl Gpu {
             tex_lines: Box::new([[0; 4]; 256]),
             misses: 0,
             field: false,
+            recording: None,
         };
         gpu.gp1(0);
         gpu
@@ -415,6 +424,26 @@ impl Gpu {
         }
     }
 
+    /// What [`Gpu::display`] shows, described for the hardware renderer.
+    pub fn display_info(&self) -> DisplayInfo {
+        let m = self.display_mode;
+        let width = if m & 1 << 6 != 0 { 368 } else { [256, 320, 512, 640][m as usize & 3] };
+        let (first, last) = if m & 1 << 3 != 0 { (20, 308) } else { (16, 256) };
+        let lines = if m & 0x24 == 0x24 { 2 } else { 1 };
+        DisplayInfo {
+            width,
+            height: (last - first) * lines,
+            x: self.display_x,
+            y: self.display_y,
+            first,
+            top: self.v_range & 0x3FF,
+            bottom: self.v_range >> 10 & 0x3FF,
+            lines,
+            deep: m & 1 << 4 != 0,
+            disabled: self.display_disabled,
+        }
+    }
+
     // --- GP1 ---------------------------------------------------------------
 
     pub fn gp1(&mut self, value: u32) {
@@ -466,6 +495,7 @@ impl Gpu {
 
     pub fn gp0(&mut self, word: u32) {
         if let Some(t) = &mut self.upload {
+            let rect = (t.x, t.y, t.w, t.h);
             // 0.62 cycles a pixel and 1 a row: `dma/chopping`'s uploads in
             // big blocks on hardware (psx-spx's 0.87 is with blocks of 16,
             // the DMA's own speed). The last 16 words wait in the FIFO
@@ -484,6 +514,9 @@ impl Gpu {
             }
             self.busy += time;
             self.last = self.busy.min(16 * 124);
+            if self.upload.is_none() {
+                self.record_pixels(rect);
+            }
             return;
         }
         self.command.push(word);
@@ -611,6 +644,7 @@ impl Gpu {
             }
         }
         self.charge(time);
+        self.record_pixels((x0, y0, w, h));
     }
 
     /// GP0(80): a rectangle of VRAM copied elsewhere in it, with the mask.
@@ -643,6 +677,62 @@ impl Gpu {
                         self.vram[dst] = p | (self.force_mask as u16) << 15;
                     }
                 }
+            }
+        }
+        self.record_pixels((to.x, to.y, from.w, from.h));
+    }
+
+    // --- Recording ---------------------------------------------------------
+
+    /// VRAM's rectangle at `(x, y, w, h)`, wrapping, recorded as it is now.
+    fn record_pixels(&mut self, (x, y, w, h): (usize, usize, usize, usize)) {
+        let Some(rec) = &mut self.recording else { return };
+        let (x, y) = (x & 0x3FF, y & 0x1FF);
+        let (w, h) = (w.min(VRAM_WIDTH), h.min(VRAM_HEIGHT));
+        // Up to four pieces, where it wraps past the right and bottom.
+        let xs = [(x, w.min(VRAM_WIDTH - x)), (0, (x + w).saturating_sub(VRAM_WIDTH))];
+        let ys = [(y, h.min(VRAM_HEIGHT - y)), (0, (y + h).saturating_sub(VRAM_HEIGHT))];
+        for &(py, ph) in &ys {
+            for &(px, pw) in &xs {
+                if pw == 0 || ph == 0 {
+                    continue;
+                }
+                let mut data = Vec::with_capacity(pw * ph);
+                for row in py..py + ph {
+                    data.extend_from_slice(&self.vram[row * VRAM_WIDTH + px..row * VRAM_WIDTH + px + pw]);
+                }
+                rec.draws.push(Draw::Pixels { x: px as u16, y: py as u16, w: pw as u16, h: ph as u16, data });
+            }
+        }
+    }
+
+    /// How `shading` and the GPU's state now draw, for the recording.
+    fn draw_state(&self, s: &Shading) -> DrawState {
+        let interlaced = self.display_mode & 0x24 == 0x24 && self.draw_mode & 1 << 10 == 0;
+        DrawState {
+            area: [self.draw_left as u16, self.draw_top as u16, self.draw_right as u16, self.draw_bottom as u16],
+            texture: s.texture.map(|t| TextureState {
+                page_x: t.page_x as u16,
+                page_y: t.page_y as u16,
+                depth: t.depth as u8,
+                clut_x: t.clut_x as u16,
+                clut_y: t.clut_y as u16,
+                window: self.texture_window,
+            }),
+            raw: s.raw,
+            semi: s.semi.map(|m| m as u8),
+            dither: s.dither,
+            force_mask: self.force_mask,
+            check_mask: self.check_mask,
+            skip: interlaced.then_some(((self.display_y + self.field as u32) & 1) as u8),
+        }
+    }
+
+    fn record(&mut self, draw: impl FnOnce(&Self) -> Draw) {
+        if self.recording.is_some() {
+            let d = draw(self);
+            if let Some(rec) = &mut self.recording {
+                rec.draws.push(d);
             }
         }
     }
@@ -738,6 +828,8 @@ impl Gpu {
             page_x: (m as usize & 0xF) * 64,
             page_y: (m as usize >> 4 & 1) * 256,
             depth: m >> 7 & 3,
+            clut_x: (clut as usize & 0x3F) * 16,
+            clut_y: clut as usize >> 6 & 0x1FF,
         }
     }
 
@@ -786,6 +878,13 @@ impl Gpu {
             a
         };
         let base = fields.map(|f| ((f(&core) as i64) << 12) + (1 << 11));
+        self.record(|g| Draw::Triangle {
+            v: [[a.x, a.y], [b.x, b.y], [cc.x, cc.y]],
+            core: [core.x, core.y],
+            base: base.map(|b| b as i32),
+            slopes: slopes.map(|(dx, dy)| [dx.clamp(i32::MIN as i64, i32::MAX as i64) as i32, dy.clamp(i32::MIN as i64, i32::MAX as i64) as i32]),
+            state: g.draw_state(&shading),
+        });
 
         let long_step = edge_step(cc.x - a.x, cc.y - a.y);
         let (upper_step, right_facing) = if b.y == a.y {
@@ -932,6 +1031,18 @@ impl Gpu {
             {
                 let color = col.map(|c| (c >> 12) as i32 & 0xFF);
                 self.pixel(px, py, color, (0, 0), shading);
+                self.record(|g| Draw::Rect {
+                    x: px,
+                    y: py,
+                    w: 1,
+                    h: 1,
+                    u: 0,
+                    v: 0,
+                    flip_x: false,
+                    flip_y: false,
+                    color: color.map(|c| c as u8),
+                    state: g.draw_state(&shading),
+                });
             }
             x += sx;
             y += sy;
@@ -981,6 +1092,18 @@ impl Gpu {
         // Flipped, a rectangle starts one texel over when u is even (as
         // Mednafen has it, and ps1-tests' texture-flip shows).
         let u0 = if flip_x { u0 | 1 } else { u0 };
+        self.record(|g| Draw::Rect {
+            x: x0,
+            y: y0,
+            w,
+            h,
+            u: u0 as u8,
+            v: v0 as u8,
+            flip_x,
+            flip_y,
+            color: color.map(|c| c as u8),
+            state: g.draw_state(&shading),
+        });
         let (x_start, x_end) = (x0.max(self.draw_left), (x0 + w).min(self.draw_right + 1));
         let (y_start, y_end) = (y0.max(self.draw_top), (y0 + h).min(self.draw_bottom + 1));
         // 50 cycles, 2 a row (8 semi-transparent and untextured) and 0.53

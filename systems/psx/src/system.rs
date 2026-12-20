@@ -6,6 +6,7 @@
 
 use crate::bus::RAM_SIZE;
 use crate::cdrom::disc_region;
+use crate::draws::{Frame, Recording};
 use crate::machine::Psx;
 use crate::sio::CARD_SIZE;
 use crate::state::Field;
@@ -40,6 +41,13 @@ pub const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Toggle,
         default: "true",
     },
+    SettingDef {
+        key: "resolution",
+        label: "Resolution",
+        description: "Draw the picture on the GPU at a multiple of the PlayStation's resolution: sharper 3D, the same game. Software draws it on the processor, as the console did.",
+        kind: SettingKind::Choice(&[("software", "Software"), ("1", "1×"), ("2", "2×"), ("3", "3×"), ("4", "4×")]),
+        default: "software",
+    },
 ];
 
 /// How long the lid stays open when the player changes discs: a second.
@@ -65,6 +73,11 @@ pub struct PlayStation {
     analog: bool,
     /// The CPU runs on the recompiler (the `recompiler` setting).
     recompiler: bool,
+    /// The hardware renderer's scale, 0 for the software picture (the
+    /// `resolution` setting).
+    resolution: u32,
+    /// What frames left for the hardware renderer.
+    video: Option<Frame>,
     machine: Option<Psx>,
     fb: Framebuffer,
     /// New pictures the game has shown ([`System::game_frames`]).
@@ -95,6 +108,8 @@ impl PlayStation {
             card: None,
             analog: false,
             recompiler: true,
+            resolution: 0,
+            video: None,
             machine: None,
             fb: Framebuffer::new(320, 240),
             pictures: 0,
@@ -125,6 +140,18 @@ impl PlayStation {
         psx.bus.sio.insert_card(0, self.card.as_deref());
         psx.bus.sio.analog = self.analog;
         self.machine = Some(psx);
+        self.record();
+    }
+
+    /// The software GPU records what it draws while the hardware renderer
+    /// is on, from all of VRAM.
+    fn record(&mut self) {
+        if let Some(psx) = &mut self.machine {
+            psx.bus.gpu.recording = (self.resolution > 0).then(|| Recording { draws: Vec::new(), full: true });
+        }
+        if self.resolution == 0 {
+            self.video = None;
+        }
     }
 }
 
@@ -186,6 +213,23 @@ impl System for PlayStation {
         &self.fb
     }
 
+    fn hardware_video(&mut self) -> Option<&mut dyn std::any::Any> {
+        let gpu = &mut self.machine.as_mut()?.bus.gpu;
+        let display = gpu.display_info();
+        let rec = gpu.recording.as_mut()?;
+        let frame = self.video.get_or_insert_with(|| Frame { recording: Recording::default(), vram: Vec::new(), display, scale: 0, wants_vram: true });
+        frame.recording.draws.append(&mut rec.draws);
+        frame.recording.full |= std::mem::take(&mut rec.full);
+        // VRAM goes along only when the renderer starts over from it.
+        frame.vram.clear();
+        if frame.recording.full || frame.wants_vram || frame.scale != self.resolution {
+            frame.vram.extend_from_slice(&gpu.vram);
+        }
+        frame.display = display;
+        frame.scale = self.resolution;
+        Some(frame)
+    }
+
     /// A TV shows every width and height at 4:3.
     fn pixel_aspect(&self) -> f32 {
         4.0 / 3.0 * self.fb.height as f32 / self.fb.width as f32
@@ -238,6 +282,11 @@ impl System for PlayStation {
             return Err(StateError::NotYet);
         };
         psx.take(r)?;
+        // The renderer starts over from the state's VRAM.
+        if let Some(rec) = &mut psx.bus.gpu.recording {
+            rec.draws.clear();
+            rec.full = true;
+        }
         // The drive gets the disc the state's had: none while its lid is
         // open.
         if let Some(d) = psx.bus.cdrom.swap_disc(None) {
@@ -365,6 +414,14 @@ impl System for PlayStation {
                 self.recompiler = value == "true";
                 if let Some(psx) = &mut self.machine {
                     let _ = psx.use_recompiler(self.recompiler);
+                }
+                Ok(())
+            }
+            "resolution" => {
+                let scale = if value == "software" { 0 } else { value.parse::<u32>().map_err(|_| format!("resolution {value:?}"))?.clamp(1, 4) };
+                if scale != self.resolution {
+                    self.resolution = scale;
+                    self.record();
                 }
                 Ok(())
             }

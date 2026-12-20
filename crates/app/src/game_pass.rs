@@ -85,6 +85,13 @@ pub struct GamePass {
     /// What the preset draws, and the bind group that reads it.
     mid: Option<(wgpu::Texture, (u32, u32))>,
     mid_bind_group: Option<wgpu::BindGroup>,
+    /// The system's hardware renderer, while its settings have it draw on
+    /// the GPU, and the system it's for.
+    hw: Option<(&'static str, Box<dyn tessera_gpu::HardwareRenderer>)>,
+    /// The bind group reading the hardware renderer's picture.
+    hw_bind_group: Option<(wgpu::Texture, wgpu::BindGroup)>,
+    /// Smooth sampling, for a picture drawn above the system's resolution.
+    linear: wgpu::Sampler,
 }
 
 impl GamePass {
@@ -160,6 +167,12 @@ impl GamePass {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
+        let linear = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("game"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("game"),
             size: 16,
@@ -180,11 +193,34 @@ impl GamePass {
             frames: 0,
             mid: None,
             mid_bind_group: None,
+            hw: None,
+            hw_bind_group: None,
+            linear,
         }
+    }
+
+    /// When `system`'s settings have it draw on the GPU, its hardware
+    /// renderer draws what its frames left: the picture, to [`Self::draw`]
+    /// in place of the framebuffer.
+    pub fn hardware(&mut self, id: &'static str, work: Option<&mut dyn std::any::Any>) -> Option<(wgpu::Texture, (u32, u32))> {
+        let Some(work) = work else {
+            self.hw = None;
+            self.hw_bind_group = None;
+            return None;
+        };
+        if self.hw.as_ref().is_none_or(|(for_id, _)| *for_id != id) {
+            self.hw = tessera_loader::hardware_renderer(id, &self.device, &self.queue).map(|r| (id, r));
+        }
+        let (_, renderer) = self.hw.as_mut()?;
+        renderer.render(work).map(|(t, size)| (t.clone(), size))
     }
 
     /// A bind group reading `texture` with the built-in shader.
     fn bind(&self, texture: &wgpu::Texture) -> wgpu::BindGroup {
+        self.bind_with(texture, &self.sampler)
+    }
+
+    fn bind_with(&self, texture: &wgpu::Texture, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
         let view = texture.create_view(&Default::default());
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("game"),
@@ -196,7 +232,7 @@ impl GamePass {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(sampler),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -307,12 +343,14 @@ impl GamePass {
         self.out = None;
     }
 
-    /// Upload `fb`, render it as `scaling` says into `window` (physical
-    /// pixels), its pixels `aspect` times as wide as they are tall, and
-    /// say where it goes.
+    /// Upload `fb` (or show `hw`, the hardware renderer's picture of it),
+    /// render it as `scaling` says into `window` (physical pixels), its
+    /// pixels `aspect` times as wide as they are tall, and say where it
+    /// goes.
     pub fn draw(
         &mut self,
         fb: &Framebuffer,
+        hw: Option<&(wgpu::Texture, (u32, u32))>,
         window: (u32, u32),
         crt: bool,
         scaling: Scaling,
@@ -326,7 +364,7 @@ impl GamePass {
         // Output pixels per source row, for the scanlines.
         let scale = out_size.1 as f32 / src_size.1 as f32;
 
-        if self.src.as_ref().map(|s| s.1) != Some(src_size) {
+        if hw.is_none() && self.src.as_ref().map(|s| s.1) != Some(src_size) {
             let t = self.texture(
                 src_size,
                 wgpu::TextureUsages::TEXTURE_BINDING
@@ -347,8 +385,12 @@ impl GamePass {
                 .ok();
             self.out = Some((t, out_size));
         }
-        let (src, _) = self.src.as_ref().unwrap();
-
+        if let Some((t, _)) = hw
+            && self.hw_bind_group.as_ref().is_none_or(|(had, _)| had != t)
+        {
+            self.hw_bind_group = Some((t.clone(), self.bind_with(t, &self.linear)));
+        }
+        if let Some((src, _)) = self.src.as_ref().filter(|_| hw.is_none()) {
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: src,
@@ -368,6 +410,12 @@ impl GamePass {
                 depth_or_array_layers: 1,
             },
         );
+        }
+        // What the picture is drawn from.
+        let source = match hw {
+            Some((t, _)) => t,
+            None => &self.src.as_ref().unwrap().0,
+        };
         // A preset draws into `mid`, at the picture's size; our pass then
         // copies that across with alpha 1 (RetroArch ignores the alpha a
         // shader writes, and some write 0, which Slint would show as
@@ -386,9 +434,8 @@ impl GamePass {
             }
             let result = match self.chain.as_mut().unwrap() {
                 Chain::Vulkan(chain) => {
-                    let (src, _) = self.src.as_ref().unwrap();
                     let (mid, _) = self.mid.as_ref().unwrap();
-                    vulkan_frame(&self.device, chain, src, mid, self.frames, &mut cmds)
+                    vulkan_frame(&self.device, chain, source, mid, self.frames, &mut cmds)
                 }
                 Chain::Wgpu(chain) => {
                     let mid_view = self
@@ -410,9 +457,8 @@ impl GamePass {
                         frames_per_second: 60.0,
                         ..Default::default()
                     };
-                    let (src, _) = self.src.as_ref().unwrap();
                     chain
-                        .frame(src, &viewport, &mut enc, self.frames, Some(&options))
+                        .frame(source, &viewport, &mut enc, self.frames, Some(&options))
                         .map_err(|e| e.to_string())
                 }
             };
@@ -436,11 +482,13 @@ impl GamePass {
         ];
         let bytes: Vec<u8> = u.iter().flat_map(|f| f.to_ne_bytes()).collect();
         self.queue.write_buffer(&self.uniforms, 0, &bytes);
-        if self.bind_group.is_none() {
+        if hw.is_none() && self.bind_group.is_none() {
             self.bind_group = Some(self.bind(&self.src.as_ref().unwrap().0));
         }
         let bind_group = if from_mid {
             self.mid_bind_group.as_ref()
+        } else if hw.is_some() {
+            self.hw_bind_group.as_ref().map(|(_, b)| b)
         } else {
             self.bind_group.as_ref()
         };

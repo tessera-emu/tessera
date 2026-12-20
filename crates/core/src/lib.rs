@@ -68,6 +68,14 @@ pub trait System {
     /// The most recently completed frame.
     fn framebuffer(&self) -> &Framebuffer;
 
+    /// When the system's settings have it draw on the GPU, what its frames
+    /// since the last call left for its hardware renderer (the loader's
+    /// `hardware_renderer` gives that, and draws the picture to show in
+    /// place of [`System::framebuffer`]'s). `None`: the software picture.
+    fn hardware_video(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+
     /// Width ÷ height of the frame's pixels as shown, aspect correction
     /// included. A system whose picture's size changes (the PlayStation's
     /// is always 4:3 on the TV, 256 to 640 pixels wide) works it out from

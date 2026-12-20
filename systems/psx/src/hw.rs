@@ -1,0 +1,793 @@
+//! The hardware renderer: what the software GPU drew (`draws.rs`) drawn
+//! again on the GPU with wgpu, into a VRAM of its own at N× the PS1's, and
+//! the picture taken from there (docs/systems/psx/plan.md, step 7).
+//!
+//! How it follows the software rasterizer:
+//! - VRAM is an RGBA8 texture, 1024×512 times the scale. Colors are kept as
+//!   the PS1's 5-bit steps (`c / 31`) and alpha is the mask bit, so a
+//!   halfword reads back exactly.
+//! - Geometry is moved half a pixel: the GPU covers a pixel when its middle
+//!   is inside, which is then the PS1's rule of its corner being inside,
+//!   right and bottom edges left out on both.
+//! - A triangle's colors and texture coordinates are the planes the
+//!   software rasterizer evaluates, sent as its integers; at whole native
+//!   pixels the shader gets the same values, and at N× it evaluates between
+//!   them.
+//! - Each pixel's color is worked out as the software renderer's (texels
+//!   through the palette, tint, dithering, 5-bit cut), the semi-transparent
+//!   modes are blend modes, and the mask check is blending by the
+//!   destination's alpha. B/2 + F/2 with the mask check isn't a blend mode:
+//!   it draws without the check (rare).
+//! - Textures are read from a copy of VRAM, brought up to date when a
+//!   texture's page or palette was drawn over since the last copy.
+//! - Fills, uploads and copies are the pixels they left, at 1× (an upload's
+//!   pixel is N×N on the GPU).
+
+use std::ops::Range;
+
+use tessera_gpu::wgpu;
+
+use crate::draws::{DisplayInfo, Draw, DrawState, Frame, Recording, TextureState};
+
+const SHADER: &str = r#"
+struct Prim { d: array<i32, 24> };
+@group(0) @binding(0) var<uniform> u: vec4<u32>;
+@group(0) @binding(1) var<storage, read> prims: array<Prim>;
+@group(0) @binding(2) var readv: texture_2d<f32>;
+@group(0) @binding(3) var staging: texture_2d<u32>;
+
+struct VOut { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) prim: u32 };
+
+@vertex fn vs(@location(0) p: vec2<f32>, @location(1) prim: u32) -> VOut {
+    var o: VOut;
+    o.pos = vec4(p.x / 512.0 - 1.0, 1.0 - p.y / 256.0, 0.0, 1.0);
+    o.prim = prim;
+    return o;
+}
+
+// A halfword of VRAM, from the copy textures are read from. A color is
+// kept as c / 31; blending B/2 + F/2 leaves halves, which the PS1 cuts off,
+// so a quarter step up and down to the whole (the 8 bits it's kept in are
+// within a sixteenth of a step).
+fn raw_at(x: i32, y: i32) -> u32 {
+    let s = i32(u.x);
+    let c = textureLoad(readv, vec2<i32>((x & 1023) * s, (y & 511) * s), 0);
+    let q = vec4<u32>(floor(c * vec4(31.0, 31.0, 31.0, 1.0) + vec4(0.25, 0.25, 0.25, 0.5)));
+    return q.r | (q.g << 5u) | (q.b << 10u) | (q.a << 15u);
+}
+
+fn cut(c: i32, dither: i32) -> u32 {
+    return u32(clamp(c + dither, 0, 255) >> 3u);
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4<f32> {
+    var d = prims[in.prim].d;
+    let flags = u32(d[0]);
+    let s = f32(u.x);
+    // The PS1's coordinates of this sample, and its native pixel.
+    let at = in.pos.xy / s - vec2(0.5);
+    let np = vec2<i32>(floor(in.pos.xy / s));
+    let fr = at - vec2<f32>(np);
+    if ((flags & 0x800u) != 0u && u32(np.y & 1) == ((flags >> 12u) & 1u)) {
+        discard;
+    }
+    var c: vec3<i32>;
+    var uv: vec2<i32>;
+    if ((flags & 3u) == 0u) {
+        let ox = np.x - d[1];
+        let oy = np.y - d[2];
+        var vals: array<i32, 5>;
+        for (var k = 0; k < 5; k++) {
+            let dx = d[8 + k];
+            let dy = d[13 + k];
+            let v = d[3 + k] + dx * ox + dy * oy + i32(round(f32(dx) * fr.x + f32(dy) * fr.y));
+            vals[k] = (v >> 12u) & 0xFF;
+        }
+        c = vec3(vals[0], vals[1], vals[2]);
+        uv = vec2(vals[3], vals[4]);
+    } else {
+        c = vec3(d[3], d[4], d[5]);
+        var du = np.x - d[1];
+        var dv = np.y - d[2];
+        if ((flags & 0x2000u) != 0u) { du = -du; }
+        if ((flags & 0x4000u) != 0u) { dv = -dv; }
+        uv = vec2((d[6] + du) & 0xFF, (d[7] + dv) & 0xFF);
+    }
+    var dither = 0;
+    if ((flags & 0x10u) != 0u) {
+        var table = array<i32, 16>(-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2);
+        dither = table[(np.y & 3) * 4 + (np.x & 3)];
+    }
+    var out: u32;
+    if ((flags & 4u) != 0u) {
+        let w = u32(d[23]);
+        let mx = w & 0x1Fu;
+        let my = (w >> 5u) & 0x1Fu;
+        let ofx = (w >> 10u) & 0x1Fu;
+        let ofy = (w >> 15u) & 0x1Fu;
+        let tu = (u32(uv.x) & ~(mx * 8u)) | ((ofx & mx) * 8u);
+        let tv = (u32(uv.y) & ~(my * 8u)) | ((ofy & my) * 8u);
+        let depth = u32(d[20]);
+        let y = d[19] + i32(tv);
+        var texel: u32;
+        if (depth == 0u) {
+            let word = raw_at(d[18] + i32(tu >> 2u), y);
+            texel = raw_at(d[21] + i32((word >> ((tu & 3u) * 4u)) & 0xFu), d[22]);
+        } else if (depth == 1u) {
+            let word = raw_at(d[18] + i32(tu >> 1u), y);
+            texel = raw_at(d[21] + i32((word >> ((tu & 1u) * 8u)) & 0xFFu), d[22]);
+        } else {
+            texel = raw_at(d[18] + i32(tu), y);
+        }
+        if (texel == 0u) {
+            discard;
+        }
+        let split = (flags >> 6u) & 3u;
+        if (split == 1u && (texel & 0x8000u) != 0u) { discard; }
+        if (split == 2u && (texel & 0x8000u) == 0u) { discard; }
+        if ((flags & 8u) != 0u) {
+            out = texel;
+        } else {
+            let t = vec3<i32>(i32(texel & 31u), i32((texel >> 5u) & 31u), i32((texel >> 10u) & 31u));
+            let m = (t * c) >> vec3(4u);
+            out = cut(m.r, dither) | (cut(m.g, dither) << 5u) | (cut(m.b, dither) << 10u) | (texel & 0x8000u);
+        }
+    } else {
+        out = cut(c.r, dither) | (cut(c.g, dither) << 5u) | (cut(c.b, dither) << 10u);
+    }
+    var rgb = vec3<f32>(f32(out & 31u), f32((out >> 5u) & 31u), f32((out >> 10u) & 31u));
+    let mode = (flags >> 8u) & 7u;
+    if (mode == 1u) {
+        // B/2 + F/2: half of each, the sum's half step cut off where it's
+        // read (see raw_at).
+        rgb = rgb * 0.5;
+    } else if (mode == 2u) {
+        rgb = floor(rgb / 4.0);
+    }
+    let mask = ((out >> 15u) | (flags >> 5u)) & 1u;
+    return vec4(rgb / 31.0, f32(mask));
+}
+
+@fragment fn fs_pixels(in: VOut) -> @location(0) vec4<f32> {
+    let np = vec2<i32>(floor(in.pos.xy / f32(u.x)));
+    let v = textureLoad(staging, np, 0).r;
+    return vec4(f32(v & 31u) / 31.0, f32((v >> 5u) & 31u) / 31.0, f32((v >> 10u) & 31u) / 31.0, f32(v >> 15u));
+}
+"#;
+
+const DISPLAY_SHADER: &str = r#"
+struct D { scale: u32, x: u32, y: u32, first: u32, top: u32, bottom: u32, lines: u32, flags: u32 };
+@group(0) @binding(0) var<uniform> d: D;
+@group(0) @binding(1) var vram: texture_2d<f32>;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    var p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+    return vec4(p[i], 0.0, 1.0);
+}
+
+fn raw_at(x: u32, y: u32) -> u32 {
+    let c = textureLoad(vram, vec2<u32>((x & 1023u) * d.scale, (y & 511u) * d.scale), 0);
+    let q = vec4<u32>(floor(c * vec4(31.0, 31.0, 31.0, 1.0) + vec4(0.25, 0.25, 0.25, 0.5)));
+    return q.r | (q.g << 5u) | (q.b << 10u) | (q.a << 15u);
+}
+
+fn byte_at(row: u32, i: u32) -> u32 {
+    return (raw_at(d.x + i / 2u, row) >> (8u * (i & 1u))) & 0xFFu;
+}
+
+@fragment fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let o = vec2<u32>(pos.xy);
+    let n = o / d.scale;
+    let sub = o % d.scale;
+    if ((d.flags & 2u) != 0u) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let line = d.first + n.y / d.lines;
+    if (line < d.top || line >= d.bottom) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let row = (d.y + (line - d.top) * d.lines + n.y % d.lines) & 511u;
+    if ((d.flags & 1u) != 0u) {
+        let b = vec3(byte_at(row, 3u * n.x), byte_at(row, 3u * n.x + 1u), byte_at(row, 3u * n.x + 2u));
+        return vec4(vec3<f32>(b) / 255.0, 1.0);
+    }
+    let c = textureLoad(vram, vec2<u32>(((d.x + n.x) & 1023u) * d.scale + sub.x, row * d.scale + sub.y), 0);
+    let q = vec3<u32>(floor(c.rgb * 31.0 + vec3(0.25)));
+    return vec4(vec3<f32>((q << vec3(3u)) | (q >> vec3(2u))) / 255.0, 1.0);
+}
+"#;
+
+/// Bytes a primitive takes in the storage buffer: 24 words.
+const PRIM_WORDS: usize = 24;
+/// A vertex: x and y, then the primitive's index.
+const VERTEX_BYTES: u64 = 12;
+/// Pipelines: five blends (opaque, then the four semi-transparent modes),
+/// each without and with the mask check; then the one for pixels.
+const PIXELS: usize = 10;
+
+/// One draw call.
+struct Call {
+    pipeline: usize,
+    scissor: [u32; 4],
+    vertices: Range<u32>,
+}
+
+enum Step {
+    Draws(Vec<Call>),
+    /// Rows from the upload buffer into the staging texture.
+    Upload { offset: u64, bytes_per_row: u32, x: u32, y: u32, w: u32, h: u32 },
+    /// VRAM copied to the texture textures are read from, this rectangle.
+    Sync([u32; 4]),
+}
+
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    scale: u32,
+    vram: wgpu::Texture,
+    read: wgpu::Texture,
+    staging: wgpu::Texture,
+    pipelines: Vec<wgpu::RenderPipeline>,
+    layout: wgpu::BindGroupLayout,
+    uniforms: wgpu::Buffer,
+    prims: wgpu::Buffer,
+    vertices: wgpu::Buffer,
+    upload: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    display_pipeline: wgpu::RenderPipeline,
+    display_uniforms: wgpu::Buffer,
+    display_bind_group: wgpu::BindGroup,
+    out: Option<(wgpu::Texture, (u32, u32))>,
+    /// VRAM drawn since the copy textures are read from was made: left,
+    /// top, right, bottom (exclusive), at 1×.
+    dirty: Option<[i32; 4]>,
+    /// Its VRAM must be filled from the software GPU's first.
+    fresh: bool,
+}
+
+impl tessera_gpu::HardwareRenderer for Renderer {
+    fn render(&mut self, work: &mut dyn std::any::Any) -> Option<(&wgpu::Texture, (u32, u32))> {
+        let frame = work.downcast_mut::<Frame>()?;
+        if frame.scale != self.scale {
+            *self = Renderer::new(&self.device, &self.queue, frame.scale);
+        }
+        let drawn = Renderer::render(self, &mut frame.recording, &frame.vram, &frame.display);
+        frame.wants_vram = !drawn;
+        if drawn { self.picture() } else { None }
+    }
+}
+
+impl Renderer {
+    /// A renderer at `scale` times the PS1's resolution (1 to 8).
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, scale: u32) -> Self {
+        let scale = scale.clamp(1, 8);
+        let texture = |label, format, (w, h): (u32, u32), usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        use wgpu::TextureUsages as T;
+        let size = (1024 * scale, 512 * scale);
+        let vram = texture("psx vram", wgpu::TextureFormat::Rgba8Unorm, size, T::RENDER_ATTACHMENT | T::TEXTURE_BINDING | T::COPY_SRC);
+        let read = texture("psx vram read", wgpu::TextureFormat::Rgba8Unorm, size, T::TEXTURE_BINDING | T::COPY_DST);
+        let staging = texture("psx staging", wgpu::TextureFormat::R16Uint, (1024, 512), T::TEXTURE_BINDING | T::COPY_DST);
+
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
+        let uniform = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+        let tex = |sample_type| wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("psx draw"),
+            entries: &[
+                entry(0, uniform),
+                entry(1, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }),
+                entry(2, tex(wgpu::TextureSampleType::Float { filterable: false })),
+                entry(3, tex(wgpu::TextureSampleType::Uint)),
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("psx draw"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("psx draw"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32];
+        let pipeline = |entry: &str, blend: Option<wgpu::BlendState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("psx draw"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout { array_stride: VERTEX_BYTES, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        use wgpu::BlendFactor as F;
+        use wgpu::BlendOperation as O;
+        let comp = |src_factor, dst_factor, operation| wgpu::BlendComponent { src_factor, dst_factor, operation };
+        let mut pipelines = Vec::new();
+        for mode in 0..5 {
+            for check in [false, true] {
+                // Checking the mask: where the destination's alpha (its
+                // mask bit) is 1, it stays.
+                let src = if check { F::OneMinusDstAlpha } else { F::One };
+                let color = match mode {
+                    0 => comp(src, if check { F::DstAlpha } else { F::Zero }, O::Add),
+                    1 => comp(F::One, F::Constant, O::Add),
+                    3 => comp(src, F::One, O::ReverseSubtract),
+                    _ => comp(src, F::One, O::Add),
+                };
+                let alpha = comp(src, if check { F::One } else { F::Zero }, O::Add);
+                pipelines.push(pipeline("fs", Some(wgpu::BlendState { color, alpha })));
+            }
+        }
+        pipelines.push(pipeline("fs_pixels", None));
+
+        let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
+        use wgpu::BufferUsages as B;
+        let uniforms = buffer("psx draw", 16, B::UNIFORM | B::COPY_DST);
+        let prims = buffer("psx prims", 1 << 16, B::STORAGE | B::COPY_DST);
+        let vertices = buffer("psx vertices", 1 << 16, B::VERTEX | B::COPY_DST);
+        let upload = buffer("psx upload", 1 << 20, B::COPY_SRC | B::COPY_DST);
+        queue.write_buffer(&uniforms, 0, &[scale.to_ne_bytes(), [0; 4], [0; 4], [0; 4]].concat());
+
+        let display_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("psx display"),
+            entries: &[entry(0, uniform), entry(1, tex(wgpu::TextureSampleType::Float { filterable: false }))],
+        });
+        let display_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("psx display"), source: wgpu::ShaderSource::Wgsl(DISPLAY_SHADER.into()) });
+        let display_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("psx display"), bind_group_layouts: &[Some(&display_layout)], immediate_size: 0 });
+        let display_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("psx display"),
+            layout: Some(&display_pipeline_layout),
+            vertex: wgpu::VertexState { module: &display_module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &display_module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let display_uniforms = buffer("psx display", 32, B::UNIFORM | B::COPY_DST);
+        let display_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("psx display"),
+            layout: &display_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: display_uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&vram.create_view(&Default::default())) },
+            ],
+        });
+        let bind_group = Self::bind(device, &layout, &uniforms, &prims, &read, &staging);
+        Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            scale,
+            vram,
+            read,
+            staging,
+            pipelines,
+            layout,
+            uniforms,
+            prims,
+            vertices,
+            upload,
+            bind_group,
+            display_pipeline,
+            display_uniforms,
+            display_bind_group,
+            out: None,
+            dirty: Some([0, 0, 1024, 512]),
+            fresh: true,
+        }
+    }
+
+    fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, uniforms: &wgpu::Buffer, prims: &wgpu::Buffer, read: &wgpu::Texture, staging: &wgpu::Texture) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("psx draw"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: prims.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&read.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&staging.create_view(&Default::default())) },
+            ],
+        })
+    }
+
+    pub fn scale(&self) -> u32 {
+        self.scale
+    }
+
+    /// The picture last drawn, and its size.
+    pub fn picture(&self) -> Option<(&wgpu::Texture, (u32, u32))> {
+        self.out.as_ref().map(|(t, s)| (t, *s))
+    }
+
+    /// Draw what was recorded since the last call, then the picture
+    /// `display` describes. `vram` is the software GPU's as it is now, for
+    /// a list that starts over from all of it (or a renderer that's new):
+    /// what's recorded is in it already. Without it then (empty), nothing's
+    /// drawn and it says so.
+    pub fn render(&mut self, recording: &mut Recording, vram: &[u16], display: &DisplayInfo) -> bool {
+        let mut b = Builder::default();
+        if std::mem::take(&mut recording.full) | self.fresh {
+            recording.draws.clear();
+            if vram.len() < 1024 * 512 {
+                self.fresh = true;
+                return false;
+            }
+            self.fresh = false;
+            b.pixels(0, 0, 1024, 512, vram, &mut self.dirty);
+        }
+        for draw in recording.draws.drain(..) {
+            match draw {
+                Draw::Pixels { x, y, w, h, data } => b.pixels(x as u32, y as u32, w as u32, h as u32, &data, &mut self.dirty),
+                Draw::Triangle { v, core, base, slopes, state } => {
+                    let mut d = [0i32; PRIM_WORDS];
+                    d[1] = core[0];
+                    d[2] = core[1];
+                    d[3..8].copy_from_slice(&base);
+                    for k in 0..5 {
+                        d[8 + k] = slopes[k][0];
+                        d[13 + k] = slopes[k][1];
+                    }
+                    let corners = v.map(|[x, y]| [x as f32 + 0.5, y as f32 + 0.5]);
+                    let xs = v.map(|p| p[0]);
+                    let ys = v.map(|p| p[1]);
+                    let bbox = [*xs.iter().min().unwrap(), *ys.iter().min().unwrap(), *xs.iter().max().unwrap() + 1, *ys.iter().max().unwrap() + 1];
+                    b.primitive(d, 0, &[corners[0], corners[1], corners[2]], bbox, &state, &mut self.dirty);
+                }
+                Draw::Rect { x, y, w, h, u, v, flip_x, flip_y, color, state } => {
+                    if w <= 0 || h <= 0 {
+                        continue;
+                    }
+                    let mut d = [0i32; PRIM_WORDS];
+                    d[1] = x;
+                    d[2] = y;
+                    d[3..6].copy_from_slice(&color.map(|c| c as i32));
+                    d[6] = u as i32;
+                    d[7] = v as i32;
+                    let flips = (flip_x as i32) << 13 | (flip_y as i32) << 14;
+                    let (x0, y0, x1, y1) = (x as f32 + 0.5, y as f32 + 0.5, (x + w) as f32 + 0.5, (y + h) as f32 + 0.5);
+                    let quad = [[x0, y0], [x1, y0], [x0, y1], [x1, y0], [x1, y1], [x0, y1]];
+                    b.primitive(d, 1 | flips, &quad, [x, y, x + w, y + h], &state, &mut self.dirty);
+                }
+            }
+        }
+        b.close();
+        self.submit(b, display);
+        true
+    }
+
+    fn submit(&mut self, b: Builder, display: &DisplayInfo) {
+        let grow = |buffer: &mut wgpu::Buffer, need: usize, usage, label| -> bool {
+            if need as u64 <= buffer.size() {
+                return false;
+            }
+            let size = (need as u64).next_power_of_two();
+            *buffer = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
+            true
+        };
+        use wgpu::BufferUsages as B;
+        let prim_bytes: Vec<u8> = b.prims.iter().flatten().flat_map(|w| w.to_ne_bytes()).collect();
+        if grow(&mut self.prims, prim_bytes.len(), B::STORAGE | B::COPY_DST, "psx prims") {
+            self.bind_group = Self::bind(&self.device, &self.layout, &self.uniforms, &self.prims, &self.read, &self.staging);
+        }
+        grow(&mut self.vertices, b.vertices.len(), B::VERTEX | B::COPY_DST, "psx vertices");
+        grow(&mut self.upload, b.upload.len(), B::COPY_SRC | B::COPY_DST, "psx upload");
+        if !prim_bytes.is_empty() {
+            self.queue.write_buffer(&self.prims, 0, &prim_bytes);
+        }
+        if !b.vertices.is_empty() {
+            self.queue.write_buffer(&self.vertices, 0, &b.vertices);
+        }
+        if !b.upload.is_empty() {
+            self.queue.write_buffer(&self.upload, 0, &b.upload);
+        }
+
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let view = self.vram.create_view(&Default::default());
+        let s = self.scale;
+        for step in &b.steps {
+            match step {
+                Step::Upload { offset, bytes_per_row, x, y, w, h } => enc.copy_buffer_to_texture(
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &self.upload,
+                        layout: wgpu::TexelCopyBufferLayout { offset: *offset, bytes_per_row: Some(*bytes_per_row), rows_per_image: None },
+                    },
+                    wgpu::TexelCopyTextureInfo { texture: &self.staging, mip_level: 0, origin: wgpu::Origin3d { x: *x, y: *y, z: 0 }, aspect: wgpu::TextureAspect::All },
+                    wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
+                ),
+                Step::Sync([x0, y0, x1, y1]) => {
+                    let origin = wgpu::Origin3d { x: x0 * s, y: y0 * s, z: 0 };
+                    enc.copy_texture_to_texture(
+                        wgpu::TexelCopyTextureInfo { texture: &self.vram, mip_level: 0, origin, aspect: wgpu::TextureAspect::All },
+                        wgpu::TexelCopyTextureInfo { texture: &self.read, mip_level: 0, origin, aspect: wgpu::TextureAspect::All },
+                        wgpu::Extent3d { width: (x1 - x0) * s, height: (y1 - y0) * s, depth_or_array_layers: 1 },
+                    );
+                }
+                Step::Draws(calls) => {
+                    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("psx draw"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                        })],
+                        ..Default::default()
+                    });
+                    pass.set_bind_group(0, &self.bind_group, &[]);
+                    pass.set_vertex_buffer(0, self.vertices.slice(..));
+                    pass.set_blend_constant(wgpu::Color { r: 0.5, g: 0.5, b: 0.5, a: 0.5 });
+                    let mut current = usize::MAX;
+                    for call in calls {
+                        if call.pipeline != current {
+                            pass.set_pipeline(&self.pipelines[call.pipeline]);
+                            current = call.pipeline;
+                        }
+                        let [x, y, w, h] = call.scissor;
+                        pass.set_scissor_rect(x * s, y * s, w * s, h * s);
+                        pass.draw(call.vertices.clone(), 0..1);
+                    }
+                }
+            }
+        }
+
+        let size = (display.width * s, display.height * s);
+        if self.out.as_ref().map(|o| o.1) != Some(size) {
+            let t = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("psx picture"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            self.out = Some((t, size));
+        }
+        let d = display;
+        let flags = d.deep as u32 | (d.disabled as u32) << 1;
+        let words = [s, d.x, d.y, d.first, d.top, d.bottom, d.lines, flags];
+        self.queue.write_buffer(&self.display_uniforms, 0, &words.iter().flat_map(|w| w.to_ne_bytes()).collect::<Vec<u8>>());
+        {
+            let target = self.out.as_ref().unwrap().0.create_view(&Default::default());
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("psx display"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.display_pipeline);
+            pass.set_bind_group(0, &self.display_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// The renderer's VRAM read back as halfwords, at each pixel's top-left
+    /// sample. For checks against the software GPU: it waits for the GPU.
+    pub fn read_vram(&self) -> Vec<u16> {
+        let s = self.scale;
+        let bytes_per_row = 1024 * s * 4;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("psx readback"),
+            size: (bytes_per_row * 512 * s) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &self.vram, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: None } },
+            wgpu::Extent3d { width: 1024 * s, height: 512 * s, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([enc.finish()]);
+        read_back(&self.device, &buffer, |bytes| {
+            let mut out = vec![0u16; 1024 * 512];
+            for y in 0..512usize {
+                for x in 0..1024usize {
+                    let i = (y * s as usize) * bytes_per_row as usize + x * s as usize * 4;
+                    let q = |c: u8| ((c as f32) * 31.0 / 255.0 + 0.25).floor() as u16;
+                    out[y * 1024 + x] = q(bytes[i]) | q(bytes[i + 1]) << 5 | q(bytes[i + 2]) << 10 | ((bytes[i + 3] > 127) as u16) << 15;
+                }
+            }
+            out
+        })
+    }
+
+    /// The picture read back as RGBA, for checks and tools.
+    pub fn read_picture(&self) -> Option<(u32, u32, Vec<u8>)> {
+        let (t, (w, h)) = self.picture()?;
+        let bytes_per_row = (w * 4).next_multiple_of(256);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("psx readback"),
+            size: (bytes_per_row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: None } },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([enc.finish()]);
+        Some((w, h, read_back(&self.device, &buffer, |bytes| {
+            (0..h as usize).flat_map(|y| bytes[y * bytes_per_row as usize..][..w as usize * 4].to_vec()).collect()
+        })))
+    }
+}
+
+fn read_back<T>(device: &wgpu::Device, buffer: &wgpu::Buffer, f: impl FnOnce(&[u8]) -> T) -> T {
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |r| r.expect("mapping the readback"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("waiting for the GPU");
+    let out = f(&slice.get_mapped_range().expect("the mapped readback"));
+    buffer.unmap();
+    out
+}
+
+/// A frame's work, in order.
+#[derive(Default)]
+struct Builder {
+    prims: Vec<[i32; PRIM_WORDS]>,
+    vertices: Vec<u8>,
+    upload: Vec<u8>,
+    steps: Vec<Step>,
+    calls: Vec<Call>,
+}
+
+impl Builder {
+    fn close(&mut self) {
+        if !self.calls.is_empty() {
+            self.steps.push(Step::Draws(std::mem::take(&mut self.calls)));
+        }
+    }
+
+    fn call(&mut self, pipeline: usize, scissor: [u32; 4], corners: &[[f32; 2]], prim: u32) {
+        let first = (self.vertices.len() as u64 / VERTEX_BYTES) as u32;
+        for [x, y] in corners {
+            self.vertices.extend_from_slice(&x.to_ne_bytes());
+            self.vertices.extend_from_slice(&y.to_ne_bytes());
+            self.vertices.extend_from_slice(&prim.to_ne_bytes());
+        }
+        let end = first + corners.len() as u32;
+        if let Some(last) = self.calls.last_mut()
+            && last.pipeline == pipeline
+            && last.scissor == scissor
+            && last.vertices.end == first
+        {
+            last.vertices.end = end;
+            return;
+        }
+        self.calls.push(Call { pipeline, scissor, vertices: first..end });
+    }
+
+    fn pixels(&mut self, x: u32, y: u32, w: u32, h: u32, data: &[u16], dirty: &mut Option<[i32; 4]>) {
+        self.close();
+        let bytes_per_row = (w * 2).next_multiple_of(256);
+        let offset = self.upload.len().next_multiple_of(256);
+        self.upload.resize(offset, 0);
+        for row in data.chunks_exact(w as usize) {
+            let start = self.upload.len();
+            self.upload.extend(row.iter().flat_map(|p| p.to_ne_bytes()));
+            self.upload.resize(start + bytes_per_row as usize, 0);
+        }
+        self.steps.push(Step::Upload { offset: offset as u64, bytes_per_row, x, y, w, h });
+        let (x0, y0, x1, y1) = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
+        self.call(PIXELS, [0, 0, 1024, 512], &[[x0, y0], [x1, y0], [x0, y1], [x1, y0], [x1, y1], [x0, y1]], 0);
+        grow(dirty, [x as i32, y as i32, (x + w) as i32, (y + h) as i32]);
+    }
+
+    /// A triangle (`kind` 0) or rectangle (1): its pipelines, and the copy
+    /// of VRAM brought up to date first if it reads what's been drawn.
+    fn primitive(&mut self, mut d: [i32; PRIM_WORDS], kind: i32, corners: &[[f32; 2]], bbox: [i32; 4], s: &DrawState, dirty: &mut Option<[i32; 4]>) {
+        let [l, t, r, b] = s.area.map(|v| v as i32);
+        let drawn = [bbox[0].max(l), bbox[1].max(t), bbox[2].min(r + 1), bbox[3].min(b + 1)];
+        if drawn[0] >= drawn[2] || drawn[1] >= drawn[3] {
+            return;
+        }
+        let mut flags = kind;
+        if let Some(t) = s.texture {
+            flags |= 4;
+            d[18] = t.page_x as i32;
+            d[19] = t.page_y as i32;
+            d[20] = t.depth as i32;
+            d[21] = t.clut_x as i32;
+            d[22] = t.clut_y as i32;
+            d[23] = t.window as i32;
+            if let Some(region) = *dirty
+                && reads(&t).iter().any(|r| overlaps(region, *r))
+            {
+                self.close();
+                let [x0, y0, x1, y1] = region.map(|v| v as u32);
+                self.steps.push(Step::Sync([x0, y0, x1, y1]));
+                *dirty = None;
+            }
+        }
+        flags |= (s.raw as i32) << 3 | (s.dither as i32) << 4 | (s.force_mask as i32) << 5;
+        if let Some(p) = s.skip {
+            flags |= 1 << 11 | (p as i32) << 12;
+        }
+        let scissor = [l as u32, t as u32, (r - l + 1).max(0) as u32, (b - t + 1).max(0) as u32];
+        let check = s.check_mask as usize;
+        // The pipeline for a blend (0 opaque, 1 to 4 a mode), and the shader's
+        // output for it (1 halves, 2 quarters).
+        let emit = |b: &mut Self, blend: usize, split: i32| {
+            let out = match blend {
+                1 => 1,
+                4 => 2,
+                _ => 0,
+            };
+            let check = if blend == 1 { 0 } else { check };
+            let mut p = d;
+            p[0] = flags | split << 6 | out << 8;
+            let index = b.prims.len() as u32;
+            b.prims.push(p);
+            b.call(blend * 2 + check, scissor, corners, index);
+        };
+        match (s.semi, s.texture.is_some()) {
+            (Some(m), true) => {
+                emit(self, 0, 1);
+                emit(self, 1 + m as usize, 2);
+            }
+            (Some(m), false) => emit(self, 1 + m as usize, 0),
+            (None, _) => emit(self, 0, 0),
+        }
+        grow(dirty, drawn);
+    }
+}
+
+/// Where a texture reads VRAM: its page and its palette's row.
+fn reads(t: &TextureState) -> [[i32; 4]; 2] {
+    let width = [64, 128, 256, 256][t.depth as usize & 3];
+    let (x, y) = (t.page_x as i32, t.page_y as i32);
+    // A page that runs past the right edge wraps: all of those rows.
+    let page = if x + width > 1024 { [0, y, 1024, y + 256] } else { [x, y, x + width, y + 256] };
+    let colors = if t.depth == 0 { 16 } else { 256 };
+    let (cx, cy) = (t.clut_x as i32, t.clut_y as i32);
+    let clut = if t.depth >= 2 { [0, 0, 0, 0] } else if cx + colors > 1024 { [0, cy, 1024, cy + 1] } else { [cx, cy, cx + colors, cy + 1] };
+    [page, clut]
+}
+
+fn overlaps(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+fn grow(dirty: &mut Option<[i32; 4]>, r: [i32; 4]) {
+    let r = [r[0].max(0), r[1].max(0), r[2].min(1024), r[3].min(512)];
+    if r[0] >= r[2] || r[1] >= r[3] {
+        return;
+    }
+    *dirty = Some(match *dirty {
+        None => r,
+        Some(d) => [d[0].min(r[0]), d[1].min(r[1]), d[2].max(r[2]), d[3].max(r[3])],
+    });
+}
