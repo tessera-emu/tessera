@@ -38,6 +38,7 @@ fn main() {
         let mut beside = |name: &str| open(&dir.join(name));
         let name = path.file_name().unwrap().to_string_lossy();
         let d = disc::open(&name, open(path).expect("disc"), &mut beside).expect("disc");
+        let d = disc::with_sbi(&name, d, &mut beside);
         psx.bus.cdrom.insert(Some(d));
         psx.bus.cdrom.trace = std::env::var_os("TESSERA_CD_TRACE").is_some();
         let card = std::env::var_os("TESSERA_CARD").and_then(|f| std::fs::read(f).ok());

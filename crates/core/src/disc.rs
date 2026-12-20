@@ -81,6 +81,13 @@ pub trait Disc: Send {
     fn track_at(&self, sector: u32) -> Option<&Track> {
         self.tracks().iter().find(|t| sector + t.pregap >= t.start && sector < t.end())
     }
+
+    /// Whether `sector`'s subchannel Q (where the head is) fails its check,
+    /// so the drive can't read it: LibCrypt's marks on protected PlayStation
+    /// discs, which a `.sbi` file lists since images don't keep them.
+    fn subq_damaged(&self, _sector: u32) -> bool {
+        false
+    }
 }
 
 /// Minutes, seconds and frames for `sector`, as a disc's headers and

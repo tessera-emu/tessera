@@ -1,6 +1,7 @@
 //! Disc images: opening them as a [`Disc`], and telling what's on one
 //! without reading it all.
 
+use std::collections::BTreeSet;
 use std::io::{self, Read, Seek};
 
 use tessera_core::disc::{self, Disc, DiscError, SECTOR_BYTES, TrackKind};
@@ -102,10 +103,10 @@ pub fn open_set(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Res
         if listed.is_empty() {
             return Err(DiscError(format!("{name} lists no disc")));
         }
-        let discs = listed.iter().map(|n| open_listed(n, beside)).collect::<Result<_, _>>()?;
+        let discs = listed.iter().map(|n| Ok(with_sbi(n, open_listed(n, beside)?, beside))).collect::<Result<_, DiscError>>()?;
         return Ok(DiscSet { discs, names: listed.iter().map(|n| label(n)).collect(), first: 0 });
     }
-    let own = open(name, file, beside)?;
+    let own = with_sbi(name, open(name, file, beside)?, beside);
     let Some((number, tag)) = disc_number(name) else {
         return Ok(DiscSet { discs: vec![own], names: vec![label(name)], first: 0 });
     };
@@ -117,7 +118,7 @@ pub fn open_set(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Res
             own.take()
         } else {
             match beside(&other) {
-                Ok(f) => Some(open(&other, f, beside)?),
+                Ok(f) => Some(with_sbi(&other, open(&other, f, beside)?, beside)),
                 Err(_) if k > number => break,
                 Err(_) => None,
             }
@@ -129,6 +130,82 @@ pub fn open_set(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Res
     }
     let first = names.iter().position(|n| *n == format!("Disc {number}")).unwrap_or(0);
     Ok(DiscSet { discs, names, first })
+}
+
+/// `disc`, named `name`, with the LibCrypt marks of the `.sbi` file beside
+/// it, if there is one: named as the disc (`Game (Europe).sbi`, as
+/// DuckStation finds them), or as redump names them, by the serial
+/// (`SLES_022.07.sbi`). Without one, a protected disc plays as a copy.
+pub fn with_sbi(name: &str, mut disc: Box<dyn Disc>, beside: &mut Beside) -> Box<dyn Disc> {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let folder = &name[..name.rfind(['/', '\\']).map_or(0, |i| i + 1)];
+    let mut names = vec![format!("{stem}.sbi")];
+    if let Ok(Some(ps)) = playstation(disc.as_mut())
+        && let Some((prefix, number)) = ps.serial.split_once('-')
+        && number.len() == 5
+    {
+        // SLES-02207: SLES_022.07.sbi.
+        names.push(format!("{folder}{prefix}_{}.{}.sbi", &number[..3], &number[3..]));
+        names.push(format!("{folder}{}.sbi", ps.serial));
+    }
+    for n in names {
+        let Ok(mut file) = beside(&n) else { continue };
+        let mut data = Vec::new();
+        if file.by_ref().take(64 * 1024).read_to_end(&mut data).is_ok()
+            && let Some(damaged) = sbi_sectors(&data)
+        {
+            return Box::new(Protected { disc, damaged });
+        }
+    }
+    disc
+}
+
+/// The sectors a `.sbi` file lists: after "SBI\0", for each, its place in
+/// minutes, seconds and frames (BCD), a type, and the subchannel Q it has
+/// (10 bytes for type 1, 3 for the others).
+fn sbi_sectors(data: &[u8]) -> Option<BTreeSet<u32>> {
+    let rest = data.strip_prefix(b"SBI\0")?;
+    let bcd = |b: u8| (b >> 4) as u32 * 10 + (b & 0xF) as u32;
+    let mut sectors = BTreeSet::new();
+    let mut at = 0;
+    while at < rest.len() {
+        let [m, s, f, kind] = *rest.get(at..at + 4)? else { return None };
+        at += 4 + match kind {
+            1 => 10,
+            2 | 3 => 3,
+            _ => return None,
+        };
+        sectors.insert(disc::sector_at(bcd(m), bcd(s), bcd(f))?);
+    }
+    (at == rest.len()).then_some(sectors)
+}
+
+/// A disc and its LibCrypt marks ([`with_sbi`]).
+struct Protected {
+    disc: Box<dyn Disc>,
+    damaged: BTreeSet<u32>,
+}
+
+impl Disc for Protected {
+    fn tracks(&self) -> &[tessera_core::Track] {
+        self.disc.tracks()
+    }
+
+    fn read_sector(&mut self, sector: u32, out: &mut [u8; SECTOR_BYTES]) -> Result<(), DiscError> {
+        self.disc.read_sector(sector, out)
+    }
+
+    fn lead_out(&self) -> u32 {
+        self.disc.lead_out()
+    }
+
+    fn track_at(&self, sector: u32) -> Option<&tessera_core::Track> {
+        self.disc.track_at(sector)
+    }
+
+    fn subq_damaged(&self, sector: u32) -> bool {
+        self.damaged.contains(&sector)
+    }
 }
 
 /// The regions a disc can say it's for.
@@ -286,6 +363,28 @@ pub(crate) mod tests {
             disc::cooked_sector(TrackKind::Mode2, sector, data, out);
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_sbi_file_marks_its_sectors_on_the_disc() {
+        // Two entries, as redump's: 03:13:10 with type 1's Q, 00:02:05 type 3.
+        let mut sbi = b"SBI\0".to_vec();
+        sbi.extend([0x03, 0x13, 0x10, 1, 0x41, 1, 1, 3, 0x13, 0x10, 0, 3, 0x53, 0x10]);
+        sbi.extend([0x00, 0x02, 0x05, 3, 0, 0, 0]);
+        assert_eq!(sbi_sectors(&sbi), Some(BTreeSet::from([(3 * 60 + 13) * 75 + 10 - 150, 5])));
+        assert_eq!(sbi_sectors(&sbi[..sbi.len() - 1]), None, "cut short");
+
+        // Found by the serial, as redump names it, beside the disc.
+        let cnf = b"BOOT = cdrom:\\SLES_022.07;1\r\n";
+        let disc: Box<dyn Disc> = Box::new(Image::new("Euro pe", &[("SYSTEM.CNF", cnf)]));
+        let mut beside = |n: &str| -> io::Result<Box<dyn ReadSeek>> {
+            match n {
+                "SLES_022.07.sbi" => Ok(Box::new(io::Cursor::new(sbi.clone()))),
+                _ => Err(io::ErrorKind::NotFound.into()),
+            }
+        };
+        let disc = with_sbi("Game (Europe).chd", disc, &mut beside);
+        assert!(disc.subq_damaged(5) && !disc.subq_damaged(6));
     }
 
     #[test]

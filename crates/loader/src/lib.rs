@@ -505,6 +505,10 @@ mod tests {
     fn a_disc_game_loads_without_being_read_whole() {
         let sheet = "FILE \"Game.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n";
         let mut beside = |name: &str| -> std::io::Result<Box<dyn ReadSeek>> {
+            // Its sheet's file, and a .sbi file if there is one.
+            if name == "Game (USA).sbi" {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
             assert_eq!(name, "Game.bin");
             Ok(Box::new(Cursor::new(vec![0u8; 2352 * 20])))
         };

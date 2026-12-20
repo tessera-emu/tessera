@@ -83,7 +83,8 @@ fn run(bios: &[Vec<u8>], path: &Path, frames: u32, out: Option<&Path>) -> String
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     let mut beside = |name: &str| open(&dir.join(name));
     let file = path.file_name().unwrap().to_string_lossy();
-    let mut d = disc::open(&file, open(path).expect("disc"), &mut beside).expect("disc");
+    let d = disc::open(&file, open(path).expect("disc"), &mut beside).expect("disc");
+    let mut d = disc::with_sbi(&file, d, &mut beside);
     let region = match tessera_psx::cdrom::disc_region(d.as_mut()) {
         b'E' => 1,
         b'I' => 2,

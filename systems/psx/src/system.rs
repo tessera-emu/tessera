@@ -23,7 +23,7 @@ const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 12;
+const STATE_VERSION: u16 = 13;
 
 /// The PlayStation's options, for its settings page.
 pub const SETTINGS: &[SettingDef] = &[

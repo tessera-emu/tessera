@@ -23,7 +23,9 @@
 //! (mono, swapped or quieter), applied when the game says, and XA can be
 //! muted on its own.
 //!
-//! Not yet: `.sbi` subchannel data.
+//! The drive reports where the head is from each sector's subchannel Q,
+//! and keeps the last it could read when one fails its check: LibCrypt's
+//! protection, which games test with GetlocP ([`Disc::subq_damaged`]).
 
 use std::collections::VecDeque;
 use tessera_core::disc::{SECTOR_BYTES, msf, sector_at};
@@ -104,6 +106,9 @@ pub struct Cdrom {
     /// A sector read while an interrupt was still up, raised once it's
     /// acknowledged.
     sector_waiting: bool,
+    /// The last sector read whose subchannel Q could be: GetlocP's answer
+    /// when the one just read can't be (LibCrypt).
+    subq_at: u32,
     /// Commands and the interrupts they raise to stderr, for finding out
     /// what a stuck game waits for (`psx_picture`'s `TESSERA_CD_TRACE`).
     pub trace: bool,
@@ -144,6 +149,7 @@ impl Cdrom {
             sector_wait: 0,
             sector: Box::new([0; SECTOR_BYTES]),
             sector_waiting: false,
+            subq_at: 0,
             trace: false,
         }
     }
@@ -364,6 +370,9 @@ impl Cdrom {
         let Some(disc) = &mut self.disc else { return };
         let at = self.position;
         self.position += 1;
+        if !disc.subq_damaged(at) {
+            self.subq_at = at;
+        }
         if disc.read_sector(at, &mut self.sector).is_err() {
             self.reading = false;
             self.stat = (self.stat & !stat::READING) | stat::ERROR;
@@ -395,6 +404,9 @@ impl Cdrom {
         let Some(disc) = &mut self.disc else { return };
         let at = self.position;
         self.position += 1;
+        if !disc.subq_damaged(at) {
+            self.subq_at = at;
+        }
         if at >= disc.lead_out() || disc.read_sector(at, &mut self.sector).is_err() {
             self.playing = false;
             self.stat &= !stat::PLAYING;
@@ -566,8 +578,10 @@ impl Cdrom {
                 let header = self.sector[12..20].to_vec();
                 self.answer(ACK, INT_ACK, header);
             }
+            // GetlocP: where the head is, from the last subchannel Q read.
             0x11 => {
                 let at = self.position.saturating_sub(1);
+                let at = if self.disc.as_ref().is_some_and(|d| d.subq_damaged(at)) { self.subq_at } else { at };
                 let (number, start) = self.track_at(at).map_or((1, 0), |t| (t.number, t.start));
                 let rel = at.saturating_sub(start);
                 let (rm, rs, rf) = (
@@ -748,6 +762,7 @@ crate::state::fields!(Cdrom {
     sector_wait,
     sector,
     sector_waiting,
+    subq_at,
 });
 
 #[cfg(test)]
@@ -827,6 +842,45 @@ mod tests {
         cd.write(3, 0x00);
         cd.write(3, 0x80);
         assert_eq!(cd.dma_word(), 21);
+    }
+
+    /// [`Numbered`] with sector 21's subchannel Q damaged, as LibCrypt's.
+    struct Marked(Vec<Track>);
+
+    impl Disc for Marked {
+        fn tracks(&self) -> &[Track] {
+            &self.0
+        }
+        fn read_sector(&mut self, sector: u32, out: &mut [u8; SECTOR_BYTES]) -> Result<(), DiscError> {
+            cooked_sector(TrackKind::Mode2, sector, &sector.to_le_bytes(), out);
+            Ok(())
+        }
+        fn subq_damaged(&self, sector: u32) -> bool {
+            sector == 21
+        }
+    }
+
+    #[test]
+    fn getlocp_keeps_the_last_position_it_could_read() {
+        let mut cd = drive();
+        let tracks = cd.disc.as_ref().unwrap().tracks().to_vec();
+        cd.insert(Some(Box::new(Marked(tracks))));
+        for p in [0x00, 0x02, 0x20] {
+            cd.write(2, p);
+        }
+        cd.write(1, 0x02);
+        assert_eq!(next(&mut cd).0, INT_ACK);
+        cd.write(1, 0x06);
+        assert_eq!(next(&mut cd).0, INT_ACK);
+        // The absolute position, the last three bytes: 00:02:20, then 21
+        // can't be read, then 22.
+        for frame in [0x20, 0x20, 0x22] {
+            assert_eq!(next(&mut cd).0, INT_DATA);
+            cd.write(1, 0x11);
+            let (int, response) = next(&mut cd);
+            assert_eq!(int, INT_ACK);
+            assert_eq!(response[5..], [0x00, 0x02, frame]);
+        }
     }
 
     #[test]

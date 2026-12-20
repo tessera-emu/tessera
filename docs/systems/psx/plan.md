@@ -1046,7 +1046,18 @@ the frame to look at.
   - The other two are LibCrypt discs, below: Dino Crisis (Europe) loops
     on a checksum, and Final Fantasy IX (Europe) stays black. Both ask
     for the head's position (GetlocP) sector by sector before stopping
-- [ ] LibCrypt-protected PAL games (`.sbi` files), multitap and a second player
+- [x] LibCrypt-protected PAL games (2026-12-20). Their discs have damaged
+  subchannel Q (where the head is) at a few dozen sectors, which images
+  don't keep; a `.sbi` file lists them. The drive can't read a damaged
+  Q, so GetlocP goes on giving the last position it could: what the
+  games test. A `.sbi` is found beside the disc named as it
+  (`Dino Crisis (Europe).sbi`, as DuckStation finds them) or as redump
+  names them (`SLES_022.07.sbi`, so each of a set's discs finds its
+  own), not inside a `.7z`. Dino Crisis (Europe) now plays past its check
+  into the game, and Final Fantasy IX (Europe, discs 1 and 2 tried) gets
+  to its memory card menu instead of staying black. Each release has its
+  own marks: the Italian FF IX's (SLES-02968) didn't start the English
+- [ ] Multitap and a second player
   (needs [local multiplayer](../../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5))
 
 ## Risks
