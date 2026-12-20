@@ -113,6 +113,32 @@ pub fn is_linked(st: &State) -> bool {
     st.session.as_ref().is_some_and(Session::is_linked)
 }
 
+/// Whether the game being played has a second controller port of its own,
+/// with no cable: the PlayStation's.
+pub fn has_second_port(st: &State) -> bool {
+    !is_linked(st) && st.session.as_ref().is_some_and(|s| s.info().players >= 2)
+}
+
+/// Whether there can be a second player: linked, or a second port.
+fn second_player(st: &State) -> bool {
+    is_linked(st) || has_second_port(st)
+}
+
+/// The second player's buttons for the next frame, if there is one: a
+/// linked partner always is; port 2 is while they hold something.
+/// Nothing's pressed while the game is paused.
+pub fn second_input(st: &State, playing: bool) -> Option<InputState> {
+    let there = is_linked(st) || (has_second_port(st) && st.link.held.is_some());
+    there.then(|| if playing { st.link.input } else { InputState::default() })
+}
+
+/// A new game: no second player until someone's given a controller.
+pub fn forget_second(st: &mut State) {
+    st.link.held = None;
+    st.link.mapper = None;
+    st.link.input = InputState::default();
+}
+
 /// Whether player `id` is one of the two playing.
 pub fn plays(st: &State, id: u32) -> bool {
     is_linked(st)
@@ -498,6 +524,11 @@ pub fn note_pads(st: &mut State, frame: &InputFrame) -> bool {
         if is_linked(st) {
             hand_out(st);
             changed = true;
+        } else if st.link.held.is_some_and(|h| !choices(st).contains(&h)) {
+            // Port 2's controller went away: no one's there now.
+            st.link.held = None;
+            map(st);
+            changed = true;
         }
     }
     if let Some(p) = frame.pads.iter().rev().find(|p| !p.codes.is_empty()) {
@@ -511,7 +542,7 @@ pub fn note_pads(st: &mut State, frame: &InputFrame) -> bool {
 /// they asked for the menu.
 pub fn split(st: &mut State, frame: &InputFrame) -> (InputFrame, bool) {
     let mut mine = frame.clone();
-    let Some(held) = st.link.held.filter(|_| is_linked(st)) else {
+    let Some(held) = st.link.held.filter(|_| second_player(st)) else {
         return (mine, false);
     };
     let is_key = |c: &String| c.starts_with("Key:");

@@ -50,6 +50,9 @@ pub struct SystemInfo {
     /// The abstract buttons this system uses, with the label printed on the
     /// original controller. Drives input-mapping UIs.
     pub buttons: &'static [(Button, &'static str)],
+    /// How many can play at once without an adapter: the controller ports.
+    /// [`System::run_frame_with`] takes up to this many inputs.
+    pub players: u8,
 }
 
 /// A complete emulated machine. Every console implements this.

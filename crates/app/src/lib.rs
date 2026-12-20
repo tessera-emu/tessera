@@ -288,6 +288,18 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
         Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
         _ => {}
     }
+    // A system with a second port: who plays it, but not while a recording
+    // runs, which keeps only the first player's buttons (and none while
+    // they play).
+    let movie = st.session.as_ref().is_some_and(|s| s.movie().is_some());
+    if link::has_second_port(st) && !movie {
+        let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
+        let at = at.or_else(|| st.menu.iter().position(|&m| m == MenuItem::Reset)).unwrap_or(st.menu.len());
+        st.menu.insert(at, MenuItem::SecondPlayer);
+        if st.link.held.is_some() {
+            st.menu.retain(|&m| m != MenuItem::Recordings);
+        }
+    }
     // A game on several discs can change them, after the state items.
     if st.session.as_ref().is_some_and(|s| !s.system().discs().is_empty()) {
         let at = st.menu.iter().position(|&m| m == MenuItem::LoadState).map_or(1, |i| i + 1);
@@ -7031,6 +7043,7 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
         return;
     }
     players::count_time(st, false);
+    link::forget_second(st);
     // Named as its saves are: after the game inside its zip, if any.
     st.played.started(&stem);
     log::info!(
@@ -7081,6 +7094,7 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
 /// Before Slint draws a frame: run the game up to now and draw its picture.
 fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     sync_shader(st, pass);
+    let second = link::second_input(st, st.screen == Screen::Playing);
     let Some(session) = st.session.as_mut() else {
         return;
     };
@@ -7094,7 +7108,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         // sees it.
         st.audio_fill.record(&mut st.audio, latency, primed);
     }
-    session.set_partner_input(if st.screen == Screen::Playing { st.link.input } else { InputState::default() });
+    session.set_partner_input(second);
     let new_frame = session.update(tick.elapsed, &st.pad, &mut st.audio);
     st.clock.record(new_frame);
 

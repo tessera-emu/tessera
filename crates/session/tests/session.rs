@@ -473,7 +473,7 @@ fn a_linked_pair_carries_on_from_each_players_game_and_hands_them_back() {
     // Each has their own buttons: only Robin presses.
     let mut held = InputState::default();
     held.set(Button::Start, true);
-    both.set_partner_input(held);
+    both.set_partner_input(Some(held));
     run_frames(&mut both, &mut NullAudio::default(), 40);
     let here = (ram(&both, 0), ram(&both, 1));
     assert_ne!(here.1, robins);

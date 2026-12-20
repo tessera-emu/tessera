@@ -545,6 +545,7 @@ impl System for GameBoy {
             audio_sample_rate: AUDIO_RATE,
             pixel_aspect: 1.0,
             buttons: BUTTONS,
+            players: 1,
         }
     }
 

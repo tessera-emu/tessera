@@ -58,6 +58,7 @@ pub const INFO: SystemInfo = SystemInfo {
     audio_sample_rate: 44_100,
     pixel_aspect: 1.0,
     buttons: BUTTONS,
+    players: 2,
 };
 
 /// The console's BIOS, one for each region: a game plays with its own

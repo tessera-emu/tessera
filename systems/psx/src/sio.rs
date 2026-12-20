@@ -2,10 +2,11 @@
 //! comes back, and the device acknowledges each one it wants the next of
 //! with interrupt 7 (psx-spx's "Controllers and Memory Cards").
 //!
-//! Port 1 has a DualShock (SCPH-1200) and both ports a memory card slot.
-//! The pad starts digital, as a SCPH-1080 answers, and goes analog when the
-//! game asks it to through its config mode; a card reads, writes and gives
-//! its ID as Sony's 128 KB cards do.
+//! Port 1 has a DualShock (SCPH-1200), port 2 another while a second
+//! player plays, and both ports a memory card slot. A pad starts digital,
+//! as a SCPH-1080 answers, and goes analog when the game asks it to
+//! through its config mode; a card reads, writes and gives its ID as
+//! Sony's 128 KB cards do.
 //!
 //! The player turns the sticks on and off with the Analog button, unless
 //! the game locked the mode.
@@ -63,9 +64,11 @@ enum Device {
     },
 }
 
-pub struct Sio {
-    /// Port 1's pad: the buttons, 0 while pressed.
-    pub pad: u16,
+/// A DualShock.
+#[derive(Clone)]
+pub struct Pad {
+    /// The buttons, 0 while pressed.
+    pub buttons: u16,
     /// The sticks as the pad sends them: right X and Y, left X and Y,
     /// 0x80 centered, 0 up or left.
     sticks: [u8; 4],
@@ -84,6 +87,74 @@ pub struct Sio {
     /// The motors as last set: the small one on, the large one's speed.
     pub small_motor: bool,
     pub large_motor: u8,
+}
+
+impl Pad {
+    fn new() -> Self {
+        Self {
+            buttons: 0xFFFF,
+            sticks: [0x80; 4],
+            analog: false,
+            locked: false,
+            analog_held: false,
+            config: false,
+            rumble_map: [0xFF; 6],
+            small_motor: false,
+            large_motor: 0,
+        }
+    }
+
+    /// The pad from a frame's input.
+    pub fn set_input(&mut self, input: &InputState) {
+        self.buttons = PAD_BITS.iter().fold(0xFFFF, |pad, &(b, bit)| {
+            if input.is_pressed(b) {
+                pad & !(1 << bit)
+            } else {
+                pad
+            }
+        });
+        let held = input.is_pressed(Button::Analog);
+        if held && !self.analog_held && !self.locked {
+            self.analog = !self.analog;
+        }
+        self.analog_held = held;
+        let axis = |v: f32| ((v.clamp(-1.0, 1.0) + 1.0) * 127.5).round() as u8;
+        let (l, r) = (input.left_stick, input.right_stick);
+        self.sticks = [axis(r.0), axis(r.1), axis(l.0), axis(l.1)];
+    }
+
+    /// What the pad sends after `0x5A` for `cmd`, and how many bytes.
+    fn reply(&self, cmd: u8, param: u8) -> ([u8; 6], usize) {
+        // A digital pad has no L3 or R3.
+        let pad = if self.analog || self.config { self.buttons } else { self.buttons | 6 };
+        let [r_x, r_y, l_x, l_y] = self.sticks;
+        let buttons = [pad as u8, (pad >> 8) as u8, r_x, r_y, l_x, l_y];
+        if !self.config {
+            return (buttons, if self.analog { 6 } else { 2 });
+        }
+        let reply = match (cmd, param) {
+            (0x42 | 0x43, _) => buttons,
+            // The pad's type and whether its Analog LED is lit.
+            (0x45, _) => [1, 2, self.analog as u8, 2, 1, 0],
+            (0x46, 0) => [0, 0, 1, 2, 0, 0x0A],
+            (0x46, 1) => [0, 0, 1, 1, 1, 0x14],
+            (0x47, _) => [0, 0, 2, 0, 1, 0],
+            (0x4C, 0) => [0, 0, 0, 4, 0, 0],
+            (0x4C, 1) => [0, 0, 0, 7, 0, 0],
+            // The motors' mapping as it was; the bytes sent replace it.
+            (0x4D, _) => self.rumble_map,
+            _ => [0; 6],
+        };
+        (reply, 6)
+    }
+}
+
+pub struct Sio {
+    /// Each port's pad; port 2's answers only while it's plugged in.
+    pub pads: [Pad; 2],
+    pub plugged: [bool; 2],
+    /// A pad plugged in starts analog (the `analog` setting).
+    pub start_analog: bool,
     pub cards: [Option<Vec<u8>>; 2],
     /// Bit 3 of each card's flag: set until the first write.
     card_fresh: [bool; 2],
@@ -109,15 +180,9 @@ impl Default for Sio {
 impl Sio {
     pub fn new() -> Self {
         Self {
-            pad: 0xFFFF,
-            sticks: [0x80; 4],
-            analog: false,
-            locked: false,
-            analog_held: false,
-            config: false,
-            rumble_map: [0xFF; 6],
-            small_motor: false,
-            large_motor: 0,
+            pads: [Pad::new(), Pad::new()],
+            plugged: [true, false],
+            start_analog: false,
             cards: [None, None],
             card_fresh: [true; 2],
             mode: 0,
@@ -133,46 +198,21 @@ impl Sio {
 
     /// Port 1's pad from a frame's input.
     pub fn set_input(&mut self, input: &InputState) {
-        self.pad = PAD_BITS.iter().fold(0xFFFF, |pad, &(b, bit)| {
-            if input.is_pressed(b) {
-                pad & !(1 << bit)
-            } else {
-                pad
-            }
-        });
-        let held = input.is_pressed(Button::Analog);
-        if held && !self.analog_held && !self.locked {
-            self.analog = !self.analog;
-        }
-        self.analog_held = held;
-        let axis = |v: f32| ((v.clamp(-1.0, 1.0) + 1.0) * 127.5).round() as u8;
-        let (l, r) = (input.left_stick, input.right_stick);
-        self.sticks = [axis(r.0), axis(r.1), axis(l.0), axis(l.1)];
+        self.pads[0].set_input(input);
     }
 
-    /// What the pad sends after `0x5A` for `cmd`, and how many bytes.
-    fn pad_reply(&self, cmd: u8, param: u8) -> ([u8; 6], usize) {
-        // A digital pad has no L3 or R3.
-        let pad = if self.analog || self.config { self.pad } else { self.pad | 6 };
-        let [r_x, r_y, l_x, l_y] = self.sticks;
-        let buttons = [pad as u8, (pad >> 8) as u8, r_x, r_y, l_x, l_y];
-        if !self.config {
-            return (buttons, if self.analog { 6 } else { 2 });
+    /// Each player's pad from their input: port 1's, and port 2's if there
+    /// is a second player. A pad plugged into port 2 starts as a new one.
+    pub fn set_inputs(&mut self, inputs: &[InputState]) {
+        self.pads[0].set_input(inputs.first().unwrap_or(&InputState::default()));
+        let second = inputs.get(1);
+        if second.is_some() && !self.plugged[1] {
+            self.pads[1] = Pad { analog: self.start_analog, ..Pad::new() };
         }
-        let reply = match (cmd, param) {
-            (0x42 | 0x43, _) => buttons,
-            // The pad's type and whether its Analog LED is lit.
-            (0x45, _) => [1, 2, self.analog as u8, 2, 1, 0],
-            (0x46, 0) => [0, 0, 1, 2, 0, 0x0A],
-            (0x46, 1) => [0, 0, 1, 1, 1, 0x14],
-            (0x47, _) => [0, 0, 2, 0, 1, 0],
-            (0x4C, 0) => [0, 0, 0, 4, 0, 0],
-            (0x4C, 1) => [0, 0, 0, 7, 0, 0],
-            // The motors' mapping as it was; the bytes sent replace it.
-            (0x4D, _) => self.rumble_map,
-            _ => [0; 6],
-        };
-        (reply, 6)
+        self.plugged[1] = second.is_some();
+        if let Some(input) = second {
+            self.pads[1].set_input(input);
+        }
     }
 
     /// A blank card in `slot` (0 or 1), as a new one comes unformatted.
@@ -214,15 +254,9 @@ impl Sio {
                     // Reset: the port's registers. The pad and the cards
                     // keep their own state (games reset between reads).
                     *self = Self {
-                        pad: self.pad,
-                        sticks: self.sticks,
-                        analog: self.analog,
-                        locked: self.locked,
-                        analog_held: self.analog_held,
-                        config: self.config,
-                        rumble_map: self.rumble_map,
-                        small_motor: self.small_motor,
-                        large_motor: self.large_motor,
+                        pads: self.pads.clone(),
+                        plugged: self.plugged,
+                        start_analog: self.start_analog,
                         cards: std::mem::take(&mut self.cards),
                         card_fresh: self.card_fresh,
                         ..Self::new()
@@ -305,7 +339,7 @@ impl Sio {
         let port = (self.ctrl >> 13 & 1) as usize;
         match self.device {
             Device::Idle => match byte {
-                0x01 if port == 0 => {
+                0x01 if self.plugged[port] => {
                     self.device = Device::Pad { step: 0, cmd: 0, param: 0 };
                     (0xFF, true)
                 }
@@ -325,7 +359,7 @@ impl Sio {
                 }
             },
             Device::Gone => (0xFF, false),
-            Device::Pad { step, cmd, param } => self.pad_byte(step, cmd, param, byte),
+            Device::Pad { step, cmd, param } => self.pad_byte(port, step, cmd, param, byte),
             Device::Card { .. } => self.card(port, byte),
         }
     }
@@ -334,20 +368,21 @@ impl Sio {
     /// (0x41 digital, 0x73 analog, 0xF3 in config mode), `0x5A`, then the
     /// command's reply. Config mode's own commands (0x44 to 0x4D) are
     /// taken only there, and take effect at the exchange's end.
-    fn pad_byte(&mut self, step: u8, cmd: u8, param: u8, byte: u8) -> (u8, bool) {
+    fn pad_byte(&mut self, port: usize, step: u8, cmd: u8, param: u8, byte: u8) -> (u8, bool) {
         let (cmd, param) = match step {
             0 => (byte, 0),
             2 => (cmd, byte),
             _ => (cmd, param),
         };
+        let pad = &mut self.pads[port];
         // Set mode's second byte: 3 locks the Analog button, else frees it.
-        if step == 3 && cmd == 0x44 && self.config {
-            self.locked = byte == 3;
+        if step == 3 && cmd == 0x44 && pad.config {
+            pad.locked = byte == 3;
         }
         self.device = Device::Pad { step: step + 1, cmd, param };
         match step {
-            0 if byte == 0x42 || byte == 0x43 || (self.config && (0x40..=0x4F).contains(&byte)) => {
-                (if self.config { 0xF3 } else if self.analog { 0x73 } else { 0x41 }, true)
+            0 if byte == 0x42 || byte == 0x43 || (pad.config && (0x40..=0x4F).contains(&byte)) => {
+                (if pad.config { 0xF3 } else if pad.analog { 0x73 } else { 0x41 }, true)
             }
             0 => {
                 self.device = Device::Gone;
@@ -355,16 +390,16 @@ impl Sio {
             }
             1 => (0x5A, true),
             _ => {
-                let (reply, len) = self.pad_reply(cmd, param);
+                let (reply, len) = pad.reply(cmd, param);
                 let i = step as usize - 2;
                 if i < 6 {
                     match cmd {
-                        0x42 => match self.rumble_map[i] {
-                            0 => self.small_motor = byte & 1 != 0,
-                            1 => self.large_motor = byte,
+                        0x42 => match pad.rumble_map[i] {
+                            0 => pad.small_motor = byte & 1 != 0,
+                            1 => pad.large_motor = byte,
                             _ => {}
                         },
-                        0x4D if self.config => self.rumble_map[i] = byte,
+                        0x4D if pad.config => pad.rumble_map[i] = byte,
                         _ => {}
                     }
                 }
@@ -372,8 +407,8 @@ impl Sio {
                 if last {
                     self.device = Device::Gone;
                     match cmd {
-                        0x43 if param < 2 => self.config = param == 1,
-                        0x44 if self.config && param < 2 => self.analog = param == 1,
+                        0x43 if param < 2 => pad.config = param == 1,
+                        0x44 if pad.config && param < 2 => pad.analog = param == 1,
                         _ => {}
                     }
                 }
@@ -537,14 +572,10 @@ impl crate::state::Field for Device {
     }
 }
 // Not the pad's buttons or sticks: they're the player's, frame by frame.
+crate::state::fields!(Pad { analog, locked, analog_held, config, rumble_map, small_motor, large_motor });
 crate::state::fields!(Sio {
-    analog,
-    locked,
-    analog_held,
-    config,
-    rumble_map,
-    small_motor,
-    large_motor,
+    pads,
+    plugged,
     card_fresh,
     mode,
     ctrl,
@@ -562,8 +593,14 @@ mod tests {
 
     /// Send `bytes` to port 1 with it selected; what came back.
     fn talk(sio: &mut Sio, bytes: &[u8]) -> Vec<u8> {
+        talk_to(sio, 0, bytes)
+    }
+
+    /// The same to `port` (0 or 1, bit 13 of the control register).
+    fn talk_to(sio: &mut Sio, port: u16, bytes: &[u8]) -> Vec<u8> {
+        let select = 0x1003 | port << 13;
         sio.write(0xE, 0x88);
-        sio.write(0xA, 0x1003);
+        sio.write(0xA, select);
         bytes
             .iter()
             .map(|&b| {
@@ -571,7 +608,7 @@ mod tests {
                 while sio.transfer.is_some() || sio.ack_wait.is_some() {
                     sio.tick(100);
                 }
-                sio.write(0xA, 0x1013); // acknowledge
+                sio.write(0xA, select | 0x10); // acknowledge
                 sio.read(0x0) as u8
             })
             .collect()
@@ -587,6 +624,23 @@ mod tests {
             talk(&mut sio, &[0x01, 0x42, 0, 0, 0]),
             [0xFF, 0x41, 0x5A, 0xFF, 0xBF]
         );
+    }
+
+    #[test]
+    fn port_2_has_a_pad_while_a_second_player_plays() {
+        let mut sio = Sio::new();
+        let read = [0x01, 0x42, 0, 0, 0];
+        assert_eq!(talk_to(&mut sio, 1, &read), [0xFF; 5], "nothing plugged in");
+        sio.write(0xA, 0);
+        let mut theirs = InputState::default();
+        theirs.set(Button::Start, true);
+        sio.set_inputs(&[InputState::default(), theirs]);
+        assert_eq!(talk_to(&mut sio, 1, &read), [0xFF, 0x41, 0x5A, 0xF7, 0xFF]);
+        sio.write(0xA, 0);
+        assert_eq!(talk_to(&mut sio, 0, &read)[3], 0xFF, "port 1's player pressed nothing");
+        sio.write(0xA, 0);
+        sio.set_inputs(&[InputState::default()]);
+        assert_eq!(talk_to(&mut sio, 1, &read), [0xFF; 5], "unplugged again");
     }
 
     #[test]
@@ -623,15 +677,15 @@ mod tests {
         };
         press(&mut sio, true);
         press(&mut sio, true);
-        assert!(sio.analog, "a press turns it on, holding doesn't flip it back");
+        assert!(sio.pads[0].analog, "a press turns it on, holding doesn't flip it back");
         press(&mut sio, false);
         for bytes in [[0x01, 0x43, 0, 1, 0, 0, 0, 0, 0], [0x01, 0x44, 0, 0, 3, 0, 0, 0, 0]] {
             talk(&mut sio, &bytes);
             sio.write(0xA, 0);
         }
-        assert!(!sio.analog && sio.locked);
+        assert!(!sio.pads[0].analog && sio.pads[0].locked);
         press(&mut sio, true);
-        assert!(!sio.analog, "locked digital");
+        assert!(!sio.pads[0].analog, "locked digital");
     }
 
     #[test]
@@ -657,10 +711,10 @@ mod tests {
         exchange(&mut sio, &[0x01, 0x43, 0, 1, 0]);
         exchange(&mut sio, &[0x01, 0x4D, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF]);
         exchange(&mut sio, &[0x01, 0x43, 0, 0, 0, 0, 0, 0, 0]);
-        assert!(!sio.small_motor && sio.large_motor == 0);
+        assert!(!sio.pads[0].small_motor && sio.pads[0].large_motor == 0);
         exchange(&mut sio, &[0x01, 0x42, 0, 1, 0xC0]);
-        assert!(sio.small_motor);
-        assert_eq!(sio.large_motor, 0xC0);
+        assert!(sio.pads[0].small_motor);
+        assert_eq!(sio.pads[0].large_motor, 0xC0);
     }
 
     #[test]

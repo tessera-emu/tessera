@@ -4,7 +4,8 @@
 //!   cargo run --release -p tessera-loader --example psx_picture -- <bios> <out.png> [frames] [disc] [presses]
 //!
 //! `presses` holds buttons down for 6 frames from the frames given:
-//! `900:South,1500:Start` presses Cross at frame 900 and Start at 1500.
+//! `900:South,1500:Start` presses Cross at frame 900 and Start at 1500;
+//! `1600:Start@2` is the second player's, on a pad in port 2.
 //! `out.png` may have `{}` in it for a picture every 100 frames.
 //! `TESSERA_WAV=<file>` saves the sound too. `TESSERA_CARD=<file>` is the
 //! memory card in slot 1: read at the start if it's there, written at the end.
@@ -44,33 +45,35 @@ fn main() {
         let card = std::env::var_os("TESSERA_CARD").and_then(|f| std::fs::read(f).ok());
         psx.bus.sio.insert_card(0, card.as_deref());
     }
-    let presses: Vec<(u32, Button)> = rest
+    let presses: Vec<(u32, Button, usize)> = rest
         .get(2)
         .map(|p| {
             p.split(',')
                 .map(|one| {
                     let (frame, name) = one.split_once(':').expect("frame:Button");
+                    let (name, player) = name.split_once('@').map_or((name, 0), |(n, p)| (n, p.parse::<usize>().expect("player") - 1));
                     let button = BUTTONS
                         .iter()
                         .find(|b| format!("{b:?}") == name)
                         .expect("button");
-                    (frame.parse().expect("frame"), *button)
+                    (frame.parse().expect("frame"), *button, player)
                 })
                 .collect()
         })
         .unwrap_or_default();
+    let two = presses.iter().any(|p| p.2 == 1);
     let mut fb = Framebuffer::new(1, 1);
     let mut sound = Vec::new();
     for frame in 0..frames {
-        let mut input = InputState::default();
+        let mut inputs = [InputState::default(); 2];
         // Only presses under way: a later press of the same button mustn't
         // let go of an earlier one.
-        for &(at, button) in &presses {
+        for &(at, button, player) in &presses {
             if (at..at + 6).contains(&frame) {
-                input.set(button, true);
+                inputs[player].set(button, true);
             }
         }
-        psx.bus.sio.set_input(&input);
+        psx.bus.sio.set_inputs(&inputs[..if two { 2 } else { 1 }]);
         psx.run_frame();
         sound.append(&mut psx.bus.spu.out);
         if out.contains("{}") && frame % 100 == 99 {

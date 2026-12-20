@@ -23,7 +23,7 @@ const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 13;
+const STATE_VERSION: u16 = 14;
 
 /// The PlayStation's options, for its settings page.
 pub const SETTINGS: &[SettingDef] = &[
@@ -148,7 +148,8 @@ impl PlayStation {
         let _ = psx.use_recompiler(self.recompiler);
         psx.bus.cdrom.insert(self.discs[self.current].take());
         psx.bus.sio.insert_card(0, self.card.as_deref());
-        psx.bus.sio.analog = self.analog;
+        psx.bus.sio.pads[0].analog = self.analog;
+        psx.bus.sio.start_analog = self.analog;
         self.machine = Some(psx);
         self.record();
     }
@@ -172,11 +173,16 @@ impl System for PlayStation {
     }
 
     fn run_frame(&mut self, input: &InputState) {
+        self.run_frame_with(std::slice::from_ref(input));
+    }
+
+    /// Port 1's player, and port 2's if there's a second.
+    fn run_frame_with(&mut self, inputs: &[InputState]) {
         if self.machine.is_none() {
             self.start();
         }
         if let Some(psx) = &mut self.machine {
-            psx.bus.sio.set_input(input);
+            psx.bus.sio.set_inputs(&inputs[..inputs.len().min(2)]);
             psx.run_frame();
             psx.bus.gpu.display(&mut self.fb);
             self.pictures += psx.bus.gpu.take_new_picture() as u64;
@@ -404,8 +410,8 @@ impl System for PlayStation {
     /// small one runs.
     fn rumble(&self) -> f32 {
         self.machine.as_ref().map_or(0.0, |psx| {
-            let sio = &psx.bus.sio;
-            if sio.small_motor { 1.0 } else { sio.large_motor as f32 / 255.0 }
+            let pad = &psx.bus.sio.pads[0];
+            if pad.small_motor { 1.0 } else { pad.large_motor as f32 / 255.0 }
         })
     }
 
@@ -417,6 +423,9 @@ impl System for PlayStation {
         match key {
             "analog" => {
                 self.analog = value == "true";
+                if let Some(psx) = &mut self.machine {
+                    psx.bus.sio.start_analog = self.analog;
+                }
                 Ok(())
             }
             // The machine is the same either way, so it can change while

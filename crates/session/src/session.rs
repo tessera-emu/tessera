@@ -88,8 +88,9 @@ pub struct Session {
     paths: Paths,
     config: Config,
     partner: Option<Partner>,
-    /// The partner's buttons for the next frame.
-    partner_input: InputState,
+    /// The second player's buttons for the next frame: the linked
+    /// partner's, or for a system with two ports, port 2's. `None`: no one.
+    partner_input: Option<InputState>,
 
     paused: bool,
     frame_advance: bool,
@@ -207,7 +208,7 @@ impl Session {
             files,
             paths,
             partner: None,
-            partner_input: InputState::default(),
+            partner_input: None,
             paused: false,
             frame_advance: false,
             ff_held: false,
@@ -260,8 +261,9 @@ impl Session {
         self.partner.is_some()
     }
 
-    /// The second player's buttons, for the frames to come.
-    pub fn set_partner_input(&mut self, input: InputState) {
+    /// The second player's buttons, for the frames to come; `None` when
+    /// there's no second player.
+    pub fn set_partner_input(&mut self, input: Option<InputState>) {
         self.partner_input = input;
     }
 
@@ -474,7 +476,10 @@ impl Session {
         for (region, offset, bytes) in &self.ram_patches {
             self.system.write_memory(region, *offset, bytes);
         }
-        self.system.run_frame_with(&[*input, self.partner_input]);
+        match self.partner_input {
+            Some(theirs) => self.system.run_frame_with(&[*input, theirs]),
+            None => self.system.run_frame_with(std::slice::from_ref(input)),
+        }
     }
 
     /// Rewind plays back captured states at the native frame rate.

@@ -1057,8 +1057,17 @@ the frame to look at.
   into the game, and Final Fantasy IX (Europe, discs 1 and 2 tried) gets
   to its memory card menu instead of staying black. Each release has its
   own marks: the Italian FF IX's (SLES-02968) didn't start the English
-- [ ] Multitap and a second player
-  (needs [local multiplayer](../../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5))
+- [x] A second player (2026-12-20), on a pad in port 2: the pause menu's
+  Second player gives them a controller (or the keyboard on the
+  desktop), as for linked Game Boys. Port 2 has a pad only while someone
+  holds one, since games can act differently when they see a second pad;
+  it starts as a new pad, analog if the `analog` setting says. No
+  recordings while they play, which keep only the first player's
+  buttons. Tried in Tekken 3 headless (`Start@2` in `psx_picture`): the
+  second player's Start brought "A new challenger enters!!", their
+  character select and the fight
+- [ ] The multitap: up to four players a port, which needs the app to take
+  more than two ([local multiplayer](../../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5))
 
 ## Risks
 
