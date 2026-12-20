@@ -3,13 +3,15 @@
 //! with the same results to the cycle.
 //!
 //! The interpreter is the reference, and the recompiler hands it whatever
-//! is hard. A block compiles the ALU instructions, jumps and branches
-//! itself, and loads and stores of RAM and the scratchpad that need no
-//! waiting (`lower_access`). Everything else (other addresses, waits,
-//! unaligned loads and stores, multiply and divide, coprocessors,
-//! exceptions) is a call that runs the interpreter for that one
-//! instruction, with its cycles paid as the machine pays them. More is
-//! made native one kind at a time, checked the same way.
+//! is hard. A block compiles the ALU instructions (going to the
+//! interpreter for an overflow's trap), jumps and branches itself, loads
+//! and stores of RAM and the scratchpad with their waits for the write
+//! queue (`lower_access`), and multiply and divide through small helpers
+//! that run the interpreter's own. Everything else (other addresses,
+//! waits that reach the machine's next event, DMA, unaligned loads and
+//! stores, coprocessors, exceptions) is a call that runs the interpreter
+//! for that one instruction, with its cycles paid as the machine pays
+//! them. More is made native one kind at a time, checked the same way.
 //!
 //! What keeps the results identical:
 //! - **The instruction cache decides what runs**, as on hardware. At each
@@ -96,7 +98,9 @@ pub trait JitBus: MipsBus {
     fn memory(&mut self) -> (*mut u8, *mut u8);
 
     /// Cycles until the stores in the write queue have all reached RAM. A
-    /// load from anywhere but the scratchpad waits for them first.
+    /// load from anywhere but the scratchpad waits for them first, and a
+    /// store to RAM for room in the queue. Such a wait, if it ends before
+    /// the machine is next caught up, changes nothing but the time.
     fn write_queue(&mut self) -> &mut u32;
 
     /// No DMA transfer is under way that a load would wait for.
@@ -187,6 +191,15 @@ struct Ctx<B> {
 }
 
 impl<B: JitBus> Ctx<B> {
+    /// The clock as an instruction a block runs sees it as it executes:
+    /// what's paid, what's run since, and its own first cycle.
+    ///
+    /// # Safety
+    /// `cpu` is valid.
+    unsafe fn now(&self) -> u64 {
+        unsafe { (*self.cpu).cycles }.wrapping_add_signed((self.base - self.left) as i64 + 1)
+    }
+
     /// Pay the cycles run since the last payment.
     ///
     /// # Safety
@@ -334,6 +347,35 @@ unsafe extern "C" fn miss<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
     unsafe { step::<B>(ctx, site) }
 }
 
+/// MULT, MULTU, DIV or DIVU (`word`), as the interpreter runs it, from the
+/// time it starts. Returns 0.
+unsafe extern "C" fn multiply_divide<B: JitBus>(ctx: *mut u8, word: usize) -> u32 {
+    let c = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    let now = unsafe { c.now() };
+    let cpu = unsafe { &mut *c.cpu };
+    let w = word as u32;
+    let paid = std::mem::replace(&mut cpu.cycles, now);
+    cpu.multiply_divide(w & 63, cpu.regs[(w >> 21 & 31) as usize], cpu.regs[(w >> 16 & 31) as usize]);
+    cpu.cycles = paid;
+    0
+}
+
+/// MFHI or MFLO (`word`): wait for a multiply or divide to finish, as the
+/// interpreter does (only the CPU waits), then move. Returns 0.
+unsafe extern "C" fn move_from_hilo<B: JitBus>(ctx: *mut u8, word: usize) -> u32 {
+    let c = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    let now = unsafe { c.now() };
+    let cpu = unsafe { &mut *c.cpu };
+    if cpu.hilo_ready > now {
+        c.left -= (cpu.hilo_ready - now) as i32;
+    }
+    let (w, rd) = (word as u32, word >> 11 & 31);
+    if rd != 0 {
+        cpu.regs[rd] = if w & 63 == 0x10 { cpu.hi } else { cpu.lo };
+    }
+    0
+}
+
 /// A block ran to its end with time left: where it goes on, if that's
 /// compiled, kept in the block's cell for next time. Nothing has happened
 /// since the last instruction began that the interpreter would start the
@@ -434,20 +476,36 @@ fn lower_access<B: JitBus>(b: &mut ir::Block, w: u32, (load, size, signed): (boo
     }
     b.push(Op::Jump(done));
     // RAM. `t` is what's left of the write queue as the instruction starts.
+    // Waiting for it costs only time, unless the wait reaches where the
+    // machine is next caught up (the end of the countdown): then the bus
+    // runs the devices in the middle of the instruction, so the
+    // interpreter does it.
     b.push(Op::Label(ram));
-    b.push(Op::Alu { op: Alu::Sub, dst: t, a: s(LEFT), b: s(QUEUE_AT) });
     if load {
         // It waits for the queue to empty (its first cycle passes first)
         // and for DMA; then the queue is empty.
-        b.push(Op::Branch { cond: Cond::Gt, a: s(t), b: Src::Imm(1), to: slow });
+        let ready = b.label();
         b.push(Op::Branch { cond: Cond::Eq, a: s(DMA_IDLE), b: Src::Imm(0), to: slow });
+        b.push(Op::Alu { op: Alu::Sub, dst: t, a: s(LEFT), b: s(QUEUE_AT) });
+        b.push(Op::Branch { cond: Cond::Le, a: s(t), b: Src::Imm(1), to: ready });
+        b.push(Op::Alu { op: Alu::Sub, dst: t, a: s(t), b: Src::Imm(1) });
+        b.push(Op::Branch { cond: Cond::Ge, a: s(t), b: s(LEFT), to: slow });
+        b.push(Op::Alu { op: Alu::Sub, dst: LEFT, a: s(LEFT), b: s(t) });
+        b.push(Op::Label(ready));
         b.push(Op::Load { size, signed, dst: value, ptr: RAM, index: phys, mask: B::RAM_MASK });
         b.push(Op::Mov { dst: QUEUE_AT, src: s(LEFT) });
         b.push(Op::Alu { op: Alu::Sub, dst: LEFT, a: s(LEFT), b: Src::Imm(B::RAM_READ) });
     } else {
-        // Into the queue, unless it's full: it holds four.
-        let at_least_one = b.label();
-        b.push(Op::Branch { cond: Cond::Gt, a: s(t), b: Src::Imm(1 + 3 * B::RAM_WRITE), to: slow });
+        // Into the queue, once it has room: it holds four, so a store
+        // waits for the oldest to leave when it's full.
+        let (room, at_least_one, full) = (b.label(), b.label(), 1 + 3 * B::RAM_WRITE);
+        b.push(Op::Alu { op: Alu::Sub, dst: t, a: s(LEFT), b: s(QUEUE_AT) });
+        b.push(Op::Branch { cond: Cond::Le, a: s(t), b: Src::Imm(full), to: room });
+        b.push(Op::Alu { op: Alu::Sub, dst: value, a: s(t), b: Src::Imm(full) });
+        b.push(Op::Branch { cond: Cond::Ge, a: s(value), b: s(LEFT), to: slow });
+        b.push(Op::Alu { op: Alu::Sub, dst: LEFT, a: s(LEFT), b: s(value) });
+        b.push(Op::Mov { dst: t, src: Src::Imm(full) });
+        b.push(Op::Label(room));
         b.push(Op::Branch { cond: Cond::Ge, a: s(t), b: Src::Imm(1), to: at_least_one });
         b.push(Op::Mov { dst: t, src: Src::Imm(1) });
         b.push(Op::Label(at_least_one));
@@ -475,13 +533,14 @@ fn lower_access<B: JitBus>(b: &mut ir::Block, w: u32, (load, size, signed): (boo
 /// An instruction's fetch from ROM, as `Bus::read` makes it on the
 /// PlayStation: once the write queue has emptied (its first cycle passes
 /// first), the ROM's read time. DMA under way goes to `slow`, before
-/// anything changes. For a load or store, which may go to the interpreter
-/// after all, what it changes is kept in temporaries 4 and 5.
-fn fetch_from_rom(b: &mut ir::Block, access: bool, slow: Label) {
+/// anything changes. For an instruction that may go to the interpreter
+/// after all (a load or store, or one that traps), what it changes is kept
+/// in temporaries 4 and 5.
+fn fetch_from_rom(b: &mut ir::Block, keep: bool, slow: Label) {
     let s = Src::Slot;
     let (t, empty) = (temp(2), b.label());
     b.push(Op::Branch { cond: Cond::Eq, a: s(DMA_IDLE), b: Src::Imm(0), to: slow });
-    if access {
+    if keep {
         b.push(Op::Mov { dst: temp(4), src: s(LEFT) });
         b.push(Op::Mov { dst: temp(5), src: s(QUEUE_AT) });
     }
@@ -535,9 +594,39 @@ fn loads(w: u32) -> Option<u32> {
     (load && rt != 0).then_some(rt)
 }
 
+/// ADD, ADDI and SUB, which trap on overflow (signed): the interpreter
+/// takes those, before anything changes.
+fn traps(w: u32) -> bool {
+    w >> 26 == 0x08 || (w >> 26 == 0 && matches!(w & 63, 0x20 | 0x22))
+}
+
+/// `dst = a + x` (or `a - x`), going to `slow` instead if it overflows.
+fn add_or_trap(b: &mut ir::Block, sub: bool, dst: u32, a: Src, x: Src, slow: Label) -> Option<Option<u32>> {
+    let (r, p, q) = (temp(0), temp(1), temp(2));
+    let s = Src::Slot;
+    b.push(Op::Alu { op: if sub { Alu::Sub } else { Alu::Add }, dst: r, a, b: x });
+    // Overflow: the operands' signs (the second's flipped for a subtract)
+    // agree, and the result's doesn't.
+    if sub {
+        b.push(Op::Alu { op: Alu::Xor, dst: p, a, b: x });
+        b.push(Op::Alu { op: Alu::Xor, dst: q, a, b: s(r) });
+    } else {
+        b.push(Op::Alu { op: Alu::Xor, dst: p, a, b: s(r) });
+        b.push(Op::Alu { op: Alu::Xor, dst: q, a: x, b: s(r) });
+    }
+    b.push(Op::Alu { op: Alu::And, dst: p, a: s(p), b: s(q) });
+    b.push(Op::Branch { cond: Cond::Lt, a: s(p), b: Src::Imm(0), to: slow });
+    if dst == 0 {
+        return Some(None);
+    }
+    b.push(Op::Mov { dst: reg(dst), src: s(r) });
+    Some(Some(dst))
+}
+
 /// Lower an instruction the block runs itself; `None` if it's one for the
-/// interpreter. `Some(reg)` names the register it writes, if any.
-fn lower(b: &mut ir::Block, pc: u32, w: u32) -> Option<Option<u32>> {
+/// interpreter. `Some(reg)` names the register it writes, if any. One that
+/// may trap ([`traps`]) goes to `slow` for the interpreter first.
+fn lower<B: JitBus>(b: &mut ir::Block, pc: u32, w: u32, slow: Label) -> Option<Option<u32>> {
     let (op, rs, rt, rd, sa) = (w >> 26, w >> 21 & 31, w >> 16 & 31, w >> 11 & 31, w >> 6 & 31);
     let simm = w as u16 as i16 as i32 as u32;
     let zimm = w & 0xFFFF;
@@ -573,6 +662,12 @@ fn lower(b: &mut ir::Block, pc: u32, w: u32) -> Option<Option<u32>> {
         b.push(Op::StoreByte { dst: IN_SLOT, value: 1 });
         b.push(Op::Mov { dst: TARGET, src: target });
     };
+    // A helper's call, which never branches.
+    let call = |b: &mut ir::Block, f: ir::Helper| {
+        let next = b.label();
+        b.push(Op::Call { f, arg: w as usize, to: next, when_zero: false });
+        b.push(Op::Label(next));
+    };
     match op {
         0 => match w & 63 {
             0x00 => alu(b, Alu::Shl, rd, src(rt), Src::Imm(sa)),
@@ -590,6 +685,10 @@ fn lower(b: &mut ir::Block, pc: u32, w: u32) -> Option<Option<u32>> {
                 branch(b, None, src(rs));
                 Some(mov(b, rd, Src::Imm(link)))
             }
+            0x10 | 0x12 => {
+                call(b, move_from_hilo::<B>);
+                Some((rd != 0).then_some(rd))
+            }
             0x11 => {
                 b.push(Op::Mov { dst: HI, src: src(rs) });
                 Some(None)
@@ -598,12 +697,18 @@ fn lower(b: &mut ir::Block, pc: u32, w: u32) -> Option<Option<u32>> {
                 b.push(Op::Mov { dst: LO, src: src(rs) });
                 Some(None)
             }
+            0x20 => add_or_trap(b, false, rd, src(rs), src(rt), slow),
             0x21 => alu(b, Alu::Add, rd, src(rs), src(rt)),
+            0x22 => add_or_trap(b, true, rd, src(rs), src(rt), slow),
             0x23 => alu(b, Alu::Sub, rd, src(rs), src(rt)),
             0x24 => alu(b, Alu::And, rd, src(rs), src(rt)),
             0x25 => alu(b, Alu::Or, rd, src(rs), src(rt)),
             0x26 => alu(b, Alu::Xor, rd, src(rs), src(rt)),
             0x27 => alu(b, Alu::Nor, rd, src(rs), src(rt)),
+            0x18..=0x1B => {
+                call(b, multiply_divide::<B>);
+                Some(None)
+            }
             0x2A => set(b, Cond::Lt, rd, src(rs), src(rt)),
             0x2B => set(b, Cond::LtU, rd, src(rs), src(rt)),
             _ => None,
@@ -629,6 +734,7 @@ fn lower(b: &mut ir::Block, pc: u32, w: u32) -> Option<Option<u32>> {
             branch(b, Some(take), Src::Imm(relative));
             Some(None)
         }
+        0x08 => add_or_trap(b, false, rt, src(rs), Src::Imm(simm), slow),
         0x09 => alu(b, Alu::Add, rt, src(rs), Src::Imm(simm)),
         0x0A => set(b, Cond::Lt, rt, src(rs), Src::Imm(simm)),
         0x0B => set(b, Cond::LtU, rt, src(rs), Src::Imm(simm)),
@@ -719,6 +825,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     b.push(Op::Alu { op: Alu::Add, dst: ENTERED, a: Src::Slot(ENTERED), b: Src::Imm(1) });
     let mut native = vec![false; n];
     let mut accesses = vec![false; n];
+    let mut trapping = vec![false; n];
     let mut pending = (pending != 0).then_some(pending);
     for i in 0..n {
         let (at, w) = code[i];
@@ -733,10 +840,12 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         let acc = access(w);
         // Lowered aside first, to know whether the block runs it itself.
         let mut own = ir::Block { ops: Vec::new(), labels: b.labels };
-        let lowered = if acc.is_some() || (in_slot && is_branch(w)) { None } else { lower(&mut own, at, w) };
+        let slow = if rom { undo_l[i] } else { slow_l[i] };
+        let lowered = if acc.is_some() || (in_slot && is_branch(w)) { None } else { lower::<B>(&mut own, at, w, slow) };
         b.labels = own.labels;
+        trapping[i] = lowered.is_some() && traps(w);
         if rom && (acc.is_some() || lowered.is_some()) {
-            fetch_from_rom(&mut b, acc.is_some(), slow_l[i]);
+            fetch_from_rom(&mut b, acc.is_some() || trapping[i], slow_l[i]);
         }
         if let Some(acc) = acc {
             lower_access::<B>(&mut b, w, acc, pending, if rom { undo_l[i] } else { slow_l[i] });
@@ -805,8 +914,8 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
             b.push(Op::Call { f: miss::<B>, arg: site(i), to: ret, when_zero: false });
             b.push(Op::Jump(if i + 1 < n { chk[i + 1] } else { end }));
         }
-        if accesses[i] || (rom && native[i]) {
-            if rom && accesses[i] {
+        if accesses[i] || trapping[i] || (rom && native[i]) {
+            if rom && (accesses[i] || trapping[i]) {
                 // The interpreter fetches the instruction again: as it was
                 // before this one's fetch.
                 b.push(Op::Label(undo_l[i]));

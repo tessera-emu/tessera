@@ -522,8 +522,11 @@ a JIT four times the interpreter's speed about 1.9 times.
 - [x] The BIOS ROM compiled
 - [x] Profile and power on the Retroid
 - [x] Going between blocks inline: cache checks, jumps
+- [x] Less for the interpreter: write-queue waits, overflow traps,
+  multiply and divide
 - [ ] Stopping cheaper: `must_stop` and `settle` after the interpreter
-- [ ] GTE, multiply and divide compiled
+- [ ] I/O registers without the whole interpreter
+- [ ] GTE compiled, once measured in play
 - [ ] Guest registers in host registers
 - [x] A setting to turn it off (2026-12-19): `recompiler`, on by default,
   in the app and `headless` (`--setting recompiler=false` for the
@@ -757,6 +760,41 @@ profile, and `must_stop` and `settle` take 12% of Spyro's and 7% of
 and when the countdown runs out. Spyro's gain is smallest because most
 of its time between blocks was those, for its GTE, multiply and divide.
 Compiling those is the larger win, and takes most of the calls with it.
+
+**Less for the interpreter (2026-12-19).** Counting what blocks hand the
+interpreter, by kind, over Spyro's and 007's first 1,500 frames, put the
+last paragraph right: GTE, multiply and divide were under a tenth of it.
+Loads of RAM made while stores were still in the write queue were most
+(14 million in Spyro, 12 million in 007): blocks went to the interpreter
+just to wait. Then reads and writes of I/O registers (3 and 5 million),
+ADD, ADDI and SUB, which trap on overflow (5.4 and 2.4 million), loads
+while DMA has the bus, stores into a full queue, and multiply, divide,
+MFHI and MFLO (1.5 million each). The first 1,500 frames are mostly the
+BIOS and the games' intros, so the GTE shows little there.
+
+Now blocks wait for the write queue themselves, loads for it to empty
+and stores for room in it: the wait costs only time, unless it reaches
+where the machine is next caught up (the countdown's end), when the bus
+would run the devices in the middle of the instruction, so the
+interpreter still does. ADD, ADDI and SUB are compiled, going to the
+interpreter only when they overflow, before anything changes. Multiply,
+divide, MFHI and MFLO call small helpers that run the interpreter's own
+(`Cpu::multiply_divide`) at the time the instruction starts, without its
+fetch or the checks for stopping. What's left for the interpreter is
+I/O registers, loads during DMA, stores through KSEG1, and the
+instructions after a cache miss, which it fetches. Three planted
+off-by-ones (the load's wait, the store's, a multiply's start) each made
+the random programs fail.
+
+| 3,600 frames on the Retroid | Before | Now | |
+|---|---|---|---|
+| 007 The World Is Not Enough | 326 fps | 383 fps | +17% |
+| Spyro the Dragon | 175 fps | 225 fps | +29% |
+| Armored Core (USA v1.1) | 252 fps | 326 fps | +29% |
+
+On the desktop (1,500 frames): Spyro 398 to 506 fps, 007 369 to 422,
+Armored Core 354 to 438. Lockstep the same on all eight games for 1,800
+frames on both machines, 20,000 random programs, and the ps1-tests.
 
 **Done when:** the table at the top is answered.
 

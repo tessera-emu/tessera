@@ -276,6 +276,41 @@ impl Cpu {
         self.cycles = self.cycles.max(self.hilo_ready);
     }
 
+    /// MULT, MULTU, DIV or DIVU (by `funct`) of `rs` and `rt`, started at
+    /// `cycles` (the instruction's own first one counted): HI and LO get
+    /// the result, ready after the time it takes. Never traps, and touches
+    /// nothing else, so a recompiler can run it on its own.
+    pub fn multiply_divide(&mut self, funct: u32, rs: u32, rt: u32) {
+        match funct {
+            0x18 => {
+                let r = (rs as i32 as i64) * (rt as i32 as i64);
+                (self.hi, self.lo) = ((r >> 32) as u32, r as u32);
+                self.hilo_ready = self.cycles + mult_cycles(rs, true) - 1;
+            }
+            0x19 => {
+                let r = rs as u64 * rt as u64;
+                (self.hi, self.lo) = ((r >> 32) as u32, r as u32);
+                self.hilo_ready = self.cycles + mult_cycles(rs, false) - 1;
+            }
+            0x1A => {
+                self.hilo_ready = self.cycles + DIV_CYCLES - 1;
+                let (n, d) = (rs as i32, rt as i32);
+                (self.hi, self.lo) = if d == 0 {
+                    (rs, if n >= 0 { 0xFFFF_FFFF } else { 1 })
+                } else if n == i32::MIN && d == -1 {
+                    (0, 0x8000_0000)
+                } else {
+                    ((n % d) as u32, (n / d) as u32)
+                };
+            }
+            0x1B => {
+                self.hilo_ready = self.cycles + DIV_CYCLES - 1;
+                (self.hi, self.lo) = if rt == 0 { (rs, 0xFFFF_FFFF) } else { (rs % rt, rs / rt) };
+            }
+            _ => unreachable!("not a multiply or divide: {funct:#x}"),
+        }
+    }
+
     /// Wait for the GTE's command to finish.
     fn wait_gte(&mut self) {
         self.cycles = self.cycles.max(self.gte_ready);
@@ -395,31 +430,7 @@ impl Cpu {
                     self.set(s, op.rd(), self.lo);
                 }
                 0x13 => self.lo = rs,
-                0x18 => {
-                    let r = (rs as i32 as i64) * (rt as i32 as i64);
-                    (self.hi, self.lo) = ((r >> 32) as u32, r as u32);
-                    self.hilo_ready = self.cycles + mult_cycles(rs, true) - 1;
-                }
-                0x19 => {
-                    let r = rs as u64 * rt as u64;
-                    (self.hi, self.lo) = ((r >> 32) as u32, r as u32);
-                    self.hilo_ready = self.cycles + mult_cycles(rs, false) - 1;
-                }
-                0x1A => {
-                    self.hilo_ready = self.cycles + DIV_CYCLES - 1;
-                    let (n, d) = (rs as i32, rt as i32);
-                    (self.hi, self.lo) = if d == 0 {
-                        (rs, if n >= 0 { 0xFFFF_FFFF } else { 1 })
-                    } else if n == i32::MIN && d == -1 {
-                        (0, 0x8000_0000)
-                    } else {
-                        ((n % d) as u32, (n / d) as u32)
-                    };
-                }
-                0x1B => {
-                    self.hilo_ready = self.cycles + DIV_CYCLES - 1;
-                    (self.hi, self.lo) = if rt == 0 { (rs, 0xFFFF_FFFF) } else { (rs % rt, rs / rt) };
-                }
+                0x18..=0x1B => self.multiply_divide(op.funct(), rs, rt),
                 0x20 => {
                     let r = (rs as i32).checked_add(rt as i32).ok_or(Exception::Overflow)?;
                     self.set(s, op.rd(), r as u32);
