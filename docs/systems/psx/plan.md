@@ -517,7 +517,7 @@ a JIT four times the interpreter's speed about 1.9 times.
 - [x] Lockstep against the interpreter, random blocks and real games:
   `crates/jit/tests/mips_lockstep.rs` (200 random programs in CI,
   `TESSERA_JIT_SEEDS` for more) and the `psx_lockstep` example
-- [ ] ARM64 lowering
+- [x] ARM64 lowering
 - [x] Inline RAM accesses, block linking
 - [x] The BIOS ROM compiled
 - [ ] Guest registers in host registers
@@ -662,6 +662,29 @@ Speed, recompiler, 1,500 frames, the best of four: Spyro 3.2 s (3.5
 before), 007 3.65 (3.9), Crash 3.55 (3.8), about 7% faster. That's
 about what the 6.5 million interpreted instructions cost: each BIOS
 instruction waits for the ROM, so it runs few of them for its time.
+
+**ARM64 (2026-12-19).** The same IR lowered for ARM64
+(`crates/jit/src/aarch64.rs`): the state in x19, the context in x20,
+w9 to w13 scratch, calls through x16, x18 left alone for Apple and
+Windows. On the Retroid, built with cargo-ndk and run over adb: 20,000
+random programs and eight games for 1,800 frames each in lockstep, all
+the same, with the same counts as on the desktop. CI's Linux and macOS
+ARM64 runners now run the random programs on it too.
+
+The Retroid, cores 4 to 7, 3,600 frames from power-on, `headless`:
+
+| Game | Interpreter | Recompiler | |
+|---|---|---|---|
+| 007 The World Is Not Enough | 154 fps | 286 fps | 1.86× |
+| Spyro the Dragon | 130 fps | 164 fps | 1.26× |
+| Armored Core (USA v1.1) | 146 fps | 228 fps | 1.56× |
+
+The interpreter is faster than where this step started (007 140, Spyro
+113) for device events. These are the whole machine's speeds: Spyro
+draws more, which the recompiler doesn't touch. Against the budget of
+5 ms a frame, 007 takes 3.5 ms and Armored Core 4.4, but Spyro 6.1.
+Whether the CPU itself is twice as fast, and what it saves in battery,
+wants a profile and a power measurement on the Retroid.
 
 **Done when:** the table at the top is answered.
 
