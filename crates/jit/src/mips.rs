@@ -18,6 +18,10 @@
 //!   instruction (fetching it, at a miss's cost) and the block goes on, or
 //!   stops if the word it found differs: then the block is compiled again.
 //!   So code written over needs no tracking of writes.
+//! - **Code in ROM, fetched uncached** (the BIOS through KSEG1), can't
+//!   change, so its blocks check nothing. Each instruction fetches as the
+//!   CPU does: it waits for the write queue to empty and pays the ROM's
+//!   read time; while DMA has the bus, the interpreter runs it.
 //! - **The machine is paid when the interpreter would pay it.** Each
 //!   instruction takes its cycles from a countdown that ends where the bus
 //!   next catches its devices up ([`JitBus::cycles_to_catch_up`]). There the
@@ -59,6 +63,16 @@ pub trait JitBus: MipsBus {
     /// Whether the instruction cache is on and holds `words` from `addr`
     /// on, all in one line, so fetching them costs nothing.
     fn cache_holds(&self, addr: u32, words: &[u32]) -> bool;
+
+    /// The word at `addr` if the CPU fetches it uncached from memory that
+    /// never changes, whatever the cache does (the PlayStation's BIOS ROM
+    /// through KSEG1); `None` elsewhere. Such a fetch waits for the write
+    /// queue and for DMA, as a load does.
+    fn rom_word(&self, addr: u32) -> Option<u32>;
+
+    /// What a fetch from ROM costs beyond the instruction's own cycle. It
+    /// changes only in a call into the bus.
+    fn rom_fetch_cycles(&self) -> u32;
 
     // What blocks load and store themselves, as the PlayStation's bus
     // does: RAM (mirrored under `RAM_MASK` in the first 8 MB) and the 1 KB
@@ -128,8 +142,10 @@ struct Ctx<B> {
     /// 1 when no DMA transfer is under way that loads would wait for. Only
     /// the bus starts one, so it's set again after every call into it.
     dma_idle: u32,
+    /// [`JitBus::rom_fetch_cycles`], set again after every call too.
+    rom_fetch: u32,
     /// The block's own values.
-    temps: [u32; 4],
+    temps: [u32; 6],
     ram: *mut u8,
     scratchpad: *mut u8,
     /// Cycles the machine charged the CPU as it was paid, taken into the
@@ -178,6 +194,7 @@ impl<B: JitBus> Ctx<B> {
         self.waits = 0;
         self.queue_at = left - (*bus.write_queue()).min(i32::MAX as u32 / 2) as i32;
         self.dma_idle = bus.dma_idle() as u32;
+        self.rom_fetch = bus.rom_fetch_cycles();
     }
 
     /// Set the countdown afresh and say whether the block must stop: the
@@ -305,7 +322,7 @@ unsafe extern "C" fn miss<B: JitBus>(ctx: *mut u8, site: usize) -> u32 {
 unsafe extern "C" fn link<B: JitBus>(ctx: *mut u8, _: usize) -> usize {
     let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
     let cpu = unsafe { &*ctx.cpu };
-    // Misaligned or uncached code has no block, so stops here.
+    // Misaligned or uncached code (but ROM) has no block, so stops here.
     let key = cpu.pc as u64 | (cpu.load.0 as u64) << 32;
     match unsafe { (*ctx.blocks).get(&key) } {
         Some(b) if b.linkable => {
@@ -343,6 +360,7 @@ type AnyCtx = Ctx<()>;
 const LEFT: Slot = Slot::Ctx(offset_of!(AnyCtx, left) as u32);
 const QUEUE_AT: Slot = Slot::Ctx(offset_of!(AnyCtx, queue_at) as u32);
 const DMA_IDLE: Slot = Slot::Ctx(offset_of!(AnyCtx, dma_idle) as u32);
+const ROM_FETCH: Slot = Slot::Ctx(offset_of!(AnyCtx, rom_fetch) as u32);
 const fn temp(n: u32) -> Slot {
     Slot::Ctx(offset_of!(AnyCtx, temps) as u32 + 4 * n)
 }
@@ -432,6 +450,28 @@ fn lower_access<B: JitBus>(b: &mut ir::Block, w: u32, (load, size, signed): (boo
         b.push(Op::Mov { dst: LOAD_VALUE, src: Src::Imm(0) });
         b.push(Op::StoreByte { dst: LOAD_REG, value: 0 });
     }
+}
+
+/// An instruction's fetch from ROM, as `Bus::read` makes it on the
+/// PlayStation: once the write queue has emptied (its first cycle passes
+/// first), the ROM's read time. DMA under way goes to `slow`, before
+/// anything changes. For a load or store, which may go to the interpreter
+/// after all, what it changes is kept in temporaries 4 and 5.
+fn fetch_from_rom(b: &mut ir::Block, access: bool, slow: Label) {
+    let s = Src::Slot;
+    let (t, empty) = (temp(2), b.label());
+    b.push(Op::Branch { cond: Cond::Eq, a: s(DMA_IDLE), b: Src::Imm(0), to: slow });
+    if access {
+        b.push(Op::Mov { dst: temp(4), src: s(LEFT) });
+        b.push(Op::Mov { dst: temp(5), src: s(QUEUE_AT) });
+    }
+    b.push(Op::Alu { op: Alu::Sub, dst: t, a: s(LEFT), b: s(QUEUE_AT) });
+    b.push(Op::Branch { cond: Cond::Le, a: s(t), b: Src::Imm(1), to: empty });
+    b.push(Op::Alu { op: Alu::Sub, dst: LEFT, a: s(LEFT), b: s(t) });
+    b.push(Op::Alu { op: Alu::Add, dst: LEFT, a: s(LEFT), b: Src::Imm(1) });
+    b.push(Op::Label(empty));
+    b.push(Op::Mov { dst: QUEUE_AT, src: s(LEFT) });
+    b.push(Op::Alu { op: Alu::Sub, dst: LEFT, a: s(LEFT), b: s(ROM_FETCH) });
 }
 
 fn src(r: u32) -> Src {
@@ -575,17 +615,26 @@ struct Compiled {
     _lines: Box<[Line]>,
 }
 
+/// The word a block would be compiled from at `addr`: through the cache, or
+/// from ROM.
+fn word_at(bus: &impl JitBus, addr: u32) -> Option<u32> {
+    bus.code_word(addr).or_else(|| bus.rom_word(addr))
+}
+
 /// A block's words, from `pc`: up to a jump or branch and its delay slot,
-/// a watched address, or what the cache doesn't serve.
+/// a watched address, or what the cache doesn't serve. Code in ROM makes
+/// a block of its own.
 fn gather(bus: &impl JitBus, pc: u32, watch: &[u32]) -> Vec<(u32, u32)> {
     let mut code: Vec<(u32, u32)> = Vec::new();
     let watched = |addr: u32| watch.contains(&(addr & 0x1FFF_FFFF));
+    let rom = bus.rom_word(pc).is_some();
     let mut at = pc;
     while code.len() < MAX_BLOCK {
         if (!code.is_empty() && watched(at)) || at & 3 != 0 {
             break;
         }
-        let Some(word) = bus.code_word(at) else { break };
+        let word = if rom { bus.rom_word(at) } else { bus.code_word(at) };
+        let Some(word) = word else { break };
         let slot = code.last().is_some_and(|&(_, w)| is_branch(w));
         code.push((at, word));
         if slot {
@@ -608,6 +657,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     if n == 0 {
         return Ok(None);
     }
+    let rom = bus.rom_word(pc).is_some();
     let ends_in_branch = n >= 2 && is_branch(code[n - 2].1);
     let sites: Box<[Site]> = code
         .iter()
@@ -634,7 +684,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     let mut b = ir::Block::default();
     let labels = |b: &mut ir::Block| -> Vec<Label> { (0..n).map(|_| b.label()).collect() };
     let (chk, body, after, miss_l, pay_l) = (labels(&mut b), labels(&mut b), labels(&mut b), labels(&mut b), labels(&mut b));
-    let slow_l = labels(&mut b);
+    let (slow_l, undo_l) = (labels(&mut b), labels(&mut b));
     let (end, ret) = (b.label(), b.label());
     let site = |i: usize| &sites[i] as *const Site as usize;
     let line = |i: usize| &lines[i] as *const Line as usize;
@@ -644,7 +694,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     let mut pending = (pending != 0).then_some(pending);
     for i in 0..n {
         let (at, w) = code[i];
-        if line_start(i) {
+        if !rom && line_start(i) {
             b.push(Op::Label(chk[i]));
             b.push(Op::Call { f: check::<B>, arg: line(i), to: miss_l[i], when_zero: true });
         }
@@ -652,8 +702,16 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         // A branch in a delay slot counts from the first one's target: the
         // interpreter's.
         let in_slot = ends_in_branch && i == n - 1;
-        if let Some(acc) = access(w) {
-            lower_access::<B>(&mut b, w, acc, pending, slow_l[i]);
+        let acc = access(w);
+        // Lowered aside first, to know whether the block runs it itself.
+        let mut own = ir::Block { ops: Vec::new(), labels: b.labels };
+        let lowered = if acc.is_some() || (in_slot && is_branch(w)) { None } else { lower(&mut own, at, w) };
+        b.labels = own.labels;
+        if rom && (acc.is_some() || lowered.is_some()) {
+            fetch_from_rom(&mut b, acc.is_some(), slow_l[i]);
+        }
+        if let Some(acc) = acc {
+            lower_access::<B>(&mut b, w, acc, pending, if rom { undo_l[i] } else { slow_l[i] });
             b.push(Op::Countdown { n: 1, to: pay_l[i] });
             native[i] = true;
             accesses[i] = true;
@@ -661,8 +719,9 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
             b.push(Op::Label(after[i]));
             continue;
         }
-        match if in_slot && is_branch(w) { None } else { lower(&mut b, at, w) } {
+        match lowered {
             Some(written) => {
+                b.ops.extend(own.ops);
                 native[i] = true;
                 // The load from before lands, unless this overruled it.
                 if let Some(p) = pending.take() {
@@ -708,15 +767,24 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
     // Out of the way: cache checks within a line after a miss, the misses,
     // and paying the machine.
     for i in 0..n {
-        if !line_start(i) {
-            b.push(Op::Label(chk[i]));
-            b.push(Op::Call { f: check::<B>, arg: line(i), to: miss_l[i], when_zero: true });
-            b.push(Op::Jump(body[i]));
+        if !rom {
+            if !line_start(i) {
+                b.push(Op::Label(chk[i]));
+                b.push(Op::Call { f: check::<B>, arg: line(i), to: miss_l[i], when_zero: true });
+                b.push(Op::Jump(body[i]));
+            }
+            b.push(Op::Label(miss_l[i]));
+            b.push(Op::Call { f: miss::<B>, arg: site(i), to: ret, when_zero: false });
+            b.push(Op::Jump(if i + 1 < n { chk[i + 1] } else { end }));
         }
-        b.push(Op::Label(miss_l[i]));
-        b.push(Op::Call { f: miss::<B>, arg: site(i), to: ret, when_zero: false });
-        b.push(Op::Jump(if i + 1 < n { chk[i + 1] } else { end }));
-        if accesses[i] {
+        if accesses[i] || (rom && native[i]) {
+            if rom && accesses[i] {
+                // The interpreter fetches the instruction again: as it was
+                // before this one's fetch.
+                b.push(Op::Label(undo_l[i]));
+                b.push(Op::Mov { dst: LEFT, src: Src::Slot(temp(4)) });
+                b.push(Op::Mov { dst: QUEUE_AT, src: Src::Slot(temp(5)) });
+            }
             // What the bus must do itself, the interpreter does.
             b.push(Op::Label(slow_l[i]));
             b.push(Op::Call { f: step::<B>, arg: site(i), to: ret, when_zero: false });
@@ -806,6 +874,13 @@ impl<B: JitBus> Jit<B> {
         })
     }
 
+    /// Forget every block. Blocks from ROM are never checked against it,
+    /// so a machine whose ROM is replaced calls this.
+    pub fn clear(&mut self) {
+        self.blocks.clear();
+        self.mem.clear();
+    }
+
     /// Run a block, or one instruction on the interpreter where a block
     /// can't run, stopping by `limit` on the CPU's clock as the interpreter
     /// would: at the first instruction to end at or past it.
@@ -835,7 +910,7 @@ impl<B: JitBus> Jit<B> {
         // A block whose first word has changed is compiled again here, so
         // a block always runs at least its first instruction.
         match self.blocks.get(&key) {
-            Some(b) if Some(b.sites[0].word) == bus.code_word(cpu.pc) => return Some((key, b.entry)),
+            Some(b) if Some(b.sites[0].word) == word_at(bus, cpu.pc) => return Some((key, b.entry)),
             Some(_) => {
                 self.stats.stale += 1;
                 self.blocks.remove(&key);
@@ -867,7 +942,8 @@ impl<B: JitBus> Jit<B> {
             base: left,
             queue_at: 0,
             dma_idle: 0,
-            temps: [0; 4],
+            rom_fetch: 0,
+            temps: [0; 6],
             ram,
             scratchpad,
             waits: 0,

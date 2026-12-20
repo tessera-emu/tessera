@@ -470,8 +470,8 @@ a JIT four times the interpreter's speed about 1.9 times.
   what it would, cycle for cycle, and hands it whatever is hard:
   - A block starts only with no load or branch in flight and no interrupt
     waiting, at an address the instruction cache serves (RAM through KUSEG
-    or KSEG0, the cache on). The BIOS running from ROM through KSEG1, and
-    anything uncached, stays on the interpreter.
+    or KSEG0, the cache on), or in the BIOS ROM through KSEG1, which can't
+    change. Anything else uncached stays on the interpreter.
   - A block ends after a jump or branch and its delay slot, a `SYSCALL`,
     `BREAK`, `RFE` or move to coprocessor 0, or before an instruction it
     doesn't compile. It doesn't run on past the BIOS's call addresses (A0h,
@@ -483,14 +483,13 @@ a JIT four times the interpreter's speed about 1.9 times.
     the cache decides, as on hardware. When a check fails, the block stops
     there and the interpreter runs the instruction, which fills the line. A
     block whose words have changed is compiled again.
-  - **Device time.** The bus pays the devices in batches of 64 cycles, and
-    the interrupt lines change only then or at an I/O access. A block is
-    given the cycles left before the next batch. A stretch of instructions
-    of fixed cost is checked once, at its start; one that doesn't fit runs
-    on the interpreter. Each load and store is a call that does what the
-    interpreter does around it (pay the cycles so far, access, add what it
-    cost) and says whether to stop: when the devices were paid, or the
-    access was I/O.
+  - **Device time.** The bus pays the devices at their next event, and the
+    interrupt lines change only then or at an I/O access. A block is given
+    the cycles left before it, counts each instruction down from them, and
+    pays when they run out. What it doesn't do itself is a call that does
+    what the interpreter does around it (pay the cycles so far, run the
+    instruction) and says whether to stop: when an interrupt is due, or
+    the CPU didn't go on to the next instruction.
   - Load delay slots are worked out while compiling; a load still landing
     at the end is left in `Cpu::load`, as the interpreter leaves it.
   - An instruction that may raise an exception (overflow, a misaligned or
@@ -519,7 +518,9 @@ a JIT four times the interpreter's speed about 1.9 times.
   `crates/jit/tests/mips_lockstep.rs` (200 random programs in CI,
   `TESSERA_JIT_SEEDS` for more) and the `psx_lockstep` example
 - [ ] ARM64 lowering
-- [ ] Inline RAM accesses, block linking, guest registers in host registers
+- [x] Inline RAM accesses, block linking
+- [x] The BIOS ROM compiled
+- [ ] Guest registers in host registers
 - [ ] A setting to turn it off
 
 **First version (2026-12-19): identical, not yet faster.** Six games
@@ -643,6 +644,24 @@ The interpreter took 7.2–7.5 s before. The first version was slower
 than the batches (5.4 s for Spyro): every wait for the write queue or a
 DMA transfer, 17 million in those frames, ran the devices and worked
 out the next event. Paying the short ones with the instruction fixed it.
+
+**The BIOS ROM compiled (2026-12-19).** Code in the BIOS ROM through
+KSEG1 is fetched uncached, and ROM can't change, so its blocks check
+nothing. Each instruction fetches as `Bus::read` does: it waits for the
+write queue to empty, then pays the ROM's read time, which the bus gives
+again after every call into it (a write to the memory-control register
+changes it). While DMA has the bus, or for a load or store the bus must
+do itself, the interpreter runs the instruction, fetch and all. A third
+of the random programs now run from a ROM in the test bus, with a
+register that sets its read time; a machine whose ROM is replaced
+forgets its blocks (`Jit::clear`). Instructions still interpreted, in
+1,800 frames: Spyro 16,026, where 1,500 frames had 6.5 million. All the
+checks above are the same.
+
+Speed, recompiler, 1,500 frames, the best of four: Spyro 3.2 s (3.5
+before), 007 3.65 (3.9), Crash 3.55 (3.8), about 7% faster. That's
+about what the 6.5 million interpreted instructions cost: each BIOS
+instruction waits for the ROM, so it runs few of them for its time.
 
 **Done when:** the table at the top is answered.
 

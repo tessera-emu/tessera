@@ -1368,6 +1368,12 @@ impl tessera_jit::mips::JitBus for Bus {
             _ => None,
         }
     }
+    fn rom_word(&self, addr: u32) -> Option<u32> {
+        (0xBFC0_0000..0xBFC8_0000).contains(&addr).then(|| le(&self.bios, addr as usize & (BIOS_SIZE - 1), 4))
+    }
+    fn rom_fetch_cycles(&self) -> u32 {
+        self.bios_read[2]
+    }
     fn cache_holds(&self, addr: u32, words: &[u32]) -> bool {
         if self.cache_control & cache::ENABLE == 0 {
             return false;

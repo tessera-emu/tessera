@@ -7,14 +7,21 @@
 //! a scratchpad, a write queue that loads wait for, a DMA transfer they
 //! wait for too, reads and fetches that cost cycles, devices caught up
 //! every 64 cycles, and an interrupt line they raise, which a register
-//! acknowledges. RAM and scratchpad accesses leave no trace in the log,
-//! since blocks make them themselves; the timing they leave behind does.
+//! acknowledges. RAM, ROM and scratchpad accesses leave no trace in the
+//! log, since blocks make them themselves; the timing they leave behind
+//! does.
+//! A third of the programs run from ROM through KSEG1, fetched as the
+//! PlayStation fetches its BIOS, at a cost a register sets.
 
 use tessera_cpu::mips::{Cpu, MipsBus};
 use tessera_jit::mips::{Jit, JitBus};
 
 const RAM: usize = 0x1_0000;
 const CODE: u32 = 0x8000_1000;
+const ROM: usize = 0x1_0000;
+const ROM_CODE: u32 = 0xBFC0_1000;
+/// Writing it sets what a fetch from ROM costs.
+const ROM_DELAY: u32 = 0x1F80_1010;
 const DATA: u32 = 0x8000_8000;
 const ACK: u32 = 0x1F80_1070;
 /// Writing it starts a "DMA transfer" of that many cycles.
@@ -32,6 +39,8 @@ struct Line {
 #[derive(Clone, PartialEq, Debug)]
 struct Bus {
     ram: Vec<u8>,
+    rom: Vec<u8>,
+    rom_fetch: u32,
     scratchpad: Vec<u8>,
     icache: Vec<Line>,
     pending: u32,
@@ -54,10 +63,16 @@ fn scratch(phys: u32) -> bool {
     (0x1F80_0000..0x1F80_0400).contains(&phys)
 }
 
+fn in_rom(phys: u32) -> bool {
+    (0x1FC0_0000..0x1FC0_0000 + ROM as u32).contains(&phys)
+}
+
 impl Bus {
     fn new() -> Self {
         Self {
             ram: vec![0; RAM],
+            rom: vec![0; ROM],
+            rom_fetch: 6,
             scratchpad: vec![0; 1024],
             icache: vec![Line { tag: 0xFFFF_FFFF, valid: 0, data: [0; 4] }; 256],
             pending: 0,
@@ -73,8 +88,8 @@ impl Bus {
     }
 
     fn word(&self, phys: u32) -> u32 {
-        let at = phys as usize & (RAM - 4);
-        u32::from_le_bytes(self.ram[at..at + 4].try_into().unwrap())
+        let (mem, at) = if in_rom(phys) { (&self.rom, phys as usize & (ROM - 4)) } else { (&self.ram, phys as usize & (RAM - 4)) };
+        u32::from_le_bytes(mem[at..at + 4].try_into().unwrap())
     }
 
     fn now(&self) -> u32 {
@@ -101,6 +116,10 @@ impl Bus {
         }
         if scratch(phys) {
             return bytes(&self.scratchpad, phys as usize & 0x3FF);
+        }
+        if in_rom(phys) {
+            self.pending += self.rom_fetch;
+            return bytes(&self.rom, phys as usize & (ROM - 1));
         }
         let value = match phys {
             ACK => {
@@ -139,6 +158,7 @@ impl Bus {
         match phys {
             ACK => self.line = false,
             DMA => self.dma = value & 0xFF,
+            ROM_DELAY => self.rom_fetch = 2 + (value & 15),
             _ => {}
         }
     }
@@ -169,6 +189,10 @@ impl MipsBus for Bus {
     }
     fn fetch(&mut self, addr: u32) -> u32 {
         let phys = physical(addr);
+        if !Self::cached(addr) && in_rom(phys) {
+            // As the PlayStation reads its BIOS: as a load.
+            return self.read(addr, 4);
+        }
         if !Self::cached(addr) {
             self.pending += 4;
             return self.word(phys);
@@ -241,6 +265,12 @@ impl JitBus for Bus {
         let word = (addr >> 2 & 3) as usize;
         Some(if line.tag == phys >> 12 && line.valid & 1 << word != 0 { line.data[word] } else { self.word(phys) })
     }
+    fn rom_word(&self, addr: u32) -> Option<u32> {
+        (!Self::cached(addr) && addr < 0xC000_0000 && in_rom(physical(addr))).then(|| self.word(physical(addr)))
+    }
+    fn rom_fetch_cycles(&self) -> u32 {
+        self.rom_fetch
+    }
     fn cache_holds(&self, addr: u32, words: &[u32]) -> bool {
         let line = &self.icache[(addr >> 4 & 0xFF) as usize];
         let first = (addr >> 2 & 3) as usize;
@@ -283,8 +313,8 @@ impl Rng {
 /// Registers: 1 to 22 are the program's; 23 points at data through KSEG1;
 /// 24 and 25 hold status values to move into SR; 26 and 27 belong to the
 /// exception handler; 28 points at data, 29 at the code, 30 at the
-/// scratchpad and registers; 31 links.
-fn instruction(r: &mut Rng, at: u32, len: u32) -> u32 {
+/// scratchpad and registers; 31 links. The code starts at `code`.
+fn instruction(r: &mut Rng, code: u32, at: u32, len: u32) -> u32 {
     let dst = |r: &mut Rng| 1 + r.below(22);
     let any = |r: &mut Rng| r.below(32);
     let (rs, rt, rd) = (any(r), any(r), dst(r));
@@ -293,7 +323,7 @@ fn instruction(r: &mut Rng, at: u32, len: u32) -> u32 {
     let itype = |op: u32, rs: u32, rt: u32, imm: u32| op << 26 | rs << 21 | rt << 16 | (imm & 0xFFFF);
     // A short branch within the program.
     let offset = |r: &mut Rng| {
-        let i = (at - CODE) / 4;
+        let i = (at - code) / 4;
         let to = (i as i32 + r.below(17) as i32 - 8).clamp(0, len as i32 - 1);
         (to - i as i32 - 1) as u32 & 0xFFFF
     };
@@ -312,10 +342,11 @@ fn instruction(r: &mut Rng, at: u32, len: u32) -> u32 {
             // the code (which the cache doesn't see), the scratchpad,
             // through KSEG1, or at a register.
             let op = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x28, 0x29, 0x2A, 0x2B, 0x2E][r.below(12) as usize];
-            let (base, off) = match r.below(20) {
+            let (base, off) = match r.below(21) {
                 0 => (29, r.below(len * 4)),
                 1 => (30, 0x1070),
                 2 => (30, 0x1080),
+                20 => (30, 0x1010),
                 3..=6 => (30, r.below(0x400)),
                 7 => (23, r.below(256)),
                 _ => (28, r.below(256)),
@@ -325,7 +356,7 @@ fn instruction(r: &mut Rng, at: u32, len: u32) -> u32 {
         70..=89 => match r.below(9) {
             0..=3 => itype(4 + r.below(4), rs, rt, offset(r)),
             4 | 5 => itype(1, rs, [0, 1, 0x10, 0x11][r.below(4) as usize], offset(r)),
-            6 => (2 + r.below(2)) << 26 | (CODE + 4 * r.below(len)) >> 2 & 0x03FF_FFFF,
+            6 => (2 + r.below(2)) << 26 | (code + 4 * r.below(len)) >> 2 & 0x03FF_FFFF,
             7 => special(0x09, 31, 0, dst(r), 0),
             _ => special(0x08, 31, 0, 0, 0),
         },
@@ -354,10 +385,16 @@ fn machine(seed: u64, len: u32) -> (Cpu, Bus) {
     for (i, w) in HANDLER.iter().enumerate() {
         bus.write(0x80 + 4 * i as u32, 4, *w);
     }
+    let code = if seed % 3 == 1 { ROM_CODE } else { CODE };
     for i in 0..len {
-        let at = CODE + 4 * i;
-        let w = instruction(&mut r, at, len);
-        bus.write(at, 4, w);
+        let at = code + 4 * i;
+        let w = instruction(&mut r, code, at, len);
+        if code == ROM_CODE {
+            let at = physical(at) as usize & (ROM - 1);
+            bus.rom[at..at + 4].copy_from_slice(&w.to_le_bytes());
+        } else {
+            bus.write(at, 4, w);
+        }
     }
     for at in (DATA..DATA + 512).step_by(4) {
         let v = r.next();
@@ -366,7 +403,7 @@ fn machine(seed: u64, len: u32) -> (Cpu, Bus) {
     bus.log.clear();
     bus.pending = 0;
     bus.queue = 0;
-    let mut cpu = Cpu { pc: CODE, ..Cpu::default() };
+    let mut cpu = Cpu { pc: code, ..Cpu::default() };
     for reg in &mut cpu.regs[1..24] {
         *reg = r.next();
     }
@@ -374,7 +411,7 @@ fn machine(seed: u64, len: u32) -> (Cpu, Bus) {
     cpu.regs[24] = 0;
     cpu.regs[25] = 0x0000_0401;
     cpu.regs[28] = DATA;
-    cpu.regs[29] = CODE;
+    cpu.regs[29] = code;
     cpu.regs[30] = 0x1F80_0000;
     (cpu, bus)
 }
@@ -387,6 +424,10 @@ fn random_programs_run_as_on_the_interpreter() {
     for seed in 0..seeds {
         let len = 16 + (seed as u32 * 37) % 200;
         let (mut a, mut abus) = machine(seed, len);
+        if a.pc == ROM_CODE {
+            // A program of its own in ROM, which blocks don't check.
+            jit.clear();
+        }
         let (mut b, mut bbus) = (a.clone(), abus.clone());
         // After each block, the interpreter runs to the same cycle, and
         // the two must agree there.
