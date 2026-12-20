@@ -68,6 +68,13 @@ enum Chain {
     Wgpu(WgpuChain),
 }
 
+/// A system's hardware renderer, built or being built.
+struct Hw {
+    system: &'static str,
+    renderer: Option<Box<dyn tessera_gpu::HardwareRenderer + Send>>,
+    building: Option<std::thread::JoinHandle<Option<Box<dyn tessera_gpu::HardwareRenderer + Send>>>>,
+}
+
 pub struct GamePass {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -85,9 +92,8 @@ pub struct GamePass {
     /// What the preset draws, and the bind group that reads it.
     mid: Option<(wgpu::Texture, (u32, u32))>,
     mid_bind_group: Option<wgpu::BindGroup>,
-    /// The system's hardware renderer, while its settings have it draw on
-    /// the GPU, and the system it's for.
-    hw: Option<(&'static str, Box<dyn tessera_gpu::HardwareRenderer>)>,
+    /// The playing system's hardware renderer, if it has one.
+    hw: Option<Hw>,
     /// The bind group reading the hardware renderer's picture.
     hw_bind_group: Option<(wgpu::Texture, wgpu::BindGroup)>,
     /// Smooth sampling, for a picture drawn above the system's resolution.
@@ -203,16 +209,25 @@ impl GamePass {
     /// renderer draws what its frames left: the picture, to [`Self::draw`]
     /// in place of the framebuffer.
     pub fn hardware(&mut self, id: &'static str, work: Option<&mut dyn std::any::Any>) -> Option<(wgpu::Texture, (u32, u32))> {
+        // Built in the background as soon as the system's game is playing,
+        // whatever its settings: compiling its shaders takes most of a
+        // second on a phone, which turning the setting on would stall for
+        // (long enough for a held d-pad to repeat and step past a choice).
+        if self.hw.as_ref().is_none_or(|h| h.system != id) {
+            let (device, queue) = (self.device.clone(), self.queue.clone());
+            let building = std::thread::spawn(move || tessera_loader::hardware_renderer(id, &device, &queue));
+            self.hw = Some(Hw { system: id, renderer: None, building: Some(building) });
+            self.hw_bind_group = None;
+        }
         let Some(work) = work else {
-            self.hw = None;
             self.hw_bind_group = None;
             return None;
         };
-        if self.hw.as_ref().is_none_or(|(for_id, _)| *for_id != id) {
-            self.hw = tessera_loader::hardware_renderer(id, &self.device, &self.queue).map(|r| (id, r));
+        let hw = self.hw.as_mut()?;
+        if let Some(building) = hw.building.take() {
+            hw.renderer = building.join().ok().flatten();
         }
-        let (_, renderer) = self.hw.as_mut()?;
-        renderer.render(work).map(|(t, size)| (t.clone(), size))
+        hw.renderer.as_mut()?.render(work).map(|(t, size)| (t.clone(), size))
     }
 
     /// A bind group reading `texture` with the built-in shader.

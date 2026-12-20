@@ -6,9 +6,11 @@
 //! - VRAM is an RGBA8 texture, 1024×512 times the scale. Colors are kept as
 //!   the PS1's 5-bit steps (`c / 31`) and alpha is the mask bit, so a
 //!   halfword reads back exactly.
-//! - Geometry is moved half a pixel: the GPU covers a pixel when its middle
-//!   is inside, which is then the PS1's rule of its corner being inside,
-//!   right and bottom edges left out on both.
+//! - Geometry is moved half a pixel of the picture's: the GPU covers a
+//!   pixel when its middle is inside, which is then the PS1's rule of its
+//!   corner being inside, right and bottom edges left out on both. At N×
+//!   each of the N×N pixels of a native one goes by its own corner, so a
+//!   rectangle covers its native pixels' N×N whole.
 //! - A triangle's colors and texture coordinates are the planes the
 //!   software rasterizer evaluates, sent as its integers; at whole native
 //!   pixels the shader gets the same values, and at N× it evaluates between
@@ -27,10 +29,10 @@ use std::ops::Range;
 
 use tessera_gpu::wgpu;
 
-use crate::draws::{DisplayInfo, Draw, DrawState, Frame, Recording, TextureState};
+use crate::draws::{Colors, DisplayInfo, Draw, DrawState, Frame, Recording, TextureState};
 
 const SHADER: &str = r#"
-struct Prim { d: array<i32, 24> };
+struct Prim { d: array<i32, 25> };
 @group(0) @binding(0) var<uniform> u: vec4<u32>;
 @group(0) @binding(1) var<storage, read> prims: array<Prim>;
 @group(0) @binding(2) var readv: texture_2d<f32>;
@@ -49,11 +51,21 @@ struct VOut { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat)
 // kept as c / 31; blending B/2 + F/2 leaves halves, which the PS1 cuts off,
 // so a quarter step up and down to the whole (the 8 bits it's kept in are
 // within a sixteenth of a step).
+// In true color (u.y == 2) colors are kept as c / 255 instead, which the
+// same 5-bit steps read back from as the top 5 bits.
 fn raw_at(x: i32, y: i32) -> u32 {
     let s = i32(u.x);
     let c = textureLoad(readv, vec2<i32>((x & 1023) * s, (y & 511) * s), 0);
-    let q = vec4<u32>(floor(c * vec4(31.0, 31.0, 31.0, 1.0) + vec4(0.25, 0.25, 0.25, 0.5)));
+    var q = vec4<u32>(floor(c * vec4(31.0, 31.0, 31.0, 1.0) + vec4(0.25, 0.25, 0.25, 0.5)));
+    if (u.y == 2u) {
+        q = vec4(vec3<u32>(round(c.rgb * 255.0)) >> vec3(3u), q.a);
+    }
     return q.r | (q.g << 5u) | (q.b << 10u) | (q.a << 15u);
+}
+
+// A 5-bit step as 8 bits, as the PS1's video out shows it.
+fn wide(t: u32) -> i32 {
+    return i32((t << 3u) | (t >> 2u));
 }
 
 fn cut(c: i32, dither: i32) -> u32 {
@@ -64,8 +76,9 @@ fn cut(c: i32, dither: i32) -> u32 {
     var d = prims[in.prim].d;
     let flags = u32(d[0]);
     let s = f32(u.x);
-    // The PS1's coordinates of this sample, and its native pixel.
-    let at = in.pos.xy / s - vec2(0.5);
+    // The PS1's coordinates of this sample (its pixel's corner), and its
+    // native pixel.
+    let at = floor(in.pos.xy) / s;
     let np = vec2<i32>(floor(in.pos.xy / s));
     let fr = at - vec2<f32>(np);
     if ((flags & 0x800u) != 0u && u32(np.y & 1) == ((flags >> 12u) & 1u)) {
@@ -80,8 +93,17 @@ fn cut(c: i32, dither: i32) -> u32 {
         for (var k = 0; k < 5; k++) {
             let dx = d[8 + k];
             let dy = d[13 + k];
-            let v = d[3 + k] + dx * ox + dy * oy + i32(round(f32(dx) * fr.x + f32(dy) * fr.y));
-            vals[k] = (v >> 12u) & 0xFF;
+            let native = d[3 + k] + dx * ox + dy * oy;
+            var v = (native + i32(round(f32(dx) * fr.x + f32(dy) * fr.y))) >> 12u;
+            // Between native pixels a texture coordinate stays within the
+            // corners' (or the native pixel's own), so a triangle's edge
+            // doesn't reach a texel outside its part of the texture.
+            if (k >= 3) {
+                let lim = (d[24] >> (u32(k - 3) * 16u)) & 0xFFFF;
+                let n = native >> 12u;
+                v = clamp(v, min(n, lim & 0xFF), max(n, lim >> 8u));
+            }
+            vals[k] = v & 0xFF;
         }
         c = vec3(vals[0], vals[1], vals[2]);
         uv = vec2(vals[3], vals[4]);
@@ -93,11 +115,17 @@ fn cut(c: i32, dither: i32) -> u32 {
         if ((flags & 0x4000u) != 0u) { dv = -dv; }
         uv = vec2((d[6] + du) & 0xFF, (d[7] + dv) & 0xFF);
     }
+    // Dithering: by the PS1's pixel (u.y == 0), by the picture's (1), or
+    // none, the colors kept whole (2: true color).
     var dither = 0;
-    if ((flags & 0x10u) != 0u) {
+    if ((flags & 0x10u) != 0u && u.y != 2u) {
         var table = array<i32, 16>(-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2);
-        dither = table[(np.y & 3) * 4 + (np.x & 3)];
+        var dp = np;
+        if (u.y == 1u) { dp = vec2<i32>(floor(in.pos.xy)); }
+        dither = table[(dp.y & 3) * 4 + (dp.x & 3)];
     }
+    // The color in 8 bits, before the 5-bit cut.
+    var wide_c: vec3<i32>;
     var out: u32;
     if ((flags & 4u) != 0u) {
         let w = u32(d[23]);
@@ -127,15 +155,23 @@ fn cut(c: i32, dither: i32) -> u32 {
         if (split == 2u && (texel & 0x8000u) == 0u) { discard; }
         if ((flags & 8u) != 0u) {
             out = texel;
+            wide_c = vec3(wide(texel & 31u), wide((texel >> 5u) & 31u), wide((texel >> 10u) & 31u));
         } else {
             let t = vec3<i32>(i32(texel & 31u), i32((texel >> 5u) & 31u), i32((texel >> 10u) & 31u));
             let m = (t * c) >> vec3(4u);
             out = cut(m.r, dither) | (cut(m.g, dither) << 5u) | (cut(m.b, dither) << 10u) | (texel & 0x8000u);
+            wide_c = m;
         }
     } else {
         out = cut(c.r, dither) | (cut(c.g, dither) << 5u) | (cut(c.b, dither) << 10u);
+        wide_c = c;
     }
     var rgb = vec3<f32>(f32(out & 31u), f32((out >> 5u) & 31u), f32((out >> 10u) & 31u));
+    var steps = 31.0;
+    if (u.y == 2u) {
+        rgb = vec3<f32>(clamp(wide_c, vec3(0), vec3(255)));
+        steps = 255.0;
+    }
     let mode = (flags >> 8u) & 7u;
     if (mode == 1u) {
         // B/2 + F/2: half of each, the sum's half step cut off where it's
@@ -145,7 +181,7 @@ fn cut(c: i32, dither: i32) -> u32 {
         rgb = floor(rgb / 4.0);
     }
     let mask = ((out >> 15u) | (flags >> 5u)) & 1u;
-    return vec4(rgb / 31.0, f32(mask));
+    return vec4(rgb / steps, f32(mask));
 }
 
 @fragment fn fs_pixels(in: VOut) -> @location(0) vec4<f32> {
@@ -192,13 +228,17 @@ fn byte_at(row: u32, i: u32) -> u32 {
         return vec4(vec3<f32>(b) / 255.0, 1.0);
     }
     let c = textureLoad(vram, vec2<u32>(((d.x + n.x) & 1023u) * d.scale + sub.x, row * d.scale + sub.y), 0);
+    // True color: the 8 bits as they are.
+    if ((d.flags & 4u) != 0u) {
+        return vec4(c.rgb, 1.0);
+    }
     let q = vec3<u32>(floor(c.rgb * 31.0 + vec3(0.25)));
     return vec4(vec3<f32>((q << vec3(3u)) | (q >> vec3(2u))) / 255.0, 1.0);
 }
 "#;
 
-/// Bytes a primitive takes in the storage buffer: 24 words.
-const PRIM_WORDS: usize = 24;
+/// Words a primitive takes in the storage buffer.
+const PRIM_WORDS: usize = 25;
 /// A vertex: x and y, then the primitive's index.
 const VERTEX_BYTES: u64 = 12;
 /// Pipelines: five blends (opaque, then the four semi-transparent modes),
@@ -235,6 +275,7 @@ pub struct Renderer {
     upload: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     display_pipeline: wgpu::RenderPipeline,
+    display_layout: wgpu::BindGroupLayout,
     display_uniforms: wgpu::Buffer,
     display_bind_group: wgpu::BindGroup,
     out: Option<(wgpu::Texture, (u32, u32))>,
@@ -243,14 +284,17 @@ pub struct Renderer {
     dirty: Option<[i32; 4]>,
     /// Its VRAM must be filled from the software GPU's first.
     fresh: bool,
+    /// How it dithers.
+    colors: Colors,
 }
 
 impl tessera_gpu::HardwareRenderer for Renderer {
     fn render(&mut self, work: &mut dyn std::any::Any) -> Option<(&wgpu::Texture, (u32, u32))> {
         let frame = work.downcast_mut::<Frame>()?;
         if frame.scale != self.scale {
-            *self = Renderer::new(&self.device, &self.queue, frame.scale);
+            self.rescale(frame.scale);
         }
+        self.set_colors(frame.colors);
         let drawn = Renderer::render(self, &mut frame.recording, &frame.vram, &frame.display);
         frame.wants_vram = !drawn;
         if drawn { self.picture() } else { None }
@@ -274,9 +318,7 @@ impl Renderer {
             })
         };
         use wgpu::TextureUsages as T;
-        let size = (1024 * scale, 512 * scale);
-        let vram = texture("psx vram", wgpu::TextureFormat::Rgba8Unorm, size, T::RENDER_ATTACHMENT | T::TEXTURE_BINDING | T::COPY_SRC);
-        let read = texture("psx vram read", wgpu::TextureFormat::Rgba8Unorm, size, T::TEXTURE_BINDING | T::COPY_DST);
+        let (vram, read) = Self::vram_textures(device, scale);
         let staging = texture("psx staging", wgpu::TextureFormat::R16Uint, (1024, 512), T::TEXTURE_BINDING | T::COPY_DST);
 
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
@@ -369,14 +411,7 @@ impl Renderer {
             cache: None,
         });
         let display_uniforms = buffer("psx display", 32, B::UNIFORM | B::COPY_DST);
-        let display_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("psx display"),
-            layout: &display_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: display_uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&vram.create_view(&Default::default())) },
-            ],
-        });
+        let display_bind_group = Self::bind_display(device, &display_layout, &display_uniforms, &vram);
         let bind_group = Self::bind(device, &layout, &uniforms, &prims, &read, &staging);
         Self {
             device: device.clone(),
@@ -393,11 +428,13 @@ impl Renderer {
             upload,
             bind_group,
             display_pipeline,
+            display_layout,
             display_uniforms,
             display_bind_group,
             out: None,
             dirty: Some([0, 0, 1024, 512]),
             fresh: true,
+            colors: Colors::Console,
         }
     }
 
@@ -418,6 +455,67 @@ impl Renderer {
         self.scale
     }
 
+    /// VRAM and the copy textures are read from, at `scale`.
+    fn vram_textures(device: &wgpu::Device, scale: u32) -> (wgpu::Texture, wgpu::Texture) {
+        use wgpu::TextureUsages as T;
+        let texture = |label, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: 1024 * scale, height: 512 * scale, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage,
+                view_formats: &[],
+            })
+        };
+        (texture("psx vram", T::RENDER_ATTACHMENT | T::TEXTURE_BINDING | T::COPY_SRC), texture("psx vram read", T::TEXTURE_BINDING | T::COPY_DST))
+    }
+
+    fn bind_display(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, uniforms: &wgpu::Buffer, vram: &wgpu::Texture) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("psx display"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&vram.create_view(&Default::default())) },
+            ],
+        })
+    }
+
+    /// Draw at `scale` (1 to 8) from now on: new textures, the same
+    /// pipelines (compiling them again took most of a second on the
+    /// Retroid, long enough for a held key to repeat), and VRAM filled
+    /// again from the software GPU's.
+    pub fn rescale(&mut self, scale: u32) {
+        let scale = scale.clamp(1, 8);
+        if scale == self.scale {
+            return;
+        }
+        (self.vram, self.read) = Self::vram_textures(&self.device, scale);
+        self.bind_group = Self::bind(&self.device, &self.layout, &self.uniforms, &self.prims, &self.read, &self.staging);
+        self.display_bind_group = Self::bind_display(&self.device, &self.display_layout, &self.display_uniforms, &self.vram);
+        self.queue.write_buffer(&self.uniforms, 0, &scale.to_ne_bytes());
+        self.scale = scale;
+        self.out = None;
+        self.dirty = Some([0, 0, 1024, 512]);
+        self.fresh = true;
+    }
+
+    /// Dither as `colors` says from the next draw on.
+    pub fn set_colors(&mut self, colors: Colors) {
+        if colors != self.colors {
+            self.colors = colors;
+            let mode: u32 = match colors {
+                Colors::Console => 0,
+                Colors::Fine => 1,
+                Colors::True => 2,
+            };
+            self.queue.write_buffer(&self.uniforms, 4, &mode.to_ne_bytes());
+        }
+    }
+
     /// The picture last drawn, and its size.
     pub fn picture(&self) -> Option<(&wgpu::Texture, (u32, u32))> {
         self.out.as_ref().map(|(t, s)| (t, *s))
@@ -430,6 +528,8 @@ impl Renderer {
     /// drawn and it says so.
     pub fn render(&mut self, recording: &mut Recording, vram: &[u16], display: &DisplayInfo) -> bool {
         let mut b = Builder::default();
+        // Half a pixel of the picture, in native pixels (see the top).
+        let half = 0.5 / self.scale as f32;
         if std::mem::take(&mut recording.full) | self.fresh {
             recording.draws.clear();
             if vram.len() < 1024 * 512 {
@@ -451,9 +551,29 @@ impl Renderer {
                         d[8 + k] = slopes[k][0];
                         d[13 + k] = slopes[k][1];
                     }
-                    let corners = v.map(|[x, y]| [x as f32 + 0.5, y as f32 + 0.5]);
+                    // The range of texture coordinates the PS1 can sample
+                    // in it, u's least and most, then v's: within the
+                    // corners' and within the values at the corners of its
+                    // box less the right and bottom edges, which it never
+                    // draws (a flipped sprite's last pixel samples u0 + 1,
+                    // never u0, the texel beside it in the page).
                     let xs = v.map(|p| p[0]);
                     let ys = v.map(|p| p[1]);
+                    let (x0, y0) = (*xs.iter().min().unwrap(), *ys.iter().min().unwrap());
+                    let (x1, y1) = ((*xs.iter().max().unwrap() - 1).max(x0), (*ys.iter().max().unwrap() - 1).max(y0));
+                    for k in 3..5 {
+                        let at = |x: i32, y: i32| ((base[k] as i64 + slopes[k][0] as i64 * (x - core[0]) as i64 + slopes[k][1] as i64 * (y - core[1]) as i64) >> 12) as i32;
+                        let corners = v.map(|[x, y]| at(x, y));
+                        let edges = [at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)];
+                        let (cl, ch) = (*corners.iter().min().unwrap(), *corners.iter().max().unwrap());
+                        let (bl, bh) = (*edges.iter().min().unwrap(), *edges.iter().max().unwrap());
+                        let (mut lo, mut hi) = (cl.max(bl), ch.min(bh));
+                        if lo > hi {
+                            (lo, hi) = (bl, bh);
+                        }
+                        d[24] |= (lo.clamp(0, 255) | hi.clamp(0, 255) << 8) << ((k - 3) * 16);
+                    }
+                    let corners = v.map(|[x, y]| [x as f32 + half, y as f32 + half]);
                     let bbox = [*xs.iter().min().unwrap(), *ys.iter().min().unwrap(), *xs.iter().max().unwrap() + 1, *ys.iter().max().unwrap() + 1];
                     b.primitive(d, 0, &[corners[0], corners[1], corners[2]], bbox, &state, &mut self.dirty);
                 }
@@ -468,7 +588,7 @@ impl Renderer {
                     d[6] = u as i32;
                     d[7] = v as i32;
                     let flips = (flip_x as i32) << 13 | (flip_y as i32) << 14;
-                    let (x0, y0, x1, y1) = (x as f32 + 0.5, y as f32 + 0.5, (x + w) as f32 + 0.5, (y + h) as f32 + 0.5);
+                    let (x0, y0, x1, y1) = (x as f32 + half, y as f32 + half, (x + w) as f32 + half, (y + h) as f32 + half);
                     let quad = [[x0, y0], [x1, y0], [x0, y1], [x1, y0], [x1, y1], [x0, y1]];
                     b.primitive(d, 1 | flips, &quad, [x, y, x + w, y + h], &state, &mut self.dirty);
                 }
@@ -569,7 +689,7 @@ impl Renderer {
             self.out = Some((t, size));
         }
         let d = display;
-        let flags = d.deep as u32 | (d.disabled as u32) << 1;
+        let flags = d.deep as u32 | (d.disabled as u32) << 1 | ((self.colors == Colors::True) as u32) << 2;
         let words = [s, d.x, d.y, d.first, d.top, d.bottom, d.lines, flags];
         self.queue.write_buffer(&self.display_uniforms, 0, &words.iter().flat_map(|w| w.to_ne_bytes()).collect::<Vec<u8>>());
         {

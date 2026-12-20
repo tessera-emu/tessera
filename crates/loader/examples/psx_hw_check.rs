@@ -2,7 +2,7 @@
 //! drawing beside the software GPU, and compare: VRAM halfword by halfword
 //! (at 1×, where they should agree) and the pictures.
 //!
-//!   cargo run --release -p tessera-loader --example psx_hw_check -- <bios> <disc or .exe> [frames] [scale] [out]
+//!   cargo run --release -p tessera-loader --example psx_hw_check -- <bios> <disc or .exe> [frames] [scale] [out] [console|fine|off]
 //!
 //! Every 100 frames (and at the end) it prints how many halfwords of VRAM
 //! differ, and with `out` (which has `{}` in it) saves the software and
@@ -14,7 +14,7 @@ use std::path::Path;
 
 use tessera_core::Framebuffer;
 use tessera_loader::{ReadSeek, disc};
-use tessera_psx::draws::Recording;
+use tessera_psx::draws::{Colors, Recording};
 use tessera_psx::hw::Renderer;
 use tessera_psx::machine::Psx;
 
@@ -42,8 +42,15 @@ fn main() {
     let frames: u32 = rest.first().map_or(600, |f| f.parse().expect("frames"));
     let scale: u32 = rest.get(1).map_or(1, |f| f.parse().expect("scale"));
     let out = rest.get(2);
+    // How often to compare and save: `PSX_EVERY` frames (100).
+    let every: u32 = std::env::var("PSX_EVERY").ok().and_then(|e| e.parse().ok()).unwrap_or(100);
     let gpu = tessera_gpu::GpuDevice::get().expect("a GPU");
     let mut renderer = Renderer::new(&gpu.device, &gpu.queue, scale);
+    renderer.set_colors(match rest.get(3).map(String::as_str) {
+        Some("fine") => Colors::Fine,
+        Some("off") => Colors::True,
+        _ => Colors::Console,
+    });
     let mut psx = console(&std::fs::read(bios).expect("bios"), Path::new(game));
     psx.use_recompiler(true).expect("recompiler");
     psx.bus.gpu.recording = Some(Recording { draws: Vec::new(), full: true });
@@ -54,7 +61,7 @@ fn main() {
         let mut rec = psx.bus.gpu.recording.take().unwrap();
         renderer.render(&mut rec, &psx.bus.gpu.vram, &info);
         psx.bus.gpu.recording = Some(rec);
-        if frame % 100 == 0 || frame == frames {
+        if frame % every == 0 || frame == frames {
             let hw = renderer.read_vram();
             let sw = &psx.bus.gpu.vram;
             let differ: Vec<usize> = (0..sw.len()).filter(|&i| sw[i] != hw[i]).collect();

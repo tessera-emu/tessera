@@ -965,8 +965,9 @@ picture.
   tests and game frames (`psx_hw_check`)
 - [x] In the app: the `resolution` setting, and `GamePass` drawing from the
   renderer's texture; 24-bit movies drawn by its display pass
-- [ ] 2× to 4× work (geometry and textures); dithering still per PS1 pixel,
-  to scale, or off (true color)
+- [x] 2× to 4×, each sub-pixel sampled at its own corner; the `dithering`
+  setting: as the console (by the PS1's pixel), fine (by the picture's), or
+  off with 8-bit colors (true color)
 - [ ] Optional: PGXP, which steadies the PS1's wobbly polygons
 
 **Done when:** it matches the software renderer closely at 1x on the GPU tests,
@@ -991,6 +992,28 @@ cuts the half off as the PS1 does (rounding had made some a step brighter).
 In the app, 4× runs at full speed on the desktop (GTX 1070) and on the
 Retroid: Tenchu at 59.3 fps, 9.2 ms a frame. Loading a state starts the
 renderer over from the state's VRAM.
+
+Above 1× (2026-12-19): sub-pixels were first sampled around each native
+pixel's middle, while rectangles took their texel from the native pixel
+they're in; a rectangle then lost its first sub-column and drew one past
+its right edge from the texel beyond, which showed as seams between Crash's
+sky tiles at 2×. Each sub-pixel is now sampled at its corner, as the PS1
+samples a pixel, so the corner one of each native pixel gets exactly the
+PS1's value: with dithering as the console, the 4× VRAM read there matches
+the software GPU's in all 9 games over 1,800 frames, which checks every
+scale as 1× was checked.
+
+That check reads only the corners, so it can't see what's between them:
+Rayman's sprites had lines along their bottom and right edges at 4× (under
+the counters, beside the blue balls), seen on the Retroid. Between native
+pixels a texture coordinate goes on toward the next pixel's, and at a
+sprite's last pixel that's a texel the PS1 never samples there: a flipped
+sprite's last pixel samples u0 + 1, and its sub-pixels went on to u0, the
+texel beside the sprite in the page. A triangle's texture coordinates now
+stay within what its native pixels can sample: its corners' range, and the
+values at the corners of its box less the right and bottom edges (which
+the PS1 never draws). Rayman's demo (from frame 12,000, with no input) is
+the frame to look at.
 
 ### 8. Compatibility
 - [ ] The list grown from 20 to 50 games, NTSC and PAL

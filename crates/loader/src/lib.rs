@@ -396,7 +396,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
 /// The hardware renderer for a system (by [`tessera_core::SystemInfo`]'s
 /// id) that has one, on this device: it draws what
 /// [`tessera_core::System::hardware_video`] gives.
-pub fn hardware_renderer(system: &str, device: &tessera_gpu::wgpu::Device, queue: &tessera_gpu::wgpu::Queue) -> Option<Box<dyn tessera_gpu::HardwareRenderer>> {
+pub fn hardware_renderer(system: &str, device: &tessera_gpu::wgpu::Device, queue: &tessera_gpu::wgpu::Queue) -> Option<Box<dyn tessera_gpu::HardwareRenderer + Send>> {
     match system {
         "psx" => Some(Box::new(tessera_psx::hw::Renderer::new(device, queue, 1))),
         _ => None,

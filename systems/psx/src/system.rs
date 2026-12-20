@@ -6,7 +6,7 @@
 
 use crate::bus::RAM_SIZE;
 use crate::cdrom::disc_region;
-use crate::draws::{Frame, Recording};
+use crate::draws::{Colors, Frame, Recording};
 use crate::machine::Psx;
 use crate::sio::CARD_SIZE;
 use crate::state::Field;
@@ -48,6 +48,13 @@ pub const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Choice(&[("software", "Software"), ("1", "1×"), ("2", "2×"), ("3", "3×"), ("4", "4×")]),
         default: "software",
     },
+    SettingDef {
+        key: "dithering",
+        label: "Dithering",
+        description: "How the GPU resolutions draw the PlayStation's dithering, the dots that stand in for colors between its steps. As the console: by its pixel, so the dots grow with the resolution. Fine: the same dots at the picture's resolution. Off: no dots, with the colors kept whole (true color).",
+        kind: SettingKind::Choice(&[("console", "As the console"), ("fine", "Fine"), ("off", "Off")]),
+        default: "console",
+    },
 ];
 
 /// How long the lid stays open when the player changes discs: a second.
@@ -76,6 +83,8 @@ pub struct PlayStation {
     /// The hardware renderer's scale, 0 for the software picture (the
     /// `resolution` setting).
     resolution: u32,
+    /// How the hardware renderer dithers (the `dithering` setting).
+    colors: Colors,
     /// What frames left for the hardware renderer.
     video: Option<Frame>,
     machine: Option<Psx>,
@@ -109,6 +118,7 @@ impl PlayStation {
             analog: false,
             recompiler: true,
             resolution: 0,
+            colors: Colors::Console,
             video: None,
             machine: None,
             fb: Framebuffer::new(320, 240),
@@ -217,7 +227,7 @@ impl System for PlayStation {
         let gpu = &mut self.machine.as_mut()?.bus.gpu;
         let display = gpu.display_info();
         let rec = gpu.recording.as_mut()?;
-        let frame = self.video.get_or_insert_with(|| Frame { recording: Recording::default(), vram: Vec::new(), display, scale: 0, wants_vram: true });
+        let frame = self.video.get_or_insert_with(|| Frame { recording: Recording::default(), vram: Vec::new(), display, scale: 0, colors: Colors::Console, wants_vram: true });
         frame.recording.draws.append(&mut rec.draws);
         frame.recording.full |= std::mem::take(&mut rec.full);
         // VRAM goes along only when the renderer starts over from it.
@@ -226,6 +236,7 @@ impl System for PlayStation {
             frame.vram.extend_from_slice(&gpu.vram);
         }
         frame.display = display;
+        frame.colors = self.colors;
         frame.scale = self.resolution;
         Some(frame)
     }
@@ -415,6 +426,14 @@ impl System for PlayStation {
                 if let Some(psx) = &mut self.machine {
                     let _ = psx.use_recompiler(self.recompiler);
                 }
+                Ok(())
+            }
+            "dithering" => {
+                self.colors = match value {
+                    "fine" => Colors::Fine,
+                    "off" => Colors::True,
+                    _ => Colors::Console,
+                };
                 Ok(())
             }
             "resolution" => {

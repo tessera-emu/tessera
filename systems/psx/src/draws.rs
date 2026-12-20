@@ -96,6 +96,20 @@ pub struct Frame {
     pub vram: Vec<u16>,
     pub display: DisplayInfo,
     pub scale: u32,
+    /// How it dithers (the `dithering` setting).
+    pub colors: Colors,
     /// The renderer couldn't draw without VRAM (it's new): send it next.
     pub wants_vram: bool,
+}
+
+/// How the hardware renderer dithers, above all at 2× and up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Colors {
+    /// By the PS1's pixel, as the console: at 4×, each dot 4×4.
+    #[default]
+    Console,
+    /// By the picture's pixel: the same pattern, finer.
+    Fine,
+    /// None, and the colors kept in 8 bits ("true color").
+    True,
 }
