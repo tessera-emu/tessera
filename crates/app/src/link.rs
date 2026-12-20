@@ -2,6 +2,10 @@
 //! Link cable page (who the second player is, and their game), the second
 //! player's controller, and taking the cable out again. The machines and
 //! both players' saves are the session's ([`Session::linked`]).
+//!
+//! The other players' controllers are here too for a system with more than
+//! one of its own (the PlayStation's port 2 and multitaps): the pause
+//! menu's Player 2 and on.
 
 use tessera_session::Seat;
 
@@ -70,13 +74,22 @@ impl Game {
     }
 }
 
-/// What the second player holds.
+/// What a player past the first holds.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Held {
     /// The keyboard; the first player has the controllers.
     Keyboard,
-    /// This controller; the first player has everything else.
+    /// This controller; the first player has what no one else does.
     Pad(i32),
+}
+
+/// A player past the first: what they hold, how its buttons map, and what
+/// they're pressing.
+#[derive(Default)]
+pub struct Other {
+    pub held: Option<Held>,
+    mapper: Option<InputMapper>,
+    pub input: InputState,
 }
 
 #[derive(Default)]
@@ -87,11 +100,9 @@ pub struct Link {
     game: Option<Game>,
     /// What was looked for on the list of games.
     query: String,
-    /// While linked: what the second player holds, how its buttons map, and
-    /// what they're pressing.
-    pub held: Option<Held>,
-    mapper: Option<InputMapper>,
-    pub input: InputState,
+    /// The players past the first, the second first: linked, the partner;
+    /// on a system with more controllers, those who hold one.
+    pub others: Vec<Other>,
     /// Whose play time to count too, and their game's name.
     partner: Option<(Option<u32>, String)>,
 }
@@ -119,24 +130,53 @@ pub fn has_second_port(st: &State) -> bool {
     !is_linked(st) && st.session.as_ref().is_some_and(|s| s.info().players >= 2)
 }
 
-/// Whether there can be a second player: linked, or a second port.
-fn second_player(st: &State) -> bool {
-    is_linked(st) || has_second_port(st)
+/// How many players past the first there can be: the linked partner, or
+/// the system's other controllers.
+pub fn places(st: &State) -> usize {
+    if is_linked(st) {
+        1
+    } else if has_second_port(st) {
+        st.session.as_ref().map_or(1, |s| s.info().players as usize) - 1
+    } else {
+        0
+    }
 }
 
-/// The second player's buttons for the next frame, if there is one: a
-/// linked partner always is; port 2 is while they hold something.
-/// Nothing's pressed while the game is paused.
-pub fn second_input(st: &State, playing: bool) -> Option<InputState> {
-    let there = is_linked(st) || (has_second_port(st) && st.link.held.is_some());
-    there.then(|| if playing { st.link.input } else { InputState::default() })
+/// The other players' buttons for the next frame, from the second on: a
+/// linked partner always plays; another controller only while someone
+/// holds it (`None`, an empty port). Nothing's pressed while the game is
+/// paused.
+pub fn other_inputs(st: &State, playing: bool) -> Vec<Option<InputState>> {
+    let linked = is_linked(st);
+    let mut inputs: Vec<Option<InputState>> = (0..places(st))
+        .map(|i| {
+            let o = st.link.others.get(i);
+            let there = linked || o.is_some_and(|o| o.held.is_some());
+            there.then(|| o.filter(|_| playing).map_or_else(InputState::default, |o| o.input))
+        })
+        .collect();
+    while inputs.last().is_some_and(Option::is_none) {
+        inputs.pop();
+    }
+    inputs
 }
 
-/// A new game: no second player until someone's given a controller.
-pub fn forget_second(st: &mut State) {
-    st.link.held = None;
-    st.link.mapper = None;
-    st.link.input = InputState::default();
+/// Whether a player past the first holds something, at a place there is.
+pub fn others_hold(st: &State) -> bool {
+    st.link.others.iter().take(places(st)).any(|o| o.held.is_some())
+}
+
+/// A new game: no other players until someone's given a controller.
+pub fn forget_others(st: &mut State) {
+    st.link.others.clear();
+}
+
+/// The player `who` places past the first (0: the second), there to set.
+fn other(st: &mut State, who: usize) -> &mut Other {
+    if st.link.others.len() <= who {
+        st.link.others.resize_with(who + 1, Other::default);
+    }
+    &mut st.link.others[who]
 }
 
 /// Whether player `id` is one of the two playing.
@@ -384,12 +424,12 @@ fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
     st.session = Some(Session::linked(pair, seats));
     Played::load(&their_paths.played).started(&their_stem);
     st.link.partner = Some((who, their_stem));
-    st.link.held = None;
+    forget_others(st);
     hand_out(st);
     rebuild_mapper(st);
     let (left, right) = (name(st, Some(st.players.current)), name(st, st.link.player));
     toast(st, format!("Left: {left}, right: {right}"));
-    if st.link.held.is_none() {
+    if !others_hold(st) {
         toast(st, format!("Connect a controller for {right}"));
     }
     st.settings_sub.clear();
@@ -408,8 +448,7 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
     let state = pair.own_state();
     let who = name(st, st.link.partner.as_ref().and_then(|(id, _)| *id));
     st.link.partner = None;
-    st.link.held = None;
-    st.link.input = InputState::default();
+    forget_others(st);
     start_game(st, ui, game);
     if let Some(s) = st.session.as_mut() {
         // The same as its resume state, for those who turned that off.
@@ -424,10 +463,10 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
     }
 }
 
-// ----- the second player's controls -------------------------------------------
+// ----- the other players' controls -------------------------------------------
 
-/// What the second player could hold: each controller, and the keyboard on
-/// the desktop.
+/// What a player past the first could hold: each controller, and the
+/// keyboard on the desktop.
 fn choices(st: &State) -> Vec<Held> {
     let mut all: Vec<Held> = st.pads.iter().map(|(id, _)| Held::Pad(*id)).collect();
     if st.window.is_some() {
@@ -436,30 +475,39 @@ fn choices(st: &State) -> Vec<Held> {
     all
 }
 
-/// Give the second player something to hold, if they have nothing: not what
-/// the first used last.
+/// What player `who` (0: the second) could hold: what no other player past
+/// the first does.
+fn free_for(st: &State, who: usize) -> Vec<Held> {
+    let taken: Vec<Held> = st.link.others.iter().take(places(st)).enumerate().filter(|(i, _)| *i != who).filter_map(|(_, o)| o.held).collect();
+    choices(st).into_iter().filter(|c| !taken.contains(c)).collect()
+}
+
+/// Give the linked partner something to hold, if they have nothing: not
+/// what the first used last.
 fn hand_out(st: &mut State) {
     let firsts = if st.keyboard_last {
         Some(Held::Keyboard)
     } else {
         st.last_pad.map(Held::Pad)
     };
-    if st.link.held.is_none_or(|h| !choices(st).contains(&h)) {
+    if other(st, 0).held.is_none_or(|h| !choices(st).contains(&h)) {
         let free = choices(st).into_iter().find(|c| Some(*c) != firsts);
-        st.link.held = free;
-        map(st);
+        other(st, 0).held = free;
+        map(st, 0);
     }
 }
 
-/// Map the second player's buttons as they have them, for what they hold.
-fn map(st: &mut State) {
+/// Map player `who`'s buttons as they have them, for what they hold: a
+/// linked partner's by their own profile, the others' by this one's.
+fn map(st: &mut State, who: usize) {
     // What was pressed on the last thing they held isn't any more.
-    st.link.input = InputState::default();
-    let (Some(held), Some(s)) = (st.link.held, &st.session) else {
-        st.link.mapper = None;
+    other(st, who).input = InputState::default();
+    let (Some(held), Some(s)) = (other(st, who).held, &st.session) else {
+        other(st, who).mapper = None;
         return;
     };
-    let config = config(st, st.link.partner.as_ref().and_then(|(id, _)| *id));
+    let profile = if is_linked(st) { st.link.partner.as_ref().and_then(|(id, _)| *id) } else { None };
+    let config = config(st, profile);
     let pad: Vec<String> = st
         .pads
         .iter()
@@ -467,15 +515,16 @@ fn map(st: &mut State) {
         .map(|(_, n)| n.clone())
         .collect();
     let info = s.info();
-    st.link.mapper = Some(InputMapper::new(&tessera_session::game_buttons_first(
+    let mapper = InputMapper::new(&tessera_session::game_buttons_first(
         config.bindings_in(info.id, config.profile_for(info.id, &pad)),
         info.buttons,
-    )));
+    ));
+    other(st, who).mapper = Some(mapper);
 }
 
-/// The pause menu's word for what the second player holds.
-pub fn held_name(st: &State) -> String {
-    match st.link.held {
+/// The pause menu's word for what player `who` (0: the second) holds.
+pub fn held_name(st: &State, who: usize) -> String {
+    match st.link.others.get(who).and_then(|o| o.held) {
         None => "Nothing".into(),
         Some(Held::Keyboard) => "Keyboard".into(),
         Some(Held::Pad(p)) => {
@@ -492,10 +541,11 @@ pub fn held_name(st: &State) -> String {
     }
 }
 
-/// The next thing for the second player to hold.
-pub fn step_held(st: &mut State, forward: bool) {
-    st.link.held = next_held(&choices(st), st.link.held, forward);
-    map(st);
+/// The next thing for player `who` (0: the second) to hold.
+pub fn step_held(st: &mut State, who: usize, forward: bool) {
+    let held = next_held(&free_for(st, who), other(st, who).held, forward);
+    other(st, who).held = held;
+    map(st, who);
 }
 
 /// What comes after `held`: each choice, then nothing, which leaves them all
@@ -511,7 +561,7 @@ fn next_held(choices: &[Held], held: Option<Held>, forward: bool) -> Option<Held
 }
 
 /// Note the controllers there are now, and the one used last. Whether that
-/// changed the linked players' controllers.
+/// changed the other players' controllers.
 pub fn note_pads(st: &mut State, frame: &InputFrame) -> bool {
     let mut changed = false;
     if !frame
@@ -524,11 +574,15 @@ pub fn note_pads(st: &mut State, frame: &InputFrame) -> bool {
         if is_linked(st) {
             hand_out(st);
             changed = true;
-        } else if st.link.held.is_some_and(|h| !choices(st).contains(&h)) {
-            // Port 2's controller went away: no one's there now.
-            st.link.held = None;
-            map(st);
-            changed = true;
+        } else {
+            // A controller that went away: no one's at its place now.
+            for who in 0..st.link.others.len() {
+                if st.link.others[who].held.is_some_and(|h| !choices(st).contains(&h)) {
+                    st.link.others[who].held = None;
+                    map(st, who);
+                    changed = true;
+                }
+            }
         }
     }
     if let Some(p) = frame.pads.iter().rev().find(|p| !p.codes.is_empty()) {
@@ -537,51 +591,48 @@ pub fn note_pads(st: &mut State, frame: &InputFrame) -> bool {
     changed
 }
 
-/// Take the second player's input out of the frame: their buttons go to
-/// their machine, and what's returned is the first player's. Also whether
-/// they asked for the menu.
+/// Take the other players' input out of the frame: their buttons go to
+/// their places, and what's returned is the first player's. Also whether
+/// one of them asked for the menu.
 pub fn split(st: &mut State, frame: &InputFrame) -> (InputFrame, bool) {
     let mut mine = frame.clone();
-    let Some(held) = st.link.held.filter(|_| second_player(st)) else {
+    if places(st) == 0 || !others_hold(st) {
         return (mine, false);
-    };
-    let is_key = |c: &String| c.starts_with("Key:");
-    let mut theirs = InputState::default();
-    let codes: Vec<String> = match held {
-        Held::Keyboard => {
-            mine.codes.retain(|c| !is_key(c));
-            frame.codes.iter().filter(|c| is_key(c)).cloned().collect()
-        }
-        Held::Pad(id) => {
-            let others = || frame.pads.iter().filter(|p| p.id != id);
-            mine.codes.retain(is_key);
-            mine.codes
-                .extend(others().flat_map(|p| p.codes.iter().cloned()));
-            let last = others().next_back().cloned().unwrap_or_default();
-            (mine.left_stick, mine.right_stick, mine.triggers) =
-                (last.left_stick, last.right_stick, last.triggers);
-            frame
-                .pads
-                .iter()
-                .find(|p| p.id == id)
-                .map_or_else(Vec::new, |p| {
-                    (theirs.left_stick, theirs.right_stick, theirs.triggers) =
-                        (p.left_stick, p.right_stick, p.triggers);
-                    p.codes.clone()
-                })
-        }
-    };
-    let mut menu = false;
-    if let Some(m) = &mut st.link.mapper {
-        let (mut pressed, hotkeys) = m.update(codes.iter().map(String::as_str));
-        (pressed.left_stick, pressed.right_stick, pressed.triggers) =
-            (theirs.left_stick, theirs.right_stick, theirs.triggers);
-        theirs = pressed;
-        menu = hotkeys
-            .iter()
-            .any(|h| h.action == Action::Quit && h.pressed);
     }
-    st.link.input = theirs;
+    let is_key = |c: &String| c.starts_with("Key:");
+    // Those at places gone (a multitap unplugged) hold nothing.
+    let held: Vec<Option<Held>> = st.link.others.iter().take(places(st)).map(|o| o.held).collect();
+    // The first player's: the keyboard and controllers no one else holds.
+    let keyboard_taken = held.contains(&Some(Held::Keyboard));
+    let taken = |id: i32| held.contains(&Some(Held::Pad(id)));
+    if held.iter().any(|h| matches!(h, Some(Held::Pad(_)))) || keyboard_taken {
+        mine.codes = frame.codes.iter().filter(|c| is_key(c) && !keyboard_taken).cloned().collect();
+        mine.codes.extend(frame.pads.iter().filter(|p| !taken(p.id)).flat_map(|p| p.codes.iter().cloned()));
+        if held.iter().any(|h| matches!(h, Some(Held::Pad(_)))) {
+            let last = frame.pads.iter().rfind(|p| !taken(p.id)).cloned().unwrap_or_default();
+            (mine.left_stick, mine.right_stick, mine.triggers) = (last.left_stick, last.right_stick, last.triggers);
+        }
+    }
+    let mut menu = false;
+    for (who, h) in held.into_iter().enumerate() {
+        let Some(h) = h else { continue };
+        let mut theirs = InputState::default();
+        let codes: Vec<String> = match h {
+            Held::Keyboard => frame.codes.iter().filter(|c| is_key(c)).cloned().collect(),
+            Held::Pad(id) => frame.pads.iter().find(|p| p.id == id).map_or_else(Vec::new, |p| {
+                (theirs.left_stick, theirs.right_stick, theirs.triggers) = (p.left_stick, p.right_stick, p.triggers);
+                p.codes.clone()
+            }),
+        };
+        let o = &mut st.link.others[who];
+        if let Some(m) = &mut o.mapper {
+            let (mut pressed, hotkeys) = m.update(codes.iter().map(String::as_str));
+            (pressed.left_stick, pressed.right_stick, pressed.triggers) = (theirs.left_stick, theirs.right_stick, theirs.triggers);
+            theirs = pressed;
+            menu |= hotkeys.iter().any(|h| h.action == Action::Quit && h.pressed);
+        }
+        o.input = theirs;
+    }
     (mine, menu)
 }
 

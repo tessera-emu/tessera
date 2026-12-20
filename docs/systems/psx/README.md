@@ -10,7 +10,7 @@ runs them is being built, step by step, as [the plan](plan.md) lays out.
 | **Machines** | PlayStation, NTSC (USA, Japan) and PAL (Europe), once it runs |
 | **Games** | `.chd`, and `.cue` with its `.bin` files, in the ES-DE folder `psx` |
 | **Firmware** | Optional: without a BIOS, the bundled OpenBIOS runs games; the files are below |
-| **Players** | One for now; two and the multitap come later (step 8) |
+| **Players** | Two, a pad in each port; up to eight with the `multitap` setting |
 
 Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 
@@ -84,6 +84,7 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
 | Setting | What it does |
 |---|---|
 | Start the pad in analog (`analog`, off) | The DualShock's sticks are on from the start, as if Analog were pressed. A few early games want a digital pad |
+| Multitap (`multitap`, off) | Sony's adapter for four controllers in a port: in port 1, port 2 or both, for up to eight players, each past the first given a controller from the pause menu's Player rows. Most games want it in port 1. It can change while a game runs, as a tap plugged in |
 | Recompiler (`recompiler`, on) | The game's code runs compiled for the device's processor (x86-64 or ARM64), with the same results as an instruction at a time, which off does. It can change while a game runs |
 
 ## The DualShock

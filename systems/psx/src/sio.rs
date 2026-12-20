@@ -14,7 +14,12 @@
 //! Its two motors run as the game sets them, once it has said which bytes
 //! drive them (config command 0x4D).
 //!
-//! Not yet: the multitap, and the cards' exact timing.
+//! A multitap (SCPH-1070) in a port, when the `multitap` setting puts one
+//! there, holds four pads: a game addresses each (01h to 04h), or reads
+//! all four at once (psx-spx's "Multitap", as DuckStation has it). Its
+//! memory card slots past the first are empty.
+//!
+//! Not yet: the cards' exact timing.
 
 use tessera_core::{Button, InputState};
 
@@ -51,9 +56,10 @@ enum Device {
     Idle,
     /// Nothing answers until the port is deselected.
     Gone,
-    /// The pad: the step, the command, and the byte sent after the
-    /// command's `0x5A` (config commands' parameter).
-    Pad { step: u8, cmd: u8, param: u8 },
+    /// The port's pad (it keeps its place in the exchange).
+    Pad,
+    /// The port's multitap.
+    Tap,
     /// A card command (`R`, `W` or `S`), the step, and the sector.
     Card {
         cmd: u8,
@@ -62,6 +68,60 @@ enum Device {
         checksum: u8,
         last: u8,
     },
+}
+
+/// A pad's place in an exchange.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Talk {
+    /// Waiting for its address byte, `0x01`.
+    Idle,
+    /// Done, or not addressed: nothing until the port is deselected.
+    Gone,
+    /// The step, the command, and the byte sent after the command's `0x5A`
+    /// (config commands' parameter).
+    At { step: u8, cmd: u8, param: u8 },
+}
+
+/// What a multitap is passing on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TapDoing {
+    Idle,
+    /// A slot's pad was addressed: its command and request bytes next.
+    Command,
+    /// One pad's exchange, passed through.
+    One,
+    /// All four pads' replies, 8 bytes each.
+    All,
+}
+
+/// A multitap's state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Tap {
+    doing: TapDoing,
+    /// The slot being passed on (0 to 3).
+    slot: u8,
+    /// Bytes into the command, or into the 32 of an all-pads read.
+    step: u8,
+    /// The request byte's bit 0 asked for all four next time.
+    all_next: bool,
+    /// An all-pads read with a command other than 0x42, which stops it.
+    bad_command: bool,
+    /// The slot's pad stopped answering: 0xFF to the end of its 8 bytes.
+    slot_done: bool,
+    /// What the game sent in each slot's 8 bytes last time: what the pads
+    /// get in the next all-pads read (a plain poll at first).
+    sent: [u8; 32],
+}
+
+impl Tap {
+    fn new() -> Self {
+        Self { doing: TapDoing::Idle, slot: 0, step: 0, all_next: false, bad_command: false, slot_done: false, sent: Self::polls() }
+    }
+
+    /// `0x42, 0, 0, ...` in each slot's 8 bytes.
+    fn polls() -> [u8; 32] {
+        std::array::from_fn(|i| if i % 8 == 0 { 0x42 } else { 0 })
+    }
 }
 
 /// A DualShock.
@@ -87,6 +147,7 @@ pub struct Pad {
     /// The motors as last set: the small one on, the large one's speed.
     pub small_motor: bool,
     pub large_motor: u8,
+    talk: Talk,
 }
 
 impl Pad {
@@ -101,6 +162,65 @@ impl Pad {
             rumble_map: [0xFF; 6],
             small_motor: false,
             large_motor: 0,
+            talk: Talk::Idle,
+        }
+    }
+
+    /// The pad's answer to `byte`, and whether it acknowledges (wants the
+    /// next): its address `0x01`, its ID (0x41 digital, 0x73 analog, 0xF3
+    /// in config mode), `0x5A`, then the command's reply. Config mode's own
+    /// commands (0x44 to 0x4D) are taken only there, and take effect at
+    /// the exchange's end.
+    fn transfer(&mut self, byte: u8) -> (u8, bool) {
+        let Talk::At { step, cmd, param } = self.talk else {
+            let start = self.talk == Talk::Idle && byte == 0x01;
+            self.talk = if start { Talk::At { step: 0, cmd: 0, param: 0 } } else { Talk::Gone };
+            return (0xFF, start);
+        };
+        let (cmd, param) = match step {
+            0 => (byte, 0),
+            2 => (cmd, byte),
+            _ => (cmd, param),
+        };
+        // Set mode's second byte: 3 locks the Analog button, else frees it.
+        if step == 3 && cmd == 0x44 && self.config {
+            self.locked = byte == 3;
+        }
+        self.talk = Talk::At { step: step + 1, cmd, param };
+        match step {
+            0 if byte == 0x42 || byte == 0x43 || (self.config && (0x40..=0x4F).contains(&byte)) => {
+                (if self.config { 0xF3 } else if self.analog { 0x73 } else { 0x41 }, true)
+            }
+            0 => {
+                self.talk = Talk::Gone;
+                (0xFF, false)
+            }
+            1 => (0x5A, true),
+            _ => {
+                let (reply, len) = self.reply(cmd, param);
+                let i = step as usize - 2;
+                if i < 6 {
+                    match cmd {
+                        0x42 => match self.rumble_map[i] {
+                            0 => self.small_motor = byte & 1 != 0,
+                            1 => self.large_motor = byte,
+                            _ => {}
+                        },
+                        0x4D if self.config => self.rumble_map[i] = byte,
+                        _ => {}
+                    }
+                }
+                let last = i + 1 >= len;
+                if last {
+                    self.talk = Talk::Gone;
+                    match cmd {
+                        0x43 if param < 2 => self.config = param == 1,
+                        0x44 if self.config && param < 2 => self.analog = param == 1,
+                        _ => {}
+                    }
+                }
+                (reply.get(i).copied().unwrap_or(0xFF), !last)
+            }
         }
     }
 
@@ -150,9 +270,14 @@ impl Pad {
 }
 
 pub struct Sio {
-    /// Each port's pad; port 2's answers only while it's plugged in.
-    pub pads: [Pad; 2],
-    pub plugged: [bool; 2],
+    /// Four pads a port, `port * 4 + slot`: a port's first, or with a
+    /// multitap, its slots A to D. Only those plugged in answer: port 1's
+    /// first always, the others while a player has them.
+    pub pads: [Pad; 8],
+    pub plugged: [bool; 8],
+    /// A multitap in each port (the `multitap` setting), and its state.
+    pub taps_in: [bool; 2],
+    taps: [Tap; 2],
     /// A pad plugged in starts analog (the `analog` setting).
     pub start_analog: bool,
     pub cards: [Option<Vec<u8>>; 2],
@@ -180,8 +305,10 @@ impl Default for Sio {
 impl Sio {
     pub fn new() -> Self {
         Self {
-            pads: [Pad::new(), Pad::new()],
-            plugged: [true, false],
+            pads: std::array::from_fn(|_| Pad::new()),
+            plugged: [true, false, false, false, false, false, false, false],
+            taps_in: [false; 2],
+            taps: [Tap::new(); 2],
             start_analog: false,
             cards: [None, None],
             card_fresh: [true; 2],
@@ -201,18 +328,28 @@ impl Sio {
         self.pads[0].set_input(input);
     }
 
-    /// Each player's pad from their input: port 1's, and port 2's if there
-    /// is a second player. A pad plugged into port 2 starts as a new one.
-    pub fn set_inputs(&mut self, inputs: &[InputState]) {
-        self.pads[0].set_input(inputs.first().unwrap_or(&InputState::default()));
-        let second = inputs.get(1);
-        if second.is_some() && !self.plugged[1] {
-            self.pads[1] = Pad { analog: self.start_analog, ..Pad::new() };
+    /// The pads players have, in order: port 1's (four with a multitap),
+    /// then port 2's.
+    pub fn player_pads(&self) -> Vec<usize> {
+        (0..2).flat_map(|port| (0..if self.taps_in[port] { 4 } else { 1 }).map(move |slot| port * 4 + slot)).collect()
+    }
+
+    /// Each player's pad from their input, in [`Sio::player_pads`]'s order:
+    /// `None` (or past the end) where no one plays, which unplugs it. Port
+    /// 1's first is always there. A pad plugged in starts as a new one.
+    pub fn set_inputs(&mut self, inputs: &[Option<InputState>]) {
+        let order = self.player_pads();
+        let mut plugged = [false; 8];
+        plugged[0] = true;
+        for (i, &pad) in order.iter().enumerate() {
+            let input = inputs.get(i).copied().flatten();
+            plugged[pad] |= input.is_some();
+            if plugged[pad] && !self.plugged[pad] {
+                self.pads[pad] = Pad { analog: self.start_analog, ..Pad::new() };
+            }
+            self.pads[pad].set_input(&input.unwrap_or_default());
         }
-        self.plugged[1] = second.is_some();
-        if let Some(input) = second {
-            self.pads[1].set_input(input);
-        }
+        self.plugged = plugged;
     }
 
     /// A blank card in `slot` (0 or 1), as a new one comes unformatted.
@@ -251,11 +388,17 @@ impl Sio {
             0x8 => self.mode = value,
             0xA => {
                 if value & 1 << 6 != 0 {
-                    // Reset: the port's registers. The pad and the cards
-                    // keep their own state (games reset between reads).
+                    // Reset: the port's registers. The pads, multitaps and
+                    // cards keep their own state (games reset between
+                    // reads), as at the port's deselecting.
+                    let mut pads = self.pads.clone();
+                    pads.iter_mut().for_each(|p| p.talk = Talk::Idle);
+                    let taps = self.taps.map(|t| Tap { all_next: t.all_next, sent: t.sent, ..Tap::new() });
                     *self = Self {
-                        pads: self.pads.clone(),
+                        pads,
                         plugged: self.plugged,
+                        taps_in: self.taps_in,
+                        taps,
                         start_analog: self.start_analog,
                         cards: std::mem::take(&mut self.cards),
                         card_fresh: self.card_fresh,
@@ -271,6 +414,11 @@ impl Sio {
                 if value & 2 == 0 {
                     self.device = Device::Idle;
                     self.ack_wait = None;
+                    self.pads.iter_mut().for_each(|p| p.talk = Talk::Idle);
+                    for tap in &mut self.taps {
+                        // Its asking for all four stays, for the next.
+                        *tap = Tap { all_next: tap.all_next, sent: tap.sent, ..Tap::new() };
+                    }
                 }
             }
             0xE => self.baud = value,
@@ -339,9 +487,10 @@ impl Sio {
         let port = (self.ctrl >> 13 & 1) as usize;
         match self.device {
             Device::Idle => match byte {
-                0x01 if self.plugged[port] => {
-                    self.device = Device::Pad { step: 0, cmd: 0, param: 0 };
-                    (0xFF, true)
+                0x01..=0x04 if self.taps_in[port] => self.tap_start(port, byte - 1),
+                0x01 if self.plugged[port * 4] => {
+                    self.device = Device::Pad;
+                    self.pads[port * 4].transfer(byte)
                 }
                 0x81 if self.cards[port].is_some() => {
                     self.device = Device::Card {
@@ -359,61 +508,112 @@ impl Sio {
                 }
             },
             Device::Gone => (0xFF, false),
-            Device::Pad { step, cmd, param } => self.pad_byte(port, step, cmd, param, byte),
+            Device::Pad => {
+                let (reply, ack) = self.pads[port * 4].transfer(byte);
+                if !ack {
+                    self.device = Device::Gone;
+                }
+                (reply, ack)
+            }
+            Device::Tap => {
+                let (reply, ack) = self.tap(port, byte);
+                if !ack {
+                    self.device = Device::Gone;
+                    self.taps[port] = Tap { all_next: self.taps[port].all_next, sent: self.taps[port].sent, ..Tap::new() };
+                }
+                (reply, ack)
+            }
             Device::Card { .. } => self.card(port, byte),
         }
     }
 
-    /// The pad's answer to `byte`, at `step` bytes after the `0x01`: its ID
-    /// (0x41 digital, 0x73 analog, 0xF3 in config mode), `0x5A`, then the
-    /// command's reply. Config mode's own commands (0x44 to 0x4D) are
-    /// taken only there, and take effect at the exchange's end.
-    fn pad_byte(&mut self, port: usize, step: u8, cmd: u8, param: u8, byte: u8) -> (u8, bool) {
-        let (cmd, param) = match step {
-            0 => (byte, 0),
-            2 => (cmd, byte),
-            _ => (cmd, param),
-        };
-        let pad = &mut self.pads[port];
-        // Set mode's second byte: 3 locks the Analog button, else frees it.
-        if step == 3 && cmd == 0x44 && pad.config {
-            pad.locked = byte == 3;
+    /// A multitap's slot `slot` addressed: its pad starts, and with all
+    /// four asked for (only through slot A), the others too.
+    fn tap_start(&mut self, port: usize, slot: u8) -> (u8, bool) {
+        let pad = port * 4 + slot as usize;
+        if !self.plugged[pad] {
+            self.device = Device::Gone;
+            return (0xFF, false);
         }
-        self.device = Device::Pad { step: step + 1, cmd, param };
-        match step {
-            0 if byte == 0x42 || byte == 0x43 || (pad.config && (0x40..=0x4F).contains(&byte)) => {
-                (if pad.config { 0xF3 } else if pad.analog { 0x73 } else { 0x41 }, true)
+        let (reply, ack) = self.pads[pad].transfer(0x01);
+        let tap = &mut self.taps[port];
+        (tap.doing, tap.slot, tap.step, tap.slot_done) = (TapDoing::Command, slot, 0, false);
+        if tap.all_next && slot == 0 {
+            for other in pad + 1..pad + 4 {
+                if self.plugged[other] {
+                    self.pads[other].transfer(0x01);
+                }
             }
-            0 => {
-                self.device = Device::Gone;
-                (0xFF, false)
+        }
+        self.device = Device::Tap;
+        (reply, ack)
+    }
+
+    /// What the multitap in `port` passes back for `byte`.
+    fn tap(&mut self, port: usize, byte: u8) -> (u8, bool) {
+        let mut tap = self.taps[port];
+        let answer = self.tap_byte(&mut tap, port * 4, byte);
+        self.taps[port] = tap;
+        answer
+    }
+
+    fn tap_byte(&mut self, tap: &mut Tap, base: usize, byte: u8) -> (u8, bool) {
+        let all = tap.all_next && tap.slot == 0;
+        match tap.doing {
+            TapDoing::Command if tap.step == 0 => {
+                tap.step = 1;
+                if all {
+                    // Only 0x42 reads all four; another stops after this.
+                    tap.bad_command = byte != 0x42;
+                    (0x80, true)
+                } else {
+                    self.pads[base + tap.slot as usize].transfer(byte)
+                }
             }
-            1 => (0x5A, true),
-            _ => {
-                let (reply, len) = pad.reply(cmd, param);
-                let i = step as usize - 2;
-                if i < 6 {
-                    match cmd {
-                        0x42 => match pad.rumble_map[i] {
-                            0 => pad.small_motor = byte & 1 != 0,
-                            1 => pad.large_motor = byte,
-                            _ => {}
-                        },
-                        0x4D if pad.config => pad.rumble_map[i] = byte,
-                        _ => {}
+            TapDoing::Command => {
+                // Bit 0 of the request byte: all four, next time.
+                tap.all_next = byte & 1 != 0;
+                tap.step = 0;
+                if all {
+                    tap.doing = TapDoing::All;
+                    (0x5A, !tap.bad_command)
+                } else {
+                    tap.doing = TapDoing::One;
+                    tap.sent = Tap::polls();
+                    self.pads[base + tap.slot as usize].transfer(0x00)
+                }
+            }
+            TapDoing::One => self.pads[base + tap.slot as usize].transfer(byte),
+            TapDoing::All => {
+                // Each slot's pad gets what the game sent there last time,
+                // and its replies pass straight back; an empty slot, or one
+                // that stopped, gives 0xFF to the end of its 8 bytes.
+                let (step, pad) = (tap.step as usize, base + tap.slot as usize);
+                let mut ack = true;
+                let reply = if tap.slot_done || !self.plugged[pad] {
+                    tap.slot_done = true;
+                    0xFF
+                } else {
+                    let (reply, more) = self.pads[pad].transfer(tap.sent[step]);
+                    if !more {
+                        tap.slot_done = true;
+                        // A pad that refused the command stops the read.
+                        ack = !step.is_multiple_of(8);
+                    }
+                    reply
+                };
+                tap.sent[step] = byte;
+                tap.step += 1;
+                if tap.step.is_multiple_of(8) {
+                    tap.slot_done = false;
+                    tap.slot += 1;
+                    if tap.slot == 4 {
+                        ack = false;
                     }
                 }
-                let last = i + 1 >= len;
-                if last {
-                    self.device = Device::Gone;
-                    match cmd {
-                        0x43 if param < 2 => pad.config = param == 1,
-                        0x44 if pad.config && param < 2 => pad.analog = param == 1,
-                        _ => {}
-                    }
-                }
-                (reply.get(i).copied().unwrap_or(0xFF), !last)
+                (reply, ack)
             }
+            TapDoing::Idle => (0xFF, false),
         }
     }
 
@@ -531,7 +731,8 @@ impl crate::state::Field for Device {
         let (tag, f) = match *self {
             Device::Idle => (0, [0; 6]),
             Device::Gone => (1, [0; 6]),
-            Device::Pad { step, cmd, param } => (2, [step as u16, cmd as u16, param as u16, 0, 0, 0]),
+            Device::Pad => (2, [0; 6]),
+            Device::Tap => (4, [0; 6]),
             Device::Card {
                 cmd,
                 step,
@@ -555,11 +756,8 @@ impl crate::state::Field for Device {
         *self = match tag {
             0 => Device::Idle,
             1 => Device::Gone,
-            2 => Device::Pad {
-                step: f[0] as u8,
-                cmd: f[1] as u8,
-                param: f[2] as u8,
-            },
+            2 => Device::Pad,
+            4 => Device::Tap,
             _ => Device::Card {
                 cmd: f[0] as u8,
                 step: f[1],
@@ -571,11 +769,49 @@ impl crate::state::Field for Device {
         Ok(())
     }
 }
+impl crate::state::Field for Talk {
+    fn put(&self, w: &mut tessera_core::StateWriter) {
+        let [tag, step, cmd, param] = match *self {
+            Talk::Idle => [0, 0, 0, 0],
+            Talk::Gone => [1, 0, 0, 0],
+            Talk::At { step, cmd, param } => [2, step, cmd, param],
+        };
+        [tag, step, cmd, param].iter().for_each(|&b| w.u8(b));
+    }
+    fn take(&mut self, r: &mut tessera_core::StateReader) -> Result<(), tessera_core::StateError> {
+        let [tag, step, cmd, param] = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
+        *self = match tag {
+            0 => Talk::Idle,
+            1 => Talk::Gone,
+            _ => Talk::At { step, cmd, param },
+        };
+        Ok(())
+    }
+}
+
+impl crate::state::Field for TapDoing {
+    fn put(&self, w: &mut tessera_core::StateWriter) {
+        w.u8(*self as u8);
+    }
+    fn take(&mut self, r: &mut tessera_core::StateReader) -> Result<(), tessera_core::StateError> {
+        *self = match r.u8()? {
+            1 => TapDoing::Command,
+            2 => TapDoing::One,
+            3 => TapDoing::All,
+            _ => TapDoing::Idle,
+        };
+        Ok(())
+    }
+}
+
 // Not the pad's buttons or sticks: they're the player's, frame by frame.
-crate::state::fields!(Pad { analog, locked, analog_held, config, rumble_map, small_motor, large_motor });
+crate::state::fields!(Pad { analog, locked, analog_held, config, rumble_map, small_motor, large_motor, talk });
+crate::state::fields!(Tap { doing, slot, step, all_next, bad_command, slot_done, sent });
+// Not whether there are multitaps: a setting.
 crate::state::fields!(Sio {
     pads,
     plugged,
+    taps,
     card_fresh,
     mode,
     ctrl,
@@ -634,13 +870,44 @@ mod tests {
         sio.write(0xA, 0);
         let mut theirs = InputState::default();
         theirs.set(Button::Start, true);
-        sio.set_inputs(&[InputState::default(), theirs]);
+        sio.set_inputs(&[Some(InputState::default()), Some(theirs)]);
         assert_eq!(talk_to(&mut sio, 1, &read), [0xFF, 0x41, 0x5A, 0xF7, 0xFF]);
         sio.write(0xA, 0);
         assert_eq!(talk_to(&mut sio, 0, &read)[3], 0xFF, "port 1's player pressed nothing");
         sio.write(0xA, 0);
-        sio.set_inputs(&[InputState::default()]);
+        sio.set_inputs(&[Some(InputState::default())]);
         assert_eq!(talk_to(&mut sio, 1, &read), [0xFF; 5], "unplugged again");
+    }
+
+    #[test]
+    fn a_multitap_passes_on_one_pad_or_reads_all_four() {
+        let mut sio = Sio::new();
+        sio.taps_in = [true, false];
+        let press = |b: Button| {
+            let mut i = InputState::default();
+            i.set(b, true);
+            Some(i)
+        };
+        // Cross in slot A, nothing pressed in B, Start in C, D empty.
+        sio.set_inputs(&[press(Button::South), Some(InputState::default()), press(Button::Start)]);
+        let mut exchange = |bytes: &[u8]| {
+            let reply = talk(&mut sio, bytes);
+            sio.write(0xA, 0);
+            reply
+        };
+        assert_eq!(exchange(&[0x03, 0x42, 0, 0, 0]), [0xFF, 0x41, 0x5A, 0xF7, 0xFF], "slot C");
+        assert_eq!(exchange(&[0x04, 0x42, 0, 0, 0]), [0xFF; 5], "slot D is empty");
+        // The request byte's bit 0 asks for all four next time.
+        assert_eq!(exchange(&[0x01, 0x42, 0x01, 0, 0]), [0xFF, 0x41, 0x5A, 0xFF, 0xBF]);
+        let mut bytes = vec![0x01, 0x42, 0x01];
+        bytes.extend([0x42, 0, 0, 0, 0, 0, 0, 0].repeat(4));
+        let reply = exchange(&bytes);
+        assert_eq!(reply[..3], [0xFF, 0x80, 0x5A]);
+        let rest = [0xFF; 4];
+        assert_eq!(reply[3..11], [[0x41, 0x5A, 0xFF, 0xBF], rest].concat()[..]);
+        assert_eq!(reply[11..19], [[0x41, 0x5A, 0xFF, 0xFF], rest].concat()[..]);
+        assert_eq!(reply[19..27], [[0x41, 0x5A, 0xF7, 0xFF], rest].concat()[..]);
+        assert_eq!(reply[27..35], [0xFF; 8]);
     }
 
     #[test]

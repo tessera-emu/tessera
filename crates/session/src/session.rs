@@ -88,9 +88,10 @@ pub struct Session {
     paths: Paths,
     config: Config,
     partner: Option<Partner>,
-    /// The second player's buttons for the next frame: the linked
-    /// partner's, or for a system with two ports, port 2's. `None`: no one.
-    partner_input: Option<InputState>,
+    /// The other players' buttons for the next frame, from the second on:
+    /// the linked partner's, or those at the system's other controllers.
+    /// `None`: no one there.
+    others: Vec<Option<InputState>>,
 
     paused: bool,
     frame_advance: bool,
@@ -208,7 +209,7 @@ impl Session {
             files,
             paths,
             partner: None,
-            partner_input: None,
+            others: Vec::new(),
             paused: false,
             frame_advance: false,
             ff_held: false,
@@ -253,6 +254,8 @@ impl Session {
         if before.is_some_and(|b| b != recording::checksum(self.system())) {
             self.stop_movie();
         }
+        // How many can play: the PlayStation's multitaps.
+        self.info.players = self.system.info().players;
         result
     }
 
@@ -261,10 +264,10 @@ impl Session {
         self.partner.is_some()
     }
 
-    /// The second player's buttons, for the frames to come; `None` when
-    /// there's no second player.
-    pub fn set_partner_input(&mut self, input: Option<InputState>) {
-        self.partner_input = input;
+    /// The other players' buttons, from the second on, for the frames to
+    /// come; `None` for a place no one plays.
+    pub fn set_other_inputs(&mut self, inputs: Vec<Option<InputState>>) {
+        self.others = inputs;
     }
 
     /// The `i`th machine of a linked pair, or the one there is.
@@ -476,10 +479,10 @@ impl Session {
         for (region, offset, bytes) in &self.ram_patches {
             self.system.write_memory(region, *offset, bytes);
         }
-        match self.partner_input {
-            Some(theirs) => self.system.run_frame_with(&[*input, theirs]),
-            None => self.system.run_frame_with(std::slice::from_ref(input)),
-        }
+        let mut inputs = Vec::with_capacity(1 + self.others.len());
+        inputs.push(Some(*input));
+        inputs.extend_from_slice(&self.others);
+        self.system.run_frame_with(&inputs);
     }
 
     /// Rewind plays back captured states at the native frame rate.

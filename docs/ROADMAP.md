@@ -476,9 +476,9 @@ Planned 2026-12-11 in three parts, each usable without the next:
 
 **2. Local multiplayer** (several controllers on one device)
 - [x] The core: `System::run_frame_with` takes an `InputState` per player; single-player systems are unchanged (2026-12-16)
-- [x] `SystemInfo` saying how many a system takes (`players`, its controller ports: the PlayStation 2, the Game Boy 1). The pause menu's Second player appears for a system with two, as for a linked pair (2026-12-20)
+- [x] `SystemInfo` saying how many a system takes (`players`, its controller ports: the PlayStation 2, the Game Boy 1). The pause menu's Player 2 appears for a system with two, as for a linked pair (2026-12-20)
 - [x] Controllers assigned to two players: the second gets the one the first isn't using, changed from the pause menu, where the keyboard can be theirs too. Each has their own buttons and their controller's input profile (2026-12-16)
-- [ ] The same for more than two players, with the first system that takes them
+- [x] The same for more than two players, with the PlayStation's multitaps: up to eight, each past the first with a Player row in the pause menu and their own controller. `run_frame_with` takes an `Option<InputState>` per player, `None` for a place no one plays, and `players` follows the system's settings (2026-12-20)
 - [x] Two Game Boys linked on one device: two cores side by side over an emulated link cable, each with its own player and save (2026-12-16)
 
 **3. Online play**

@@ -100,16 +100,16 @@ impl System for Linked {
     }
 
     fn run_frame(&mut self, input: &InputState) {
-        self.run_frame_with(&[*input]);
+        self.run_frame_with(&[Some(*input)]);
     }
 
     /// A frame's time for both. Their screens needn't be in step, so each
     /// picture goes up as that screen finishes it.
-    fn run_frame_with(&mut self, inputs: &[InputState]) {
+    fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
         let mut end = [0; 2];
         for (i, m) in self.machines.iter_mut().enumerate() {
             end[i] = m.cycles() + CYCLES_PER_FRAME - self.over[i];
-            m.begin_frame(inputs.get(i).unwrap_or(&InputState::default()));
+            m.begin_frame(&inputs.get(i).copied().flatten().unwrap_or_default());
         }
         let mut drawn = [false; 2];
         loop {
@@ -347,7 +347,7 @@ mod tests {
         let mut right = InputState::default();
         right.set(Button::Start, true);
         for _ in 0..100 {
-            pair.run_frame_with(&[InputState::default(), right]);
+            pair.run_frame_with(&[None, Some(right)]);
         }
         assert_eq!(
             [0, 1].map(|i| pair.machines[i].mem.joypad),

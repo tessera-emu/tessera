@@ -176,8 +176,9 @@ enum MenuItem {
     /// Join another Game Boy, or while joined, take the cable out.
     Link,
     Unplug,
-    /// What the second player of a linked pair holds.
-    SecondPlayer,
+    /// What a player past the first holds (2 to 8): a linked pair's second,
+    /// or one at the system's other controllers.
+    Player(u8),
     /// A game on several discs: the disc in the drive, stepped through.
     Disc,
     Settings,
@@ -201,7 +202,7 @@ impl MenuItem {
             MenuItem::Recordings => "Recordings",
             MenuItem::Link => "Link cable",
             MenuItem::Unplug => "Unplug the cable",
-            MenuItem::SecondPlayer => "Second player",
+            MenuItem::Player(n) => ["Player 2", "Player 3", "Player 4", "Player 5", "Player 6", "Player 7", "Player 8"][(n.clamp(2, 8) - 2) as usize],
             MenuItem::Disc => "Disc",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
@@ -223,7 +224,7 @@ impl MenuItem {
             MenuItem::Cheats => "bolt",
             MenuItem::Recordings => "record",
             MenuItem::Link | MenuItem::Unplug => "link",
-            MenuItem::SecondPlayer => "pad",
+            MenuItem::Player(_) => "pad",
             MenuItem::Disc => "load",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
@@ -283,20 +284,21 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
     match at {
         Some(i) if link::is_linked(st) => {
-            st.menu.splice(i..=i, [MenuItem::SecondPlayer, MenuItem::Unplug]);
+            st.menu.splice(i..=i, [MenuItem::Player(2), MenuItem::Unplug]);
         }
         Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
         _ => {}
     }
-    // A system with a second port: who plays it, but not while a recording
-    // runs, which keeps only the first player's buttons (and none while
-    // they play).
+    // A system with more controllers: who plays each, but not while a
+    // recording runs, which keeps only the first player's buttons (and
+    // none while they play).
     let movie = st.session.as_ref().is_some_and(|s| s.movie().is_some());
     if link::has_second_port(st) && !movie {
         let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
         let at = at.or_else(|| st.menu.iter().position(|&m| m == MenuItem::Reset)).unwrap_or(st.menu.len());
-        st.menu.insert(at, MenuItem::SecondPlayer);
-        if st.link.held.is_some() {
+        let rows = (2..=link::places(st) as u8 + 1).map(MenuItem::Player);
+        st.menu.splice(at..at, rows);
+        if link::others_hold(st) {
             st.menu.retain(|&m| m != MenuItem::Recordings);
         }
     }
@@ -330,7 +332,7 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
             n => format!("{n} on"),
         },
         MenuItem::Recordings => recordings::menu_detail(st),
-        MenuItem::SecondPlayer => link::held_name(st),
+        MenuItem::Player(n) => link::held_name(st, n as usize - 2),
         MenuItem::Disc => st.session.as_ref().map_or_else(String::new, |s| {
             let discs = s.system().discs();
             format!("{} of {}", s.system().current_disc() + 1, discs.len())
@@ -1931,7 +1933,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     if st.hold_until_release {
         st.hold_until_release = !frame.codes.is_empty();
         pad = InputState::default();
-        st.link.input = InputState::default();
+        st.link.others.iter_mut().for_each(|o| o.input = InputState::default());
     }
 
     let mut open = st.clicked.take();
@@ -3988,8 +3990,10 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Disc => {
                 step_disc(st, ui, a == NavAction::Right)
             }
-            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::SecondPlayer => {
-                link::step_held(st, a == NavAction::Right);
+            NavAction::Left | NavAction::Right if matches!(st.menu[st.menu_item], MenuItem::Player(_)) => {
+                if let MenuItem::Player(n) = st.menu[st.menu_item] {
+                    link::step_held(st, n as usize - 2, a == NavAction::Right);
+                }
                 set_menu(st, ui);
             }
             NavAction::Back | NavAction::Menu => resume = true,
@@ -4003,8 +4007,8 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                     link::unplug(st, ui);
                     return;
                 }
-                MenuItem::SecondPlayer => {
-                    link::step_held(st, true);
+                MenuItem::Player(n) => {
+                    link::step_held(st, n as usize - 2, true);
                     set_menu(st, ui);
                 }
                 MenuItem::SaveState => {
@@ -7043,7 +7047,7 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
         return;
     }
     players::count_time(st, false);
-    link::forget_second(st);
+    link::forget_others(st);
     // Named as its saves are: after the game inside its zip, if any.
     st.played.started(&stem);
     log::info!(
@@ -7094,7 +7098,7 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
 /// Before Slint draws a frame: run the game up to now and draw its picture.
 fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     sync_shader(st, pass);
-    let second = link::second_input(st, st.screen == Screen::Playing);
+    let others = link::other_inputs(st, st.screen == Screen::Playing);
     let Some(session) = st.session.as_mut() else {
         return;
     };
@@ -7108,7 +7112,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         // sees it.
         st.audio_fill.record(&mut st.audio, latency, primed);
     }
-    session.set_partner_input(second);
+    session.set_other_inputs(others);
     let new_frame = session.update(tick.elapsed, &st.pad, &mut st.audio);
     st.clock.record(new_frame);
 

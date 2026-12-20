@@ -23,7 +23,7 @@ const OPENBIOS: &[u8] = include_bytes!("../openbios.bin");
 
 const STATE_TAG: [u8; 4] = *b"PSX0";
 /// Bump when a field is added, removed or moved in any part's list.
-const STATE_VERSION: u16 = 14;
+const STATE_VERSION: u16 = 15;
 
 /// The PlayStation's options, for its settings page.
 pub const SETTINGS: &[SettingDef] = &[
@@ -33,6 +33,13 @@ pub const SETTINGS: &[SettingDef] = &[
         description: "The sticks are on from the start, as if Analog were pressed. A few early games want a digital pad.",
         kind: SettingKind::Toggle,
         default: "false",
+    },
+    SettingDef {
+        key: "multitap",
+        label: "Multitap",
+        description: "Sony's adapter for four controllers in one port, for games of three to eight players. Each player past the first gets a controller from the pause menu. Off: a controller in each port, for two.",
+        kind: SettingKind::Choice(&[("off", "Off"), ("1", "Port 1"), ("2", "Port 2"), ("both", "Both ports")]),
+        default: "off",
     },
     SettingDef {
         key: "recompiler",
@@ -78,6 +85,8 @@ pub struct PlayStation {
     card: Option<Vec<u8>>,
     /// The pad starts analog (the `analog` setting).
     analog: bool,
+    /// A multitap in each port (the `multitap` setting).
+    taps: [bool; 2],
     /// The CPU runs on the recompiler (the `recompiler` setting).
     recompiler: bool,
     /// The hardware renderer's scale, 0 for the software picture (the
@@ -116,6 +125,7 @@ impl PlayStation {
             region,
             card: None,
             analog: false,
+            taps: [false; 2],
             recompiler: true,
             resolution: 0,
             colors: Colors::Console,
@@ -150,6 +160,7 @@ impl PlayStation {
         psx.bus.sio.insert_card(0, self.card.as_deref());
         psx.bus.sio.pads[0].analog = self.analog;
         psx.bus.sio.start_analog = self.analog;
+        psx.bus.sio.taps_in = self.taps;
         self.machine = Some(psx);
         self.record();
     }
@@ -169,20 +180,23 @@ impl PlayStation {
 impl System for PlayStation {
     fn info(&self) -> SystemInfo {
         let pal = self.machine.as_ref().is_some_and(|psx| psx.bus.gpu.display_mode & 1 << 3 != 0);
-        SystemInfo { frame_rate: if pal { crate::FRAME_RATE_PAL } else { INFO.frame_rate }, ..INFO }
+        // Four players a multitap, one a port without.
+        let players = self.taps.iter().map(|&t| if t { 4 } else { 1 }).sum();
+        SystemInfo { frame_rate: if pal { crate::FRAME_RATE_PAL } else { INFO.frame_rate }, players, ..INFO }
     }
 
     fn run_frame(&mut self, input: &InputState) {
-        self.run_frame_with(std::slice::from_ref(input));
+        self.run_frame_with(&[Some(*input)]);
     }
 
-    /// Port 1's player, and port 2's if there's a second.
-    fn run_frame_with(&mut self, inputs: &[InputState]) {
+    /// Port 1's player, then the others: port 2's, or with multitaps, each
+    /// of their slots in turn.
+    fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
         if self.machine.is_none() {
             self.start();
         }
         if let Some(psx) = &mut self.machine {
-            psx.bus.sio.set_inputs(&inputs[..inputs.len().min(2)]);
+            psx.bus.sio.set_inputs(inputs);
             psx.run_frame();
             psx.bus.gpu.display(&mut self.fb);
             self.pictures += psx.bus.gpu.take_new_picture() as u64;
@@ -425,6 +439,19 @@ impl System for PlayStation {
                 self.analog = value == "true";
                 if let Some(psx) = &mut self.machine {
                     psx.bus.sio.start_analog = self.analog;
+                }
+                Ok(())
+            }
+            // Plugged in or out while the game runs, as on a console.
+            "multitap" => {
+                self.taps = match value {
+                    "1" => [true, false],
+                    "2" => [false, true],
+                    "both" => [true, true],
+                    _ => [false, false],
+                };
+                if let Some(psx) = &mut self.machine {
+                    psx.bus.sio.taps_in = self.taps;
                 }
                 Ok(())
             }

@@ -50,8 +50,9 @@ pub struct SystemInfo {
     /// The abstract buttons this system uses, with the label printed on the
     /// original controller. Drives input-mapping UIs.
     pub buttons: &'static [(Button, &'static str)],
-    /// How many can play at once without an adapter: the controller ports.
-    /// [`System::run_frame_with`] takes up to this many inputs.
+    /// How many can play at once: the controller ports, or more with the
+    /// adapters the system's settings plug in (the PlayStation's
+    /// multitaps). [`System::run_frame_with`] takes up to this many inputs.
     pub players: u8,
 }
 
@@ -63,9 +64,10 @@ pub trait System {
     fn run_frame(&mut self, input: &InputState);
 
     /// [`System::run_frame`] for several players, each with their own
-    /// input. A system with one takes the first.
-    fn run_frame_with(&mut self, inputs: &[InputState]) {
-        self.run_frame(inputs.first().unwrap_or(&InputState::default()));
+    /// input, in [`SystemInfo::players`]' order; `None` where no one plays
+    /// (a controller port left empty). A system with one takes the first.
+    fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
+        self.run_frame(&inputs.first().copied().flatten().unwrap_or_default());
     }
 
     /// The most recently completed frame.

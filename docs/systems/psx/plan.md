@@ -1058,7 +1058,7 @@ the frame to look at.
   to its memory card menu instead of staying black. Each release has its
   own marks: the Italian FF IX's (SLES-02968) didn't start the English
 - [x] A second player (2026-12-20), on a pad in port 2: the pause menu's
-  Second player gives them a controller (or the keyboard on the
+  Player 2 gives them a controller (or the keyboard on the
   desktop), as for linked Game Boys. Port 2 has a pad only while someone
   holds one, since games can act differently when they see a second pad;
   it starts as a new pad, analog if the `analog` setting says. No
@@ -1066,8 +1066,22 @@ the frame to look at.
   buttons. Tried in Tekken 3 headless (`Start@2` in `psx_picture`): the
   second player's Start brought "A new challenger enters!!", their
   character select and the fight
-- [ ] The multitap: up to four players a port, which needs the app to take
-  more than two ([local multiplayer](../../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5))
+- [x] The multitap (SCPH-1070, 2026-12-20): the `multitap` setting puts
+  one in port 1, port 2 or both, for up to eight players; each past the
+  first gets a controller from the pause menu's Player 2 to Player 8
+  ([local multiplayer](../../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5)).
+  Players go in port 1's slots, then port 2's. A game addresses a slot
+  (01h to 04h), or asks with the request byte's bit 0 for all four at
+  once next time: 80h and 5Ah, then 8 bytes from each slot, which get
+  what the game sent there the time before (DuckStation's `pad.cpp`, as
+  psx-spx describes it). An empty slot answers FFh. The SIO's reset
+  leaves the multitap alone: Crash Bash resets between reads and saw only
+  one player until it did. Its memory card slots past the first are
+  empty. Tried in Crash Bash headless (`TESSERA_MULTITAP=1` in
+  `psx_picture`): four players each moved their own cursor on the
+  character select. With the tap in port 2, the game reads it but offers
+  one player, as its manual asks for the tap in port 1; not yet compared
+  with DuckStation
 
 ## Risks
 
