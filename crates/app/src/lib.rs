@@ -274,6 +274,9 @@ fn menu_for(
 
 /// Put the pause menu for the skin and the screen in the skin.
 fn set_menu(st: &mut State, ui: &ComponentInstance) {
+    // The selection stays on its item when rows come and go (a multitap's
+    // Player rows), not on its place.
+    let selected = st.menu.get(st.menu_item).copied();
     st.menu = menu_for(
         ui.get_property("slots").is_ok(),
         st.touch_used,
@@ -311,6 +314,10 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
     }
+    st.menu_item = match selected.and_then(|s| st.menu.iter().position(|&m| m == s)) {
+        Some(i) => i,
+        None => st.menu_item.min(st.menu.len().saturating_sub(1)),
+    };
     let entries: Vec<Value> = st
         .menu
         .iter()
@@ -6344,10 +6351,13 @@ fn settings_input(
             }
             SettingsEvent::Back => {
                 st.screen = st.settings_from;
-                // The library may have changed on the Folders page.
+                // The library may have changed on the Folders page, and the
+                // pause menu's rows with a system's settings (its Player
+                // rows follow the PlayStation's multitaps).
                 match st.screen {
                     Screen::TvHome => show_tv_home_screen(st, ui),
                     Screen::Systems => show_systems_screen(st, ui),
+                    Screen::Paused => set_menu(st, ui),
                     _ => {}
                 }
                 return;
