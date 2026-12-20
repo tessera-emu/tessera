@@ -132,6 +132,29 @@ fn auto_resume_restores_exact_state() {
 }
 
 #[test]
+fn a_resume_state_that_cant_be_loaded_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let states = dir.path().join("states");
+    let (left_off, kept) = (states.join("Test Game.auto.state"), states.join("Test Game.auto.state.unreadable"));
+    std::fs::create_dir_all(&states).unwrap();
+    // Say from a build whose states this one doesn't read.
+    std::fs::write(&left_off, b"where they left off").unwrap();
+    // One kept before gives way to it.
+    std::fs::write(&kept, b"an older place").unwrap();
+
+    let mut s = open(dir.path(), Config::default());
+    assert!(s.take_notices().iter().any(|n| n.text.starts_with("Could not resume")));
+    run_frames(&mut s, &mut NullAudio::default(), 5);
+    s.shutdown();
+    assert_eq!(std::fs::read(&kept).unwrap(), b"where they left off");
+    // Where they got to this time is resumed next time.
+    let value = counter(&s);
+    let mut s = open(dir.path(), Config::default());
+    assert!(s.take_notices().iter().any(|n| n.text == "Resumed where you left off"));
+    assert_eq!(counter(&s), value);
+}
+
+#[test]
 fn rewind_goes_back_in_time() {
     let dir = tempfile::tempdir().unwrap();
     let mut audio = NullAudio::default();
@@ -484,4 +507,18 @@ fn a_linked_pair_carries_on_from_each_players_game_and_hands_them_back() {
     press(&mut sam, 9, 1);
     sam.resume_from(&both.own_state()).unwrap();
     assert_eq!(cart_ram(&sam), here.0);
+}
+
+#[test]
+fn a_partners_resume_state_that_cant_be_loaded_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let states = dir.path().join("robin/states");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(states.join("Blue.auto.state"), b"where robin left off").unwrap();
+
+    let mut both = pair(dir.path(), [None, None]);
+    assert!(both.take_notices().iter().any(|n| n.text.starts_with("Blue: Could not resume")));
+    both.shutdown();
+    assert_eq!(std::fs::read(states.join("Blue.auto.state.unreadable")).unwrap(), b"where robin left off");
+    assert!(states.join("Blue.auto.state").exists(), "where the pair got to");
 }
