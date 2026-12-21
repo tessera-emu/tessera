@@ -24,8 +24,8 @@ checks the parts of it a script can, and CI runs it.
 | [Systems](systems/README.md) | Every system Tessera may cover, its folder name, and where it stands |
 | [Adding a system](systems/adding-a-system.md) | The checklist for a new core, from first commit to pull request |
 | [Game Boy](systems/gb/README.md) | The core's status, options, firmware, design and known gaps |
-| [PlayStation](systems/psx/README.md) | Where the PS1 core stands: discs in the library so far, and its firmware |
-| [PlayStation plan](systems/psx/plan.md) | How the PS1 core will be built, and what decides it |
+| [PlayStation](systems/psx/README.md) | The PS1 core's status, options, firmware, design and known gaps |
+| [PlayStation plan](systems/psx/plan.md) | How the PS1 core was built, with its measurements, and what's left |
 
 **[development/](development/): building and shipping it**
 

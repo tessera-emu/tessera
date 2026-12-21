@@ -476,7 +476,8 @@ timing items above are done (2026-12-19).
   counts and their replays and rewinds come out as before. Power: running flat
   out adds about 0.9 W to the 1.45 W the handheld draws over USB on the
   library (its battery full, so the USB input is what it uses); at 60 fps
-  about 0.75 W. Battery draw unplugged is still to measure
+  about 0.75 W. Unplugged, over wireless adb (step 6), the recompiler's
+  emulation takes a third less than the interpreter's
 
 **Done when:** games play from the library on desktop and the Retroid.
 This is the first version worth releasing, with no JIT and at native resolution.

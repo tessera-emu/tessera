@@ -510,7 +510,7 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [ ] The default for aspect correction, with the first system whose pixels aren't square
 - [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
-1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md)
+1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md). Playable since 2026-12-20: 70 games checked, the recompiler on x86-64 and ARM64, the GPU renderer up to 9×, and 4× at full speed on the Retroid ([its README](systems/psx/README.md))
 2. **NES** (6502): proves the multi-system library and settings UX
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
 4. **SNES** and **Genesis** (65C816, 68000 + Z80)

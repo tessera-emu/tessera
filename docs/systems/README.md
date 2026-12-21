@@ -18,8 +18,8 @@ Source: ES-DE's `resources/systems/linux/es_systems.xml` (master, fetched
 2026-12-09). The Windows and macOS files list the same systems and cores.
 Cores are libretro core names (`gambatte` is `gambatte_libretro`).
 
-Systems with documents of their own: the [Game Boy](gb/README.md), and the
-[PlayStation](psx/README.md) (in progress). To build one, see
+Systems with documents of their own: the [Game Boy](gb/README.md) and the
+[PlayStation](psx/README.md). To build one, see
 [Adding a system](adding-a-system.md).
 
 The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
@@ -135,7 +135,7 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `ports` | Ports | ecwolf, cannonball, craft, mrboom, nxengine, doukutsu_rs, openlara, superbroswar |  |
 | `ps2` | Sony PlayStation 2 | pcee2, pcsx2 |  |
 | `psp` | Sony PlayStation Portable | ppsspp |  |
-| `psx` | Sony PlayStation | mednafen_psx, mednafen_psx_hw, pcsx_rearmed, swanstation | Phase 6, first (in progress) |
+| `psx` | Sony PlayStation | mednafen_psx, mednafen_psx_hw, pcsx_rearmed, swanstation | Playable (Phase 6, first) |
 | `pv1000` | Casio PV-1000 | mame |  |
 | `quake` | Quake | tyrquake, vitaquake2, vitaquake2-rogue, vitaquake2-xatrix, vitaquake2-zaero, vitaquake3 |  |
 | `satellaview` | Nintendo Satellaview | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mesen-s, mesen2 |  |

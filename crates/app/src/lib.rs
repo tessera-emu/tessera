@@ -4556,7 +4556,7 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
     // system.
     let whose = |own: bool| {
         if own {
-            " Set for this game; X goes back to the setting for all games."
+            " Set for this game; X or Delete goes back to the setting for all games."
         } else if st.settings_for_game {
             " As for all games until you change it."
         } else {
@@ -4967,7 +4967,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         if confirm {
             format!("{full}. Press X again to remove it.")
         } else {
-            format!("{full}. X removes it ({what} stay where they are).")
+            format!("{full}. X or Delete removes it ({what} stay where they are).")
         }
     };
     match row {
@@ -5055,7 +5055,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 format!("{}. Quit the game to move them.", dir.display())
             } else if st.config.paths.game_data.is_some() {
                 format!(
-                    "{}. A picks another folder and moves them there; X moves them back to the usual folder.",
+                    "{}. A picks another folder and moves them there; X or Delete moves them back to the usual folder.",
                     dir.display()
                 )
             } else {
@@ -5085,7 +5085,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::ExportCore => (
             "RetroArch core".into(),
             st.export_core.into(),
-            "The core Export writes saves for. Each keeps a game's clock its own way, so pick the one you play with.".into(),
+            "The core Export writes saves for. Game Boy cores each keep a game's clock their own way, so pick the one you play with.".into(),
         ),
         FolderRow::ExportSaves => {
             let core = st.export_core;

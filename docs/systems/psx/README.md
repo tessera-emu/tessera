@@ -1,104 +1,98 @@
 # PlayStation
 
-Sony's first PlayStation (PS1). Its games show in the library; the core that
-runs them is being built, step by step, as [the plan](plan.md) lays out.
+Sony's first PlayStation (PS1): games from the library on desktop and
+Android, with a recompiler and a GPU renderer up to 9×. Playable since
+2026-12-20; the rest of [the plan](plan.md) is optional.
 
 | | |
 |---|---|
-| **Status** | In progress since 2026-12-17: games play from the library, early (the plan's steps 2 to 5) |
+| **Status** | Playable: 70 games checked ([compatibility](compatibility.md)), the CPU and GPU test suites passing |
 | **Code** | `systems/psx`; the CPU in `crates/cpu/src/mips.rs`; the recompiler in `crates/jit`; disc images in `crates/loader/src/disc`, behind the `Disc` trait in `crates/core/src/disc.rs` |
-| **Machines** | PlayStation, NTSC (USA, Japan) and PAL (Europe), once it runs |
-| **Games** | `.chd`, and `.cue` with its `.bin` files, in the ES-DE folder `psx` |
+| **Machines** | PlayStation, NTSC (USA, Japan) and PAL (Europe) |
+| **Games** | `.chd`, `.cue` with its `.bin` files, and `.m3u` playlists, in the ES-DE folder `psx` |
 | **Firmware** | Optional: without a BIOS, the bundled OpenBIOS runs games; the files are below |
 | **Players** | Two, a pad in each port; up to eight with the `multitap` setting |
 
-Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md).
+Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md),
+[compatibility](compatibility.md).
 
 ## What works
 
-- **The library:** discs show with their title and the region they were
-  sold in, read a few sectors at a time: about 100 KB of a disc, never all
-  of it. Each disc of a multi-disc game keeps its number ("Disc 2").
-- **Identifying discs:** by the serial in `SYSTEM.CNF` (`SLUS-01272`), not by
-  hashing. The region is the license text's, else the serial's prefix.
-- **Disc formats:** CHD files, and cue sheets in Redump's layout (a file for
-  each track) or with every track in one file.
-- **Playing in the app:** a game starts from the library (or a file
-  dropped on the window) with the BIOS of its disc's region, else any
-  found. Port 1 has a DualShock (below); the memory card in slot 1 is the
-  game's save file (`saves/<game>.sav`, 128 KB, as Beetle PSX's; see
-  [saves](saves.md)). Main RAM and the scratchpad are open to cheats. A
-  controller's triggers are L2 and R2 (rewind is Select + LT there), and
-  the on-screen gamepad has them too. 442 fps (7.5× real time) on an
-  M-series Mac, headless, in Blade.
-  Save states, resume and rewind work: a state is the whole machine but
-  the BIOS and the disc, 3.8 MB, its RAM, VRAM, sound RAM and cards first
-  so that rewind finds them in the same place when a queue's length
-  changes.
-- **The CPU:** an R3000A interpreter with the load and branch delays and
-  exceptions, passing all 55,000 single-step tests ([test ROMs](test-roms.md)).
-  Cycles are counted with the instruction cache and access times, as
-  hardware measures them (step 2).
-- **The GTE:** every command, exact to the bit by psx-spx, with unit tests;
-  not yet checked against hardware tests.
-- **Starting the BIOS:** every BIOS version tried reaches its shell,
-  headless (`systems/psx/tests/bios.rs`, with `TESSERA_PSX_BIOS` pointing
-  at the files).
-- **Timing:** cycles counted for every instruction, read, cache miss,
-  multiply, divide and GTE command, checked against ps1-tests'
-  measurements on hardware ([test ROMs](test-roms.md)).
-- **Test programs:** `.exe` files load after the BIOS starts, and what they
-  print is kept.
-- **The GPU:** drawing into VRAM with the software rasterizer: polygons,
-  lines and rectangles, flat or shaded, textured, semi-transparent,
-  dithered and masked, matching hardware's pictures in ps1-tests
-  ([test ROMs](test-roms.md)). The BIOS shows the Sony logo, headless,
-  then waits for the CD-ROM.
-- **Sound:** the sound chip's 24 voices with reverb, XA audio and CD
-  audio. `TESSERA_WAV=<file>` with the `psx_picture` example below
-  saves what's played.
-- **Movies:** the MDEC decodes them, in color and in gray.
-- **Discs, pad and memory card:** a disc boots through the BIOS to its
-  PlayStation logo and on into the game; the pad's buttons reach it, and a
-  memory card reads and writes.
-  `cargo run --release -p tessera-loader --example psx_picture -- <bios> <out.png> [frames] [disc] [presses]`
-  saves what's on the TV, with buttons pressed by script.
+- **Games, with sound and movies,** NTSC and PAL, from the library or a
+  file dropped on the window. Each plays with its region's BIOS, else any
+  found, else OpenBIOS.
+- **The DualShock,** with both sticks, rumble on the desktop, and the
+  on-screen gamepad drawn as one (below).
+- **Memory cards:** slot 1's card is the game's save file
+  (`saves/<game>.sav`, 128 KB). It converts to and from RetroArch's
+  Beetle PSX, Beetle PSX HW and PCSX-ReARMed ([saves](saves.md)).
+- **Save states, resume, rewind and fast-forward.** A state is the whole
+  machine but the BIOS and the disc, 3.7 MB.
+- **Games on several discs:** one library entry, and Disc in the pause
+  menu to change them.
+- **LibCrypt-protected PAL games,** with their `.sbi` file beside the disc.
+- **A second player,** and up to eight with Sony's multitap.
+- **Sharper 3D:** the GPU renderer draws at 1× to 9×, with the dithering
+  as the console, finer, or off (true color), and PGXP to steady the
+  polygons.
+- **Cheats** in main RAM and the scratchpad.
+
+**Speed.** Headless with the software renderer, on the Retroid Pocket 5
+(Snapdragon 865): 007: The World Is Not Enough at 443 fps, Armored Core at
+400 and Spyro the Dragon at 250 (4 ms a frame, within the roadmap's 5 ms).
+In the app, 4× holds full speed there, with PGXP too. The recompiler
+takes a third less power above the device's own than the interpreter
+(Rayman: 0.60 W against 0.91, [the plan](plan.md#6-jit)).
 
 ## Known gaps
 
-- **Games are early:** Blade, Armored Core, 007: The World Is Not Enough
-  and Castlevania: Symphony of the Night play; ten more reach their
-  intros or demos, and their play isn't tried yet (the plan's step 3).
 - **OpenBIOS isn't every game's:** its list names two that don't run on it,
   Azure Dreams and Wipeout (both USA). A Sony BIOS, when found, is always
   used instead.
-- **Disc formats not read yet:** `.cue` tracks of `MODE2/2336`, and CHD
-  files that need a parent. A disc that can't be read
-  stays in the library and is tried again on the next scan.
+- **Disc formats not read yet:** `.cue` tracks of `MODE2/2336`, CHD files
+  that need a parent, and `.pbp`. A disc that can't be read stays in the
+  library and is tried again on the next scan.
 - **No game names from a database:** titles come from file names. Redump's
   DAT files can't be matched by hash, since discs aren't hashed; matching by
   serial is still to come.
+- **Rumble on Android:** the motors run, but don't reach the controller yet.
+- **The on-screen gamepad has no L3 or R3** (pressing a stick in); few
+  games use them.
+- **The multitap's memory card slots** past the first are empty, and
+  recordings keep only the first player's buttons.
+- **RetroArch saves** are converted as its cores' code describes, checked
+  by a unit test, not yet with files RetroArch wrote.
+- **PGXP** has no textures in perspective yet, and lines and rectangles
+  keep whole pixels.
+- **The GPU renderer reads the CLUT as it is,** where the console can draw
+  with a stale copy (ps1-tests' clut-cache); no game is known to rely on it.
 
 ## Options
 
-| Setting | What it does |
-|---|---|
-| Start the pad in analog (`analog`, off) | The DualShock's sticks are on from the start, as if Analog were pressed. A few early games want a digital pad |
-| Multitap (`multitap`, off) | Sony's adapter for four controllers in a port: in port 1, port 2 or both, for up to eight players, each past the first given a controller from the pause menu's Player rows. Most games want it in port 1. It can change while a game runs, as a tap plugged in |
-| Recompiler (`recompiler`, on) | The game's code runs compiled for the device's processor (x86-64 or ARM64), with the same results as an instruction at a time, which off does. It can change while a game runs |
+In Settings › Systems › PlayStation, for every game or for one.
+
+| Option | Key | What it does |
+|---|---|---|
+| Start the pad in analog | `analog` | The sticks are on from the start, as if Analog were pressed. A few early games want a digital pad. Off by default |
+| Multitap | `multitap` | Sony's adapter for four controllers in a port: in port 1, port 2 or both, for up to eight players, each past the first given a controller from the pause menu's Player rows. Most games want it in port 1. It can change while a game runs, as a tap plugged in. Off by default |
+| Recompiler | `recompiler` | The game's code runs compiled for the device's processor (x86-64 or ARM64), with the same results as an instruction at a time, which off does. It can change while a game runs. On by default |
+| Resolution | `resolution` | Software (the default) draws on the processor, as the console did. 1× to 9× draw on the GPU, at that multiple: 3× fills 720p, 5× 1080p, 6× 1440p and 9× 4K. A GPU that can't hold VRAM at the scale draws at the largest it can |
+| Dithering | `dithering` | How the GPU resolutions draw the console's dithering: as the console (by its pixel, the default), fine (by the picture's), or off, with the colors kept whole (true color) |
+| Precise geometry (PGXP) | `pgxp` | The GPU resolutions draw 3D where the game worked out its corners, finer than whole pixels, so polygons stop shaking and their seams close. The game runs the same. Off by default |
 
 ## The DualShock
 
 Port 1's pad starts digital, as most games of its time expect, with L3
 and R3 added. Its Analog button (3 on the keyboard, Select + L3 on a
-controller) turns the sticks on and off, unless the game has locked the
-mode; a game can also switch it itself. None of the four games tried does
-so at the start, so analog play needs the button or the setting. The
-sticks come from a controller's; the on-screen gamepad has none yet. Its
-two motors rumble the controller once the game maps them, as DualShock
-games do: the small one at full strength, the large one at its speed. Tried on the Retroid Pocket 5 in 007: The World Is
-Not Enough, with its own sticks (2026-12-18). Its rumble doesn't reach
-Android controllers yet.
+controller, and on the on-screen gamepad) turns the sticks on and off,
+unless the game has locked the mode; a game can also switch it itself.
+The sticks come from a controller's, or the on-screen gamepad's. Its two
+motors rumble the controller once the game maps them: the small one at
+full strength, the large one at its speed.
+
+On a touch screen the gamepad looks like a DualShock: the face buttons'
+shapes in their colors, the d-pad as four arrows, two sticks, L2 and R2.
+A controller's triggers are L2 and R2 (rewind is Select + LT there).
 
 ## Games on several discs
 
@@ -108,8 +102,16 @@ files beside it named alike but for `(Disc N)`. The library shows the
 game once: as its playlist, which hides its discs, or as its first disc
 without the number. The pause menu's Disc steps through them: the lid
 opens, and closes on the next disc a second into the game. Save states
-keep which disc is in. Tried with stand-in sets only: no game on several
-discs is on hand.
+keep which disc is in. Tried in Final Fantasy VII's three discs.
+
+## LibCrypt
+
+Some PAL games check for marks on the disc that images don't keep, and
+stop or misbehave without them. A `.sbi` file lists the marks: put it
+beside the disc, named as the disc (`Dino Crisis (Europe).sbi`) or as
+redump names it (`SLES_022.07.sbi`, so each disc of a set finds its own).
+Each release has its own. Tried with Dino Crisis, Final Fantasy IX, Spyro
+2 and Wip3out (Europe).
 
 ## The picture
 
@@ -118,7 +120,10 @@ fps · game 23" for a game that draws 23 new pictures a second while the
 console runs at 60, as most 3D games of its time did.
 
 Shown at 4:3 whatever size the game draws (256 to 640 pixels wide, 240
-or 480 lines), as a TV showed it, with or without aspect correction.
+or 480 lines), as a TV showed it, with or without aspect correction: the
+lines a TV shows, 16 to 256 in NTSC and 20 to 308 in PAL. In 480i, as the
+BIOS intros draw, a field that moved is filled in from the newer one, as
+a TV shows one at a time; where nothing moved both are kept.
 
 ## Firmware
 
@@ -139,36 +144,41 @@ Where firmware is found:
 
 ## How it's built
 
-- **The `Disc` trait** (`crates/core/src/disc.rs`) hands out 2,352-byte
-  sectors by their place on the disc, sector 0 being 00:02:00. A pregap the
-  image doesn't hold reads as silence. The core will ask it for sectors and
-  never open files, so `systems/psx` stays free of the OS.
-- **Cue sheets** (`crates/loader/src/disc/cue.rs`): a track ends where the
-  next one in the same file starts, or with its file. A 2,048-byte track gets
-  a sector header made for it.
-- **CHD** (`crates/loader/src/disc/chd.rs`): the tracks come from the file's
-  `CHT2` metadata, laid out as MAME's `cdrom_file` does: each track padded to
-  4 frames, a pregap in the file only when its type starts with `V`. The
-  last hunk read is kept. Audio is stored big-endian and swapped on the way
-  out.
-- **The PlayStation check** (`crates/loader/src/disc/mod.rs`): the license
-  text in sector 4, the ISO 9660 root folder from sector 16, then
-  `SYSTEM.CNF`'s `BOOT` line. A disc with neither that file nor `PSX.EXE`
-  nor the license isn't a PlayStation game's.
-- **`systems/psx`** holds what the app needs before the core exists: the
-  buttons (Cross is South, Circle East, Square West, Triangle North), the
-  BIOS files and the NTSC frame rate.
+`systems/psx` never touches the OS: it gets sectors from a `Disc` and
+gives back pictures, sound and a list of what it drew.
 
-To check disc images:
+| Part | Files | What to know |
+|---|---|---|
+| CPU | `crates/cpu/src/mips.rs` | The R3000A interpreter: load and branch delays, exceptions, the instruction cache, and each access's cycles as hardware measures them |
+| Recompiler | `crates/jit` (`mips.rs`, `x64.rs`, `aarch64.rs`) | dynasm-rs, for x86-64 and ARM64. Blocks of MIPS compile to the shared IR and on to the device's code, with the cache check and the jumps between blocks inline. It gives the same results as the interpreter, checked in lockstep (`psx_lockstep`) |
+| Bus, DMA, timers | `bus.rs`, `machine.rs` | Devices are owed their cycles and run every 64, or at once when the CPU reaches their registers |
+| GTE | `gte.rs` | Every command, exact to the bit by psx-spx. With PGXP it also keeps where each corner lands in 1/65536 of a pixel |
+| GPU | `gpu.rs`, `draws.rs` | The software rasterizer is the machine: its VRAM is what the CPU, DMA, states and rewind see, and its drawing time is the timing. With a GPU resolution it also records what it draws |
+| GPU renderer | `hw.rs` | wgpu: replays that list into its own VRAM at N× for the picture. Nothing is read back from the GPU, so states and determinism don't depend on it |
+| Sound | `spu.rs` | 24 voices with reverb, XA audio and CD audio |
+| Movies | `mdec.rs` | The MDEC, in color and in gray |
+| CD-ROM | `cdrom.rs` | Commands, single and double speed, position reports, the lid, and LibCrypt's marks from a `.sbi` |
+| Pads and cards | `sio.rs` | Digital pad and DualShock, 128 KB cards, the multitap; the link port answers with nothing plugged in |
+| Save states | `state.rs` | One field list per part, so saving and loading can't drift apart. The big memories come first, so rewind's deltas line up |
+| RetroArch saves | `retroarch.rs` | The card as Beetle PSX and PCSX-ReARMed keep it |
+| Discs | `crates/loader/src/disc` | Cue sheets in either layout and CHD (as MAME's `cdrom_file` lays them out); the PlayStation check by the license text and `SYSTEM.CNF` |
+
+To check a disc image:
 `cargo run --release -p tessera-loader --example discs -- <file or folder> [--tracks] [--check]`.
-`--check` reads every sector and checks the time in each data sector's
-header.
+`psx_picture` saves what's on the TV with buttons pressed by script,
+`psx_sweep` runs many discs, and `psx_hw_check` compares the two
+renderers' VRAM.
 
 ## Sources
 
+- [psx-spx](https://psx-spx.consoledev.net/), the hardware reference.
 - [chd-rs](https://github.com/SnowflakePowered/chd-rs) (BSD-3-Clause), the
   `chd` crate, which reads CHD files.
 - [MAME](https://github.com/mamedev/mame)'s `src/lib/util/cdrom.cpp`, for
   how a CHD lays out a CD's tracks. No code was copied.
-- [psx-spx](https://psx-spx.consoledev.net/), the hardware reference the
-  plan's later steps build on.
+- [OpenBIOS](https://github.com/pcsx-redux/nugget/tree/main/openbios) (MIT),
+  bundled.
+- [ps1-tests](https://github.com/JaCzekanski/ps1-tests) and the R3000
+  single-step tests, run as [test ROMs](test-roms.md).
+- [dynasm-rs](https://github.com/CensoredUsername/dynasm-rs) (MPL-2.0), the
+  recompiler's assembler.
