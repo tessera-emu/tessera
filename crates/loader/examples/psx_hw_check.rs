@@ -45,8 +45,15 @@ fn main() {
     let out = rest.get(2);
     // How often to compare and save: `PSX_EVERY` frames (100).
     let every: u32 = std::env::var("PSX_EVERY").ok().and_then(|e| e.parse().ok()).unwrap_or(100);
-    let gpu = tessera_gpu::GpuDevice::get().expect("a GPU");
-    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, scale);
+    // Tessera's Vulkan device, else the platform's own (Metal on macOS).
+    let (device, queue) = match tessera_gpu::GpuDevice::get() {
+        Ok(gpu) => (gpu.device.clone(), gpu.queue.clone()),
+        Err(_) => {
+            let (_, _, device, queue) = tessera_gpu::native_device().expect("a GPU");
+            (device, queue)
+        }
+    };
+    let mut renderer = Renderer::new(&device, &queue, scale);
     renderer.set_colors(match rest.get(3).map(String::as_str) {
         Some("fine") => Colors::Fine,
         Some("off") => Colors::True,

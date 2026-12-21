@@ -5604,6 +5604,7 @@ version = "0.1.0"
 dependencies = [
  "chd",
  "crc32fast",
+ "log",
  "png",
  "tessera-core",
  "tessera-gb",

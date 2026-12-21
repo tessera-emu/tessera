@@ -398,7 +398,18 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
 /// [`tessera_core::System::hardware_video`] gives.
 pub fn hardware_renderer(system: &str, device: &tessera_gpu::wgpu::Device, queue: &tessera_gpu::wgpu::Queue) -> Option<Box<dyn tessera_gpu::HardwareRenderer + Send>> {
     match system {
-        "psx" => Some(Box::new(tessera_psx::hw::Renderer::new(device, queue, 1))),
+        "psx" => {
+            // A GPU that can't make it (too few storage buffers, say) says
+            // so here, and the game draws in software, instead of wgpu's
+            // error stopping the thread.
+            let scope = device.push_error_scope(tessera_gpu::wgpu::ErrorFilter::Validation);
+            let renderer = tessera_psx::hw::Renderer::new(device, queue, 1);
+            if let Some(e) = tessera_gpu::spin_on(scope.pop()) {
+                log::error!("gpu: the PlayStation's renderer can't be made on this GPU, so it draws in software: {e}");
+                return None;
+            }
+            Some(Box::new(renderer))
+        }
         _ => None,
     }
 }

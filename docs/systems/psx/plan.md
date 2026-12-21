@@ -1186,6 +1186,16 @@ for halfword (Crash and Vib-Ribbon, 3,000 frames at 1×). On the Retroid at
 there the screen is redrawn about 41 times a second either way (the game
 makes 30 new pictures a second).
 
+**macOS (2026-12-21).** Without Vulkan, Slint made its own Metal device
+with wgpu's default limits, which allow no storage buffers in fragment
+shaders: the renderer's build panicked on its thread and games drew in
+software, silently. The app now makes the Metal device itself, asking for
+what the GPU supports as the Vulkan one does (`tessera_gpu::native_device`),
+and a renderer a GPU can't make is logged and left out instead. On an M5 Pro
+(Metal), Spyro's VRAM and picture match the software GPU for 1,500 frames
+at 1×, and 4× draws it sharp. The recompiler on macOS ARM64: 20,000 random
+programs and nine games for 1,800 frames in lockstep, all the same.
+
 ### 8. Compatibility
 - [x] The list grown from 20 to 50 games, NTSC and PAL (2026-12-19): 52
   more discs, all run headless by `psx_sweep` for 90 seconds each, on

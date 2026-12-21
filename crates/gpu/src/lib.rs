@@ -10,7 +10,8 @@
 
 mod device;
 
-pub use device::GpuDevice;
+pub use device::{GpuDevice, native_device};
+pub use spin_on::spin_on;
 /// The wgpu version shared with Slint (`slint::wgpu_30`).
 pub use wgpu;
 
