@@ -61,9 +61,11 @@ takes a third less power above the device's own than the interpreter
   games use them.
 - **The multitap's memory card slots** past the first are empty, and
   recordings keep only the first player's buttons.
-- **PGXP** leaves rectangles at whole pixels, and draws a texture without
-  perspective where a corner's depth wasn't found (a third of Spyro's
-  textured triangles).
+- **PGXP** leaves rectangles at whole pixels, and works only on corners the
+  GTE projected: 3D a game places with the CPU's own sums, as much of Ape
+  Escape's, keeps whole pixels and draws its textures without
+  perspective. Other emulators' "CPU mode" follows the finer values
+  through the CPU, at a cost in speed.
 - **The GPU renderer reads the CLUT as it is,** where the console can draw
   with a stale copy (ps1-tests' clut-cache); no game is known to rely on it.
 

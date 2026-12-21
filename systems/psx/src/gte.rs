@@ -104,8 +104,14 @@ pub struct Gte {
     pub frame: u32,
 }
 
-/// `recent`'s size: a power of two.
-const RECENT: usize = 1 << 13;
+/// `recent`'s size, as bits of a slot number. Spyro the Dragon projects
+/// tens of thousands of corners in 8 frames: with 2^13 slots a third of
+/// its textured triangles lost a corner to another landing in its slot
+/// (and so its depth, for drawing in perspective); with 2^16 (1.3 MB, kept
+/// only with PGXP on) 8%, most of those corners the GTE gave no finer
+/// position.
+const RECENT_BITS: u32 = 16;
+const RECENT: usize = 1 << RECENT_BITS;
 /// How many frames before the GPU is handed a corner it may have been
 /// projected. Spyro the Dragon projects some of its scenery every few
 /// frames: in its demo, 2 frames find about half its triangles' corners,
@@ -127,7 +133,7 @@ pub struct Fine {
 
 
 fn recent_slot(word: u32) -> usize {
-    (word ^ word >> 15).wrapping_mul(0x9E37_79B1) as usize >> (32 - 13) & (RECENT - 1)
+    (word ^ word >> 15).wrapping_mul(0x9E37_79B1) as usize >> (32 - RECENT_BITS) & (RECENT - 1)
 }
 
 fn sext16(v: u32) -> u32 {

@@ -1156,8 +1156,20 @@ Then the rest (2026-12-20):
   texture across the screen. The texel is still clamped to those the
   console would sample. Colors stay straight-line, as the console's.
   Crash Bandicoot's demo draws all but 16 of its 148,744 textured
-  triangles this way, Spyro two-thirds (240,812 of 364,935: the rest are
-  corners found by their word, which carry no depth), Ape Escape 45%.
+  triangles this way, Spyro 92% (338,344 of 366,055), Ape Escape 60%.
+- **The table of recent corners** grew from 2^13 slots to 2^16 (1.3 MB,
+  only with PGXP on). With 2^13, a third of Spyro's textured triangles
+  had lost a corner to another landing in the same slot, and drew without
+  perspective; 2^18 would gain only 3% more. Most of the 8% left are
+  corners the GTE gave no finer position (behind the camera, or with the
+  quotient saturated).
+- **Ape Escape's** missing corners never came from the GTE: of those
+  missing beside a corner that was found, half were never projected at
+  all, and most of the rest only match a corner projected long before
+  (with no age limit, 7% more were in perspective and four times as many
+  had two corners of three by chance). It places that 3D with the CPU's
+  own sums, which only following the finer values through the CPU would
+  reach, as other emulators' "CPU mode" does.
 - **Lines.** A line with an end the GTE projected is drawn as the band a
   pixel across that its pixels fill, between its finer ends, with its
   ends' colors. Vib-Ribbon draws 426,688 such lines in its first 3,000
