@@ -25,7 +25,8 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md),
   on-screen gamepad drawn as one (below).
 - **Memory cards:** slot 1's card is the game's save file
   (`saves/<game>.sav`, 128 KB). It converts to and from RetroArch's
-  Beetle PSX, Beetle PSX HW and PCSX-ReARMed ([saves](saves.md)).
+  Beetle PSX, Beetle PSX HW and PCSX-ReARMed, checked both ways with
+  Beetle PSX in RetroArch ([saves](saves.md)).
 - **Save states, resume, rewind and fast-forward.** A state is the whole
   machine but the BIOS and the disc, 3.7 MB.
 - **Games on several discs:** one library entry, and Disc in the pause
@@ -60,8 +61,6 @@ takes a third less power above the device's own than the interpreter
   games use them.
 - **The multitap's memory card slots** past the first are empty, and
   recordings keep only the first player's buttons.
-- **RetroArch saves** are converted as its cores' code describes, checked
-  by a unit test, not yet with files RetroArch wrote.
 - **PGXP** has no textures in perspective yet, and lines and rectangles
   keep whole pixels.
 - **The GPU renderer reads the CLUT as it is,** where the console can draw
