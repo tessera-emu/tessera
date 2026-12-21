@@ -60,16 +60,26 @@ fn main() {
     // The software picture every frame, as the system makes it: 480i's
     // older field is filled in from what changed since the last one.
     let mut fb = Framebuffer::new(1, 1);
-    // Triangles drawn since the last report, and how many at finer corners.
-    let (mut triangles, mut fine) = (0, 0);
+    // Triangles drawn since the last report, how many at finer corners, how
+    // many of those textured, and how many of those with every corner's
+    // depth (in perspective).
+    let (mut triangles, mut fine, mut textured, mut deep) = (0, 0, 0, 0);
+    // Lines drawn at finer ends.
+    let mut lines = 0;
     for frame in 1..=frames {
         psx.run_frame();
         let info = psx.bus.gpu.display_info();
         let mut rec = psx.bus.gpu.recording.take().unwrap();
         for d in &rec.draws {
-            if let Draw::Triangle { fine: f, .. } = d {
-                triangles += 1;
-                fine += f.is_some() as u32;
+            match d {
+                Draw::Triangle { fine: f, state, .. } => {
+                    triangles += 1;
+                    fine += f.is_some() as u32;
+                    textured += (f.is_some() && state.texture.is_some()) as u32;
+                    deep += f.as_ref().is_some_and(|f| state.texture.is_some() && f.z.iter().all(|&z| z > 0)) as u32;
+                }
+                Draw::Line { .. } => lines += 1,
+                _ => {}
             }
         }
         renderer.render(&mut rec, &psx.bus.gpu.vram, &info);
@@ -84,8 +94,9 @@ fn main() {
             let bbox = differ.iter().fold([1024, 512, 0, 0], |b, &i| [b[0].min(i % 1024), b[1].min(i / 1024), b[2].max(i % 1024), b[3].max(i / 1024)]);
             println!("frame {frame}: {} halfwords differ {} in {bbox:?}", differ.len(), sample.join(" "));
             if psx.bus.gte.pgxp {
-                println!("  triangles: {triangles}, {fine} at finer corners");
-                (triangles, fine) = (0, 0);
+                println!("  triangles: {triangles}, {fine} at finer corners, {textured} of them textured, {deep} in perspective");
+                println!("  lines at finer ends: {lines}");
+                (triangles, fine, textured, deep, lines) = (0, 0, 0, 0, 0);
             }
             let (w, h, pixels) = renderer.read_picture().expect("a picture");
             if (w, h) == (fb.width, fb.height) {

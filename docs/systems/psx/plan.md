@@ -1147,9 +1147,32 @@ demos): Crash Bandicoot all but 20 of 881,684, Spyro 99% (998,342 of
 byte for byte the same with it on. On the Retroid, Spyro's demo at 4×
 with it on runs at full speed.
 
-Still to do, if wanted: textures in perspective (from each corner's depth,
-which is kept), and lines and rectangles, which have no corners from the
-GTE.
+Then the rest (2026-12-20):
+
+- **Textures in perspective.** The GTE keeps each corner's depth with its
+  position, and where a textured triangle has all three the renderer
+  fits planes for 1/z and for u/z and v/z (in doubles, stored as floats)
+  and divides at each pixel, instead of the console's straight-line
+  texture across the screen. The texel is still clamped to those the
+  console would sample. Colors stay straight-line, as the console's.
+  Crash Bandicoot's demo draws all but 16 of its 148,744 textured
+  triangles this way, Spyro two-thirds (240,812 of 364,935: the rest are
+  corners found by their word, which carry no depth), Ape Escape 45%.
+- **Lines.** A line with an end the GTE projected is drawn as the band a
+  pixel across that its pixels fill, between its finer ends, with its
+  ends' colors. Vib-Ribbon draws 426,688 such lines in its first 3,000
+  frames; its picture at 4× is the console's shapes with finer steps.
+- **Rectangles keep whole pixels,** as in other emulators. No game tried
+  stores a sprite's corner with `SWC2`; found by its word among the GTE's
+  recent corners instead, Crash's title letters moved where they belong,
+  but a 2D tile matched by chance would move a fraction of a pixel and
+  open a seam at higher resolutions.
+
+With PGXP off the GPU renderer's VRAM is still the software one's, halfword
+for halfword (Crash and Vib-Ribbon, 3,000 frames at 1×). On the Retroid at
+4×, Spyro in play keeps full speed with PGXP on, about 3% slower than off;
+there the screen is redrawn about 41 times a second either way (the game
+makes 30 new pictures a second).
 
 ### 8. Compatibility
 - [x] The list grown from 20 to 50 games, NTSC and PAL (2026-12-19): 52

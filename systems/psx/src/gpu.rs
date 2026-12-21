@@ -36,8 +36,8 @@ struct Vertex {
     x: i32,
     y: i32,
     /// Where the GTE put it, finer (PGXP), in 1/65536 of a pixel, the
-    /// drawing offset added.
-    fine: Option<[i32; 2]>,
+    /// drawing offset added; then its depth.
+    fine: Option<[i32; 3]>,
     /// Color, 8 bits a channel.
     c: [i32; 3],
     u: i32,
@@ -833,7 +833,7 @@ impl Gpu {
             ];
             vertex.x = sign11(c[at]) + self.offset_x;
             vertex.y = sign11(c[at] >> 16) + self.offset_y;
-            vertex.fine = self.command_fine.get(at).copied().flatten().map(|f| [f.x + (self.offset_x << 16), f.y + (self.offset_y << 16)]);
+            vertex.fine = self.fine_at(at);
             at += 1;
             if textured {
                 let uv = c[at];
@@ -961,7 +961,8 @@ impl Gpu {
             state: g.draw_state(&shading),
             fine: [a, b, cc].iter().any(|p| p.fine.is_some()).then(|| {
                 Box::new(FineCorners {
-                    v: [a, b, cc].map(|p| p.fine.unwrap_or([p.x << 16, p.y << 16])),
+                    v: [a, b, cc].map(|p| p.fine.map_or([p.x << 16, p.y << 16], |f| [f[0], f[1]])),
+                    z: [a, b, cc].map(|p| p.fine.map_or(0, |f| f[2])),
                     values: [a, b, cc].map(|p| [p.c[0], p.c[1], p.c[2], p.u, p.v]),
                 })
             }),
@@ -1016,6 +1017,13 @@ impl Gpu {
         (rows, pixels)
     }
 
+    /// The command's word `at` as a corner the GTE projected (PGXP): x and
+    /// y in 1/65536 of a pixel with the drawing offset added, and its depth.
+    fn fine_at(&self, at: usize) -> Option<[i32; 3]> {
+        let f = self.command_fine.get(at).copied().flatten()?;
+        Some([f.x + (self.offset_x << 16), f.y + (self.offset_y << 16), f.z])
+    }
+
     fn line(&mut self, c: &[u32]) {
         let op = c[0] >> 24;
         let shaded = op & 0x10 != 0;
@@ -1043,6 +1051,7 @@ impl Gpu {
             points.push(Vertex {
                 x: sign11(xy) + self.offset_x,
                 y: sign11(xy >> 16) + self.offset_y,
+                fine: self.fine_at(at),
                 c: [
                     (color & 0xFF) as i32,
                     (color >> 8 & 0xFF) as i32,
@@ -1096,6 +1105,17 @@ impl Gpu {
             }
         };
         let sc = [color_step(0), color_step(1), color_step(2)];
+        // With PGXP and an end the GTE projected, the line at its finer
+        // ends, for the renderer; else its pixels as they're drawn.
+        let fine = p0.fine.is_some() || p1.fine.is_some();
+        if fine {
+            let at = |p: Vertex| p.fine.map_or([p.x << 16, p.y << 16], |f| [f[0], f[1]]);
+            self.record(|g| Draw::Line {
+                v: [at(p0), at(p1)],
+                colors: [p0.c.map(|c| c as u8), p1.c.map(|c| c as u8)],
+                state: g.draw_state(&shading),
+            });
+        }
         // Half a pixel in, a hair less for x (drawn left to right) and for
         // a y that falls: where hardware's steps land (ps1-tests' lines).
         let start = |p: i32| ((p as i64) << 32) + (1 << 31);
@@ -1112,18 +1132,20 @@ impl Gpu {
             {
                 let color = col.map(|c| (c >> 12) as i32 & 0xFF);
                 self.pixel(px, py, color, (0, 0), shading);
-                self.record(|g| Draw::Rect {
-                    x: px,
-                    y: py,
-                    w: 1,
-                    h: 1,
-                    u: 0,
-                    v: 0,
-                    flip_x: false,
-                    flip_y: false,
-                    color: color.map(|c| c as u8),
-                    state: g.draw_state(&shading),
-                });
+                if !fine {
+                    self.record(|g| Draw::Rect {
+                        x: px,
+                        y: py,
+                        w: 1,
+                        h: 1,
+                        u: 0,
+                        v: 0,
+                        flip_x: false,
+                        flip_y: false,
+                        color: color.map(|c| c as u8),
+                        state: g.draw_state(&shading),
+                    });
+                }
             }
             x += sx;
             y += sy;
@@ -1173,6 +1195,9 @@ impl Gpu {
         // Flipped, a rectangle starts one texel over when u is even (as
         // Mednafen has it, and ps1-tests' texture-flip shows).
         let u0 = if flip_x { u0 | 1 } else { u0 };
+        // Even with PGXP a rectangle keeps whole pixels: 2D's tiles found
+        // by value among the GTE's recent corners would move a fraction
+        // and open seams (and games don't `SWC2` a sprite's corner).
         self.record(|g| Draw::Rect {
             x: x0,
             y: y0,

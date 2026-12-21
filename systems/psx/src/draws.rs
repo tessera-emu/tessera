@@ -60,16 +60,23 @@ pub enum Draw {
     /// A rectangle: texel `u + (x - x0)` across (less, flipped), and the
     /// same down; one color. A line is its pixels as 1×1 rectangles.
     Rect { x: i32, y: i32, w: i32, h: i32, u: u8, v: u8, flip_x: bool, flip_y: bool, color: [u8; 3], state: DrawState },
+    /// With PGXP, a line one of whose ends the GTE projected, instead of its
+    /// pixels: its ends finer (1/65536 of a pixel, the drawing offset
+    /// added), and their colors.
+    Line { v: [[i32; 2]; 2], colors: [[u8; 3]; 2], state: DrawState },
 }
 
 /// A triangle's corners finer than whole pixels (PGXP), in 1/65536 of a
 /// pixel with the drawing offset added; a corner the GTE didn't project
 /// (or one changed since) is at its whole pixel. With each corner's color
 /// and texture coordinates (red, green, blue, u, v), the renderer fits the
-/// triangle's planes to these corners.
+/// triangle's planes to these corners. `z` is each corner's depth as the
+/// GTE had it (SZ in 1/4096), 0 for one it didn't project: with all three,
+/// the renderer draws the texture in perspective.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FineCorners {
     pub v: [[i32; 2]; 3],
+    pub z: [i32; 3],
     pub values: [[i32; 5]; 3],
 }
 

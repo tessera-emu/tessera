@@ -15,6 +15,12 @@
 //!   software rasterizer evaluates, sent as its integers; at whole native
 //!   pixels the shader gets the same values, and at N× it evaluates between
 //!   them.
+//! - With PGXP, a triangle the GTE projected is drawn at its finer corners,
+//!   its planes fitted to them; with each corner's depth too, its texture
+//!   is in perspective: q = 1 / depth, u·q and v·q are planes, and each
+//!   sample's u and v are those divided by q. Colors stay planes, as the
+//!   console's. A line with an end the GTE projected is a band a pixel
+//!   across between its finer ends. Rectangles keep whole pixels.
 //! - Each pixel's color is worked out as the software renderer's (texels
 //!   through the palette, tint, dithering, 5-bit cut), the semi-transparent
 //!   modes are blend modes, and the mask check is blending by the
@@ -32,7 +38,7 @@ use tessera_gpu::wgpu;
 use crate::draws::{Colors, DisplayInfo, Draw, DrawState, FineCorners, Frame, Recording, TextureState};
 
 const SHADER: &str = r#"
-struct Prim { d: array<i32, 25> };
+struct Prim { d: array<i32, 34> };
 @group(0) @binding(0) var<uniform> u: vec4<u32>;
 @group(0) @binding(1) var<storage, read> prims: array<Prim>;
 @group(0) @binding(2) var readv: texture_2d<f32>;
@@ -102,6 +108,15 @@ fn cut(c: i32, dither: i32) -> u32 {
             // corners', and its colors within a byte.
             let fine = (flags & 0x8000u) != 0u;
             if (k >= 3) {
+                // In perspective (0x10000): u·q or v·q over q, from float
+                // planes measured from the same pixel (d[25..34]).
+                if ((flags & 0x10000u) != 0u) {
+                    let rel = at - vec2<f32>(f32(d[1]), f32(d[2]));
+                    let q = bitcast<f32>(d[25]) + bitcast<f32>(d[26]) * rel.x + bitcast<f32>(d[27]) * rel.y;
+                    let j = 28 + (k - 3) * 3;
+                    let t = bitcast<f32>(d[j]) + bitcast<f32>(d[j + 1]) * rel.x + bitcast<f32>(d[j + 2]) * rel.y;
+                    v = i32(floor(t / q + 0.5));
+                }
                 let lim = (d[24] >> (u32(k - 3) * 16u)) & 0xFFFF;
                 let n = native >> 12u;
                 if (fine) {
@@ -120,6 +135,7 @@ fn cut(c: i32, dither: i32) -> u32 {
         c = vec3(d[3], d[4], d[5]);
         var du = np.x - d[1];
         var dv = np.y - d[2];
+
         if ((flags & 0x2000u) != 0u) { du = -du; }
         if ((flags & 0x4000u) != 0u) { dv = -dv; }
         uv = vec2((d[6] + du) & 0xFF, (d[7] + dv) & 0xFF);
@@ -282,8 +298,11 @@ fn woven(o: vec2<u32>) -> vec4<f32> {
 }
 "#;
 
-/// Words a primitive takes in the storage buffer.
-const PRIM_WORDS: usize = 25;
+/// Words a primitive takes in the storage buffer: flags, where its planes
+/// are measured from, five planes' values and steps across and down, the
+/// texture, its coordinates' limits, and, for a triangle in perspective,
+/// three float planes (q, u·q, v·q: each its value, then its steps).
+const PRIM_WORDS: usize = 34;
 /// A vertex: x and y, then the primitive's index.
 const VERTEX_BYTES: u64 = 12;
 /// Pipelines: five blends (opaque, then the four semi-transparent modes),
@@ -602,23 +621,15 @@ impl Renderer {
                 Draw::Pixels { x, y, w, h, data } => b.pixels(x as u32, y as u32, w as u32, h as u32, &data, &mut self.dirty),
                 // At its finer corners (PGXP), sampling the texels the PS1
                 // would at its whole ones.
-                Draw::Triangle { v, core: c, base: bs, slopes: sl, fine: Some(f), state } if let Some((core, base, slopes)) = fine_planes(&f) => {
-                    let mut d = [0i32; PRIM_WORDS];
-                    d[1] = core[0];
-                    d[2] = core[1];
-                    d[3..8].copy_from_slice(&base);
-                    for k in 0..5 {
-                        d[8 + k] = slopes[k][0];
-                        d[13 + k] = slopes[k][1];
+                Draw::Triangle { v, core, base, slopes, fine: Some(f), state } if fine_planes(&f).is_some() => {
+                    b.fine_triangle(&f, uv_limits(v, core, base, slopes), &state, half, &mut self.dirty);
+                }
+                // A line at its finer ends (PGXP): a band a pixel across,
+                // as two triangles with its ends' colors.
+                Draw::Line { v, colors, state } => {
+                    for f in line_band(v, colors) {
+                        b.fine_triangle(&f, 0, &state, half, &mut self.dirty);
                     }
-                    d[24] = uv_limits(v, c, bs, sl);
-                    let p = f.v.map(|[x, y]| [x as f32 / 65536.0, y as f32 / 65536.0]);
-                    let corners = p.map(|[x, y]| [x + half, y + half]);
-                    let (xs, ys) = (p.map(|c| c[0]), p.map(|c| c[1]));
-                    let lo = |s: [f32; 3]| s.iter().fold(f32::MAX, |a, &b| a.min(b)).floor() as i32;
-                    let hi = |s: [f32; 3]| s.iter().fold(f32::MIN, |a, &b| a.max(b)).ceil() as i32 + 1;
-                    let bbox = [lo(xs), lo(ys), hi(xs), hi(ys)];
-                    b.primitive(d, 0x8000, &corners, bbox, &state, &mut self.dirty);
                 }
                 Draw::Triangle { v, core, base, slopes, state, .. } => {
                     let mut d = [0i32; PRIM_WORDS];
@@ -897,6 +908,39 @@ impl Builder {
         grow(dirty, [x as i32, y as i32, (x + w) as i32, (y + h) as i32]);
     }
 
+    /// A triangle at its finer corners (PGXP): its planes fitted to them,
+    /// its texture coordinates within `limits` (`uv_limits`), and its
+    /// texture in perspective with every corner's depth. Nothing for
+    /// corners nearly in a line.
+    fn fine_triangle(&mut self, f: &FineCorners, limits: i32, state: &DrawState, half: f32, dirty: &mut Option<[i32; 4]>) {
+        let Some((core, base, slopes)) = fine_planes(f) else { return };
+        let mut d = [0i32; PRIM_WORDS];
+        d[1] = core[0];
+        d[2] = core[1];
+        d[3..8].copy_from_slice(&base);
+        for k in 0..5 {
+            d[8 + k] = slopes[k][0];
+            d[13 + k] = slopes[k][1];
+        }
+        d[24] = limits;
+        let mut kind = 0x8000;
+        if state.texture.is_some()
+            && let Some(planes) = perspective(f, core)
+        {
+            kind |= 0x10000;
+            for (w, p) in d[25..].iter_mut().zip(planes) {
+                *w = p.to_bits() as i32;
+            }
+        }
+        let p = f.v.map(|[x, y]| [x as f32 / 65536.0, y as f32 / 65536.0]);
+        let corners = p.map(|[x, y]| [x + half, y + half]);
+        let (xs, ys) = (p.map(|c| c[0]), p.map(|c| c[1]));
+        let lo = |s: [f32; 3]| s.iter().fold(f32::MAX, |a, &b| a.min(b)).floor() as i32;
+        let hi = |s: [f32; 3]| s.iter().fold(f32::MIN, |a, &b| a.max(b)).ceil() as i32 + 1;
+        let bbox = [lo(xs), lo(ys), hi(xs), hi(ys)];
+        self.primitive(d, kind, &corners, bbox, state, dirty);
+    }
+
     /// A triangle (`kind` 0) or rectangle (1): its pipelines, and the copy
     /// of VRAM brought up to date first if it reads what's been drawn.
     fn primitive(&mut self, mut d: [i32; PRIM_WORDS], kind: i32, corners: &[[f32; 2]], bbox: [i32; 4], s: &DrawState, dirty: &mut Option<[i32; 4]>) {
@@ -1014,6 +1058,67 @@ fn fine_planes(f: &FineCorners) -> Option<Planes> {
     Some((core, base, slopes))
 }
 
+/// A line from `v[0]` to `v[1]` (1/65536 of a pixel) as the band the
+/// console's pixels fill, as two triangles: a pixel tall along an x-major
+/// line (one pixel each column from the first end's to the last's), a pixel
+/// wide along a y-major one, each end's color at its end.
+fn line_band(v: [[i32; 2]; 2], colors: [[u8; 3]; 2]) -> [FineCorners; 2] {
+    let p = v.map(|[x, y]| [x as f64 / 65536.0, y as f64 / 65536.0]);
+    let (dx, dy) = (p[1][0] - p[0][0], p[1][1] - p[0][1]);
+    // Along the major axis a (0 x, 1 y), across it b.
+    let (a, b) = if dx.abs() >= dy.abs() { (0, 1) } else { (1, 0) };
+    let (first, last) = if p[0][a] <= p[1][a] { (0, 1) } else { (1, 0) };
+    let (p0, p1) = (p[first], p[last]);
+    let run = p1[a] - p0[a];
+    let slope = if run > 0.0 { (p1[b] - p0[b]) / run } else { 0.0 };
+    // The band's corners: the first end's column from half a pixel before
+    // it across to half after, and the same a pixel past the last end.
+    let at = |along: f64, across: f64| {
+        let mut q = [0.0; 2];
+        q[a] = along;
+        q[b] = across;
+        [(q[0] * 65536.0).round() as i32, (q[1] * 65536.0).round() as i32]
+    };
+    let end = p1[a] + 1.0;
+    let end_b = p0[b] + slope * (end - p0[a]);
+    let corners = [at(p0[a], p0[b] - 0.5), at(end, end_b - 0.5), at(end, end_b + 0.5), at(p0[a], p0[b] + 0.5)];
+    let value = |c: [u8; 3]| [c[0] as i32, c[1] as i32, c[2] as i32, 0, 0];
+    let (c0, c1) = (value(colors[first]), value(colors[last]));
+    [
+        FineCorners { v: [corners[0], corners[1], corners[2]], z: [0; 3], values: [c0, c1, c1] },
+        FineCorners { v: [corners[0], corners[2], corners[3]], z: [0; 3], values: [c0, c1, c0] },
+    ]
+}
+
+/// A textured triangle's planes for drawing its texture in perspective
+/// (PGXP), measured from `core`: q, u·q and v·q, each its value there and
+/// its steps a pixel right and down, where q is the nearest corner's depth
+/// over each corner's (1 at the nearest, less further away). `None` without
+/// all three depths, or for corners nearly in a line.
+fn perspective(f: &FineCorners, core: [i32; 2]) -> Option<[f32; 9]> {
+    if f.z.iter().any(|&z| z <= 0) {
+        return None;
+    }
+    let p = f.v.map(|[x, y]| [x as f64 / 65536.0, y as f64 / 65536.0]);
+    let (e1, e2) = ([p[1][0] - p[0][0], p[1][1] - p[0][1]], [p[2][0] - p[0][0], p[2][1] - p[0][1]]);
+    let det = e1[0] * e2[1] - e2[0] * e1[1];
+    if det.abs() < 1.0 / 16.0 {
+        return None;
+    }
+    let near = *f.z.iter().min().unwrap() as f64;
+    let q = f.z.map(|z| near / z as f64);
+    let mut planes = [0.0; 9];
+    for (k, out) in planes.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let a: [f64; 3] = std::array::from_fn(|i| if k == 0 { q[i] } else { f.values[i][2 + k] as f64 * q[i] });
+        let (a1, a2) = (a[1] - a[0], a[2] - a[0]);
+        let dx = (a1 * e2[1] - a2 * e1[1]) / det;
+        let dy = (e1[0] * a2 - e2[0] * a1) / det;
+        let at = a[0] + dx * (core[0] as f64 - p[0][0]) + dy * (core[1] as f64 - p[0][1]);
+        *out = [at as f32, dx as f32, dy as f32];
+    }
+    Some(planes)
+}
+
 fn reads(t: &TextureState) -> [[i32; 4]; 2] {
     let width = [64, 128, 256, 256][t.depth as usize & 3];
     let (x, y) = (t.page_x as i32, t.page_y as i32);
@@ -1047,7 +1152,7 @@ mod tests {
     #[test]
     fn finer_planes_meet_the_values_at_the_corners() {
         let at = |x: f64, y: f64| [(x * 65536.0) as i32, (y * 65536.0) as i32];
-        let f = FineCorners { v: [at(10.25, 5.5), at(60.75, 8.0), at(20.5, 40.25)], values: [[0, 128, 255, 0, 64], [255, 0, 0, 63, 64], [0, 255, 0, 0, 127]] };
+        let f = FineCorners { v: [at(10.25, 5.5), at(60.75, 8.0), at(20.5, 40.25)], z: [0; 3], values: [[0, 128, 255, 0, 64], [255, 0, 0, 63, 64], [0, 255, 0, 0, 127]] };
         let (core, base, slopes) = fine_planes(&f).expect("planes");
         assert_eq!(core, [10, 5]);
         for (p, values) in f.v.iter().zip(f.values) {
@@ -1060,5 +1165,49 @@ mod tests {
         // Corners in a line have no planes.
         let line = FineCorners { v: [at(0.0, 0.0), at(10.0, 10.0), at(20.0, 20.0)], ..f };
         assert_eq!(fine_planes(&line), None);
+    }
+
+    #[test]
+    fn a_line_is_the_band_its_pixels_fill() {
+        let px = |x: f64, y: f64| [(x * 65536.0) as i32, (y * 65536.0) as i32];
+        // Across, ends either way round: columns 10 to 20 of row 20.
+        for v in [[px(10.0, 20.0), px(20.0, 20.0)], [px(20.0, 20.0), px(10.0, 20.0)]] {
+            let [t0, t1] = line_band(v, [[255, 0, 0], [0, 0, 255]]);
+            assert_eq!(t0.v, [px(10.0, 19.5), px(21.0, 19.5), px(21.0, 20.5)]);
+            assert_eq!(t1.v, [px(10.0, 19.5), px(21.0, 20.5), px(10.0, 20.5)]);
+            let first = if v[0][0] < v[1][0] { [255, 0, 0, 0, 0] } else { [0, 0, 255, 0, 0] };
+            assert_eq!(t0.values[0], first);
+        }
+        // Down, finer: a pixel wide about x = 5.25, from y = 3.5 to 9.5 + 1.
+        let [t0, _] = line_band([px(5.25, 3.5), px(5.25, 9.5)], [[0; 3]; 2]);
+        assert_eq!(t0.v, [px(4.75, 3.5), px(4.75, 10.5), px(5.75, 10.5)]);
+    }
+
+    #[test]
+    fn a_texture_in_perspective_meets_the_corners_and_bends_between() {
+        let at = |x: f64, y: f64| [(x * 65536.0) as i32, (y * 65536.0) as i32];
+        // A floor going away: the far corner four times as deep.
+        let f = FineCorners {
+            v: [at(0.0, 100.0), at(100.0, 100.0), at(50.0, 0.0)],
+            z: [4096, 4096, 4 * 4096],
+            values: [[0; 5], [0, 0, 0, 200, 0], [0, 0, 0, 100, 200]],
+        };
+        let core = [0, 100];
+        let p = perspective(&f, core).expect("planes");
+        let uv = |x: f64, y: f64| {
+            let (rx, ry) = (x - core[0] as f64, y - core[1] as f64);
+            let plane = |k: usize| p[k * 3] as f64 + p[k * 3 + 1] as f64 * rx + p[k * 3 + 2] as f64 * ry;
+            (plane(1) / plane(0), plane(2) / plane(0))
+        };
+        for (corner, values) in [(0.0, 100.0), (100.0, 100.0), (50.0, 0.0)].iter().zip(f.values) {
+            let (u, v) = uv(corner.0, corner.1);
+            assert!((u - values[3] as f64).abs() < 0.01 && (v - values[4] as f64).abs() < 0.01, "{corner:?}: {u}, {v}");
+        }
+        // Halfway up the screen is well past halfway into the texture's
+        // near part: v is 40 there (q from 1 to 1/4), not the flat 100.
+        let (_, v) = uv(50.0, 50.0);
+        assert!((v - 40.0).abs() < 0.01, "v halfway up: {v}");
+        // Without every corner's depth, no perspective.
+        assert_eq!(perspective(&FineCorners { z: [4096, 0, 4096], ..f }, core), None);
     }
 }

@@ -61,8 +61,9 @@ takes a third less power above the device's own than the interpreter
   games use them.
 - **The multitap's memory card slots** past the first are empty, and
   recordings keep only the first player's buttons.
-- **PGXP** has no textures in perspective yet, and lines and rectangles
-  keep whole pixels.
+- **PGXP** leaves rectangles at whole pixels, and draws a texture without
+  perspective where a corner's depth wasn't found (a third of Spyro's
+  textured triangles).
 - **The GPU renderer reads the CLUT as it is,** where the console can draw
   with a stale copy (ps1-tests' clut-cache); no game is known to rely on it.
 
