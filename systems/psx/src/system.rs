@@ -80,6 +80,13 @@ pub const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Toggle,
         default: "false",
     },
+    SettingDef {
+        key: "perspective",
+        label: "Textures in perspective",
+        description: "With precise geometry, textures lie flat in perspective instead of sliding across their polygons, from the depth the game gave each corner. Off keeps the PlayStation's flat mapping, for a game whose depths bend its textures.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
 ];
 
 /// How long the lid stays open when the player changes discs: a second.
@@ -112,6 +119,8 @@ pub struct PlayStation {
     resolution: u32,
     /// How the hardware renderer dithers (the `dithering` setting).
     colors: Colors,
+    /// PGXP's textures in perspective (the `perspective` setting).
+    perspective: bool,
     /// The hardware renderer draws corners where the GTE projected them
     /// (the `pgxp` setting).
     pgxp: bool,
@@ -150,6 +159,7 @@ impl PlayStation {
             recompiler: true,
             resolution: 0,
             colors: Colors::Console,
+            perspective: true,
             pgxp: false,
             video: None,
             machine: None,
@@ -192,7 +202,7 @@ impl PlayStation {
     fn record(&mut self) {
         if let Some(psx) = &mut self.machine {
             psx.bus.gpu.recording = (self.resolution > 0).then(|| Recording { draws: Vec::new(), full: true });
-            psx.bus.set_pgxp(self.pgxp && self.resolution > 0);
+            psx.set_pgxp(self.pgxp && self.resolution > 0);
         }
         if self.resolution == 0 {
             self.video = None;
@@ -270,7 +280,7 @@ impl System for PlayStation {
         let gpu = &mut self.machine.as_mut()?.bus.gpu;
         let display = gpu.display_info();
         let rec = gpu.recording.as_mut()?;
-        let frame = self.video.get_or_insert_with(|| Frame { recording: Recording::default(), vram: Vec::new(), display, scale: 0, colors: Colors::Console, wants_vram: true });
+        let frame = self.video.get_or_insert_with(|| Frame { recording: Recording::default(), vram: Vec::new(), display, scale: 0, colors: Colors::Console, perspective: true, wants_vram: true });
         frame.recording.draws.append(&mut rec.draws);
         frame.recording.full |= std::mem::take(&mut rec.full);
         // VRAM goes along only when the renderer starts over from it.
@@ -280,6 +290,7 @@ impl System for PlayStation {
         }
         frame.display = display;
         frame.colors = self.colors;
+        frame.perspective = self.perspective;
         frame.scale = self.resolution;
         Some(frame)
     }
@@ -491,8 +502,12 @@ impl System for PlayStation {
             "pgxp" => {
                 self.pgxp = value == "true";
                 if let Some(psx) = &mut self.machine {
-                    psx.bus.set_pgxp(self.pgxp && self.resolution > 0);
+                    psx.set_pgxp(self.pgxp && self.resolution > 0);
                 }
+                Ok(())
+            }
+            "perspective" => {
+                self.perspective = value == "true";
                 Ok(())
             }
             "dithering" => {

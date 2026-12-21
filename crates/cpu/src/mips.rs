@@ -62,6 +62,20 @@ pub trait MipsBus {
         0
     }
 
+    /// `LW` into register `reg`, `SW` from it and `MFC2` into it, for a
+    /// bus that follows what the registers hold (the PlayStation's PGXP):
+    /// as [`MipsBus::load32`], [`MipsBus::store32`] and
+    /// [`MipsBus::cop2_data`].
+    fn load32_to(&mut self, addr: u32, _reg: usize) -> u32 {
+        self.load32(addr)
+    }
+    fn store32_from(&mut self, addr: u32, value: u32, _reg: usize) {
+        self.store32(addr, value)
+    }
+    fn cop2_data_to(&mut self, cop_reg: u32, _reg: usize) -> u32 {
+        self.cop2_data(cop_reg)
+    }
+
     /// The GTE's data registers (`MFC2`, `MTC2`, `LWC2`, `SWC2`).
     fn cop2_data(&mut self, _reg: u32) -> u32 {
         0
@@ -537,7 +551,7 @@ impl Cpu {
             }
             0x23 => {
                 let a = self.address(op, 4, false)?;
-                self.start_load(s, op.rt(), bus.load32(a));
+                self.start_load(s, op.rt(), bus.load32_to(a, op.rt()));
             }
             0x24 => {
                 let a = self.address(op, 1, false)?;
@@ -589,7 +603,7 @@ impl Cpu {
                 if self.isolated() {
                     bus.cache_store(a, rt);
                 } else {
-                    bus.store32(a, rt);
+                    bus.store32_from(a, rt, op.rt());
                 }
             }
             0x32 => {
@@ -689,7 +703,7 @@ impl Cpu {
         match op.rs() {
             0x00 => {
                 self.wait_gte();
-                let value = bus.cop2_data(op.rd() as u32);
+                let value = bus.cop2_data_to(op.rd() as u32, op.rt());
                 self.start_load(s, op.rt(), value);
             }
             0x02 => {

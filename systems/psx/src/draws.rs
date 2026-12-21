@@ -124,6 +124,9 @@ pub struct Frame {
     pub scale: u32,
     /// How it dithers (the `dithering` setting).
     pub colors: Colors,
+    /// With PGXP, textures drawn in perspective from the corners' depths
+    /// (the `perspective` setting).
+    pub perspective: bool,
     /// The renderer couldn't draw without VRAM (it's new): send it next.
     pub wants_vram: bool,
 }

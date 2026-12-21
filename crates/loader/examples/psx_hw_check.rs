@@ -59,10 +59,61 @@ fn main() {
         Some("off") => Colors::True,
         _ => Colors::Console,
     });
+    // `PSX_AFFINE`: finer corners without textures in perspective.
+    renderer.perspective = std::env::var_os("PSX_AFFINE").is_none();
     let mut psx = console(&std::fs::read(bios).expect("bios"), Path::new(game));
     psx.use_recompiler(true).expect("recompiler");
+    // `PSX_STATE`: start from a save state of the app's (a `.state` file),
+    // to check a place in a game that only play reaches.
+    if let Some(path) = std::env::var_os("PSX_STATE") {
+        use tessera_psx::state::Field;
+        let file = std::fs::read(path).expect("state");
+        // The app's wrapper: magic, version, the system's id, 8 bytes.
+        let mut r = tessera_core::StateReader::new(&file[7 + file[6] as usize + 8..]);
+        r.section(*b"PSX0").expect("a PlayStation state");
+        assert!(r.bool().expect("state"), "the state has no machine");
+        let _disc_and_lid = (r.u8().expect("state"), r.u32().expect("state"));
+        psx.take(&mut r).expect("state");
+    }
+    // `PSX_REC`: play back a recording of the app's (a `.trec` file, from
+    // the pause menu's Recordings): its state, then its buttons frame by
+    // frame, to see exactly what was seen in play.
+    let mut played = std::env::var_os("PSX_REC").map(|path| {
+        use tessera_psx::state::Field;
+        let file = std::fs::read(path).expect("recording");
+        let mut at = 6;
+        let mut take = |n: usize| {
+            at += n;
+            &file[at - n..at]
+        };
+        let u32_of = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
+        let id = take(1)[0] as usize;
+        take(id + 4);
+        for _ in 0..u32_of(take(4)) {
+            let n = u32_of(take(4)) as usize;
+            take(n);
+        }
+        let n = u32_of(take(4)) as usize;
+        let mut r = tessera_core::StateReader::new(take(n));
+        r.section(*b"PSX0").expect("a PlayStation state");
+        assert!(r.bool().expect("state"), "the state has no machine");
+        let _disc_and_lid = (r.u8().expect("state"), r.u32().expect("state"));
+        psx.take(&mut r).expect("state");
+        // Each frame's input, the runs spread out.
+        let mut inputs = Vec::new();
+        for _ in 0..u32_of(take(4)) {
+            let (frames, buttons, analog) = (u32_of(take(4)), u32_of(take(4)), take(1)[0]);
+            let mut input = tessera_core::InputState::from_bits(buttons);
+            if analog == 1 {
+                let v: Vec<f32> = take(12).chunks(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32767.0).collect();
+                (input.left_stick, input.right_stick, input.triggers) = ((v[0], v[1]), (v[2], v[3]), (v[4], v[5]));
+            }
+            inputs.extend(std::iter::repeat_n(input, frames as usize));
+        }
+        inputs.into_iter()
+    });
     psx.bus.gpu.recording = Some(Recording { draws: Vec::new(), full: true });
-    psx.bus.set_pgxp(std::env::var_os("TESSERA_PGXP").is_some());
+    psx.set_pgxp(std::env::var_os("TESSERA_PGXP").is_some());
     let mut worst = 0;
     // The software picture every frame, as the system makes it: 480i's
     // older field is filled in from what changed since the last one.
@@ -73,16 +124,42 @@ fn main() {
     let (mut triangles, mut fine, mut textured, mut deep) = (0, 0, 0, 0);
     // Lines drawn at finer ends.
     let mut lines = 0;
+    // `PSX_PAD`: buttons held throughout, as the pad's bits in hex (10 up,
+    // 20 right, 40 down, 80 left), to see a place in motion.
+    let held: u16 = std::env::var("PSX_PAD").ok().map_or(0, |h| u16::from_str_radix(&h, 16).expect("buttons"));
+    let dump = std::env::var_os("PSX_DUMP").is_some();
     for frame in 1..=frames {
+        match played.as_mut().map(Iterator::next) {
+            Some(Some(input)) => psx.bus.sio.set_input(&input),
+            Some(None) => break,
+            None => psx.bus.sio.pads[0].buttons = !held,
+        }
         psx.run_frame();
         let info = psx.bus.gpu.display_info();
         let mut rec = psx.bus.gpu.recording.take().unwrap();
+        // As the renderer will, so the counts below are of what it draws.
+        tessera_psx::hw::settle(&mut rec.draws);
+        at(&rec.draws, frame, "as projected");
+        tessera_psx::hw::level_depths(&mut rec.draws);
+        tessera_psx::hw::fill_depths(&mut rec.draws);
+        at(&rec.draws, frame, "as drawn");
         for d in &rec.draws {
             match d {
                 Draw::Triangle { fine: f, state, .. } => {
                     triangles += 1;
                     fine += f.is_some() as u32;
                     textured += (f.is_some() && state.texture.is_some()) as u32;
+                    // `PSX_DUMP`: the textured triangles of any size on screen
+                    // that are drawn without perspective, and their depths.
+                    if dump && let (Some(f), Draw::Triangle { v, .. }) = (f, d) && state.texture.is_some() {
+                        let (near, far) = (*f.z.iter().min().unwrap() as i64, *f.z.iter().max().unwrap() as i64);
+                        let [l, t, r, b] = state.area.map(|a| a as i32);
+                        let span = |c: usize, lo: i32, hi: i32| (v.iter().map(|p| p[c]).max().unwrap().min(hi) - v.iter().map(|p| p[c]).min().unwrap().max(lo)).max(0);
+                        let seen = span(0, l, r) * span(1, t, b);
+                        if (near <= 0 || far > near * 32) && seen > 300 {
+                            println!("F{frame} flat {seen} {v:?} {:?}", f.z.map(|z| z / 4096));
+                        }
+                    }
                     deep += f.as_ref().is_some_and(|f| state.texture.is_some() && f.z.iter().all(|&z| z > 0)) as u32;
                 }
                 Draw::Line { .. } => lines += 1,
@@ -116,6 +193,25 @@ fn main() {
         }
     }
     println!("most differing: {worst}");
+}
+
+/// `PSX_AT=x,y,frame`: the textured triangles at finer corners that cover a
+/// pixel of either frame buffer around that frame, with their depths and
+/// texture coordinates, to see why a texture is drawn as it is.
+fn at(draws: &[Draw], frame: u32, when: &str) {
+    let Ok(at) = std::env::var("PSX_AT") else { return };
+    let a: Vec<i32> = at.split(',').map(|n| n.parse().expect("x,y,frame")).collect();
+    for d in draws {
+        let Draw::Triangle { v, fine: Some(f), state, .. } = d else { continue };
+        let side = |p: [i32; 2], q: [i32; 2], y: i32| (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (a[0] - p[0]);
+        let inside = |y: i32| {
+            let e = [side(v[0], v[1], y), side(v[1], v[2], y), side(v[2], v[0], y)];
+            e.iter().all(|&x| x >= 0) || e.iter().all(|&x| x <= 0)
+        };
+        if state.texture.is_some() && frame.abs_diff(a[2] as u32) <= 1 && (inside(a[1]) || inside(a[1] + 240)) {
+            println!("{frame} {when}: {v:?} finer {:?} depths {:?} uv {:?}", f.v.map(|c| c.map(|p| (p as f32 / 655.36).round() / 100.0)), f.z.map(|z| z / 4096), f.values.map(|c| [c[3], c[4]]));
+        }
+    }
 }
 
 /// The software picture (scaled up to the hardware one's size) beside the

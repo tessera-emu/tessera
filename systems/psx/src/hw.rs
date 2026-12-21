@@ -353,6 +353,8 @@ pub struct Renderer {
     fresh: bool,
     /// How it dithers.
     colors: Colors,
+    /// See [`Frame::perspective`].
+    pub perspective: bool,
 }
 
 impl tessera_gpu::HardwareRenderer for Renderer {
@@ -362,6 +364,7 @@ impl tessera_gpu::HardwareRenderer for Renderer {
             self.rescale(frame.scale);
         }
         self.set_colors(frame.colors);
+        self.perspective = frame.perspective;
         let drawn = Renderer::render(self, &mut frame.recording, &frame.vram, &frame.display);
         frame.wants_vram = !drawn;
         if drawn { self.picture() } else { None }
@@ -511,6 +514,7 @@ impl Renderer {
             dirty: Some([0, 0, 1024, 512]),
             fresh: true,
             colors: Colors::Console,
+            perspective: true,
         }
     }
 
@@ -604,7 +608,7 @@ impl Renderer {
     /// what's recorded is in it already. Without it then (empty), nothing's
     /// drawn and it says so.
     pub fn render(&mut self, recording: &mut Recording, vram: &[u16], display: &DisplayInfo) -> bool {
-        let mut b = Builder::default();
+        let mut b = Builder { perspective: self.perspective, ..Builder::default() };
         // Half a pixel of the picture, in native pixels (see the top).
         let half = 0.5 / self.scale as f32;
         if std::mem::take(&mut recording.full) | self.fresh {
@@ -615,6 +619,11 @@ impl Renderer {
             }
             self.fresh = false;
             b.pixels(0, 0, 1024, 512, vram, &mut self.dirty);
+        }
+        settle(&mut recording.draws);
+        if self.perspective {
+            level_depths(&mut recording.draws);
+            fill_depths(&mut recording.draws);
         }
         for draw in recording.draws.drain(..) {
             match draw {
@@ -864,6 +873,8 @@ struct Builder {
     upload: Vec<u8>,
     steps: Vec<Step>,
     calls: Vec<Call>,
+    /// Textures in perspective where every corner's depth is known.
+    perspective: bool,
 }
 
 impl Builder {
@@ -925,6 +936,7 @@ impl Builder {
         d[24] = limits;
         let mut kind = 0x8000;
         if state.texture.is_some()
+            && self.perspective
             && let Some(planes) = perspective(f, core)
         {
             kind |= 0x10000;
@@ -1046,11 +1058,20 @@ fn fine_planes(f: &FineCorners) -> Option<Planes> {
     let core = [p[0][0].floor() as i32, p[0][1].floor() as i32];
     let mut base = [0; 5];
     let mut slopes = [[0; 2]; 5];
+    // Under a pixel across, the planes are too steep to hold: a sliver's
+    // values run along its longest side instead, from corner 0 or to it.
+    let (long, far) = if e1[0].hypot(e1[1]) >= e2[0].hypot(e2[1]) { (e1, 1) } else { (e2, 2) };
+    let length = long[0] * long[0] + long[1] * long[1];
+    let sliver = det.abs() < length.sqrt();
     for k in 0..5 {
         let a = f.values.map(|v| v[k] as f64);
         let (a1, a2) = (a[1] - a[0], a[2] - a[0]);
-        let dx = (a1 * e2[1] - a2 * e1[1]) / det;
-        let dy = (e1[0] * a2 - e2[0] * a1) / det;
+        let (dx, dy) = if sliver {
+            let step = (a[far] - a[0]) / length;
+            (step * long[0], step * long[1])
+        } else {
+            ((a1 * e2[1] - a2 * e1[1]) / det, (e1[0] * a2 - e2[0] * a1) / det)
+        };
         let at = a[0] + dx * (core[0] as f64 - p[0][0]) + dy * (core[1] as f64 - p[0][1]);
         base[k] = (at * 4096.0).round() as i32 + 2048;
         slopes[k] = [(dx * 4096.0).round() as i32, (dy * 4096.0).round() as i32];
@@ -1090,23 +1111,387 @@ fn line_band(v: [[i32; 2]; 2], colors: [[u8; 3]; 2]) -> [FineCorners; 2] {
     ]
 }
 
+/// Which triangles are drawn at finer corners, and which corners (PGXP).
+/// A triangle with two or more that were followed from the GTE is 3D for
+/// sure. One with fewer may be a 2D polygon with a corner that happens to
+/// hold a projected corner's value, which mustn't move (the words on
+/// Spyro's memory card screen did); or it's 3D the game clipped or made
+/// with the CPU, or a corner followed in one triangle and lost in its
+/// neighbor, and left on whole pixels it opens a gap beside them (the sky
+/// in Spyro's portals). So such a triangle is drawn finer only if two of
+/// its corners are an edge of a sure one, by their whole pixels; and every
+/// corner that is finer in a sure triangle is finer, with its depth, in
+/// all that are drawn so. Corners without a finer place have no depth yet
+/// here.
+pub fn settle(draws: &mut Vec<Draw>) {
+    let known = |f: &FineCorners| f.z.iter().filter(|&&z| z > 0).count();
+    let edge = |a: [i32; 2], b: [i32; 2]| if a <= b { (a, b) } else { (b, a) };
+    let sides = |v: &[[i32; 2]; 3]| [edge(v[0], v[1]), edge(v[1], v[2]), edge(v[0], v[2])];
+    let mut edges = std::collections::HashSet::new();
+    // A corner's whole pixel to its finer place and depth.
+    let mut finer = std::collections::HashMap::new();
+    // The triangles not sure yet, by their place in the list.
+    let mut unsure = Vec::new();
+    for (n, d) in draws.iter().enumerate() {
+        let Draw::Triangle { v, fine: Some(f), .. } = d else { continue };
+        if known(f) >= 2 {
+            edges.extend(sides(v));
+            for i in (0..3).filter(|&i| f.z[i] > 0) {
+                finer.insert(v[i], (f.v[i], f.z[i]));
+            }
+        } else {
+            unsure.push(n);
+        }
+    }
+    // Beside a sure one, or beside one that is: a fan of clipped triangles
+    // around one finer corner has only its ends beside sure ones.
+    loop {
+        let before = unsure.len();
+        unsure.retain(|&n| {
+            let Draw::Triangle { v, .. } = &draws[n] else { unreachable!() };
+            let beside = sides(v).iter().any(|e| edges.contains(e));
+            if beside {
+                edges.extend(sides(v));
+            }
+            !beside
+        });
+        if unsure.len() == before {
+            break;
+        }
+    }
+    for n in unsure {
+        if let Draw::Triangle { fine, .. } = &mut draws[n] {
+            *fine = None;
+        }
+    }
+    for d in draws.iter_mut() {
+        let Draw::Triangle { v, fine: Some(f), .. } = d else { continue };
+        for i in 0..3 {
+            if f.z[i] <= 0
+                && let Some(&(place, z)) = finer.get(&v[i])
+            {
+                (f.v[i], f.z[i]) = (place, z);
+            }
+        }
+    }
+    // A corner still on its whole pixel, one a game made with the CPU,
+    // is drawn up and left of where its neighbors are: the console cuts a
+    // corner down to its pixel, so the finer ones lie past theirs, most of
+    // a pixel in the distance. The texture around it sat that much off,
+    // and jumped when the game swapped in triangles without one (a jewel
+    // on Spyro's wall hopped as its patch changed detail). So it's moved
+    // by as much as its neighbors lie past their pixels, on average.
+    let mut past: std::collections::HashMap<[i32; 2], ([i64; 2], i64)> = std::collections::HashMap::new();
+    for d in draws.iter() {
+        let Draw::Triangle { v, fine: Some(f), .. } = d else { continue };
+        for i in (0..3).filter(|&i| f.z[i] <= 0 && f.v[i] == [v[i][0] << 16, v[i][1] << 16]) {
+            let sum = past.entry(v[i]).or_default();
+            for j in (0..3).filter(|&j| f.z[j] > 0) {
+                sum.0[0] += (f.v[j][0] - (v[j][0] << 16)) as i64;
+                sum.0[1] += (f.v[j][1] - (v[j][1] << 16)) as i64;
+                sum.1 += 1;
+            }
+        }
+    }
+    for d in draws.iter_mut() {
+        let Draw::Triangle { v, fine: Some(f), .. } = d else { continue };
+        for i in 0..3 {
+            if f.z[i] <= 0
+                && let Some(&(sum, n)) = past.get(&v[i])
+                && n > 0
+            {
+                f.v[i] = [(v[i][0] << 16) + (sum[0] / n) as i32, (v[i][1] << 16) + (sum[1] / n) as i32];
+            }
+        }
+    }
+    // A corner partway along another triangle's edge, where a game split
+    // one side of it and not the other, is on the edge in whole pixels or
+    // within one of it, which the console's whole pixels hide; finer it's
+    // a little off the edge, and a sliver opened there with what's behind
+    // showing through (lines across Spyro's sky and its far grass, and
+    // between its far hills). So for a corner within a pixel of an edge,
+    // at the edge's depth there, the edge's triangle is drawn out to it: a
+    // sliver more, right after it. Only an edge of one triangle can have
+    // such a corner. Moving the corner onto the edge instead opened other
+    // slivers, beside the corners that had been put on its own edges.
+    let mut once = std::collections::HashMap::new();
+    let mut places = std::collections::HashMap::new();
+    for (n, d) in draws.iter().enumerate() {
+        let Draw::Triangle { v, fine: Some(f), state, .. } = d else { continue };
+        for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+            let (a, b) = if v[i] <= v[j] { (i, j) } else { (j, i) };
+            // Drawn twice where it's see-through, a sliver would show.
+            let owner = state.semi.is_none().then_some((n, a, b));
+            once.entry((v[a], v[b])).and_modify(|e| *e = None).or_insert(owner);
+        }
+        for i in 0..3 {
+            places.insert(v[i], (f.v[i], f.z[i]));
+        }
+    }
+    let mut slivers = Vec::new();
+    for ((a, b), owner) in once {
+        let Some((n, ia, ib)) = owner else { continue };
+        let Draw::Triangle { core, base, slopes, state, fine: Some(f), .. } = &draws[n] else { unreachable!() };
+        let ((fa, za), (fb, zb)) = ((f.v[ia], f.z[ia]), (f.v[ib], f.z[ib]));
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let steps = dx.abs().max(dy.abs());
+        let along = [(fb[0] - fa[0]) as f64, (fb[1] - fa[1]) as f64];
+        let length = along[0] * along[0] + along[1] * along[1];
+        if steps < 2 || length < 65536.0 * 65536.0 {
+            continue;
+        }
+        for k in 1..steps {
+            let on = [a[0] + (dx * k + dx.signum() * steps / 2) / steps, a[1] + (dy * k + dy.signum() * steps / 2) / steps];
+            for side in -1..=1 {
+                let at = if dx.abs() >= dy.abs() { [on[0], on[1] + side] } else { [on[0] + side, on[1]] };
+                let Some(&(place, z)) = places.get(&at) else { continue };
+                if at == a || at == b {
+                    continue;
+                }
+                let from = [(place[0] - fa[0]) as f64, (place[1] - fa[1]) as f64];
+                let t = (from[0] * along[0] + from[1] * along[1]) / length;
+                let off = (from[0] * along[1] - from[1] * along[0]).abs() / length.sqrt();
+                // The edge's depth there: 1 / depth runs evenly along it.
+                let depth = (za > 0 && zb > 0 && z > 0).then(|| 1.0 / ((1.0 - t) / za as f64 + t / zb as f64));
+                if t > 0.0 && t < 1.0 && off < 65536.0 && depth.is_none_or(|d| (d - z as f64).abs() < d / 4.0) {
+                    let values = std::array::from_fn(|c| (f.values[ia][c] as f64 * (1.0 - t) + f.values[ib][c] as f64 * t).round() as i32);
+                    let fine = FineCorners { v: [fa, place, fb], z: [za, z, zb], values: [f.values[ia], values, f.values[ib]] };
+                    slivers.push((n, at, Draw::Triangle { v: [a, at, b], core: *core, base: *base, slopes: *slopes, state: *state, fine: Some(Box::new(fine)) }));
+                }
+            }
+        }
+    }
+    if slivers.is_empty() {
+        return;
+    }
+    slivers.sort_by_key(|&(n, at, _)| (n, at));
+    let mut slivers = slivers.into_iter().peekable();
+    let before = std::mem::take(draws);
+    for (n, d) in before.into_iter().enumerate() {
+        draws.push(d);
+        while let Some((_, _, sliver)) = slivers.next_if(|s| s.0 == n) {
+            draws.push(sliver);
+        }
+    }
+}
+
+/// The sums for a least-squares plane of 1 / depth over the screen, from
+/// corners measured from the place it's wanted at: count, x, y, xx, xy,
+/// yy, q, xq, yq. On a flat surface 1 / depth is such a plane.
+type Fit = [f64; 9];
+
+fn fit_add(fit: &mut Fit, at: [i32; 2], corner: [i32; 2], z: i32) {
+    let x = (corner[0] - at[0]) as f64 / 65536.0;
+    let y = (corner[1] - at[1]) as f64 / 65536.0;
+    let q = 1.0 / z as f64;
+    for (sum, v) in fit.iter_mut().zip([1.0, x, y, x * x, x * y, y * y, q, x * q, y * q]) {
+        *sum += v;
+    }
+}
+
+/// The plane's depth where it was measured from, by Cramer's rule. `None`
+/// for corners too few or in a line, which fix no plane.
+fn fitted(&[n, sx, sy, sxx, sxy, syy, sq, sxq, syq]: &Fit) -> Option<f64> {
+    let det = n * (sxx * syy - sxy * sxy) - sx * (sx * syy - sxy * sy) + sy * (sx * sxy - sxx * sy);
+    if n < 3.0 || det.abs() < 1.0 {
+        return None;
+    }
+    let q = (sq * (sxx * syy - sxy * sxy) - sx * (sxq * syy - sxy * syq) + sy * (sxq * sxy - sxx * syq)) / det;
+    (q > 0.0).then(|| 1.0 / q)
+}
+
+/// Depths in the same units (PGXP): a game may project its nearest corners
+/// at a finer scale, for a steadier divide (Spyro the Dragon, sixteen times
+/// for corners of the ground and walls by the camera), and their depths
+/// are that many times their neighbors'. A triangle across the two had no
+/// perspective, and its texture swelled and jumped as the camera moved.
+/// Corners whose depths compare along a triangle's edge are a group, and a
+/// group much deeper than neighbors in others may be at a finer scale, a
+/// power of two, and is brought down by it. Where one of its corners has
+/// shallower neighbors enough to fit their plane, the scale is its depth
+/// over the plane's there (none, if the corner truly is that deep). Else
+/// it's the group's median ratio to its neighbors rounded up, as the finer
+/// corners are the nearer ones, if that's over eight: less may be a
+/// triangle that truly runs deep.
+pub fn level_depths(draws: &mut [Draw]) {
+    fn find(group: &mut [usize], mut a: usize) -> usize {
+        while group[a] != a {
+            group[a] = group[group[a]];
+            a = group[a];
+        }
+        a
+    }
+    // A corner is its place and depth; its group, and its depth again.
+    let mut ids = std::collections::HashMap::new();
+    let (mut group, mut depths) = (Vec::new(), Vec::new());
+    for d in draws.iter() {
+        let Draw::Triangle { fine: Some(f), .. } = d else { continue };
+        let id = [0, 1, 2].map(|i| {
+            let next = group.len();
+            let id = *ids.entry((f.v[i], f.z[i])).or_insert(next);
+            if id == next {
+                group.push(next);
+                depths.push(f.z[i]);
+            }
+            id
+        });
+        for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+            // Within twice each other: nearer the camera a finer corner
+            // is as little as four times its neighbor.
+            if f.z[i] > 0 && f.z[j] > 0 && f.z[i].max(f.z[j]) as i64 <= f.z[i].min(f.z[j]) as i64 * 2 {
+                let (a, b) = (find(&mut group, id[i]), find(&mut group, id[j]));
+                group[a] = b;
+            }
+        }
+    }
+    // Along each edge from a corner to a much shallower one in another
+    // group: by the corner's group, how many times deeper, as a power of
+    // two; and by the corner, the plane of its shallower neighbors.
+    let mut ratios: std::collections::HashMap<usize, Vec<f32>> = std::collections::HashMap::new();
+    let mut fits: std::collections::HashMap<usize, Fit> = std::collections::HashMap::new();
+    for d in draws.iter() {
+        let Draw::Triangle { fine: Some(f), .. } = d else { continue };
+        for (i, j) in [(0, 1), (1, 0), (1, 2), (2, 1), (0, 2), (2, 0)] {
+            if f.z[j] > 0 && f.z[i] as i64 > f.z[j] as i64 * 2 {
+                let id = ids[&(f.v[i], f.z[i])];
+                let g = find(&mut group, id);
+                if g != find(&mut group, ids[&(f.v[j], f.z[j])]) {
+                    ratios.entry(g).or_default().push((f.z[i] as f32 / f.z[j] as f32).log2());
+                    fit_add(fits.entry(id).or_insert([0.0; 9]), f.v[i], f.v[j], f.z[j]);
+                }
+            }
+        }
+    }
+    if ratios.is_empty() {
+        return;
+    }
+    let mut shifts = std::collections::HashMap::new();
+    for (&id, fit) in &fits {
+        if let Some(z) = fitted(fit) {
+            let scale = (depths[id] as f64 / z).log2();
+            if scale > -0.25 && (scale - scale.round()).abs() < 0.25 {
+                shifts.insert(find(&mut group, id), scale.round() as u32);
+            }
+        }
+    }
+    for (g, mut r) in ratios {
+        r.sort_by(f32::total_cmp);
+        let median = r[r.len() / 2];
+        if median > 3.0 {
+            shifts.entry(g).or_insert(median.ceil() as u32);
+        }
+    }
+    for d in draws.iter_mut() {
+        let Draw::Triangle { fine: Some(f), .. } = d else { continue };
+        for i in 0..3 {
+            if f.z[i] > 0
+                && let Some(&shift) = shifts.get(&find(&mut group, ids[&(f.v[i], f.z[i])]))
+            {
+                f.z[i] = (f.z[i] >> shift).max(1);
+            }
+        }
+    }
+}
+
+/// Depths for corners the GTE never projected (PGXP): a game may work some
+/// out with the CPU (Spyro the Dragon, the middle corner of each patch of
+/// ground and wall near the camera), and a triangle with one has no depth
+/// there to draw its texture in perspective with, between neighbors that
+/// are. So a plane is fitted to the corners with depths that share
+/// triangles with such a corner, and read where the corner is; kept only
+/// if it lies among theirs. Where it's
+/// drawn is [`settle`]'s doing.
+pub fn fill_depths(draws: &mut [Draw]) {
+    // By the corner's place: its neighbors' plane, and their nearest and
+    // farthest depths.
+    let mut fits: std::collections::HashMap<[i32; 2], (Fit, i32, i32)> = std::collections::HashMap::new();
+    for d in draws.iter() {
+        let Draw::Triangle { fine: Some(f), .. } = d else { continue };
+        for i in (0..3).filter(|&i| f.z[i] <= 0) {
+            let fit = fits.entry(f.v[i]).or_insert(([0.0; 9], i32::MAX, 0));
+            for j in (0..3).filter(|&j| f.z[j] > 0) {
+                fit_add(&mut fit.0, f.v[i], f.v[j], f.z[j]);
+                fit.1 = fit.1.min(f.z[j]);
+                fit.2 = fit.2.max(f.z[j]);
+            }
+        }
+    }
+    if fits.is_empty() {
+        return;
+    }
+    let depth = |(fit, near, far): &(Fit, i32, i32)| -> Option<i32> {
+        // Neighbors this far apart in depth are more likely in different
+        // units than one surface.
+        if *far > near.saturating_mul(16) {
+            return None;
+        }
+        fitted(fit).filter(|&z| z >= *near as f64 / 2.0 && z <= *far as f64 * 2.0).map(|z| z as i32)
+    };
+    for d in draws.iter_mut() {
+        let Draw::Triangle { fine: Some(f), .. } = d else { continue };
+        for i in 0..3 {
+            if f.z[i] <= 0
+                && let Some(z) = fits.get(&f.v[i]).and_then(depth)
+            {
+                f.z[i] = z;
+            }
+        }
+    }
+}
+
+/// The most a textured triangle's farthest corner may be deeper than its
+/// nearest for it to be drawn in perspective. A wall right by the camera
+/// truly runs ten times as deep across one triangle, and without
+/// perspective its texture swelled and jumped as the camera turned; past
+/// this the depths are more likely in units [`level_depths`] couldn't
+/// tell apart, and the texture would streak out from a corner.
+const DEPTH_SPREAD: i64 = 32;
+
+/// How many times deeper a triangle's farthest corner is than its nearest
+/// where its texture starts to be drawn in perspective, and where it's
+/// fully so.
+const PERSPECTIVE_FROM: f64 = 1.4;
+const PERSPECTIVE_FULL: f64 = 2.0;
+
 /// A textured triangle's planes for drawing its texture in perspective
 /// (PGXP), measured from `core`: q, u·q and v·q, each its value there and
 /// its steps a pixel right and down, where q is the nearest corner's depth
 /// over each corner's (1 at the nearest, less further away). `None` without
-/// all three depths, or for corners nearly in a line.
+/// all three depths, for corners nearly in a line, or for depths more than
+/// [`DEPTH_SPREAD`] apart.
 fn perspective(f: &FineCorners, core: [i32; 2]) -> Option<[f32; 9]> {
     if f.z.iter().any(|&z| z <= 0) {
+        return None;
+    }
+    let (near, far) = (*f.z.iter().min().unwrap() as i64, *f.z.iter().max().unwrap() as i64);
+    if far > near * DEPTH_SPREAD {
         return None;
     }
     let p = f.v.map(|[x, y]| [x as f64 / 65536.0, y as f64 / 65536.0]);
     let (e1, e2) = ([p[1][0] - p[0][0], p[1][1] - p[0][1]], [p[2][0] - p[0][0], p[2][1] - p[0][1]]);
     let det = e1[0] * e2[1] - e2[0] * e1[1];
-    if det.abs() < 1.0 / 16.0 {
+    // Under a pixel across, perspective can't show, and the planes of a
+    // sliver that thin are too steep to hold: its texture came from
+    // somewhere else (bright streaks in Spyro's far grass).
+    let longest = [e1, e2, [e2[0] - e1[0], e2[1] - e1[1]]].iter().fold(0.0f64, |l, e| l.max(e[0].hypot(e[1])));
+    if det.abs() < longest {
+        return None;
+    }
+    // How much of the perspective: none for a triangle barely deeper at
+    // one corner than another, all of it for one twice as deep. A game may
+    // count on the console's flat mapping where it swaps a distant
+    // surface for a finer one, starting the finer one's corners where the
+    // flat picture had them (Spyro the Dragon): in perspective the coarse
+    // surface's texture sat a few pixels off, and jumped at the swap.
+    // Close to the camera, where flat mapping bends a texture most, a
+    // triangle runs deep and keeps it all.
+    let spread = far as f64 / near as f64;
+    let strength = ((spread - PERSPECTIVE_FROM) / (PERSPECTIVE_FULL - PERSPECTIVE_FROM)).clamp(0.0, 1.0);
+    if strength == 0.0 {
         return None;
     }
     let near = *f.z.iter().min().unwrap() as f64;
-    let q = f.z.map(|z| near / z as f64);
+    let q = f.z.map(|z| (near / z as f64).powf(strength));
     let mut planes = [0.0; 9];
     for (k, out) in planes.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         let a: [f64; 3] = std::array::from_fn(|i| if k == 0 { q[i] } else { f.values[i][2 + k] as f64 * q[i] });
@@ -1150,6 +1535,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_split_edge_is_filled_and_an_unprojected_corner_moves_with_its_neighbors() {
+        let state = DrawState { area: [0, 0, 319, 239], texture: None, raw: false, semi: None, dither: false, force_mask: false, check_mask: false, skip: None };
+        // Whole pixels, and the finer corners half a pixel past them.
+        let tri = |v: [[i32; 2]; 3], z: [i32; 3]| {
+            let fine = FineCorners { v: std::array::from_fn(|i| v[i].map(|c| (c << 16) + if z[i] > 0 { 0x8000 } else { 0 })), z, values: [[0; 5]; 3] };
+            Draw::Triangle { v, core: [0; 2], base: [0; 5], slopes: [[0; 2]; 5], state, fine: Some(Box::new(fine)) }
+        };
+        // One triangle above the edge from (0, 50) to (100, 50), two below
+        // it that meet partway along, a pixel down.
+        let mut split = vec![tri([[0, 50], [100, 50], [50, 0]], [4096; 3]), tri([[0, 50], [50, 51], [50, 100]], [4096; 3]), tri([[50, 51], [100, 50], [50, 100]], [4096; 3])];
+        split[1..].iter_mut().for_each(|d| {
+            let Draw::Triangle { v, fine: Some(f), .. } = d else { unreachable!() };
+            for i in (0..3).filter(|&i| v[i] == [50, 51]) {
+                f.v[i][1] -= 0x4000;
+            }
+        });
+        settle(&mut split);
+        assert_eq!(split.len(), 4);
+        let Draw::Triangle { v, .. } = &split[1] else { unreachable!() };
+        assert_eq!(*v, [[0, 50], [50, 51], [100, 50]], "right after the triangle whose edge it is");
+        // A corner without a depth goes as far past its pixel as the rest.
+        let mut own = vec![tri([[0, 0], [40, 0], [20, 20]], [4096, 4096, 0])];
+        settle(&mut own);
+        let Draw::Triangle { fine: Some(f), .. } = &own[0] else { unreachable!() };
+        assert_eq!(f.v[2], [(20 << 16) + 0x8000; 2]);
+    }
+
+    #[test]
+    fn perspective_fades_in_as_a_triangle_runs_deeper() {
+        let at = |x: i32, y: i32| [x << 16, y << 16];
+        let q_at_far = |far: i32| {
+            let f = FineCorners { v: [at(0, 0), at(100, 0), at(0, 100)], z: [1000, far, 1000], values: [[0; 5]; 3] };
+            perspective(&f, [0, 0]).map(|p| p[0] + p[1] * 100.0)
+        };
+        assert_eq!(q_at_far(1300), None, "flat, as the console draws it");
+        let half = q_at_far(1700).unwrap();
+        assert!(half > 1000.0 / 1700.0 && half < 1.0, "{half}");
+        assert!((q_at_far(2500).unwrap() - 0.4).abs() < 1e-4);
+    }
+
+    #[test]
+    fn corners_projected_at_a_finer_scale_come_down_to_their_neighbors() {
+        let at = |x: i32, y: i32| [x << 16, y << 16];
+        let state = DrawState { area: [0, 0, 319, 239], texture: None, raw: false, semi: None, dither: false, force_mask: false, check_mask: false, skip: None };
+        let tri = |v: [[i32; 2]; 3], z: [i32; 3]| Draw::Triangle { v: [[0; 2]; 3], core: [0; 2], base: [0; 5], slopes: [[0; 2]; 5], state, fine: Some(Box::new(FineCorners { v, z, values: [[0; 5]; 3] })) };
+        // A floor seen from above, 1 / depth falling to the right: the
+        // corner at (20, 20) was projected sixteen times finer, and one
+        // triangle truly runs six times as deep.
+        let z = |x: i32| (1_000_000.0 / (1.0 - x as f64 / 100.0)) as i32;
+        let mut draws = vec![
+            tri([at(0, 0), at(40, 0), at(20, 20)], [z(0), z(40), z(20) * 16]),
+            tri([at(0, 0), at(0, 40), at(20, 20)], [z(0), z(0), z(20) * 16]),
+            tri([at(40, 0), at(40, 40), at(20, 20)], [z(40), z(40), z(20) * 16]),
+            tri([at(40, 0), at(40, 40), at(90, 20)], [z(40), z(40), z(90)]),
+        ];
+        level_depths(&mut draws);
+        let depths: Vec<[i32; 3]> = draws.iter().map(|d| match d { Draw::Triangle { fine: Some(f), .. } => f.z, _ => unreachable!() }).collect();
+        assert_eq!(depths[0][2], z(20));
+        assert_eq!(depths[2][2], z(20));
+        assert_eq!(depths[3], [z(40), z(40), z(90)]);
+    }
+
+    #[test]
     fn finer_planes_meet_the_values_at_the_corners() {
         let at = |x: f64, y: f64| [(x * 65536.0) as i32, (y * 65536.0) as i32];
         let f = FineCorners { v: [at(10.25, 5.5), at(60.75, 8.0), at(20.5, 40.25)], z: [0; 3], values: [[0, 128, 255, 0, 64], [255, 0, 0, 63, 64], [0, 255, 0, 0, 127]] };
@@ -1181,6 +1629,68 @@ mod tests {
         // Down, finer: a pixel wide about x = 5.25, from y = 3.5 to 9.5 + 1.
         let [t0, _] = line_band([px(5.25, 3.5), px(5.25, 9.5)], [[0; 3]; 2]);
         assert_eq!(t0.v, [px(4.75, 3.5), px(4.75, 10.5), px(5.75, 10.5)]);
+    }
+
+    #[test]
+    fn neighbors_agree_on_their_corners_and_2d_stays_put() {
+        let at = |x: f64, y: f64| [(x * 65536.0) as i32, (y * 65536.0) as i32];
+        let whole = |p: [i32; 2]| [p[0] >> 16, p[1] >> 16];
+        let state = DrawState { area: [0, 0, 319, 239], texture: None, raw: false, semi: None, dither: false, force_mask: false, check_mask: false, skip: None };
+        let tri = |c: [[i32; 2]; 3], z: [i32; 3]| Draw::Triangle {
+            v: c.map(whole),
+            core: [0; 2],
+            base: [0; 5],
+            slopes: [[0; 2]; 5],
+            state,
+            // A corner that wasn't followed is on its whole pixel.
+            fine: Some(Box::new(FineCorners { v: [0, 1, 2].map(|i| if z[i] > 0 { c[i] } else { whole(c[i]).map(|p| p << 16) }), z, values: [[0; 5]; 3] })),
+        };
+        let (p, q, c1, c2) = (at(10.5, 10.25), at(50.25, 12.5), at(40.0, 60.0), at(80.0, 60.0));
+        let mut draws = vec![
+            // Two finer corners and one the CPU clipped.
+            tri([p, q, c1], [4096, 5000, 0]),
+            // Its neighbor across q-c1, where q wasn't followed: drawn
+            // finer, with q where the first has it.
+            tri([q, c1, c2], [0, 0, 0]),
+            // A 2D triangle with one corner on q's value: not.
+            tri([q, at(200.0, 12.0), at(200.0, 40.0)], [5000, 0, 0]),
+            // The next of a fan around q, beside the second only: drawn
+            // finer too.
+            tri([q, c2, at(90.0, 30.0)], [0, 0, 0]),
+        ];
+        settle(&mut draws);
+        let fine: Vec<Option<&FineCorners>> = draws.iter().map(|d| if let Draw::Triangle { fine, .. } = d { fine.as_deref() } else { None }).collect();
+        assert!(fine[0].is_some() && fine[2].is_none());
+        assert_eq!(fine[3].unwrap().v[0], q);
+        assert_eq!((fine[1].unwrap().v[0], fine[1].unwrap().z[0]), (q, 5000));
+    }
+
+    #[test]
+    fn a_corner_the_gte_never_projected_gets_its_neighbors_depth() {
+        let at = |x: f64, y: f64| [(x * 65536.0) as i32, (y * 65536.0) as i32];
+        // A floor: 1 / depth falls evenly up the screen. The middle corner
+        // of four triangles has no depth.
+        let z = |y: f64| (4096.0 / (0.2 + y / 200.0)) as i32;
+        let state = DrawState { area: [0, 0, 319, 239], texture: None, raw: false, semi: None, dither: false, force_mask: false, check_mask: false, skip: None };
+        let tri = |a: [f64; 2], b: [f64; 2]| Draw::Triangle {
+            v: [[0; 2]; 3],
+            core: [0; 2],
+            base: [0; 5],
+            slopes: [[0; 2]; 5],
+            state,
+            fine: Some(Box::new(FineCorners { v: [at(a[0], a[1]), at(b[0], b[1]), at(100.0, 100.0)], z: [z(a[1]), z(b[1]), 0], values: [[0; 5]; 3] })),
+        };
+        let mut draws = vec![tri([50.0, 60.0], [150.0, 60.0]), tri([150.0, 60.0], [150.0, 140.0]), tri([150.0, 140.0], [50.0, 140.0]), tri([50.0, 140.0], [50.0, 60.0])];
+        fill_depths(&mut draws);
+        for d in &draws {
+            let Draw::Triangle { fine: Some(f), .. } = d else { unreachable!() };
+            assert!((f.z[2] - z(100.0)).abs() <= 2, "{} for {}", f.z[2], z(100.0));
+        }
+        // Two neighbors in a line with it fix no plane: it's left alone.
+        let mut line = vec![tri([50.0, 100.0], [150.0, 100.0])];
+        fill_depths(&mut line);
+        let Draw::Triangle { fine: Some(f), .. } = &line[0] else { unreachable!() };
+        assert_eq!(f.z[2], 0);
     }
 
     #[test]

@@ -63,6 +63,15 @@ impl Psx {
         Ok(Self { cpu: Cpu::new(), bus: Bus::new(bios)?, tty: String::new(), jit: None })
     }
 
+    /// PGXP on or off ([`Bus::set_pgxp`]). The recompiler's blocks are
+    /// compiled again, its word loads and stores left to the bus with it.
+    pub fn set_pgxp(&mut self, on: bool) {
+        self.bus.set_pgxp(on);
+        if let Some(jit) = &mut self.jit {
+            jit.clear();
+        }
+    }
+
     /// Run the CPU on the recompiler, or not. Fails where there's none for
     /// this processor yet.
     pub fn use_recompiler(&mut self, on: bool) -> Result<(), String> {

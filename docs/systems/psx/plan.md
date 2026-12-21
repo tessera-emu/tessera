@@ -1196,6 +1196,47 @@ and a renderer a GPU can't make is logged and left out instead. On an M5 Pro
 at 1×, and 4× draws it sharp. The recompiler on macOS ARM64: 20,000 random
 programs and nine games for 1,800 frames in lockstep, all the same.
 
+**PGXP in Spyro (2026-12-21), not finished.** In play, Spyro the Dragon's
+walls swelled and jumped and gaps opened between polygons. The console has
+no picture to compare with here: the game's data only has to look right on
+whole pixels with flat textures, and finer corners show what those hid.
+What was found, and what the renderer does about it (`hw.rs`):
+
+- **Corners through the CPU.** Spyro builds its draw lists from registers
+  and the scratchpad. A corner is now followed through `MFC2`, `LW` and
+  `SW`, by register and then by word; with PGXP on, the recompiler leaves
+  word loads and stores to the interpreter for it.
+- **Neighbors agree** (`settle`). A triangle with fewer than two followed
+  corners is finer only beside one that has them, so 2D stays put (the
+  memory card screen's "LOAD" shifted) and clipped fans don't part (the
+  portals' skies).
+- **Split edges** (`settle`). Where one side of an edge has a corner
+  partway along and the other doesn't, the gap is filled with a sliver
+  from the edge's own triangle: 10 to 20% more triangles.
+- **Scales** (`level_depths`). The nearest corners are projected 4 or 16
+  times finer, so their depths don't compare with their neighbors'. The
+  scale is found from the neighbors and taken out.
+- **Corners the CPU makes** (the middle of each near patch) get a depth
+  from their neighbors (`fill_depths`) and lie as far past their pixel as
+  those do.
+- **Perspective fades in** from 1.4 times as deep across a triangle to
+  twice, by eye: the game swaps distant patches for detailed ones that
+  start from where flat mapping had the texture.
+
+Still open:
+
+- **The jump at that swap.** A jewel on the first level's wall moved about
+  2.5 pixels at 1×, and moves about 1 now, by its center in a recording;
+  played, it still plainly jumps. The software picture swaps there too.
+- **Gaps in the floor** while walking, not yet caught in a recording.
+- **Speed** with all of this hasn't been measured on the Retroid.
+
+`psx_hw_check` can start from a save state (`PSX_STATE`), hold buttons
+(`PSX_PAD`) or play back a recording made in the app (`PSX_REC`), list the
+triangles drawn flat (`PSX_DUMP`) or over a pixel (`PSX_AT`), and leave
+perspective out (`PSX_AFFINE`). With PGXP off, Spyro's VRAM is still the
+software GPU's for 2,700 frames.
+
 ### 8. Compatibility
 - [x] The list grown from 20 to 50 games, NTSC and PAL (2026-12-19): 52
   more discs, all run headless by `psx_sweep` for 90 seconds each, on

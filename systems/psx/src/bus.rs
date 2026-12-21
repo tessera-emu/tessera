@@ -39,6 +39,20 @@ pub mod irq {
 /// clock being the CPU's times 11/7 (53.2224 MHz; ps1-tests' `timers`
 /// measures a frame at about 571,270 CPU cycles on hardware). A PAL frame
 /// is 314 lines of 3,406: see [`Bus::frame_length`].
+/// [`Bus::held`]'s slots, by word. Spyro takes in a few hundred corners
+/// before storing them: with only the last 32 a quarter of its corners
+/// were lost on the way; with 4,096 slots two still shared one often
+/// enough that 7% of a scene's textured triangles lost a corner, and
+/// showed as seams. 1.5 MB, kept only with PGXP on.
+const HELD: usize = 1 << 16;
+/// How many corners taken in since one was, at most, for its word to
+/// still be marked as it: a few batches of a game's corners.
+const HELD_SPAN: u32 = 4096;
+
+fn held_slot(word: u32) -> usize {
+    (word ^ word >> 15).wrapping_mul(0x9E37_79B1) as usize >> 16 & (HELD - 1)
+}
+
 pub const CYCLES_PER_FRAME: u32 = 263 * 3413 * 7 / 11;
 
 /// Memory control registers at reset: expansion 1 and 2's bases, then the
@@ -155,6 +169,25 @@ pub struct Bus {
     /// read from there that's still the same. Not the machine's: save
     /// states leave it out.
     pgxp: Option<Box<[Fine]>>,
+    /// With PGXP: the finer corners lately taken into the CPU's registers,
+    /// by `MFC2` or a load of a word the shadow knows, by their word, each
+    /// with when it was taken (a count of them). A store of one of their
+    /// words to RAM or the scratchpad marks it there, so a corner a game
+    /// moves through the CPU into its draw list is still known (Spyro's);
+    /// a store of any other word leaves the shadow as it was, which the
+    /// word itself then no longer matches.
+    held: Box<[(Fine, u32)]>,
+    held_count: u32,
+    /// With PGXP, the finer corner each CPU register was last given by
+    /// `LW` or `MFC2`, good while the register still holds its word. A
+    /// store from the register marks RAM with it; `held` is for a word
+    /// that got to another register first. By register, two corners on
+    /// the same whole pixel aren't mixed up, as by their word they were
+    /// (gaps between the far triangles of Spyro's sky).
+    reg_fine: [Fine; 32],
+    /// With PGXP, the scratchpad's shadow, as RAM's: games build corners
+    /// there and copy them on (Spyro).
+    scratch_shadow: [Fine; 256],
     pub cdrom: Cdrom,
     pub sio: Sio,
     /// The serial port (SIO1, the link cable) with nothing plugged in:
@@ -244,6 +277,10 @@ impl Bus {
             gte: Gte::new(),
             gpu: Gpu::new(),
             pgxp: None,
+            held: Box::default(),
+            held_count: 0,
+            reg_fine: [Fine::default(); 32],
+            scratch_shadow: [Fine::default(); 256],
             cdrom: Cdrom::new(),
             sio: Sio::new(),
             link: [0, 0],
@@ -952,11 +989,45 @@ impl Bus {
         self.cdrom_line = up;
     }
 
-    /// A word for GP0 from the CPU, with a corner the GTE just projected
-    /// as it, finer (PGXP).
+    /// A word for GP0 from the CPU, with the finer corner it holds as that
+    /// word, else one the GTE just projected as it (PGXP).
     fn gp0(&mut self, word: u32) {
-        let fine = self.gte.recent(word);
+        let fine = self.held_as(word).or_else(|| self.gte.recent(word));
         self.gp0_fine(word, fine);
+    }
+
+    /// With PGXP, the finer corner RAM's or the scratchpad's shadow keeps
+    /// for the word at `addr`.
+    fn shadow_at(&self, addr: u32) -> Option<Fine> {
+        let shadow = self.pgxp.as_ref()?;
+        match physical(addr) {
+            p @ 0..0x80_0000 => Some(shadow[(p as usize & (RAM_SIZE - 1)) / 4]),
+            p @ 0x1F80_0000..0x1F80_0400 => Some(self.scratch_shadow[(p as usize & 0x3FF) / 4]),
+            _ => None,
+        }
+    }
+
+    fn set_shadow(&mut self, addr: u32, f: Fine) {
+        let Some(shadow) = &mut self.pgxp else { return };
+        match physical(addr) {
+            p @ 0..0x80_0000 => shadow[(p as usize & (RAM_SIZE - 1)) / 4] = f,
+            p @ 0x1F80_0000..0x1F80_0400 => self.scratch_shadow[(p as usize & 0x3FF) / 4] = f,
+            _ => {}
+        }
+    }
+
+    /// With PGXP, a finer corner the CPU now holds in a register.
+    fn hold(&mut self, f: Fine) {
+        self.held_count = self.held_count.wrapping_add(1);
+        self.held[held_slot(f.word)] = (f, self.held_count);
+    }
+
+    /// The finer corner the CPU most recently took in as `word`, if it was
+    /// among the last [`HELD_SPAN`].
+    fn held_as(&self, word: u32) -> Option<Fine> {
+        self.pgxp.as_ref()?;
+        let (f, at) = self.held[held_slot(word)];
+        (f.word == word && f.z != 0 && self.held_count.wrapping_sub(at) < HELD_SPAN).then_some(f)
     }
 
     /// A word DMA read from RAM at `addr` for GP0, with the finer corner
@@ -968,7 +1039,7 @@ impl Bus {
             return self.gp0_fine(word, None);
         };
         let f = shadow[(addr as usize & (RAM_SIZE - 1)) / 4];
-        let fine = if f.word == word && f.z != 0 { Some(f) } else { self.gte.recent(word) };
+        let fine = (f.word == word && f.z != 0).then_some(f);
         self.gp0_fine(word, fine);
     }
 
@@ -985,8 +1056,10 @@ impl Bus {
     /// the GPU to hand the hardware renderer. The machine runs the same.
     pub fn set_pgxp(&mut self, on: bool) {
         self.gte.set_pgxp(on);
+        self.gpu.pgxp = on;
         if on != self.pgxp.is_some() {
             self.pgxp = on.then(|| vec![Fine::default(); RAM_SIZE / 4].into_boxed_slice());
+            self.held = if on { vec![(Fine::default(), 0); HELD].into_boxed_slice() } else { Box::default() };
         }
     }
 
@@ -1391,7 +1464,21 @@ impl MipsBus for Bus {
         self.read(addr, 2) as u16
     }
     fn load32(&mut self, addr: u32) -> u32 {
-        self.read(addr, 4)
+        self.load32_to(addr, 0)
+    }
+    fn load32_to(&mut self, addr: u32, reg: usize) -> u32 {
+        let value = self.read(addr, 4);
+        if self.pgxp.is_some() {
+            self.reg_fine[reg] = Fine::default();
+            if let Some(f) = self.shadow_at(addr)
+                && f.word == value
+                && f.z != 0
+            {
+                self.hold(f);
+                self.reg_fine[reg] = f;
+            }
+        }
+        value
     }
     fn store8(&mut self, addr: u32, value: u8) {
         self.write(addr, 1, value as u32)
@@ -1400,24 +1487,41 @@ impl MipsBus for Bus {
         self.write(addr, 2, value as u32)
     }
     fn store32(&mut self, addr: u32, value: u32) {
-        self.write(addr, 4, value)
+        self.store32_from(addr, value, 0)
+    }
+    fn store32_from(&mut self, addr: u32, value: u32, reg: usize) {
+        self.write(addr, 4, value);
+        if self.pgxp.is_some() {
+            let own = self.reg_fine[reg];
+            let fine = if reg != 0 && own.word == value && own.z != 0 { Some(own) } else { self.held_as(value) };
+            if let Some(f) = fine {
+                self.set_shadow(addr, f);
+            }
+        }
     }
     fn interrupts(&mut self) -> u8 {
         (self.i_stat & self.i_mask != 0) as u8
     }
     fn cop2_data(&mut self, reg: u32) -> u32 {
-        self.gte.read_data(reg)
+        self.cop2_data_to(reg, 0)
+    }
+    fn cop2_data_to(&mut self, cop_reg: u32, reg: usize) -> u32 {
+        if self.pgxp.is_some() {
+            self.reg_fine[reg] = Fine::default();
+            if let Some(f) = self.gte.fine(cop_reg) {
+                self.hold(f);
+                self.reg_fine[reg] = f;
+            }
+        }
+        self.gte.read_data(cop_reg)
     }
     fn set_cop2_data(&mut self, reg: u32, value: u32) {
         self.gte.write_data(reg, value)
     }
     fn store_cop2(&mut self, reg: u32, addr: u32, value: u32) {
         self.write(addr, 4, value);
-        if let Some(shadow) = &mut self.pgxp
-            && let Some(fine) = self.gte.fine(reg)
-            && physical(addr) < 0x80_0000
-        {
-            shadow[(physical(addr) as usize & (RAM_SIZE - 1)) / 4] = fine;
+        if let Some(fine) = self.gte.fine(reg) {
+            self.set_shadow(addr, fine);
         }
     }
     fn cop2_control(&mut self, reg: u32) -> u32 {
@@ -1434,6 +1538,12 @@ impl MipsBus for Bus {
 
 /// What the recompiler asks of the bus (`tessera_jit::mips`).
 impl tessera_jit::mips::JitBus for Bus {
+    /// With PGXP the CPU's word loads and stores come through here, to
+    /// follow corners through it.
+    fn words_through_bus(&self) -> bool {
+        self.pgxp.is_some()
+    }
+
     fn cycles_to_catch_up(&self) -> u32 {
         self.until_event.saturating_sub(self.owed) + self.prepaid
     }
@@ -1609,6 +1719,24 @@ mod tests {
         // 7, 13 and 25 cycles for 8, 16 and 32 bits (ps1-tests), the
         // instruction's own cycle included.
         assert_eq!(access_cycles(MEM_CONTROL_RESET[4], MEM_CONTROL_RESET[8]), [6, 12, 24]);
+    }
+
+    #[test]
+    fn pgxp_follows_a_corner_through_the_cpu_into_ram() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        bus.set_pgxp(true);
+        let f = Fine { word: 0x0040_0020, x: 32 << 16 | 0x8000, y: 64 << 16, z: 4096 };
+        bus.gte.data[14] = f.word;
+        bus.gte.fine[2] = Some(f);
+        // MFC2 out of SXY2, through the scratchpad, then into RAM.
+        assert_eq!(bus.cop2_data(14), f.word);
+        bus.store32(0x1F80_0010, f.word);
+        assert_eq!(bus.load32(0x1F80_0010), f.word);
+        bus.store32(0x8001_0000, f.word);
+        assert_eq!(bus.shadow_at(0x8001_0000), Some(f));
+        // Another word stored there isn't the corner.
+        bus.store32(0x8001_0004, 0x1234_5678);
+        assert_ne!(bus.shadow_at(0x8001_0004).map(|s| s.word), Some(0x1234_5678));
     }
 
     #[test]

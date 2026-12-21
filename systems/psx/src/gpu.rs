@@ -180,6 +180,8 @@ pub struct Gpu {
     woven: (Vec<u8>, Vec<u8>),
     /// What's drawn, while a hardware renderer wants it (`draws.rs`). Not
     /// in save states: loading one starts the list over from all of VRAM.
+    /// PGXP is on: triangles are recorded with their finer corners.
+    pub pgxp: bool,
     pub recording: Option<Recording>,
 }
 
@@ -244,6 +246,7 @@ impl Gpu {
             drawn_rows: None,
             woven: (Vec::new(), Vec::new()),
             recording: None,
+            pgxp: false,
         };
         gpu.gp1(0);
         gpu
@@ -959,7 +962,9 @@ impl Gpu {
             base: base.map(|b| b as i32),
             slopes: slopes.map(|(dx, dy)| [dx.clamp(i32::MIN as i64, i32::MAX as i64) as i32, dy.clamp(i32::MIN as i64, i32::MAX as i64) as i32]),
             state: g.draw_state(&shading),
-            fine: [a, b, cc].iter().any(|p| p.fine.is_some()).then(|| {
+            // With PGXP, whatever corners have one: the renderer settles
+            // which triangles are drawn at them (`hw::settle`).
+            fine: g.pgxp.then(|| {
                 Box::new(FineCorners {
                     v: [a, b, cc].map(|p| p.fine.map_or([p.x << 16, p.y << 16], |f| [f[0], f[1]])),
                     z: [a, b, cc].map(|p| p.fine.map_or(0, |f| f[2])),
@@ -1107,7 +1112,10 @@ impl Gpu {
         let sc = [color_step(0), color_step(1), color_step(2)];
         // With PGXP and an end the GTE projected, the line at its finer
         // ends, for the renderer; else its pixels as they're drawn.
-        let fine = p0.fine.is_some() || p1.fine.is_some();
+        // Both ends: one alone may be a 2D line's that happens to hold a
+        // corner's value (Spyro's portals show their sky as lines, and
+        // those that moved left gaps across it).
+        let fine = p0.fine.is_some() && p1.fine.is_some();
         if fine {
             let at = |p: Vertex| p.fine.map_or([p.x << 16, p.y << 16], |f| [f[0], f[1]]);
             self.record(|g| Draw::Line {

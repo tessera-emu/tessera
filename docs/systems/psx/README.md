@@ -62,10 +62,14 @@ takes a third less power above the device's own than the interpreter
 - **The multitap's memory card slots** past the first are empty, and
   recordings keep only the first player's buttons.
 - **PGXP** leaves rectangles at whole pixels, and works only on corners the
-  GTE projected: 3D a game places with the CPU's own sums, as much of Ape
-  Escape's, keeps whole pixels and draws its textures without
-  perspective. Other emulators' "CPU mode" follows the finer values
-  through the CPU, at a cost in speed.
+  GTE projected. They're followed as the CPU copies them about, but not
+  through its sums: 3D a game places with those, as much of Ape Escape's,
+  keeps whole pixels and draws its textures without perspective. Other
+  emulators' "CPU mode" follows the finer values through the sums too, at
+  a cost in speed.
+- **With PGXP, Spyro the Dragon's walls still jump** a little where the
+  game swaps a distant patch for a detailed one, more than in software,
+  and thin gaps can open in its floor (`plan.md`, "PGXP in Spyro").
 - **The GPU renderer reads the CLUT as it is,** where the console can draw
   with a stale copy (ps1-tests' clut-cache); no game is known to rely on it.
 
@@ -81,6 +85,7 @@ In Settings › Systems › PlayStation, for every game or for one.
 | Resolution | `resolution` | Software (the default) draws on the processor, as the console did. 1× to 9× draw on the GPU, at that multiple: 3× fills 720p, 5× 1080p, 6× 1440p and 9× 4K. A GPU that can't hold VRAM at the scale draws at the largest it can |
 | Dithering | `dithering` | How the GPU resolutions draw the console's dithering: as the console (by its pixel, the default), fine (by the picture's), or off, with the colors kept whole (true color) |
 | Precise geometry (PGXP) | `pgxp` | The GPU resolutions draw 3D where the game worked out its corners, finer than whole pixels, so polygons stop shaking and their seams close. The game runs the same. Off by default |
+| Textures in perspective | `perspective` | With PGXP, textures on polygons that run deep are drawn in perspective instead of sliding across them. Off keeps the console's flat mapping. On by default |
 
 ## The DualShock
 

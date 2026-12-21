@@ -102,6 +102,14 @@ pub trait JitBus: MipsBus {
     /// Main RAM and the scratchpad.
     fn memory(&mut self) -> (*mut u8, *mut u8);
 
+    /// Word loads and stores go to the interpreter, and so the bus, instead
+    /// of being compiled: for a bus that follows values through the CPU
+    /// (the PlayStation's PGXP). Read as blocks are compiled; when it
+    /// changes, the cache must be cleared.
+    fn words_through_bus(&self) -> bool {
+        false
+    }
+
     /// Cycles until the stores in the write queue have all reached RAM. A
     /// load from anywhere but the scratchpad waits for them first, and a
     /// store to RAM for room in the queue. Such a wait, if it ends before
@@ -1003,7 +1011,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         // A branch in a delay slot counts from the first one's target: the
         // interpreter's.
         let in_slot = ends_in_branch && i == n - 1;
-        let acc = access(w);
+        let acc = access(w).filter(|&(_, size, _)| !(size == 4 && bus.words_through_bus()));
         // Lowered aside first, to know whether the block runs it itself.
         let mut own = ir::Block { ops: Vec::new(), labels: b.labels };
         let slow = if rom { undo_l[i] } else { slow_l[i] };

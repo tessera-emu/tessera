@@ -98,8 +98,9 @@ pub struct Gte {
     /// With PGXP, the corners projected in the last frames, by their SXY
     /// word: for those a game takes into the CPU's registers (`MFC2`) and
     /// stores from there, which RAM's shadow doesn't see. Each with the
-    /// frame it was projected in.
-    pub recent: Vec<(Fine, u32)>,
+    /// frame it was projected in, and whether another corner was projected
+    /// to the same whole pixel in that frame, which makes it ambiguous.
+    pub recent: Vec<(Fine, u32, bool)>,
     /// The frame now, for `recent`: the machine's vblanks.
     pub frame: u32,
 }
@@ -376,15 +377,20 @@ impl Gte {
     /// PGXP on or off.
     pub fn set_pgxp(&mut self, on: bool) {
         self.pgxp = on;
-        self.recent = if on { vec![(Fine::default(), 0); RECENT] } else { Vec::new() };
+        self.recent = if on { vec![(Fine::default(), 0, false); RECENT] } else { Vec::new() };
     }
 
     /// A corner projected in the last few frames that the GPU was handed
-    /// as `word`, finer, if there's one (PGXP). Two corners on the same
-    /// whole pixel share a slot: the later is taken for both.
+    /// as `word`, finer, if there's one (PGXP). Where two corners far
+    /// apart in depth were projected to the same whole pixel in one frame
+    /// (common in the distance), its place is kept but not its depth
+    /// (`z` 0): the later's depth for both bent the other's texture when
+    /// drawn in perspective (Spyro's walls), while its place is off by
+    /// less than a pixel, and leaving it out opened seams.
     pub fn recent(&self, word: u32) -> Option<Fine> {
-        let &(f, frame) = self.recent.get(recent_slot(word))?;
-        (f.word == word && f.z != 0 && self.frame.wrapping_sub(frame) <= RECENT_FRAMES).then_some(f)
+        let &(f, frame, ambiguous) = self.recent.get(recent_slot(word))?;
+        let found = f.word == word && f.z != 0 && self.frame.wrapping_sub(frame) <= RECENT_FRAMES;
+        found.then_some(if ambiguous { Fine { z: 0, ..f } } else { f })
     }
 
     /// The finer position of the corner `SWC2` or `MFC2` of `reg` reads,
@@ -413,10 +419,18 @@ impl Gte {
         let x = self.control[c::OFX] as i32 as f64 / 65536.0 + ir(acc[0]) * k;
         let y = self.control[c::OFY] as i32 as f64 / 65536.0 + ir(acc[1]) * k;
         // Saturation or a quotient too big leave the whole pixel far from
-        // it: only corners within about a pixel of the PlayStation's are
-        // kept.
+        // it: only corners near the PlayStation's are kept. How near
+        // depends on the depth: the console cuts IR1, IR2 and SZ3 to whole
+        // numbers before dividing, which moves a corner by up to H / z
+        // pixels and by its distance from the center over z. Far away
+        // that's a fraction of a pixel; close to the camera (z under H) it's
+        // two or more, and those corners, the ones PGXP steadies most,
+        // were being left out (Spyro's walls up close).
+        let h = (self.control[c::H] & 0xFFFF) as f64;
         let (sx, sy) = (word as i16 as f64, (word >> 16) as i16 as f64);
-        if !(sx - 1.0..sx + 2.0).contains(&x) || !(sy - 1.0..sy + 2.0).contains(&y) {
+        let (cx, cy) = (self.control[c::OFX] as i32 as f64 / 65536.0, self.control[c::OFY] as i32 as f64 / 65536.0);
+        let (tx, ty) = (1.0 + (h + (x - cx).abs()) / z, 1.0 + (h + (y - cy).abs()) / z);
+        if !(sx - tx..sx + 1.0 + tx).contains(&x) || !(sy - ty..sy + 1.0 + ty).contains(&y) {
             return None;
         }
         Some(Fine { word, x: (x * 65536.0) as i32, y: (y * 65536.0) as i32, z: acc[2].clamp(0, i32::MAX as i64) as i32 })
@@ -501,7 +515,12 @@ impl Gte {
             if let Some(f) = self.fine[2]
                 && !self.recent.is_empty()
             {
-                self.recent[recent_slot(f.word)] = (f, self.frame);
+                let slot = &mut self.recent[recent_slot(f.word)];
+                // Depths within a sixteenth of each other bend a texture
+                // too little to see; further apart they do.
+                let far_apart = (slot.0.z - f.z).abs() > slot.0.z.min(f.z) / 16;
+                let ambiguous = slot.1 == self.frame && slot.0.word == f.word && (slot.2 || far_apart);
+                *slot = (f, self.frame, ambiguous);
             }
         }
         if last {
