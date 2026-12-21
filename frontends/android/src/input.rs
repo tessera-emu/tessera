@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use jni::objects::JString;
+use jni::objects::{JString, JValue};
 use jni::{jni_sig, jni_str};
 use slint::android::android_activity::AndroidApp;
 use slint::android::android_activity::input::{
@@ -231,6 +231,12 @@ fn pad_code(key: Keycode, from_pad: bool) -> Option<&'static str> {
 /// How often the list of controllers is read.
 const GAMEPAD_CHECK: Duration = Duration::from_secs(1);
 
+/// How long the motors run for each time they're told, and how soon they're
+/// told again while the game rumbles: they stop by themselves soon after the
+/// app does.
+const RUMBLE_MS: i32 = 300;
+const RUMBLE_RENEW: Duration = Duration::from_millis(200);
+
 /// Keys and controllers, read through the input filter.
 pub struct AndroidInput {
     raw: Rc<RefCell<RawInput>>,
@@ -241,6 +247,8 @@ pub struct AndroidInput {
     next_check: Instant,
     connected: Vec<String>,
     disconnected: Vec<String>,
+    /// The rumble last sent, in 16ths, and when.
+    rumble: (i32, Instant),
 }
 
 impl AndroidInput {
@@ -274,6 +282,7 @@ impl AndroidInput {
             next_check: Instant::now(),
             connected: Vec::new(),
             disconnected: Vec::new(),
+            rumble: (0, Instant::now()),
         })
     }
 
@@ -364,5 +373,30 @@ impl InputSource for AndroidInput {
             touches: raw.touches.iter().map(|(&id, &(x, y))| (id as u64, x, y)).collect(),
             touch_began: std::mem::take(&mut raw.touch_began),
         }
+    }
+
+    /// Sent to Java in 16 steps, so a motor that changes speed every frame
+    /// isn't a call each poll; any rumble at all is at least the first.
+    fn set_rumble(&mut self, strength: f32) {
+        let level = match strength.clamp(0.0, 1.0) {
+            0.0 => 0,
+            s => ((s * 16.0).round() as i32).max(1),
+        };
+        let now = Instant::now();
+        let (last, sent) = self.rumble;
+        if level == last && (level == 0 || now < sent + RUMBLE_RENEW) {
+            return;
+        }
+        self.rumble = (level, now);
+        let amplitude = (level * 16).min(255);
+        with_activity(&self.app, "rumble", |env, activity| {
+            env.call_method(
+                activity,
+                jni_str!("rumble"),
+                jni_sig!("(II)V"),
+                &[JValue::Int(amplitude), JValue::Int(RUMBLE_MS)],
+            )
+            .map(drop)
+        });
     }
 }

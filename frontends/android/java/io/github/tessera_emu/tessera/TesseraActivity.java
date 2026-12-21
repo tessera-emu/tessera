@@ -4,12 +4,17 @@ package io.github.tessera_emu.tessera;
 
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.UriPermission;
 import android.database.Cursor;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.util.Log;
@@ -19,8 +24,10 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 public class TesseraActivity extends NativeActivity {
@@ -41,6 +48,13 @@ public class TesseraActivity extends NativeActivity {
     protected void onCreate(android.os.Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         holdKeyFocus();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // The game stops while the app is away, and so does its rumble.
+        rumble(0, 0);
     }
 
     @Override
@@ -170,6 +184,65 @@ public class TesseraActivity extends NativeActivity {
             }
         }
         return out.toString();
+    }
+
+    private static final AudioAttributes GAME =
+            new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build();
+
+    /** The motors running now, to stop. */
+    private List<Vibrator> rumbling = new ArrayList<>();
+
+    /**
+     * Run the rumble motors at an amplitude from 1 to 255 for ms milliseconds,
+     * or stop them (0). Rust calls again before the time runs out while the
+     * game rumbles, so the motors stop soon after the app does. The motors are
+     * the controllers' own, or, when none has one, the device's: a handheld's
+     * built-in controls usually have none of their own, and a phone's
+     * on-screen gamepad has the phone's.
+     */
+    public synchronized void rumble(int amplitude, int ms) {
+        List<Vibrator> motors = amplitude > 0 ? motors() : new ArrayList<>();
+        for (Vibrator v : rumbling) {
+            if (!motors.contains(v)) {
+                v.cancel();
+            }
+        }
+        for (Vibrator v : motors) {
+            int a = v.hasAmplitudeControl() ? amplitude : VibrationEffect.DEFAULT_AMPLITUDE;
+            v.vibrate(VibrationEffect.createOneShot(ms, a), GAME);
+        }
+        rumbling = motors;
+    }
+
+    private List<Vibrator> motors() {
+        List<Vibrator> out = new ArrayList<>();
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice d = InputDevice.getDevice(id);
+            if (d == null || d.isVirtual()) {
+                continue;
+            }
+            int s = d.getSources();
+            if ((s & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                    || (s & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+                Vibrator v = d.getVibrator();
+                if (v.hasVibrator()) {
+                    out.add(v);
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            Vibrator v;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager m = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                v = m == null ? null : m.getDefaultVibrator();
+            } else {
+                v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (v != null && v.hasVibrator()) {
+                out.add(v);
+            }
+        }
+        return out;
     }
 
     public int foldersVersion() {

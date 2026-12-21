@@ -390,7 +390,14 @@ timing items above are done (2026-12-19).
   batches, limit 32)
 - [x] Still from that list: sticks on the on-screen gamepad, and trying
   all of it on Android (2026-12-20). Rumble is in (2026-12-18): the motors
-  as config command 0x4D maps them. The gamepad looks like a DualShock
+  as config command 0x4D maps them. On Android too (2026-12-20), for every
+  system: the controllers' motors, or the device's own when none has one,
+  renewed every 200 ms in 16 steps of strength (`TesseraActivity.rumble`).
+  On the Retroid, whose built-in controls have no motor, Missile Command
+  (GBC, rumble version) ran the device's motor: each request ran its 200
+  ms until the next took over, at the game's strength, and the last was
+  cancelled when the rumble stopped. Android ignores any app's while its
+  vibration setting is off, as it was at first. The gamepad looks like a DualShock
   for the PlayStation: the face buttons' shapes in their colors (each lit
   in its own), the d-pad as four arrow keys, two sticks inward of and below
   the d-pad and the face buttons, and the Analog button between them

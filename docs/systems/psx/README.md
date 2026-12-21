@@ -21,8 +21,8 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md),
 - **Games, with sound and movies,** NTSC and PAL, from the library or a
   file dropped on the window. Each plays with its region's BIOS, else any
   found, else OpenBIOS.
-- **The DualShock,** with both sticks, rumble on the desktop, and the
-  on-screen gamepad drawn as one (below).
+- **The DualShock,** with both sticks, rumble, and the on-screen gamepad
+  drawn as one (below).
 - **Memory cards:** slot 1's card is the game's save file
   (`saves/<game>.sav`, 128 KB). It converts to and from RetroArch's
   Beetle PSX, Beetle PSX HW and PCSX-ReARMed, checked both ways with
@@ -56,7 +56,7 @@ takes a third less power above the device's own than the interpreter
 - **No game names from a database:** titles come from file names. Redump's
   DAT files can't be matched by hash, since discs aren't hashed; matching by
   serial is still to come.
-- **Rumble on Android:** the motors run, but don't reach the controller yet.
+
 - **The on-screen gamepad has no L3 or R3** (pressing a stick in); few
   games use them.
 - **The multitap's memory card slots** past the first are empty, and
@@ -87,7 +87,10 @@ controller, and on the on-screen gamepad) turns the sticks on and off,
 unless the game has locked the mode; a game can also switch it itself.
 The sticks come from a controller's, or the on-screen gamepad's. Its two
 motors rumble the controller once the game maps them: the small one at
-full strength, the large one at its speed.
+full strength, the large one at its speed. On Android that's the
+controllers' motors, or the device's own when none has one (a handheld's
+built-in controls, a phone's touch screen), so long as Android's vibration
+setting is on.
 
 On a touch screen the gamepad looks like a DualShock: the face buttons'
 shapes in their colors, the d-pad as four arrows, two sticks, L2 and R2.
