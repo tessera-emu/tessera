@@ -9,6 +9,7 @@ members = [
     "crates/loader",
     "crates/session",
     "systems/gb",
+    "systems/psx",
     "crates/app",
     "frontends/desktop",
     "frontends/android",
@@ -35,6 +36,7 @@ tessera-cpu = { path = "crates/cpu" }
 tessera-jit = { path = "crates/jit" }
 tessera-gpu = { path = "crates/gpu" }
 tessera-gb = { path = "systems/gb" }
+tessera-psx = { path = "systems/psx" }
 tessera-loader = { path = "crates/loader" }
 tessera-session = { path = "crates/session" }
 tessera-app = { path = "crates/app" }
@@ -46,6 +48,7 @@ ash = "0.38"
 sdl3 = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 crc32fast = "1.5"
+rustc-hash = "2.1"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 png = "0.18"

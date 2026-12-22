@@ -52,9 +52,18 @@ pub static GAME_BOY_COLOR: GameSystem = GameSystem {
     folders: &["gbc", "gameboycolor", "nintendogameboycolor"],
 };
 
+pub static PLAYSTATION: GameSystem = GameSystem {
+    id: "psx",
+    name: "PlayStation",
+    code: "PS1",
+    maker: "Sony",
+    kind: SystemKind::PlayStation,
+    folders: &["psx", "ps1", "playstation", "sonyplaystation"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 2] = [&GAME_BOY, &GAME_BOY_COLOR];
+pub static SYSTEMS: [&GameSystem; 3] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {
@@ -93,6 +102,7 @@ mod tests {
             assert!(SYSTEMS[..i].iter().all(|o| o.id != s.id && o.name != s.name && o.code != s.code), "{}", s.id);
         }
         assert_eq!(GameSystem::by_folder("Nintendo - Game Boy Color"), Some(&GAME_BOY_COLOR));
+        assert_eq!(GameSystem::by_folder("Sony - PlayStation"), Some(&PLAYSTATION));
         assert_eq!(GameSystem::by_folder("Homebrew"), None);
     }
 }

@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tessera_loader::{GameSystem, SystemKind, clean_title, folder_key};
+use tessera_loader::{GameSystem, ReadSeek, SystemKind, clean_title, folder_key};
 use tessera_session::storage::Paths;
 
 /// How many folder levels below a game folder are searched, and again below
@@ -54,6 +54,12 @@ pub trait GameFolders: Send + Sync {
 
     /// A file's contents.
     fn read(&self, location: &str) -> io::Result<Vec<u8>>;
+
+    /// A file to read in pieces: a disc image, which can be gigabytes, is
+    /// only ever read a sector at a time.
+    fn open(&self, location: &str) -> io::Result<Box<dyn ReadSeek>> {
+        Ok(Box::new(io::Cursor::new(self.read(location)?)))
+    }
 
     /// Whether the folders may have changed since the last [`list`]
     /// (files added, removed or renamed; a folder added). Polled about once
@@ -175,6 +181,10 @@ impl GameFolders for DirFolders {
         std::fs::read(location)
     }
 
+    fn open(&self, location: &str) -> io::Result<Box<dyn ReadSeek>> {
+        Ok(Box::new(io::BufReader::new(std::fs::File::open(location)?)))
+    }
+
     fn changed(&self) -> bool {
         self.watch.seen.lock().unwrap().is_none() || self.watch.changed.load(Ordering::Relaxed)
     }
@@ -285,6 +295,12 @@ impl Entry {
         self.system.map_or("", |s| s.name)
     }
 
+    /// Where its disc was sold, as the disc says (`USA`); empty for a
+    /// cartridge.
+    pub fn region(&self) -> &'static str {
+        self.id.as_ref().map_or("", |id| id.region)
+    }
+
     /// A Game Boy game that also plays in color on a Game Boy Color.
     pub fn in_color(&self) -> bool {
         self.id.as_ref().is_some_and(|id| id.also == Some(&tessera_loader::GAME_BOY_COLOR))
@@ -329,9 +345,14 @@ pub fn pictures(paths: &Paths) -> HashMap<String, PathBuf> {
 /// What reading a game found: its hashes and header.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Id {
-    /// Of the game itself (inside its zip, if any).
-    pub crc32: u32,
-    pub sha1: [u8; 20],
+    /// Of the game itself (inside its zip, if any); `None` for a disc,
+    /// which isn't read whole.
+    pub crc32: Option<u32>,
+    pub sha1: Option<[u8; 20]>,
+    /// A disc's serial (`SLUS-00594`) and region (`USA`), as it gives them;
+    /// empty for a cartridge.
+    pub serial: String,
+    pub region: &'static str,
     /// The game's own file name, inside its zip if it's in one. Saves,
     /// states and screenshots are named after it.
     pub file_name: String,
@@ -415,6 +436,7 @@ fn run(
         keep_firmware(folders, &files, &p.bios);
     }
     let dat_files: Vec<FoundFile> = files.iter().filter(|f| is_dat(&f.name)).cloned().collect();
+    let beside = Beside::new(&files);
     let mut entries = games(files);
     let mut gone = vec![false; entries.len()];
     let mut todo = Vec::new();
@@ -443,7 +465,7 @@ fn run(
         if let Some(k) = known.get_mut(&e.location)
             && let Some((_, id)) = &mut k.game
         {
-            let dat_name = dats.get(&id.sha1).cloned();
+            let dat_name = id.sha1.and_then(|h| dats.get(&h).cloned());
             if id.dat_name != dat_name {
                 id.dat_name = dat_name;
                 changed = true;
@@ -464,6 +486,7 @@ fn run(
             .iter()
             .map(|&i| (i, entries[i].name.clone(), entries[i].location.clone()))
             .collect();
+        let beside = &beside;
         let next = AtomicUsize::new(0);
         let stop = AtomicBool::new(false);
         let finished = std::thread::scope(|s| {
@@ -477,7 +500,7 @@ fn run(
                         else {
                             break;
                         };
-                        if tx.send((*i, read_one(folders, name, location))).is_err() {
+                        if tx.send((*i, read_one(folders, beside, name, location))).is_err() {
                             break;
                         }
                     }
@@ -491,7 +514,7 @@ fn run(
                 };
                 read += bytes;
                 if let Some((_, id)) = &mut game {
-                    id.dat_name = dats.get(&id.sha1).cloned();
+                    id.dat_name = id.sha1.and_then(|h| dats.get(&h).cloned());
                 }
                 let e = &mut entries[i];
                 let k = Known {
@@ -536,7 +559,8 @@ fn run(
     send(shown(&entries, &gone), true);
 }
 
-/// The entries not `gone`, sorted by title (a DAT may have renamed some).
+/// The entries not `gone`, sorted by title (a DAT may have renamed some),
+/// a game on several discs once.
 fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
     let mut shown: Vec<Entry> = entries
         .iter()
@@ -544,37 +568,169 @@ fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
         .filter(|(_, g)| !**g)
         .map(|(e, _)| e.clone())
         .collect();
+    one_per_set(&mut shown);
     shown.sort_by_cached_key(|e| e.title.to_lowercase());
     shown
 }
 
-/// Read and identify one file: what it is (`None`: not a game) and its
-/// size. `None` if it can't be read.
+/// A game on several discs shows once: as its `.m3u` playlist, which hides
+/// the discs named like it in its folder and below; else as its lowest
+/// `(Disc N)` beside the others, titled without the number. Loading it
+/// finds the rest ([`tessera_loader::disc::open_set`]).
+fn one_per_set(entries: &mut Vec<Entry>) {
+    use tessera_loader::disc::disc_number;
+    without_named(entries);
+    // The name's stem without its disc number: what a set's files share.
+    let set = |name: &str| {
+        let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+        match disc_number(stem) {
+            Some((_, tag)) => format!("{}{}", stem[..tag.start].trim_end(), stem[tag.end..].trim_end()).to_lowercase(),
+            None => stem.to_lowercase(),
+        }
+    };
+    let lists: Vec<(String, String)> = entries
+        .iter()
+        .filter(|e| e.name.to_ascii_lowercase().ends_with(".m3u"))
+        .map(|e| (folder_of(&e.location).to_string(), set(&e.name)))
+        .collect();
+    let mut lowest: HashMap<(String, String), u32> = HashMap::new();
+    let mut count: HashMap<(String, String), usize> = HashMap::new();
+    for e in entries.iter() {
+        if let Some((n, _)) = disc_number(&e.name) {
+            let key = (folder_of(&e.location).to_string(), set(&e.name));
+            *count.entry(key.clone()).or_default() += 1;
+            let low = lowest.entry(key).or_insert(n);
+            *low = (*low).min(n);
+        }
+    }
+    entries.retain_mut(|e| {
+        let Some((n, _)) = disc_number(&e.name) else {
+            return true;
+        };
+        let stem = set(&e.name);
+        if lists.iter().any(|(folder, s)| *s == stem && e.location.starts_with(folder.as_str())) {
+            return false;
+        }
+        let key = (folder_of(&e.location).to_string(), stem);
+        if lowest[&key] != n {
+            return false;
+        }
+        if count[&key] > 1
+            && let Some((_, tag)) = disc_number(&e.title)
+        {
+            e.title = format!("{}{}", e.title[..tag.start].trim_end(), &e.title[tag.end..]);
+        }
+        true
+    });
+}
+
+/// The files of the listing by the folder they're in and their name, to
+/// find the ones a cue sheet names beside it.
+struct Beside(HashMap<(String, String), String>);
+
+impl Beside {
+    fn new(files: &[FoundFile]) -> Self {
+        Self(files.iter().map(|f| ((folder_of(&f.location).to_string(), f.name.to_lowercase()), f.location.clone())).collect())
+    }
+
+    /// Where the file `name` beside the one at `location` is.
+    fn find(&self, location: &str, name: &str) -> Option<&String> {
+        // A sheet's name can have a folder in it ("Track 2/x.bin"): rare,
+        // and found where a path can find it.
+        self.0.get(&(folder_of(location).to_string(), name.to_lowercase()))
+    }
+}
+
+/// Where the file `name` beside the one at `location` is, without a
+/// listing: a path's folder and the name, or a document URI's folder and
+/// the name as Android encodes it (`Uri.encode`).
+pub fn beside(location: &str, name: &str) -> String {
+    let folder = folder_of(location);
+    if !folder.to_ascii_lowercase().ends_with("%2f") {
+        return format!("{folder}{name}");
+    }
+    let keep = |b: u8| b.is_ascii_alphanumeric() || b"_-!.~'()*".contains(&b);
+    let encoded: String = name.bytes().map(|b| if keep(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("{folder}{encoded}")
+}
+
+/// A location without its last part: the folder a file is in, whether the
+/// location is a path or a document URI (whose parts are `%2F`).
+fn folder_of(location: &str) -> &str {
+    let lower = location.to_ascii_lowercase();
+    let cut = [lower.rfind('/').map(|i| i + 1), lower.rfind('\\').map(|i| i + 1), lower.rfind("%2f").map(|i| i + 3)].into_iter().flatten().max();
+    &location[..cut.unwrap_or(0)]
+}
+
+/// A file being read, counting the bytes that are.
+struct Counted {
+    file: Box<dyn ReadSeek>,
+    bytes: Arc<AtomicUsize>,
+}
+
+impl io::Read for Counted {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.bytes.fetch_add(n, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+impl io::Seek for Counted {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+/// Read and identify one file: what it is (`None`: not a game) and how
+/// many bytes that read. `None` if it can't be read.
 fn read_one(
     folders: &dyn GameFolders,
+    beside: &Beside,
     name: &str,
     location: &str,
 ) -> Option<(Option<(&'static GameSystem, Id)>, usize)> {
-    let data = match folders.read(location) {
-        Ok(d) => d,
+    let file = match folders.open(location) {
+        Ok(f) => f,
         Err(err) => {
             log::warn!("cannot read {location}: {err}");
             return None;
         }
     };
-    let bytes = data.len();
-    let game = match tessera_loader::identify(name, data) {
+    let bytes = Arc::new(AtomicUsize::new(0));
+    let wrap = |file: Box<dyn ReadSeek>| -> Box<dyn ReadSeek> { Box::new(Counted { file, bytes: bytes.clone() }) };
+    let mut open_beside = |other: &str| -> io::Result<Box<dyn ReadSeek>> {
+        let at = match beside.find(location, other) {
+            Some(at) => at.clone(),
+            // In a folder beside it (a playlist's `Discs/Game (Disc 1).chd`):
+            // where its name says.
+            None if other.contains(['/', '\\']) => self::beside(location, other),
+            None => return Err(io::Error::new(io::ErrorKind::NotFound, format!("{other} isn't beside it"))),
+        };
+        Ok(wrap(folders.open(&at)?))
+    };
+    let result = tessera_loader::identify_file(name, wrap(file), &mut open_beside);
+    let bytes = bytes.load(Ordering::Relaxed);
+    let game = match result {
         Ok(id) => Some((
             id.system,
             Id {
                 crc32: id.crc32,
                 sha1: id.sha1,
+                serial: id.serial,
+                region: id.region,
                 file_name: id.file_name,
                 header_title: id.header_title,
                 dat_name: None,
                 also: id.also,
             },
         )),
+        // A disc that can't be read yet (a sheet's file missing, say)
+        // stays as listed, and is tried again next time.
+        Err(err @ tessera_loader::LoadError::Disc(_)) => {
+            log::warn!("cannot read the disc {location}: {err}");
+            return None;
+        }
         Err(err) => {
             log::info!("not a game: {location} ({err})");
             None
@@ -592,7 +748,7 @@ fn apply(e: &mut Entry, k: &Known) -> bool {
                 .dat_name
                 .as_deref()
                 .map(clean_title)
-                .or_else(|| file_title(&e.name))
+                .or_else(|| file_title(if tessera_loader::is_eboot(&e.name) { &id.file_name } else { &e.name }))
             {
                 e.title = title;
             }
@@ -611,8 +767,66 @@ fn games(files: Vec<FoundFile>) -> Vec<Entry> {
         .filter(|f| locations.insert(f.location.clone()))
         .filter_map(probe)
         .collect();
+    without_parts(&mut entries);
     entries.sort_by_cached_key(|e| e.title.to_lowercase());
     entries
+}
+
+/// Leaves out the files a disc's sheet beside them goes with (`Game (Track
+/// 1).bin` and `Game.cue`), and the lesser of two sheets for one disc:
+/// CloneCD can write a `.cue` with its `.ccd`.
+fn without_parts(entries: &mut Vec<Entry>) {
+    use tessera_loader::disc::is_loose;
+    let stem = |name: &str| {
+        let name = tessera_loader::disc::unpacked_name(name);
+        name.rsplit_once('.').map_or(name, |(s, _)| s).to_lowercase()
+    };
+    let rank = sheet_rank;
+    // By folder, each sheet's name and rank.
+    let mut sheets: HashMap<String, Vec<(String, usize)>> = HashMap::new();
+    for e in entries.iter() {
+        if let Some(r) = rank(&e.name) {
+            sheets.entry(folder_of(&e.location).to_string()).or_default().push((stem(&e.name), r));
+        }
+    }
+    entries.retain(|e| {
+        let loose = is_loose(&e.name);
+        let own = rank(&e.name);
+        if !loose && own.is_none() {
+            return true;
+        }
+        let name = stem(&e.name);
+        // A track past the first is no disc, whatever its sheet is called.
+        if loose && name.split_once("(track ").is_some_and(|(_, n)| n.split(')').next().and_then(|n| n.trim().parse().ok()).is_some_and(|n: u32| n > 1)) {
+            return false;
+        }
+        let Some(sheets) = sheets.get(folder_of(&e.location)) else { return true };
+        !sheets.iter().any(|(s, r)| match own {
+            Some(own) => *s == name && *r > own,
+            // Named alike but for a track's number: "Game 2" is another.
+            None => name.strip_prefix(s.as_str()).map(|rest| rest.trim_start_matches([' ', '(', '-', '_'])).is_some_and(|rest| rest.is_empty() || rest.starts_with("track")),
+        })
+    });
+}
+
+/// How much a disc's sheet tells, if `name` is one: a `.cue` most.
+fn sheet_rank(name: &str) -> Option<usize> {
+    let lower = name.to_ascii_lowercase();
+    [".mds", ".ccd", ".cue"].into_iter().position(|x| lower.ends_with(x))
+}
+
+/// Leaves out disc images with nothing to say so (`.bin`) that turn out to
+/// be the disc of a sheet beside them, called something else. Not beside
+/// the same game in a file of its own (`.chd`): a translation keeps the
+/// serial.
+fn without_named(entries: &mut Vec<Entry>) {
+    use tessera_loader::disc::is_loose;
+    let disc = |e: &Entry| {
+        let serial = &e.id.as_ref()?.serial;
+        (!serial.is_empty()).then(|| (folder_of(&e.location).to_string(), serial.clone()))
+    };
+    let sheets: HashSet<(String, String)> = entries.iter().filter(|e| sheet_rank(&e.name).is_some()).filter_map(disc).collect();
+    entries.retain(|e| !is_loose(&e.name) || disc(e).is_none_or(|d| !sheets.contains(&d)));
 }
 
 fn is_dat(name: &str) -> bool {
@@ -729,7 +943,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 3";
+const IDS_VERSION: &str = "tessera library ids 4";
 
 /// A text field for a tab-separated line.
 fn field(s: &str) -> String {
@@ -738,27 +952,30 @@ fn field(s: &str) -> String {
 
 /// [`IDS_VERSION`], then a line per file read:
 /// `location size modified system crc32 sha1 file-name header-title dat-name
-/// also`, tab-separated. The system and `also` are ids ([`GameSystem::id`]).
-/// The system is `-` for a file that isn't a game, and the rest are empty; so
-/// is the DAT name when no DAT lists the game, and `also` when it's for one
-/// system only.
+/// also serial region`, tab-separated. The system and `also` are ids
+/// ([`GameSystem::id`]). The system is `-` for a file that isn't a game, and
+/// the rest are empty; so is the DAT name when no DAT lists the game, `also`
+/// when it's for one system only, the hashes for a disc, and the serial and
+/// region for a cartridge.
 fn save_ids(path: &Path, known: &HashMap<String, Known>) {
     let mut text = format!("{IDS_VERSION}\n");
     for (loc, k) in known {
         let rest = match &k.game {
             Some((system, id)) => {
-                let sha1: String = id.sha1.iter().map(|b| format!("{b:02x}")).collect();
+                let sha1: String = id.sha1.iter().flatten().map(|b| format!("{b:02x}")).collect();
                 format!(
-                    "{}\t{:08x}\t{sha1}\t{}\t{}\t{}\t{}",
+                    "{}\t{}\t{sha1}\t{}\t{}\t{}\t{}\t{}\t{}",
                     system.id,
-                    id.crc32,
+                    id.crc32.map_or(String::new(), |c| format!("{c:08x}")),
                     field(&id.file_name),
                     field(&id.header_title),
                     field(id.dat_name.as_deref().unwrap_or("")),
-                    id.also.map_or("", |s| s.id)
+                    id.also.map_or("", |s| s.id),
+                    field(&id.serial),
+                    id.region,
                 )
             }
-            None => "-\t\t\t\t\t\t".to_string(),
+            None => "-\t\t\t\t\t\t\t\t".to_string(),
         };
         text.push_str(&format!("{loc}\t{}\t{}\t{rest}\n", k.size, k.modified));
     }
@@ -790,6 +1007,8 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
                 title,
                 dat_name,
                 also,
+                serial,
+                region,
             ] = f[..]
             else {
                 return None;
@@ -798,8 +1017,10 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
                 None
             } else {
                 let id = Id {
-                    crc32: u32::from_str_radix(crc32, 16).ok()?,
-                    sha1: parse_sha1(sha1)?,
+                    crc32: if crc32.is_empty() { None } else { Some(u32::from_str_radix(crc32, 16).ok()?) },
+                    sha1: if sha1.is_empty() { None } else { Some(parse_sha1(sha1)?) },
+                    serial: serial.to_string(),
+                    region: tessera_loader::disc::REGIONS.into_iter().find(|r| *r == region).unwrap_or(""),
                     file_name: file_name.to_string(),
                     header_title: title.to_string(),
                     dat_name: (!dat_name.is_empty()).then(|| dat_name.to_string()),
@@ -859,6 +1080,7 @@ fn known_games(files: Vec<FoundFile>, known: &HashMap<String, Known>) -> Vec<Ent
         Some(k) if k.size == e.size && k.modified == e.modified => apply(e, k),
         _ => true,
     });
+    one_per_set(&mut entries);
     entries.sort_by_cached_key(|e| e.title.to_lowercase());
     entries
 }
@@ -969,7 +1191,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
     "nes", "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
-    "ps4", "psp", "psvita", "psx", "pv1000", "samcoupe", "satellaview", "saturn", "scummvm",
+    "ps4", "psp", "psvita", "pv1000", "samcoupe", "satellaview", "saturn", "scummvm",
     "scv", "sega32x", "segacd", "sfc", "sg1000", "snes", "solarus", "spectravideo", "stv",
     "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
     "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",
@@ -980,7 +1202,9 @@ pub const OTHER_SYSTEMS: &[&str] = &[
 /// An entry for `file` if it looks like a game. A zip counts when it's
 /// directly in a game folder or in a folder named for a system Tessera runs
 /// (`gb`, `Game Boy`); elsewhere it's another system's (an ES-DE `ROMs`
-/// folder holds dozens). What's inside is checked when it's opened.
+/// folder holds dozens). What's inside is checked when it's opened. So is a
+/// file that's a disc image or anything else (`.bin`), in the folder of a
+/// system with discs, if it's larger than a BIOS.
 fn probe(file: FoundFile) -> Option<Entry> {
     if folder_key(&file.folder) == FIRMWARE_FOLDER {
         return None;
@@ -989,6 +1213,7 @@ fn probe(file: FoundFile) -> Option<Entry> {
     let system = match SystemKind::from_file_name(&file.name) {
         // Its folder says which of the systems it plays, until it's read.
         Some(kind) => Some(folder.filter(|s| s.kind == kind).unwrap_or_else(|| kind.main_system())),
+        None if tessera_loader::disc::is_loose(&file.name) => Some(folder.filter(|s| s.kind.uses_discs() && file.size > 512 * 1024)?),
         None if !file.name.to_lowercase().ends_with(".zip") => return None,
         None if folder.is_none() && !file.folder.is_empty() => return None,
         None => folder,
@@ -1005,13 +1230,50 @@ fn probe(file: FoundFile) -> Option<Entry> {
 }
 
 /// A title from a file name: `Tetris (World).gb` → `Tetris`.
-fn file_title(name: &str) -> Option<String> {
-    Some(clean_title(Path::new(name).file_stem()?.to_str()?))
+pub(crate) fn file_title(name: &str) -> Option<String> {
+    Some(clean_title(Path::new(tessera_loader::disc::unpacked_name(name)).file_stem()?.to_str()?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_on_several_discs_shows_once() {
+        let file = |location: &str| FoundFile {
+            name: location.rsplit('/').next().unwrap().into(),
+            folder: "psx".into(),
+            location: location.into(),
+            size: 1,
+            modified: 1,
+        };
+        let titles = |locations: &[&str]| {
+            let mut e = games(locations.iter().map(|l| file(l)).collect());
+            one_per_set(&mut e);
+            let mut t: Vec<String> = e.into_iter().map(|e| format!("{} {}", e.title, e.name)).collect();
+            t.sort();
+            t
+        };
+        assert_eq!(
+            titles(&["/r/psx/FF7 (USA) (Disc 2).chd", "/r/psx/FF7 (USA) (Disc 1).chd", "/r/psx/FF7 (USA) (Disc 3).chd", "/r/psx/Blade (USA).chd"]),
+            ["Blade Blade (USA).chd", "FF7 FF7 (USA) (Disc 1).chd"]
+        );
+        // A playlist hides its discs, beside it or in a folder below.
+        assert_eq!(
+            titles(&["/r/psx/FF7 (USA).m3u", "/r/psx/FF7/FF7 (USA) (Disc 1).chd", "/r/psx/FF7/FF7 (USA) (Disc 2).chd"]),
+            ["FF7 FF7 (USA).m3u"]
+        );
+        // A lone disc keeps its number.
+        assert_eq!(titles(&["/r/psx/Game (Disc 2).chd"]), ["Game (Disc 2) Game (Disc 2).chd"]);
+    }
+
+    #[test]
+    fn a_cue_sheets_file_is_found_beside_it() {
+        assert_eq!(beside("/roms/psx/Game.cue", "Game (Track 1).bin"), "/roms/psx/Game (Track 1).bin");
+        // Android's document URIs: the name encoded as Uri.encode does.
+        let uri = "content://x/tree/primary%3AROMs/document/primary%3AROMs%2Fpsx%2FGame.cue";
+        assert_eq!(beside(uri, "Game (Track 1).bin"), "content://x/tree/primary%3AROMs/document/primary%3AROMs%2Fpsx%2FGame%20(Track%201).bin");
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("tessera-app-{name}-{}", std::process::id()));
@@ -1053,6 +1315,8 @@ mod tests {
     fn titles_lose_tags() {
         assert_eq!(clean_title("Aladdin (U) [S][!]"), "Aladdin");
         assert_eq!(clean_title("libbet"), "libbet");
+        assert_eq!(clean_title("Final Fantasy VII (USA) (Disc 2)"), "Final Fantasy VII (Disc 2)");
+        assert_eq!(clean_title("Discworld (Europe) (En,Fr,De)"), "Discworld");
         assert_eq!(clean_title("[BIOS]"), "[BIOS]");
     }
 
@@ -1180,6 +1444,173 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A PlayStation disc's data track as 2,048-byte sectors: the license,
+    /// the volume descriptor, the root folder and SYSTEM.CNF.
+    fn playstation_track(serial_file: &str) -> Vec<u8> {
+        let mut s = vec![vec![0u8; 2048]; 32];
+        let license = b"          Licensed  by          Sony Computer Entertainment Euro pe   ";
+        s[4][..license.len()].copy_from_slice(license);
+        s[16][..6].copy_from_slice(b"\x01CD001");
+        s[16][158..162].copy_from_slice(&22u32.to_le_bytes());
+        s[16][166..170].copy_from_slice(&2048u32.to_le_bytes());
+        let cnf = format!("BOOT = cdrom:\\{serial_file};1\r\nTCB = 4\r\n");
+        let name = b"SYSTEM.CNF;1";
+        let r = &mut s[22][..46];
+        r[0] = 46;
+        r[2..6].copy_from_slice(&23u32.to_le_bytes());
+        r[10..14].copy_from_slice(&(cnf.len() as u32).to_le_bytes());
+        r[32] = name.len() as u8;
+        r[33..45].copy_from_slice(name);
+        s[23][..cnf.len()].copy_from_slice(cnf.as_bytes());
+        s.concat()
+    }
+
+    /// Folders that count the bytes read from the files they open.
+    struct Sipping(DirFolders, Arc<AtomicUsize>);
+
+    impl GameFolders for Sipping {
+        fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
+            self.0.list(progress)
+        }
+        fn read(&self, _: &str) -> io::Result<Vec<u8>> {
+            panic!("read whole")
+        }
+        fn open(&self, location: &str) -> io::Result<Box<dyn ReadSeek>> {
+            Ok(Box::new(Counted { file: self.0.open(location)?, bytes: self.1.clone() }))
+        }
+        fn changed(&self) -> bool {
+            self.0.changed()
+        }
+        fn folder_count(&self) -> usize {
+            self.0.folder_count()
+        }
+    }
+
+    #[test]
+    fn discs_show_with_their_region_without_being_read_whole() {
+        let dir = temp_dir("discs");
+        let psx = dir.join("roms/psx");
+        std::fs::create_dir_all(&psx).unwrap();
+        // Redump's way: a file for each track, the sheet naming them.
+        std::fs::write(
+            psx.join("Game (Europe).cue"),
+            "FILE \"Game (Europe) (Track 1).bin\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n\
+             FILE \"Game (Europe) (Track 2).bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n",
+        )
+        .unwrap();
+        std::fs::write(psx.join("Game (Europe) (Track 1).bin"), playstation_track("SCES_003.44")).unwrap();
+        // Two seconds of gap and ten of sound.
+        std::fs::write(psx.join("Game (Europe) (Track 2).bin"), vec![1u8; 12 * 75 * 2352]).unwrap();
+        // A sheet whose file isn't there, and a disc that isn't a game's.
+        std::fs::write(psx.join("Lost (USA).cue"), "FILE \"Lost.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n").unwrap();
+        std::fs::write(psx.join("Photos.cue"), "FILE \"Photos.iso\" BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n").unwrap();
+        std::fs::write(psx.join("Photos.iso"), vec![0u8; 40 * 2048]).unwrap();
+
+        let bytes = Arc::new(AtomicUsize::new(0));
+        let folders = Sipping(DirFolders::new(vec![dir.join("roms")]), bytes.clone());
+        let entries = scan(&folders);
+        let found: Vec<_> = entries.iter().map(|e| (e.title.as_str(), e.system_name(), e.region())).collect();
+        // The .bin files aren't games of their own; the sheet that can't be
+        // read stays as listed, for the next scan.
+        assert_eq!(found, [("Game", "PlayStation", "Europe"), ("Lost", "PlayStation", "")]);
+        let id = entries[0].id.as_ref().unwrap();
+        assert_eq!((id.serial.as_str(), id.crc32, id.sha1), ("SCES-00344", None, None));
+        // A few sectors and the sheets, of over 2 MB.
+        assert!(bytes.load(Ordering::Relaxed) < 200_000, "{} bytes read", bytes.load(Ordering::Relaxed));
+
+        // Kept between runs.
+        let cache = Paths::new(&dir.join("config"), &dir.join("data"));
+        run(&folders, Some(&cache), &mut |_, _| true);
+        let known = load_ids(&cache.library_ids);
+        let kept = known.values().find_map(|k| k.game.as_ref()).unwrap();
+        assert_eq!((kept.0.id, &kept.1), ("psx", id));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_files_title_leaves_out_its_tags_and_extensions() {
+        for (name, title) in [
+            ("Tetris (World).gb", "Tetris"),
+            ("Psp Disc [SCUS-94301].pbp", "Psp Disc"),
+            ("Packed Disc (USA).bin.ecm", "Packed Disc"),
+            ("Final Fantasy VII (USA) (Disc 2).chd", "Final Fantasy VII (Disc 2)"),
+        ] {
+            assert_eq!(file_title(name).as_deref(), Some(title));
+        }
+    }
+
+    #[test]
+    fn a_discs_own_files_are_not_games_beside_it() {
+        let shown = |locations: &[&str]| {
+            let file = |l: &&str| FoundFile {
+                name: l.rsplit('/').next().unwrap().into(),
+                folder: l.split('/').nth(2).unwrap().into(),
+                location: l.to_string(),
+                size: if l.contains("scph") { 512 * 1024 } else { 1 << 20 },
+                modified: 1,
+            };
+            let mut names: Vec<String> = games(locations.iter().map(file).collect()).into_iter().map(|e| e.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(shown(&["/r/psx/A.cue", "/r/psx/A.bin", "/r/psx/A (Track 1).bin", "/r/psx/A 2.bin", "/r/psx/A2.bin"]), ["A 2.bin", "A.cue", "A2.bin"]);
+        assert_eq!(shown(&["/r/psx/B.ccd", "/r/psx/B.img", "/r/psx/B.sub", "/r/psx/C.mds", "/r/psx/C.mdf"]), ["B.ccd", "C.mds"]);
+        assert_eq!(shown(&["/r/psx/P.cue", "/r/psx/P.bin.ecm"]), ["P.cue"]);
+        assert_eq!(shown(&["/r/psx/D.ccd", "/r/psx/D.img", "/r/psx/D.cue"]), ["D.cue"]);
+        // On their own: only a disc's first track, and no BIOS.
+        assert_eq!(shown(&["/r/psx/E (Track 1).bin", "/r/psx/E (Track 2).bin", "/r/psx/F/F.iso", "/r/psx/G.bin.ecm", "/r/psx/scph5501.bin"]), ["E (Track 1).bin", "F.iso", "G.bin.ecm"]);
+        // Elsewhere a .bin is anything.
+        assert!(shown(&["/r/gb/H.bin", "/r/stuff/I.iso"]).is_empty());
+    }
+
+    #[test]
+    fn a_loose_image_hides_only_beside_a_sheet_for_its_disc() {
+        let dir = temp_dir("loose");
+        let track = playstation_track("SLUS_005.94");
+        let mut image = track.clone();
+        image.resize(600 * 1024, 0);
+        let sheet = |file: &str| format!("FILE \"{file}\" BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n").into_bytes();
+        let write = |name: &str, data: &[u8]| {
+            let path = dir.join("roms").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        };
+        // Named by the sheet, but not like it.
+        write("psx/a/Game.cue", &sheet("image.bin"));
+        write("psx/a/image.bin", &image);
+        // The game packed in one file, and its translation.
+        let mut beside = |_: &str| -> io::Result<Box<dyn tessera_loader::ReadSeek>> { Ok(Box::new(io::Cursor::new(track.clone()))) };
+        let d = tessera_loader::disc::open("x.cue", Box::new(io::Cursor::new(sheet("x.bin"))), &mut beside).unwrap();
+        let mut packed = Vec::new();
+        tessera_loader::disc::pbp::pack::write("Whole", &mut [d], &mut io::Cursor::new(&mut packed)).unwrap();
+        write("psx/b/Whole.pbp", &packed);
+        write("psx/b/Translated.iso", &image);
+        let mut names: Vec<String> = scan(&DirFolders::new(vec![dir.join("roms")])).into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["Game.cue", "Translated.iso", "Whole.pbp"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn discs_all_named_eboot_show_by_the_title_inside() {
+        use tessera_loader::{ReadSeek, disc};
+        let dir = temp_dir("eboot");
+        let psx = dir.join("roms/psx");
+        let sheet = b"FILE \"x.bin\" BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n".to_vec();
+        for (folder, title, serial) in [("a", "First Game", "SCES_003.44"), ("b", "Second Game", "SLUS_005.94")] {
+            let track = playstation_track(serial);
+            let mut beside = |_: &str| -> io::Result<Box<dyn ReadSeek>> { Ok(Box::new(io::Cursor::new(track.clone()))) };
+            let d = disc::open("x.cue", Box::new(io::Cursor::new(sheet.clone())), &mut beside).unwrap();
+            std::fs::create_dir_all(psx.join(folder)).unwrap();
+            let mut out = std::fs::File::create(psx.join(folder).join("EBOOT.PBP")).unwrap();
+            disc::pbp::pack::write(title, &mut [d], &mut out).unwrap();
+        }
+        let entries = scan(&DirFolders::new(vec![dir.join("roms")]));
+        let found: Vec<_> = entries.iter().map(|e| (e.title.as_str(), e.id.as_ref().unwrap().file_name.as_str())).collect();
+        assert_eq!(found, [("First Game", "First Game [SCES-00344].pbp"), ("Second Game", "Second Game [SLUS-00594].pbp")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn other_systems_are_sorted_keys_and_not_ours() {
         assert!(OTHER_SYSTEMS.windows(2).all(|w| w[0] < w[1]), "sorted, once each");
@@ -1191,10 +1622,10 @@ mod tests {
 
     #[test]
     fn other_systems_folders_are_skipped() {
-        for name in ["nes", "ZX Spectrum", "Sega 32X", "sg-1000", "PSX"] {
+        for name in ["nes", "ZX Spectrum", "Sega 32X", "sg-1000", "PS2"] {
             assert!(skipped_folder(name), "{name}");
         }
-        for name in ["gb", "gbc", "Game Boy", "sgb", "Nintendo", "Homebrew", "roms"] {
+        for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "Nintendo", "Homebrew", "roms"] {
             assert!(!skipped_folder(name), "{name}");
         }
     }
@@ -1287,7 +1718,7 @@ mod tests {
         assert_eq!((names(&sent[1].0), sent[1].1), (want.to_vec(), true));
         let color_id = sent[1].0[0].id.clone().unwrap();
         assert_eq!(color_id.header_title, "COLOR");
-        assert_eq!(color_id.sha1, tessera_loader::sha1(&color));
+        assert_eq!(color_id.sha1, Some(tessera_loader::sha1(&color)));
         // The zip's hashes are its game's, and so is the name saves use.
         let zipped_id = sent[1].0[2].id.clone().unwrap();
         assert_eq!(

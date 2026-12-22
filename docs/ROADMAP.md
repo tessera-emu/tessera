@@ -392,6 +392,54 @@ its BIOS found.
 
 ---
 
+## Portable folders (before the NES)
+
+One layout on every device, the server included, so a handheld's SD card
+moves to another handheld, or a desktop, and everything comes with it:
+games, firmware, saves (decided 2026-12-19). It builds on ES-DE's
+layout (above), as handhelds' cards already hold it:
+
+```
+<root>/                  an SD card's root, a desktop drive, a server's share
+  ROMs/<system id>/      ES-DE's names: gb, gbc, psx, nes, snes, megadrive…
+  BIOS/                  any layout inside: flat, per system, merged collections
+  Tessera/               saves/, states/, screenshots/, per-game settings
+```
+
+ES-DE keeps its own data in an `ES-DE` folder the same way, which is why
+it carries over on a card. What belongs to the device (controls, screen,
+shaders, performance) stays on the device; what belongs to the games goes
+in `Tessera/`.
+
+- [ ] Firmware known by its checksum as well as its name and size: a good
+  file found under any name; a known bad copy (the library's
+  `scph5000.bin`) skipped and named in Settings › Folders; duplicates
+  across merged collections don't matter
+- [ ] Saves, states and screenshots in `<root>/Tessera` when it's there,
+  beside the `ROMs` the game came from; Tessera's own storage otherwise.
+  On desktop, `game_data` follows the same rule
+- [ ] Per-game settings (the system's options, palette, shader, cheats) in
+  `Tessera/` too, so they travel with the saves
+- [ ] Paths kept relative to the root, so a card read at
+  `/storage/4A21-0000`, `E:\` or `/media/…` is the same library, with the
+  same play history and favorites
+- [ ] `ROMs` and `roms`, `BIOS` and `bios` alike, as Linux tells them apart
+- [ ] Android: "All files access", as ES-DE and RetroArch use, so the
+  card's root is read as on desktop. The system's folder picker can't
+  grant a volume's root, so without it `ROMs`, `BIOS` and `Tessera` would
+  each need picking. Google Play limits that permission; Tessera ships
+  from GitHub for now, and the picker stays as the fallback
+- [ ] Moving an existing install: saves and states from Tessera's own
+  storage copied into `Tessera/` once, with nothing overwritten
+- [ ] The home server laid out the same: `library/ROMs`, `library/BIOS`
+  (the merged collection), so its share is a card's image
+
+**Exit criteria:** the Retroid's card, moved to another Android handheld
+and to a desktop, shows the same library with the same saves, states and
+firmware found, with no setup beyond the first grant.
+
+---
+
 ## Multiple screens (before the DS and 3DS)
 
 Today the app is one window: the skin leaves a rectangle for the game and
@@ -428,9 +476,9 @@ Planned 2026-12-11 in three parts, each usable without the next:
 
 **2. Local multiplayer** (several controllers on one device)
 - [x] The core: `System::run_frame_with` takes an `InputState` per player; single-player systems are unchanged (2026-12-16)
-- [ ] `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
+- [x] `SystemInfo` saying how many a system takes (`players`, its controller ports: the PlayStation 2, the Game Boy 1). The pause menu's Player 2 appears for a system with two, as for a linked pair (2026-12-20)
 - [x] Controllers assigned to two players: the second gets the one the first isn't using, changed from the pause menu, where the keyboard can be theirs too. Each has their own buttons and their controller's input profile (2026-12-16)
-- [ ] The same for more than two players, with the first system that takes them
+- [x] The same for more than two players, with the PlayStation's multitaps: up to eight, each past the first with a Player row in the pause menu and their own controller. `run_frame_with` takes an `Option<InputState>` per player, `None` for a place no one plays, and `players` follows the system's settings (2026-12-20)
 - [x] Two Game Boys linked on one device: two cores side by side over an emulated link cable, each with its own player and save (2026-12-16)
 
 **3. Online play**
@@ -460,8 +508,9 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [x] The ES-DE folder layout (above), apart from the extensions systems share
 - [x] `prototypes/` and the old SDL3 + ash frontend code deleted, with CI's `--exclude` lists for them
 - [ ] The default for aspect correction, with the first system whose pixels aren't square
+- [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
-1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md)
+1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md). Playable since 2026-12-20: 70 games checked, the recompiler on x86-64 and ARM64, the GPU renderer up to 9×, and 4× at full speed on the Retroid ([its README](systems/psx/README.md))
 2. **NES** (6502): proves the multi-system library and settings UX
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
 4. **SNES** and **Genesis** (65C816, 68000 + Z80)

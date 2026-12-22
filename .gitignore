@@ -4,6 +4,8 @@
 *.nes
 *.iso
 *.bin
+# The bundled BIOS, OpenBIOS (MIT); every other .bin is a game or firmware.
+!/systems/psx/openbios.bin
 /bios
 .idea/
 .vscode/

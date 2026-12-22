@@ -10,9 +10,10 @@ the PS3 and Xbox 360.
 > saves, save states, rewind and fast-forward, on every licensed cartridge
 > type (clocks, rumble and tilt included), and pass the standard accuracy tests. The Tessera app runs them on
 > desktop and Android: one Slint UI for a controller, touch, mouse or
-> keyboard, with a game library, shaders and skins. Early builds
-> are on the [releases page](https://github.com/tessera-emu/tessera/releases);
-> next is the first of the bigger systems, the PlayStation.
+> keyboard, with a game library, shaders and skins. The PlayStation, the
+> first of the bigger systems, plays too: with a recompiler for x86-64 and
+> ARM64, and 3D drawn on the GPU at up to 9× its resolution. Early builds
+> are on the [releases page](https://github.com/tessera-emu/tessera/releases).
 > See the [roadmap](docs/ROADMAP.md).
 
 ![Tessera's Systems screen: the Game Boy and Game Boy Color, with the Home, Systems and All games bar along the top](docs/images/ui/02-systems.png)
@@ -29,19 +30,20 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 
 | Path                  | Purpose |
 |-----------------------|---------|
-| `crates/core`         | Platform-agnostic core: `System` trait, cycle scheduler, `Bus`, save states, input, framebuffer |
+| `crates/core`         | Platform-agnostic core: `System` trait, cycle scheduler, `Bus`, save states, input, framebuffer, the `Disc` trait |
 | `crates/platform`     | Traits frontends implement: video, audio, input, storage |
-| `crates/cpu`          | CPU front ends shared across systems (SM83 started; MIPS, PPC, ARM… planned) |
-| `crates/jit`          | Shared IR + Cranelift recompiler (placeholder) |
+| `crates/cpu`          | CPU front ends shared across systems: SM83 (Game Boy) and MIPS R3000A (PlayStation); PPC, ARM… planned |
+| `crates/jit`          | Shared IR and recompiler: executable memory, dynasm-rs for x86-64 and ARM64; the PlayStation's MIPS so far |
 | `crates/gpu`          | The GPU device Tessera owns (`ash` + wgpu), shared with Slint and, later, raw Vulkan renderers |
-| `crates/loader`       | Opens game files (plain or `.zip`), identifies the system, builds it. `--example headless` runs a game without a window |
+| `crates/loader`       | Opens game files (plain, `.zip`, or discs, `.chd`, `.cue`/`.bin`, `.pbp` and others, read a sector at a time), identifies the system, builds it. `--example headless` runs a game without a window; `--example discs` says what's on disc images |
 | `crates/session`      | Everything around a running game, shared by all frontends: config, input mapping, pacing, audio sync, saves, states, rewind, firmware search |
 | `systems/gb`          | Game Boy |
+| `systems/psx`         | PlayStation, with its software GPU and the wgpu renderer for higher resolutions |
 | `crates/app`          | The Tessera app: library, menus and skins on Slint, shared by the shells (Phase 3, in progress) |
 | `frontends/desktop`   | Windows / Linux / macOS shell for `crates/app` (Slint winit backend) |
 | `frontends/android`   | Android shell for `crates/app` (Slint on `android-activity`); `build-apk.ps1` builds the APK |
 
-**Rule:** `core`, `cpu`, `jit` and `systems/*` never touch the OS. Everything
+**Rule:** `core`, `cpu` and `systems/*` never touch the OS; `jit` only for executable memory. Everything
 platform-specific lives in `platform` implementations inside a frontend.
 
 The docs are listed in [docs/README.md](docs/README.md), with the standard new
@@ -65,6 +67,8 @@ Test ROMs (Blargg's, Mooneye's and the acid2 tests) are not included.
 `tools/fetch-gb-test-roms.sh` downloads them into `test-roms/gb/`; then run
 `cargo test --release -p tessera-gb --test test_roms -- --nocapture`. See
 [docs/systems/gb/test-roms.md](docs/systems/gb/test-roms.md) for the results.
+The PlayStation's are fetched by `tools/fetch-psx-test-roms.sh`; see
+[docs/systems/psx/test-roms.md](docs/systems/psx/test-roms.md).
 
 How to use it (keys, touch controls, folders, firmware, the config file) is in
 [Using Tessera](docs/guide/using-tessera.md).

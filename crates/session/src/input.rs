@@ -28,6 +28,7 @@ pub enum Action {
     R3,
     Start,
     Select,
+    Analog,
     // Hotkeys
     Pause,
     FrameAdvance,
@@ -50,7 +51,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 30] = [
+    pub const ALL: [Action; 31] = [
         Action::Up,
         Action::Down,
         Action::Left,
@@ -67,6 +68,7 @@ impl Action {
         Action::R3,
         Action::Start,
         Action::Select,
+        Action::Analog,
         Action::Pause,
         Action::FrameAdvance,
         Action::Reset,
@@ -102,6 +104,7 @@ impl Action {
             Action::R3 => "r3",
             Action::Start => "start",
             Action::Select => "select",
+            Action::Analog => "analog",
             Action::Pause => "pause",
             Action::FrameAdvance => "frame_advance",
             Action::Reset => "reset",
@@ -142,6 +145,7 @@ impl Action {
             Action::R3 => Button::R3,
             Action::Start => Button::Start,
             Action::Select => Button::Select,
+            Action::Analog => Button::Analog,
             _ => return None,
         })
     }
@@ -163,12 +167,15 @@ pub fn default_bindings() -> BTreeMap<String, Vec<String>> {
         (Action::North, &["Key:S", "Pad:North"]),
         (Action::L1, &["Key:Q", "Pad:LeftShoulder"]),
         (Action::R1, &["Key:W", "Pad:RightShoulder"]),
-        (Action::L2, &["Key:1"]),
-        (Action::R2, &["Key:2"]),
+        // The triggers are L2 and R2 where a system has them, else rewind
+        // and fast-forward (`game_buttons_first`).
+        (Action::L2, &["Key:1", "Pad:LeftTrigger"]),
+        (Action::R2, &["Key:2", "Pad:RightTrigger"]),
         (Action::L3, &["Pad:LeftStick"]),
         (Action::R3, &["Pad:RightStick"]),
         (Action::Start, &["Key:Return", "Pad:Start"]),
         (Action::Select, &["Key:Right Shift", "Pad:Back"]),
+        (Action::Analog, &["Key:3", "Pad:Back+Pad:LeftStick"]),
         (Action::Pause, &["Key:P"]),
         (Action::FrameAdvance, &["Key:."]),
         (Action::Reset, &["Key:F2"]),
@@ -181,12 +188,38 @@ pub fn default_bindings() -> BTreeMap<String, Vec<String>> {
         (Action::Screenshot, &["Key:F12", "Pad:Back+Pad:West"]),
         (Action::FastForward, &["Key:Tab", "Pad:RightTrigger"]),
         (Action::FastForwardToggle, &["Key:`", "Pad:Back+Pad:RightTrigger"]),
-        (Action::Rewind, &["Key:Backspace", "Pad:LeftTrigger"]),
+        (Action::Rewind, &["Key:Backspace", "Pad:LeftTrigger", "Pad:Back+Pad:LeftTrigger"]),
         (Action::Quit, &["Key:Escape", "Pad:Guide", "Pad:Start+Pad:Back"]),
         (Action::ShowFps, &["Key:F3", "Pad:Back+Pad:North"]),
         (Action::Fullscreen, &["Key:F11"]),
     ];
     table.iter().map(|(a, codes)| (a.name().to_string(), codes.iter().map(|c| c.to_string()).collect())).collect()
+}
+
+/// The rewind binding before Select + LT was added, which an old config
+/// still has.
+pub const OLD_REWIND: [&str; 2] = ["Key:Backspace", "Pad:LeftTrigger"];
+
+/// Bindings for a system with `buttons`: a key or button bound to one of
+/// them and also to a hotkey is the game's, so a system with L2 and R2
+/// gets the triggers, which rewind and fast-forward elsewhere. Combos stay
+/// hotkeys.
+pub fn game_buttons_first(
+    mut bindings: BTreeMap<String, Vec<String>>,
+    buttons: &[(Button, &str)],
+) -> BTreeMap<String, Vec<String>> {
+    let game: HashSet<String> = Action::ALL
+        .into_iter()
+        .filter(|a| a.button().is_some_and(|b| buttons.iter().any(|(x, _)| *x == b)))
+        .flat_map(|a| bindings.get(a.name()).cloned().unwrap_or_default())
+        .filter(|c| !c.contains('+'))
+        .collect();
+    for action in Action::ALL.into_iter().filter(|a| a.is_hotkey()) {
+        if let Some(codes) = bindings.get_mut(action.name()) {
+            codes.retain(|c| !game.contains(c));
+        }
+    }
+    bindings
 }
 
 /// A hotkey edge: pressed or released this update.
@@ -315,6 +348,20 @@ mod tests {
         assert!(ev.is_empty());
         let (_, ev) = m.update(["Pad:Back"]);
         assert_eq!(ev, [HotkeyEvent { action: Action::ShowFps, pressed: false }]);
+    }
+
+    #[test]
+    fn a_system_with_l2_and_r2_gets_the_triggers() {
+        let ps1 = [(Button::L2, "L2"), (Button::R2, "R2")];
+        let mut m = InputMapper::new(&game_buttons_first(default_bindings(), &ps1));
+        let (s, ev) = m.update(["Pad:LeftTrigger"]);
+        assert!(s.is_pressed(Button::L2) && ev.is_empty());
+        let (_, ev) = m.update(["Pad:Back", "Pad:LeftTrigger"]);
+        assert_eq!(ev, [HotkeyEvent { action: Action::Rewind, pressed: true }]);
+        // Without them, the trigger rewinds.
+        let mut m = InputMapper::new(&game_buttons_first(default_bindings(), &[(Button::South, "A")]));
+        let (_, ev) = m.update(["Pad:LeftTrigger"]);
+        assert_eq!(ev, [HotkeyEvent { action: Action::Rewind, pressed: true }]);
     }
 
     #[test]

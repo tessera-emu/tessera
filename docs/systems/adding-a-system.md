@@ -22,8 +22,9 @@ The Game Boy (`systems/gb`) is the worked example throughout.
   app doesn't have yet. If it does, raise it before building around it:
   - two screens or a touch screen ([Multiple screens](../ROADMAP.md#multiple-screens-before-the-ds-and-3ds))
   - more than one player ([Multiple users and players](../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5))
-  - discs (`.cue`, `.chd`, `.m3u` for disc changes); the loader reads plain
-    files and zips today
+  - discs: the loader reads `.cue`/`.bin`, `.chd`, `.pbp` and other disc
+    images a sector at a time (`crates/loader/src/disc`), and a game's other
+    discs from an `.m3u` or their `(Disc N)` names (`System::discs`, `change_disc`)
   - a keyboard, a light gun, a mouse or a paddle
   - 3D drawn on the GPU ([the heavy-systems research](../research/heavy-systems.md))
 - [ ] **A plan:** for a core that takes more than a pull request or two,
@@ -156,6 +157,12 @@ These are the few places that list systems. Most are one line each.
     as many Game Boy games are for the Game Boy Color.
   - `load`: build the system from the game. Where its header has no title
     (the NES's), leave it empty and the file's name is used.
+  - **A disc system:** `uses_discs`, and the disc formats from
+    `disc::DISC_EXTENSIONS`. Its games aren't hashed: `identify_file` opens
+    the disc and reads only what tells the game apart, as
+    `disc::playstation` reads the PlayStation's serial and region. Until the
+    core runs, `is_playable` is false: its games show in the library, and
+    starting one says it can't be played yet.
 - [ ] **`crates/app/src/library.rs`:** its folder names taken out of
   `OTHER_SYSTEMS`, the folders the library skips. A test checks the two
   lists don't overlap.
@@ -231,11 +238,11 @@ the Library skin:
   - **Save states:** run, save a state, run on and note the frame and sound;
     load the state, run the same frames again, and get the same frame and
     sound.
-  - **Rewind:** the same, through rewind.
-  - **Recordings:**
+  - **Rewind** and **recordings:**
     `cargo run --release -p tessera-session --example replay -- <games>`
     records random play of each game and compares two playbacks, frame by
-    frame. If the system has a clock that catches up when a state loads,
+    frame; then it rewinds about two seconds and plays the same buttons on
+    from there, comparing memory frame by frame. If the system has a clock that catches up when a state loads,
     implement `load_state_as_saved` too, which must not.
 - [ ] **Headless run:**
   `cargo run --release -p tessera-loader --example headless -- <game> 3000`

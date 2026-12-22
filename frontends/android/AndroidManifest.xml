@@ -10,6 +10,8 @@
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <!-- Settings › Get shaders downloads presets from libretro/slang-shaders. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Rumble, on the device's motor when the controllers have none. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:label="Tessera"

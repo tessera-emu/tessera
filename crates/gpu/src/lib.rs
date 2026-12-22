@@ -10,6 +10,14 @@
 
 mod device;
 
-pub use device::GpuDevice;
+pub use device::{GpuDevice, native_device};
+pub use spin_on::spin_on;
 /// The wgpu version shared with Slint (`slint::wgpu_30`).
 pub use wgpu;
+
+/// Draws a system's picture on the GPU: what its frames left
+/// (`tessera_core::System::hardware_video`), drawn, and the picture to
+/// show, with its size.
+pub trait HardwareRenderer {
+    fn render(&mut self, work: &mut dyn std::any::Any) -> Option<(&wgpu::Texture, (u32, u32))>;
+}

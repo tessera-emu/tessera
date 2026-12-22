@@ -1,4 +1,5 @@
-//! Run a game with no window or audio, for debugging and benchmarking.
+//! Run a game (a cartridge, or a disc a sector at a time) with no window or
+//! audio, for debugging and benchmarking.
 //!
 //!     cargo run --release -p tessera-loader --example headless -- <file> [frames]
 //!         [--png out.png] [--wav out.wav] [--bios file]... [--setting key=value]...
@@ -93,7 +94,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = path.ok_or("usage: headless <file> [frames] [--png out.png] [--wav out.wav] [--press button@frame]")?;
 
     let name = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
-    let game = load(&name, std::fs::read(&path)?)?;
+    let game = if tessera_loader::disc::is_disc(&name) {
+        // A disc is read a sector at a time; a cue sheet's files beside it.
+        let open = |p: &std::path::Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
+            Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
+        };
+        let dir = std::path::Path::new(&path).parent().unwrap_or(std::path::Path::new("")).to_path_buf();
+        let mut beside = |n: &str| open(&dir.join(n));
+        tessera_loader::load_disc(&name, open(std::path::Path::new(&path))?, &mut beside)?
+    } else {
+        load(&name, std::fs::read(&path)?)?
+    };
     println!("file: {} ({} bytes)", game.file.name, game.file.data.len());
     let mut system = game.system;
     let info = system.info();
@@ -129,6 +140,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let secs = start.elapsed().as_secs_f64();
     println!("{frames} frames in {secs:.3}s = {:.0} fps ({:.1}x real time)", frames as f64 / secs, frames as f64 / secs / info.frame_rate);
+    if let Some(pictures) = system.game_frames() {
+        println!("the game showed {pictures} new pictures ({:.1} a second)", pictures as f64 * info.frame_rate / frames as f64);
+    }
     for line in system.diagnostics() {
         println!("{line}");
     }

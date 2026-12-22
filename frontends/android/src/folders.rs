@@ -12,7 +12,7 @@ use jni::objects::{JObject, JString, JValue};
 use jni::{Env, JavaVM, jni_sig, jni_str};
 use slint::android::AndroidApp;
 use tessera_app::save_transfer::{SaveFile, SaveFolder, SaveFolderPicker};
-use tessera_app::{FoundFile, GameFolders};
+use tessera_app::{FoundFile, GameFolders, ReadSeek};
 
 pub struct SafFolders {
     app: AndroidApp,
@@ -41,6 +41,31 @@ impl SafFolders {
             env.call_method(activity, jni_str!("foldersVersion"), jni_sig!("()I"), &[])?
                 .i()
         })
+    }
+
+    /// The document at `location`, opened to read.
+    fn file(&self, location: &str) -> io::Result<File> {
+        let fd = self
+            .with_activity("openFile", |env, activity| {
+                let uri = env.new_string(location)?;
+                env.call_method(
+                    activity,
+                    jni_str!("openFile"),
+                    jni_sig!("(Ljava/lang/String;)I"),
+                    &[JValue::Object(&uri)],
+                )?
+                .i()
+            })
+            .unwrap_or(-1);
+        if fd < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the document can't be opened",
+            ));
+        }
+        // Safety: `openFile` hands over a detached descriptor that nothing
+        // else owns.
+        Ok(unsafe { File::from_raw_fd(fd) })
     }
 }
 
@@ -83,30 +108,13 @@ impl GameFolders for SafFolders {
     }
 
     fn read(&self, location: &str) -> io::Result<Vec<u8>> {
-        let fd = self
-            .with_activity("openFile", |env, activity| {
-                let uri = env.new_string(location)?;
-                env.call_method(
-                    activity,
-                    jni_str!("openFile"),
-                    jni_sig!("(Ljava/lang/String;)I"),
-                    &[JValue::Object(&uri)],
-                )?
-                .i()
-            })
-            .unwrap_or(-1);
-        if fd < 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "the document can't be opened",
-            ));
-        }
-        // Safety: `openFile` hands over a detached descriptor that nothing
-        // else owns.
-        let mut file = unsafe { File::from_raw_fd(fd) };
         let mut data = Vec::new();
-        file.read_to_end(&mut data)?;
+        self.file(location)?.read_to_end(&mut data)?;
         Ok(data)
+    }
+
+    fn open(&self, location: &str) -> io::Result<Box<dyn ReadSeek>> {
+        Ok(Box::new(io::BufReader::new(self.file(location)?)))
     }
 
     fn changed(&self) -> bool {

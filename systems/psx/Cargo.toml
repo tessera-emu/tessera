@@ -1,0 +1,17 @@
+[package]
+name = "tessera-psx"
+description = "Sony PlayStation system (not yet playable)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tessera-core.workspace = true
+tessera-cpu.workspace = true
+tessera-jit.workspace = true
+tessera-gpu.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+png.workspace = true

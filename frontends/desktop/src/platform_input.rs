@@ -150,9 +150,10 @@ impl InputSource for DesktopInput {
         let mut keys = self.keys.borrow_mut();
         let pressed = std::mem::take(&mut keys.pressed);
         let dropped = std::mem::take(&mut keys.dropped);
-        let mut touches: Vec<(f32, f32)> = keys.touches.values().copied().collect();
+        let mut touches: Vec<(u64, f32, f32)> = keys.touches.iter().map(|(&id, &(x, y))| (id, x, y)).collect();
         if keys.mouse_down {
-            touches.push(keys.cursor);
+            // The mouse as a finger, with an id no touch has.
+            touches.push((u64::MAX, keys.cursor.0, keys.cursor.1));
         }
         let touch_began = std::mem::take(&mut keys.touch_began);
         let key_codes: BTreeSet<String> = keys.held.values().cloned().chain(pressed).collect();
