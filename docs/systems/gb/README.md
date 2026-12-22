@@ -12,6 +12,7 @@ It's Tessera's first system, and the example for the ones after it.
 | **Firmware** | Optional; the files are below |
 | **Players** | One, or two with a link cable on one device |
 
+For players: [Game Boy](../../guide/game-boy.md).
 Also here: [test ROMs](test-roms.md), [saves](saves.md),
 [compatibility](compatibility.md).
 

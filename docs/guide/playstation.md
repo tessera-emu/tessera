@@ -1,9 +1,47 @@
-# Playing PlayStation games
+# PlayStation
 
-What's particular to the PlayStation: BIOS files, a sharper picture, the
-analog sticks, and games on several discs. What the core does and doesn't do
-is in [its own page](../systems/psx/README.md), with
-[the games checked](../systems/psx/compatibility.md).
+What Tessera does with games for the first PlayStation, how accurate it is,
+and how to set it up.
+
+| | |
+|---|---|
+| **Plays** | PlayStation games from the USA, Japan and Europe |
+| **Files** | `.chd`, `.cue` with its `.bin`, `.pbp` and [others](../systems/psx/README.md), not zipped |
+| **BIOS** | [Not needed](#bios) |
+| **Players** | Two, or up to eight with the multitap |
+| **Games checked** | [70, with no known issues](../systems/psx/compatibility.md) |
+| **Accuracy tests** | [The processor's all pass, and 10 of 11 for the picture](#accuracy) |
+
+## Features
+
+- **Sharper 3D:** up to 9 times the console's resolution, enough for 4K.
+- **Steady polygons (PGXP),** without the shaking and bending the console
+  had.
+- **Fast:** games are recompiled for your device's processor. A Retroid
+  Pocket 5 plays at full speed at 4 times the resolution.
+- **The DualShock,** with both sticks and rumble, and drawn on a touch
+  screen.
+- **A memory card for each game,** which moves to and from RetroArch.
+- **Games on several discs** as one game in the library.
+- **Up to eight players** with Sony's multitap.
+- With everything Tessera does for every system: save states, rewind,
+  fast-forward, cheats, shaders and [more](getting-started.md).
+
+## Accuracy
+
+Emulator authors share test programs that check details of the hardware no
+game would show plainly. Tessera's results:
+
+| Tests | What they check | Result |
+|---|---|---|
+| R3000A single-step | The processor: 1,000 cases for each of 55 instructions, against another emulator's results | 55,000 of 55,000 pass |
+| ps1-tests, picture | Drawing, against pictures from a real console | 10 of 11 match in every pixel; `lines` is 64 pixels off |
+| ps1-tests, timing | Memory, timers, and how fast it draws | Most match; a few are [slightly off](../systems/psx/test-roms.md#ps1-tests) |
+| Starting a real BIOS | 17 versions of Sony's, and OpenBIOS | All start |
+
+The first two were last run on 2026-12-22, the others on 2026-12-18 and
+2026-12-19. The [full results](../systems/psx/test-roms.md) list every
+difference, and how to run them yourself.
 
 ## BIOS
 
@@ -55,3 +93,9 @@ leave out. Put it beside the disc with the same name:
 
 Turn on **Multitap** in the PlayStation's settings, in port 1 for most
 games, then give each player a controller in the pause menu.
+
+## Not there yet
+
+- Zipped discs, and `.cue` files whose music is `.mp3`, `.flac` or `.ogg`.
+- Pressing a stick in (L3 and R3) on the on-screen gamepad.
+- [The rest](../systems/psx/README.md#known-gaps).

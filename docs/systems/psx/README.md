@@ -13,6 +13,7 @@ Android, with a recompiler and a GPU renderer up to 9×. Playable since
 | **Firmware** | Optional: without a BIOS, the bundled OpenBIOS runs games; the files are below |
 | **Players** | Two, a pad in each port; up to eight with the `multitap` setting |
 
+For players: [PlayStation](../../guide/playstation.md).
 Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md),
 [compatibility](compatibility.md).
 

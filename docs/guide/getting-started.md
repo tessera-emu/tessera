@@ -14,8 +14,8 @@ are:
 
 | System | Files |
 |---|---|
-| Game Boy, Game Boy Color | `.gb`, `.gbc`, `.sgb`, zipped or not |
-| PlayStation | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
+| [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, zipped or not |
+| [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 
 Folders for each system, named as [ES-DE](https://es-de.org) names them
 (`gb`, `gbc`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`

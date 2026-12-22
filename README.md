@@ -40,16 +40,15 @@ is included.</sub>
 
 | System | Status | |
 |---|---|---|
-| Game Boy, Game Boy Color | Playable: every licensed cartridge type | [Games checked](docs/systems/gb/compatibility.md) |
-| PlayStation | Playable | [Games checked](docs/systems/psx/compatibility.md) |
+| [Game Boy, Game Boy Color](docs/guide/game-boy.md) | Playable: passes every accuracy test it runs | [80 games checked](docs/systems/gb/compatibility.md) |
+| [PlayStation](docs/guide/playstation.md) | Playable: 3D at up to 9× the resolution | [70 games checked](docs/systems/psx/compatibility.md) |
 
 The aim is the consoles from the 8-bit era up to the PS3 and Xbox 360: see
 the [roadmap](docs/ROADMAP.md).
 
 ## Help
 
-- [Controls](docs/guide/controls.md), [saves](docs/guide/saves.md),
-  [PlayStation games](docs/guide/playstation.md) and
+- [Controls](docs/guide/controls.md), [saves](docs/guide/saves.md) and
   [troubleshooting](docs/guide/troubleshooting.md)
 - [Report a problem](https://github.com/tessera-emu/tessera/issues)
 

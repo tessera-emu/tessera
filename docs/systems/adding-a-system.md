@@ -183,10 +183,13 @@ These are the few places that list systems. Most are one line each.
   - its folder, `docs/systems/<id>/`, copied from
     [the templates](_template/): a README, and the others as they apply.
     [The Game Boy's](gb/README.md) is the example
-  - that README in [the docs' contents](../README.md#contents)
+  - its page for players, `docs/guide/<system>.md`, like
+    [the Game Boy's](../guide/game-boy.md)
+  - both in [the docs' contents](../README.md#contents)
   - the Tessera column in [the systems list](README.md)
   - its roadmap section, ticked
-  - the README's status line and layout table
+  - the README's table of what it plays, and the layout table in
+    [Building](../development/building.md)
 
 ## What it gets without more work
 
