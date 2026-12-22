@@ -620,6 +620,9 @@ struct State {
     tv_tab_clicked: Option<usize>,
     /// Where the caret is: `ROW_CONTENT`, `ROW_TABS` or `ROW_BAR`.
     nav_row: u8,
+    /// Which of the bar's icons the caret is on, in `ROW_BAR`: `ICON_SEARCH`,
+    /// `ICON_SETTINGS`, `ICON_PLAYER`, or 0 on its tabs.
+    nav_icon: u8,
     /// The search screen's scope button was tapped.
     search_scope_clicked: bool,
     /// The search screen: the on-screen key in focus, a tapped key, and the
@@ -913,6 +916,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         tv_clicked: None,
         tv_tab_clicked: None,
         nav_row: ROW_CONTENT,
+        nav_icon: 0,
         search_scope_clicked: false,
         search_key: 0,
         search_result: None,
@@ -1499,6 +1503,7 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
     st.touch_looks.clear();
     st.touch_laid_out_for = None;
     st.fps_since = None;
+    set_nav_row(st, ui, ROW_CONTENT);
     // A skin whose home is the library never shows the systems.
     if st.screen == Screen::Systems && library_home(ui) {
         open_all_games(st, ui);
@@ -2106,7 +2111,8 @@ fn library_input(
         && !library_home(ui)
     {
         // Back one step: a system's games to the systems, every game to
-        // Home.
+        // Home. In the bar, the caret goes with the tab.
+        set_nav_icon(st, ui, 0);
         if st.browse.system.is_none() {
             show_tv_home_screen(st, ui);
         } else {
@@ -2131,10 +2137,7 @@ fn library_input(
     let mut events = std::mem::take(&mut st.library_events);
     let mut jump = None;
     if fresh("Pad:Back") || fresh("Key:V") {
-        events.push(LibraryEvent::View(match st.config.general.library_view {
-            LibraryView::Grid => LibraryView::List,
-            LibraryView::List => LibraryView::Grid,
-        }));
+        events.push(LibraryEvent::View(other_view(st)));
     }
     // F steps to the next filter, Shift+F back to the one before. The
     // filters are a tab row (Up from the top of the games), the bumpers step
@@ -2165,8 +2168,15 @@ fn library_input(
     let mut refresh = false;
     let mut open = None;
     let columns = skin::get_number(ui, "columns").max(1.0) as usize;
+    let own = own_library(ui);
     for a in actions {
-        if !st.browse.searching {
+        if let Some(own) = own.as_ref().filter(|_| !st.browse.searching) {
+            match own_library_input(st, ui, own, *a, columns, &mut events) {
+                Some(true) => return None,
+                Some(false) => continue,
+                None => {}
+            }
+        } else if !st.browse.searching {
             match tv_bar(st, ui, *a, true) {
                 Some(true) => return None,
                 Some(false) => continue,
@@ -3502,9 +3512,185 @@ const ROW_CONTENT: u8 = 0;
 const ROW_TABS: u8 = 1;
 const ROW_BAR: u8 = 2;
 
+/// The icons at the end of the bar, after All games. The skin's `nav-icon`.
+const ICON_SEARCH: u8 = 1;
+const ICON_SETTINGS: u8 = 2;
+const ICON_PLAYER: u8 = 3;
+
+/// Put the caret in `row`: in the bar, on its tab.
 fn set_nav_row(st: &mut State, ui: &ComponentInstance, row: u8) {
     st.nav_row = row;
     skin::set_if_changed(ui, "nav-row", Value::Number(row as f64));
+    set_nav_icon(st, ui, 0);
+}
+
+fn set_nav_icon(st: &mut State, ui: &ComponentInstance, icon: u8) {
+    st.nav_icon = icon;
+    if has_nav_icon(ui) {
+        skin::set_if_changed(ui, "nav-icon", Value::Number(icon as f64));
+    }
+}
+
+/// Whether the skin draws the caret on the bar's icons.
+fn has_nav_icon(ui: &ComponentInstance) -> bool {
+    ui.get_property("nav-icon").is_ok()
+}
+
+/// How many of the bar's icons the caret can go to: the player's is there
+/// with more than one player. None in a skin that wouldn't show the caret
+/// on them, or whose home is the library (it has no bar).
+fn bar_icons(st: &State, ui: &ComponentInstance) -> u8 {
+    if !has_nav_icon(ui) || library_home(ui) || !has_settings(ui) {
+        0
+    } else if players::can_switch(st, ui) {
+        ICON_PLAYER
+    } else {
+        ICON_SETTINGS
+    }
+}
+
+/// The library of a skin whose home it is (the Library skin), as the caret
+/// moves in it: its filters, beside the games or over them, and a row of
+/// buttons at the top.
+struct OwnLibrary {
+    /// The filters are a column left of the games with Settings under them
+    /// (the skin's `nav-side`), not a row over them.
+    side: bool,
+    /// The buttons of the top row, left to right (the skin's `nav-bar`).
+    bar: Vec<String>,
+}
+
+/// `None` in a skin that has Tessera's bar, or doesn't say what it has.
+fn own_library(ui: &ComponentInstance) -> Option<OwnLibrary> {
+    if !library_home(ui) || !has_nav_icon(ui) {
+        return None;
+    }
+    let bar = skin::get_strings(ui, "nav-bar");
+    let side = matches!(ui.get_property("nav-side"), Ok(Value::Bool(true)));
+    (!bar.is_empty()).then_some(OwnLibrary { side, bar })
+}
+
+/// The caret in an [`OwnLibrary`]: its row; in the top row the button it's
+/// on, from 1, and in the side column 1 on Settings (else 0); and the filter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LibraryCaret {
+    row: u8,
+    icon: u8,
+    filter: usize,
+}
+
+impl OwnLibrary {
+    /// Where `a` takes the caret, with `filters` filters. `edge` is whether
+    /// the selected game is in the first column and in the first row. `None`
+    /// when `a` isn't a move between or in the rows: it's the games' or
+    /// opens something.
+    fn step(&self, c: LibraryCaret, filters: usize, edge: (bool, bool), a: NavAction) -> Option<LibraryCaret> {
+        let to = |row, icon| Some(LibraryCaret { row, icon, ..c });
+        let filter = |filter| Some(LibraryCaret { icon: 0, filter, ..c });
+        let last = filters.saturating_sub(1);
+        match (c.row, a) {
+            (ROW_CONTENT, NavAction::Left) if self.side && edge.0 => to(ROW_TABS, 0),
+            (ROW_CONTENT, NavAction::Up) if edge.1 => {
+                if self.side { to(ROW_BAR, 1) } else { to(ROW_TABS, 0) }
+            }
+            (ROW_CONTENT, _) => None,
+            (_, NavAction::Back) => to(ROW_CONTENT, 0),
+            (ROW_TABS, NavAction::Up) if self.side && c.icon != 0 => to(ROW_TABS, 0),
+            (ROW_TABS, NavAction::Up) if self.side => filter(c.filter.saturating_sub(1)),
+            (ROW_TABS, NavAction::Down) if self.side && (c.icon != 0 || c.filter >= last) => to(ROW_TABS, 1),
+            (ROW_TABS, NavAction::Down) if self.side => filter(c.filter + 1),
+            (ROW_TABS, NavAction::Left) if self.side => Some(c),
+            (ROW_TABS, NavAction::Right) if self.side => to(ROW_CONTENT, 0),
+            (ROW_TABS, NavAction::Left) => filter(c.filter.saturating_sub(1)),
+            (ROW_TABS, NavAction::Right) => filter((c.filter + 1).min(last)),
+            (ROW_TABS, NavAction::Up) => to(ROW_BAR, 1),
+            (ROW_TABS, NavAction::Down) => to(ROW_CONTENT, 0),
+            (ROW_BAR, NavAction::Left) if c.icon <= 1 && self.side => to(ROW_TABS, 0),
+            (ROW_BAR, NavAction::Left) => to(ROW_BAR, c.icon.saturating_sub(1).max(1)),
+            (ROW_BAR, NavAction::Right) => to(ROW_BAR, (c.icon + 1).min(self.bar.len() as u8)),
+            (ROW_BAR, NavAction::Down) if self.side => to(ROW_CONTENT, 0),
+            (ROW_BAR, NavAction::Down) => to(ROW_TABS, 0),
+            (ROW_BAR, NavAction::Up) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+/// What an [`OwnLibrary`] does with `a`: the bumpers step its filters from
+/// anywhere, the arrows move the caret, and A opens what it's on.
+/// `Some(true)` when the screen changed, `Some(false)` when it took `a`,
+/// `None` when it's the games'.
+fn own_library_input(
+    st: &mut State,
+    ui: &ComponentInstance,
+    own: &OwnLibrary,
+    a: NavAction,
+    columns: usize,
+    events: &mut Vec<LibraryEvent>,
+) -> Option<bool> {
+    match a {
+        NavAction::PrevPage => {
+            events.push(LibraryEvent::System(st.browse.prev_filter()));
+            return Some(false);
+        }
+        NavAction::NextPage => {
+            events.push(LibraryEvent::System(st.browse.next_filter()));
+            return Some(false);
+        }
+        _ => {}
+    }
+    let at = LibraryCaret { row: st.nav_row, icon: st.nav_icon, filter: st.browse.filter };
+    let edge = (st.selected.is_multiple_of(columns), st.selected < columns);
+    if let Some(to) = own.step(at, st.browse.filters.len(), edge, a) {
+        if to.row != at.row {
+            set_nav_row(st, ui, to.row);
+        }
+        set_nav_icon(st, ui, to.icon);
+        if to.filter != at.filter {
+            events.push(LibraryEvent::System(to.filter));
+        }
+        return Some(false);
+    }
+    if a != NavAction::Accept || at.row == ROW_CONTENT {
+        return None;
+    }
+    // On a filter, A goes to its games.
+    let button = match (at.row, at.icon) {
+        (ROW_TABS, 0) => "",
+        (ROW_TABS, _) => "settings",
+        (_, i) => own.bar.get((i as usize).saturating_sub(1)).map_or("", String::as_str),
+    };
+    match button {
+        "search" => events.push(LibraryEvent::Search),
+        "view" => events.push(LibraryEvent::View(other_view(st))),
+        "open-file" => events.push(LibraryEvent::OpenFile),
+        "settings" if has_settings(ui) => {
+            open_settings(st, ui, Screen::Library);
+            return Some(true);
+        }
+        _ => set_nav_row(st, ui, ROW_CONTENT),
+    }
+    Some(false)
+}
+
+/// The library view that isn't on.
+fn other_view(st: &State) -> LibraryView {
+    match st.config.general.library_view {
+        LibraryView::Grid => LibraryView::List,
+        LibraryView::List => LibraryView::Grid,
+    }
+}
+
+/// Where Left or Right goes in the bar from tab `tab`, or from icon `icon`
+/// if that isn't 0: along the three tabs, then the `icons` after them. It
+/// stops at both ends.
+fn bar_step(tab: usize, icon: u8, icons: u8, right: bool) -> (usize, u8) {
+    match (right, icon) {
+        (true, 0) if tab < 2 => (tab + 1, 0),
+        (true, _) => (tab, (icon + 1).min(icons)),
+        (false, 0) => (tab.saturating_sub(1), 0),
+        (false, _) => (tab, icon - 1),
+    }
 }
 
 /// The TV bar's tab the screen is under: Home, Systems (a system's games
@@ -3541,9 +3727,10 @@ fn tv_tab_clicked(st: &mut State, ui: &ComponentInstance) -> bool {
 
 /// What the TV bar does with `a`: the bumpers step along it from anywhere
 /// (LB left, RB right, as it reads); while the caret is in it, Left and
-/// Right do the same and Down or A go down to the screen (its tab row if
-/// it has one). `Some(true)` when the screen changed, `Some(false)` when
-/// the bar took `a`, `None` when it's the screen's.
+/// Right do the same and go on to the icons after the tabs, A opens the
+/// icon it's on, and Down (or A on a tab) goes down to the screen (its tab
+/// row if it has one). `Some(true)` when the screen changed, `Some(false)`
+/// when the bar took `a`, `None` when it's the screen's.
 fn tv_bar(st: &mut State, ui: &ComponentInstance, a: NavAction, has_tabs: bool) -> Option<bool> {
     let tab = tv_tab(st);
     let step = |st: &mut State, to: Option<usize>| match to {
@@ -3557,8 +3744,26 @@ fn tv_bar(st: &mut State, ui: &ComponentInstance, a: NavAction, has_tabs: bool) 
         NavAction::PrevPage => step(st, tab.checked_sub(1)),
         NavAction::NextPage => step(st, Some(tab + 1)),
         _ if st.nav_row != ROW_BAR => None,
-        NavAction::Left => step(st, tab.checked_sub(1)),
-        NavAction::Right => step(st, Some(tab + 1)),
+        NavAction::Left | NavAction::Right => {
+            let icons = bar_icons(st, ui);
+            let (to, icon) = bar_step(tab, st.nav_icon, icons, a == NavAction::Right);
+            if to != tab {
+                return step(st, Some(to));
+            }
+            set_nav_icon(st, ui, icon);
+            Some(false)
+        }
+        // The caret stays on the icon, for when its screen closes.
+        NavAction::Accept if st.nav_icon != 0 => {
+            match st.nav_icon {
+                ICON_SEARCH => open_search(st, ui),
+                ICON_SETTINGS => open_settings(st, ui, st.screen),
+                _ => {
+                    players::switch_asked(st, ui, true);
+                }
+            }
+            Some(true)
+        }
         NavAction::Down | NavAction::Accept => {
             set_nav_row(st, ui, if has_tabs { ROW_TABS } else { ROW_CONTENT });
             Some(false)
@@ -6359,9 +6564,9 @@ fn settings_input(
             changed = true;
             continue;
         }
-        // The Button names cards are a grid: two to a row, or one row on 4:3.
+        // The Button names cards are a grid: one row across the page.
         if current_page(st) == SettingsPage::ButtonNames {
-            let cols = if st.compact { 4 } else { 2 };
+            let cols = 4;
             let (i, n) = (st.settings_item, BUTTON_NAMES.len());
             let next = match a {
                 NavAction::Left if i % cols > 0 => Some(i - 1),
@@ -7206,6 +7411,8 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
             return;
         }
     };
+    // Back from it, the caret is on the screen, not on the icon that led to it.
+    set_nav_row(st, ui, ROW_CONTENT);
     // The library's name for the game; a file opened on its own gets the
     // one it would have there.
     if game.title.is_empty() {
@@ -7397,6 +7604,52 @@ mod tests {
         assert_eq!(toast_icon("Could not start Tetris"), "alert");
         assert_eq!(toast_icon("Save failed: disk full"), "alert");
         assert_eq!(toast_icon("Xbox Controller connected"), "");
+    }
+
+    #[test]
+    fn the_bar_goes_on_from_the_tabs_to_its_icons() {
+        let walk = |icons: u8, right: bool, from: (usize, u8), steps: usize| {
+            (0..steps).fold(from, |(tab, icon), _| bar_step(tab, icon, icons, right))
+        };
+        assert_eq!(walk(ICON_PLAYER, true, (0, 0), 2), (2, 0), "Home to All games");
+        assert_eq!(walk(ICON_PLAYER, true, (0, 0), 3), (2, ICON_SEARCH));
+        assert_eq!(walk(ICON_PLAYER, true, (0, 0), 9), (2, ICON_PLAYER), "stops at the last");
+        assert_eq!(walk(ICON_SETTINGS, true, (0, 0), 9), (2, ICON_SETTINGS), "one player");
+        assert_eq!(walk(0, true, (0, 0), 9), (2, 0), "a skin without them");
+        assert_eq!(walk(ICON_PLAYER, false, (2, ICON_PLAYER), 3), (2, 0), "back to All games");
+        assert_eq!(walk(ICON_PLAYER, false, (2, ICON_PLAYER), 9), (0, 0));
+    }
+
+    #[test]
+    fn the_library_skins_caret_goes_everywhere_and_back() {
+        use NavAction::*;
+        let bar = |b: &[&str]| b.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Three filters, from the first game: the caret after `moves`.
+        let walk = |own: &OwnLibrary, moves: &[NavAction]| {
+            let start = LibraryCaret { row: ROW_CONTENT, icon: 0, filter: 0 };
+            let c = moves.iter().fold(start, |c, &a| own.step(c, 3, (true, true), a).unwrap_or(c));
+            (c.row, c.icon, c.filter)
+        };
+        let side = OwnLibrary { side: true, bar: bar(&["search", "view", "open-file"]) };
+        assert_eq!(walk(&side, &[Left]), (ROW_TABS, 0, 0), "Left to the sidebar");
+        assert_eq!(walk(&side, &[Left, Down, Down]), (ROW_TABS, 0, 2), "along its filters");
+        assert_eq!(walk(&side, &[Left, Down, Down, Down, Down]), (ROW_TABS, 1, 2), "to Settings");
+        assert_eq!(walk(&side, &[Left, Down, Down, Down, Up, Up]), (ROW_TABS, 0, 1));
+        assert_eq!(walk(&side, &[Left, Up, Right]), (ROW_CONTENT, 0, 0));
+        assert_eq!(walk(&side, &[Up]), (ROW_BAR, 1, 0), "Up to the search");
+        assert_eq!(walk(&side, &[Up, Right, Right, Right]), (ROW_BAR, 3, 0), "stops at the last");
+        assert_eq!(walk(&side, &[Up, Right, Left, Left]), (ROW_TABS, 0, 0));
+        assert_eq!(walk(&side, &[Up, Down]), (ROW_CONTENT, 0, 0));
+        assert_eq!(walk(&side, &[Up, Right, Back]), (ROW_CONTENT, 0, 0));
+        let chips = OwnLibrary { side: false, bar: bar(&["search", "settings"]) };
+        assert_eq!(walk(&chips, &[Left]), (ROW_CONTENT, 0, 0), "nothing on the left");
+        assert_eq!(walk(&chips, &[Up, Right, Right, Right]), (ROW_TABS, 0, 2));
+        assert_eq!(walk(&chips, &[Up, Up, Right, Right]), (ROW_BAR, 2, 0));
+        assert_eq!(walk(&chips, &[Up, Up, Left, Down, Down]), (ROW_CONTENT, 0, 0));
+        // Inside the grid, moves are the games'.
+        let game = LibraryCaret { row: ROW_CONTENT, icon: 0, filter: 0 };
+        assert_eq!(side.step(game, 3, (false, false), Left), None);
+        assert_eq!(side.step(game, 3, (false, false), Up), None);
     }
 
     #[test]

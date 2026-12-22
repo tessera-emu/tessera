@@ -114,6 +114,9 @@ pub const CONTRACT: &[Item] = &[
     opt("tv-clicked", Kind::Callback),
     opt("tv-tab-clicked", Kind::Callback),
     opt("nav-row", NUMBER),
+    opt("nav-icon", NUMBER),
+    opt("nav-bar", MODEL),
+    opt("nav-side", BOOL),
     opt("app-version", STRING),
     opt("update-notice", STRING),
     opt("players", MODEL),
@@ -734,6 +737,20 @@ pub fn strings(items: &[String]) -> Value {
     Value::Model(ModelRc::new(VecModel::from(v)))
 }
 
+/// A list of texts the skin has; empty if it has none by that name.
+pub fn get_strings(ui: &ComponentInstance, name: &str) -> Vec<String> {
+    match ui.get_property(name) {
+        Ok(Value::Model(m)) => m
+            .iter()
+            .filter_map(|v| match v {
+                Value::String(s) => Some(s.to_string()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Set a number property, skipping the write (and the redraw it causes) when
 /// it hasn't changed.
 pub fn set_number_if_changed(ui: &ComponentInstance, name: &str, n: f64) {
@@ -869,7 +886,7 @@ mod tests {
             export component App inherits Window {
                 VerticalLayout {
                     Card { selected: true; height: 100px; }
-                    Card { grow: true; selected: true; height: 100px; }
+                    Card { selected: true; height: 100px; }
                     Tabs { options: ["All", "Favorites"]; }
                     Logo {}
                     Wordmark {}
@@ -962,6 +979,9 @@ mod tests {
                 "tv-clicked",
                 "tv-tab-clicked",
                 "nav-row",
+                "nav-icon",
+                "nav-bar",
+                "nav-side",
                 "app-version",
                 "update-notice",
                 "players",

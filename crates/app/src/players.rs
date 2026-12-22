@@ -161,11 +161,16 @@ pub fn open_picker(st: &mut State, ui: &ComponentInstance) {
     show_players(st, ui);
 }
 
+/// Whether there's another player to switch to, and a picker to do it in.
+pub fn can_switch(st: &State, ui: &ComponentInstance) -> bool {
+    st.players.several() && has_players(ui)
+}
+
 /// Go to the picker if `select` was pressed or the player in the bar was
 /// tapped. True if it went.
 pub fn switch_asked(st: &mut State, ui: &ComponentInstance, select: bool) -> bool {
     let tapped = std::mem::take(&mut st.player_events).contains(&PlayerEvent::Switch);
-    let go = (select || tapped) && st.players.several() && has_players(ui);
+    let go = (select || tapped) && can_switch(st, ui);
     if go {
         open_picker(st, ui);
     }
