@@ -111,7 +111,7 @@ fewer items rather than shrinking them.
 |---|---|---|---|
 | Desktop window | 1280×720 | 1× | Base sizes above |
 | Handheld, 5 in 1080p | 1920×1080 | ~2.4× type, ~2× layout | Body 36, minimum 28–30, hint glyphs 60, ring 6. Card density as on desktop (5 games per row); card titles 30–32 |
-| TV, 10 ft | 1920×1080 | ~2.4× | Safe margins 96 px sides, 54 px top and bottom. Remote has only D-pad, OK, Back: top bar and tabs reached with Up; hints read "A · OK", "B · Back" |
+| TV, 10 ft | 1920×1080 | ~2.4× | Margins 48 px at the sides and 36 px at the top (`Theme.page-x` and `page-top`), as on every screen since 2026-12-21; the boards had 96 and 54. Remote has only D-pad, OK, Back: top bar and tabs reached with Up; hints read "A · OK", "B · Back" |
 | Handheld, 4:3 3.5 in | 640×480 | own sizes | Body 15–17 (minimum 15), titles 24–26, glyphs 26, ring 4, targets 40–44. Library sidebar becomes a chip row; 4 games per row; side panels dropped; one system's Options and Controls switch with Y |
 
 ## Screens

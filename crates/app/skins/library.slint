@@ -123,7 +123,10 @@ component SidebarEntry inherits Rectangle {
     in property <bool> pill;          // the count in an orange pill (All games)
     in property <color> dot: transparent;   // a system's color
     in property <image> icon;               // and its icon, in place of the dot
+    in property <bool> focused;             // the caret is on it
     callback clicked;
+    border-width: focused ? Theme.ring-width : 0px;
+    border-color: Theme.focus;
     height: dot == transparent ? 42px : 38px;
     border-radius: dot == transparent ? 12px : 10px;
     background: on ? #FFFFFF : ta.has-hover ? #FFFFFF14 : transparent;
@@ -177,13 +180,14 @@ component SidebarEntry inherits Rectangle {
 // A round icon button: Search and Settings in the 4:3 top bar (QLibrary).
 component RoundButton inherits Rectangle {
     in property <string> icon;
+    in property <bool> focused;
     callback clicked;
     width: 40px;
     height: 40px;
     border-radius: self.height / 2;
     background: ta.has-hover ? Theme.raised : Theme.surface;
-    border-width: 1px;
-    border-color: Theme.line;
+    border-width: focused ? Theme.ring-width : 1px;
+    border-color: focused ? Theme.focus : Theme.line;
     Icon { name: root.icon; size: 20px; tint: Theme.text; }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
@@ -191,6 +195,8 @@ component RoundButton inherits Rectangle {
 // --- App ---
 // override home: "library"
 // override own-library: false
+// override nav-side: !compact
+// override nav-bar: compact ? ["search", "settings"] : can-open-files ? ["search", "view", "open-file"] : ["search", "view"]
 // override columns: library-view == 1 ? 1 : max(1, floor((self.width - side-w - 2 * pad + gap) / (compact ? 140px : 200px)))
 
 
@@ -199,8 +205,8 @@ component RoundButton inherits Rectangle {
     // 4:3 screens drop it for a row of tabs.
     property <bool> compact: Theme.compact;
     property <length> side-w: compact ? 0px : 240px;
-    property <length> pad: compact ? 20px : 28px;
-    property <length> gap: compact ? 10px : 16px;
+    property <length> pad: Theme.page-x;
+    property <length> gap: Theme.card-gap;
 
     // The filter's choices: All, Recently played and Favorites lead, the
     // root.systems follow.
@@ -247,6 +253,7 @@ component RoundButton inherits Rectangle {
                     pill: s == "All";
                     star: s == "Favorites";
                     on: i == root.system-filter;
+                    focused: root.nav-row == 1 && root.nav-icon == 0 && self.on;
                     clicked => { root.system-clicked(i); }
                 }
                 HorizontalLayout {
@@ -257,8 +264,19 @@ component RoundButton inherits Rectangle {
                     Text { text: "Systems"; color: Theme.sidebar-muted; font-size: 13px; font-weight: 700; horizontal-stretch: 1; }
                     Text { text: root.system-count; color: Theme.sidebar-muted; font-size: 13px; }
                 }
-                Flickable {
+                side-systems := Flickable {
                     vertical-stretch: 1;
+                    content-height: root.system-count * 40px;
+                    // Keep the chosen system in sight.
+                    property <length> on-y: (root.system-filter - (root.systems.length - root.system-count)) * 40px;
+                    function show-chosen() {
+                        if (on-y >= 0px) {
+                            self.content-y = min(0px, max(min(self.content-y, self.height - on-y - 38px), -on-y));
+                        }
+                    }
+                    init => { self.show-chosen(); }
+                    changed on-y => { self.show-chosen(); }
+                    changed height => { self.show-chosen(); }
                     for s[i] in root.systems : SidebarEntry {
                         visible: !root.special(s);
                         y: (i - (root.systems.length - root.system-count)) * 40px;
@@ -269,11 +287,13 @@ component RoundButton inherits Rectangle {
                         dot: Theme.hsl(Theme.system-hue(Theme.system-code(s)), 70%, 62%);
                         icon: Theme.system-icon(s);
                         on: i == root.system-filter;
+                        focused: root.nav-row == 1 && root.nav-icon == 0 && self.on;
                         clicked => { root.system-clicked(i); }
                     }
                 }
                 SidebarEntry {
                     label: "Settings";
+                    focused: root.nav-row == 1 && root.nav-icon == 1;
                     clicked => { root.settings-clicked(); }
                 }
             }
@@ -284,9 +304,9 @@ component RoundButton inherits Rectangle {
             width: parent.width - root.side-w;
             padding-left: root.pad;
             padding-right: root.pad;
-            padding-top: root.compact ? 16px : 24px;
-            padding-bottom: root.compact ? 56px : 84px;
-            spacing: root.compact ? 10px : 18px;
+            padding-top: Theme.page-top;
+            padding-bottom: root.compact ? 56px : Theme.page-bottom;
+            spacing: Theme.page-gap;
             HorizontalLayout {
                 height: root.compact ? 40px : 44px;
                 spacing: root.compact ? 10px : 14px;
@@ -314,8 +334,9 @@ component RoundButton inherits Rectangle {
                     width: 260px;
                     border-radius: self.height / 2;
                     background: Theme.surface;
-                    border-width: 1px;
-                    border-color: Theme.line;
+                    property <bool> focused: root.nav-row == 2 && root.nav-icon == 1;
+                    border-width: focused ? Theme.ring-width : 1px;
+                    border-color: focused ? Theme.focus : Theme.line;
                     HorizontalLayout {
                         padding-left: 14px;
                         spacing: 8px;
@@ -324,13 +345,15 @@ component RoundButton inherits Rectangle {
                     }
                     TouchArea { clicked => { root.search-clicked(); } }
                 }
-                if root.compact : RoundButton { icon: "search"; y: (parent.height - self.height) / 2; clicked => { root.search-clicked(); } }
+                if root.compact : RoundButton { icon: "search"; focused: root.nav-row == 2 && root.nav-icon == 1; y: (parent.height - self.height) / 2; clicked => { root.search-clicked(); } }
                 // 4:3 has no Grid / List switch (QLibrary): General › Library view.
                 if !root.compact : Rectangle {
                     horizontal-stretch: 0;
                     width: view-row.preferred-width;
                     border-radius: self.height / 2;
                     background: Theme.trough;
+                    border-width: root.nav-row == 2 && root.nav-icon == 2 ? Theme.ring-width : 0px;
+                    border-color: Theme.focus;
                     view-row := HorizontalLayout {
                         padding: 4px;
                         for label[i] in ["Grid", "List"] : Rectangle {
@@ -358,10 +381,12 @@ component RoundButton inherits Rectangle {
                     width: open-text.preferred-width + 36px;
                     border-radius: self.height / 2;
                     background: Theme.violet;
+                    border-width: root.nav-row == 2 && root.nav-icon == 3 ? Theme.ring-width : 0px;
+                    border-color: Theme.focus;
                     open-text := Text { text: "Open file"; color: #FFFFFF; font-size: 14px; font-weight: 700; }
                     TouchArea { clicked => { root.open-file-clicked(); } }
                 }
-                if root.compact : RoundButton { icon: "sliders"; y: (parent.height - self.height) / 2; clicked => { root.settings-clicked(); } }
+                if root.compact : RoundButton { icon: "sliders"; focused: root.nav-row == 2 && root.nav-icon == 2; y: (parent.height - self.height) / 2; clicked => { root.settings-clicked(); } }
             }
             // 4:3: the sidebar's choices as a row instead.
             // (QLibrary: the chosen chip is the sidebar's color in light, violet in
@@ -377,8 +402,9 @@ component RoundButton inherits Rectangle {
                         width: chip-text.preferred-width + 28px;
                         border-radius: self.height / 2;
                         background: i != root.system-filter ? Theme.surface : Theme.light ? Theme.sidebar : Theme.violet;
-                        border-width: i == root.system-filter ? 0px : 1px;
-                        border-color: Theme.line;
+                        property <bool> focused: root.nav-row == 1 && i == root.system-filter;
+                        border-width: focused ? Theme.ring-width : i == root.system-filter ? 0px : 1px;
+                        border-color: focused ? Theme.focus : Theme.line;
                         chip-text := Text {
                             text: s == "All" ? "All" : s;
                             color: i == root.system-filter ? #FFFFFF : Theme.text;
@@ -393,11 +419,14 @@ component RoundButton inherits Rectangle {
             // fast.
             Rectangle {
                 side-lv := ScrollView {
+                    // Wider than the page, as in default.slint: the scrollbar
+                    // is in its margin.
+                    x: 0;
+                    width: parent.width + 14px;
                     property <int> sel: root.selected;
-                    property <length> inset: 8px;
                     // From the window's width, not the list's: the list has none in
                     // its first layout, and tiny rows then make it create them all.
-                    property <length> card-w: max(90px, (root.width - root.side-w - 2 * root.pad - 2 * inset - (root.columns - 1) * root.gap) / root.columns);
+                    property <length> card-w: max(90px, (root.width - root.side-w - 2 * root.pad - (root.columns - 1) * root.gap) / root.columns);
                     // The card: its padding, the art at 10:9, then the title and system.
                     property <length> row-h: root.library-view == 1 ? 70px
                         : root.compact ? (card-w - 12px) * 0.9 + 55px + root.gap : (card-w - 14px) * 0.9 + 52px + root.gap;
@@ -427,24 +456,24 @@ component RoundButton inherits Rectangle {
                         height: side-lv.row-h;
                         visible: r < side-lv.rows;
                         if root.library-view == 1 : LibraryRow {
-                            x: side-lv.inset;
+                            x: 0;
                             y: 4px;
-                            width: parent.width - 2 * side-lv.inset;
+                            width: root.width - root.side-w - 2 * root.pad;
                             height: parent.height - 8px;
                             game: root.games[r];
-                            selected: r == root.selected;
+                            selected: r == root.selected && root.nav-row == 0;
                             clicked => { root.tile-clicked(r); }
                         }
                         if root.library-view != 1 : Rectangle {
                             for c in root.columns : LibraryCard {
                                 property <int> i: r * root.columns + c;
-                                x: side-lv.inset + c * (side-lv.card-w + root.gap);
+                                x: c * (side-lv.card-w + root.gap);
                                 y: root.gap / 2;
                                 width: side-lv.card-w;
                                 height: parent.height - root.gap;
                                 visible: i < root.games.length;
                                 game: root.games[i];
-                                selected: i == root.selected;
+                                selected: i == root.selected && root.nav-row == 0;
                                 clicked => { root.tile-clicked(i); }
                             }
                         }
@@ -461,10 +490,10 @@ component RoundButton inherits Rectangle {
         }
         // The hints, in a floating pill.
         Rectangle {
-            // 4:3: 12 px from the edges, 36 high (QLibrary).
-            x: root.side-w + (root.compact ? 12px : root.pad);
+            // 4:3: 36 high (QLibrary).
+            x: root.side-w + root.pad;
             y: parent.height - self.height - (root.compact ? 10px : 20px);
-            width: parent.width - root.side-w - 2 * (root.compact ? 12px : root.pad);
+            width: parent.width - root.side-w - 2 * root.pad;
             height: root.compact ? 36px : 48px;
             border-radius: self.height / 2;
             background: Theme.surface;
@@ -477,15 +506,17 @@ component RoundButton inherits Rectangle {
                 padding-left: root.compact ? 6px : 16px;
                 spacing: root.compact ? 14px : 20px;
                 alignment: start;
-                if root.games.length > 0 : Hint { button: "A"; label: "Play"; }
+                if root.games.length > 0 || root.nav-row > 0 : Hint { button: "A"; label: root.nav-row == 0 ? "Play" : root.nav-row == 1 && root.nav-icon == 0 ? "Games" : root.nav-row == 2 && root.nav-icon == 2 && !root.compact ? "Change" : "Open"; }
                 Hint { button: "Y"; key: "/"; label: "Search"; }
                 // Only what does something: no filter choices or games, no hint.
-                if root.systems.length > 1 : Hint { button: "X"; key: "F"; label: "System"; }
+                if root.systems.length > 1 : Hint { button: "L / R"; label: "System"; }
                 if root.games.length > 0 && !root.compact : Hint { button: "Select"; label: "Grid / list"; }
-                if root.games.length > 0 && !root.compact : Hint { button: "L / R"; label: "Letter"; }
-                if root.games.length > 0 : Hint { button: "R2"; label: "Favorite"; }
+                if root.games.length > 0 && !root.compact : Hint { button: "L2 / R2"; label: "Letter"; }
+                // A keyboard's wide keys leave no room for it on 4:3.
+                if root.games.length > 0 && !(root.compact && Theme.glyphs == "keyboard") : Hint { button: "X"; key: "Space"; label: "Favorite"; }
                 if !root.compact : Hint { button: "Start"; key: "S"; label: "Settings"; }
-                if root.can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
+                // Wide screens have its button.
+                if root.compact && root.can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; }
             }
         }
     }
