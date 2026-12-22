@@ -1136,10 +1136,15 @@ fn line_band(v: [[i32; 2]; 2], colors: [[u8; 3]; 2]) -> [FineCorners; 2] {
 /// with the CPU, or a corner followed in one triangle and lost in its
 /// neighbor, and left on whole pixels it opens a gap beside them (the sky
 /// in Spyro's portals). So such a triangle is drawn finer only if two of
-/// its corners are an edge of a sure one, by their whole pixels; and every
-/// corner that is finer in a sure triangle is finer, with its depth, in
-/// all that are drawn so. Corners without a finer place have no depth yet
-/// here.
+/// its corners are an edge of a sure one, or lie along one (Ape Escape
+/// splits its near floor in four and leaves the tile beside it whole), by
+/// their whole pixels. Of an edge with an end that is finer, the other may
+/// be a pixel off, as two tiles split apart may have it. And every
+/// corner that is finer in one of these is finer, with its depth, in all.
+/// Corners without a finer place have no depth yet here; and a triangle
+/// taken in by its neighbors that has such a corner has no depths, so its
+/// texture is flat, as the console has it: guessed at from one or two,
+/// they bent the walls Ape Escape splits up close.
 pub fn settle(draws: &mut Vec<Draw>) {
     let known = |f: &FineCorners| f.z.iter().filter(|&&z| z > 0).count();
     let edge = |a: [i32; 2], b: [i32; 2]| if a <= b { (a, b) } else { (b, a) };
@@ -1160,15 +1165,26 @@ pub fn settle(draws: &mut Vec<Draw>) {
             unsure.push(n);
         }
     }
+    split_edges(draws, &unsure, &mut edges);
     // Beside a sure one, or beside one that is: a fan of clipped triangles
     // around one finer corner has only its ends beside sure ones.
+    let mut joined = Vec::new();
     loop {
         let before = unsure.len();
         unsure.retain(|&n| {
-            let Draw::Triangle { v, .. } = &draws[n] else { unreachable!() };
-            let beside = sides(v).iter().any(|e| edges.contains(e));
+            let Draw::Triangle { v, fine: Some(f), .. } = &draws[n] else { unreachable!() };
+            let beside = sides(v).iter().any(|e| edges.contains(e))
+                || [(0, 1), (1, 2), (0, 2), (1, 0), (2, 1), (2, 0)].iter().any(|&(i, j)| {
+                    let long = (v[i][0] - v[j][0]).abs().max((v[i][1] - v[j][1]).abs()) >= 4;
+                    let about = |k: i32| [v[j][0] + k % 3 - 1, v[j][1] + k / 3 - 1];
+                    long && finer.contains_key(&v[i]) && (0..9).any(|k| edges.contains(&edge(v[i], about(k))))
+                });
             if beside {
+                joined.push(n);
                 edges.extend(sides(v));
+                for i in (0..3).filter(|&i| f.z[i] > 0) {
+                    finer.entry(v[i]).or_insert((f.v[i], f.z[i]));
+                }
             }
             !beside
         });
@@ -1191,6 +1207,13 @@ pub fn settle(draws: &mut Vec<Draw>) {
             }
         }
     }
+    for n in joined {
+        if let Draw::Triangle { fine: Some(f), .. } = &mut draws[n]
+            && f.z.iter().any(|&z| z <= 0)
+        {
+            f.z = [0; 3];
+        }
+    }
     // A corner partway along another triangle's edge, where a game split
     // one side of it and not the other, is on the edge in whole pixels or
     // within one of it, which the console's whole pixels hide; finer it's
@@ -1199,9 +1222,12 @@ pub fn settle(draws: &mut Vec<Draw>) {
     // between its far hills). So for a corner within a pixel of an edge,
     // at the edge's depth there, the edge's triangle is drawn out to it: a
     // sliver more, right after it. Only an edge of one triangle can have
-    // such a corner. Moving the corner onto the edge instead opened other
-    // slivers, beside the corners that had been put on its own edges.
-    let mut once = FxHashMap::default();
+    // such a corner, or of one drawn again over itself (Ape Escape's floor
+    // is two layers), and then each gets its sliver. Moving the corner
+    // onto the edge instead opened other slivers, beside the corners that
+    // had been put on its own edges.
+    let mut once: FxHashMap<_, Option<(usize, usize, usize)>> = FxHashMap::default();
+    let mut layers = Vec::new();
     let mut places = FxHashMap::default();
     for (n, d) in draws.iter().enumerate() {
         let Draw::Triangle { v, fine: Some(f), state, .. } = d else { continue };
@@ -1209,14 +1235,26 @@ pub fn settle(draws: &mut Vec<Draw>) {
             let (a, b) = if v[i] <= v[j] { (i, j) } else { (j, i) };
             // Drawn twice where it's see-through, a sliver would show.
             let owner = state.semi.is_none().then_some((n, a, b));
-            once.entry((v[a], v[b])).and_modify(|e| *e = None).or_insert(owner);
+            once.entry((v[a], v[b]))
+                .and_modify(|e| {
+                    let same = e.is_some_and(|(m, c, d)| {
+                        matches!(&draws[m], Draw::Triangle { v: under, .. } if under[3 - c - d] == v[3 - a - b])
+                    });
+                    if !same {
+                        *e = None;
+                    } else if owner.is_some() {
+                        layers.push(((v[a], v[b]), owner));
+                    }
+                })
+                .or_insert(owner);
         }
         for i in 0..3 {
             places.insert(v[i], (f.v[i], f.z[i]));
         }
     }
+    layers.retain(|(e, _)| once[e].is_some());
     let mut slivers = Vec::new();
-    for ((a, b), owner) in once {
+    for ((a, b), owner) in once.into_iter().chain(layers) {
         let Some((n, ia, ib)) = owner else { continue };
         let Draw::Triangle { core, base, slopes, state, fine: Some(f), .. } = &draws[n] else { unreachable!() };
         let ((fa, za), (fb, zb)) = ((f.v[ia], f.z[ia]), (f.v[ib], f.z[ib]));
@@ -1240,7 +1278,10 @@ pub fn settle(draws: &mut Vec<Draw>) {
                 let off = (from[0] * along[1] - from[1] * along[0]).abs() / length.sqrt();
                 // The edge's depth there: 1 / depth runs evenly along it.
                 let depth = (za > 0 && zb > 0 && z > 0).then(|| 1.0 / ((1.0 - t) / za as f64 + t / zb as f64));
-                if t > 0.0 && t < 1.0 && off < 65536.0 && depth.is_none_or(|d| (d - z as f64).abs() < d / 4.0) {
+                // A corner the CPU made is on its whole pixel, cut in both
+                // directions, so it can be a little farther off.
+                let most = if z > 0 { 65536.0 } else { 1.5 * 65536.0 };
+                if t > 0.0 && t < 1.0 && off < most && depth.is_none_or(|d| (d - z as f64).abs() < d / 4.0) {
                     let values = std::array::from_fn(|c| (f.values[ia][c] as f64 * (1.0 - t) + f.values[ib][c] as f64 * t).round() as i32);
                     let fine = FineCorners { v: [fa, place, fb], z: [za, z, zb], values: [f.values[ia], values, f.values[ib]] };
                     slivers.push((n, at, Draw::Triangle { v: [a, at, b], core: *core, base: *base, slopes: *slopes, state: *state, fine: Some(Box::new(fine)) }));
@@ -1260,6 +1301,54 @@ pub fn settle(draws: &mut Vec<Draw>) {
             draws.push(sliver);
         }
     }
+}
+
+/// Where corners of the `unsure` triangles lie partway along one of
+/// `edges`, within a pixel, adds its parts between them (see [`settle`]).
+fn split_edges(draws: &[Draw], unsure: &[usize], edges: &mut FxHashSet<([i32; 2], [i32; 2])>) {
+    if unsure.is_empty() {
+        return;
+    }
+    // A bit for each pixel within one of a corner, wrapping: a quick no
+    // for nearly every pixel of nearly every edge.
+    let mut near = vec![0u64; 1024 * 512 / 64];
+    let bit = |[x, y]: [i32; 2]| (y as usize & 511) << 10 | x as usize & 1023;
+    let mut corners = FxHashSet::default();
+    for &n in unsure {
+        let Draw::Triangle { v, .. } = &draws[n] else { continue };
+        for &[x, y] in v {
+            if corners.insert([x, y]) {
+                for (i, j) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))) {
+                    let at = bit([x + i, y + j]);
+                    near[at / 64] |= 1 << (at % 64);
+                }
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    let mut on = Vec::new();
+    for &(a, b) in edges.iter() {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let steps = dx.abs().max(dy.abs());
+        on.clear();
+        for k in 1..steps {
+            let p = [a[0] + (dx * k + dx.signum() * steps / 2) / steps, a[1] + (dy * k + dy.signum() * steps / 2) / steps];
+            let i = bit(p);
+            if near[i / 64] & 1 << (i % 64) == 0 {
+                continue;
+            }
+            for side in -1..=1 {
+                let at = if dx.abs() >= dy.abs() { [p[0], p[1] + side] } else { [p[0] + side, p[1]] };
+                if at != a && at != b && corners.contains(&at) {
+                    on.push(at);
+                }
+            }
+        }
+        // Each to the ends, and to the next along.
+        parts.extend(on.iter().flat_map(|&c| [(a, c), (c, b)]));
+        parts.extend(on.windows(2).map(|w| (w[0], w[1])));
+    }
+    edges.extend(parts.into_iter().map(|(a, b)| if a <= b { (a, b) } else { (b, a) }));
 }
 
 /// The sums for a least-squares plane of 1 / depth over the screen, from
@@ -1415,6 +1504,9 @@ pub fn fill_depths(draws: &mut [Draw]) {
     };
     for d in draws.iter_mut() {
         let Draw::Triangle { fine: Some(f), .. } = d else { continue };
+        if f.z == [0; 3] {
+            continue;
+        }
         for i in 0..3 {
             if f.z[i] <= 0
                 && let Some(z) = fits.get(&f.v[i]).and_then(depth)
@@ -1550,6 +1642,40 @@ mod tests {
     }
 
     #[test]
+    fn a_tile_split_by_the_cpu_is_drawn_finer_and_meets_the_whole_one_beside_it() {
+        let state = DrawState { area: [0, 0, 319, 239], texture: None, raw: false, semi: None, dither: false, force_mask: false, check_mask: false, skip: None };
+        let tri = |v: [[i32; 2]; 3], z: [i32; 3]| {
+            let fine = FineCorners { v: std::array::from_fn(|i| v[i].map(|c| (c << 16) + if z[i] > 0 { 0x8000 } else { 0 })), z, values: [[0; 5]; 3] };
+            Draw::Triangle { v, core: [0; 2], base: [0; 5], slopes: [[0; 2]; 5], state, fine: Some(Box::new(fine)) }
+        };
+        // A whole triangle drawn twice, one layer over the other, and
+        // beside it one split in three: corners at 40 and 70 along the
+        // shared edge that the GTE never projected.
+        let whole = || tri([[0, 50], [100, 50], [50, 0]], [4096; 3]);
+        let mut draws = vec![
+            whole(),
+            whole(),
+            tri([[0, 50], [40, 50], [50, 100]], [4096, 0, 0]),
+            tri([[40, 50], [70, 50], [50, 100]], [0; 3]),
+            tri([[70, 50], [100, 50], [50, 100]], [0; 3]),
+            // 2D, across the edge but not along it.
+            tri([[30, 45], [60, 55], [60, 45]], [0; 3]),
+            // Beside the first's edge from (100, 50), a pixel off at the
+            // far end.
+            tri([[100, 50], [51, 0], [120, 0]], [0; 3]),
+        ];
+        settle(&mut draws);
+        let fine: Vec<([[i32; 2]; 3], bool)> = draws.iter().map(|d| if let Draw::Triangle { v, fine, .. } = d { (*v, fine.is_some()) } else { unreachable!() }).collect();
+        let slivers = [([[0, 50], [40, 50], [100, 50]], true), ([[0, 50], [70, 50], [100, 50]], true)];
+        assert_eq!(fine[1..3], slivers, "after the first layer");
+        assert_eq!(fine[4..6], slivers, "after the second");
+        assert!(fine[6..9].iter().all(|f| f.1), "all three parts: {fine:?}");
+        assert!(!fine[9].1);
+        assert!(fine[10].1);
+        assert_eq!(fine.len(), 11);
+    }
+
+    #[test]
     fn one_tile_and_the_two_that_replace_it_put_a_texture_in_the_same_place() {
         let across = |u: [i32; 3]| texel_edges(&FineCorners { v: [[0; 2]; 3], z: [1; 3], values: u.map(|u| [0, 0, 0, u, 0]) }, 3);
         // 32 texels over a wall, from half a texel before the first's
@@ -1652,7 +1778,7 @@ mod tests {
         let fine: Vec<Option<&FineCorners>> = draws.iter().map(|d| if let Draw::Triangle { fine, .. } = d { fine.as_deref() } else { None }).collect();
         assert!(fine[0].is_some() && fine[2].is_none());
         assert_eq!(fine[3].unwrap().v[0], q);
-        assert_eq!((fine[1].unwrap().v[0], fine[1].unwrap().z[0]), (q, 5000));
+        assert_eq!((fine[1].unwrap().v[0], fine[1].unwrap().z), (q, [0; 3]), "its texture is flat");
     }
 
     #[test]

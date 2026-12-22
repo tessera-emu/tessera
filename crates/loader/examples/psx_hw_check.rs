@@ -128,12 +128,23 @@ fn main() {
     // `PSX_PAD`: buttons held throughout, as the pad's bits in hex (10 up,
     // 20 right, 40 down, 80 left), to see a place in motion.
     let held: u16 = std::env::var("PSX_PAD").ok().map_or(0, |h| u16::from_str_radix(&h, 16).expect("buttons"));
+    // `PSX_TAP=from,to`: Cross and Start tapped by turns every two seconds
+    // between those frames, to get through menus into play.
+    let tap: Option<Vec<u32>> = std::env::var("PSX_TAP").ok().map(|t| t.split(',').map(|f| f.parse().expect("from,to")).collect());
     let dump = std::env::var_os("PSX_DUMP").is_some();
     for frame in 1..=frames {
         match played.as_mut().map(Iterator::next) {
             Some(Some(input)) => psx.bus.sio.set_input(&input),
             Some(None) => break,
-            None => psx.bus.sio.pads[0].buttons = !held,
+            None => {
+                let tapped = match &tap {
+                    Some(t) if (t[0]..t[1]).contains(&frame) && frame % 120 < 6 => [0x4000, 0x0008][frame as usize / 120 % 2],
+                    _ => 0,
+                };
+                // The buttons held only once the taps are over.
+                let held = if tap.as_ref().is_some_and(|t| frame < t[1]) { 0 } else { held };
+                psx.bus.sio.pads[0].buttons = !(held | tapped);
+            }
         }
         psx.run_frame();
         let info = psx.bus.gpu.display_info();

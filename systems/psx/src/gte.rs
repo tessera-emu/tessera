@@ -404,6 +404,18 @@ impl Gte {
         self.fine[i].filter(|f| f.word == self.data[r::SXY0 + i])
     }
 
+    /// The finer corner that `LWC2` or `MTC2` just put in `reg`, if it's a
+    /// screen position and one is known (PGXP). Ape Escape projects its
+    /// corners, keeps them in memory, and loads them back for `NCLIP` and
+    /// to store them into its polygons from here.
+    pub fn set_fine(&mut self, reg: u32, fine: Option<Fine>) {
+        match reg {
+            12..=14 => self.fine[reg as usize - 12] = fine,
+            15 => self.fine[2] = fine,
+            _ => {}
+        }
+    }
+
     /// The corner just pushed onto the screen XY FIFO, finer (PGXP): `acc`
     /// is MAC1 to MAC3 before the shift, which the GTE then cuts to whole
     /// IR values, a 17-bit quotient and whole pixels. Here it's divided as

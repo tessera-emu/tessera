@@ -202,6 +202,10 @@ pub struct Bus {
     reg_fine: [Fine; 32],
     /// The corner last read out of the GTE (see [`Bus::packed`]).
     last_out: Fine,
+    /// Where in the scratchpad the CPU has loaded corners from since it
+    /// last stored a word, the last four, and how many (see
+    /// [`Bus::nudged`]).
+    corners_from: ([u32; 4], usize),
     /// PGXP's textures are drawn in perspective, so corners a game slides
     /// for flat ones stay where they were (see [`Bus::nudged`]).
     pub perspective: bool,
@@ -302,6 +306,7 @@ impl Bus {
             held_slots: Box::new([[0; HELD / 64]; 2]),
             reg_fine: [Fine::default(); 32],
             last_out: Fine::default(),
+            corners_from: ([0; 4], 0),
             perspective: true,
             scratch_shadow: [Fine::default(); 256],
             cdrom: Cdrom::new(),
@@ -1073,10 +1078,14 @@ impl Bus {
     ///
     /// Only in the scratchpad, where a game works things out: RAM's
     /// polygon lists are written over every frame, and a 2D corner there
-    /// could land near the 3D one before it.
+    /// could land near the 3D one before it. And only a corner loaded from
+    /// there with no word stored since, as a slide is worked out: Ape
+    /// Escape and Crash Bandicoot 2 write their next corner over the last,
+    /// which taken for a slide tore their walls.
     fn nudged(&self, addr: u32, value: u32) -> Option<Fine> {
         let p @ 0x1F80_0000..0x1F80_0400 = physical(addr) else { return None };
-        if !self.perspective {
+        let (from, n) = &self.corners_from;
+        if !self.perspective || !from[..(*n).min(4)].contains(&p) {
             return None;
         }
         let f = self.shadow_at(addr)?;
@@ -1586,8 +1595,22 @@ impl MipsBus for Bus {
     fn set_cop2_data(&mut self, reg: u32, value: u32) {
         self.gte.write_data(reg, value)
     }
+    fn set_cop2_data_from(&mut self, cop_reg: u32, value: u32, reg: usize) {
+        self.gte.write_data(cop_reg, value);
+        if self.pgxp.is_some() {
+            self.gte.set_fine(cop_reg, self.own(reg, value));
+        }
+    }
+    fn load_cop2(&mut self, cop_reg: u32, addr: u32) {
+        let value = self.read(addr, 4);
+        self.gte.write_data(cop_reg, value);
+        if let Some(f) = self.shadow_at(addr) {
+            self.gte.set_fine(cop_reg, (f.word == value && f.z != 0).then_some(f));
+        }
+    }
     fn store_cop2(&mut self, reg: u32, addr: u32, value: u32) {
         self.write(addr, 4, value);
+        self.corners_from.1 = 0;
         if let Some(fine) = self.gte.fine(reg) {
             self.set_shadow(addr, fine);
         }
@@ -1619,6 +1642,10 @@ impl JitBus for Bus {
         {
             self.hold(f);
             self.reg_fine[reg] = f;
+            if let p @ 0x1F80_0000..0x1F80_0400 = physical(addr) {
+                self.corners_from.0[self.corners_from.1 % 4] = p;
+                self.corners_from.1 += 1;
+            }
         }
     }
     fn word_stored(&mut self, addr: u32, value: u32, reg: usize) {
@@ -1628,6 +1655,7 @@ impl JitBus for Bus {
             .or_else(|| self.packed(value))
             .or_else(|| self.held_as(value))
             .or_else(|| self.nudged(addr, value));
+        self.corners_from.1 = 0;
         if let Some(f) = fine {
             self.set_shadow(addr, f);
         }
@@ -1829,6 +1857,33 @@ mod tests {
     }
 
     #[test]
+    fn pgxp_follows_a_corner_back_into_the_gte() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        bus.set_pgxp(true);
+        // Two corners on one pixel, told apart by where they're kept.
+        let far = Fine { word: 0x0040_0020, x: 32 << 16 | 0x8000, y: 64 << 16, z: 9000 };
+        let near = Fine { x: 32 << 16, z: 5000, ..far };
+        for (addr, f) in [(0x8001_0000, far), (0x1F80_0010, near)] {
+            bus.write(addr, 4, f.word);
+            bus.set_shadow(addr, f);
+        }
+        bus.load_cop2(12, 0x8001_0000);
+        bus.load_cop2(13, 0x1F80_0010);
+        for (reg, f) in [(12, far), (13, near)] {
+            let at = 0x8002_0000 + 4 * reg;
+            bus.store_cop2(reg, at, f.word);
+            assert_eq!(bus.shadow_at(at), Some(f));
+        }
+        // Through a CPU register, and pushed onto the FIFO.
+        bus.load32_to(0x8001_0000, 4);
+        bus.set_cop2_data_from(15, far.word, 4);
+        assert_eq!([12, 13, 14].map(|r| bus.gte.fine(r)), [Some(near), None, Some(far)]);
+        // A word that's no corner leaves none, even of the same value.
+        bus.set_cop2_data_from(14, far.word, 9);
+        assert_eq!(bus.gte.fine(14), None);
+    }
+
+    #[test]
     fn pgxp_tells_apart_two_corners_on_a_pixel_that_were_packed() {
         let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
         bus.set_pgxp(true);
@@ -1860,19 +1915,35 @@ mod tests {
             bus.write(addr, 4, f.word);
             bus.set_shadow(addr, f);
         }
-        // Up and left a few pixels.
+        // Another corner written over it, that wasn't loaded first, or not
+        // since another store.
+        for loaded in [false, true] {
+            if loaded {
+                bus.load32(0x1F80_0040);
+                bus.store32(0x1F80_0060, 1);
+            }
+            bus.store32(0x1F80_0040, 0x003C_001C);
+            assert_eq!(bus.shadow_at(0x1F80_0040), Some(f));
+            bus.write(0x1F80_0040, 4, f.word);
+        }
+        // Loaded, with its neighbors, and up and left a few pixels.
+        bus.load32(0x1F80_0040);
+        bus.load32(0x1F80_0050);
         bus.store32(0x1F80_0040, 0x003C_001C);
         assert_eq!(bus.shadow_at(0x1F80_0040), Some(Fine { word: 0x003C_001C, ..f }));
         // Too far to be the same corner; and RAM's lists are written over
         // with others.
+        bus.load32(0x1F80_0050);
         bus.store32(0x1F80_0050, 0x0040_0100);
         assert_eq!(bus.shadow_at(0x1F80_0050), Some(f));
+        bus.load32(0x8001_0000);
         bus.store32(0x8001_0000, 0x003C_001C);
         assert_eq!(bus.shadow_at(0x8001_0000), Some(f));
         // With flat textures the slide is right.
         bus.perspective = false;
         bus.write(0x1F80_0040, 4, f.word);
         bus.set_shadow(0x1F80_0040, f);
+        bus.load32(0x1F80_0040);
         bus.held.fill((Fine::default(), 0));
         bus.store32(0x1F80_0040, 0x003C_001C);
         assert_eq!(bus.shadow_at(0x1F80_0040), Some(f));

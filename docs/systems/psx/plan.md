@@ -1163,13 +1163,9 @@ Then the rest (2026-12-20):
   perspective; 2^18 would gain only 3% more. Most of the 8% left are
   corners the GTE gave no finer position (behind the camera, or with the
   quotient saturated).
-- **Ape Escape's** missing corners never came from the GTE: of those
-  missing beside a corner that was found, half were never projected at
-  all, and most of the rest only match a corner projected long before
-  (with no age limit, 7% more were in perspective and four times as many
-  had two corners of three by chance). It places that 3D with the CPU's
-  own sums, which only following the finer values through the CPU would
-  reach, as other emulators' "CPU mode" does.
+- **Ape Escape's** missing corners were put down here to the CPU's own
+  sums. Most were lost on their way back into the GTE instead: see "PGXP
+  in Ape Escape" below.
 - **Lines.** A line with an end the GTE projected is drawn as the band a
   pixel across that its pixels fill, between its finer ends, with its
   ends' colors. Vib-Ribbon draws 426,688 such lines in its first 3,000
@@ -1266,8 +1262,36 @@ them now, and tells the bus of each (`JitBus::word_loaded`,
 stored is no corner, and looking each up in the table of recent ones
 missed the cache; a filter of 16 KB answers first (`Bus::held_slots`).
 
+**PGXP in Ape Escape (2026-12-21).** Thin lines ran through the whole
+game: cliffs, trunks, grass, curtains.
+
+- **Corners back into the GTE.** The game projects its corners, keeps
+  them in RAM and the scratchpad, loads them into the GTE again for
+  `NCLIP`, and stores its polygons from there. The finer corner was lost
+  on that way back, so a triangle had some corners finer and some not.
+  `MTC2` and `LWC2` carry it now (`MipsBus::set_cop2_data_from`,
+  `load_cop2`).
+- **The slide rule misfired.** `Bus::nudged`, made for Spyro, also took
+  the next corner written over the last for a slide. The address must now
+  be one a corner was loaded from since the last word stored
+  (`corners_from`). It fires at Spyro's two slides, and no longer here.
+- **Tiles the CPU splits.** The nearest tiles are cut in four with sums,
+  so their middle corners are never projected, and they lie beside whole
+  tiles whose edges don't have that corner. `settle` now joins such a
+  tile to the finer corners it touches, splits the sure edge beside it
+  (`split_edges`), and draws its texture flat, as guessed depths warped it.
+
+Of 152,842 triangles in 500 frames of the opening, 147,032 are finer. In
+the first level the lines are gone, on the PC and on the Retroid. It costs
+about a tenth more time a frame there on the PC, checking tool and all.
+
+Still open: a faint crease in the nearest grass, where two split tiles
+round the corner they share a pixel apart. Drawing both at one place
+didn't close it and opened lines in the curtains, so it's left out.
+
 `psx_hw_check` can start from a save state (`PSX_STATE`), hold buttons
-(`PSX_PAD`) or play back a recording made in the app (`PSX_REC`), list the
+(`PSX_PAD`), tap Cross and Start by turns between two frames to get
+through menus (`PSX_TAP`), or play back a recording made in the app (`PSX_REC`), list the
 triangles drawn flat (`PSX_DUMP`) or over a pixel (`PSX_AT`), and leave
 perspective out (`PSX_AFFINE`). With PGXP off, Spyro's VRAM is still the
 software GPU's for 2,700 frames.

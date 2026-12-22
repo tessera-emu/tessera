@@ -62,14 +62,16 @@ takes a third less power above the device's own than the interpreter
 - **The multitap's memory card slots** past the first are empty, and
   recordings keep only the first player's buttons.
 - **PGXP** leaves rectangles at whole pixels, and works only on corners the
-  GTE projected. They're followed as the CPU copies them about, but not
-  through its sums: 3D a game places with those, as much of Ape Escape's,
-  keeps whole pixels and draws its textures without perspective. Other
-  emulators' "CPU mode" follows the finer values through the sums too, at
-  a cost in speed.
+  GTE projected. They're followed as the CPU copies them about, and back
+  into the GTE, but not through its sums: 3D a game places with those, as
+  the ground nearest the camera in Ape Escape, keeps whole pixels away
+  from its projected neighbors and draws its textures without
+  perspective. Other emulators' "CPU mode" follows the finer values
+  through the sums too, at a cost in speed.
 - **With PGXP, a thin gap can still open** now and then in Spyro the
-  Dragon's ground, or a pixel wide at the screen's left edge
-  (`plan.md`, "PGXP in Spyro").
+  Dragon's ground, or a pixel wide at the screen's left edge, and a faint
+  crease shows in Ape Escape's nearest grass (`plan.md`, "PGXP in Spyro"
+  and "PGXP in Ape Escape").
 - **The GPU renderer reads the CLUT as it is,** where the console can draw
   with a stale copy (ps1-tests' clut-cache); no game is known to rely on it.
 

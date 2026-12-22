@@ -81,6 +81,15 @@ pub trait MipsBus {
         0
     }
     fn set_cop2_data(&mut self, _reg: u32, _value: u32) {}
+    /// `MTC2` from register `reg` and `LWC2` from `addr`, for the same bus:
+    /// as [`MipsBus::set_cop2_data`].
+    fn set_cop2_data_from(&mut self, cop_reg: u32, value: u32, _reg: usize) {
+        self.set_cop2_data(cop_reg, value)
+    }
+    fn load_cop2(&mut self, cop_reg: u32, addr: u32) {
+        let value = self.load32(addr);
+        self.set_cop2_data(cop_reg, value);
+    }
     /// `SWC2`: GTE data register `reg`, read as `value`, stored at `addr`.
     /// A plain store by default; the PlayStation's also keeps where a
     /// screen position came from, for PGXP.
@@ -610,8 +619,7 @@ impl Cpu {
                 // LWC2: a GTE data register, loaded with the usual delay.
                 self.cop2_usable()?;
                 let a = self.address(op, 4, false)?;
-                let value = bus.load32(a);
-                bus.set_cop2_data(op.rt() as u32, value);
+                bus.load_cop2(op.rt() as u32, a);
             }
             0x3A => {
                 self.cop2_usable()?;
@@ -711,7 +719,7 @@ impl Cpu {
                 let value = bus.cop2_control(op.rd() as u32);
                 self.start_load(s, op.rt(), value);
             }
-            0x04 => bus.set_cop2_data(op.rd() as u32, self.regs[op.rt()]),
+            0x04 => bus.set_cop2_data_from(op.rd() as u32, self.regs[op.rt()], op.rt()),
             0x06 => bus.set_cop2_control(op.rd() as u32, self.regs[op.rt()]),
             _ => return Err(Exception::Reserved),
         }
