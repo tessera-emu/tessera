@@ -114,6 +114,7 @@ fn main() {
     });
     psx.bus.gpu.recording = Some(Recording { draws: Vec::new(), full: true });
     psx.set_pgxp(std::env::var_os("TESSERA_PGXP").is_some());
+    psx.bus.perspective = renderer.perspective;
     let mut worst = 0;
     // The software picture every frame, as the system makes it: 480i's
     // older field is filled in from what changed since the last one.

@@ -1174,36 +1174,6 @@ pub fn settle(draws: &mut Vec<Draw>) {
             }
         }
     }
-    // A corner still on its whole pixel, one a game made with the CPU,
-    // is drawn up and left of where its neighbors are: the console cuts a
-    // corner down to its pixel, so the finer ones lie past theirs, most of
-    // a pixel in the distance. The texture around it sat that much off,
-    // and jumped when the game swapped in triangles without one (a jewel
-    // on Spyro's wall hopped as its patch changed detail). So it's moved
-    // by as much as its neighbors lie past their pixels, on average.
-    let mut past: std::collections::HashMap<[i32; 2], ([i64; 2], i64)> = std::collections::HashMap::new();
-    for d in draws.iter() {
-        let Draw::Triangle { v, fine: Some(f), .. } = d else { continue };
-        for i in (0..3).filter(|&i| f.z[i] <= 0 && f.v[i] == [v[i][0] << 16, v[i][1] << 16]) {
-            let sum = past.entry(v[i]).or_default();
-            for j in (0..3).filter(|&j| f.z[j] > 0) {
-                sum.0[0] += (f.v[j][0] - (v[j][0] << 16)) as i64;
-                sum.0[1] += (f.v[j][1] - (v[j][1] << 16)) as i64;
-                sum.1 += 1;
-            }
-        }
-    }
-    for d in draws.iter_mut() {
-        let Draw::Triangle { v, fine: Some(f), .. } = d else { continue };
-        for i in 0..3 {
-            if f.z[i] <= 0
-                && let Some(&(sum, n)) = past.get(&v[i])
-                && n > 0
-            {
-                f.v[i] = [(v[i][0] << 16) + (sum[0] / n) as i32, (v[i][1] << 16) + (sum[1] / n) as i32];
-            }
-        }
-    }
     // A corner partway along another triangle's edge, where a game split
     // one side of it and not the other, is on the edge in whole pixels or
     // within one of it, which the console's whole pixels hide; finer it's
@@ -1394,13 +1364,12 @@ pub fn level_depths(draws: &mut [Draw]) {
 }
 
 /// Depths for corners the GTE never projected (PGXP): a game may work some
-/// out with the CPU (Spyro the Dragon, the middle corner of each patch of
-/// ground and wall near the camera), and a triangle with one has no depth
+/// out with the CPU, and a triangle with one has no depth
 /// there to draw its texture in perspective with, between neighbors that
 /// are. So a plane is fitted to the corners with depths that share
 /// triangles with such a corner, and read where the corner is; kept only
-/// if it lies among theirs. Where it's
-/// drawn is [`settle`]'s doing.
+/// if it lies among theirs. The
+/// corner stays on its whole pixel.
 pub fn fill_depths(draws: &mut [Draw]) {
     // By the corner's place: its neighbors' plane, and their nearest and
     // farthest depths.
@@ -1447,11 +1416,29 @@ pub fn fill_depths(draws: &mut [Draw]) {
 /// tell apart, and the texture would streak out from a corner.
 const DEPTH_SPREAD: i64 = 32;
 
-/// How many times deeper a triangle's farthest corner is than its nearest
-/// where its texture starts to be drawn in perspective, and where it's
-/// fully so.
-const PERSPECTIVE_FROM: f64 = 1.4;
-const PERSPECTIVE_FULL: f64 = 2.0;
+/// A triangle's texture coordinates along `k` (3 for u, 4 for v) as texel
+/// edges, for drawing its texture in perspective. Coordinates are bytes, so
+/// a game covers a tile of 32 texels with 0 to 31 and the console draws it
+/// stretched by 1/31. A distant wall's one tile stretched so and the four
+/// that replace it up close, each stretched on its own, put half the
+/// texture up to a pixel apart, and it jumped at the swap (Spyro the
+/// Dragon). So where the corners reach from the first to the last texel of
+/// an aligned tile, they're taken as the tile's edges.
+fn texel_edges(f: &FineCorners, k: usize) -> [f64; 3] {
+    let c = f.values.map(|v| v[k]);
+    let (lo, hi) = (*c.iter().min().unwrap(), *c.iter().max().unwrap());
+    let mut size = 8;
+    while size < 256 && lo & !(size - 1) != hi & !(size - 1) {
+        size *= 2;
+    }
+    let start = lo & !(size - 1);
+    if lo != start || hi != start + size - 1 {
+        return c.map(f64::from);
+    }
+    // Half a texel back, as the shader rounds to the nearest: whole
+    // numbers are the texels' middles.
+    c.map(|c| start as f64 + (c - start) as f64 * size as f64 / (size - 1) as f64 - 0.5)
+}
 
 /// A textured triangle's planes for drawing its texture in perspective
 /// (PGXP), measured from `core`: q, u·q and v·q, each its value there and
@@ -1477,24 +1464,12 @@ fn perspective(f: &FineCorners, core: [i32; 2]) -> Option<[f32; 9]> {
     if det.abs() < longest {
         return None;
     }
-    // How much of the perspective: none for a triangle barely deeper at
-    // one corner than another, all of it for one twice as deep. A game may
-    // count on the console's flat mapping where it swaps a distant
-    // surface for a finer one, starting the finer one's corners where the
-    // flat picture had them (Spyro the Dragon): in perspective the coarse
-    // surface's texture sat a few pixels off, and jumped at the swap.
-    // Close to the camera, where flat mapping bends a texture most, a
-    // triangle runs deep and keeps it all.
-    let spread = far as f64 / near as f64;
-    let strength = ((spread - PERSPECTIVE_FROM) / (PERSPECTIVE_FULL - PERSPECTIVE_FROM)).clamp(0.0, 1.0);
-    if strength == 0.0 {
-        return None;
-    }
     let near = *f.z.iter().min().unwrap() as f64;
-    let q = f.z.map(|z| (near / z as f64).powf(strength));
+    let q = f.z.map(|z| near / z as f64);
     let mut planes = [0.0; 9];
     for (k, out) in planes.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-        let a: [f64; 3] = std::array::from_fn(|i| if k == 0 { q[i] } else { f.values[i][2 + k] as f64 * q[i] });
+        let texels = if k == 0 { [1.0; 3] } else { texel_edges(f, 2 + k) };
+        let a: [f64; 3] = std::array::from_fn(|i| texels[i] * q[i]);
         let (a1, a2) = (a[1] - a[0], a[2] - a[0]);
         let dx = (a1 * e2[1] - a2 * e1[1]) / det;
         let dy = (e1[0] * a2 - e2[0] * a1) / det;
@@ -1535,7 +1510,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_split_edge_is_filled_and_an_unprojected_corner_moves_with_its_neighbors() {
+    fn a_split_edge_is_filled() {
         let state = DrawState { area: [0, 0, 319, 239], texture: None, raw: false, semi: None, dither: false, force_mask: false, check_mask: false, skip: None };
         // Whole pixels, and the finer corners half a pixel past them.
         let tri = |v: [[i32; 2]; 3], z: [i32; 3]| {
@@ -1555,24 +1530,22 @@ mod tests {
         assert_eq!(split.len(), 4);
         let Draw::Triangle { v, .. } = &split[1] else { unreachable!() };
         assert_eq!(*v, [[0, 50], [50, 51], [100, 50]], "right after the triangle whose edge it is");
-        // A corner without a depth goes as far past its pixel as the rest.
-        let mut own = vec![tri([[0, 0], [40, 0], [20, 20]], [4096, 4096, 0])];
-        settle(&mut own);
-        let Draw::Triangle { fine: Some(f), .. } = &own[0] else { unreachable!() };
-        assert_eq!(f.v[2], [(20 << 16) + 0x8000; 2]);
     }
 
     #[test]
-    fn perspective_fades_in_as_a_triangle_runs_deeper() {
-        let at = |x: i32, y: i32| [x << 16, y << 16];
-        let q_at_far = |far: i32| {
-            let f = FineCorners { v: [at(0, 0), at(100, 0), at(0, 100)], z: [1000, far, 1000], values: [[0; 5]; 3] };
-            perspective(&f, [0, 0]).map(|p| p[0] + p[1] * 100.0)
-        };
-        assert_eq!(q_at_far(1300), None, "flat, as the console draws it");
-        let half = q_at_far(1700).unwrap();
-        assert!(half > 1000.0 / 1700.0 && half < 1.0, "{half}");
-        assert!((q_at_far(2500).unwrap() - 0.4).abs() < 1e-4);
+    fn one_tile_and_the_two_that_replace_it_put_a_texture_in_the_same_place() {
+        let across = |u: [i32; 3]| texel_edges(&FineCorners { v: [[0; 2]; 3], z: [1; 3], values: u.map(|u| [0, 0, 0, u, 0]) }, 3);
+        // 32 texels over a wall, from half a texel before the first's
+        // middle to half past the last's; then as many over each half.
+        let coarse = across([32, 63, 63]);
+        assert_eq!(coarse, [31.5, 63.5, 63.5]);
+        assert_eq!(across([191, 160, 160]), [191.5, 159.5, 159.5], "flipped");
+        // Partway along, in the same proportion.
+        assert!((across([32, 47, 63])[1] - (31.5 + 15.0 * 32.0 / 31.0)).abs() < 1e-9);
+        // Coordinates that aren't a tile's are left alone.
+        assert_eq!(across([10, 20, 27]), [10.0, 20.0, 27.0]);
+        assert_eq!(across([0, 200, 100]), [0.0, 200.0, 100.0]);
+        assert_eq!(across([40, 40, 40]), [40.0; 3]);
     }
 
     #[test]

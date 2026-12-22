@@ -1196,7 +1196,7 @@ and a renderer a GPU can't make is logged and left out instead. On an M5 Pro
 at 1×, and 4× draws it sharp. The recompiler on macOS ARM64: 20,000 random
 programs and nine games for 1,800 frames in lockstep, all the same.
 
-**PGXP in Spyro (2026-12-21), not finished.** In play, Spyro the Dragon's
+**PGXP in Spyro (2026-12-21).** In play, Spyro the Dragon's
 walls swelled and jumped and gaps opened between polygons. The console has
 no picture to compare with here: the game's data only has to look right on
 whole pixels with flat textures, and finer corners show what those hid.
@@ -1216,18 +1216,30 @@ What was found, and what the renderer does about it (`hw.rs`):
 - **Scales** (`level_depths`). The nearest corners are projected 4 or 16
   times finer, so their depths don't compare with their neighbors'. The
   scale is found from the neighbors and taken out.
-- **Corners the CPU makes** (the middle of each near patch) get a depth
-  from their neighbors (`fill_depths`) and lie as far past their pixel as
-  those do.
-- **Perspective fades in** from 1.4 times as deep across a triangle to
-  twice, by eye: the game swaps distant patches for detailed ones that
-  start from where flat mapping had the texture.
+- **The swelling itself** (`Bus::nudged`). The game swaps a distant patch
+  of wall or ground for a detailed one at a depth of 2048. With flat
+  textures the two don't line up, so it hides the swap: it projects the
+  detailed patch's middle corner, then slides it toward where the coarse
+  one's flat texture has that point, all the way at the swap and less as
+  it nears (`0x80027B24`, and `0x80028DE0` for the nearest patches). In
+  perspective there's nothing to hide, and the slide, 5 pixels in the
+  middle distance and up to 40 by the camera, swelled every patch's
+  texture. A corner in the scratchpad that's stored back a few pixels away
+  now stays where the GTE projected it. Only with textures in perspective,
+  as the slide is right for flat ones, and only in the scratchpad, as a 2D
+  corner written over a 3D one in RAM's polygon lists would be taken for
+  it. A jewel on the first level's wall hopped 3 to 4 pixels at the swap
+  and goes through it without a step now. What's left is the game's own:
+  the coarse patch's texture is a blurrier picture than the detailed one's.
+- **Tiles by their edges** (`texel_edges`). Coordinates are bytes, so a
+  tile of 32 texels is given as 0 to 31 and drawn stretched by 1/31. One
+  coarse tile and the four that replace it stretched differently, up to a
+  pixel at 1×, six at 6×. In perspective, a tile now runs from edge to edge.
+- **Corners still without a depth** get one from their neighbors
+  (`fill_depths`).
 
 Still open:
 
-- **The jump at that swap.** A jewel on the first level's wall moved about
-  2.5 pixels at 1×, and moves about 1 now, by its center in a recording;
-  played, it still plainly jumps. The software picture swaps there too.
 - **Gaps in the floor** while walking, not yet caught in a recording.
 - **Speed** with all of this hasn't been measured on the Retroid.
 

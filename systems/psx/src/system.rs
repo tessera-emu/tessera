@@ -203,6 +203,7 @@ impl PlayStation {
         if let Some(psx) = &mut self.machine {
             psx.bus.gpu.recording = (self.resolution > 0).then(|| Recording { draws: Vec::new(), full: true });
             psx.set_pgxp(self.pgxp && self.resolution > 0);
+            psx.bus.perspective = self.perspective;
         }
         if self.resolution == 0 {
             self.video = None;
@@ -508,6 +509,9 @@ impl System for PlayStation {
             }
             "perspective" => {
                 self.perspective = value == "true";
+                if let Some(psx) = &mut self.machine {
+                    psx.bus.perspective = self.perspective;
+                }
                 Ok(())
             }
             "dithering" => {

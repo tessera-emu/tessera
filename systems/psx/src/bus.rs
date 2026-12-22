@@ -35,10 +35,11 @@ pub mod irq {
     pub const SPU: u32 = 1 << 9;
 }
 
-/// CPU cycles in an NTSC frame: 263 lines of 3,413 GPU cycles, the GPU
-/// clock being the CPU's times 11/7 (53.2224 MHz; ps1-tests' `timers`
-/// measures a frame at about 571,270 CPU cycles on hardware). A PAL frame
-/// is 314 lines of 3,406: see [`Bus::frame_length`].
+/// The most pixels either way a game may slide a projected corner for it
+/// to count as the same one (PGXP): Spyro's go about 5 in the middle
+/// distance and 40 right by the camera.
+const NUDGE: i32 = 64;
+
 /// [`Bus::held`]'s slots, by word. Spyro takes in a few hundred corners
 /// before storing them: with only the last 32 a quarter of its corners
 /// were lost on the way; with 4,096 slots two still shared one often
@@ -53,6 +54,10 @@ fn held_slot(word: u32) -> usize {
     (word ^ word >> 15).wrapping_mul(0x9E37_79B1) as usize >> 16 & (HELD - 1)
 }
 
+/// CPU cycles in an NTSC frame: 263 lines of 3,413 GPU cycles, the GPU
+/// clock being the CPU's times 11/7 (53.2224 MHz; ps1-tests' `timers`
+/// measures a frame at about 571,270 CPU cycles on hardware). A PAL frame
+/// is 314 lines of 3,406: see [`Bus::frame_length`].
 pub const CYCLES_PER_FRAME: u32 = 263 * 3413 * 7 / 11;
 
 /// Memory control registers at reset: expansion 1 and 2's bases, then the
@@ -185,6 +190,9 @@ pub struct Bus {
     /// the same whole pixel aren't mixed up, as by their word they were
     /// (gaps between the far triangles of Spyro's sky).
     reg_fine: [Fine; 32],
+    /// PGXP's textures are drawn in perspective, so corners a game slides
+    /// for flat ones stay where they were (see [`Bus::nudged`]).
+    pub perspective: bool,
     /// With PGXP, the scratchpad's shadow, as RAM's: games build corners
     /// there and copy them on (Spyro).
     scratch_shadow: [Fine; 256],
@@ -280,6 +288,7 @@ impl Bus {
             held: Box::default(),
             held_count: 0,
             reg_fine: [Fine::default(); 32],
+            perspective: true,
             scratch_shadow: [Fine::default(); 256],
             cdrom: Cdrom::new(),
             sio: Sio::new(),
@@ -1016,6 +1025,29 @@ impl Bus {
         }
     }
 
+    /// With PGXP, the finer corner at `addr` if the CPU is about to store
+    /// it back moved by a few pixels: it stays where it was projected. A
+    /// game may slide a corner to hide what flat textures do (Spyro the
+    /// Dragon moves the middle of each patch of wall and ground toward
+    /// where a flat texture has it, as the patch nears the distance it's
+    /// swapped for a coarser one). In perspective there's nothing to hide,
+    /// and the slide itself swelled the texture; with flat textures it's
+    /// right, and left alone.
+    ///
+    /// Only in the scratchpad, where a game works things out: RAM's
+    /// polygon lists are written over every frame, and a 2D corner there
+    /// could land near the 3D one before it.
+    fn nudged(&self, addr: u32, value: u32) -> Option<Fine> {
+        let p @ 0x1F80_0000..0x1F80_0400 = physical(addr) else { return None };
+        if !self.perspective {
+            return None;
+        }
+        let f = self.shadow_at(addr)?;
+        let was = le(&self.scratchpad, p as usize & 0x3FF, 4);
+        let near = |shift: u32| ((value >> shift) as i16 as i32 - (was >> shift) as i16 as i32).abs() <= NUDGE;
+        (f.z != 0 && f.word == was && value != was && near(0) && near(16)).then_some(Fine { word: value, ..f })
+    }
+
     /// With PGXP, a finer corner the CPU now holds in a register.
     fn hold(&mut self, f: Fine) {
         self.held_count = self.held_count.wrapping_add(1);
@@ -1490,10 +1522,11 @@ impl MipsBus for Bus {
         self.store32_from(addr, value, 0)
     }
     fn store32_from(&mut self, addr: u32, value: u32, reg: usize) {
+        let nudged = self.nudged(addr, value);
         self.write(addr, 4, value);
         if self.pgxp.is_some() {
             let own = self.reg_fine[reg];
-            let fine = if reg != 0 && own.word == value && own.z != 0 { Some(own) } else { self.held_as(value) };
+            let fine = if reg != 0 && own.word == value && own.z != 0 { Some(own) } else { self.held_as(value).or(nudged) };
             if let Some(f) = fine {
                 self.set_shadow(addr, f);
             }
@@ -1737,6 +1770,33 @@ mod tests {
         // Another word stored there isn't the corner.
         bus.store32(0x8001_0004, 0x1234_5678);
         assert_ne!(bus.shadow_at(0x8001_0004).map(|s| s.word), Some(0x1234_5678));
+    }
+
+    #[test]
+    fn pgxp_keeps_a_corner_the_game_slides_where_it_was_projected() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        bus.set_pgxp(true);
+        let f = Fine { word: 0x0040_0020, x: 32 << 16 | 0x8000, y: 64 << 16, z: 4096 };
+        for addr in [0x1F80_0040, 0x1F80_0050, 0x8001_0000] {
+            bus.write(addr, 4, f.word);
+            bus.set_shadow(addr, f);
+        }
+        // Up and left a few pixels.
+        bus.store32(0x1F80_0040, 0x003C_001C);
+        assert_eq!(bus.shadow_at(0x1F80_0040), Some(Fine { word: 0x003C_001C, ..f }));
+        // Too far to be the same corner; and RAM's lists are written over
+        // with others.
+        bus.store32(0x1F80_0050, 0x0040_0100);
+        assert_eq!(bus.shadow_at(0x1F80_0050), Some(f));
+        bus.store32(0x8001_0000, 0x003C_001C);
+        assert_eq!(bus.shadow_at(0x8001_0000), Some(f));
+        // With flat textures the slide is right.
+        bus.perspective = false;
+        bus.write(0x1F80_0040, 4, f.word);
+        bus.set_shadow(0x1F80_0040, f);
+        bus.held.fill((Fine::default(), 0));
+        bus.store32(0x1F80_0040, 0x003C_001C);
+        assert_eq!(bus.shadow_at(0x1F80_0040), Some(f));
     }
 
     #[test]
