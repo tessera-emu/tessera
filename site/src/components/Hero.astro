@@ -1,6 +1,7 @@
 ---
 // The top of the front page, in place of Starlight's.
 import { Image } from 'astro:assets';
+import { released } from '../../released.mjs';
 import home from '../../../docs/images/ui/02-systems.png';
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 ---
@@ -9,7 +10,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 	<h1 id="_top">Your old games,<br />in one place.</h1>
 	<p>Tessera plays Game Boy, Game Boy Color and PlayStation games on your computer, phone or handheld. It's free, and more systems are on the way.</p>
 	<div class="actions">
-		<a class="key" href={`${base}install/`} data-download><b>Download</b><span></span></a>
+		{released ? <a class="key" href={`${base}install/`} data-download><b>Download</b><span></span></a> : <span class="key soon">Coming soon</span>}
 		<a class="quiet" href={`${base}getting-started/`}>Getting started</a>
 	</div>
 	<p class="fine">Windows, macOS, Linux and Android. No games included.</p>

@@ -8,6 +8,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { released } from '../released.mjs';
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(site, '..');
@@ -56,9 +57,10 @@ for (const [file, page] of Object.entries(PAGES)) {
 	const body = rest.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, link);
 	// The first paragraph, as plain text, for search engines and previews.
 	const description = rest.split('\n\n')[0].replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[`*]/g, '').replace(/\s+/g, ' ').trim();
+	const soon = page === 'install' && !released ? ':::note[Coming soon]\nThe first release is on its way. The downloads below will be here when it is out.\n:::\n\n' : '';
 	const front = { title: TITLES[page] ?? heading, description, editUrl: `${github}/edit/main/${file}` };
 	mkdirSync(dirname(to), { recursive: true });
-	writeFileSync(to, `---\n${Object.entries(front).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n\n${body}`);
+	writeFileSync(to, `---\n${Object.entries(front).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n\n${soon}${body}`);
 }
 
 mkdirSync(join(site, 'public'), { recursive: true });

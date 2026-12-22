@@ -1,6 +1,7 @@
 ---
 // The front page below the hero.
 import { Image } from 'astro:assets';
+import { released } from '../../released.mjs';
 import grid from '../../../docs/images/ui/04-all-games-grid.png';
 import pause from '../../../docs/images/ui/08-pause-menu.png';
 import light from '../../../docs/images/ui/12-systems-light.png';
@@ -59,7 +60,7 @@ const tiles = [18, 40, 33, 29, 24, 20, 40, 33, 30, 25, 19, 38, 34, 28, 23, 18, 2
 	<section class="end">
 		<h2>Free and open source</h2>
 		<p>Tessera has no ads and no account. Its code is on <a href="https://github.com/tessera-emu/tessera">GitHub</a> under the GPL, version 3 or later.</p>
-		<a class="key" href={`${base}install/`}><b>Download</b></a>
+		{released ? <a class="key" href={`${base}install/`}><b>Download</b></a> : <span class="key soon">Coming soon</span>}
 		<p class="fine">The games shown are <a href="https://github.com/mattcurrie/dmg-acid2">dmg-acid2</a> by Matt Currie (MIT) and <a href="https://github.com/pinobatch/libbet">Libbet and the Magic Floor</a> by Damian Yerrick (zlib). Neither is included. Game Boy and PlayStation are trademarks of their owners, who have no part in Tessera.</p>
 	</section>
 </div>

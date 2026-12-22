@@ -69,7 +69,8 @@ h1, h2, h3, .site-title { font-family: var(--display); }
 	background: var(--orange); color: var(--on-orange); font-weight: 600; white-space: pre-wrap;
 }
 .key b { font-weight: 600; }
-.key:hover { background: #ffa264; }
+a.key:hover { background: #ffa264; }
+.soon { background: none; color: var(--sl-color-white); box-shadow: inset 0 0 0 2px var(--orange); }
 .quiet { color: var(--sl-color-white); font-weight: 600; text-underline-offset: 0.3em; }
 :is(.key, .quiet, .system):focus-visible { outline: 3px solid var(--sl-color-accent-high); outline-offset: 3px; }
 .shot { width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--sl-color-hairline); box-shadow: 0 24px 60px -24px #0009; }
