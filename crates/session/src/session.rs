@@ -141,10 +141,14 @@ impl Session {
         let mut session = Self::with(system, title, files, game_crc, paths, config);
         session.load_battery();
         session.load_cheats();
-        if session.config.general.auto_resume && session.files.state(&session.paths, Slot::Auto).exists() {
+        let left_off = session.files.state(&session.paths, Slot::Auto);
+        if session.config.general.auto_resume && left_off.exists() {
             match session.load_from(Slot::Auto) {
                 Ok(()) => session.notify("Resumed where you left off"),
-                Err(e) => session.notify(format!("Could not resume: {e}")),
+                Err(e) => {
+                    session.notify(format!("Could not resume: {e}"));
+                    keep_unreadable(&left_off);
+                }
             }
         }
         session
@@ -1023,15 +1027,28 @@ fn carry_on(machine: &mut dyn System, files: &GameFiles, seat: &Seat) -> Result<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("Could not read save file: {e}")),
     }
-    let left = |_| std::fs::read(files.state(&seat.paths, Slot::Auto)).ok();
-    let state = match &seat.state {
-        Some(s) => s.clone(),
-        None => match Some(()).filter(|()| seat.config.general.auto_resume).and_then(left) {
-            Some(file) => storage::unwrap_state(id, &file)?.to_vec(),
-            None => return Ok(()),
-        },
+    let mut resume = |state: &[u8]| machine.load_state(&mut StateReader::new(state)).map_err(|e| e.to_string());
+    if let Some(state) = &seat.state {
+        return resume(state).map_err(|e| format!("Could not resume: {e}"));
+    }
+    let left_off = files.state(&seat.paths, Slot::Auto);
+    let Some(file) = Some(()).filter(|()| seat.config.general.auto_resume).and_then(|()| std::fs::read(&left_off).ok())
+    else {
+        return Ok(());
     };
-    machine.load_state(&mut StateReader::new(&state)).map_err(|e| format!("Could not resume: {e}"))
+    storage::unwrap_state(id, &file).and_then(resume).map_err(|e| {
+        keep_unreadable(&left_off);
+        format!("Could not resume: {e}")
+    })
+}
+
+/// Keep a resume state that couldn't be loaded from being written over when
+/// the game is left: a version of Tessera that reads it could still use it.
+fn keep_unreadable(left_off: &Path) {
+    match storage::set_aside(left_off) {
+        Ok(aside) => log::warn!("kept the state that couldn't be resumed as {}", aside.display()),
+        Err(e) => log::error!("couldn't keep {} aside, so leaving the game writes over it: {e}", left_off.display()),
+    }
 }
 
 /// Write a save if it isn't `last`, which it becomes. True if it did.
