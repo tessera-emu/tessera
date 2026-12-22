@@ -39,11 +39,13 @@ screen, with save states, rewind and shaders. It comes with no games."
 
 # A beta comes before its release: `~` says so to dpkg and rpm. Arch has no
 # such mark, but reads 0.2.0beta.1 as older than 0.2.0.
+# Ubuntu 24.04 calls ALSA libasound2t64, and gives an OSS library with no
+# libasound.so.2 to a package that asks for libasound2 first.
 fpm "${common[@]}" -t deb --version "${version/-/\~}" --package "$out.deb" \
   --deb-no-default-config-files \
   --depends 'libc6 (>= 2.35)' --depends libstdc++6 --depends libgcc-s1 \
   --depends libfontconfig1 --depends libvulkan1 \
-  --depends 'libasound2 | libasound2t64' \
+  --depends 'libasound2t64 | libasound2' \
   --depends libxkbcommon0 --depends libxkbcommon-x11-0 \
   --depends libwayland-client0 --depends libwayland-cursor0 \
   --depends libx11-6 --depends libx11-xcb1 --depends libxcb1 \
