@@ -170,12 +170,49 @@ jobs:
             "-DLicenses=$(cygpath -w "$PWD/licenses/desktop")" \
             "-O$(cygpath -w "$PWD/dist")" packaging/windows/tessera.iss
           ls -l "dist/$FILE-setup.exe"
+      # The .msi: for everyone on the PC, and for winget
+      # (packaging/windows/tessera.wxs). Its version can only be numbers, so
+      # betas have none. WiX 3.14 is the first to make arm64 ones.
+      - name: The .msi
+        if: needs.meta.outputs.channel != 'beta'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          choco install wixtoolset --pre -y --no-progress > /dev/null
+          for wix in "/c/Program Files (x86)/WiX Toolset"*/bin; do :; done
+          numbers="$(packaging/stage.sh version | sed -n 's/^numbers=//p')"
+          "$wix/candle.exe" -nologo -arch "$ARCH" \
+            "-dChannel=$TESSERA_CHANNEL" "-dNumbers=$numbers" "-dRepo=$(cygpath -w "$PWD")" \
+            "-dExe=$(cygpath -w "$PWD/target/release/tessera.exe")" \
+            "-dLicenses=$(cygpath -w "$PWD/licenses/desktop")" \
+            -out "$(cygpath -w "$RUNNER_TEMP/tessera.wixobj")" packaging/windows/tessera.wxs
+          "$wix/light.exe" -nologo -spdb \
+            -out "$(cygpath -w "$PWD/dist/$FILE.msi")" "$(cygpath -w "$RUNNER_TEMP/tessera.wixobj")"
+      - name: Try the .msi
+        if: needs.meta.outputs.channel != 'beta'
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path "dist/$env:FILE.msi").Path
+          $name = if ($env:TESSERA_CHANNEL -eq 'stable') { 'Tessera' } else { 'Tessera Dev' }
+          $exe = "$env:ProgramFiles\$name\tessera.exe"
+          function Run-Msi($verb) {
+            $log = "$env:RUNNER_TEMP\msi$verb.log"
+            $p = Start-Process msiexec -ArgumentList "/$verb", "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "msiexec /$verb gave $($p.ExitCode)" }
+          }
+          Run-Msi i
+          if (-not (Test-Path $exe)) { throw "$exe isn't there after installing" }
+          Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object DisplayName -eq $name | Format-List DisplayName, DisplayVersion, InstallLocation
+          Run-Msi x
+          if (Test-Path $exe) { throw "$exe is still there after uninstalling" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-windows-${{ matrix.arch }}
           path: |
             dist/*.zip
             dist/*-setup.exe
+            dist/*.msi
           if-no-files-found: error
 
   # One universal app: arm64 natively and x86_64 cross-compiled on Apple
@@ -280,7 +317,10 @@ jobs:
             libxkbcommon-dev libwayland-dev libdecor-0-dev \
             libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
             libdbus-1-dev libibus-1.0-dev libudev-dev \
-            libfontconfig1-dev
+            libfontconfig1-dev \
+            rpm libarchive-tools ruby-dev
+          # Makes the .deb, .rpm and Arch packages.
+          sudo gem install --no-document fpm -v 1.18.0
       # The dependencies exactly as locked, before the version changes the
       # lock's own entries.
       - run: cargo fetch --locked
@@ -331,6 +371,18 @@ jobs:
           fi
           (cd dist && APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" ../appimagetool "${update[@]}" AppDir "$FILE.AppImage")
           if [ ${#update[@]} -gt 0 ]; then test -f "dist/$FILE.AppImage.zsync"; fi
+      - name: The .deb, .rpm and Arch package
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          root=dist/root
+          packaging/stage.sh linux target/release/tessera "$root/usr"
+          doc="$root/usr/share/doc/$(ls "$root/usr/bin")"
+          mkdir -p "$doc"
+          cp licenses/desktop/* "$doc/"
+          packaging/linux/packages.sh "$root" "$ARCH" "dist/$FILE"
+          echo "What the program is linked to:"
+          objdump -p target/release/tessera | grep NEEDED
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-linux-${{ matrix.arch }}
@@ -338,7 +390,42 @@ jobs:
             dist/*.tar.gz
             dist/*.AppImage
             dist/*.AppImage.zsync
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
           if-no-files-found: error
+
+  # Each package on the systems it's for: installed by their own package
+  # manager, started, and removed. A release waits for it.
+  try-linux:
+    needs: linux
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Arch itself is x86_64 only.
+        include:
+          - { image: "debian:12", arch: x86_64, runner: ubuntu-latest }
+          - { image: "ubuntu:22.04", arch: x86_64, runner: ubuntu-latest }
+          - { image: "ubuntu:24.04", arch: x86_64, runner: ubuntu-latest }
+          - { image: "ubuntu:24.04", arch: aarch64, runner: ubuntu-24.04-arm }
+          - { image: "fedora:latest", arch: x86_64, runner: ubuntu-latest }
+          - { image: "fedora:latest", arch: aarch64, runner: ubuntu-24.04-arm }
+          - { image: "opensuse/tumbleweed", arch: x86_64, runner: ubuntu-latest }
+          - { image: "archlinux:latest", arch: x86_64, runner: ubuntu-latest }
+    name: try ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-linux-${{ matrix.arch }}
+          path: dist
+      - run: |
+          docker run --rm -v "$PWD:/tessera:ro" "$IMAGE" \
+            sh /tessera/packaging/linux/try-package.sh /tessera/dist
+        env:
+          IMAGE: ${{ matrix.image }}
 
   android:
     needs: [meta, ci, licenses]
@@ -365,7 +452,7 @@ jobs:
       - name: Install the NDK
         run: |
           echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
+          printf '%s\n' "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
       - run: cargo install cargo-ndk --locked
       # The dependencies exactly as locked, before the version changes the
       # lock's own entries.
@@ -406,7 +493,7 @@ jobs:
 
   # The one job that writes: checksums, provenance and the release.
   publish:
-    needs: [meta, windows, macos, linux, android]
+    needs: [meta, windows, macos, linux, try-linux, android]
     if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:

@@ -131,7 +131,7 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: |
           echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
+          printf '%s\n' "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
       - run: cargo install cargo-ndk --locked
         if: needs.changes.outputs.code == 'true'
       - name: Build the APK
