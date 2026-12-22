@@ -89,8 +89,32 @@ pub trait GameFolders: Send + Sync {
         Vec::new()
     }
 
+    /// The folders as paths, where they can be told.
+    fn paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// Whether files can be written beside the folders.
+    fn storage(&self) -> StorageAccess {
+        StorageAccess::Granted
+    }
+
+    /// Ask the user to let Tessera write there ([`StorageAccess::Ask`]). The
+    /// answer comes later, through [`storage`](GameFolders::storage).
+    fn ask_storage(&self) {}
+
     /// Stop using folder `index` (in [`names`](GameFolders::names)' order).
     fn remove(&self, _index: usize) {}
+}
+
+/// Whether Tessera can write outside its own storage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StorageAccess {
+    Granted,
+    /// Once the user allows it, on a screen of the system's.
+    Ask,
+    /// Not on this system's version.
+    No,
 }
 
 /// Folders a listing visited, with their modification times then.
@@ -191,6 +215,10 @@ impl GameFolders for DirFolders {
 
     fn folder_count(&self) -> usize {
         self.roots.len()
+    }
+
+    fn paths(&self) -> Vec<PathBuf> {
+        self.roots.clone()
     }
 }
 
@@ -1170,7 +1198,8 @@ pub fn system_folders() -> impl Iterator<Item = &'static str> {
 /// searched.
 pub fn skipped_folder(folder: &str) -> bool {
     let key = folder_key(folder);
-    GameSystem::by_folder(&key).is_none() && OTHER_SYSTEMS.binary_search(&key.as_str()).is_ok()
+    // Its own saves (`beside`): writing one isn't a change to the games.
+    key == "tessera" || (GameSystem::by_folder(&key).is_none() && OTHER_SYSTEMS.binary_search(&key.as_str()).is_ok())
 }
 
 /// Folder names of systems Tessera doesn't run, as [`folder_key`] has them,

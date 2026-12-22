@@ -75,6 +75,13 @@ impl Paths {
         self.recordings = dir.join("recordings");
     }
 
+    /// Keep the game data in `dir`, and the play history and favorites too:
+    /// all that's about the games rather than the device.
+    pub fn use_portable_folder(&mut self, dir: &Path) {
+        self.use_game_data_folder(dir);
+        self.played = dir.join("played.tsv");
+    }
+
     /// The paths of whoever joins a linked game without a profile, in
     /// `players/guest`: they have a game to carry on with too.
     pub fn for_guest(&self) -> Self {

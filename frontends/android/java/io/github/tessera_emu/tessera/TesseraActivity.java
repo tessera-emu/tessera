@@ -11,12 +11,14 @@ import android.database.Cursor;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.View;
@@ -398,6 +400,41 @@ public class TesseraActivity extends NativeActivity {
             Log.w(TAG, "cannot open " + uri + ": " + e);
             return -1;
         }
+    }
+
+    // --- Files beside the game folders -------------------------------------
+    //
+    // Saves can be kept in a Tessera folder beside ROMs, at a card's root,
+    // which the folder picker can't give access to. Only asked for when the
+    // player chooses that; everything else works without it.
+
+    /** Whether files outside the app's storage can be written: 2 yes, 1 once
+     *  the user allows it (askStorageAccess), 0 not on this Android. */
+    public int storageAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return 0;
+        }
+        return Environment.isExternalStorageManager() ? 2 : 1;
+    }
+
+    /** Show the system's "All files access" screen for Tessera. */
+    public void askStorageAccess() {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                return;
+            }
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.fromParts("package", getPackageName(), null)));
+            } catch (ActivityNotFoundException e) {
+                // Some devices only have the list of every app.
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                } catch (ActivityNotFoundException e2) {
+                    Log.w(TAG, "no screen for all files access: " + e2);
+                }
+            }
+        });
     }
 
     // --- Another emulator's saves folder, for importing and exporting ------
