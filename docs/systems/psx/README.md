@@ -155,7 +155,7 @@ model's. None is needed: without one, the bundled
 Libreboot 20241206's build, `systems/psx/openbios.bin`) stands in. It shows
 its own short animation instead of Sony's logo, then starts the game.
 Where firmware is found:
-[Using Tessera](../../guide/using-tessera.md#game-and-firmware-folders).
+[Files and folders](../../guide/files.md#game-and-firmware-folders).
 
 | File | Needed? | What it adds |
 |---|---|---|

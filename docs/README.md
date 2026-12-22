@@ -13,9 +13,14 @@ checks the parts of it a script can, and CI runs it.
 
 | Document | What it answers |
 |---|---|
-| [Using Tessera](guide/using-tessera.md) | Keys, touch controls, cheats, folders, firmware, the config file |
+| [Installing](guide/install.md) | Which file to download, and the first start |
+| [Getting started](guide/getting-started.md) | Adding games, the library, the window, cheats |
+| [Controls](guide/controls.md) | Keys, controllers and touch controls |
+| [PlayStation games](guide/playstation.md) | BIOS, a sharper picture, the sticks, several discs |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
+| [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
+| [Troubleshooting](guide/troubleshooting.md) | What to try, and how to report a problem |
 
 **[systems/](systems/): what Tessera emulates**
 
@@ -31,6 +36,7 @@ checks the parts of it a script can, and CI runs it.
 
 | Document | What it answers |
 |---|---|
+| [Building](development/building.md) | Requirements, tests, targets, and what's where in the code |
 | [Performance](development/performance.md) | The benchmark, and its results over time |
 | [Binary size](development/binary-size.md) | What's in the binary, and what shrinks it |
 | [Releases](development/releases.md) | Channels, icons, packages and the release workflow |

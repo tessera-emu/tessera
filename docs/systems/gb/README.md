@@ -48,7 +48,7 @@ In Settings › Systems › Game Boy, for every game or for one.
 ## Firmware
 
 All optional, in a `bios` folder (see
-[Using Tessera](../../guide/using-tessera.md#game-and-firmware-folders)).
+[Files and folders](../../guide/files.md#game-and-firmware-folders)).
 
 | File | Other names | What it adds |
 |---|---|---|
