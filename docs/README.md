@@ -119,3 +119,20 @@ Check it with:
 ```sh
 python3 tools/check-docs.py
 ```
+
+## The website
+
+`site/` builds <https://tessera-emu.github.io/tessera/> (Astro and Starlight)
+from these same files, so edit them here, never there. For a new page, add it
+to `PAGES` in `site/scripts/sync-docs.mjs` and to the sidebar in
+`site/astro.config.mjs`; a link to a document that isn't a page goes to
+GitHub. The front page is the site's own (`site/src/components/`): its facts
+about each system come from the pages in `guide/`, so change both.
+`site/released.mjs` turns "Coming soon" into the download buttons. See it
+with:
+
+```sh
+cd site && pnpm install && pnpm dev
+```
+
+`site.yml` builds it on pull requests, and puts main's online.

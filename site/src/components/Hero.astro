@@ -1,0 +1,29 @@
+---
+// The top of the front page, in place of Starlight's.
+import { Image } from 'astro:assets';
+import { released } from '../../released.mjs';
+import home from '../../../docs/images/ui/02-systems.png';
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+
+<div class="hero-top">
+	<h1 id="_top">Your old games,<br />in one place.</h1>
+	<p>Tessera plays Game Boy, Game Boy Color and PlayStation games on your computer, phone or handheld. It's free, and more systems are on the way.</p>
+	<div class="actions">
+		{released ? <a class="key" href={`${base}install/`} data-download><b>Download</b><span></span></a> : <span class="key soon">Coming soon</span>}
+		<a class="quiet" href={`${base}getting-started/`}>Getting started</a>
+	</div>
+	<p class="fine">Windows, macOS, Linux and Android. No games included.</p>
+</div>
+<Image class="shot" src={home} alt="Tessera's Systems screen, with the Game Boy selected and its games below" widths={[640, 960, 1280]} sizes="(min-width: 72rem) 67rem, 95vw" loading="eager" />
+
+<script>
+	// Send the button to the visitor's own section of the install page.
+	const ua = navigator.userAgent;
+	const os = /Android/.test(ua) ? 'Android' : /Win/.test(ua) ? 'Windows' : /Mac/.test(ua) && !/iPhone|iPad/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+	const link = document.querySelector<HTMLAnchorElement>('[data-download]');
+	if (os && link) {
+		link.hash = os.toLowerCase();
+		link.querySelector('span')!.textContent = ` for ${os}`;
+	}
+</script>
