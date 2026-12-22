@@ -7039,13 +7039,14 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
         |n| n.to_string_lossy().into_owned(),
     );
     let from = link::GameFrom::File(path.to_path_buf());
-    start_game(st, ui, link::Game { title: name.clone(), name, system: String::new(), from });
+    start_game(st, ui, link::Game { title: String::new(), name, system: String::new(), from });
 }
 
-/// Start a game (its system "" if unknown) in place of any running.
-fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
-    let link::Game { name, title, system, .. } = &game;
-    let (name, title, system) = (name.as_str(), title.as_str(), system.as_str());
+/// Start a game (its title and system "" if unknown) in place of any
+/// running.
+fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
+    let name = game.name.clone();
+    let name = name.as_str();
     // A disc is read in pieces, never whole.
     let loaded = if tessera_loader::disc::is_disc(name) {
         game.from.load_disc(st, name)
@@ -7056,10 +7057,17 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
         Ok(l) => l,
         Err(e) => {
             log::error!("could not start {name}: {e:#}");
+            let title = if game.title.is_empty() { name } else { &game.title };
             toast(st, format!("Could not start {title}"));
             return;
         }
     };
+    // The library's name for the game; a file opened on its own gets the
+    // one it would have there.
+    if game.title.is_empty() {
+        game.title = library::file_title(&loaded.file.name).unwrap_or_else(|| loaded.title.clone());
+    }
+    let link::Game { title, system, .. } = &game;
     let stem = tessera_session::storage::GameFiles::new(&loaded.file.name).stem;
     let session = Session::new(loaded, st.paths.clone(), st.config.clone());
     // Not started, rather than a black screen: Folders says where firmware
@@ -7079,14 +7087,7 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
         session.info().name,
         session.info().frame_rate
     );
-    // The library's name for the game; a file opened on its own has none,
-    // so the name inside the game.
-    st.game_title = if title.is_empty() {
-        session.title()
-    } else {
-        title
-    }
-    .to_string();
+    st.game_title = title.clone();
     skin::set(
         ui,
         "game-title",

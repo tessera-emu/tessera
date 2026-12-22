@@ -781,8 +781,7 @@ fn without_parts(entries: &mut Vec<Entry>) {
         let name = tessera_loader::disc::unpacked_name(name);
         name.rsplit_once('.').map_or(name, |(s, _)| s).to_lowercase()
     };
-    // How much a sheet tells: a `.cue` most.
-    let rank = |name: &str| ["mds", "ccd", "cue"].into_iter().position(|x| name.to_ascii_lowercase().ends_with(&format!(".{x}")));
+    let rank = sheet_rank;
     // By folder, each sheet's name and rank.
     let mut sheets: HashMap<String, Vec<(String, usize)>> = HashMap::new();
     for e in entries.iter() {
@@ -810,15 +809,23 @@ fn without_parts(entries: &mut Vec<Entry>) {
     });
 }
 
+/// How much a disc's sheet tells, if `name` is one: a `.cue` most.
+fn sheet_rank(name: &str) -> Option<usize> {
+    let lower = name.to_ascii_lowercase();
+    [".mds", ".ccd", ".cue"].into_iter().position(|x| lower.ends_with(x))
+}
+
 /// Leaves out disc images with nothing to say so (`.bin`) that turn out to
-/// be the disc of a sheet beside them, called something else.
+/// be the disc of a sheet beside them, called something else. Not beside
+/// the same game in a file of its own (`.chd`): a translation keeps the
+/// serial.
 fn without_named(entries: &mut Vec<Entry>) {
     use tessera_loader::disc::is_loose;
     let disc = |e: &Entry| {
         let serial = &e.id.as_ref()?.serial;
         (!serial.is_empty()).then(|| (folder_of(&e.location).to_string(), serial.clone()))
     };
-    let sheets: HashSet<(String, String)> = entries.iter().filter(|e| !is_loose(&e.name)).filter_map(disc).collect();
+    let sheets: HashSet<(String, String)> = entries.iter().filter(|e| sheet_rank(&e.name).is_some()).filter_map(disc).collect();
     entries.retain(|e| !is_loose(&e.name) || disc(e).is_none_or(|d| !sheets.contains(&d)));
 }
 
@@ -1223,7 +1230,7 @@ fn probe(file: FoundFile) -> Option<Entry> {
 }
 
 /// A title from a file name: `Tetris (World).gb` → `Tetris`.
-fn file_title(name: &str) -> Option<String> {
+pub(crate) fn file_title(name: &str) -> Option<String> {
     Some(clean_title(Path::new(tessera_loader::disc::unpacked_name(name)).file_stem()?.to_str()?))
 }
 
@@ -1521,6 +1528,18 @@ mod tests {
     }
 
     #[test]
+    fn a_files_title_leaves_out_its_tags_and_extensions() {
+        for (name, title) in [
+            ("Tetris (World).gb", "Tetris"),
+            ("Psp Disc [SCUS-94301].pbp", "Psp Disc"),
+            ("Packed Disc (USA).bin.ecm", "Packed Disc"),
+            ("Final Fantasy VII (USA) (Disc 2).chd", "Final Fantasy VII (Disc 2)"),
+        ] {
+            assert_eq!(file_title(name).as_deref(), Some(title));
+        }
+    }
+
+    #[test]
     fn a_discs_own_files_are_not_games_beside_it() {
         let shown = |locations: &[&str]| {
             let file = |l: &&str| FoundFile {
@@ -1542,6 +1561,34 @@ mod tests {
         assert_eq!(shown(&["/r/psx/E (Track 1).bin", "/r/psx/E (Track 2).bin", "/r/psx/F/F.iso", "/r/psx/G.bin.ecm", "/r/psx/scph5501.bin"]), ["E (Track 1).bin", "F.iso", "G.bin.ecm"]);
         // Elsewhere a .bin is anything.
         assert!(shown(&["/r/gb/H.bin", "/r/stuff/I.iso"]).is_empty());
+    }
+
+    #[test]
+    fn a_loose_image_hides_only_beside_a_sheet_for_its_disc() {
+        let dir = temp_dir("loose");
+        let track = playstation_track("SLUS_005.94");
+        let mut image = track.clone();
+        image.resize(600 * 1024, 0);
+        let sheet = |file: &str| format!("FILE \"{file}\" BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n").into_bytes();
+        let write = |name: &str, data: &[u8]| {
+            let path = dir.join("roms").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        };
+        // Named by the sheet, but not like it.
+        write("psx/a/Game.cue", &sheet("image.bin"));
+        write("psx/a/image.bin", &image);
+        // The game packed in one file, and its translation.
+        let mut beside = |_: &str| -> io::Result<Box<dyn tessera_loader::ReadSeek>> { Ok(Box::new(io::Cursor::new(track.clone()))) };
+        let d = tessera_loader::disc::open("x.cue", Box::new(io::Cursor::new(sheet("x.bin"))), &mut beside).unwrap();
+        let mut packed = Vec::new();
+        tessera_loader::disc::pbp::pack::write("Whole", &mut [d], &mut io::Cursor::new(&mut packed)).unwrap();
+        write("psx/b/Whole.pbp", &packed);
+        write("psx/b/Translated.iso", &image);
+        let mut names: Vec<String> = scan(&DirFolders::new(vec![dir.join("roms")])).into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["Game.cue", "Translated.iso", "Whole.pbp"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
