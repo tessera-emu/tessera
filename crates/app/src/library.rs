@@ -579,6 +579,7 @@ fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
 /// finds the rest ([`tessera_loader::disc::open_set`]).
 fn one_per_set(entries: &mut Vec<Entry>) {
     use tessera_loader::disc::disc_number;
+    without_named(entries);
     // The name's stem without its disc number: what a set's files share.
     let set = |name: &str| {
         let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
@@ -747,7 +748,7 @@ fn apply(e: &mut Entry, k: &Known) -> bool {
                 .dat_name
                 .as_deref()
                 .map(clean_title)
-                .or_else(|| file_title(&e.name))
+                .or_else(|| file_title(if tessera_loader::is_eboot(&e.name) { &id.file_name } else { &e.name }))
             {
                 e.title = title;
             }
@@ -766,8 +767,59 @@ fn games(files: Vec<FoundFile>) -> Vec<Entry> {
         .filter(|f| locations.insert(f.location.clone()))
         .filter_map(probe)
         .collect();
+    without_parts(&mut entries);
     entries.sort_by_cached_key(|e| e.title.to_lowercase());
     entries
+}
+
+/// Leaves out the files a disc's sheet beside them goes with (`Game (Track
+/// 1).bin` and `Game.cue`), and the lesser of two sheets for one disc:
+/// CloneCD can write a `.cue` with its `.ccd`.
+fn without_parts(entries: &mut Vec<Entry>) {
+    use tessera_loader::disc::is_loose;
+    let stem = |name: &str| {
+        let name = tessera_loader::disc::unpacked_name(name);
+        name.rsplit_once('.').map_or(name, |(s, _)| s).to_lowercase()
+    };
+    // How much a sheet tells: a `.cue` most.
+    let rank = |name: &str| ["mds", "ccd", "cue"].into_iter().position(|x| name.to_ascii_lowercase().ends_with(&format!(".{x}")));
+    // By folder, each sheet's name and rank.
+    let mut sheets: HashMap<String, Vec<(String, usize)>> = HashMap::new();
+    for e in entries.iter() {
+        if let Some(r) = rank(&e.name) {
+            sheets.entry(folder_of(&e.location).to_string()).or_default().push((stem(&e.name), r));
+        }
+    }
+    entries.retain(|e| {
+        let loose = is_loose(&e.name);
+        let own = rank(&e.name);
+        if !loose && own.is_none() {
+            return true;
+        }
+        let name = stem(&e.name);
+        // A track past the first is no disc, whatever its sheet is called.
+        if loose && name.split_once("(track ").is_some_and(|(_, n)| n.split(')').next().and_then(|n| n.trim().parse().ok()).is_some_and(|n: u32| n > 1)) {
+            return false;
+        }
+        let Some(sheets) = sheets.get(folder_of(&e.location)) else { return true };
+        !sheets.iter().any(|(s, r)| match own {
+            Some(own) => *s == name && *r > own,
+            // Named alike but for a track's number: "Game 2" is another.
+            None => name.strip_prefix(s.as_str()).map(|rest| rest.trim_start_matches([' ', '(', '-', '_'])).is_some_and(|rest| rest.is_empty() || rest.starts_with("track")),
+        })
+    });
+}
+
+/// Leaves out disc images with nothing to say so (`.bin`) that turn out to
+/// be the disc of a sheet beside them, called something else.
+fn without_named(entries: &mut Vec<Entry>) {
+    use tessera_loader::disc::is_loose;
+    let disc = |e: &Entry| {
+        let serial = &e.id.as_ref()?.serial;
+        (!serial.is_empty()).then(|| (folder_of(&e.location).to_string(), serial.clone()))
+    };
+    let sheets: HashSet<(String, String)> = entries.iter().filter(|e| !is_loose(&e.name)).filter_map(disc).collect();
+    entries.retain(|e| !is_loose(&e.name) || disc(e).is_none_or(|d| !sheets.contains(&d)));
 }
 
 fn is_dat(name: &str) -> bool {
@@ -1143,7 +1195,9 @@ pub const OTHER_SYSTEMS: &[&str] = &[
 /// An entry for `file` if it looks like a game. A zip counts when it's
 /// directly in a game folder or in a folder named for a system Tessera runs
 /// (`gb`, `Game Boy`); elsewhere it's another system's (an ES-DE `ROMs`
-/// folder holds dozens). What's inside is checked when it's opened.
+/// folder holds dozens). What's inside is checked when it's opened. So is a
+/// file that's a disc image or anything else (`.bin`), in the folder of a
+/// system with discs, if it's larger than a BIOS.
 fn probe(file: FoundFile) -> Option<Entry> {
     if folder_key(&file.folder) == FIRMWARE_FOLDER {
         return None;
@@ -1152,6 +1206,7 @@ fn probe(file: FoundFile) -> Option<Entry> {
     let system = match SystemKind::from_file_name(&file.name) {
         // Its folder says which of the systems it plays, until it's read.
         Some(kind) => Some(folder.filter(|s| s.kind == kind).unwrap_or_else(|| kind.main_system())),
+        None if tessera_loader::disc::is_loose(&file.name) => Some(folder.filter(|s| s.kind.uses_discs() && file.size > 512 * 1024)?),
         None if !file.name.to_lowercase().ends_with(".zip") => return None,
         None if folder.is_none() && !file.folder.is_empty() => return None,
         None => folder,
@@ -1169,7 +1224,7 @@ fn probe(file: FoundFile) -> Option<Entry> {
 
 /// A title from a file name: `Tetris (World).gb` → `Tetris`.
 fn file_title(name: &str) -> Option<String> {
-    Some(clean_title(Path::new(name).file_stem()?.to_str()?))
+    Some(clean_title(Path::new(tessera_loader::disc::unpacked_name(name)).file_stem()?.to_str()?))
 }
 
 #[cfg(test)]
@@ -1462,6 +1517,50 @@ mod tests {
         let known = load_ids(&cache.library_ids);
         let kept = known.values().find_map(|k| k.game.as_ref()).unwrap();
         assert_eq!((kept.0.id, &kept.1), ("psx", id));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_discs_own_files_are_not_games_beside_it() {
+        let shown = |locations: &[&str]| {
+            let file = |l: &&str| FoundFile {
+                name: l.rsplit('/').next().unwrap().into(),
+                folder: l.split('/').nth(2).unwrap().into(),
+                location: l.to_string(),
+                size: if l.contains("scph") { 512 * 1024 } else { 1 << 20 },
+                modified: 1,
+            };
+            let mut names: Vec<String> = games(locations.iter().map(file).collect()).into_iter().map(|e| e.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(shown(&["/r/psx/A.cue", "/r/psx/A.bin", "/r/psx/A (Track 1).bin", "/r/psx/A 2.bin", "/r/psx/A2.bin"]), ["A 2.bin", "A.cue", "A2.bin"]);
+        assert_eq!(shown(&["/r/psx/B.ccd", "/r/psx/B.img", "/r/psx/B.sub", "/r/psx/C.mds", "/r/psx/C.mdf"]), ["B.ccd", "C.mds"]);
+        assert_eq!(shown(&["/r/psx/P.cue", "/r/psx/P.bin.ecm"]), ["P.cue"]);
+        assert_eq!(shown(&["/r/psx/D.ccd", "/r/psx/D.img", "/r/psx/D.cue"]), ["D.cue"]);
+        // On their own: only a disc's first track, and no BIOS.
+        assert_eq!(shown(&["/r/psx/E (Track 1).bin", "/r/psx/E (Track 2).bin", "/r/psx/F/F.iso", "/r/psx/G.bin.ecm", "/r/psx/scph5501.bin"]), ["E (Track 1).bin", "F.iso", "G.bin.ecm"]);
+        // Elsewhere a .bin is anything.
+        assert!(shown(&["/r/gb/H.bin", "/r/stuff/I.iso"]).is_empty());
+    }
+
+    #[test]
+    fn discs_all_named_eboot_show_by_the_title_inside() {
+        use tessera_loader::{ReadSeek, disc};
+        let dir = temp_dir("eboot");
+        let psx = dir.join("roms/psx");
+        let sheet = b"FILE \"x.bin\" BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n".to_vec();
+        for (folder, title, serial) in [("a", "First Game", "SCES_003.44"), ("b", "Second Game", "SLUS_005.94")] {
+            let track = playstation_track(serial);
+            let mut beside = |_: &str| -> io::Result<Box<dyn ReadSeek>> { Ok(Box::new(io::Cursor::new(track.clone()))) };
+            let d = disc::open("x.cue", Box::new(io::Cursor::new(sheet.clone())), &mut beside).unwrap();
+            std::fs::create_dir_all(psx.join(folder)).unwrap();
+            let mut out = std::fs::File::create(psx.join(folder).join("EBOOT.PBP")).unwrap();
+            disc::pbp::pack::write(title, &mut [d], &mut out).unwrap();
+        }
+        let entries = scan(&DirFolders::new(vec![dir.join("roms")]));
+        let found: Vec<_> = entries.iter().map(|e| (e.title.as_str(), e.id.as_ref().unwrap().file_name.as_str())).collect();
+        assert_eq!(found, [("First Game", "First Game [SCES-00344].pbp"), ("Second Game", "Second Game [SLUS-00594].pbp")]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

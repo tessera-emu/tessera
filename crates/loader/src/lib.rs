@@ -79,12 +79,12 @@ impl SystemKind {
         }
     }
 
-    /// The extensions its games' files have, in lower case.
+    /// The extensions its games' files have, in lower case; a disc can be
+    /// in a file with one that says nothing too ([`disc::is_loose`]).
     pub fn extensions(self) -> &'static [&'static str] {
         match self {
             // .sgb = Super Game Boy-enhanced; plays as a regular Game Boy game.
             SystemKind::GameBoy => &["gb", "gbc", "sgb"],
-            // Its .bin files go by the .cue sheet that names them.
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
         }
     }
@@ -111,7 +111,7 @@ impl SystemKind {
 /// The extensions of every file that can hold a game: each system's, and
 /// archives'.
 pub fn extensions() -> Vec<&'static str> {
-    SystemKind::ALL.iter().flat_map(|k| k.extensions()).copied().chain(["zip"]).collect()
+    SystemKind::ALL.iter().flat_map(|k| k.extensions()).copied().chain(disc::LOOSE_EXTENSIONS).chain(["zip"]).collect()
 }
 
 /// A title from a file name's stem, without No-Intro's, Redump's and
@@ -305,11 +305,17 @@ pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -
         }
         return identify(name, data);
     }
-    let mut d = disc::open(name, file, beside).map_err(LoadError::Disc)?;
-    let ps = disc::playstation(d.as_mut()).map_err(LoadError::Disc)?.ok_or_else(|| LoadError::NotAGameDisc { name: name.to_string() })?;
+    let mut file = file;
+    if name.to_ascii_lowercase().ends_with(".pbp") && !disc::pbp::is_playstation(file.as_mut()).map_err(LoadError::Disc)? {
+        return Err(LoadError::NotAGameDisc { name: name.to_string() });
+    }
+    let eboot = eboot_title(name, file.as_mut());
+    let not_a_game = || LoadError::NotAGameDisc { name: name.to_string() };
+    let mut d = disc::peek(name, file, beside).map_err(LoadError::Disc)?.ok_or_else(not_a_game)?;
+    let ps = disc::playstation(d.as_mut()).map_err(LoadError::Disc)?.ok_or_else(not_a_game)?;
     Ok(Identity {
         kind: SystemKind::PlayStation,
-        file_name: name.to_string(),
+        file_name: eboot.and_then(|t| eboot_name(&t, &ps.serial)).unwrap_or_else(|| disc::unpacked_name(name).to_string()),
         system: &PLAYSTATION,
         also: None,
         header_title: String::new(),
@@ -318,6 +324,30 @@ pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -
         serial: ps.serial,
         region: ps.region,
     })
+}
+
+/// Whether `name` is the one every disc packed for a PSP has, so it says
+/// nothing of the game.
+pub fn is_eboot(name: &str) -> bool {
+    name.eq_ignore_ascii_case("EBOOT.PBP")
+}
+
+/// The title inside the disc file `file`, if `name` doesn't say what it
+/// is ([`is_eboot`]); empty if there's none inside either.
+fn eboot_title(name: &str, file: &mut dyn ReadSeek) -> Option<String> {
+    is_eboot(name).then(|| disc::pbp::title(file).unwrap_or_default())
+}
+
+/// The file name an `EBOOT.PBP` goes by, for its title and its saves:
+/// `Title [SLUS-00594].pbp`.
+fn eboot_name(title: &str, serial: &str) -> Option<String> {
+    let title = title.replace(['/', '\\'], "-");
+    match (title.is_empty(), serial.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(format!("{serial}.pbp")),
+        (false, true) => Some(format!("{title}.pbp")),
+        (false, false) => Some(format!("{title} [{serial}].pbp")),
+    }
 }
 
 /// The CRC-32 a game is known by ([`Identity::crc32`]).
@@ -366,7 +396,14 @@ fn file_title(name: &str) -> String {
 /// sheet's files opened with `beside`, with the game's other discs
 /// ([`disc::open_set`]). Its save is its memory card.
 pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Loaded, LoadError> {
-    let set = disc::open_set(name, file, beside).map_err(LoadError::Disc)?;
+    let mut file = file;
+    let eboot = eboot_title(name, file.as_mut());
+    let mut set = disc::open_set(name, file, beside).map_err(LoadError::Disc)?;
+    let own = eboot.and_then(|title| {
+        let ps = disc::playstation(set.discs[set.first].as_mut()).ok().flatten();
+        eboot_name(&title, &ps.map_or(String::new(), |p| p.serial))
+    });
+    let name = own.as_deref().unwrap_or(disc::unpacked_name(name));
     Ok(Loaded {
         system: Box::new(tessera_psx::PlayStation::with_discs(set.discs, set.names, set.first)),
         kind: SystemKind::PlayStation,
@@ -527,6 +564,30 @@ mod tests {
         assert_eq!(l.kind, SystemKind::PlayStation);
         assert_eq!(l.title, "Game");
         assert_eq!(l.system.info().id, "psx");
+    }
+
+    #[test]
+    fn a_disc_packed_for_a_psp_goes_by_the_title_inside() {
+        let cnf = b"BOOT = cdrom:\\SLUS_005.94;1\r\n";
+        let disc = || -> Box<dyn tessera_core::Disc> { Box::new(disc::tests::Image::new("Amer  ica", &[("SYSTEM.CNF", cnf)])) };
+        let pack = |mut discs: Vec<Box<dyn tessera_core::Disc>>| -> Box<dyn ReadSeek> {
+            let mut out = Cursor::new(Vec::new());
+            disc::pbp::pack::write("Fate/Stay: A Game", &mut discs, &mut out).unwrap();
+            Box::new(out)
+        };
+        let mut beside = |_: &str| -> std::io::Result<Box<dyn ReadSeek>> { Err(std::io::ErrorKind::NotFound.into()) };
+        let id = identify_file("EBOOT.PBP", pack(vec![disc()]), &mut beside).unwrap();
+        assert_eq!((id.file_name.as_str(), id.serial.as_str(), id.region), ("Fate-Stay: A Game [SLUS-00594].pbp", "SLUS-00594", "USA"));
+        let l = load_disc("EBOOT.PBP", pack(vec![disc(), disc()]), &mut beside).unwrap();
+        assert_eq!((l.file.name.as_str(), l.title.as_str()), ("Fate-Stay: A Game [SLUS-00594].pbp", "Fate-Stay: A Game"));
+        assert_eq!(l.system.discs(), ["Disc 1", "Disc 2"]);
+        // A name of its own is kept.
+        assert_eq!(identify_file("Game (USA).pbp", pack(vec![disc()]), &mut beside).unwrap().file_name, "Game (USA).pbp");
+
+        // A PSP's own program isn't a game here.
+        let mut psp = b"\0PBP\0\0\x01\0".to_vec();
+        psp.extend([0x28u8, 0, 0, 0].repeat(8));
+        assert!(matches!(identify_file("EBOOT.PBP", Box::new(Cursor::new(psp)), &mut beside), Err(LoadError::NotAGameDisc { .. })));
     }
 
     #[test]

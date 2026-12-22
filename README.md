@@ -35,7 +35,7 @@ Damian Yerrick (zlib). Neither ROM is included in this repository.</sub>
 | `crates/cpu`          | CPU front ends shared across systems: SM83 (Game Boy) and MIPS R3000A (PlayStation); PPC, ARM… planned |
 | `crates/jit`          | Shared IR and recompiler: executable memory, dynasm-rs for x86-64 and ARM64; the PlayStation's MIPS so far |
 | `crates/gpu`          | The GPU device Tessera owns (`ash` + wgpu), shared with Slint and, later, raw Vulkan renderers |
-| `crates/loader`       | Opens game files (plain, `.zip`, or `.cue`/`.bin` and `.chd` discs read a sector at a time), identifies the system, builds it. `--example headless` runs a game without a window; `--example discs` says what's on disc images |
+| `crates/loader`       | Opens game files (plain, `.zip`, or discs, `.chd`, `.cue`/`.bin`, `.pbp` and others, read a sector at a time), identifies the system, builds it. `--example headless` runs a game without a window; `--example discs` says what's on disc images |
 | `crates/session`      | Everything around a running game, shared by all frontends: config, input mapping, pacing, audio sync, saves, states, rewind, firmware search |
 | `systems/gb`          | Game Boy |
 | `systems/psx`         | PlayStation, with its software GPU and the wgpu renderer for higher resolutions |

@@ -8,8 +8,12 @@ use tessera_core::disc::{self, Disc, DiscError, SECTOR_BYTES, TrackKind};
 
 mod chd;
 mod cue;
+pub mod ecm;
+mod image;
+pub mod pbp;
 pub use chd::ChdDisc;
 pub use cue::CueDisc;
+pub use pbp::PbpDisc;
 
 /// A file read in pieces.
 pub trait ReadSeek: Read + Seek + Send {}
@@ -22,22 +26,105 @@ pub type Beside<'a> = dyn FnMut(&str) -> io::Result<Box<dyn ReadSeek>> + 'a;
 
 /// The extensions of disc images, lower case; and of playlists of a
 /// game's discs (`.m3u`).
-pub const DISC_EXTENSIONS: [&str; 3] = ["cue", "chd", "m3u"];
+pub const DISC_EXTENSIONS: [&str; 6] = ["cue", "chd", "pbp", "m3u", "ccd", "mds"];
 
-/// Whether `name` is a disc image's, by its extension.
-pub fn is_disc(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    DISC_EXTENSIONS.iter().any(|e| lower.rsplit_once('.').is_some_and(|(_, x)| x == *e))
+/// The extensions of files that can be a disc image, or part of one, or
+/// anything else.
+pub const LOOSE_EXTENSIONS: [&str; 4] = ["bin", "img", "iso", "ecm"];
+
+fn extension(name: &str) -> Option<String> {
+    name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase())
 }
 
-/// The disc in `file`, named `name`: a playlist's first. A cue sheet's
-/// files are opened with `beside`.
+/// Whether `name` is a disc image's, by its extension, or could be
+/// ([`is_loose`]).
+pub fn is_disc(name: &str) -> bool {
+    extension(name).is_some_and(|x| DISC_EXTENSIONS.contains(&x.as_str())) || is_loose(name)
+}
+
+/// Whether `name` has the extension of a disc image with nothing to say so
+/// (`.bin`): only opening it tells whether it's one.
+pub fn is_loose(name: &str) -> bool {
+    match extension(name).as_deref() {
+        // Of a disc image: other files are packed so too.
+        Some("ecm") => extension(&name[..name.len() - 4]).is_some_and(|x| x != "ecm" && LOOSE_EXTENSIONS.contains(&x.as_str())),
+        Some(x) => LOOSE_EXTENSIONS.contains(&x),
+        None => false,
+    }
+}
+
+fn is_pbp(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".pbp")
+}
+
+/// `name` without the `.ecm` a disc image is packed with: what a game's
+/// title and saves go by.
+pub fn unpacked_name(name: &str) -> &str {
+    if is_loose(name) && extension(name).as_deref() == Some("ecm") { &name[..name.len() - 4] } else { name }
+}
+
+/// The disc in `file`, named `name`: a playlist's or a `.pbp` file's
+/// first. A cue sheet's files are opened with `beside`.
 pub fn open(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Box<dyn Disc>, DiscError> {
+    opened(name, file, beside, false)?.ok_or_else(|| DiscError(format!("{name} isn't a disc image")))
+}
+
+/// [`open`] to see what's on the disc, not to play it: the length of one in
+/// an `.ecm` file is a little short, as knowing it takes reading it whole.
+/// `None` if a file that could be anything ([`is_loose`]) isn't a disc.
+pub fn peek(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Option<Box<dyn Disc>>, DiscError> {
+    opened(name, file, beside, true)
+}
+
+/// The image in an `.ecm` file, for any other `file` itself.
+fn unpacked(name: &str, file: Box<dyn ReadSeek>, peek: bool) -> io::Result<Box<dyn ReadSeek>> {
+    if extension(name).as_deref() == Some("ecm") { Ok(Box::new(ecm::EcmFile::open(file, peek)?)) } else { Ok(file) }
+}
+
+fn opened(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside, peek: bool) -> Result<Option<Box<dyn Disc>>, DiscError> {
+    // A file a sheet names can be packed since: `Game.bin.ecm`.
+    let beside: &mut Beside = &mut |n: &str| match beside(n) {
+        Ok(f) => unpacked(n, f, peek),
+        Err(e) if is_loose(n) => {
+            let n = format!("{n}.ecm");
+            beside(&n).map_or(Err(e), |f| unpacked(&n, f, peek))
+        }
+        Err(e) => Err(e),
+    };
+    if is_loose(name) {
+        let file = unpacked(name, file, peek).map_err(|e| DiscError(format!("can't read {name}: {e}")))?;
+        return Ok(image::lone(file)?.map(|d| Box::new(d) as Box<dyn Disc>));
+    }
+    known(name, file, beside).map(Some)
+}
+
+/// The disc in a file whose extension says what it is.
+fn known(name: &str, mut file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Box<dyn Disc>, DiscError> {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".chd") {
         return Ok(Box::new(ChdDisc::open(file)?));
     }
+    if is_pbp(name) {
+        return Ok(Box::new(PbpDisc::open(file)?.swap_remove(0)));
+    }
+    // The sectors of these are beside them, under the same name.
+    let mut image = |extension: &str| {
+        let stem = &name[..name.len() - 4];
+        // As the system tells names apart by case or not.
+        beside(&format!("{stem}.{extension}"))
+            .or_else(|e| beside(&format!("{stem}.{}", extension.to_ascii_uppercase())).map_err(|_| e))
+            .map_err(|e| DiscError(format!("can't open {stem}.{extension}: {e}")))
+    };
+    if lower.ends_with(".mds") {
+        // A few hundred bytes for each track.
+        let mut mds = Vec::new();
+        file.by_ref().take(1 << 20).read_to_end(&mut mds).map_err(|e| DiscError(format!("can't read {name}: {e}")))?;
+        return Ok(Box::new(image::alcohol(&mds, image("mdf")?)?));
+    }
     let text = read_text(file)?;
+    if lower.ends_with(".ccd") {
+        return Ok(Box::new(image::clone_cd(&text, image("img")?)?));
+    }
     if lower.ends_with(".m3u") {
         let first = playlist(&text).into_iter().next().ok_or_else(|| DiscError(format!("{name} lists no disc")))?;
         return open_listed(&first, beside);
@@ -89,7 +176,8 @@ pub struct DiscSet {
     pub first: usize,
 }
 
-/// The discs of the game in `file`, named `name`: a playlist's; or for a
+/// The discs of the game in `file`, named `name`: a playlist's; a `.pbp`
+/// file's, if it has several; or for a
 /// disc named `(Disc N)`, it and the others beside it named alike but for
 /// the number; or just it. The set starts at `file`'s disc (a playlist's
 /// first).
@@ -106,7 +194,19 @@ pub fn open_set(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Res
         let discs = listed.iter().map(|n| Ok(with_sbi(n, open_listed(n, beside)?, beside))).collect::<Result<_, DiscError>>()?;
         return Ok(DiscSet { discs, names: listed.iter().map(|n| label(n)).collect(), first: 0 });
     }
-    let own = with_sbi(name, open(name, file, beside)?, beside);
+    let own: Box<dyn Disc> = if is_pbp(name) {
+        let mut discs = PbpDisc::open(file)?;
+        if discs.len() > 1 {
+            let stem = &name[..name.len() - 4];
+            let names = (1..=discs.len()).map(|k| format!("Disc {k}")).collect();
+            let discs = discs.into_iter().enumerate().map(|(i, d)| with_sbi(&format!("{stem} (Disc {}).pbp", i + 1), Box::new(d), beside)).collect();
+            return Ok(DiscSet { discs, names, first: 0 });
+        }
+        Box::new(discs.swap_remove(0))
+    } else {
+        open(name, file, beside)?
+    };
+    let own = with_sbi(name, own, beside);
     let Some((number, tag)) = disc_number(name) else {
         return Ok(DiscSet { discs: vec![own], names: vec![label(name)], first: 0 });
     };
@@ -363,6 +463,53 @@ pub(crate) mod tests {
             disc::cooked_sector(TrackKind::Mode2, sector, data, out);
             Ok(())
         }
+    }
+
+    /// Whole sectors of a PlayStation disc, as a `.bin` has them.
+    fn whole_image() -> Vec<u8> {
+        let mut d = Image::new("Amer  ica", &[("SYSTEM.CNF", b"BOOT = cdrom:\\SLUS_005.94;1\r\n")]);
+        let mut s = [0; SECTOR_BYTES];
+        (0..d.lead_out())
+            .flat_map(|n| {
+                d.read_sector(n, &mut s).unwrap();
+                s
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_kind_of_file_opens_as_its_disc() {
+        let image = whole_image();
+        let mut packed = Vec::new();
+        ecm::pack(&mut &image[..], &mut packed).unwrap();
+        let sheet = |n: &str| format!("FILE \"{n}\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n").into_bytes();
+        let files = [
+            ("Game.bin", image.clone()),
+            ("Game.img.ecm", packed.clone()),
+            ("Packed.bin.ecm", packed),
+            // Its file has been packed since.
+            ("Packed.cue", sheet("Packed.bin")),
+            ("Clone.ccd", b"[TRACK 1]\nMODE=2\nINDEX 1=0\n".to_vec()),
+            ("Clone.IMG", image),
+            ("notes.bin", vec![7; 3_000_000]),
+        ];
+        let mut beside = |n: &str| -> io::Result<Box<dyn ReadSeek>> {
+            let (_, data) = files.iter().find(|f| f.0 == n).ok_or(io::ErrorKind::NotFound)?;
+            Ok(Box::new(io::Cursor::new(data.clone())))
+        };
+        for name in ["Game.bin", "Game.img.ecm", "Packed.cue", "Clone.ccd"] {
+            assert!(is_disc(name));
+            for look in [true, false] {
+                let file = beside(name).unwrap();
+                let mut d = if look { peek(name, file, &mut beside).unwrap().unwrap() } else { open(name, file, &mut beside).unwrap() };
+                assert_eq!(playstation(d.as_mut()).unwrap().unwrap().serial, "SLUS-00594", "{name}");
+                assert!(look || d.lead_out() == 28, "{name}");
+            }
+        }
+        let file = beside("notes.bin").unwrap();
+        assert!(peek("notes.bin", file, &mut beside).unwrap().is_none());
+        assert!(is_loose("a.BIN") && is_loose("a.iso.ecm") && !is_loose("a.txt.ecm") && !is_loose("a.cue") && !is_disc("bin"));
+        assert_eq!(["Game (USA).bin.ecm", "Game.bin", "a.txt.ecm"].map(unpacked_name), ["Game (USA).bin", "Game.bin", "a.txt.ecm"]);
     }
 
     #[test]

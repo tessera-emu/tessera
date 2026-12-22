@@ -22,9 +22,9 @@ The Game Boy (`systems/gb`) is the worked example throughout.
   app doesn't have yet. If it does, raise it before building around it:
   - two screens or a touch screen ([Multiple screens](../ROADMAP.md#multiple-screens-before-the-ds-and-3ds))
   - more than one player ([Multiple users and players](../ROADMAP.md#multiple-users-and-players-parts-1-and-2-in-phase-5))
-  - discs: the loader reads `.cue`/`.bin` and `.chd` a sector at a time
-    (`crates/loader/src/disc`), and a game's other discs from an `.m3u`
-    or their `(Disc N)` names (`System::discs`, `change_disc`)
+  - discs: the loader reads `.cue`/`.bin`, `.chd`, `.pbp` and other disc
+    images a sector at a time (`crates/loader/src/disc`), and a game's other
+    discs from an `.m3u` or their `(Disc N)` names (`System::discs`, `change_disc`)
   - a keyboard, a light gun, a mouse or a paddle
   - 3D drawn on the GPU ([the heavy-systems research](../research/heavy-systems.md))
 - [ ] **A plan:** for a core that takes more than a pull request or two,

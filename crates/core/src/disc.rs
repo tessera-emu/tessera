@@ -1,6 +1,6 @@
 //! A game disc, as a system reads it: tracks of 2,352-byte sectors.
 //!
-//! The frontend opens the disc image (`.cue`/`.bin`, `.chd`) and hands the
+//! The frontend opens the disc image (`.cue`/`.bin`, `.chd`, `.pbp`) and hands the
 //! system a [`Disc`]; the system only ever asks for sectors, so it never
 //! touches files.
 
@@ -124,24 +124,28 @@ pub fn user_data(sector: &[u8; SECTOR_BYTES]) -> Option<&[u8]> {
 /// zero; nothing Tessera runs checks them.
 pub fn cooked_sector(kind: TrackKind, sector: u32, data: &[u8], out: &mut [u8; SECTOR_BYTES]) {
     out.fill(0);
-    out[1..11].fill(0xFF);
-    let bcd = |n: u8| (n / 10) << 4 | (n % 10);
-    let (m, s, f) = msf(sector);
-    out[12..15].copy_from_slice(&[bcd(m), bcd(s), bcd(f)]);
+    sector_header(kind, sector, out);
     let at = match kind {
         TrackKind::Mode2 => {
-            out[15] = 2;
             // Subheader twice: file 0, channel 0, submode data, no coding.
             out[16..24].copy_from_slice(&[0, 0, 8, 0, 0, 0, 8, 0]);
             24
         }
-        _ => {
-            out[15] = 1;
-            16
-        }
+        _ => 16,
     };
     let n = data.len().min(2048);
     out[at..at + n].copy_from_slice(&data[..n]);
+}
+
+/// The first 16 bytes of a data sector, which some images leave out: its
+/// sync, its time and its mode.
+pub fn sector_header(kind: TrackKind, sector: u32, out: &mut [u8; SECTOR_BYTES]) {
+    let bcd = |n: u8| (n / 10) << 4 | (n % 10);
+    let (m, s, f) = msf(sector);
+    out[0] = 0;
+    out[1..11].fill(0xFF);
+    out[11] = 0;
+    out[12..16].copy_from_slice(&[bcd(m), bcd(s), bcd(f), if kind == TrackKind::Mode2 { 2 } else { 1 }]);
 }
 
 #[cfg(test)]

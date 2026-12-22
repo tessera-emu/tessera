@@ -7047,7 +7047,7 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
     let link::Game { name, title, system, .. } = &game;
     let (name, title, system) = (name.as_str(), title.as_str(), system.as_str());
     // A disc is read in pieces, never whole.
-    let loaded = if SystemKind::from_file_name(name).is_some_and(SystemKind::uses_discs) {
+    let loaded = if tessera_loader::disc::is_disc(name) {
         game.from.load_disc(st, name)
     } else {
         game.from.read(st).and_then(|d| Ok(tessera_loader::load(name, d)?))

@@ -65,8 +65,21 @@ request or a few.
   sector at a time; cartridges and zips are still read whole
 - [x] `.cue`/`.bin` and `.chd` readers (`crates/loader/src/disc`), behind the
   `Disc` trait in `tessera-core`. The [`chd`](https://github.com/SnowflakePowered/chd-rs)
-  crate is pure Rust, BSD-3-Clause. Not yet: `.cue` tracks of
-  `MODE2/2336`, and CHD files that need a parent
+  crate is pure Rust, BSD-3-Clause. Not yet: CHD files that need a parent
+- [x] `.pbp` files, with one disc or several, and every kind of `.cue`
+  track: `MODE2/2336`, `MODE2/2048`, `CDI`, `.wav` and big-endian audio,
+  sizes mixed in a file (2026-12-21). An `EBOOT.PBP` goes by the title and
+  serial inside, for its saves too, as they're all named that. WipEout
+  packed as a `.pbp` and as two `.cue` sheets has every sector of the
+  `.chd` they were made from, and gives the same picture and sound after a
+  minute. No `.pbp` made by another program was at hand to try
+- [x] `.ccd`, `.mds`, a `.bin`, `.img` or `.iso` alone, and `.ecm`
+  (2026-12-21). WipEout as a `.ccd`, an `.mds` with subcode and a `.cue`
+  whose `.bin` is packed as `.ecm`, and Air Hockey as a `.bin`, an `.iso`
+  and an `.iso.ecm`, have every sector (an `.iso`, every sector's data) of
+  the `.chd` they were made from, and give the same picture and sound after
+  a minute. `--example convert` made them all: none from another program was
+  at hand to try
 - [x] Disc games identified by the serial in `SYSTEM.CNF`, not by hashing;
   the region from the license text in sector 4, else the serial's prefix.
   `systems/psx` holds what the app knows before the core exists: the

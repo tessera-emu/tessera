@@ -26,7 +26,8 @@ struct Placed {
     at: u32,
     /// How many of the pregap's sectors the file holds, just before `at`.
     pregap_held: u32,
-    /// Bytes of each frame that are the sector's: 2,352, or 2,048 cooked.
+    /// Bytes of each frame that are the sector's: 2,352, 2,336 without its
+    /// sync and header, or 2,048 cooked.
     data: usize,
     /// Audio is kept big-endian.
     swap: bool,
@@ -61,6 +62,7 @@ fn kind(name: &str) -> Option<(TrackKind, usize)> {
         "MODE2_RAW" | "CDI/2352" => (TrackKind::Mode2, 2352),
         "MODE1" | "MODE1/2048" => (TrackKind::Mode1, 2048),
         "MODE2_FORM1" | "MODE2/2048" => (TrackKind::Mode2, 2048),
+        "MODE2" | "MODE2/2336" | "MODE2_FORM_MIX" => (TrackKind::Mode2, 2336),
         _ => return None,
     })
 }
@@ -155,6 +157,9 @@ impl Disc for ChdDisc {
                     pair.swap(0, 1);
                 }
             }
+        } else if p.data == 2336 {
+            out[16..].copy_from_slice(bytes);
+            disc::sector_header(p.track.kind, sector, out);
         } else {
             disc::cooked_sector(p.track.kind, sector, bytes, out);
         }

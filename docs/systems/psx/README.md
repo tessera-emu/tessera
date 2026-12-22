@@ -9,7 +9,7 @@ Android, with a recompiler and a GPU renderer up to 9×. Playable since
 | **Status** | Playable: 70 games checked ([compatibility](compatibility.md)), the CPU and GPU test suites passing |
 | **Code** | `systems/psx`; the CPU in `crates/cpu/src/mips.rs`; the recompiler in `crates/jit`; disc images in `crates/loader/src/disc`, behind the `Disc` trait in `crates/core/src/disc.rs` |
 | **Machines** | PlayStation, NTSC (USA, Japan) and PAL (Europe) |
-| **Games** | `.chd`, `.cue` with its `.bin` files, and `.m3u` playlists, in the ES-DE folder `psx` |
+| **Games** | `.chd`, `.cue` with its `.bin` (or `.wav`) files, `.pbp`, `.ccd` with its `.img`, `.mds` with its `.mdf`, a `.bin`, `.img` or `.iso` alone, any of those three packed as `.ecm`, and `.m3u` playlists; in the ES-DE folder `psx` |
 | **Firmware** | Optional: without a BIOS, the bundled OpenBIOS runs games; the files are below |
 | **Players** | Two, a pad in each port; up to eight with the `multitap` setting |
 
@@ -50,9 +50,18 @@ takes a third less power above the device's own than the interpreter
 - **OpenBIOS isn't every game's:** its list names two that don't run on it,
   Azure Dreams and Wipeout (both USA). A Sony BIOS, when found, is always
   used instead.
-- **Disc formats not read yet:** `.cue` tracks of `MODE2/2336`, CHD files
-  that need a parent, and `.pbp`. A disc that can't be read stays in the
-  library and is tried again on the next scan.
+- **Disc formats not read yet:** discs in a `.zip` or `.7z`, `.cue`
+  sheets with compressed sound (`.mp3`, `.flac`, `.ogg`), and CHD files
+  that need a parent. The `.pbp` files Sony sold are encrypted, and won't
+  be read. A disc that can't be read stays in the library and is tried
+  again on the next scan.
+- **A `.bin`, `.img` or `.iso` alone has no CD music:** nothing in it says
+  where the music's tracks are, so the whole file is one data track. A
+  `.cue` sheet beside it fixes that. These show only from a PlayStation
+  folder, as a `.bin` can be anything, and not when a sheet beside them is
+  theirs.
+- **An `.ecm` file is read through once when its game starts,** to find
+  where everything is, which takes longer the slower the storage.
 - **No game names from a database:** titles come from file names. Redump's
   DAT files can't be matched by hash, since discs aren't hashed; matching by
   serial is still to come.
@@ -173,10 +182,12 @@ gives back pictures, sound and a list of what it drew.
 | Pads and cards | `sio.rs` | Digital pad and DualShock, 128 KB cards, the multitap; the link port answers with nothing plugged in |
 | Save states | `state.rs` | One field list per part, so saving and loading can't drift apart. The big memories come first, so rewind's deltas line up |
 | RetroArch saves | `retroarch.rs` | The card as Beetle PSX and PCSX-ReARMed keep it |
-| Discs | `crates/loader/src/disc` | Cue sheets in either layout and CHD (as MAME's `cdrom_file` lays them out); the PlayStation check by the license text and `SYSTEM.CNF` |
+| Discs | `crates/loader/src/disc` | Cue sheets in either layout, CHD (as MAME's `cdrom_file` lays them out), PBP (`pbp.rs`), lone images, CloneCD and Alcohol 120% (`image.rs`), and ECM (`ecm.rs`); the PlayStation check by the license text and `SYSTEM.CNF` |
 
 To check a disc image:
 `cargo run --release -p tessera-loader --example discs -- <file or folder> [--tracks] [--check]`.
+`--example convert` writes a disc in another format (`.pbp`, `.ccd`, `.mds`,
+`.bin`, `.iso`, `.ecm`) and checks it against the original.
 `psx_picture` saves what's on the TV with buttons pressed by script,
 `psx_sweep` runs many discs, and `psx_hw_check` compares the two
 renderers' VRAM.
