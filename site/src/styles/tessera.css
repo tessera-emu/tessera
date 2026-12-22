@@ -1,0 +1,102 @@
+/* Tessera's look (docs/design/HANDOFF.md) on Starlight: dark purple, violet
+   for links, orange only for the one thing to press. */
+@import '@fontsource-variable/inter';
+@import '@fontsource/chakra-petch/600.css';
+@import '@fontsource/chakra-petch/700.css';
+
+:root {
+	--sl-font: 'Inter Variable', system-ui, sans-serif;
+	--display: 'Chakra Petch', var(--sl-font);
+	--orange: #ff8a3d;
+	--on-orange: #17122b;
+	--sl-color-accent-low: #2f2560;
+	--sl-color-accent: #7c5cff;
+	--sl-color-accent-high: #c3b4ff;
+	--sl-color-white: #f1eefc;
+	--sl-color-gray-1: #e4def7;
+	--sl-color-gray-2: #d6cff0;
+	--sl-color-gray-3: #b3aad3;
+	--sl-color-gray-4: #7d72a6;
+	--sl-color-gray-5: #3a2f6b;
+	--sl-color-gray-6: #1d1638;
+	--sl-color-black: #110c22;
+	--sl-color-bg-nav: #1a1335;
+	--sl-color-bg-sidebar: #150f2a;
+	--sl-color-hairline: #2c2452;
+	--sl-color-hairline-shade: #2c2452;
+	--card: #1d1638;
+}
+:root[data-theme='light'] {
+	--orange: #ff8a3d;
+	--sl-color-accent-low: #e4deff;
+	--sl-color-accent: #6a4cf0;
+	--sl-color-accent-high: #3d2a9c;
+	--sl-color-white: #17122b;
+	--sl-color-gray-1: #2a2344;
+	--sl-color-gray-2: #40385e;
+	--sl-color-gray-3: #5f5878;
+	--sl-color-gray-4: #8a83a3;
+	--sl-color-gray-5: #cbc5dd;
+	--sl-color-gray-6: #ece8f6;
+	--sl-color-gray-7: #f6f4fb;
+	--sl-color-black: #fff;
+	--sl-color-bg: #f6f4fb;
+	--sl-color-bg-nav: #fff;
+	--sl-color-bg-sidebar: #f6f4fb;
+	--sl-color-hairline: #e4e0f0;
+	--sl-color-hairline-shade: #e4e0f0;
+	--card: #fff;
+}
+
+h1, h2, h3, .site-title { font-family: var(--display); }
+.site-title { letter-spacing: 0.04em; text-transform: uppercase; color: var(--sl-color-white); }
+.sl-markdown-content table { font-variant-numeric: tabular-nums; }
+
+/* The front page */
+[data-has-hero] .page {
+	background: linear-gradient(#221846, #140f29 38rem, transparent 60rem);
+}
+[data-theme='light'][data-has-hero] .page { background: linear-gradient(#e7e0fb, transparent 44rem); }
+[data-has-hero] header { background: color-mix(in srgb, var(--sl-color-bg-nav) 85%, transparent); border-color: transparent; backdrop-filter: blur(14px); }
+
+.hero-top { text-align: center; padding-block: clamp(2.5rem, 7vw, 5rem) 2.5rem; display: grid; justify-items: center; gap: 1.25rem; }
+.hero-top h1 { font-size: clamp(2.5rem, 8vw, 4.75rem); line-height: 1.02; font-weight: 700; letter-spacing: -0.02em; color: var(--sl-color-white); }
+.hero-top p { max-width: 38rem; font-size: 1.15rem; color: var(--sl-color-gray-2); text-wrap: pretty; }
+.hero-top .fine, .landing .fine { font-size: 0.875rem; color: var(--sl-color-gray-3); }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.75rem 1.5rem; }
+.key {
+	display: inline-block; padding: 0.8rem 1.6rem; border-radius: 99px; text-decoration: none;
+	background: var(--orange); color: var(--on-orange); font-weight: 600; white-space: pre-wrap;
+}
+.key b { font-weight: 600; }
+.key:hover { background: #ffa264; }
+.quiet { color: var(--sl-color-white); font-weight: 600; text-underline-offset: 0.3em; }
+:is(.key, .quiet, .system):focus-visible { outline: 3px solid var(--sl-color-accent-high); outline-offset: 3px; }
+.shot { width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--sl-color-hairline); box-shadow: 0 24px 60px -24px #0009; }
+
+.landing { display: grid; gap: clamp(4rem, 10vw, 7rem); padding-block: clamp(3rem, 8vw, 5rem); }
+.landing h2 { font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1.12; font-weight: 700; margin-bottom: 1rem; text-wrap: balance; color: var(--sl-color-white); }
+.landing p { color: var(--sl-color-gray-2); text-wrap: pretty; }
+.landing :is(p, .pair) a:not(.key) { color: var(--sl-color-text-accent); }
+.systems { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1.25rem; }
+.system {
+	display: block; padding: 0.6rem 0.6rem 1.5rem; border-radius: 16px; text-decoration: none; color: var(--sl-color-gray-2);
+	background: var(--card); border: 1px solid var(--sl-color-hairline);
+}
+.system:hover { outline: 3px solid var(--orange); }
+.system h3 { font-size: 1.6rem; font-weight: 700; margin: 1.1rem 0.9rem 0.6rem; color: var(--sl-color-white); }
+.system small { font: 500 0.95rem var(--sl-font); color: var(--sl-color-gray-3); }
+.system ul { list-style: none; padding: 0; margin: 0 0.9rem; display: grid; gap: 0.35rem; }
+.tiles { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; border-radius: 10px; overflow: hidden; }
+.tiles i { aspect-ratio: 1; border-radius: 3px; background: hsl(var(--hue) 45% var(--l)); }
+.after { margin-top: 1.5rem; }
+.pair p + a { display: inline-block; margin-top: 1rem; font-weight: 600; }
+.pair { display: grid; gap: 2rem; align-items: center; }
+.end { text-align: center; display: grid; justify-items: center; gap: 1rem; }
+.end h2 { margin: 0; }
+.end p { max-width: 40rem; }
+@media (min-width: 50rem) {
+	.pair { grid-template-columns: 2fr 3fr; gap: 3.5rem; }
+	.pair.flip { grid-template-columns: 3fr 2fr; }
+	.pair.flip > div { order: 2; }
+}

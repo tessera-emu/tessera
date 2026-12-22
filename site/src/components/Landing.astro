@@ -1,0 +1,65 @@
+---
+// The front page below the hero.
+import { Image } from 'astro:assets';
+import grid from '../../../docs/images/ui/04-all-games-grid.png';
+import pause from '../../../docs/images/ui/08-pause-menu.png';
+import light from '../../../docs/images/ui/12-systems-light.png';
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+const systems = [
+	{ name: 'Game Boy', also: 'and Game Boy Color', page: 'game-boy', hue: 100, facts: ['Passes all 385 accuracy tests it runs', '80 games checked, no known issues', 'Two linked Game Boys on one screen'] },
+	{ name: 'PlayStation', also: 'the first one', page: 'playstation', hue: 215, facts: ['3D at up to 9× the resolution', '70 games checked, no known issues', 'No BIOS needed'] },
+];
+// The app's tiles: how light each one is, the same in every card.
+const tiles = [18, 40, 33, 29, 24, 20, 40, 33, 30, 25, 19, 38, 34, 28, 23, 18, 22, 39, 31, 26];
+---
+
+<div class="landing not-content">
+	<section>
+		<h2>What it plays</h2>
+		<div class="systems">
+			{systems.map((s) => (
+				<a class="system" href={`${base}${s.page}/`} style={`--hue:${s.hue}`}>
+					<div class="tiles" aria-hidden="true">{tiles.map((l) => <i style={`--l:${l}%`} />)}</div>
+					<h3>{s.name} <small>{s.also}</small></h3>
+					<ul>{s.facts.map((f) => <li>{f}</li>)}</ul>
+				</a>
+			))}
+		</div>
+		<p class="after">The aim is every console from the 8-bit era to the PS3 and Xbox 360. <a href="https://github.com/tessera-emu/tessera/blob/main/docs/ROADMAP.md">See the roadmap</a></p>
+	</section>
+
+	<section class="pair">
+		<div>
+			<h2>One library, any way you play</h2>
+			<p>Point Tessera at your games folder and pick up a controller, a keyboard or a mouse, or just touch the screen. The same screens work on a TV, a desk and a handheld.</p>
+			<a href={`${base}controls/`}>Controls</a>
+		</div>
+		<Image class="shot" src={grid} alt="Every game in one library, as a grid" widths={[480, 800, 1280]} sizes="(min-width: 50rem) 36rem, 95vw" />
+	</section>
+
+	<section class="pair flip">
+		<div>
+			<h2>Stop anywhere, carry on later</h2>
+			<p>Games resume where you left them. Each has ten save states, and you can rewind a mistake or fast-forward a slow part. Saves move to and from RetroArch, or live on a card beside your games.</p>
+			<a href={`${base}saves/`}>Saves and RetroArch</a>
+		</div>
+		<Image class="shot" src={pause} alt="The pause menu over a game, with save states, settings and reset" widths={[480, 800, 1280]} sizes="(min-width: 50rem) 36rem, 95vw" />
+	</section>
+
+	<section class="pair">
+		<div>
+			<h2>Make it look like yours</h2>
+			<p>Light or dark, with shaders that bring back an old screen's look. The whole interface is a skin, so you can install another one, or write it yourself.</p>
+			<a href={`${base}skins/`}>Skins</a>
+		</div>
+		<Image class="shot" src={light} alt="The Systems screen in the light theme" widths={[480, 800, 1280]} sizes="(min-width: 50rem) 36rem, 95vw" />
+	</section>
+
+	<section class="end">
+		<h2>Free and open source</h2>
+		<p>Tessera has no ads and no account. Its code is on <a href="https://github.com/tessera-emu/tessera">GitHub</a> under the GPL, version 3 or later.</p>
+		<a class="key" href={`${base}install/`}><b>Download</b></a>
+		<p class="fine">The games shown are <a href="https://github.com/mattcurrie/dmg-acid2">dmg-acid2</a> by Matt Currie (MIT) and <a href="https://github.com/pinobatch/libbet">Libbet and the Magic Floor</a> by Damian Yerrick (zlib). Neither is included. Game Boy and PlayStation are trademarks of their owners, who have no part in Tessera.</p>
+	</section>
+</div>
