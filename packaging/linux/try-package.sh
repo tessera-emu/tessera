@@ -16,26 +16,26 @@ if command -v apt-get >/dev/null; then
     name=$(dpkg-deb -f "$dir"/*.deb Package)
     files() { dpkg -L "$name"; }
     remove() { apt-get remove -yq "$name"; }
-    extras="apt-get install -yq --no-install-recommends xvfb xauth mesa-vulkan-drivers"
+    extras="apt-get install -yq --no-install-recommends xvfb mesa-vulkan-drivers"
 elif command -v dnf >/dev/null; then
     dnf install -yq --setopt=install_weak_deps=False "$dir"/*.rpm
     name=$(rpm -qp --qf '%{NAME}' "$dir"/*.rpm)
     files() { rpm -ql "$name"; }
     remove() { dnf remove -yq "$name"; }
-    extras="dnf install -yq xorg-x11-server-Xvfb xauth mesa-vulkan-drivers"
+    extras="dnf install -yq xorg-x11-server-Xvfb mesa-vulkan-drivers"
 elif command -v zypper >/dev/null; then
     zypper --non-interactive --no-gpg-checks install --no-recommends "$dir"/*.rpm
     name=$(rpm -qp --qf '%{NAME}' "$dir"/*.rpm)
     files() { rpm -ql "$name"; }
     remove() { zypper --non-interactive remove "$name"; }
-    extras="zypper --non-interactive install --no-recommends xorg-x11-server-Xvfb xauth libvulkan_lvp"
+    extras="zypper --non-interactive install --no-recommends xorg-x11-server-Xvfb libvulkan_lvp"
 elif command -v pacman >/dev/null; then
     pacman -Syu --noconfirm --noprogressbar
     pacman -U --noconfirm --noprogressbar "$dir"/*.pkg.tar.zst
     name=$(pacman -Qqp "$dir"/*.pkg.tar.zst)
     files() { pacman -Qlq "$name"; }
     remove() { pacman -R --noconfirm "$name"; }
-    extras="pacman -S --noconfirm --noprogressbar xorg-server-xvfb xorg-xauth vulkan-swrast"
+    extras="pacman -S --noconfirm --noprogressbar xorg-server-xvfb vulkan-swrast"
 else
     echo "no package manager this knows" >&2
     exit 1
@@ -58,7 +58,17 @@ $extras
 echo "== starting it"
 log=$(mktemp)
 status=0
-TESSERA_HOME=$(mktemp -d) timeout 20 xvfb-run -a -s "-screen 0 1280x720x24" "$name" >"$log" 2>&1 || status=$?
+Xvfb :99 -screen 0 1280x720x24 >/dev/null 2>&1 &
+screen=$!
+sleep 2
+# Slint draws on a processor only when asked to, and there's no graphics
+# card here.
+export DISPLAY=:99 SLINT_WGPU_CPU=1
+XDG_RUNTIME_DIR=$(mktemp -d)
+TESSERA_HOME=$(mktemp -d)
+export XDG_RUNTIME_DIR TESSERA_HOME
+timeout 20 "$name" >"$log" 2>&1 || status=$?
+kill "$screen"
 cat "$log"
 # Still running when its time was up, with its skin on the screen.
 if [ "$status" != 124 ] || ! grep -q "skin BuiltIn compiled" "$log"; then
