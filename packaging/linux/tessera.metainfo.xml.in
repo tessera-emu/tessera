@@ -4,15 +4,16 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>@NAME@</name>
-  <summary>Play Game Boy and Game Boy Color games</summary>
+  <summary>Play Game Boy, Game Boy Color and PlayStation games</summary>
   <developer id="io.github.tessera_emu">
     <name>Tessera contributors</name>
   </developer>
   <description>
     <p>
-      Tessera is a multi-system emulator, starting with the Game Boy and
-      Game Boy Color. It plays every licensed cartridge type, with sound,
-      battery saves, save states, rewind and fast-forward.
+      Tessera is a multi-system emulator for the Game Boy, the Game Boy
+      Color and the PlayStation, with sound, saves, save states, rewind and
+      fast-forward. PlayStation games can be drawn sharper than the console
+      drew them.
     </p>
     <ul>
       <li>A library of your games, with search, favorites and recently played</li>
@@ -39,6 +40,7 @@
     <keyword>emulator</keyword>
     <keyword>Game Boy</keyword>
     <keyword>Game Boy Color</keyword>
+    <keyword>PlayStation</keyword>
   </keywords>
   <screenshots>
     <screenshot type="default">

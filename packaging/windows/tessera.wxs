@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows .msi, built with WiX 3.14 by the release workflow, for winget
+  and for installing on many PCs at once:
+
+    candle -arch x64 -dChannel=stable -dNumbers=0.2.0 -dExe=...\tessera.exe
+           -dRepo=. -dLicenses=dist\licenses\desktop packaging\windows\tessera.wxs
+    light -out tessera-0.2.0-windows-x64.msi tessera.wixobj
+
+  It installs for everyone, into Program Files, and asks for an admin; the
+  installer beside it (tessera.iss) is for one user and doesn't. An .msi's
+  version can only be numbers, so betas have none. Dev builds do, to try
+  the packaging.
+
+  The upgrade codes say which .msi replaces which: never change one that
+  has shipped.
+-->
+<?if $(var.Channel) = "stable" ?>
+  <?define Name = "Tessera" ?>
+  <?define AumId = "TesseraEmu.Tessera" ?>
+  <?define UpgradeCode = "D2F0FAFD-36F7-4626-88EE-5986894F957C" ?>
+  <?define ShortcutGuid = "C96D912A-F4B8-4E59-AFA0-A7EBE2BE7AC0" ?>
+<?elseif $(var.Channel) = "dev" ?>
+  <?define Name = "Tessera Dev" ?>
+  <?define AumId = "TesseraEmu.Tessera.Dev" ?>
+  <?define UpgradeCode = "2B527CF6-4940-4A5D-A55D-F7EE84AC8F14" ?>
+  <?define ShortcutGuid = "5AAACEE6-047C-45EA-B565-2DD37C9DF694" ?>
+<?else ?>
+  <?error An .msi is stable or dev ?>
+<?endif ?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="$(var.Name)" UpgradeCode="$(var.UpgradeCode)" Manufacturer="Tessera contributors"
+           Language="1033" Codepage="1252" Version="$(var.Numbers)">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" SummaryCodepage="1252"
+             Manufacturer="Tessera contributors" Description="$(var.Name): play your games" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of $(var.Name) is already installed." />
+    <Media Id="1" Cabinet="tessera.cab" EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="APPLICATIONFOLDER" Name="$(var.Name)">
+          <Component Id="Program" Guid="*">
+            <File Id="TesseraExe" Name="tessera.exe" Source="$(var.Exe)" KeyPath="yes" />
+          </Component>
+          <Component Id="License" Guid="*">
+            <File Id="LicenseTxt" Source="$(var.Licenses)\LICENSE.txt" KeyPath="yes" />
+          </Component>
+          <Component Id="ThirdParty" Guid="*">
+            <File Id="ThirdPartyTxt" Source="$(var.Licenses)\THIRD-PARTY-LICENSES.txt" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="$(var.ShortcutGuid)">
+          <!-- The taskbar id the app sets at start, so a pinned shortcut and
+               the running window share one button. -->
+          <Shortcut Id="StartMenuShortcut" Name="$(var.Name)" Description="Play your games"
+                    Target="[APPLICATIONFOLDER]tessera.exe" WorkingDirectory="APPLICATIONFOLDER">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="$(var.AumId)" />
+          </Shortcut>
+          <RegistryValue Root="HKCU" Key="Software\$(var.Name)" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="$(var.Name)" Level="1">
+      <ComponentRef Id="Program" />
+      <ComponentRef Id="License" />
+      <ComponentRef Id="ThirdParty" />
+      <ComponentRef Id="StartMenu" />
+    </Feature>
+
+    <!-- What Settings > Apps shows. winget finds the program by the install
+         location. Its id has to end in .ico. -->
+    <Icon Id="Tessera.ico" SourceFile="$(var.Repo)\assets\icons\$(var.Channel)\tessera.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Tessera.ico" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[APPLICATIONFOLDER]" After="CostFinalize" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/tessera-emu/tessera" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/tessera-emu/tessera/issues" />
+    <Property Id="ARPNOMODIFY" Value="yes" />
+    <Property Id="ARPNOREPAIR" Value="yes" />
+  </Product>
+</Wix>

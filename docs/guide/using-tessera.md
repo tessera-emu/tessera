@@ -128,6 +128,7 @@ levels deep, and two more inside a folder named for a system as
 those, or beside the game folder itself (a card's `ROMs` and `BIOS`), is
 searched for firmware without being added.
 
-A game that can't start without firmware it doesn't have (any PlayStation
-game, until Tessera comes with a free BIOS) isn't started: Tessera says
-what's missing instead.
+PlayStation games need no firmware: without a BIOS of your own they start on
+[OpenBIOS](https://github.com/pcsx-redux/nugget/tree/main/openbios), which
+comes with Tessera. A few games don't run on it, so a Sony BIOS is used
+when one is found.
