@@ -384,6 +384,17 @@ pub fn replace_save(files: &GameFiles, paths: &Paths, data: &[u8]) -> std::io::R
     write_atomic(&save, data)
 }
 
+/// Move a state that couldn't be loaded out of the way, so the one written
+/// in its place doesn't destroy it: it becomes `.state.unreadable`, over any
+/// older one. It may be from another version of Tessera, which can read it.
+pub fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(".unreadable");
+    let aside = PathBuf::from(aside);
+    std::fs::rename(path, &aside)?;
+    Ok(aside)
+}
+
 pub fn encode_png(fb: &Framebuffer) -> Result<Vec<u8>, png::EncodingError> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, fb.width, fb.height);
