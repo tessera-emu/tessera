@@ -90,6 +90,25 @@ manager or `adb push` reaches it; or add the folder you keep it in (a
 handheld's card often has `BIOS` beside `ROMs`) as a game folder, and
 Tessera copies what it needs from there.
 
+**Keep saves with the games** there puts saves, states, screenshots,
+cheats, recordings and play history (favorites too) in a `Tessera` folder
+beside your `ROMs` folder, so they go where the card or drive goes:
+
+```text
+<card or drive>/ROMs/       games
+<card or drive>/Tessera/    saves/, states/, screenshots/, cheats/,
+                            recordings/, played.tsv, players/
+```
+
+Switching it on moves what this device has there, and off moves it back;
+a file already there is kept, and the one it would replace stays where it
+was. On a device with no saves of its own, a `Tessera` folder another
+device left is used without asking (on Android, once you switch this on).
+Settings stay on each device. Android needs version 11 and its "All files
+access" permission for this, which it asks for then. If the folder can't be
+reached when Tessera starts, it says so, and saves go on the device until
+it's back; those aren't moved to the card by themselves.
+
 Firmware is found by file name in the data folder's `bios` folder and in
 any collections added there, up to two folder levels deep, so an existing
 collection works as it is. The same folders can be set in `config.toml`:
@@ -99,6 +118,7 @@ collection works as it is. The same folders can be set in `config.toml`:
 bios = ['L:\library\bios']
 roms = ['L:\roms']
 game_data = 'D:\Sync\tessera'
+beside_games = true  # instead of game_data: a Tessera folder beside ROMs
 ```
 
 Game folders are used alongside any given on the command line. The

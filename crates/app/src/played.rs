@@ -54,6 +54,23 @@ impl Played {
         }
     }
 
+    /// Add what's kept at `from` to what's kept at `to`, and remove it
+    /// there: the history follows the saves to another folder.
+    pub fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+        if from == to || !from.exists() {
+            return Ok(());
+        }
+        let mut both = Self::load(to);
+        for (stem, r) in Self::load(from).games {
+            let record = both.games.entry(stem).or_default();
+            record.last = record.last.max(r.last);
+            record.favorite |= r.favorite;
+            record.time += r.time;
+        }
+        both.write(to)?;
+        std::fs::remove_file(from)
+    }
+
     /// When the game was last started (milliseconds since 1970).
     pub fn last_played(&self, stem: &str) -> Option<u64> {
         self.games.get(stem).map(|r| r.last).filter(|&t| t > 0)
@@ -118,28 +135,47 @@ impl Played {
     }
 
     fn save(&self) {
-        let Some(path) = &self.path else {
-            return;
-        };
+        if let Some(path) = &self.path
+            && let Err(e) = self.write(path)
+        {
+            log::warn!("cannot save {}: {e}", path.display());
+        }
+    }
+
+    fn write(&self, path: &Path) -> std::io::Result<()> {
         let mut text = format!("{VERSION}\n");
         for (stem, r) in &self.games {
             if r.last > 0 || r.favorite {
                 text += &format!("{stem}\t{}\t{}\t{}\n", r.last, u8::from(r.favorite), r.time);
             }
         }
-        let result = path
-            .parent()
+        path.parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| tessera_session::storage::write_atomic(path, text.as_bytes()));
-        if let Err(e) = result {
-            log::warn!("cannot save {}: {e}", path.display());
-        }
+            .and_then(|()| tessera_session::storage::write_atomic(path, text.as_bytes()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_devices_histories_become_one() {
+        let dir = std::env::temp_dir().join(format!("tessera-played-move-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("a.tsv"), dir.join("card/b.tsv"));
+        std::fs::create_dir_all(dir.join("card")).unwrap();
+        std::fs::write(&from, format!("{VERSION}\nTetris\t5\t1\t60\nKirby\t7\t0\t10\n")).unwrap();
+        std::fs::write(&to, format!("{VERSION}\nTetris\t9\t0\t30\nZelda\t8\t1\t20\n")).unwrap();
+        Played::move_file(&from, &to).unwrap();
+        // Nothing left to move, and never onto itself.
+        Played::move_file(&from, &to).unwrap();
+        Played::move_file(&to, &to).unwrap();
+        let p = Played::load(&to);
+        assert_eq!((p.last_played("Tetris"), p.last_played("Kirby"), p.total_time()), (Some(9), Some(7), 120));
+        assert!(p.is_favorite("Tetris") && p.is_favorite("Zelda") && !from.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn kept_between_runs() {

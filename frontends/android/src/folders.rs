@@ -6,12 +6,14 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::FromRawFd;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use jni::objects::{JObject, JString, JValue};
 use jni::{Env, JavaVM, jni_sig, jni_str};
 use slint::android::AndroidApp;
 use tessera_app::save_transfer::{SaveFile, SaveFolder, SaveFolderPicker};
+use tessera_app::library::StorageAccess;
 use tessera_app::{FoundFile, GameFolders, ReadSeek};
 
 pub struct SafFolders {
@@ -41,6 +43,17 @@ impl SafFolders {
             env.call_method(activity, jni_str!("foldersVersion"), jni_sig!("()I"), &[])?
                 .i()
         })
+    }
+
+    /// The folders' tree document ids.
+    fn ids(&self) -> Vec<String> {
+        let text = self.with_activity("folderNames", |env, activity| {
+            let s = env
+                .call_method(activity, jni_str!("folderNames"), jni_sig!("()Ljava/lang/String;"), &[])?
+                .l()?;
+            env.cast_local::<JString>(s)?.try_to_string(env)
+        });
+        text.unwrap_or_default().lines().map(str::to_string).collect()
     }
 
     /// The document at `location`, opened to read.
@@ -76,7 +89,8 @@ impl GameFolders for SafFolders {
         *self.listed_version.lock().unwrap() = self.version();
         let depth = tessera_app::library::DEPTH as i32;
         // Folders another system's games go in, as `folder_key` has them.
-        let skip = tessera_app::library::OTHER_SYSTEMS.join("\n");
+        // And Tessera's own, which holds saves.
+        let skip = tessera_app::library::OTHER_SYSTEMS.join("\n") + "\ntessera";
         let systems: Vec<&str> = tessera_app::library::system_folders().collect();
         let systems = systems.join("\n");
         let text = self.with_activity("listFiles", |env, activity| {
@@ -145,13 +159,30 @@ impl GameFolders for SafFolders {
     }
 
     fn names(&self) -> Vec<String> {
-        let text = self.with_activity("folderNames", |env, activity| {
-            let s = env
-                .call_method(activity, jni_str!("folderNames"), jni_sig!("()Ljava/lang/String;"), &[])?
-                .l()?;
-            env.cast_local::<JString>(s)?.try_to_string(env)
+        self.ids().iter().map(|id| folder_label(id)).collect()
+    }
+
+    fn paths(&self) -> Vec<PathBuf> {
+        self.ids().iter().filter_map(|id| folder_path(id)).collect()
+    }
+
+    fn storage(&self) -> StorageAccess {
+        let access = self.with_activity("storageAccess", |env, activity| {
+            env.call_method(activity, jni_str!("storageAccess"), jni_sig!("()I"), &[])?
+                .i()
         });
-        text.unwrap_or_default().lines().map(folder_label).collect()
+        match access {
+            Some(2) => StorageAccess::Granted,
+            Some(1) => StorageAccess::Ask,
+            _ => StorageAccess::No,
+        }
+    }
+
+    fn ask_storage(&self) {
+        self.with_activity("askStorageAccess", |env, activity| {
+            env.call_method(activity, jni_str!("askStorageAccess"), jni_sig!("()V"), &[])
+                .map(drop)
+        });
     }
 
     fn remove(&self, index: usize) {
@@ -196,6 +227,20 @@ fn folder_label(id: &str) -> String {
         Some((_, path)) => format!("SD card/{path}"),
         None => id.to_string(),
     }
+}
+
+/// Where a tree document id's folder is: "primary:ROMs" is
+/// `/storage/emulated/0/ROMs`, "1234-ABCD:Games" is
+/// `/storage/1234-ABCD/Games`. `None` for a provider's that isn't storage.
+fn folder_path(id: &str) -> Option<PathBuf> {
+    let (volume, path) = id.split_once(':')?;
+    let volume = match volume {
+        "primary" => "emulated/0",
+        // A volume's id is its file system's: 1234-ABCD, or a longer UUID.
+        v if v.contains('-') && v.chars().all(|c| c.is_ascii_hexdigit() || c == '-') => v,
+        _ => return None,
+    };
+    Some(Path::new("/storage").join(volume).join(path))
 }
 
 /// `takeSaveFolder()`: the saves folder picked, or empty.
