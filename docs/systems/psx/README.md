@@ -67,7 +67,8 @@ takes a third less power above the device's own than the interpreter
   keeps whole pixels and draws its textures without perspective. Other
   emulators' "CPU mode" follows the finer values through the sums too, at
   a cost in speed.
-- **With PGXP, thin gaps can open** in Spyro the Dragon's floor
+- **With PGXP, a thin gap can still open** now and then in Spyro the
+  Dragon's ground, or a pixel wide at the screen's left edge
   (`plan.md`, "PGXP in Spyro").
 - **The GPU renderer reads the CLUT as it is,** where the console can draw
   with a stale copy (ps1-tests' clut-cache); no game is known to rely on it.

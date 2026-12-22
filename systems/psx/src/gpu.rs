@@ -926,13 +926,35 @@ impl Gpu {
             v.iter().map(|p| p.x).min().unwrap(),
             v.iter().map(|p| p.x).max().unwrap(),
         );
-        if v[0].y == v[2].y || max_x - min_x >= 1024 || v[2].y - v[0].y >= 512 {
+        if max_x - min_x >= 1024 || v[2].y - v[0].y >= 512 {
             return (0, 0);
         }
         let (a, b, cc) = (v[0], v[1], v[2]);
         let denom =
             (b.x - a.x) as i64 * (cc.y - b.y) as i64 - (cc.x - b.x) as i64 * (b.y - a.y) as i64;
+        // With PGXP, whatever corners have a finer place: the renderer
+        // settles which triangles are drawn at them (`hw::settle`).
+        let fine = self.pgxp.then(|| {
+            Box::new(FineCorners {
+                v: v.map(|p| p.fine.map_or([p.x << 16, p.y << 16], |f| [f[0], f[1]])),
+                z: v.map(|p| p.fine.map_or(0, |f| f[2])),
+                values: v.map(|p| [p.c[0], p.c[1], p.c[2], p.u, p.v]),
+            })
+        });
         if denom == 0 {
+            // No pixels here, but up to one across at its finer corners:
+            // left out, the ground seen nearly edge on had holes (Spyro
+            // the Dragon).
+            if fine.as_ref().is_some_and(|f| f.z.iter().all(|&z| z > 0)) {
+                self.record(|g| Draw::Triangle {
+                    v: v.map(|p| [p.x, p.y]),
+                    core: [a.x, a.y],
+                    base: [0; 5],
+                    slopes: [[0; 2]; 5],
+                    state: g.draw_state(&shading),
+                    fine,
+                });
+            }
             return (0, 0);
         }
         // Each attribute's change a pixel right and a line down, 12 bits of
@@ -962,15 +984,7 @@ impl Gpu {
             base: base.map(|b| b as i32),
             slopes: slopes.map(|(dx, dy)| [dx.clamp(i32::MIN as i64, i32::MAX as i64) as i32, dy.clamp(i32::MIN as i64, i32::MAX as i64) as i32]),
             state: g.draw_state(&shading),
-            // With PGXP, whatever corners have one: the renderer settles
-            // which triangles are drawn at them (`hw::settle`).
-            fine: g.pgxp.then(|| {
-                Box::new(FineCorners {
-                    v: [a, b, cc].map(|p| p.fine.map_or([p.x << 16, p.y << 16], |f| [f[0], f[1]])),
-                    z: [a, b, cc].map(|p| p.fine.map_or(0, |f| f[2])),
-                    values: [a, b, cc].map(|p| [p.c[0], p.c[1], p.c[2], p.u, p.v]),
-                })
-            }),
+            fine,
         });
 
         let long_step = edge_step(cc.x - a.x, cc.y - a.y);
@@ -1428,6 +1442,27 @@ mod tests {
         assert_eq!(px(&g, 10, 14), 0);
         let drawn = g.vram.iter().filter(|&&p| p == white).count();
         assert_eq!(drawn, 4 + 3 + 2 + 1);
+    }
+
+    #[test]
+    fn a_triangle_flat_in_whole_pixels_is_recorded_only_with_finer_corners() {
+        // Along line 20 in whole pixels; half a pixel tall finer.
+        let corners = [(10, 20, 0), (30, 20, 0x8000), (50, 20, 0)];
+        let recorded = |pgxp: bool, depth: i32| {
+            let mut g = gpu();
+            g.pgxp = pgxp;
+            g.recording = Some(Recording { draws: Vec::new(), full: false });
+            g.gp0(0x20FF_FFFF);
+            for (x, y, past) in corners {
+                let word = x as u32 | (y as u32) << 16;
+                g.gp0_fine(word, (depth > 0).then_some(Fine { word, x: x << 16, y: (y << 16) + past, z: depth }));
+            }
+            assert!(g.vram.iter().all(|&p| p == 0), "the console draws nothing");
+            g.recording.unwrap().draws.len()
+        };
+        assert_eq!(recorded(true, 4096), 1);
+        assert_eq!(recorded(true, 0), 0);
+        assert_eq!(recorded(false, 4096), 0);
     }
 
     #[test]

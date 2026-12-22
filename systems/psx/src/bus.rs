@@ -35,6 +35,10 @@ pub mod irq {
     pub const SPU: u32 = 1 << 9;
 }
 
+/// The most bits a game may pack below a corner's word for it to be found
+/// again (PGXP): Spyro packs 5.
+const PACKED: u32 = 8;
+
 /// The most pixels either way a game may slide a projected corner for it
 /// to count as the same one (PGXP): Spyro's go about 5 in the middle
 /// distance and 40 right by the camera.
@@ -190,6 +194,8 @@ pub struct Bus {
     /// the same whole pixel aren't mixed up, as by their word they were
     /// (gaps between the far triangles of Spyro's sky).
     reg_fine: [Fine; 32],
+    /// The corner last read out of the GTE (see [`Bus::packed`]).
+    last_out: Fine,
     /// PGXP's textures are drawn in perspective, so corners a game slides
     /// for flat ones stay where they were (see [`Bus::nudged`]).
     pub perspective: bool,
@@ -288,6 +294,7 @@ impl Bus {
             held: Box::default(),
             held_count: 0,
             reg_fine: [Fine::default(); 32],
+            last_out: Fine::default(),
             perspective: true,
             scratch_shadow: [Fine::default(); 256],
             cdrom: Cdrom::new(),
@@ -1025,6 +1032,26 @@ impl Bus {
         }
     }
 
+    /// With PGXP, the finer corner the CPU's register `reg` holds as
+    /// `value`: loaded so, or loaded packed (see [`Bus::packed`]) and
+    /// shifted back.
+    fn own(&self, reg: usize, value: u32) -> Option<Fine> {
+        let own = self.reg_fine[reg];
+        let holds = own.word == value || (1..=PACKED).any(|n| (own.word as i32 >> n) as u32 == value);
+        (reg != 0 && own.z != 0 && holds).then_some(Fine { word: value, ..own })
+    }
+
+    /// With PGXP, the corner last read out of the GTE, if `value` is its
+    /// word shifted up to make room for flags. Spyro the Dragon keeps its
+    /// distant ground so, with which edges of the screen each corner is
+    /// past. Lost there, a corner was found again by its word alone, and
+    /// where two shared a whole pixel a triangle got the wrong one's
+    /// place: a wedge opened in the ground.
+    fn packed(&self, value: u32) -> Option<Fine> {
+        let f = self.last_out;
+        (f.z != 0 && (1..=PACKED).any(|n| f.word << n == value >> n << n)).then_some(Fine { word: value, ..f })
+    }
+
     /// With PGXP, the finer corner at `addr` if the CPU is about to store
     /// it back moved by a few pixels: it stays where it was projected. A
     /// game may slide a corner to hide what flat textures do (Spyro the
@@ -1525,8 +1552,7 @@ impl MipsBus for Bus {
         let nudged = self.nudged(addr, value);
         self.write(addr, 4, value);
         if self.pgxp.is_some() {
-            let own = self.reg_fine[reg];
-            let fine = if reg != 0 && own.word == value && own.z != 0 { Some(own) } else { self.held_as(value).or(nudged) };
+            let fine = self.own(reg, value).or_else(|| self.packed(value)).or_else(|| self.held_as(value)).or(nudged);
             if let Some(f) = fine {
                 self.set_shadow(addr, f);
             }
@@ -1542,6 +1568,7 @@ impl MipsBus for Bus {
         if self.pgxp.is_some() {
             self.reg_fine[reg] = Fine::default();
             if let Some(f) = self.gte.fine(cop_reg) {
+                self.last_out = f;
                 self.hold(f);
                 self.reg_fine[reg] = f;
             }
@@ -1770,6 +1797,29 @@ mod tests {
         // Another word stored there isn't the corner.
         bus.store32(0x8001_0004, 0x1234_5678);
         assert_ne!(bus.shadow_at(0x8001_0004).map(|s| s.word), Some(0x1234_5678));
+    }
+
+    #[test]
+    fn pgxp_tells_apart_two_corners_on_a_pixel_that_were_packed() {
+        let mut bus = Bus::new(&vec![0; BIOS_SIZE]).unwrap();
+        bus.set_pgxp(true);
+        let far = Fine { word: 0x0054_015B, x: 347 << 16, y: 84 << 16, z: 9000 };
+        let near = Fine { x: far.x + 0xC000, z: 5000, ..far };
+        // Each out of the GTE, and into the scratchpad shifted up five
+        // bits with flags below.
+        for (n, f) in [near, far].into_iter().enumerate() {
+            bus.gte.data[14] = f.word;
+            bus.gte.fine[2] = Some(f);
+            bus.cop2_data_to(14, 4);
+            bus.store32_from(0x1F80_0000 + 4 * n as u32, f.word << 5 | 9, 2);
+        }
+        // Loaded, shifted back in the register, and into a polygon.
+        for (n, f) in [near, far].into_iter().enumerate() {
+            let packed = bus.load32_to(0x1F80_0000 + 4 * n as u32, 5);
+            let at = 0x8001_0000 + 4 * n as u32;
+            bus.store32_from(at, (packed as i32 >> 5) as u32, 5);
+            assert_eq!(bus.shadow_at(at), Some(f));
+        }
     }
 
     #[test]

@@ -1235,12 +1235,26 @@ What was found, and what the renderer does about it (`hw.rs`):
   tile of 32 texels is given as 0 to 31 and drawn stretched by 1/31. One
   coarse tile and the four that replace it stretched differently, up to a
   pixel at 1×, six at 6×. In perspective, a tile now runs from edge to edge.
+- **Tears in the ground** had two causes. A triangle with no area at its
+  whole corners was left out before the renderer saw it, where at its
+  finer ones it's up to a pixel across (`Gpu::triangle`). And Spyro keeps
+  its distant corners shifted up five bits with flags below, where they
+  were lost and found again by their word alone: of two on one pixel, a
+  triangle could get the wrong one's place, and a wedge opened
+  (`Bus::packed`).
 - **Corners still without a depth** get one from their neighbors
   (`fill_depths`).
 
 Still open:
 
-- **Gaps in the floor** while walking, not yet caught in a recording.
+- **A few gaps.** Counted as pixels of the game's background color in
+  finished pictures at 4×, over four recordings and five places walked in
+  four directions, gaps fell from 11,857 pixels to 2,384 with the two
+  fixes above, some of them texels of that color. Some of the rest are
+  patches the game drops itself, by their whole pixels: ones that wind the
+  wrong way there, and ones a pixel off the left edge. Winding them by the
+  finer corners (`NCLIP`, as DuckStation's PGXP culling) closed another
+  220, but the game would run differently with PGXP on, so it's left out.
 - **Speed** with all of this hasn't been measured on the Retroid.
 
 `psx_hw_check` can start from a save state (`PSX_STATE`), hold buttons

@@ -631,7 +631,11 @@ impl Renderer {
                 // At its finer corners (PGXP), sampling the texels the PS1
                 // would at its whole ones.
                 Draw::Triangle { v, core, base, slopes, fine: Some(f), state } if fine_planes(&f).is_some() => {
-                    b.fine_triangle(&f, uv_limits(v, core, base, slopes), &state, half, &mut self.dirty);
+                    // One with no area at its whole corners samples none
+                    // there: any of its own, then.
+                    let flat = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) == (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]);
+                    let limits = if flat { own_limits(&f) } else { uv_limits(v, core, base, slopes) };
+                    b.fine_triangle(&f, limits, &state, half, &mut self.dirty);
                 }
                 // A line at its finer ends (PGXP): a band a pixel across,
                 // as two triangles with its ends' colors.
@@ -1037,6 +1041,16 @@ fn uv_limits(v: [[i32; 2]; 3], core: [i32; 2], base: [i32; 5], slopes: [[i32; 2]
         limits |= (lo.clamp(0, 255) | hi.clamp(0, 255) << 8) << ((k - 3) * 16);
     }
     limits
+}
+
+/// The texture coordinates among a triangle's corners, as [`uv_limits`]
+/// packs them.
+fn own_limits(f: &FineCorners) -> i32 {
+    let of = |k: usize| {
+        let c = f.values.map(|v| v[k]);
+        *c.iter().min().unwrap() | *c.iter().max().unwrap() << 8
+    };
+    of(3) | of(4) << 16
 }
 
 /// A triangle's planes as the software GPU records them: where they're
