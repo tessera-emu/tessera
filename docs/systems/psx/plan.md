@@ -1255,7 +1255,14 @@ Still open:
   wrong way there, and ones a pixel off the left edge. Winding them by the
   finer corners (`NCLIP`, as DuckStation's PGXP culling) closed another
   220, but the game would run differently with PGXP on, so it's left out.
-- **Speed** with all of this hasn't been measured on the Retroid.
+
+On the Retroid Pocket 5, Spyro standing in the first level still runs at
+full speed in the app with all of this (58.6 fps, redrawn 39 times a
+second). Timed over two recordings of play at 4×, a frame of the machine
+takes 13.3 ms on average, from 10.1 before, as the recompiler leaves word
+loads and stores to the interpreter with PGXP on; compiling those is the
+next thing to do if a game needs it. Preparing a picture takes 3.0 ms of
+the processor, from 1.3.
 
 `psx_hw_check` can start from a save state (`PSX_STATE`), hold buttons
 (`PSX_PAD`) or play back a recording made in the app (`PSX_REC`), list the

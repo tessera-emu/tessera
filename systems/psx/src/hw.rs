@@ -33,6 +33,9 @@
 
 use std::ops::Range;
 
+// Corners are looked up thousands of times a picture (PGXP): the standard
+// tables' hashing took a fifth of the time to prepare one.
+use rustc_hash::{FxHashMap, FxHashSet};
 use tessera_gpu::wgpu;
 
 use crate::draws::{Colors, DisplayInfo, Draw, DrawState, FineCorners, Frame, Recording, TextureState};
@@ -1141,9 +1144,9 @@ pub fn settle(draws: &mut Vec<Draw>) {
     let known = |f: &FineCorners| f.z.iter().filter(|&&z| z > 0).count();
     let edge = |a: [i32; 2], b: [i32; 2]| if a <= b { (a, b) } else { (b, a) };
     let sides = |v: &[[i32; 2]; 3]| [edge(v[0], v[1]), edge(v[1], v[2]), edge(v[0], v[2])];
-    let mut edges = std::collections::HashSet::new();
+    let mut edges = FxHashSet::default();
     // A corner's whole pixel to its finer place and depth.
-    let mut finer = std::collections::HashMap::new();
+    let mut finer = FxHashMap::default();
     // The triangles not sure yet, by their place in the list.
     let mut unsure = Vec::new();
     for (n, d) in draws.iter().enumerate() {
@@ -1198,8 +1201,8 @@ pub fn settle(draws: &mut Vec<Draw>) {
     // sliver more, right after it. Only an edge of one triangle can have
     // such a corner. Moving the corner onto the edge instead opened other
     // slivers, beside the corners that had been put on its own edges.
-    let mut once = std::collections::HashMap::new();
-    let mut places = std::collections::HashMap::new();
+    let mut once = FxHashMap::default();
+    let mut places = FxHashMap::default();
     for (n, d) in draws.iter().enumerate() {
         let Draw::Triangle { v, fine: Some(f), state, .. } = d else { continue };
         for (i, j) in [(0, 1), (1, 2), (0, 2)] {
@@ -1306,7 +1309,7 @@ pub fn level_depths(draws: &mut [Draw]) {
         a
     }
     // A corner is its place and depth; its group, and its depth again.
-    let mut ids = std::collections::HashMap::new();
+    let mut ids = FxHashMap::default();
     let (mut group, mut depths) = (Vec::new(), Vec::new());
     for d in draws.iter() {
         let Draw::Triangle { fine: Some(f), .. } = d else { continue };
@@ -1331,8 +1334,8 @@ pub fn level_depths(draws: &mut [Draw]) {
     // Along each edge from a corner to a much shallower one in another
     // group: by the corner's group, how many times deeper, as a power of
     // two; and by the corner, the plane of its shallower neighbors.
-    let mut ratios: std::collections::HashMap<usize, Vec<f32>> = std::collections::HashMap::new();
-    let mut fits: std::collections::HashMap<usize, Fit> = std::collections::HashMap::new();
+    let mut ratios: FxHashMap<usize, Vec<f32>> = FxHashMap::default();
+    let mut fits: FxHashMap<usize, Fit> = FxHashMap::default();
     for d in draws.iter() {
         let Draw::Triangle { fine: Some(f), .. } = d else { continue };
         for (i, j) in [(0, 1), (1, 0), (1, 2), (2, 1), (0, 2), (2, 0)] {
@@ -1349,7 +1352,7 @@ pub fn level_depths(draws: &mut [Draw]) {
     if ratios.is_empty() {
         return;
     }
-    let mut shifts = std::collections::HashMap::new();
+    let mut shifts = FxHashMap::default();
     for (&id, fit) in &fits {
         if let Some(z) = fitted(fit) {
             let scale = (depths[id] as f64 / z).log2();
@@ -1387,7 +1390,7 @@ pub fn level_depths(draws: &mut [Draw]) {
 pub fn fill_depths(draws: &mut [Draw]) {
     // By the corner's place: its neighbors' plane, and their nearest and
     // farthest depths.
-    let mut fits: std::collections::HashMap<[i32; 2], (Fit, i32, i32)> = std::collections::HashMap::new();
+    let mut fits: FxHashMap<[i32; 2], (Fit, i32, i32)> = FxHashMap::default();
     for d in draws.iter() {
         let Draw::Triangle { fine: Some(f), .. } = d else { continue };
         for i in (0..3).filter(|&i| f.z[i] <= 0) {

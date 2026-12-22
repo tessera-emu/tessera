@@ -11,6 +11,7 @@ tessera-core.workspace = true
 tessera-cpu.workspace = true
 tessera-jit.workspace = true
 tessera-gpu.workspace = true
+rustc-hash.workspace = true
 
 [dev-dependencies]
 png.workspace = true
