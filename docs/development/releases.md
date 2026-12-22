@@ -210,8 +210,9 @@ KDE and the rest, on X11 and Wayland:
   anyone can check with `gh attestation verify`), write the notes, and
   create the release from the tag.
 - **Release notes:** GitHub's generated list of what was merged since the
-  last release, while Tessera is alpha. A `CHANGELOG.md` section on top
-  (Zorite's approach) can come once there are users to tell.
+  last release. `CHANGELOG.md` says the same for the people who use it, a
+  section a version; the workflow doesn't put it on top yet, as Zorite's
+  does.
 - **Names**, one pattern everywhere:
   `tessera-<version>-<os>-<arch>.<ext>` (`tessera-0.2.0-linux-x86_64.AppImage`,
   `tessera-0.2.0-windows-arm64-setup.exe`, `tessera-0.2.0-macos-universal.dmg`,

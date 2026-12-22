@@ -1,0 +1,70 @@
+# Getting started
+
+From a fresh [install](install.md) to a game: adding your games, finding
+your way around, and saving. Tessera comes with no games; use ones you own.
+
+## Add your games
+
+1. Open Settings (S on a keyboard, Start on a controller).
+2. In Folders, choose **Add a game folder** and pick the folder your games
+   are in.
+
+Tessera looks through it and shows what it finds. Games can stay as they
+are:
+
+| System | Files |
+|---|---|
+| [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, zipped or not |
+| [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
+
+Folders for each system, named as [ES-DE](https://es-de.org) names them
+(`gb`, `gbc`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
+beside it only shows from a `psx` folder.
+
+No BIOS is needed. Some add a console's own startup screen, and a few
+PlayStation games want Sony's: see [PlayStation](playstation.md#bios) and
+[the Game Boy's files](../systems/gb/README.md#firmware).
+
+## Play
+
+Pick a game and press Enter, or A on a controller. Esc, or Start and Select
+together, opens the pause menu: save states, cheats, settings and quitting
+are there. [Controls](controls.md) has every key and button.
+
+**Your progress is kept.** Saving inside a game works as it did on the
+console, and Tessera also resumes a game where you left it. Save states are
+ten extra slots for each game. [Saves](saves.md) has the details, and how to
+bring saves over from RetroArch.
+
+## The library
+
+In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
+V (Select) switches between grid and list, Page Up / Page Down (the
+shoulder buttons) jump to the previous or next letter, and Space (R2)
+marks a favorite. The library opens on the game played last.
+On desktop, O opens a game file outside the library, and a file dropped on
+the window starts at once, zipped or not.
+
+For proper titles, put No-Intro DAT files (Logiqx XML) in the data
+folder's `dats` folder or alongside the games: a game the DAT lists by
+its SHA-1 gets the DAT's name. Each game is read once, in the
+background, and what was found is kept until the file changes.
+
+## The window
+
+On desktop the pause menu also sets the window: Window size steps
+through whole multiples of the game's screen that fit the monitor (A,
+or Left and Right), and Fullscreen and Borderless switch those on and
+off. All three are remembered for the next start.
+
+## Shaders and skins
+
+Settings › Video has shaders that make the picture look like an old screen,
+or smooth it. [Skins](skins.md) change how Tessera itself looks.
+
+## Cheats
+
+Cheats, in the pause menu, takes Game Genie and GameShark codes, and an
+address with its value (`C123=05`) on any system. Each is switched on and
+off by itself. They're kept per game in the data folder's `cheats`, in
+RetroArch's `.cht` format, so its files work too: name one after the game.

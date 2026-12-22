@@ -37,7 +37,7 @@ every register, HI and LO, the PC, the branch and load delays in flight,
 COP0's EPC, Cause and TAR, and every byte written. Without the files, it
 says so and passes.
 
-**Passes 55,000 of 55,000** (2026-12-17).
+**Passes 55,000 of 55,000** (2026-12-17, and again 2026-12-22).
 
 What to know about them:
 
@@ -96,7 +96,7 @@ frame by watching timer 1 count lines. On hardware they draw every frame,
 so the pictures show semi-transparent pixels drawn over themselves many
 times.
 
-| Test | Result (2026-12-18) |
+| Test | Result (2026-12-18, and again 2026-12-22) |
 |---|---|
 | `clipping`, `clut-cache`, `quad`, `rectangles`, `texture-flip`, `texture-overflow`, `triangle`, `uv-interpolation`, `vram-to-vram-overlap` | Every pixel matches |
 | `transparency` | Every pixel matches in the 320×240 it draws (known, below) |

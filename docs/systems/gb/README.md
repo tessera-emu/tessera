@@ -12,6 +12,7 @@ It's Tessera's first system, and the example for the ones after it.
 | **Firmware** | Optional; the files are below |
 | **Players** | One, or two with a link cable on one device |
 
+For players: [Game Boy](../../guide/game-boy.md).
 Also here: [test ROMs](test-roms.md), [saves](saves.md),
 [compatibility](compatibility.md).
 
@@ -48,7 +49,7 @@ In Settings › Systems › Game Boy, for every game or for one.
 ## Firmware
 
 All optional, in a `bios` folder (see
-[Using Tessera](../../guide/using-tessera.md#game-and-firmware-folders)).
+[Files and folders](../../guide/files.md#game-and-firmware-folders)).
 
 | File | Other names | What it adds |
 |---|---|---|

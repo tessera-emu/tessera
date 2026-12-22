@@ -13,9 +13,15 @@ checks the parts of it a script can, and CI runs it.
 
 | Document | What it answers |
 |---|---|
-| [Using Tessera](guide/using-tessera.md) | Keys, touch controls, cheats, folders, firmware, the config file |
+| [Installing](guide/install.md) | Which file to download, and the first start |
+| [Getting started](guide/getting-started.md) | Adding games, the library, the window, cheats |
+| [Controls](guide/controls.md) | Keys, controllers and touch controls |
+| [Game Boy](guide/game-boy.md) | What it does with Game Boy games, and how accurate it is |
+| [PlayStation](guide/playstation.md) | The same for the PlayStation, and setting it up |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
+| [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
+| [Troubleshooting](guide/troubleshooting.md) | What to try, and how to report a problem |
 
 **[systems/](systems/): what Tessera emulates**
 
@@ -31,6 +37,7 @@ checks the parts of it a script can, and CI runs it.
 
 | Document | What it answers |
 |---|---|
+| [Building](development/building.md) | Requirements, tests, targets, and what's where in the code |
 | [Performance](development/performance.md) | The benchmark, and its results over time |
 | [Binary size](development/binary-size.md) | What's in the binary, and what shrinks it |
 | [Releases](development/releases.md) | Channels, icons, packages and the release workflow |
@@ -78,6 +85,12 @@ Each system has a folder named by its ID (its ES-DE folder name, as in
 | `test-roms.md` | The suites, how to run them, results and known failures | With the first suite that runs |
 | `saves.md` | Its save formats, and what each RetroArch core does differently | With battery saves or memory cards |
 | `compatibility.md` | Games checked, how, and what's wrong with them | Before the system counts as done |
+
+Players get a page too, `guide/<system>.md`: what it plays, its features, how
+it does in the accuracy tests, and what's not there yet, in words that need
+no knowledge of the hardware. [The Game Boy's](guide/game-boy.md) is the
+example. When the results in `test-roms.md` or `compatibility.md` change,
+change them there.
 
 Once a plan is finished, move what's still true into the README and delete
 the plan. Git keeps it.

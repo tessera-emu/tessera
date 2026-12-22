@@ -13,6 +13,7 @@ Android, with a recompiler and a GPU renderer up to 9×. Playable since
 | **Firmware** | Optional: without a BIOS, the bundled OpenBIOS runs games; the files are below |
 | **Players** | Two, a pad in each port; up to eight with the `multitap` setting |
 
+For players: [PlayStation](../../guide/playstation.md).
 Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md),
 [compatibility](compatibility.md).
 
@@ -155,7 +156,7 @@ model's. None is needed: without one, the bundled
 Libreboot 20241206's build, `systems/psx/openbios.bin`) stands in. It shows
 its own short animation instead of Sony's logo, then starts the game.
 Where firmware is found:
-[Using Tessera](../../guide/using-tessera.md#game-and-firmware-folders).
+[Files and folders](../../guide/files.md#game-and-firmware-folders).
 
 | File | Needed? | What it adds |
 |---|---|---|

@@ -63,7 +63,7 @@ differs from its reference, and of each ROM that times out.
 
 ## Results
 
-As of 2026-12-15:
+As of 2026-12-22 (the same as on 2026-12-15):
 
 | Suite | Passed | What fails |
 |---|---|---|
