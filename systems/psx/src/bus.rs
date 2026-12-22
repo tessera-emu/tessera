@@ -20,6 +20,7 @@ use crate::sio::Sio;
 use crate::spu::Spu;
 use crate::gte::{Fine, Gte};
 use tessera_cpu::mips::MipsBus;
+use tessera_jit::mips::JitBus;
 
 pub const RAM_SIZE: usize = 2 << 20;
 pub const BIOS_SIZE: usize = 512 << 10;
@@ -187,6 +188,11 @@ pub struct Bus {
     /// word itself then no longer matches.
     held: Box<[(Fine, u32)]>,
     held_count: u32,
+    /// Which of [`Bus::held`]'s slots were filled among the last
+    /// [`HELD_SPAN`] corners, and the span before: every word stored is
+    /// looked for, and nearly none is a corner, so this answers from the
+    /// host's fastest cache.
+    held_slots: Box<[[u64; HELD / 64]; 2]>,
     /// With PGXP, the finer corner each CPU register was last given by
     /// `LW` or `MFC2`, good while the register still holds its word. A
     /// store from the register marks RAM with it; `held` is for a word
@@ -293,6 +299,7 @@ impl Bus {
             pgxp: None,
             held: Box::default(),
             held_count: 0,
+            held_slots: Box::new([[0; HELD / 64]; 2]),
             reg_fine: [Fine::default(); 32],
             last_out: Fine::default(),
             perspective: true,
@@ -1037,8 +1044,11 @@ impl Bus {
     /// shifted back.
     fn own(&self, reg: usize, value: u32) -> Option<Fine> {
         let own = self.reg_fine[reg];
+        if own.z == 0 || reg == 0 {
+            return None;
+        }
         let holds = own.word == value || (1..=PACKED).any(|n| (own.word as i32 >> n) as u32 == value);
-        (reg != 0 && own.z != 0 && holds).then_some(Fine { word: value, ..own })
+        holds.then_some(Fine { word: value, ..own })
     }
 
     /// With PGXP, the corner last read out of the GTE, if `value` is its
@@ -1078,14 +1088,23 @@ impl Bus {
     /// With PGXP, a finer corner the CPU now holds in a register.
     fn hold(&mut self, f: Fine) {
         self.held_count = self.held_count.wrapping_add(1);
-        self.held[held_slot(f.word)] = (f, self.held_count);
+        if self.held_count.is_multiple_of(HELD_SPAN) {
+            self.held_slots[1] = std::mem::replace(&mut self.held_slots[0], [0; HELD / 64]);
+        }
+        let slot = held_slot(f.word);
+        self.held_slots[0][slot / 64] |= 1 << (slot % 64);
+        self.held[slot] = (f, self.held_count);
     }
 
     /// The finer corner the CPU most recently took in as `word`, if it was
     /// among the last [`HELD_SPAN`].
     fn held_as(&self, word: u32) -> Option<Fine> {
         self.pgxp.as_ref()?;
-        let (f, at) = self.held[held_slot(word)];
+        let slot = held_slot(word);
+        if (self.held_slots[0][slot / 64] | self.held_slots[1][slot / 64]) & 1 << (slot % 64) == 0 {
+            return None;
+        }
+        let (f, at) = self.held[slot];
         (f.word == word && f.z != 0 && self.held_count.wrapping_sub(at) < HELD_SPAN).then_some(f)
     }
 
@@ -1528,14 +1547,7 @@ impl MipsBus for Bus {
     fn load32_to(&mut self, addr: u32, reg: usize) -> u32 {
         let value = self.read(addr, 4);
         if self.pgxp.is_some() {
-            self.reg_fine[reg] = Fine::default();
-            if let Some(f) = self.shadow_at(addr)
-                && f.word == value
-                && f.z != 0
-            {
-                self.hold(f);
-                self.reg_fine[reg] = f;
-            }
+            JitBus::word_loaded(self, addr, value, reg);
         }
         value
     }
@@ -1549,14 +1561,10 @@ impl MipsBus for Bus {
         self.store32_from(addr, value, 0)
     }
     fn store32_from(&mut self, addr: u32, value: u32, reg: usize) {
-        let nudged = self.nudged(addr, value);
-        self.write(addr, 4, value);
         if self.pgxp.is_some() {
-            let fine = self.own(reg, value).or_else(|| self.packed(value)).or_else(|| self.held_as(value)).or(nudged);
-            if let Some(f) = fine {
-                self.set_shadow(addr, f);
-            }
+            JitBus::word_stored(self, addr, value, reg);
         }
+        self.write(addr, 4, value);
     }
     fn interrupts(&mut self) -> u8 {
         (self.i_stat & self.i_mask != 0) as u8
@@ -1597,11 +1605,32 @@ impl MipsBus for Bus {
 }
 
 /// What the recompiler asks of the bus (`tessera_jit::mips`).
-impl tessera_jit::mips::JitBus for Bus {
-    /// With PGXP the CPU's word loads and stores come through here, to
+impl JitBus for Bus {
+    /// With PGXP, blocks say which words they load and store, to
     /// follow corners through it.
-    fn words_through_bus(&self) -> bool {
+    fn follows_words(&self) -> bool {
         self.pgxp.is_some()
+    }
+    fn word_loaded(&mut self, addr: u32, value: u32, reg: usize) {
+        self.reg_fine[reg] = Fine::default();
+        if let Some(f) = self.shadow_at(addr)
+            && f.word == value
+            && f.z != 0
+        {
+            self.hold(f);
+            self.reg_fine[reg] = f;
+        }
+    }
+    fn word_stored(&mut self, addr: u32, value: u32, reg: usize) {
+        // The word there now matters, for a corner a game slides.
+        let fine = self
+            .own(reg, value)
+            .or_else(|| self.packed(value))
+            .or_else(|| self.held_as(value))
+            .or_else(|| self.nudged(addr, value));
+        if let Some(f) = fine {
+            self.set_shadow(addr, f);
+        }
     }
 
     fn cycles_to_catch_up(&self) -> u32 {

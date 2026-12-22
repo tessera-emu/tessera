@@ -71,6 +71,10 @@ struct Bus {
     line: bool,
     /// Every access and catch-up: (clock, kind, address, value).
     log: Vec<(u64, char, u32, u32)>,
+    /// Follow words through the CPU, as the PlayStation does for PGXP.
+    follow: bool,
+    /// The words followed: loaded or stored, where, what, and the register.
+    words: Vec<(char, u32, u32, usize)>,
 }
 
 fn physical(addr: u32) -> u32 {
@@ -103,6 +107,8 @@ impl Bus {
             batches: 0,
             line: false,
             log: Vec::new(),
+            follow: false,
+            words: Vec::new(),
         }
     }
 
@@ -191,6 +197,13 @@ impl Bus {
         addr < 0xA000_0000
     }
 
+    fn followed(&mut self, kind: char, addr: u32, value: u32, reg: usize) {
+        let phys = physical(addr);
+        if self.follow && (phys < 0x0080_0000 || scratch(phys)) {
+            self.words.push((kind, phys, value, reg));
+        }
+    }
+
     fn status(&self, phys: u32, size: u32) -> Option<u32> {
         (STATUS..STATUS + 4).contains(&phys).then(|| (self.batches as u32) >> (8 * (phys & 3)) & (u32::MAX >> (32 - 8 * size)))
     }
@@ -205,6 +218,15 @@ impl MipsBus for Bus {
     }
     fn load32(&mut self, addr: u32) -> u32 {
         self.read(addr, 4)
+    }
+    fn load32_to(&mut self, addr: u32, reg: usize) -> u32 {
+        let value = self.read(addr, 4);
+        self.followed('l', addr, value, reg);
+        value
+    }
+    fn store32_from(&mut self, addr: u32, value: u32, reg: usize) {
+        self.followed('s', addr, value, reg);
+        self.write(addr, 4, value)
     }
     fn store8(&mut self, addr: u32, value: u8) {
         self.write(addr, 1, value as u32)
@@ -257,6 +279,15 @@ impl MipsBus for Bus {
 }
 
 impl JitBus for Bus {
+    fn follows_words(&self) -> bool {
+        self.follow
+    }
+    fn word_loaded(&mut self, phys: u32, value: u32, reg: usize) {
+        self.followed('l', phys, value, reg);
+    }
+    fn word_stored(&mut self, phys: u32, value: u32, reg: usize) {
+        self.followed('s', phys, value, reg);
+    }
     fn cycles_to_catch_up(&self) -> u32 {
         64 - self.owed
     }
@@ -439,6 +470,7 @@ fn machine(seed: u64, len: u32) -> (Cpu, Bus) {
         bus.write(at, 4, v);
     }
     bus.log.clear();
+    bus.words.clear();
     bus.pending = 0;
     bus.queue = 0;
     let mut cpu = Cpu { pc: code, ..Cpu::default() };
@@ -507,6 +539,45 @@ fn waiting_loops_skipped_exactly() {
     }
 }
 
+/// Words to and from the scratchpad and RAM, each followed by the bus as on
+/// the interpreter, from compiled blocks: random programs seldom show one
+/// kind missing.
+#[test]
+fn followed_words_are_told_to_the_bus() {
+    let Ok(mut jit) = Jit::<Bus>::new(&[]) else { return };
+    let program: [u32; 8] = [
+        0x2463_0001, // start: addiu r3, r3, 1
+        0xAFC3_0010, // sw r3, 0x10(r30), the scratchpad
+        0x8FC4_0010, // lw r4, 0x10(r30)
+        0x0000_0000,
+        0xAF84_0020, // sw r4, 0x20(r28), RAM
+        0x8F85_0020, // lw r5, 0x20(r28)
+        0x0800_0400, // j start
+        0x0000_0000,
+    ];
+    let mut bus = Bus::new();
+    bus.follow = true;
+    for (i, &w) in program.iter().enumerate() {
+        bus.ram[physical(CODE) as usize + 4 * i..][..4].copy_from_slice(&w.to_le_bytes());
+    }
+    let mut a = Cpu { pc: CODE, ..Cpu::default() };
+    (a.regs[28], a.regs[30]) = (DATA, 0x1F80_0000);
+    let (mut abus, mut b, mut bbus) = (bus.clone(), a.clone(), bus);
+    while b.cycles < 2_000 {
+        jit.step(&mut b, &mut bbus, 2_000);
+    }
+    while a.cycles < b.cycles {
+        let before = a.cycles;
+        a.step(&mut abus);
+        abus.tick((a.cycles - before) as u32);
+    }
+    assert!(a == b && abus == bbus);
+    let (n, data) = (b.regs[3] - 1, physical(DATA) + 0x20);
+    for told in [('s', 0x1F80_0010, n, 3), ('l', 0x1F80_0010, n, 4), ('s', data, n, 4), ('l', data, n, 5)] {
+        assert!(bbus.words.contains(&told), "{told:x?}");
+    }
+}
+
 /// `TESSERA_JIT_SEEDS` runs more programs than the 200 CI runs.
 #[test]
 fn random_programs_run_as_on_the_interpreter() {
@@ -515,7 +586,9 @@ fn random_programs_run_as_on_the_interpreter() {
     for seed in 0..seeds {
         let len = 16 + (seed as u32 * 37) % 200;
         let (mut a, mut abus) = machine(seed, len);
-        if a.pc == ROM_CODE {
+        // The second half with its words followed, compiled so.
+        abus.follow = seed >= seeds / 2;
+        if a.pc == ROM_CODE || seed == seeds / 2 {
             // A program of its own in ROM, which blocks don't check.
             jit.clear();
         }
@@ -526,12 +599,18 @@ fn random_programs_run_as_on_the_interpreter() {
         for _ in 0..40 {
             limit += 1000;
             while b.cycles < limit {
-                let (start, before) = (b.clone(), b.cycles);
+                let (start, before, skipped) = (b.clone(), b.cycles, jit.stats.skipped);
                 jit.step(&mut b, &mut bbus, limit);
                 while a.cycles < b.cycles {
                     let before = a.cycles;
                     a.step(&mut abus);
                     abus.tick((a.cycles - before) as u32);
+                }
+                if jit.stats.skipped > skipped {
+                    // The turns of a waiting loop it skipped followed the
+                    // same words again.
+                    assert!(bbus.words.len() <= abus.words.len());
+                    bbus.words.clone_from(&abus.words);
                 }
                 if a != b || abus != bbus {
                     let first = abus.log.iter().zip(&bbus.log).position(|(x, y)| x != y);

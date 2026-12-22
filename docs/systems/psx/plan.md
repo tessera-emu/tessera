@@ -1204,8 +1204,7 @@ What was found, and what the renderer does about it (`hw.rs`):
 
 - **Corners through the CPU.** Spyro builds its draw lists from registers
   and the scratchpad. A corner is now followed through `MFC2`, `LW` and
-  `SW`, by register and then by word; with PGXP on, the recompiler leaves
-  word loads and stores to the interpreter for it.
+  `SW`, by register and then by word.
 - **Neighbors agree** (`settle`). A triangle with fewer than two followed
   corners is finer only beside one that has them, so 2D stays put (the
   memory card screen's "LOAD" shifted) and clipped fans don't part (the
@@ -1259,10 +1258,13 @@ Still open:
 On the Retroid Pocket 5, Spyro standing in the first level still runs at
 full speed in the app with all of this (58.6 fps, redrawn 39 times a
 second). Timed over two recordings of play at 4×, a frame of the machine
-takes 13.3 ms on average, from 10.1 before, as the recompiler leaves word
-loads and stores to the interpreter with PGXP on; compiling those is the
-next thing to do if a game needs it. Preparing a picture takes 3.0 ms of
-the processor, from 1.3.
+takes 11.1 ms on average, 1.5 more than with PGXP off, and preparing a
+picture 3.0 ms of the processor. The frame took 13.2 while the recompiler
+left word loads and stores to the interpreter with PGXP on: it compiles
+them now, and tells the bus of each (`JitBus::word_loaded`,
+`word_stored`), checked in lockstep like the rest. Nearly every word
+stored is no corner, and looking each up in the table of recent ones
+missed the cache; a filter of 16 KB answers first (`Bus::held_slots`).
 
 `psx_hw_check` can start from a save state (`PSX_STATE`), hold buttons
 (`PSX_PAD`) or play back a recording made in the app (`PSX_REC`), list the

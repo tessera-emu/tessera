@@ -102,13 +102,19 @@ pub trait JitBus: MipsBus {
     /// Main RAM and the scratchpad.
     fn memory(&mut self) -> (*mut u8, *mut u8);
 
-    /// Word loads and stores go to the interpreter, and so the bus, instead
-    /// of being compiled: for a bus that follows values through the CPU
-    /// (the PlayStation's PGXP). Read as blocks are compiled; when it
+    /// The bus follows words through the CPU (the PlayStation's PGXP), so
+    /// compiled loads and stores of them say so ([`JitBus::word_loaded`],
+    /// [`JitBus::word_stored`]). Read as blocks are compiled; when it
     /// changes, the cache must be cleared.
-    fn words_through_bus(&self) -> bool {
+    fn follows_words(&self) -> bool {
         false
     }
+    /// A block loaded the word `value` from `phys`, in RAM or the
+    /// scratchpad, into register `reg`.
+    fn word_loaded(&mut self, _phys: u32, _value: u32, _reg: usize) {}
+    /// A block is about to store the word `value` at `phys`, in RAM or the
+    /// scratchpad, from register `reg`.
+    fn word_stored(&mut self, _phys: u32, _value: u32, _reg: usize) {}
 
     /// Cycles until the stores in the write queue have all reached RAM. A
     /// load from anywhere but the scratchpad waits for them first, and a
@@ -421,6 +427,22 @@ unsafe fn run_site<B: JitBus>(ctx: *mut u8, site: usize, cached: bool) -> u32 {
     unsafe { ctx.must_stop(moved) as u32 }
 }
 
+/// Tell the bus of a word load a block has made, from the instruction `w`:
+/// [`lower_access`] left where and what in the temporaries.
+unsafe extern "C" fn loaded<B: JitBus>(ctx: *mut u8, w: usize) -> u32 {
+    let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    unsafe { (*ctx.bus).word_loaded(ctx.temps[1], ctx.temps[3], w >> 16 & 31) };
+    0
+}
+
+/// Tell the bus of a word store a block is about to make.
+unsafe extern "C" fn storing<B: JitBus>(ctx: *mut u8, w: usize) -> u32 {
+    let ctx = unsafe { &mut *(ctx as *mut Ctx<B>) };
+    let reg = w >> 16 & 31;
+    unsafe { (*ctx.bus).word_stored(ctx.temps[1], (*ctx.cpu).regs[reg], reg) };
+    0
+}
+
 /// The cache didn't hold an instruction: run it on the interpreter, which
 /// fetches it, as [`step`]. If the word it would fetch isn't the one
 /// compiled, stop before it instead, and mark the block stale.
@@ -613,13 +635,20 @@ fn access(w: u32) -> Option<(bool, u8, bool)> {
 /// (before changing anything) for whatever the bus must do itself: a
 /// misaligned or other address, or a wait. `pending` is the register a
 /// load from before lands in. Timing as `Bus::read` and `Bus::write` have
-/// it on the PlayStation.
-fn lower_access<B: JitBus>(b: &mut ir::Block, w: u32, (load, size, signed): (bool, u8, bool), pending: Option<u32>, slow: Label) {
+/// it on the PlayStation. With `follow`, the bus is told of a word's.
+fn lower_access<B: JitBus>(b: &mut ir::Block, w: u32, (load, size, signed): (bool, u8, bool), pending: Option<u32>, follow: bool, slow: Label) {
     let (rs, rt) = (w >> 21 & 31, w >> 16 & 31);
     let simm = w as u16 as i16 as i32 as u32;
     let (addr, phys, t, value) = (temp(0), temp(1), temp(2), temp(3));
     let s = Src::Slot;
     let (ram, done) = (b.label(), b.label());
+    let tell = |b: &mut ir::Block, f: ir::Helper| {
+        if follow && size == 4 {
+            let next = b.label();
+            b.push(Op::Call { f, arg: w as usize, to: next, when_zero: false });
+            b.push(Op::Label(next));
+        }
+    };
     b.push(Op::Alu { op: Alu::Add, dst: addr, a: src(rs), b: Src::Imm(simm) });
     if size > 1 {
         b.push(Op::Alu { op: Alu::And, dst: t, a: s(addr), b: Src::Imm(size as u32 - 1) });
@@ -636,6 +665,7 @@ fn lower_access<B: JitBus>(b: &mut ir::Block, w: u32, (load, size, signed): (boo
     if load {
         b.push(Op::Load { size, signed, dst: value, ptr: SCRATCHPAD, index: phys, mask: 0x3FF });
     } else {
+        tell(b, storing::<B>);
         b.push(Op::Store { size, ptr: SCRATCHPAD, index: phys, mask: 0x3FF, value: src(rt) });
     }
     b.push(Op::Jump(done));
@@ -675,9 +705,13 @@ fn lower_access<B: JitBus>(b: &mut ir::Block, w: u32, (load, size, signed): (boo
         b.push(Op::Label(at_least_one));
         b.push(Op::Alu { op: Alu::Add, dst: t, a: s(t), b: Src::Imm(B::RAM_WRITE) });
         b.push(Op::Alu { op: Alu::Sub, dst: QUEUE_AT, a: s(LEFT), b: s(t) });
+        tell(b, storing::<B>);
         b.push(Op::Store { size, ptr: RAM, index: phys, mask: B::RAM_MASK, value: src(rt) });
     }
     b.push(Op::Label(done));
+    if load {
+        tell(b, loaded::<B>);
+    }
     // The load from before lands, unless this one replaces it; this one
     // starts.
     if let Some(p) = pending
@@ -1011,7 +1045,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
         // A branch in a delay slot counts from the first one's target: the
         // interpreter's.
         let in_slot = ends_in_branch && i == n - 1;
-        let acc = access(w).filter(|&(_, size, _)| !(size == 4 && bus.words_through_bus()));
+        let acc = access(w);
         // Lowered aside first, to know whether the block runs it itself.
         let mut own = ir::Block { ops: Vec::new(), labels: b.labels };
         let slow = if rom { undo_l[i] } else { slow_l[i] };
@@ -1022,7 +1056,7 @@ fn compile<B: JitBus>(mem: &mut ExecMemory, bus: &B, pc: u32, pending: u32, watc
             fetch_from_rom(&mut b, acc.is_some() || trapping[i], slow_l[i]);
         }
         if let Some(acc) = acc {
-            lower_access::<B>(&mut b, w, acc, pending, if rom { undo_l[i] } else { slow_l[i] });
+            lower_access::<B>(&mut b, w, acc, pending, bus.follows_words(), if rom { undo_l[i] } else { slow_l[i] });
             b.push(Op::Countdown { n: 1, to: pay_l[i] });
             native[i] = true;
             accesses[i] = true;
