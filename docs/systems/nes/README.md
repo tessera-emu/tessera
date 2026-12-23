@@ -62,6 +62,7 @@ In Settings › Systems › NES, for every game or for one.
 |---|---|---|
 | Region | `region` | The console the game runs on: Auto (by the game's header), NTSC, PAL or Dendy. Old headers often don't say PAL, and those games run too fast until it's set |
 | Crop overscan | `crop_overscan` | Hides the top and bottom eight lines, which TVs cut off: 256×224. Off by default |
+| Crop sides | `crop_sides` | Hides the left and right eight columns. Many games that scroll sideways leave a strip of the wrong scenery there: Super Mario Bros. 3 has one screen's width of scenery in memory, so up to four columns at the right edge show the left edge's until it redraws them, on the console too. Off by default |
 | Sprite limit | `sprite_limit` | At most eight sprites on a line, as the console does; off stops the flicker. On by default |
 
 ## Firmware
@@ -76,7 +77,7 @@ None: the NES has no BIOS.
   goes by what they were in an instruction's cycle before the last. So there's no
   scheduler; a frame runs until the PPU enters vblank.
 - **Picture:** the PPU draws a 256×240 frame in the 2C02's palette
-  (`palette.rs`); cropping copies out the middle 224 lines.
+  (`palette.rs`); cropping copies out the part that shows.
 - **Cartridges:** `cartridge.rs` reads iNES and NES 2.0 headers. The boards are
   in `board.rs` and `board/`: each fills in a table of where its banks point,
   nametables included, and the cartridge reads through that. The larger chips

@@ -94,7 +94,8 @@ impl Tv {
     }
 }
 
-/// Lines hidden at the top and bottom when overscan is cropped.
+/// Lines hidden at the top and bottom, or columns at each side, when they
+/// are cropped.
 const OVERSCAN: u32 = 8;
 pub const AUDIO_RATE: u32 = apu::AUDIO_RATE;
 /// The longest a frame is, on the Dendy.
@@ -135,6 +136,13 @@ const SETTINGS: &[SettingDef] = &[
         default: "false",
     },
     SettingDef {
+        key: "crop_sides",
+        label: "Crop sides",
+        description: "Hide the left and right eight columns, which many TVs cut off. Games that scroll sideways, Super Mario Bros. 3 for one, often leave a strip of the wrong scenery there. The picture becomes 240 pixels wide.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+    SettingDef {
         key: "sprite_limit",
         label: "Sprite limit",
         description: "Show at most eight sprites on a line, as the console does. Off draws them all, which stops the flicker games use to cope, though a few games hide things behind the limit on purpose.",
@@ -149,6 +157,7 @@ pub struct Nes {
     bus: NesBus,
     frame_count: u64,
     crop_overscan: bool,
+    crop_sides: bool,
     cropped: Framebuffer,
 }
 
@@ -161,7 +170,8 @@ impl Nes {
             bus: NesBus::new(cart, tv),
             frame_count: 0,
             crop_overscan: false,
-            cropped: Framebuffer::new(SCREEN_W, SCREEN_H - 2 * OVERSCAN),
+            crop_sides: false,
+            cropped: Framebuffer::new(SCREEN_W, SCREEN_H),
         };
         nes.cpu.reset(&mut nes.bus);
         nes
@@ -244,14 +254,24 @@ impl Nes {
         bits
     }
 
+    /// Whether any edge is hidden, so `cropped` is the picture shown.
+    fn crops(&self) -> bool {
+        self.crop_overscan || self.crop_sides
+    }
+
+    /// Copies out the part of the frame that shows.
     fn crop(&mut self) {
-        let src = self.bus.ppu.frame();
-        let row = SCREEN_W as usize * 4;
-        let start = OVERSCAN as usize * row;
-        let len = self.cropped.pixels.len();
-        self.cropped
-            .pixels
-            .copy_from_slice(&src.pixels[start..start + len]);
+        let edge = |on: bool| if on { OVERSCAN } else { 0 };
+        let (x, y) = (edge(self.crop_sides), edge(self.crop_overscan));
+        let (w, h) = (SCREEN_W - 2 * x, SCREEN_H - 2 * y);
+        if (self.cropped.width, self.cropped.height) != (w, h) {
+            self.cropped = Framebuffer::new(w, h);
+        }
+        let rows = self.bus.ppu.frame().pixels.chunks(SCREEN_W as usize * 4);
+        let shown = self.cropped.pixels.chunks_exact_mut(w as usize * 4);
+        for (to, from) in shown.zip(rows.skip(y as usize)) {
+            to.copy_from_slice(&from[x as usize * 4..][..w as usize * 4]);
+        }
     }
 
     fn power_on(&mut self) {
@@ -301,14 +321,14 @@ impl System for Nes {
                 break;
             }
         }
-        if self.crop_overscan {
+        if self.crops() {
             self.crop();
         }
         self.frame_count += 1;
     }
 
     fn framebuffer(&self) -> &Framebuffer {
-        if self.crop_overscan {
+        if self.crops() {
             &self.cropped
         } else {
             self.bus.ppu.frame()
@@ -339,7 +359,7 @@ impl System for Nes {
         self.bus.load(r)?;
         self.cpu = cpu;
         self.frame_count = frame_count;
-        if self.crop_overscan {
+        if self.crops() {
             self.crop();
         }
         Ok(())
@@ -472,9 +492,13 @@ impl System for Nes {
             _ => return Err(format!("{key} is true or false, not {value:?}")),
         };
         match key {
-            "crop_overscan" => {
-                self.crop_overscan = on;
-                if on {
+            "crop_overscan" | "crop_sides" => {
+                if key == "crop_sides" {
+                    self.crop_sides = on;
+                } else {
+                    self.crop_overscan = on;
+                }
+                if self.crops() {
                     self.crop();
                 }
             }
@@ -626,6 +650,19 @@ mod tests {
         assert_eq!(
             (nes.framebuffer().width, nes.framebuffer().height),
             (256, 224)
+        );
+        nes.apply_setting("crop_sides", "true").unwrap();
+        // The corners that show come from eight pixels in.
+        let whole = nes.bus.ppu.frame().pixels.clone();
+        let at = |x: usize, y: usize| whole[(y * 256 + x) * 4..][..4].to_vec();
+        let shown = nes.framebuffer();
+        assert_eq!((shown.width, shown.height), (240, 224));
+        assert_eq!(shown.pixels[..4], at(8, 8));
+        assert_eq!(shown.pixels[shown.pixels.len() - 4..], at(247, 231));
+        nes.apply_setting("crop_overscan", "false").unwrap();
+        assert_eq!(
+            (nes.framebuffer().width, nes.framebuffer().height),
+            (240, 240)
         );
         assert!(nes.apply_setting("crop_overscan", "maybe").is_err());
         for def in nes.settings() {
