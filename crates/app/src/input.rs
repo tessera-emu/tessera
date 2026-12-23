@@ -40,6 +40,9 @@ pub struct InputFrame {
     pub touches: Vec<(u64, f32, f32)>,
     /// A finger went down since the last poll.
     pub touch_began: bool,
+    /// Where the mouse is, in the same pixels, and whether its left button
+    /// is down (desktop).
+    pub mouse: Option<(f32, f32, bool)>,
 }
 
 /// A platform's keyboards and controllers.

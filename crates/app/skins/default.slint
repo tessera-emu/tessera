@@ -1234,6 +1234,9 @@ export component App inherits Window {
     in property <bool> touch-arranging;   // the player is arranging it, from the pause menu
     in property <bool> touch-speed-buttons; // the rewind and fast-forward buttons are on
     in property <float> touch-opacity: 0.14; // how opaque the gamepad is drawn, 0.1-0.6
+    in property <bool> crosshair-visible; // a controller's stick aims a light gun
+    in property <length> crosshair-x;     // the crosshair's middle
+    in property <length> crosshair-y;
     callback touch-arrange(string);       // "smaller", "larger", "speed" (rewind and fast-forward on or off), "reset" or "done"
     in property <int> library-view;       // 0 grid, 1 list
     callback view-clicked(int);
@@ -2676,6 +2679,20 @@ export component App inherits Window {
             height: Theme.hints-height;
             Hint { button: "A"; label: !ticking ? "Copy to " + copy-to[copy-item - copy-what.length].name : copy-what[copy-item].used ? "Untick" : "Tick"; }
             Hint { button: "B"; label: "Back"; }
+        }
+    }
+
+    // A light gun's crosshair: white on black, to show on anything.
+    if crosshair-visible && screen == 1 : Rectangle {
+        for size in [5px, 2px] : Rectangle {
+            property <brush> ink: size == 5px ? black : white;
+            for flat in [true, false] : Rectangle {
+                width: flat ? 25px + size : size;
+                height: flat ? size : 25px + size;
+                x: crosshair-x - self.width / 2;
+                y: crosshair-y - self.height / 2;
+                background: parent.ink;
+            }
         }
     }
 

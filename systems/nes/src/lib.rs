@@ -2,10 +2,10 @@
 //!
 //! Implemented: the 2A03's 6502 (`tessera-cpu`'s `mos6502`), the PPU
 //! (background, sprites, scrolling, sprite 0 hit, NMI), the APU (all five
-//! channels and the frame counter), two controllers, OAM DMA, and the boards of
-//! nearly every licensed game (`board`) with their sound, from iNES and
-//! NES 2.0 files. Battery saves, save states.
-//! Not yet: the light gun, four players, the Famicom Disk System.
+//! channels and the frame counter), two controllers, the light gun, OAM DMA, and
+//! the boards of nearly every licensed game (`board`) with their sound, from
+//! iNES and NES 2.0 files. Battery saves, save states.
+//! Not yet: four players, the Famicom Disk System.
 
 mod apu;
 mod board;
@@ -149,6 +149,13 @@ const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Toggle,
         default: "true",
     },
+    SettingDef {
+        key: "light_gun",
+        label: "Light gun",
+        description: "Plug a Zapper into the second controller port. Aim and fire with the mouse, by tapping the picture, or with the right stick and R1. Auto goes by the game's header; turn it on for a gun game whose file is too old to say.",
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("on", "On"), ("off", "Off")]),
+        default: "auto",
+    },
 ];
 
 pub struct Nes {
@@ -158,6 +165,8 @@ pub struct Nes {
     frame_count: u64,
     crop_overscan: bool,
     crop_sides: bool,
+    /// The setting; `None` goes by the game's header.
+    light_gun: Option<bool>,
     cropped: Framebuffer,
 }
 
@@ -171,6 +180,7 @@ impl Nes {
             frame_count: 0,
             crop_overscan: false,
             crop_sides: false,
+            light_gun: None,
             cropped: Framebuffer::new(SCREEN_W, SCREEN_H),
         };
         nes.power_on();
@@ -261,11 +271,23 @@ impl Nes {
         self.crop_overscan || self.crop_sides
     }
 
-    /// Copies out the part of the frame that shows.
-    fn crop(&mut self) {
+    /// The part of the frame that shows: its left, top, width and height.
+    fn shown(&self) -> (u32, u32, u32, u32) {
         let edge = |on: bool| if on { OVERSCAN } else { 0 };
         let (x, y) = (edge(self.crop_sides), edge(self.crop_overscan));
-        let (w, h) = (SCREEN_W - 2 * x, SCREEN_H - 2 * y);
+        (x, y, SCREEN_W - 2 * x, SCREEN_H - 2 * y)
+    }
+
+    /// The pixel a light gun points at, of the whole frame.
+    fn aim(&self, (across, down): (f32, f32)) -> Option<(u32, u32)> {
+        let (x, y, w, h) = self.shown();
+        let inside = (0.0..1.0).contains(&across) && (0.0..1.0).contains(&down);
+        inside.then(|| (x + (across * w as f32) as u32, y + (down * h as f32) as u32))
+    }
+
+    /// Copies out the part of the frame that shows.
+    fn crop(&mut self) {
+        let (x, y, w, h) = self.shown();
         if (self.cropped.width, self.cropped.height) != (w, h) {
             self.cropped = Framebuffer::new(w, h);
         }
@@ -319,6 +341,10 @@ impl System for Nes {
                 .flatten()
                 .map(|i| Self::pad_bits(&i))
         });
+        self.bus.gun = self.light_gun().then(|| {
+            let gun = inputs.first().copied().flatten().unwrap_or_default().gun;
+            (gun.at.and_then(|at| self.aim(at)), gun.trigger)
+        });
         let start = self.bus.cycles;
         loop {
             // A jammed CPU still keeps the bus (and so the PPU) going.
@@ -332,6 +358,10 @@ impl System for Nes {
             self.crop();
         }
         self.frame_count += 1;
+    }
+
+    fn light_gun(&self) -> bool {
+        self.light_gun.unwrap_or(self.bus.cart.header.light_gun)
     }
 
     fn framebuffer(&self) -> &Framebuffer {
@@ -494,6 +524,15 @@ impl System for Nes {
             self.bus.set_tv(self.tv);
             return Ok(());
         }
+        if key == "light_gun" {
+            self.light_gun = match value {
+                "auto" => None,
+                "on" => Some(true),
+                "off" => Some(false),
+                _ => return Err(format!("no light gun {value:?}")),
+            };
+            return Ok(());
+        }
         let on = match value {
             "true" => true,
             "false" => false,
@@ -571,6 +610,49 @@ mod tests {
         let mut ram = [0];
         nes.read_memory("ram", 0x10, &mut ram);
         assert!((4..=5).contains(&ram[0]), "{}", ram[0]);
+    }
+
+    #[test]
+    fn a_light_gun_sees_where_the_beam_just_was() {
+        // Wait out the PPU's warm-up, make the backdrop white and point the
+        // PPU away from the palette. Then count the reads of 0x4017 that see
+        // light in 0x10 (low) and 0x11, and keep the last in 0x12.
+        let mut nes = program(
+            &[
+                0x2C, 0x02, 0x20, 0x10, 0xFB, // wait for vblank, twice
+                0x2C, 0x02, 0x20, 0x10, 0xFB, //
+                0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, // 0x3F00
+                0xA9, 0x30, 0x8D, 0x07, 0x20, // white
+                0xA9, 0x00, 0x8D, 0x06, 0x20, 0x8D, 0x06, 0x20, // 0x0000
+                0xAD, 0x17, 0x40, 0x85, 0x12, // the loop, at 0x8021
+                0x29, 0x08, 0xD0, 0xF7, // dark
+                0xE6, 0x10, 0xD0, 0xF3, 0xE6, 0x11, 0xD0, 0xEF,
+            ],
+            None,
+        );
+        let run = |nes: &mut Nes, at, trigger| {
+            let mut input = InputState::default();
+            input.gun = tessera_core::Gun { at, trigger };
+            nes.write_memory("ram", 0x10, &[0; 3]);
+            nes.run_frame(&input);
+            let mut ram = [0; 3];
+            nes.read_memory("ram", 0x10, &mut ram);
+            (u16::from_le_bytes([ram[0], ram[1]]), ram[2] & 0x10 != 0)
+        };
+        for _ in 0..4 {
+            run(&mut nes, None, false);
+        }
+        let middle = Some((0.5, 0.5));
+        assert!(!run(&mut nes, middle, true).1, "no gun plugged in");
+        nes.apply_setting("light_gun", "on").unwrap();
+        // About 20 lines, a read every 20 cycles or so.
+        let (seen, trigger) = run(&mut nes, middle, true);
+        assert!((80..=180).contains(&seen), "{seen}");
+        assert!(trigger);
+        assert_eq!(run(&mut nes, None, false), (0, false), "off the screen");
+        // Black: a game's screen before it lights its targets.
+        nes.write_memory("palette", 0, &[0x0F]);
+        assert_eq!(run(&mut nes, middle, false).0, 0);
     }
 
     #[test]

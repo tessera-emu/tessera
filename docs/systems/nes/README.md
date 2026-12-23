@@ -37,6 +37,8 @@ experiment found about shared code is in
   overflow bug, registers that take hold a few dots late, sprite memory going
   bad when drawing starts at the wrong time. All 147 of AccuracyCoin's tests
   pass ([test ROMs](test-roms.md)).
+- The Zapper, aimed with the mouse, a finger or a stick
+  ([controls](../../guide/controls.md#light-gun)).
 - Battery saves, save states, rewind, and the Reset button (the pause
   menu's Reset keeps RAM, as the console's does).
 - Freeware games play from the library on desktop and Android, at full speed
@@ -51,7 +53,9 @@ experiment found about shared code is in
   envelope, which its one game doesn't use.
 - **Sound levels:** how loud a cartridge's sound is next to the console's
   follows Mesen, not measurements.
-- **Light gun and paddles:** not emulated.
+- **Light gun:** one Zapper, in the second port. Tried with Duck Hunt; the
+  other gun games are known only to start with it plugged in.
+- **Paddles:** not emulated.
 - **Famicom Disk System:** not emulated.
 - **Aspect:** the NES's pixels are 8:7, but Video › Aspect correction is off
   by default, so pictures are a little narrow until it's turned on.
@@ -66,6 +70,7 @@ In Settings › Systems › NES, for every game or for one.
 | Crop overscan | `crop_overscan` | Hides the top and bottom eight lines, which TVs cut off: 256×224. Off by default |
 | Crop sides | `crop_sides` | Hides the left and right eight columns. Many games that scroll sideways leave a strip of the wrong scenery there: Super Mario Bros. 3 has one screen's width of scenery in memory, so up to four columns at the right edge show the left edge's until it redraws them, on the console too. Off by default |
 | Sprite limit | `sprite_limit` | At most eight sprites on a line, as the console does; off stops the flicker. On by default |
+| Light gun | `light_gun` | A Zapper in the second controller port: Auto (by the game's header), On or Off. Only NES 2.0 headers say, as No-Intro's files have |
 
 ## Firmware
 
@@ -97,6 +102,11 @@ None: the NES has no BIOS.
   make sound, or answer the PPU's reads themselves (MMC5). MMC3 watches the PPU's address bus, as the
   chip does, so it counts lines right whatever a game does with its sprites. The library hashes games without the 16-byte header, as
   No-Intro does.
+- **Light gun:** it sees light when something bright within three pixels of
+  where it points was drawn in the last 20 lines (`Ppu::lit`), as Mesen has
+  it. The app gives the first player's input an aim and a trigger
+  (`InputState::gun`), for any system that says it has one
+  (`System::light_gun`).
 - **Save states** leave the picture out, which keeps them (and so rewind) small.
 
 ## Sources

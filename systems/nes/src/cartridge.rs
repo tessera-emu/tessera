@@ -62,6 +62,8 @@ pub struct Header {
     pub trainer: bool,
     pub mirroring: Mirroring,
     pub region: Region,
+    /// The game is played with a light gun. Only NES 2.0 headers say.
+    pub light_gun: bool,
     pub nes2: bool,
 }
 
@@ -189,6 +191,7 @@ impl Header {
                     2 => Region::Multi,
                     _ => Region::Dendy,
                 },
+                light_gun: h[15] & 0x3F == 0x08,
                 nes2,
             })
         } else {
@@ -214,6 +217,7 @@ impl Header {
                 } else {
                     Region::Ntsc
                 },
+                light_gun: false,
                 nes2,
             })
         }

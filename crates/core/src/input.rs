@@ -29,6 +29,16 @@ pub enum Button {
     Analog,
 }
 
+/// A light gun, for a system that has one plugged in
+/// ([`crate::System::light_gun`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Gun {
+    /// Where it points, as shares of the picture shown from its top left;
+    /// `None` away from the screen.
+    pub at: Option<(f32, f32)>,
+    pub trigger: bool,
+}
+
 /// Digital buttons as a bitmask plus two analog sticks and triggers.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct InputState {
@@ -39,6 +49,8 @@ pub struct InputState {
     pub right_stick: (f32, f32),
     /// Analog triggers in `[0.0, 1.0]`.
     pub triggers: (f32, f32),
+    /// The light gun this player holds.
+    pub gun: Gun,
 }
 
 impl InputState {

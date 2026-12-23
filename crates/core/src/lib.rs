@@ -23,7 +23,7 @@ pub mod video;
 pub use bus::Bus;
 pub use cheats::{CheatFormat, RamPatch};
 pub use disc::{Disc, DiscError, Track, TrackKind};
-pub use input::{Button, InputState};
+pub use input::{Button, Gun, InputState};
 pub use memory::MemoryRegion;
 pub use retroarch::CoreSave;
 pub use scheduler::Scheduler;
@@ -68,6 +68,12 @@ pub trait System {
     /// (a controller port left empty). A system with one takes the first.
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
         self.run_frame(&inputs.first().copied().flatten().unwrap_or_default());
+    }
+
+    /// Whether a light gun is plugged in: the first player aims it
+    /// ([`InputState::gun`]).
+    fn light_gun(&self) -> bool {
+        false
     }
 
     /// The most recently completed frame.
