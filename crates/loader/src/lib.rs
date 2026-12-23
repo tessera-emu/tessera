@@ -22,7 +22,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{GAME_BOY, GAME_BOY_COLOR, GameSystem, PLAYSTATION, SYSTEMS, folder_key};
+pub use systems::{GAME_BOY, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -33,6 +33,7 @@ pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 pub enum SystemKind {
     GameBoy,
     PlayStation,
+    Nes,
 }
 
 impl SystemKind {
@@ -41,16 +42,18 @@ impl SystemKind {
         match self {
             SystemKind::GameBoy => true,
             SystemKind::PlayStation => false,
+            SystemKind::Nes => false,
         }
     }
 
-    pub const ALL: [SystemKind; 2] = [SystemKind::GameBoy, SystemKind::PlayStation];
+    pub const ALL: [SystemKind; 3] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).info(),
             SystemKind::PlayStation => tessera_psx::INFO,
+            SystemKind::Nes => tessera_nes::Nes::without_game().info(),
         }
     }
 
@@ -60,6 +63,7 @@ impl SystemKind {
         match self {
             SystemKind::GameBoy => "Game Boy",
             SystemKind::PlayStation => "PlayStation",
+            SystemKind::Nes => "NES",
         }
     }
 
@@ -68,6 +72,7 @@ impl SystemKind {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).bios_files(),
             SystemKind::PlayStation => tessera_psx::BIOS,
+            SystemKind::Nes => tessera_nes::Nes::without_game().bios_files(),
         }
     }
 
@@ -76,6 +81,7 @@ impl SystemKind {
         match self {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).settings(),
             SystemKind::PlayStation => tessera_psx::system::SETTINGS,
+            SystemKind::Nes => tessera_nes::Nes::without_game().settings(),
         }
     }
 
@@ -86,6 +92,7 @@ impl SystemKind {
             // .sgb = Super Game Boy-enhanced; plays as a regular Game Boy game.
             SystemKind::GameBoy => &["gb", "gbc", "sgb"],
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
+            SystemKind::Nes => &["nes"],
         }
     }
 
@@ -150,6 +157,8 @@ pub enum LoadError {
     NotAGameDisc { name: String },
     /// A system whose games show in the library but don't run yet.
     NotPlayableYet { system: &'static str },
+    /// [`load_linked`] on a system without a link cable.
+    NoLinkCable { system: &'static str },
 }
 
 impl fmt::Display for LoadError {
@@ -168,6 +177,7 @@ impl fmt::Display for LoadError {
             Self::Disc(e) => write!(f, "{e}"),
             Self::NotAGameDisc { name } => write!(f, "{name:?} isn't a disc of a game Tessera plays"),
             Self::NotPlayableYet { system } => write!(f, "{system} games can't be played yet"),
+            Self::NoLinkCable { system } => write!(f, "{system} games can't be linked"),
         }
     }
 }
@@ -270,6 +280,8 @@ pub struct Identity {
 pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     let file = unpack(name, data)?;
     let kind = SystemKind::from_file_name(&file.name).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
+    // What DAT files hash: for the NES, the game without its iNES header.
+    let mut hashed: &[u8] = &file.data;
     let (system, also, header_title) = match kind {
         SystemKind::GameBoy => match tessera_gb::Header::parse(&file.data) {
             Some(h) if h.is_color_only() => (&GAME_BOY_COLOR, None, h.title),
@@ -278,6 +290,13 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         },
         // Discs aren't read whole: `identify_file`.
         SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::Nes => {
+            if let Ok(h) = tessera_nes::Header::parse(&file.data) {
+                hashed = file.data.get(h.data_offset()..).unwrap_or_default();
+            }
+            // iNES headers have no title.
+            (&NES, None, String::new())
+        }
     };
     Ok(Identity {
         kind,
@@ -285,8 +304,8 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         system,
         also,
         header_title,
-        crc32: Some(crc32fast::hash(&file.data)),
-        sha1: Some(sha1::sha1(&file.data)),
+        crc32: Some(crc32fast::hash(hashed)),
+        sha1: Some(sha1::sha1(hashed)),
         serial: String::new(),
         region: "",
     })
@@ -372,6 +391,7 @@ pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError>
         match SystemKind::from_file_name(&file.name) {
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
+            Some(kind @ SystemKind::Nes) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -425,6 +445,11 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         }
         // Discs are read in pieces: `load_disc`.
         SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::Nes => {
+            let cart = tessera_nes::Cartridge::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            // iNES headers have no title.
+            (Box::new(tessera_nes::Nes::new(cart)), String::new())
+        }
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
     Ok(Loaded { system, kind, title, file })
@@ -519,6 +544,25 @@ mod tests {
     #[test]
     fn extension_matching_is_case_insensitive() {
         assert_eq!(SystemKind::from_file_name("A.GBC"), Some(SystemKind::GameBoy));
+    }
+
+    /// A 16 KiB NROM game with 8 KiB of CHR, after an iNES header.
+    fn nes_rom() -> Vec<u8> {
+        let mut rom = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rom.extend((0..0x6000).map(|i| i as u8));
+        rom
+    }
+
+    #[test]
+    fn nes_games_load_and_hash_without_their_header() {
+        let l = load("Some Game (USA) [!].nes", nes_rom()).unwrap();
+        assert_eq!(l.kind, SystemKind::Nes);
+        assert_eq!(l.title, "Some Game");
+        assert_eq!(l.system.info().id, "nes");
+        let id = identify("Some Game.zip", make_zip(&[("Some Game.nes", &nes_rom())])).unwrap();
+        assert_eq!((id.system.id, id.also, id.header_title.as_str()), ("nes", None, ""));
+        assert_eq!(id.crc32, Some(crc32fast::hash(&nes_rom()[16..])), "No-Intro hashes the game without the header");
+        assert!(matches!(load("broken.nes", vec![0; 64]), Err(LoadError::InvalidRom(_))));
     }
 
     #[test]

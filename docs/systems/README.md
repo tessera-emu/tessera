@@ -118,7 +118,7 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `neogeo` | SNK Neo Geo | fbneo, geolith, mame |  |
 | `neogeocd` | SNK Neo Geo CD | neocd, fbneo, geolith |  |
 | `neogeocdjp` | SNK Neo Geo CD | neocd, fbneo, geolith |  |
-| `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Phase 6, second |
+| `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | In progress ([the NES](nes/README.md), Phase 6) |
 | `ngp` | SNK Neo Geo Pocket | mednafen_ngp, race |  |
 | `ngpc` | SNK Neo Geo Pocket Color | mednafen_ngp, race |  |
 | `odyssey2` | Magnavox Odyssey 2 | o2em, mame |  |

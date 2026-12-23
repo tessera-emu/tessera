@@ -5,7 +5,7 @@
 //! | Module    | Used by                                         | Status  |
 //! |-----------|-------------------------------------------------|---------|
 //! | `sm83`    | Game Boy / Game Boy Color                       | started |
-//! | `mos6502` | NES                                             | planned |
+//! | `mos6502` | NES                                             | started |
 //! | `m68k`    | Genesis, Saturn (sub), Neo Geo                  | planned |
 //! | `mips`    | PS1 (R3000A); later N64, PS2 (EE + IOP), PSP    | started |
 //! | `arm`     | GBA, DS, 3DS                                    | planned |
@@ -17,4 +17,5 @@
 //! lower guest code into the shared IR in `tessera-jit` for recompilation.
 
 pub mod mips;
+pub mod mos6502;
 pub mod sm83;

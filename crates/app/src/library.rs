@@ -1221,12 +1221,12 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "atari800", "atarijaguar", "atarijaguarcd", "atarilynx", "atarist", "atarixe",
     "atomiswave", "bbcmicro", "c64", "cdimono1", "cdtv", "channelf", "coco", "colecovision",
     "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
-    "electron", "famicom", "fba", "fbneo", "fds", "fm7", "fmtowns", "gameandwatch", "gamecom",
+    "electron", "fba", "fbneo", "fds", "fm7", "fmtowns", "gameandwatch", "gamecom",
     "gamecube", "gamegear", "gba", "gc", "genesis", "gmaster", "gx4000", "intellivision",
     "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "mastersystem", "megacd",
     "megadrive", "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
-    "nes", "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
+    "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "pv1000", "samcoupe", "satellaview", "saturn", "scummvm",
     "scv", "sega32x", "segacd", "sfc", "sg1000", "snes", "solarus", "spectravideo", "stv",
@@ -1661,10 +1661,10 @@ mod tests {
 
     #[test]
     fn other_systems_folders_are_skipped() {
-        for name in ["nes", "ZX Spectrum", "Sega 32X", "sg-1000", "PS2"] {
+        for name in ["snes", "ZX Spectrum", "Sega 32X", "sg-1000", "PS2"] {
             assert!(skipped_folder(name), "{name}");
         }
-        for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "Nintendo", "Homebrew", "roms"] {
+        for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "nes", "famicom", "Nintendo", "Homebrew", "roms"] {
             assert!(!skipped_folder(name), "{name}");
         }
     }
@@ -1674,7 +1674,7 @@ mod tests {
         let dir = temp_dir("skip");
         make(
             &dir,
-            &["roms/gb/a.gb", "roms/nes/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
+            &["roms/gb/a.gb", "roms/snes/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
         );
         let folders = DirFolders::new(vec![dir.join("roms")]);
         let mut names: Vec<String> = folders
@@ -1931,7 +1931,9 @@ mod tests {
             has("function system-code", format!("name == \"{}\" ? \"{}\"", s.name, s.code));
             has("function system-maker", format!("name == \"{}\"", s.name));
             has("function system-maker", format!("\"{}\"", s.maker));
-            has("function system-icon", format!("system == \"{}\" || system == \"{}\" ? system-icons[{i}]", s.code, s.name));
+            // By either name, where they differ.
+            let called = if s.code == s.name { format!("system == \"{}\"", s.name) } else { format!("system == \"{}\" || system == \"{}\"", s.code, s.name) };
+            has("function system-icon", format!("{called} ? system-icons[{i}]"));
             has("function system-hue", format!("code == \"{}\"", s.code));
         }
     }

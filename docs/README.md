@@ -32,6 +32,7 @@ checks the parts of it a script can, and CI runs it.
 | [Game Boy](systems/gb/README.md) | The core's status, options, firmware, design and known gaps |
 | [PlayStation](systems/psx/README.md) | The PS1 core's status, options, firmware, design and known gaps |
 | [PlayStation plan](systems/psx/plan.md) | How the PS1 core was built, with its measurements, and what's left |
+| [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**
 
@@ -58,6 +59,7 @@ checks the parts of it a script can, and CI runs it.
 | [Heavy systems](research/heavy-systems.md) | What the Xbox 360 and its peers need from Tessera first |
 | [Linux handhelds](research/linux-handhelds.md) | What running on Anbernic's and similar devices takes |
 | [Box art](research/box-art.md) | Where pictures and videos of games can come from |
+| [The NES experiment](research/nes-experiment.md) | What adding a second system showed about shared code |
 
 ## Where a new document goes
 
