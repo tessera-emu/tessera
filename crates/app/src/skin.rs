@@ -44,6 +44,16 @@ pub enum SkinSource {
 /// name removed, renamed, retyped or made required means a new version.
 pub const CONTRACT_VERSION: i32 = 3;
 
+/// The Tessera version that last changed anything a skin can use (the
+/// contract, the structs, the shared files, the fonts): a skin made for a
+/// newer one may need something this build lacks. The coming version while
+/// it's being worked on. `tools/check-skins.py` checks both.
+pub const SKINS_CHANGED: (u32, u32) = (0, 1);
+
+/// The Tessera version that last broke skins: ones made for an older version
+/// may not work.
+pub const SKINS_BROKE: (u32, u32) = (0, 1);
+
 /// What the skin's `App` declares for a contract name.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {

@@ -70,6 +70,9 @@ jobs:
             esac
             # Checks the form.
             packaging/stage.sh set-version "$version"
+            # What it says about the skins that work on it.
+            git fetch --quiet --depth 1 origin '+refs/tags/v*:refs/tags/v*'
+            tools/check-skins.py --release "$version"
             name="$version"
             publish=true
           else

@@ -53,6 +53,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 tools/check-docs.py
+      # Compares with the last release, so it needs the tags.
+      - run: git fetch --quiet --depth 1 origin '+refs/tags/v*:refs/tags/v*'
+      - name: Skins people made still work, or skin.rs says they don't
+        run: python3 tools/check-skins.py
 
   test:
     name: test (${{ matrix.os }})
