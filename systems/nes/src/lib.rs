@@ -173,8 +173,7 @@ impl Nes {
             crop_sides: false,
             cropped: Framebuffer::new(SCREEN_W, SCREEN_H),
         };
-        nes.cpu.reset(&mut nes.bus);
-        nes.bus.settle();
+        nes.power_on();
         nes
     }
 
@@ -282,9 +281,12 @@ impl Nes {
         let limit = self.bus.ppu.sprite_limit;
         self.bus.ppu = ppu::Ppu::new(self.tv);
         self.bus.apu = apu::Apu::new(self.tv);
+        // It starts before the CPU does.
+        self.bus.apu.run(4, None);
         self.bus.ppu.sprite_limit = limit;
         self.bus.cart.reset();
         self.bus.reset();
+        self.bus.cycles = 0;
         self.cpu = Cpu::new();
         self.cpu.reset(&mut self.bus);
         self.bus.settle();

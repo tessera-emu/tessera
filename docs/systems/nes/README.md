@@ -5,7 +5,7 @@ much of Tessera is system-neutral, and became the second system of Phase 6.
 
 | | |
 |---|---|
-| **Status** | In progress, 2026-12-22: plays nearly every licensed game, NTSC and PAL |
+| **Status** | In progress, 2026-12-23: plays nearly every licensed game, NTSC and PAL, and passes all of AccuracyCoin |
 | **Code** | `systems/nes`, with the CPU in `crates/cpu/src/mos6502.rs` |
 | **Machines** | NES and Famicom, NTSC and PAL, and the Dendy |
 | **Games** | `.nes` (iNES and NES 2.0), zipped or not, in the ES-DE folder `nes` (or `famicom`) |
@@ -32,7 +32,11 @@ experiment found about shared code is in
   console's.
 - PAL and Dendy timing, picked by the game's header or by hand.
 - Interrupts on the cycle the console takes them, and sprite and sample DMA
-  that stop the CPU.
+  that stop the CPU, with their quirks when they meet.
+- The hardware's oddities that tests look for: the sprite search with its
+  overflow bug, registers that take hold a few dots late, sprite memory going
+  bad when drawing starts at the wrong time. All 147 of AccuracyCoin's tests
+  pass ([test ROMs](test-roms.md)).
 - Battery saves, save states, rewind, and the Reset button (the pause
   menu's Reset keeps RAM, as the console's does).
 - Freeware games play from the library on desktop and Android, at full speed
@@ -49,8 +53,6 @@ experiment found about shared code is in
   follows Mesen, not measurements.
 - **Light gun and paddles:** not emulated.
 - **Famicom Disk System:** not emulated.
-- **Timing:** a sample byte fetched during sprite DMA is a cycle or two off, and
-  sprites are found all at once instead of over 192 dots ([test ROMs](test-roms.md)).
 - **Aspect:** the NES's pixels are 8:7, but Video › Aspect correction is off
   by default, so pictures are a little narrow until it's turned on.
 
@@ -85,8 +87,9 @@ None: the NES has no BIOS.
   too. Cartridges with sound of their own keep the APU running every cycle.
 - **Picture:** the PPU draws a 256×240 frame in the 2C02's palette
   (`palette.rs`); cropping copies out the part that shows. It does a tile's
-  eight dots in one go where it has them all to do (`Ppu::run`), and otherwise
-  goes dot by dot (`Ppu::tick`). The two have to match exactly.
+  eight dots in one go where it has them all to do (`Ppu::run`), a line's
+  sprite search too, and otherwise goes dot by dot (`Ppu::tick`). The two have
+  to match exactly, and unit tests compare them.
 - **Cartridges:** `cartridge.rs` reads iNES and NES 2.0 headers. The boards are
   in `board.rs` and `board/`: each fills in a table of where its banks point,
   nametables included, and the cartridge reads through that. The larger chips
@@ -106,3 +109,5 @@ None: the NES has no BIOS.
   VRC7's envelopes and rounding work.
 - [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms):
   nestest and Blargg's ROMs ([test ROMs](test-roms.md)).
+- [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT): its tests, and
+  what its source says of the hardware they check.

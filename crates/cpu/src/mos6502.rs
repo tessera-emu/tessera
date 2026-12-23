@@ -10,8 +10,8 @@
 //! and `SBC`, `ANC`, `ALR`, `ARR`, `AXS`), plus the unstable ones in their
 //! usual form. The twelve `KIL` opcodes lock the CPU up, as on hardware.
 //!
-//! Interrupts are polled between instructions; the one-instruction delay
-//! after `CLI`, `SEI` and `PLP` isn't modeled.
+//! Interrupts are polled between instructions, from what the lines were in
+//! the cycle before the last (branches look earlier).
 //!
 //! Written from the documentation on the NESdev wiki (6502 instruction
 //! timing, unofficial opcodes), not ported from another emulator.
@@ -57,6 +57,11 @@ pub trait Lines: Bus {
         Interrupts::default()
     }
 
+    /// The CPU was held off before its last read, by DMA.
+    fn halted(&self) -> bool {
+        false
+    }
+
     /// The NMI is being taken.
     fn take_nmi(&mut self) {}
 }
@@ -69,8 +74,9 @@ enum Poll {
     Usual,
     /// Not at all: BRK, and an interrupt's own sequence.
     Never,
-    /// Earlier, with this answer for IRQ: a branch taken within its page.
-    Early(bool),
+    /// Earlier, with these answers for NMI and IRQ: a taken branch, which
+    /// doesn't look again unless it leaves its page.
+    Early(bool, bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,13 +331,19 @@ impl Cpu {
         if !taken {
             return;
         }
-        let early = bus.interrupts().irq_before && !self.i_before;
+        let seen = bus.interrupts();
+        let (nmi, irq) = (seen.nmi_before, seen.irq_before && !self.i_before);
         self.implied(bus);
         let target = self.pc.wrapping_add(offset as u16);
         if (target ^ self.pc) & 0xFF00 != 0 {
             self.read(bus, (self.pc & 0xFF00) | (target & 0x00FF));
+            let seen = bus.interrupts();
+            self.poll = Poll::Early(
+                nmi || seen.nmi_before,
+                irq || seen.irq_before && !self.i_before,
+            );
         } else {
-            self.poll = Poll::Early(early);
+            self.poll = Poll::Early(nmi, irq);
         }
         self.pc = target;
     }
@@ -428,7 +440,9 @@ impl Cpu {
     fn store_high(&mut self, bus: &mut impl Lines, base: u16, index: u8, value: u8) {
         let addr = base.wrapping_add(index as u16);
         self.read(bus, (base & 0xFF00) | (addr & 0x00FF));
-        let v = value & ((base >> 8) as u8).wrapping_add(1);
+        // Held off just then, the high byte is gone by the time of the write.
+        let high = ((base >> 8) as u8).wrapping_add(1);
+        let v = value & if bus.halted() { 0xFF } else { high };
         let addr = if (base ^ addr) & 0xFF00 != 0 {
             (addr & 0x00FF) | ((v as u16) << 8)
         } else {
@@ -463,7 +477,7 @@ impl Cpu {
         let seen = bus.interrupts();
         (self.nmi, self.irq) = match std::mem::take(&mut self.poll) {
             Poll::Usual => (seen.nmi_before, seen.irq_before && !self.i_before),
-            Poll::Early(irq) => (seen.nmi_before, irq),
+            Poll::Early(nmi, irq) => (nmi, irq),
             Poll::Never => (false, false),
         };
         Ok((self.cycles - start) as u32)

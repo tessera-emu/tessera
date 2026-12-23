@@ -40,6 +40,9 @@ pub struct NesBus {
     strobe: bool,
     /// The last value on the data bus; unmapped reads return it.
     open_bus: u8,
+    /// The last value on the CPU's own side of it, which DMA doesn't reach.
+    /// The bit 0x4015 has nothing for comes from here.
+    inner_bus: u8,
     /// CPU cycles since power-on.
     pub cycles: u64,
     lines: Interrupts,
@@ -52,6 +55,16 @@ pub struct NesBus {
     /// halted before it's read.
     dmc_dma: Option<u16>,
     dmc_wait: u8,
+    /// The sample channel was turned off with the CPU halted for it.
+    dmc_abort: bool,
+    /// The CPU was halted before the last read.
+    halted: bool,
+    /// What 0x4016 last had written to it, and the cycle the controllers see
+    /// that at the end of: it changes only after get cycles.
+    out: Option<(bool, u64)>,
+    /// The cycle a controller was last read in, which, and what it said. The
+    /// controllers see reads in a row as one.
+    pad_read: (u64, usize, u8),
 }
 
 impl NesBus {
@@ -73,6 +86,7 @@ impl NesBus {
             shift: [0; 2],
             strobe: false,
             open_bus: 0,
+            inner_bus: 0,
             cycles: 0,
             lines: Interrupts::default(),
             nmi_line: false,
@@ -80,6 +94,10 @@ impl NesBus {
             oam_dma: None,
             dmc_dma: None,
             dmc_wait: 0,
+            dmc_abort: false,
+            halted: false,
+            out: None,
+            pad_read: (0, 0, 0),
         }
     }
 
@@ -111,7 +129,16 @@ impl NesBus {
     fn run_apu(&mut self) {
         let extra = self.cart.sounds().then(|| self.cart.sound());
         let n = std::mem::take(&mut self.apu_behind);
-        if let Some(addr) = self.apu.run(n, extra)
+        let wanted = self.apu.run(n, extra);
+        if self.apu.dmc_stopped() && self.dmc_dma.is_some() {
+            // Only a halt that has just begun can still be called off.
+            match self.dmc_wait {
+                2 => self.dmc_dma = None,
+                1 => self.dmc_abort = true,
+                _ => {}
+            }
+        }
+        if let Some(addr) = wanted
             && self.dmc_dma.is_none()
         {
             self.dmc_dma = Some(addr);
@@ -195,47 +222,83 @@ impl NesBus {
     }
 
     /// Both kinds of DMA halt the CPU when it next reads, at `addr`. They
-    /// read on one kind of cycle and write on the other; a sample byte goes
-    /// ahead of the sprites, and needs a cycle more of the CPU halted.
+    /// read on one kind of cycle (get) and write on the other (put); a sample
+    /// byte goes ahead of the sprites, after a cycle more of the CPU halted.
+    /// What's odd about it is as in Mesen (GPL-3.0).
     fn run_dma(&mut self, addr: u16) {
         let mut halting = true;
         let mut copied = 0u16;
         let mut byte = 0;
         while self.oam_dma.is_some() || self.dmc_dma.is_some() {
             let get = self.cycles & 1 == 0;
-            let waited = self.dmc_dma.is_some();
+            let ready = self.dmc_dma.filter(|_| self.dmc_wait == 0);
+            self.dmc_wait = self.dmc_wait.saturating_sub(1);
             self.begin_cycle();
-            match (self.dmc_dma, self.oam_dma) {
-                (Some(from), _) if waited && self.dmc_wait == 0 && get => {
-                    let v = self.cart.cpu_read(from).unwrap_or(self.open_bus);
+            match (ready, self.oam_dma) {
+                (Some(from), _) if get => {
+                    let v = self.dma_read(from, addr);
                     self.with_apu(|apu| apu.dmc_fill(v));
                     self.dmc_dma = None;
+                    self.dmc_abort = false;
                 }
-                (_, Some(page)) if !halting && get && copied & 1 == 0 => {
-                    byte = self.access((page as u16) << 8 | copied >> 1);
+                (_, Some(page)) if !halting && get => {
+                    byte = self.dma_read((page as u16) << 8 | copied >> 1, addr);
                     copied += 1;
                 }
-                (_, Some(_)) if !halting && !get && copied & 1 == 1 => {
+                (_, Some(_)) if !halting && copied & 1 == 1 => {
                     self.catch_up();
+                    self.open_bus = byte;
                     self.ppu.write_oam(byte);
                     copied += 1;
                     if copied == 512 {
                         self.oam_dma = None;
                     }
                 }
-                // The CPU keeps trying its read, which some registers
-                // notice. The controllers see reads in a row as one.
+                // The CPU keeps trying its read, which some registers notice.
                 _ => {
-                    if halting || (0x2000..0x4000).contains(&addr) {
-                        self.access(addr);
-                    }
+                    self.access(addr);
                 }
             }
             self.end_cycle();
             halting = false;
-            if waited {
-                self.dmc_wait = self.dmc_wait.saturating_sub(1);
+            if std::mem::take(&mut self.dmc_abort) {
+                self.dmc_dma = None;
             }
+        }
+    }
+
+    /// A read by DMA with the CPU halted at `cpu`. The 2A03's own registers
+    /// answer to the CPU's address, wherever the DMA is reading: with it at
+    /// 0x4000 to 0x401F they do, by the low five bits of the DMA's.
+    fn dma_read(&mut self, addr: u16, cpu: u16) -> u8 {
+        if cpu & 0xFFE0 != 0x4000 {
+            return if addr & 0xFFE0 == 0x4000 {
+                self.open_bus
+            } else {
+                self.access(addr)
+            };
+        }
+        let own = 0x4000 | addr & 0x1F;
+        match own {
+            0x4015 => {
+                let v = self.access(own);
+                if own != addr {
+                    self.access(addr);
+                }
+                v & !0x20 | self.open_bus & 0x20
+            }
+            0x4016 | 0x4017 => {
+                let v = self.access(own);
+                if own == addr {
+                    return v;
+                }
+                // On the bus the controller drives the bits it has, but the
+                // DMA gets the byte.
+                let byte = self.access(addr);
+                self.open_bus = byte & 0xE0 | v & 0x1F;
+                byte
+            }
+            _ => self.access(addr),
         }
     }
 
@@ -252,7 +315,7 @@ impl NesBus {
                 self.catch_up();
                 self.ppu.read_register(&mut self.cart, addr)
             }
-            0x4015 => self.with_apu(Apu::read_status) | (self.open_bus & 0x20),
+            0x4015 => self.with_apu(Apu::read_status) | (self.inner_bus & 0x20),
             0x4016 | 0x4017 => self.read_pad(addr as usize & 1),
             0x4000..=0x401F => self.open_bus,
             _ => {
@@ -285,15 +348,36 @@ impl NesBus {
         self.start_even();
     }
 
+    /// The controllers see what was written to 0x4016, if they should by now.
+    fn see_strobe(&mut self) {
+        if let Some((on, at)) = self.out
+            && self.cycles > at
+        {
+            self.out = None;
+            // The buttons are latched while the strobe is high and as it falls.
+            if on || self.strobe {
+                self.shift = self.pads.map(Option::unwrap_or_default);
+            }
+            self.strobe = on;
+        }
+    }
+
     fn read_pad(&mut self, port: usize) -> u8 {
         let bus = self.open_bus & 0xE0;
         let Some(pad) = self.pads[port] else {
             return bus;
         };
+        self.see_strobe();
         if self.strobe {
             return (pad & 1) | bus;
         }
+        let (cycle, last, bit) = self.pad_read;
+        if last == port && cycle + 1 >= self.cycles && cycle > 0 {
+            self.pad_read.0 = self.cycles;
+            return bit | bus;
+        }
         let bit = self.shift[port] & 1;
+        self.pad_read = (self.cycles, port, bit);
         // After eight reads an official controller returns 1s.
         self.shift[port] = (self.shift[port] >> 1) | 0x80;
         bit | bus
@@ -304,6 +388,7 @@ impl NesBus {
         w.bytes(&self.shift);
         w.bool(self.strobe);
         w.u8(self.open_bus);
+        w.u8(self.inner_bus);
         w.u64(self.cycles);
         for v in [
             self.lines.nmi,
@@ -319,6 +404,13 @@ impl NesBus {
         w.u8(self.oam_dma.unwrap_or(0));
         w.u16(self.dmc_dma.unwrap_or(0));
         w.u8(self.dmc_wait);
+        let (on, at) = self.out.unwrap_or_default();
+        w.bool(self.out.is_some());
+        w.bool(on);
+        w.u64(at);
+        w.u64(self.pad_read.0);
+        w.u8(self.pad_read.1 as u8);
+        w.u8(self.pad_read.2);
         w.u8(self.extra_dot);
         self.ppu.save(w);
         self.apu.save(w);
@@ -331,6 +423,7 @@ impl NesBus {
         r.bytes_into(&mut self.shift)?;
         self.strobe = r.bool()?;
         self.open_bus = r.u8()?;
+        self.inner_bus = r.u8()?;
         self.cycles = r.u64()?;
         self.lines.nmi = r.bool()?;
         self.lines.nmi_before = r.bool()?;
@@ -342,6 +435,10 @@ impl NesBus {
         self.oam_dma = oam.then_some(page);
         self.dmc_dma = dmc.then_some(sample);
         self.dmc_wait = r.u8()?;
+        let written = r.bool()?;
+        let out = (r.bool()?, r.u64()?);
+        self.out = written.then_some(out);
+        self.pad_read = (r.u64()?, r.u8()? as usize, r.u8()?);
         self.extra_dot = r.u8()?.clamp(1, 5);
         self.ppu.load(r)?;
         self.apu.load(r)?;
@@ -352,11 +449,13 @@ impl NesBus {
 impl Bus for NesBus {
     fn read8(&mut self, addr: u64) -> u8 {
         let addr = addr as u16;
-        if self.oam_dma.is_some() || self.dmc_dma.is_some() {
+        self.halted = self.oam_dma.is_some() || self.dmc_dma.is_some();
+        if self.halted {
             self.run_dma(addr);
         }
         self.begin_cycle();
         let v = self.access(addr);
+        self.inner_bus = v;
         self.end_cycle();
         v
     }
@@ -365,6 +464,7 @@ impl Bus for NesBus {
         self.begin_cycle();
         let addr = addr as u16;
         self.open_bus = v;
+        self.inner_bus = v;
         match addr {
             0x0000..=0x1FFF => self.ram[addr as usize & 0x7FF] = v,
             0x2000..=0x3FFF => {
@@ -373,12 +473,9 @@ impl Bus for NesBus {
             }
             0x4014 => self.oam_dma = Some(v),
             0x4016 => {
-                // The buttons are latched while the strobe is high and as it falls.
-                let was = self.strobe;
-                self.strobe = v & 1 != 0;
-                if was || self.strobe {
-                    self.shift = self.pads.map(Option::unwrap_or_default);
-                }
+                self.see_strobe();
+                let put = self.cycles & 1 == 0;
+                self.out = Some((v & 1 != 0, self.cycles + put as u64));
             }
             0x4000..=0x4013 | 0x4015 | 0x4017 => self.with_apu(|apu| apu.write(addr, v)),
             0x4018..=0x401F => {}
@@ -405,6 +502,10 @@ impl Bus for NesBus {
 impl Lines for NesBus {
     fn interrupts(&self) -> Interrupts {
         self.lines
+    }
+
+    fn halted(&self) -> bool {
+        self.halted
     }
 
     fn take_nmi(&mut self) {

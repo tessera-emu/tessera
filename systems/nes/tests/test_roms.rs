@@ -6,6 +6,8 @@
 //!   DE B0 61 once they're reporting, 0x6000 is 0x80 while running, 0x81
 //!   when they want the Reset button, and the result (0 = pass) after; the
 //!   text starts at 0x6004.
+//! - `AccuracyCoin.nes` runs all its tests when Start is pressed, and keeps a
+//!   byte for each in RAM.
 //! - Older ones only write on the screen, in tiles that are ASCII: "PASSED"
 //!   or "FAILED", or a result code, where $01 is a pass.
 //!
@@ -27,21 +29,16 @@ const MAX_FRAMES: usize = 60 * 60;
 /// christopherpow/nes-test-roms). The test fails if any other does. Why each
 /// one fails is in docs/systems/nes/test-roms.md.
 const KNOWN_FAILURES: &[&str] = &[
-    "blargg_apu_2005.07.30/09.reset_timing.nes",
-    "blargg_apu_2005.07.30/10.len_halt_timing.nes",
-    "blargg_apu_2005.07.30/11.len_reload_timing.nes",
     "blargg_ppu_tests_2005.09.15b/power_up_palette.nes",
-    "dmc_dma_during_read4/dma_4016_read.nes",
     "mmc3_irq_tests/5.MMC3_rev_A.nes",
     "mmc3_test/6-MMC6.nes",
     "mmc3_test_2/rom_singles/6-MMC3_alt.nes",
-    "pal_apu_tests/10.len_halt_timing.nes",
-    "pal_apu_tests/11.len_reload_timing.nes",
-    "sprdma_and_dmc_dma/sprdma_and_dmc_dma.nes",
-    "sprdma_and_dmc_dma/sprdma_and_dmc_dma_512.nes",
-    "sprite_overflow_tests/3.Timing.nes",
-    "sprite_overflow_tests/4.Obscure.nes",
 ];
+
+const ACCURACY_COIN: &str = "AccuracyCoin.nes";
+
+/// Its tests that fail today, by name.
+const KNOWN_COIN_FAILURES: &[&str] = &[];
 
 fn rom_dir() -> PathBuf {
     std::env::var_os("TESSERA_NES_TEST_ROMS")
@@ -255,7 +252,7 @@ fn blargg_test_roms() {
     find(&dir, "nes", &mut roms);
     roms.retain(|p| {
         !p.file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("nestest.nes"))
+            .is_some_and(|n| n.eq_ignore_ascii_case("nestest.nes") || n == ACCURACY_COIN)
     });
     roms.sort();
     if roms.is_empty() {
@@ -312,4 +309,102 @@ fn blargg_test_roms() {
         unexpected.is_empty(),
         "not on the list of known failures: {unexpected:?}"
     );
+}
+
+/// AccuracyCoin's tests, from its own menu: page, name, and where in RAM the
+/// result goes.
+fn coin_tests(prg: &[u8]) -> Vec<(usize, String, usize)> {
+    let word = |at: usize| u16::from_le_bytes([prg[at], prg[at + 1]]);
+    let find = |what: &[u8]| prg.windows(what.len()).position(|w| w == what);
+    let first = find(b"CPU Behavior\xFF").expect("the first page");
+    let pages = find(&(0x8000 + first as u16).to_le_bytes()).expect("the table of pages");
+    let text = |at: &mut usize| {
+        let mut s = String::new();
+        while prg[*at] != 0xFF {
+            // A few long words are one character.
+            match prg[*at] {
+                0xF0 => s.push_str("(indirect)"),
+                0xF1 => s.push_str("zero page"),
+                0xF2 => s.push_str("absolute"),
+                0xF3 => s.push_str("immediate"),
+                0xF4 => s.push_str("unofficial instructions: "),
+                c => s.push(c as char),
+            }
+            *at += 1;
+        }
+        *at += 1;
+        s
+    };
+    let mut tests = Vec::new();
+    // The table ends where the first page starts.
+    for (page, entry) in (pages..first).step_by(2).enumerate() {
+        let mut at = word(entry) as usize - 0x8000;
+        text(&mut at);
+        while prg[at] != 0xFF {
+            let name = text(&mut at);
+            tests.push((page + 1, name, word(at) as usize));
+            at += 4;
+        }
+    }
+    tests
+}
+
+#[test]
+fn accuracy_coin() {
+    let mut roms = Vec::new();
+    find(&rom_dir(), "nes", &mut roms);
+    let Some(rom) = roms
+        .iter()
+        .find(|p| p.file_name().is_some_and(|n| n == ACCURACY_COIN))
+    else {
+        eprintln!("no {ACCURACY_COIN} in {}; skipping", rom_dir().display());
+        return;
+    };
+    let data = std::fs::read(rom).unwrap();
+    let tests = coin_tests(&data[16..16 + 0x8000]);
+    let mut nes = Nes::new(Cartridge::from_bytes(&data).unwrap());
+    let running = |nes: &Nes| nes.peek(0x35) != 0;
+    let none = InputState::default();
+    let mut start = none;
+    start.set(tessera_core::Button::Start, true);
+    for _ in 0..120 {
+        nes.run_frame(&none);
+    }
+    let mut frames = 0;
+    while !running(&nes) && frames < 60 {
+        nes.run_frame(&start);
+        frames += 1;
+    }
+    assert!(running(&nes), "it didn't start");
+    // One test puts all of RAM away for a while.
+    let mut quiet = 0;
+    while quiet < 300 && frames < 2 * MAX_FRAMES {
+        nes.run_frame(&none);
+        frames += 1;
+        quiet = if running(&nes) { 0 } else { quiet + 1 };
+    }
+    let mut unexpected = Vec::new();
+    let mut passed = 0;
+    let mut count = 0;
+    // The power-on pages' tests only draw what they find.
+    for (page, name, at) in tests.iter().filter(|t| t.2 >= 0x400) {
+        count += 1;
+        let result = nes.peek(*at as u16);
+        let known = KNOWN_COIN_FAILURES.contains(&name.as_str());
+        // The low bits say how it went, the others which way.
+        if result & 3 == 1 {
+            passed += 1;
+            if known {
+                unexpected.push(format!("{name} passes now"));
+            }
+            continue;
+        }
+        eprintln!("FAIL page {page}, {name}: {:X}", result >> 2);
+        if !known {
+            unexpected.push(name.clone());
+        }
+    }
+    eprintln!("AccuracyCoin: {passed} of {count} pass, in {frames} frames");
+    assert!(!running(&nes), "it stopped at {:#06X}", nes.cpu().pc);
+    assert!(unexpected.is_empty(), "not as listed: {unexpected:?}");
 }

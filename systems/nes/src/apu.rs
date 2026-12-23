@@ -39,10 +39,63 @@ const DMC_RATES: [u16; 16] = [
     428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54,
 ];
 
+/// How much longer a channel plays. The half-frame clock comes between a
+/// write and what it does here: a new halt flag takes hold after it, and a
+/// new length is lost if that clock had one to count down.
+#[derive(Debug, Clone, Default)]
+struct Length {
+    count: u8,
+    halt: bool,
+    new_halt: bool,
+    /// The length written, and what `count` was then.
+    new: Option<(u8, u8)>,
+}
+
+impl Length {
+    fn load_index(&mut self, v: u8) {
+        self.new = Some((LENGTHS[v as usize >> 3], self.count));
+    }
+
+    fn clock(&mut self) {
+        if self.count > 0 && !self.halt {
+            self.count -= 1;
+        }
+    }
+
+    /// What was written takes hold.
+    fn apply(&mut self) {
+        self.halt = self.new_halt;
+        if let Some((new, was)) = self.new.take()
+            && self.count == was
+        {
+            self.count = new;
+        }
+    }
+
+    fn save(&self, w: &mut StateWriter) {
+        w.u8(self.count);
+        w.bool(self.halt);
+        w.bool(self.new_halt);
+        w.bool(self.new.is_some());
+        let (new, was) = self.new.unwrap_or_default();
+        w.u8(new);
+        w.u8(was);
+    }
+
+    fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        self.count = r.u8()?;
+        self.halt = r.bool()?;
+        self.new_halt = r.bool()?;
+        let some = r.bool()?;
+        let new = (r.u8()?, r.u8()?);
+        self.new = some.then_some(new);
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct Envelope {
     start: bool,
-    looping: bool,
     constant: bool,
     volume: u8,
     divider: u8,
@@ -50,7 +103,7 @@ struct Envelope {
 }
 
 impl Envelope {
-    fn clock(&mut self) {
+    fn clock(&mut self, looping: bool) {
         if self.start {
             self.start = false;
             self.decay = 15;
@@ -59,7 +112,7 @@ impl Envelope {
             self.divider = self.volume;
             if self.decay > 0 {
                 self.decay -= 1;
-            } else if self.looping {
+            } else if looping {
                 self.decay = 15;
             }
         } else {
@@ -76,13 +129,12 @@ impl Envelope {
     }
 
     fn write(&mut self, v: u8) {
-        self.looping = v & 0x20 != 0;
         self.constant = v & 0x10 != 0;
         self.volume = v & 0x0F;
     }
 
     fn save(&self, w: &mut StateWriter) {
-        for v in [self.start, self.looping, self.constant] {
+        for v in [self.start, self.constant] {
             w.bool(v);
         }
         for v in [self.volume, self.divider, self.decay] {
@@ -92,7 +144,6 @@ impl Envelope {
 
     fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         self.start = r.bool()?;
-        self.looping = r.bool()?;
         self.constant = r.bool()?;
         self.volume = r.u8()?;
         self.divider = r.u8()?;
@@ -125,7 +176,7 @@ pub struct Pulse {
     step: u8,
     period: u16,
     timer: u16,
-    length: u8,
+    length: Length,
     envelope: Envelope,
     sweep_enabled: bool,
     sweep_period: u8,
@@ -146,16 +197,16 @@ impl Pulse {
     pub fn enable(&mut self, on: bool) {
         self.enabled = on;
         if !on {
-            self.length = 0;
+            self.length.count = 0;
         }
     }
 
     pub fn playing(&self) -> bool {
-        self.length > 0
+        self.length.count > 0
     }
 
     pub fn clock_quarter(&mut self) {
-        self.envelope.clock();
+        self.envelope.clock(self.length.halt);
     }
 
     fn target(&self) -> u16 {
@@ -177,6 +228,7 @@ impl Pulse {
         match reg & 3 {
             0 => {
                 self.duty = v >> 6;
+                self.length.new_halt = v & 0x20 != 0;
                 self.envelope.write(v);
             }
             1 if self.plain => {}
@@ -191,11 +243,14 @@ impl Pulse {
             _ => {
                 self.period = (self.period & 0xFF) | ((v as u16 & 7) << 8);
                 if self.enabled {
-                    self.length = LENGTHS[v as usize >> 3];
+                    self.length.load_index(v);
                 }
                 self.step = 0;
                 self.envelope.start = true;
             }
+        }
+        if self.plain {
+            self.length.apply();
         }
     }
 
@@ -207,7 +262,7 @@ impl Pulse {
 
     /// What it puts out stays 0 whatever its timer does.
     fn quiet(&self) -> bool {
-        self.length == 0 || self.muted() || self.envelope.output() == 0
+        self.length.count == 0 || self.muted() || self.envelope.output() == 0
     }
 
     /// Clocked every other CPU cycle.
@@ -221,9 +276,7 @@ impl Pulse {
     }
 
     pub fn clock_half(&mut self) {
-        if self.length > 0 && !self.envelope.looping {
-            self.length -= 1;
-        }
+        self.length.clock();
         if self.sweep_divider == 0 && self.sweep_enabled && self.sweep_shift > 0 && !self.muted() {
             self.period = self.target();
         }
@@ -236,7 +289,9 @@ impl Pulse {
     }
 
     pub fn output(&self) -> u8 {
-        if self.length == 0 || self.muted() || DUTIES[self.duty as usize] & (0x80 >> self.step) == 0
+        if self.length.count == 0
+            || self.muted()
+            || DUTIES[self.duty as usize] & (0x80 >> self.step) == 0
         {
             0
         } else {
@@ -256,7 +311,6 @@ impl Pulse {
         for v in [
             self.duty,
             self.step,
-            self.length,
             self.sweep_period,
             self.sweep_shift,
             self.sweep_divider,
@@ -265,6 +319,7 @@ impl Pulse {
         }
         w.u16(self.period);
         w.u16(self.timer);
+        self.length.save(w);
         self.envelope.save(w);
     }
 
@@ -276,7 +331,6 @@ impl Pulse {
         for v in [
             &mut self.duty,
             &mut self.step,
-            &mut self.length,
             &mut self.sweep_period,
             &mut self.sweep_shift,
             &mut self.sweep_divider,
@@ -287,6 +341,7 @@ impl Pulse {
         self.step &= 7;
         self.period = r.u16()?;
         self.timer = r.u16()?;
+        self.length.load(r)?;
         self.envelope.load(r)
     }
 }
@@ -301,7 +356,7 @@ struct Triangle {
     period: u16,
     timer: u16,
     step: u8,
-    length: u8,
+    length: Length,
 }
 
 impl Triangle {
@@ -309,13 +364,14 @@ impl Triangle {
         match reg & 3 {
             0 => {
                 self.control = v & 0x80 != 0;
+                self.length.new_halt = self.control;
                 self.reload_value = v & 0x7F;
             }
             2 => self.period = (self.period & 0x700) | v as u16,
             3 => {
                 self.period = (self.period & 0xFF) | ((v as u16 & 7) << 8);
                 if self.enabled {
-                    self.length = LENGTHS[v as usize >> 3];
+                    self.length.load_index(v);
                 }
                 self.reload = true;
             }
@@ -326,7 +382,7 @@ impl Triangle {
     fn clock_timer(&mut self) {
         if self.timer == 0 {
             self.timer = self.period;
-            if self.length > 0 && self.linear > 0 {
+            if self.length.count > 0 && self.linear > 0 {
                 self.step = (self.step + 1) & 31;
             }
         } else {
@@ -344,7 +400,7 @@ impl Triangle {
 
     /// It stays on its step.
     fn quiet(&self) -> bool {
-        self.length == 0 || self.linear == 0
+        self.length.count == 0 || self.linear == 0
     }
 
     fn clock_quarter(&mut self) {
@@ -359,9 +415,7 @@ impl Triangle {
     }
 
     fn clock_half(&mut self) {
-        if self.length > 0 && !self.control {
-            self.length -= 1;
-        }
+        self.length.clock();
     }
 
     fn output(&self) -> u8 {
@@ -378,28 +432,25 @@ impl Triangle {
         for v in [self.enabled, self.control, self.reload] {
             w.bool(v);
         }
-        for v in [self.reload_value, self.linear, self.step, self.length] {
+        for v in [self.reload_value, self.linear, self.step] {
             w.u8(v);
         }
         w.u16(self.period);
         w.u16(self.timer);
+        self.length.save(w);
     }
 
     fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         self.enabled = r.bool()?;
         self.control = r.bool()?;
         self.reload = r.bool()?;
-        for v in [
-            &mut self.reload_value,
-            &mut self.linear,
-            &mut self.step,
-            &mut self.length,
-        ] {
+        for v in [&mut self.reload_value, &mut self.linear, &mut self.step] {
             *v = r.u8()?;
         }
         self.step &= 31;
         self.period = r.u16()?;
         self.timer = r.u16()?;
+        self.length.load(r)?;
         Ok(())
     }
 }
@@ -412,7 +463,7 @@ struct Noise {
     period: u16,
     timer: u16,
     shift: u16,
-    length: u8,
+    length: Length,
     envelope: Envelope,
 }
 
@@ -425,7 +476,7 @@ impl Default for Noise {
             period: NOISE_PERIODS[0],
             timer: 0,
             shift: 1,
-            length: 0,
+            length: Length::default(),
             envelope: Envelope::default(),
         }
     }
@@ -434,14 +485,17 @@ impl Default for Noise {
 impl Noise {
     fn write(&mut self, reg: u16, v: u8) {
         match reg & 3 {
-            0 => self.envelope.write(v),
+            0 => {
+                self.length.new_halt = v & 0x20 != 0;
+                self.envelope.write(v);
+            }
             2 => {
                 self.short_mode = v & 0x80 != 0;
                 self.period = self.periods[v as usize & 0x0F];
             }
             3 => {
                 if self.enabled {
-                    self.length = LENGTHS[v as usize >> 3];
+                    self.length.load_index(v);
                 }
                 self.envelope.start = true;
             }
@@ -463,13 +517,11 @@ impl Noise {
     }
 
     fn clock_half(&mut self) {
-        if self.length > 0 && !self.envelope.looping {
-            self.length -= 1;
-        }
+        self.length.clock();
     }
 
     fn output(&self) -> u8 {
-        if self.length == 0 || self.shift & 1 != 0 {
+        if self.length.count == 0 || self.shift & 1 != 0 {
             0
         } else {
             self.envelope.output()
@@ -482,7 +534,7 @@ impl Noise {
         for v in [self.period, self.timer, self.shift] {
             w.u16(v);
         }
-        w.u8(self.length);
+        self.length.save(w);
         self.envelope.save(w);
     }
 
@@ -492,7 +544,7 @@ impl Noise {
         self.period = r.u16()?.max(1);
         self.timer = r.u16()?;
         self.shift = r.u16()?;
-        self.length = r.u8()?;
+        self.length.load(r)?;
         self.envelope.load(r)
     }
 }
@@ -514,6 +566,13 @@ struct Dmc {
     bits: u8,
     silent: bool,
     irq: bool,
+    /// Cycles until 0x4015 turning it on, or off, takes hold.
+    on_in: u8,
+    off_in: u8,
+    /// Cycles until the end of the sample takes hold.
+    tail: u8,
+    /// It was turned off: a byte it asked for isn't wanted now.
+    stop: bool,
 }
 
 impl Default for Dmc {
@@ -534,6 +593,10 @@ impl Default for Dmc {
             bits: 8,
             silent: true,
             irq: false,
+            on_in: 0,
+            off_in: 0,
+            tail: 0,
+            stop: false,
         }
     }
 }
@@ -544,7 +607,12 @@ impl Dmc {
             0 => {
                 self.irq_enabled = v & 0x80 != 0;
                 self.looping = v & 0x40 != 0;
+                // A timer that starts again in this very cycle takes the new rate.
+                let started = self.timer == self.rate - 1;
                 self.rate = self.rates[v as usize & 0x0F];
+                if started {
+                    self.timer = self.rate - 1;
+                }
                 if !self.irq_enabled {
                     self.irq = false;
                 }
@@ -553,6 +621,37 @@ impl Dmc {
             2 => self.sample_addr = 0xC000 | (v as u16) << 6,
             _ => self.sample_len = (v as u16) << 4 | 1,
         }
+    }
+
+    /// 0x4015 is written, `get` saying on which kind of cycle.
+    fn enable(&mut self, on: bool, get: bool) {
+        let wait = if get { 3 } else { 2 };
+        if !on {
+            self.off_in = wait;
+        } else if self.remaining == 0 {
+            self.restart();
+            self.on_in = wait;
+        }
+        self.irq = false;
+    }
+
+    fn count_down(&mut self) {
+        self.on_in = self.on_in.saturating_sub(1);
+        if self.tail > 0 {
+            self.tail -= 1;
+            self.stop |= self.tail == 0;
+        }
+        if self.off_in > 0 {
+            self.off_in -= 1;
+            if self.off_in == 0 {
+                self.remaining = 0;
+                self.stop = true;
+            }
+        }
+    }
+
+    fn counting(&self) -> bool {
+        self.on_in > 0 || self.off_in > 0 || self.tail > 0
     }
 
     fn restart(&mut self) {
@@ -613,10 +712,14 @@ impl Dmc {
 
     /// The address of the next sample byte, if the reader wants one.
     fn wants(&self) -> Option<u16> {
-        (self.buffer.is_none() && self.remaining > 0).then_some(self.addr)
+        (self.buffer.is_none() && (self.remaining > 0 || self.tail > 0) && self.on_in == 0)
+            .then_some(self.addr)
     }
 
     fn fill(&mut self, byte: u8) {
+        if self.remaining == 0 {
+            return;
+        }
         self.buffer = Some(byte);
         self.addr = if self.addr == 0xFFFF {
             0x8000
@@ -627,8 +730,12 @@ impl Dmc {
         if self.remaining == 0 {
             if self.looping {
                 self.restart();
-            } else if self.irq_enabled {
-                self.irq = true;
+            } else {
+                // That there's no more takes a moment to get through: a
+                // buffer emptied before it does asks for a byte, and halts
+                // the CPU for a cycle.
+                self.tail = 3;
+                self.irq |= self.irq_enabled;
             }
         }
     }
@@ -653,7 +760,16 @@ impl Dmc {
         ] {
             w.u16(v);
         }
-        for v in [self.level, self.buffer.unwrap_or(0), self.shift, self.bits] {
+        let buffer = self.buffer.unwrap_or(0);
+        for v in [
+            self.level,
+            buffer,
+            self.shift,
+            self.bits,
+            self.on_in,
+            self.off_in,
+            self.tail,
+        ] {
             w.u8(v);
         }
     }
@@ -680,6 +796,9 @@ impl Dmc {
         self.buffer = buffered.then_some(b);
         self.shift = r.u8()?;
         self.bits = r.u8()?.clamp(1, 8);
+        self.on_in = r.u8()?;
+        self.off_in = r.u8()?;
+        self.tail = r.u8()?;
         Ok(())
     }
 }
@@ -728,7 +847,14 @@ pub struct Apu {
     dmc: Dmc,
     five_step: bool,
     irq_inhibit: bool,
+    /// What 0x4015 says of the frame counter's interrupt, which it can say
+    /// without there being one, and the interrupt.
+    frame_flag: bool,
     frame_irq: bool,
+    /// 0x4015 was read: the flag clears as the next get cycle begins.
+    clear_flag: bool,
+    /// Something was written that the next cycle takes in.
+    fresh: bool,
     /// CPU cycles into the frame counter's sequence.
     frame_cycle: u32,
     /// The last value written to 0x4017, which a reset writes again.
@@ -776,7 +902,10 @@ impl Apu {
             dmc: Dmc::default(),
             five_step: false,
             irq_inhibit: false,
+            frame_flag: false,
             frame_irq: false,
+            clear_flag: false,
+            fresh: false,
             frame_cycle: 0,
             last_4017: 0,
             // At power-on the console acts as if 0x4017 had just been
@@ -823,6 +952,7 @@ impl Apu {
 
     pub fn write(&mut self, addr: u16, v: u8) {
         self.wake();
+        self.fresh = true;
         match addr {
             0x4000..=0x4003 => self.pulse[0].write(addr, v),
             0x4004..=0x4007 => self.pulse[1].write(addr, v),
@@ -836,26 +966,22 @@ impl Apu {
                 self.noise.enabled = v & 0x08 != 0;
                 for p in &mut self.pulse {
                     if !p.enabled {
-                        p.length = 0;
+                        p.length.count = 0;
                     }
                 }
                 if !self.triangle.enabled {
-                    self.triangle.length = 0;
+                    self.triangle.length.count = 0;
                 }
                 if !self.noise.enabled {
-                    self.noise.length = 0;
+                    self.noise.length.count = 0;
                 }
-                if v & 0x10 == 0 {
-                    self.dmc.remaining = 0;
-                } else if self.dmc.remaining == 0 {
-                    self.dmc.restart();
-                }
-                self.dmc.irq = false;
+                self.dmc.enable(v & 0x10 != 0, self.odd_cycle);
             }
             0x4017 => {
                 self.last_4017 = v;
                 self.irq_inhibit = v & 0x40 != 0;
                 if self.irq_inhibit {
+                    self.frame_flag = false;
                     self.frame_irq = false;
                 }
                 // The sequence restarts 3 or 4 CPU cycles later, depending
@@ -869,28 +995,28 @@ impl Apu {
     /// A read of 0x4015.
     pub fn read_status(&mut self) -> u8 {
         self.wake();
-        let v = (self.pulse[0].length > 0) as u8
-            | ((self.pulse[1].length > 0) as u8) << 1
-            | ((self.triangle.length > 0) as u8) << 2
-            | ((self.noise.length > 0) as u8) << 3
+        let v = (self.pulse[0].playing()) as u8
+            | ((self.pulse[1].playing()) as u8) << 1
+            | ((self.triangle.length.count > 0) as u8) << 2
+            | ((self.noise.length.count > 0) as u8) << 3
             | ((self.dmc.remaining > 0) as u8) << 4
-            | (self.frame_irq as u8) << 6
+            | (self.frame_flag as u8) << 6
             | (self.dmc.irq as u8) << 7;
-        self.frame_irq = false;
+        self.clear_flag = true;
         v
     }
 
     /// The status without the read's side effect, for debuggers.
     pub fn peek_status(&self) -> u8 {
-        (self.pulse[0].length > 0) as u8
-            | ((self.pulse[1].length > 0) as u8) << 1
-            | (self.frame_irq as u8) << 6
+        (self.pulse[0].playing()) as u8
+            | ((self.pulse[1].playing()) as u8) << 1
+            | (self.frame_flag as u8) << 6
     }
 
     fn clock_quarter(&mut self) {
-        self.pulse[0].envelope.clock();
-        self.pulse[1].envelope.clock();
-        self.noise.envelope.clock();
+        self.pulse[0].clock_quarter();
+        self.pulse[1].clock_quarter();
+        self.noise.envelope.clock(self.noise.length.halt);
         self.triangle.clock_quarter();
     }
 
@@ -906,6 +1032,7 @@ impl Apu {
     pub fn reset(&mut self) {
         self.write(0x4015, 0);
         self.write(0x4017, self.last_4017);
+        self.frame_flag = false;
         self.frame_irq = false;
     }
 
@@ -939,8 +1066,10 @@ impl Apu {
                 self.frame_cycle = 0;
             }
         } else if at >= raise {
-            // The interrupt is raised three cycles in a row.
+            // The interrupt is raised three cycles in a row, and the flag
+            // is in the first two even with it off.
             self.frame_irq |= irq;
+            self.frame_flag = irq || at <= raise + 1;
             if at == raise + 1 {
                 self.clock_quarter();
                 self.clock_half();
@@ -973,7 +1102,7 @@ impl Apu {
     /// How many cycles from now the level can't change in, nor anything
     /// else that shows.
     fn quiet_cycles(&self) -> u32 {
-        if self.frame_reset_in > 0 {
+        if self.frame_reset_in > 0 || self.clear_flag || self.fresh || self.dmc.counting() {
             return 0;
         }
         let [first, half, third, raise, long] = self.steps;
@@ -985,7 +1114,7 @@ impl Apu {
         if !self.triangle.quiet() {
             n = n.min(self.triangle.timer as u32);
         }
-        if self.noise.length > 0 {
+        if self.noise.length.count > 0 {
             n = n.min(self.noise.timer as u32);
         }
         if !self.dmc.quiet() {
@@ -1002,11 +1131,24 @@ impl Apu {
     /// One cycle of everything, and the level after it.
     fn step(&mut self) {
         self.settle();
+        self.odd_cycle = !self.odd_cycle;
+        if self.clear_flag && self.odd_cycle {
+            self.clear_flag = false;
+            self.frame_flag = false;
+            self.frame_irq = false;
+        }
+        self.dmc.count_down();
         self.clock_frame_counter();
+        if std::mem::take(&mut self.fresh) {
+            for p in &mut self.pulse {
+                p.length.apply();
+            }
+            self.triangle.length.apply();
+            self.noise.length.apply();
+        }
         self.triangle.clock_timer();
         self.noise.clock_timer();
         self.dmc.clock_timer();
-        self.odd_cycle = !self.odd_cycle;
         if self.odd_cycle {
             self.pulse[0].clock_timer();
             self.pulse[1].clock_timer();
@@ -1033,9 +1175,7 @@ impl Apu {
                 same = 1;
             }
             n -= same;
-            for _ in 0..same {
-                self.mix(extra);
-            }
+            self.mix(same, extra);
         }
         self.dmc.wants()
     }
@@ -1045,7 +1185,7 @@ impl Apu {
     /// and reads. At least one.
     pub fn quiet_until(&mut self) -> u32 {
         self.settle();
-        if self.frame_reset_in > 0 {
+        if self.frame_reset_in > 0 || self.clear_flag || self.dmc.counting() {
             return 1;
         }
         let frame = if self.five_step || self.irq_inhibit {
@@ -1056,26 +1196,42 @@ impl Apu {
         frame.min(self.dmc.quiet_until()).max(1)
     }
 
+    /// `n` cycles at this level: all up to the next sample's end at once.
     #[inline]
-    fn mix(&mut self, extra: Option<f32>) {
-        self.sum += self.level + extra.unwrap_or(0.0);
-        self.count += 1;
-        self.phase += AUDIO_RATE as u64 * self.clock.1;
-        if self.phase >= self.clock.0 {
-            self.phase -= self.clock.0;
-            let mut s = self.sum / self.count as f32;
-            self.sum = 0.0;
-            self.count = 0;
-            for f in &mut self.filters {
-                s = f.run(s);
+    fn mix(&mut self, mut n: u32, extra: Option<f32>) {
+        let level = self.level + extra.unwrap_or(0.0);
+        let step = AUDIO_RATE as u64 * self.clock.1;
+        while n > 0 {
+            // Most often one cycle, which doesn't need the division.
+            let now = match n {
+                1 => 1,
+                _ => n.min((self.clock.0 - self.phase).div_ceil(step) as u32),
+            };
+            n -= now;
+            self.sum += level * now as f32;
+            self.count += now;
+            self.phase += step * now as u64;
+            if self.phase >= self.clock.0 {
+                self.phase -= self.clock.0;
+                let mut s = self.sum / self.count as f32;
+                self.sum = 0.0;
+                self.count = 0;
+                for f in &mut self.filters {
+                    s = f.run(s);
+                }
+                // The console's mix peaks near 1.0 with everything at full, and a
+                // cartridge can add as much again.
+                let gain = if extra.is_some() { 1.1 } else { 1.5 };
+                let s = (s * gain).clamp(-1.0, 1.0);
+                self.out.push(s);
+                self.out.push(s);
             }
-            // The console's mix peaks near 1.0 with everything at full, and a
-            // cartridge can add as much again.
-            let gain = if extra.is_some() { 1.1 } else { 1.5 };
-            let s = (s * gain).clamp(-1.0, 1.0);
-            self.out.push(s);
-            self.out.push(s);
         }
+    }
+
+    /// Whether the sample channel was turned off since this was last asked.
+    pub fn dmc_stopped(&mut self) -> bool {
+        std::mem::take(&mut self.dmc.stop)
     }
 
     pub fn dmc_fill(&mut self, byte: u8) {
@@ -1096,7 +1252,10 @@ impl Apu {
         for v in [
             self.five_step,
             self.irq_inhibit,
+            self.frame_flag,
             self.frame_irq,
+            self.clear_flag,
+            self.fresh,
             self.odd_cycle,
         ] {
             w.bool(v);
@@ -1122,7 +1281,10 @@ impl Apu {
         self.dmc.load(r)?;
         self.five_step = r.bool()?;
         self.irq_inhibit = r.bool()?;
+        self.frame_flag = r.bool()?;
         self.frame_irq = r.bool()?;
+        self.clear_flag = r.bool()?;
+        self.fresh = r.bool()?;
         self.odd_cycle = r.bool()?;
         self.frame_cycle = r.u32()?;
         self.last_4017 = r.u8()?;
@@ -1166,6 +1328,7 @@ mod tests {
         apu.write(0x4000, 0xBF); // 50% duty, halt off? (0x20 set = halt): constant volume 15
         apu.write(0x4002, 0xFD);
         apu.write(0x4003, 0x08); // length index 1: 254
+        run(&mut apu, 1);
         assert_eq!(apu.read_status() & 1, 1);
         run(&mut apu, 30_000);
         let mut out = Vec::new();
@@ -1182,9 +1345,10 @@ mod tests {
     #[test]
     fn the_frame_counter_raises_its_irq_unless_inhibited() {
         let mut apu = Apu::new(Tv::Ntsc);
-        run(&mut apu, 29_831);
+        run(&mut apu, 29_834);
         assert!(apu.irq());
         assert_eq!(apu.read_status() & 0x40, 0x40);
+        run(&mut apu, 2);
         assert!(!apu.irq(), "reading the status clears it");
         apu.write(0x4017, 0x40);
         run(&mut apu, 40_000);
@@ -1198,6 +1362,7 @@ mod tests {
         apu.write(0x4013, 0x00); // one byte
         apu.write(0x4010, 0x8F); // IRQ on, fastest
         apu.write(0x4015, 0x10);
+        assert_eq!(apu.run(1, None), None, "not at once");
         assert_eq!(apu.run(1, None), Some(0xC040));
         apu.dmc_fill(0xFF);
         assert!(apu.irq(), "the last byte read raises the IRQ");

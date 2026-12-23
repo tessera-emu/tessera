@@ -521,7 +521,7 @@ The groundwork, needed whichever system comes first (2026-12-16):
 2. **NES** (6502): proves the multi-system library and settings UX ([its README](systems/nes/README.md)), a step at a time:
    - [x] The experiment's core brought up to date, with the common boards (MMC1, MMC3 and the one-chip ones), two players, and interrupts and DMA on the right cycle (2026-12-22)
    - [x] The boards with sound chips of their own (MMC5, VRC6 and VRC7, Namco 163, Sunsoft FME-7), then VRC2 and VRC4, Sunsoft-4, Bandai's FCG and the rarer ones (2026-12-22; four boards with ten games between them are left, in [its README](systems/nes/README.md))
-   - [ ] The rest of the timing: sprite evaluation over its dots, sample DMA, the length counters
+   - [x] The rest of the timing: sprite evaluation over its dots, sample DMA, the length counters (2026-12-23; all of AccuracyCoin's 147 tests pass)
    - [x] PAL and Dendy, by the header or a Region setting (2026-12-22)
    - [ ] The light gun, and four players
    - [ ] A sweep of the library, on desktop and the Retroid (without the app and by picture only, 2026-12-22: 1,381 of 1,391 games load; sound still to be heard)

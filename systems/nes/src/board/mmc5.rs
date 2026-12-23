@@ -10,6 +10,8 @@ use super::{Banks, PRG_RAM, VRAM};
 use crate::apu::Pulse;
 use crate::cartridge::Header;
 
+/// Which of a line's nametable reads are made for sprites, two for each.
+const SPRITES: std::ops::Range<u8> = 32..48;
 /// CPU cycles between the pulses' envelope and length steps, 240 Hz.
 const QUARTER: u16 = 7457;
 /// CPU cycles without a PPU read that mean it has stopped drawing.
@@ -110,7 +112,7 @@ impl Mmc5 {
             self.last_first = true;
         }
         let first = !self.large_sprites
-            || (32..40).contains(&self.tile)
+            || SPRITES.contains(&self.tile)
             || !self.in_frame && self.last_first;
         std::mem::replace(&mut self.showing_first, first) != first
     }
@@ -151,18 +153,18 @@ impl Mmc5 {
     fn split_fetch(&mut self, addr: u16, is_tile: bool) -> Option<Fetch> {
         let [control, scroll, bank] = self.split;
         // The last two tiles read on a line are the next line's first.
-        let line = self.line as u16 + (self.tile >= 41) as u16;
+        let line = self.line as u16 + (self.tile > SPRITES.end) as u16;
         let y = (line + scroll as u16) % 240;
         if addr < 0x2000 {
             let at = (bank as usize) << 12 | (addr & 0xFF8 | y & 7) as usize;
             return self.in_split.then_some(Fetch::Pattern(at));
         }
         if is_tile {
-            let column = (self.tile as u16 + 2) % 42;
+            let column = (self.tile as u16 + 2) % (SPRITES.end as u16 + 2);
             if column == 0 {
                 self.in_split = control & 0x40 == 0;
             }
-            if column == control as u16 & 0x1F && self.tile < 42 {
+            if column == control as u16 & 0x1F && self.tile < SPRITES.end + 2 {
                 self.in_split = !self.in_split;
             } else if column > 32 {
                 self.in_split = false;
@@ -349,7 +351,7 @@ impl Chip for Mmc5 {
         self.idle = IDLE;
         self.last_read = addr;
         if self.ram_mode < 2 && self.in_frame {
-            let background = !(32..40).contains(&self.tile);
+            let background = !SPRITES.contains(&self.tile);
             let mut found = None;
             if self.split[0] & 0x80 != 0 {
                 found = self.split_fetch(addr, is_tile);
