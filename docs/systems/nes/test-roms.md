@@ -50,8 +50,8 @@ As of 2026-12-23, on macOS:
 ## Games
 
 On 2026-12-22 a library of 1,391 games ran for 15 seconds or more each, with
-Start and A pressed now and then, and the pictures were looked over. 1,381 load; the other ten are
-on the four boards that aren't done. None locks the CPU up. One draws
+Start and A pressed now and then, and the pictures were looked over. 1,381 loaded; the other ten were
+on four boards that came the day after, and start with them. None locks the CPU up. One draws
 nothing without the program it was sold in: the Castlevania Anniversary
 Collection's Kid Dracula, whose text that program puts in cartridge RAM.
 Sound wasn't checked by ear.
@@ -60,3 +60,9 @@ On 2026-12-23, after the changes that got AccuracyCoin to pass, 51 of those
 games ran again for 70 seconds each, before and after them, and the pictures
 were compared. None locks up or looks worse, a broken line in Mega Man 3's
 menu is gone, and a save state taken in the middle of each plays on the same.
+
+The same day, the 30 games whose headers ask for four controllers ran with a
+third and a fourth pressing buttons for 90 seconds. Both change what happens
+in 15 and one of them in six more; the others want more players picked in a
+menu first, and weren't tried further. Arkanoid's paddle, Arkanoid II's
+and the Oeka Kids games' pen go where they're pointed.

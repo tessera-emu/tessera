@@ -2,10 +2,11 @@
 //!
 //! Implemented: the 2A03's 6502 (`tessera-cpu`'s `mos6502`), the PPU
 //! (background, sprites, scrolling, sprite 0 hit, NMI), the APU (all five
-//! channels and the frame counter), two controllers, the light gun, OAM DMA, and
+//! channels and the frame counter), up to four controllers, the light gun, the
+//! paddle and the Oeka Kids tablet, OAM DMA, and
 //! the boards of nearly every licensed game (`board`) with their sound, from
 //! iNES and NES 2.0 files. Battery saves, save states.
-//! Not yet: four players, the Famicom Disk System.
+//! Not yet: the Famicom Disk System.
 
 mod apu;
 mod board;
@@ -15,7 +16,7 @@ mod palette;
 mod ppu;
 pub mod retroarch;
 
-pub use cartridge::{Cartridge, CartridgeError, Header, Mirroring, Region};
+pub use cartridge::{Cartridge, CartridgeError, Controllers, Header, Mirroring, Region};
 
 use bus::NesBus;
 use tessera_core::{
@@ -102,7 +103,8 @@ pub const AUDIO_RATE: u32 = apu::AUDIO_RATE;
 const CYCLES_PER_FRAME: u64 = 35_464;
 
 const STATE_TAG: [u8; 4] = *b"NES ";
-const STATE_VERSION: u16 = 4;
+/// 4 had two controllers and nothing to say about others.
+const STATE_VERSION: u16 = 5;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -150,10 +152,17 @@ const SETTINGS: &[SettingDef] = &[
         default: "true",
     },
     SettingDef {
-        key: "light_gun",
-        label: "Light gun",
-        description: "Plug a Zapper into the second controller port. Aim and fire with the mouse, by tapping the picture, or with the right stick and R1. Auto goes by the game's header; turn it on for a gun game whose file is too old to say.",
-        kind: SettingKind::Choice(&[("auto", "Auto"), ("on", "On"), ("off", "Off")]),
+        key: "controllers",
+        label: "Controllers",
+        description: "What's plugged in. Auto goes by the game's header; choose for a game whose file is too old to say. With four, the players past the first get a controller from the pause menu. Aim and fire the light gun, or move the paddle, with the mouse, by touching the picture, or with the right stick and R1.",
+        kind: SettingKind::Choice(&[
+            ("auto", "Auto"),
+            ("two", "Two controllers"),
+            ("four", "Four controllers"),
+            ("four_famicom", "Four (Famicom games)"),
+            ("light_gun", "Light gun"),
+            ("paddle", "Paddle"),
+        ]),
         default: "auto",
     },
 ];
@@ -166,7 +175,7 @@ pub struct Nes {
     crop_overscan: bool,
     crop_sides: bool,
     /// The setting; `None` goes by the game's header.
-    light_gun: Option<bool>,
+    controllers: Option<Controllers>,
     cropped: Framebuffer,
 }
 
@@ -180,7 +189,7 @@ impl Nes {
             frame_count: 0,
             crop_overscan: false,
             crop_sides: false,
-            light_gun: None,
+            controllers: None,
             cropped: Framebuffer::new(SCREEN_W, SCREEN_H),
         };
         nes.power_on();
@@ -266,6 +275,18 @@ impl Nes {
         bits
     }
 
+    /// What's plugged in.
+    fn controllers(&self) -> Controllers {
+        let own = self.bus.cart.header.controllers;
+        match self.controllers {
+            // The header knows better which kind.
+            Some(c) if c == Controllers::FourScore && own.four() => own,
+            Some(c) if c.paddle() && own.paddle() => own,
+            Some(c) => c,
+            None => own,
+        }
+    }
+
     /// Whether any edge is hidden, so `cropped` is the picture shown.
     fn crops(&self) -> bool {
         self.crop_overscan || self.crop_sides
@@ -324,7 +345,7 @@ impl System for Nes {
             audio_sample_rate: AUDIO_RATE,
             pixel_aspect: self.tv.pixel_aspect() as _,
             buttons: BUTTONS,
-            players: 2,
+            players: if self.controllers().four() { 4 } else { 2 },
         }
     }
 
@@ -334,17 +355,16 @@ impl System for Nes {
 
     /// Runs until the PPU enters vblank.
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
-        self.bus.pads = [0, 1].map(|port| {
+        self.bus.pads = std::array::from_fn(|port| {
             inputs
                 .get(port)
                 .copied()
                 .flatten()
                 .map(|i| Self::pad_bits(&i))
         });
-        self.bus.gun = self.light_gun().then(|| {
-            let gun = inputs.first().copied().flatten().unwrap_or_default().gun;
-            (gun.at.and_then(|at| self.aim(at)), gun.trigger)
-        });
+        let gun = inputs.first().copied().flatten().unwrap_or_default().gun;
+        let at = gun.at.and_then(|at| self.aim(at));
+        self.bus.plug(self.controllers(), at, gun.trigger);
         let start = self.bus.cycles;
         loop {
             // A jammed CPU still keeps the bus (and so the PPU) going.
@@ -361,7 +381,7 @@ impl System for Nes {
     }
 
     fn light_gun(&self) -> bool {
-        self.light_gun.unwrap_or(self.bus.cart.header.light_gun)
+        self.controllers().points()
     }
 
     fn framebuffer(&self) -> &Framebuffer {
@@ -385,7 +405,7 @@ impl System for Nes {
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let version = r.section(STATE_TAG)?;
-        if version != STATE_VERSION {
+        if !(4..=STATE_VERSION).contains(&version) {
             return Err(StateError::UnsupportedVersion {
                 section: STATE_TAG,
                 version,
@@ -393,7 +413,7 @@ impl System for Nes {
         }
         let cpu = Cpu::load_state(r)?;
         let frame_count = r.u64()?;
-        self.bus.load(r)?;
+        self.bus.load(r, version)?;
         self.cpu = cpu;
         self.frame_count = frame_count;
         if self.crops() {
@@ -524,12 +544,15 @@ impl System for Nes {
             self.bus.set_tv(self.tv);
             return Ok(());
         }
-        if key == "light_gun" {
-            self.light_gun = match value {
+        if key == "controllers" {
+            self.controllers = match value {
                 "auto" => None,
-                "on" => Some(true),
-                "off" => Some(false),
-                _ => return Err(format!("no light gun {value:?}")),
+                "two" => Some(Controllers::Pads),
+                "four" => Some(Controllers::FourScore),
+                "four_famicom" => Some(Controllers::FourFamicom),
+                "light_gun" => Some(Controllers::Zapper),
+                "paddle" => Some(Controllers::Paddle),
+                _ => return Err(format!("no controllers {value:?}")),
             };
             return Ok(());
         }
@@ -644,7 +667,7 @@ mod tests {
         }
         let middle = Some((0.5, 0.5));
         assert!(!run(&mut nes, middle, true).1, "no gun plugged in");
-        nes.apply_setting("light_gun", "on").unwrap();
+        nes.apply_setting("controllers", "light_gun").unwrap();
         // About 20 lines, a read every 20 cycles or so.
         let (seen, trigger) = run(&mut nes, middle, true);
         assert!((80..=180).contains(&seen), "{seen}");
@@ -677,6 +700,76 @@ mod tests {
             [1, 0, 0, 1, 0, 0, 0, 0],
             "A and Start; Left and Right cancel"
         );
+    }
+
+    /// Strobes, then reads a port 24 times into 0x00 on.
+    fn read_port(port: u8) -> Nes {
+        program(
+            &[
+                0xA9, 0x01, 0x8D, 0x16, 0x40, 0xA9, 0x00, 0x8D, 0x16, 0x40, //
+                0xA2, 0x00, 0xAD, port, 0x40, 0x95, 0x00, 0xE8, 0xE0, 0x18, 0xD0, 0xF6, //
+                0x4C, 0x16, 0x80,
+            ],
+            None,
+        )
+    }
+
+    fn port_after(nes: &mut Nes, inputs: &[Option<InputState>], line: u8) -> u32 {
+        nes.reset();
+        nes.run_frame_with(inputs);
+        let mut ram = [0; 24];
+        nes.read_memory("ram", 0, &mut ram);
+        ram.iter()
+            .rev()
+            .fold(0, |bits, b| bits << 1 | (b >> line & 1) as u32)
+    }
+
+    #[test]
+    fn four_controllers_share_two_ports() {
+        let press = |b| {
+            let mut i = InputState::default();
+            i.set(b, true);
+            Some(i)
+        };
+        // A, B, Select and Start: a bit each, from the lowest.
+        let players = [Button::East, Button::South, Button::Select, Button::Start].map(press);
+        let mut ports = [0x16, 0x17].map(|p| {
+            let mut nes = read_port(p);
+            assert_eq!(nes.info().players, 2);
+            assert_eq!(
+                port_after(&mut nes, &players, 0) >> 8,
+                0xFFFF,
+                "1s after two"
+            );
+            nes.apply_setting("controllers", "four").unwrap();
+            assert_eq!(nes.info().players, 4);
+            nes
+        });
+        assert_eq!(port_after(&mut ports[0], &players, 0), 0x08_04_01);
+        assert_eq!(port_after(&mut ports[1], &players, 0), 0x04_08_02);
+        for (nes, (own, other)) in ports.iter_mut().zip([(1, 4), (2, 8)]) {
+            nes.apply_setting("controllers", "four_famicom").unwrap();
+            assert_eq!(port_after(nes, &players, 0) & 0xFF, own);
+            assert_eq!(port_after(nes, &players, 1) & 0xFF, other);
+        }
+    }
+
+    #[test]
+    fn a_paddle_sends_how_far_it_is_turned() {
+        let mut nes = read_port(0x17);
+        nes.apply_setting("controllers", "paddle").unwrap();
+        assert!(nes.light_gun());
+        for (across, turned) in [(0.0, 0x54), (0.999, 0xF4)] {
+            let mut input = InputState::default();
+            input.gun = tessera_core::Gun {
+                at: Some((across, 0.5)),
+                trigger: true,
+            };
+            // The highest bit first, upside down.
+            let sent = port_after(&mut nes, &[Some(input)], 4) as u8;
+            assert_eq!(!sent.reverse_bits(), turned);
+            assert_eq!(port_after(&mut nes, &[Some(input)], 3), 0xFF_FFFF, "fire");
+        }
     }
 
     #[test]

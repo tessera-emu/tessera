@@ -8,6 +8,7 @@
 
 mod bandai;
 mod chip;
+mod extras;
 mod konami;
 mod mmc5;
 mod namco163;
@@ -57,6 +58,8 @@ pub struct Banks {
     /// The pattern tables answer (some boards switch them off as copy
     /// protection).
     pub chr_on: bool,
+    /// CHR RAM can be written.
+    pub chr_write: bool,
 }
 
 impl Banks {
@@ -69,6 +72,7 @@ impl Banks {
             ram_read: true,
             ram_write: true,
             chr_on: true,
+            chr_write: true,
         }
     }
 
@@ -649,6 +653,13 @@ enum Mmc3Kind {
     Tc0690,
     /// An unlicensed board (115) that can hold PRG banks of its own.
     Outer115,
+    /// Jncota's KT-008 (224): a register for the ROM's second half.
+    Jncota224,
+    /// Nitra's (250): the registers take their values from the address.
+    Nitra250,
+    /// Flash cartridges (268) that reissues and collections come on, with
+    /// registers from this address to pick each game's part of the ROM.
+    Coolboy(u16),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -670,7 +681,8 @@ struct Mmc3 {
     a12_fell: u64,
     /// TC0690's interrupt comes some CPU cycles late.
     irq_in: u8,
-    outer: [u8; 2],
+    /// The boards' own registers; only 268's has more than two.
+    outer: [u8; 4],
 }
 
 impl Mmc3 {
@@ -691,7 +703,7 @@ impl Mmc3 {
             a12: false,
             a12_fell: 0,
             irq_in: 0,
-            outer: [0; 2],
+            outer: [0; 4],
         }
     }
 
@@ -729,6 +741,14 @@ impl Mmc3 {
         }
     }
 
+    /// How many registers of its own the board has.
+    fn outers(&self) -> usize {
+        match self.kind {
+            Mmc3Kind::Coolboy(_) => 4,
+            _ => 2,
+        }
+    }
+
     fn is_108(&self) -> bool {
         matches!(
             self.kind,
@@ -745,9 +765,19 @@ impl Mmc3 {
             return self.write_tc0690(header, addr, v);
         }
         if addr < 0x8000 {
-            self.outer[addr as usize & 1] = v;
+            match self.kind {
+                // Locked, but for one mode that keeps its banks open.
+                Mmc3Kind::Coolboy(_) if self.outer[3] & 0x90 == 0x80 => {}
+                Mmc3Kind::Coolboy(_) => self.outer[addr as usize & 3] = v,
+                _ => self.outer[addr as usize & 1] = v,
+            }
             return;
         }
+        let (addr, v) = if self.kind == Mmc3Kind::Nitra250 {
+            (addr & 0xE000 | addr >> 10 & 1, addr as u8)
+        } else {
+            (addr, v)
+        };
         if self.is_108() {
             if self.kind == Mmc3Kind::Namco154 {
                 self.horizontal = Some(v & 0x40 != 0);
@@ -832,7 +862,11 @@ impl Mmc3 {
 
     fn map(&self, header: &Header, b: &mut Banks) {
         let r = self.regs.map(u32::from);
-        let banks = (header.prg_rom / 0x2000).max(2) as u32;
+        let banks = match self.kind {
+            // The last of whatever part is picked.
+            Mmc3Kind::Coolboy(_) => 0x1_0000,
+            _ => (header.prg_rom / 0x2000).max(2) as u32,
+        };
         b.prg = [r[6], r[7], banks - 2, banks - 1];
         // The 2 KiB banks ignore their low bit.
         b.chr = [
@@ -912,7 +946,7 @@ impl Mmc3 {
                 b.chr_2k(1, r[1]);
             }
             Mmc3Kind::Outer115 => {
-                let [prg, chr] = self.outer.map(u32::from);
+                let [prg, chr, ..] = self.outer.map(u32::from);
                 b.chr = b.chr.map(|c| c | (chr & 1) << 8);
                 if prg & 0x80 != 0 {
                     if prg & 0x20 != 0 {
@@ -923,7 +957,61 @@ impl Mmc3 {
                     }
                 }
             }
+            Mmc3Kind::Jncota224 => {
+                let half = (self.outer[0] as u32 & 4) << 4;
+                b.prg = b.prg.map(|p| p & 0x3F | half);
+            }
+            Mmc3Kind::Coolboy(_) => self.map_coolboy(b),
             _ => {}
+        }
+    }
+
+    /// As in Mesen, whose version is from FCEUX's (GPL-2.0 or later).
+    fn map_coolboy(&self, b: &mut Banks) {
+        let [r0, r1, r2, r3] = self.outer.map(u32::from);
+        // Bits off in the mask come from the board's registers.
+        let mask = (0x3F | r1 & 0x40 | (r1 & 0x20) << 2) ^ (r0 & 0x40) >> 2 ^ (r1 & 0x80) >> 2;
+        let base = (r0 & 7 | (r1 & 0x10) >> 1 | (r1 & 0x0C) << 2 | (r0 & 0x30) << 2) << 4;
+        let odd = r3 & 0x40 != 0;
+        let single = r3 & 0x10 != 0;
+        for (slot, bank) in b.prg.iter_mut().enumerate() {
+            let slot = slot as u32;
+            if odd && *bank >= 0xFE && self.select & 0x40 != 0 && slot & 1 != 0 {
+                *bank = 0;
+            }
+            *bank = if single {
+                let mask = mask & 0xF0;
+                let inner = if r1 & 2 != 0 {
+                    r3 & 0x0C | slot & 2
+                } else {
+                    r3 & 0x0E
+                };
+                base & !mask | *bank & mask | inner | slot & 1
+            } else {
+                base & !mask | *bank & mask
+            };
+        }
+        let mask = 0xFF ^ r0 & 0x80;
+        let base = (r0 & 8) << 4 & !mask;
+        let flip = (self.select as usize & 0x80) >> 5;
+        for (slot, bank) in b.chr.iter_mut().enumerate() {
+            let which = slot ^ flip;
+            if single {
+                if odd && matches!(which, 1 | 3) {
+                    *bank &= 0x7F;
+                }
+                *bank = *bank & 0x80 & mask | base | (r2 & 0x0F) << 3 | slot as u32;
+            } else {
+                if odd {
+                    match which {
+                        0 => *bank = self.regs[0] as u32,
+                        2 => *bank = self.regs[1] as u32,
+                        1 | 3 => *bank = 0,
+                        _ => {}
+                    }
+                }
+                *bank = *bank & mask | base;
+            }
         }
     }
 }
@@ -1054,11 +1142,13 @@ impl Board {
             4 if header.submapper == 1 => mmc3(Mmc3Kind::Mmc6),
             4 => mmc3(Mmc3Kind::Mmc3),
             5 => Chip::Other(Box::new(mmc5::Mmc5::new())),
+            6 | 17 => Chip::Other(Box::new(extras::Ffe::new(header))),
             7 => latch(Latch::Axrom),
             9 => Chip::Mmc2(Mmc2::new(false)),
             10 => Chip::Mmc2(Mmc2::new(true)),
             11 => latch(Latch::ColorDreams),
             13 => latch(Latch::Cprom),
+            15 | 120 | 244 => Chip::Other(Box::new(extras::Bootleg::new(header))),
             16 | 153 | 157 | 159 => Chip::Other(Box::new(bandai::Fcg::new(header))),
             18 => Chip::Other(Box::new(others::Ss88006::default())),
             19 | 210 => Chip::Other(Box::new(namco163::Namco163::new(header))),
@@ -1072,6 +1162,7 @@ impl Board {
             }
             34 => latch(Latch::Bnrom),
             48 => mmc3(Mmc3Kind::Tc0690),
+            64 => Chip::Other(Box::new(extras::Rambo1::default())),
             65 => Chip::Other(Box::new(others::IremH3001::new())),
             66 => latch(Latch::Gxrom),
             67 => Chip::Other(Box::new(sunsoft::Sunsoft3::default())),
@@ -1096,6 +1187,7 @@ impl Board {
             93 => latch(Latch::Sunsoft93),
             94 => latch(Latch::Un1rom),
             95 => mmc3(Mmc3Kind::Namco95),
+            96 => Chip::Other(Box::new(extras::OekaKids::default())),
             97 => latch(Latch::Irem97),
             115 => mmc3(Mmc3Kind::Outer115),
             118 => mmc3(Mmc3Kind::Txsrom),
@@ -1107,12 +1199,30 @@ impl Board {
             184 => latch(Latch::Sunsoft184),
             185 => latch(Latch::CnromProtected),
             188 => latch(Latch::Bandai188),
+            193 => Chip::Other(Box::new(extras::Tc112::default())),
             206 => mmc3(Mmc3Kind::Namco108),
+            224 => mmc3(Mmc3Kind::Jncota224),
             232 => latch(Latch::CamericaQuattro),
+            250 => mmc3(Mmc3Kind::Nitra250),
+            268 => mmc3(Mmc3Kind::Coolboy(if header.submapper & 1 == 0 {
+                0x6000
+            } else {
+                0x5000
+            })),
+            446 if header.submapper == 3 => Chip::Other(Box::new(extras::Smd172b::new())),
+            547 => Chip::Other(Box::new(extras::Vrc5::new())),
             _ => return None,
         };
-        let watches_ppu = matches!(&chip, Chip::Mmc3(m) if !m.is_108());
-        let bus_conflicts = matches!(&chip, Chip::Latch(l, _) if l.has_bus_conflicts(header));
+        let watches_ppu = match &chip {
+            Chip::Mmc3(m) => !m.is_108(),
+            Chip::Other(c) => c.watches_ppu(),
+            _ => false,
+        };
+        let bus_conflicts = match &chip {
+            Chip::Latch(l, _) => l.has_bus_conflicts(header),
+            Chip::Other(c) => c.bus_conflicts(),
+            _ => false,
+        };
         let other = match &chip {
             Chip::Other(c) => Some(c),
             _ => None,
@@ -1154,7 +1264,16 @@ impl Board {
         match &self.chip {
             Chip::Latch(l, _) => l.answers(addr),
             Chip::Other(c) => c.answers(addr),
-            Chip::Mmc3(m) if m.kind == Mmc3Kind::Outer115 => addr >= 0x6000,
+            Chip::Mmc3(m) => {
+                addr >= 0x8000
+                    || match m.kind {
+                        Mmc3Kind::Outer115 => addr >= 0x6000,
+                        Mmc3Kind::Jncota224 => addr == 0x5000,
+                        Mmc3Kind::Coolboy(0x5000) => addr >> 12 == 5,
+                        Mmc3Kind::Coolboy(at) => addr >= at,
+                        _ => false,
+                    }
+            }
             _ => addr >= 0x8000,
         }
     }
@@ -1260,11 +1379,21 @@ impl Board {
         }
     }
 
+    /// `true` if the banks changed.
     #[inline]
-    pub fn ppu_address(&mut self, header: &Header, addr: u16, dot: u64) {
-        if let Chip::Mmc3(m) = &mut self.chip {
-            m.ppu_address(header, addr, dot);
+    pub fn ppu_address(&mut self, header: &Header, addr: u16, dot: u64) -> bool {
+        let changed = match &mut self.chip {
+            Chip::Mmc3(m) => {
+                m.ppu_address(header, addr, dot);
+                false
+            }
+            Chip::Other(c) => c.ppu_address(addr, dot),
+            _ => false,
+        };
+        if changed {
+            self.map(header);
         }
+        changed
     }
 
     /// A pattern byte was read. `true` if that changed the banks.
@@ -1362,7 +1491,8 @@ impl Board {
                     w.bool(v);
                 }
                 w.u64(m.a12_fell);
-                w.bytes(&[m.irq_in, m.outer[0], m.outer[1]]);
+                w.u8(m.irq_in);
+                w.bytes(&m.outer[..m.outers()]);
             }
             Chip::Simple(m) => {
                 w.bytes(&m.regs);
@@ -1422,7 +1552,8 @@ impl Board {
                 m.a12 = r.bool()?;
                 m.a12_fell = r.u64()?;
                 m.irq_in = r.u8()?;
-                r.bytes_into(&mut m.outer)?;
+                let n = m.outers();
+                r.bytes_into(&mut m.outer[..n])?;
             }
             Chip::Simple(m) => {
                 r.bytes_into(&mut m.regs)?;
@@ -1524,6 +1655,141 @@ mod tests {
             dot += 8;
         }
         assert!(!c.irq());
+    }
+
+    /// The same with a NES 2.0 header: `prg` 16 KiB and `chr` 8 KiB banks.
+    fn cart2(mapper: u16, submapper: u8, prg: u8, chr: u8, chr_ram: u8) -> Cartridge {
+        let mut data = rom(mapper as u8, prg, chr, 0);
+        data[7] |= 8;
+        data[8] = submapper << 4 | (mapper >> 8) as u8;
+        data[11] = chr_ram;
+        Cartridge::from_bytes(&data).unwrap()
+    }
+
+    #[test]
+    fn rambo1_counts_lines_or_cycles() {
+        let mut c = cart(64, 8, 16);
+        for (r, v) in [(6, 3), (7, 4), (15, 5), (0, 8), (8, 40)] {
+            c.cpu_write(0x8000, 0x20 | r, 0);
+            c.cpu_write(0x8001, v, 0);
+        }
+        assert_eq!(prg(&c), [3, 4, 5, 15]);
+        assert_eq!(chr(&c)[..2], [8, 40]);
+        c.cpu_write(0x8000, 0x40, 0);
+        assert_eq!(prg(&c), [5, 3, 4, 15]);
+        // Four lines for 2, and two cycles more.
+        let mut dot = 1000;
+        c.ppu_address(0x1000, 0);
+        c.cpu_write(0xC000, 2, 0);
+        c.cpu_write(0xC001, 0, 0);
+        c.cpu_write(0xE001, 0, 0);
+        for n in 0..4 {
+            assert!(!c.irq(), "after {n}");
+            line(&mut c, &mut dot);
+        }
+        c.clock(false);
+        assert!(!c.irq());
+        c.clock(false);
+        assert!(c.irq());
+        c.cpu_write(0xE000, 0, 0);
+        c.cpu_write(0xC001, 1, 0);
+        c.cpu_write(0xE001, 0, 0);
+        let cycles = (1..100).find(|_| {
+            c.clock(false);
+            c.irq()
+        });
+        assert_eq!(cycles, Some(17));
+    }
+
+    #[test]
+    fn oeka_kids_tiles_follow_the_nametable() {
+        let mut c = cart(96, 8, 0);
+        for bank in 0..4u8 {
+            c.ppu_address(0x2000 | (bank as u16) << 8, 0);
+            c.ppu_address(0x0000, 0);
+            c.chr_write(0, 0x10 | bank);
+        }
+        c.ppu_address(0x2200, 0);
+        assert_eq!(c.chr_read(0), 0x12);
+        // Only the first of a tile's reads counts.
+        c.ppu_address(0x23C0, 0);
+        assert_eq!(c.chr_read(0), 0x12);
+        assert_eq!(c.chr_read(0x1000), 0x13);
+    }
+
+    #[test]
+    fn smd172b_becomes_an_h3001() {
+        let mut c = cart2(446, 3, 64, 0, 0x0C);
+        assert_eq!(prg(&c), [0, 1, 0x1E, 0x1F]);
+        for (addr, v) in [(0x5001, 0x40), (0x5003, 0xE0), (0x5000, 0x81)] {
+            c.cpu_write(addr, v, 0);
+        }
+        assert_eq!(prg(&c), [0x40, 0x41, 0x5E, 0x5F]);
+        c.cpu_write(0x5001, 0, 0);
+        c.cpu_write(0x8000, 5, 0);
+        assert_eq!(prg(&c), [0x45, 0x41, 0x5E, 0x5F], "locked");
+    }
+
+    #[test]
+    fn coolboy_picks_a_part_of_the_rom() {
+        let mut c = cart2(268, 0, 64, 0, 0x0B);
+        assert_eq!(prg(&c)[2..], [62, 63]);
+        // Its second 128 KiB.
+        c.cpu_write(0x6000, 0x41, 0);
+        c.cpu_write(0x6001, 0x80, 0);
+        c.cpu_write(0x6003, 0x80, 0);
+        assert_eq!(prg(&c), [16, 17, 30, 31]);
+        c.cpu_write(0x6000, 0, 0);
+        assert_eq!(prg(&c), [16, 17, 30, 31], "locked");
+    }
+
+    #[test]
+    fn vrc5_finds_kanji() {
+        let mut c = cart2(547, 0, 40, 16, 7);
+        assert_eq!(prg(&c), [0, 0, 0, 79]);
+        c.cpu_write(0xD200, 0x42, 0);
+        assert_eq!(prg(&c)[0], 0x12);
+        // The first kanji, 0x3021 in JIS: its top right quarter.
+        for (addr, v) in [(0xDB00, 1), (0xDC00, 0x21), (0xDD00, 0x30)] {
+            c.cpu_write(addr, v, 0);
+        }
+        assert_eq!(
+            [0xDC00, 0xDD00].map(|a| c.cpu_access(a, 0)),
+            [Some(0x05), Some(0x50)]
+        );
+        // The second nametable's byte picks CHR ROM for the background only.
+        c.cpu_write(0xDA00, 1, 0);
+        c.nametable_write(0x2000, 0xC1);
+        c.nametable_read(0x2000);
+        c.nametable_read(0x23C0);
+        assert_eq!(c.chr_read(0x0000), 2, "the ROM's third kilobyte");
+        assert_eq!(c.chr_read(0x0008), 0xFF);
+        c.nametable_read(0x2000);
+        c.nametable_read(0x2000);
+        assert_eq!(c.chr_read(0x0000), 0, "a sprite's, in RAM");
+    }
+
+    #[test]
+    fn copier_games_find_the_trainer() {
+        let mut data = rom(6, 16, 0, 4);
+        data.splice(16..16, [0x4C; 512]);
+        let mut c = Cartridge::from_bytes(&data).unwrap();
+        assert_eq!(c.cpu_read(0x7000), Some(0x4C));
+        c.cpu_write(0x8000, 3 << 2, 0);
+        assert_eq!(prg(&c), [6, 7, 14, 15]);
+        c.cpu_write(0x4502, 0xFE, 0);
+        c.cpu_write(0x4503, 0xFF, 0);
+        c.clock(false);
+        assert!(!c.irq());
+        c.clock(false);
+        assert!(c.irq());
+    }
+
+    #[test]
+    fn junk_that_looks_like_nes_2_is_an_old_header() {
+        let mut data = rom(1, 16, 0, 0);
+        data[7..16].copy_from_slice(b"\xC9\xC0\x90Ni0330");
+        assert_eq!(Cartridge::from_bytes(&data).unwrap().header.mapper, 1);
     }
 
     #[test]

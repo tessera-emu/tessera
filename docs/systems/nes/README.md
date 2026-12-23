@@ -5,12 +5,12 @@ much of Tessera is system-neutral, and became the second system of Phase 6.
 
 | | |
 |---|---|
-| **Status** | In progress, 2026-12-23: plays nearly every licensed game, NTSC and PAL, and passes all of AccuracyCoin |
+| **Status** | In progress, 2026-12-23: loads every game in the test library, NTSC and PAL, and passes all of AccuracyCoin |
 | **Code** | `systems/nes`, with the CPU in `crates/cpu/src/mos6502.rs` |
 | **Machines** | NES and Famicom, NTSC and PAL, and the Dendy |
 | **Games** | `.nes` (iNES and NES 2.0), zipped or not, in the ES-DE folder `nes` (or `famicom`) |
 | **Firmware** | None |
-| **Players** | Two |
+| **Players** | Two, or four with an adapter |
 
 Also here: [test ROMs](test-roms.md), [saves](saves.md). What the
 experiment found about shared code is in
@@ -28,6 +28,10 @@ experiment found about shared code is in
   VRC2, 3, 4, 6 and 7, Namco's 163, 175 and 340, Sunsoft-3, Sunsoft-4 and FME-7,
   Bandai's FCG with its serial memories, Jaleco's SS 88006, Taito's TC0690,
   X1-005 and X1-017, Irem's G-101 and H3001, and a few one-game boards.
+- The rest a library runs into: Tengen's RAMBO-1, the flash boards of
+  Retro-Bit's and Pixel Heart's reissues (268, and 446 as an H3001), Konami's
+  VRC5 with its kanji ROM, Front Fareast's copiers (6 and 17), and bootlegs'
+  15, 120, 193, 224, 244 and 250.
 - Their sound: VRC6, VRC7's FM, MMC5, Namco 163 and Sunsoft 5B, mixed with the
   console's.
 - PAL and Dendy timing, picked by the game's header or by hand.
@@ -37,8 +41,11 @@ experiment found about shared code is in
   overflow bug, registers that take hold a few dots late, sprite memory going
   bad when drawing starts at the wrong time. All 147 of AccuracyCoin's tests
   pass ([test ROMs](test-roms.md)).
-- The Zapper, aimed with the mouse, a finger or a stick
-  ([controls](../../guide/controls.md#light-gun)).
+- Four players, with the NES's Four Score or the Famicom's adapter, each past
+  the first with a controller from the pause menu's Player rows.
+- The Zapper, Arkanoid's paddle (the NES's and the Famicom's) and the Oeka Kids
+  tablet, with the mouse, a finger or a stick
+  ([controls](../../guide/controls.md#light-gun-and-paddle)).
 - Battery saves, save states, rewind, and the Reset button (the pause
   menu's Reset keeps RAM, as the console's does).
 - Freeware games play from the library on desktop and Android, at full speed
@@ -46,8 +53,11 @@ experiment found about shared code is in
 
 ## Known gaps
 
-- **Boards:** four in the test library aren't done: 96 (a drawing tablet), 268,
-  446 and 547. MMC3 clones by Acclaim count lines as Nintendo's chip does.
+- **Boards:** 446 is only an H3001; its other forms aren't in the test
+  library. The VS. System (99) is an arcade machine, with coins and switches,
+  and isn't here. MMC3 clones by Acclaim count lines as Nintendo's chip does.
+  Most games changed to run on a copier start, but Famicom Jump II, Dragon
+  Ball: Dai Maou Fukkatsu and a few others don't. The originals do.
 - **Extras in cartridges:** the Datach's barcode reader, Karaoke Studio's
   microphone and Jaleco's speech chips aren't emulated, nor the 5B's noise and
   envelope, which its one game doesn't use.
@@ -55,7 +65,8 @@ experiment found about shared code is in
   follows Mesen, not measurements.
 - **Light gun:** one Zapper, in the second port. Tried with Duck Hunt; the
   other gun games are known only to start with it plugged in.
-- **Paddles:** not emulated.
+- **Other controllers:** the Power Pad, keyboards, Party Tap, pachinko and
+  mahjong controllers and R.O.B. aren't emulated.
 - **Famicom Disk System:** not emulated.
 - **Aspect:** the NES's pixels are 8:7, but Video › Aspect correction is off
   by default, so pictures are a little narrow until it's turned on.
@@ -70,7 +81,7 @@ In Settings › Systems › NES, for every game or for one.
 | Crop overscan | `crop_overscan` | Hides the top and bottom eight lines, which TVs cut off: 256×224. Off by default |
 | Crop sides | `crop_sides` | Hides the left and right eight columns. Many games that scroll sideways leave a strip of the wrong scenery there: Super Mario Bros. 3 has one screen's width of scenery in memory, so up to four columns at the right edge show the left edge's until it redraws them, on the console too. Off by default |
 | Sprite limit | `sprite_limit` | At most eight sprites on a line, as the console does; off stops the flicker. On by default |
-| Light gun | `light_gun` | A Zapper in the second controller port: Auto (by the game's header), On or Off. Only NES 2.0 headers say, as No-Intro's files have |
+| Controllers | `controllers` | What's plugged in: Auto (by the game's header), two controllers, four (the Four Score, or a Famicom's adapter), a light gun or a paddle. Only NES 2.0 headers say, as No-Intro's files have |
 
 ## Firmware
 
@@ -104,7 +115,7 @@ None: the NES has no BIOS.
   No-Intro does.
 - **Light gun:** it sees light when something bright within three pixels of
   where it points was drawn in the last 20 lines (`Ppu::lit`), as Mesen has
-  it. The app gives the first player's input an aim and a trigger
+  it. The paddle and the tablet go by the same aim. The app gives the first player's input an aim and a trigger
   (`InputState::gun`), for any system that says it has one
   (`System::light_gun`).
 - **Save states** leave the picture out, which keeps them (and so rewind) small.
@@ -115,6 +126,9 @@ None: the NES has no BIOS.
   boards.
 - [Mesen](https://github.com/SourMesen/Mesen2) (GPL-3.0): the larger boards,
   their sound, and PAL's figures.
+- [FCEUmm](https://github.com/libretro/libretro-fceumm) and
+  [FCEUX](https://github.com/TASVideos/fceux) (GPL-2.0 or later): boards 446, 268
+  and VRC5's kanji table.
 - [emu2413](https://github.com/digital-sound-antiques/emu2413) (MIT): how
   VRC7's envelopes and rounding work.
 - [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms):

@@ -25,6 +25,8 @@ pub enum Fetch {
     Byte(u8),
     /// A place in the pattern memory, in bytes.
     Pattern(usize),
+    /// A place in CHR RAM, on a board with both.
+    Ram(usize),
 }
 
 pub trait Chip: Debug + Send {
@@ -45,6 +47,21 @@ pub trait Chip: Debug + Send {
 
     fn read(&mut self, _addr: u16, _open_bus: u8) -> Option<u8> {
         None
+    }
+
+    /// The register gets what's written ANDed with the ROM there.
+    fn bus_conflicts(&self) -> bool {
+        false
+    }
+
+    /// The board watches the PPU's address bus, through `ppu_address`.
+    fn watches_ppu(&self) -> bool {
+        false
+    }
+
+    /// `true` if the banks changed.
+    fn ppu_address(&mut self, _addr: u16, _dot: u64) -> bool {
+        false
     }
 
     /// The board does something every CPU cycle.

@@ -6,13 +6,17 @@ use tessera_core::{Bus, StateError, StateReader, StateWriter};
 
 use crate::Tv;
 use crate::apu::Apu;
-use crate::cartridge::Cartridge;
+use crate::cartridge::{Cartridge, Controllers};
 use crate::ppu::Ppu;
 use tessera_cpu::mos6502::{Interrupts, Lines};
 
 /// Of a cycle's three PPU dots, how many come before the CPU's access. The
 /// console can start up in any of a few alignments; this is a common one.
 const DOTS_BEFORE: u32 = 2;
+
+/// The paddle turned all the way left, and how much more it is on the right.
+const PADDLE_LEFT: u8 = 0x54;
+const PADDLE_TURN: u8 = 0xA0;
 
 pub struct NesBus {
     tv: Tv,
@@ -32,14 +36,21 @@ pub struct NesBus {
     apu_behind: u32,
     apu_quiet: u32,
     apu_irq: bool,
-    /// Each port's buttons, in the order the controller's shift register
+    controllers: Controllers,
+    /// Each player's buttons, in the order the controller's shift register
     /// sends them: A, B, Select, Start, Up, Down, Left, Right from bit 0.
     /// `None` with nothing plugged in.
-    pub pads: [Option<u8>; 2],
-    /// The light gun in the second port, in place of a controller: the pixel
-    /// it points at, if it's on the screen, and its trigger.
-    pub gun: Option<(Option<(u32, u32)>, bool)>,
-    shift: [u8; 2],
+    pub pads: [Option<u8>; 4],
+    /// The pixel the light gun or the pen points at, if it's on the screen,
+    /// and the trigger or the paddle's button.
+    pointer: (Option<(u32, u32)>, bool),
+    /// How far the paddle is turned.
+    paddle: u8,
+    /// The tablet's bits still to come, and the clock that moves them.
+    pen: (u32, bool),
+    /// What each port has left to send: on its usual line, then on the
+    /// other ones. The last bit stays.
+    shift: [i32; 4],
     strobe: bool,
     /// The last value on the data bus; unmapped reads return it.
     open_bus: u8,
@@ -85,9 +96,12 @@ impl NesBus {
             apu_behind: 0,
             apu_quiet: 0,
             apu_irq: false,
-            pads: [Some(0), None],
-            gun: None,
-            shift: [0; 2],
+            controllers: Controllers::Pads,
+            pads: [Some(0), None, None, None],
+            pointer: (None, false),
+            paddle: PADDLE_LEFT + PADDLE_TURN / 2,
+            pen: (0, false),
+            shift: [0; 4],
             strobe: false,
             open_bus: 0,
             inner_bus: 0,
@@ -349,7 +363,55 @@ impl NesBus {
         self.lines = Interrupts::default();
         self.oam_dma = None;
         self.dmc_dma = None;
+        // These say when, and the count of cycles may start again.
+        self.out = None;
+        self.pad_read = (0, 0, 0);
         self.start_even();
+    }
+
+    /// What's in the ports for the next frame. `at` is where the player
+    /// points.
+    pub fn plug(&mut self, controllers: Controllers, at: Option<(u32, u32)>, button: bool) {
+        self.controllers = controllers;
+        self.pointer = (at, button);
+        if let (true, Some((x, _))) = (controllers.paddle(), at) {
+            self.paddle = PADDLE_LEFT + (x * PADDLE_TURN as u32 / 255) as u8;
+        }
+    }
+
+    /// What's latched on one of `shift`'s lines, first bit lowest. An
+    /// official controller sends 1s after its eight buttons.
+    fn latched(&self, line: usize) -> i32 {
+        let alone = |v: u8| !0xFF | v as i32;
+        let pad = |n: usize| self.pads[n].unwrap_or_default() as i32;
+        match (self.controllers, line) {
+            // Two controllers, then which port it is.
+            (Controllers::FourScore, 0 | 1) => {
+                pad(line) | pad(line + 2) << 8 | 0x08 >> line << 16 | 0xFF << 24
+            }
+            (Controllers::FourFamicom, _) | (_, 0 | 1) => self.pads[line].map_or(0, alone),
+            (Controllers::Paddle | Controllers::PaddleFamicom, 3) => {
+                alone((!self.paddle).reverse_bits())
+            }
+            _ => 0,
+        }
+    }
+
+    /// The tablet's own clock, on the lines of 0x4016, takes effect at once.
+    fn clock_pen(&mut self, v: u8) {
+        let (bits, clock) = self.pen;
+        if v & 1 == 0 {
+            // The picture's edges are off the paper.
+            let (at, press) = self.pointer;
+            let (x, y) = at.unwrap_or_default();
+            let across = (x + 8) * 240 / 256;
+            let down = y.saturating_sub(14) * 256 / 240;
+            let touch = at.is_some_and(|(_, y)| y >= 48);
+            self.pen.0 = across << 10 | down << 2 | (touch as u32) << 1 | press as u32;
+        } else {
+            let next = v & 2 != 0;
+            self.pen = (if next && !clock { bits << 1 } else { bits }, next);
+        }
     }
 
     /// The controllers see what was written to 0x4016, if they should by now.
@@ -360,7 +422,7 @@ impl NesBus {
             self.out = None;
             // The buttons are latched while the strobe is high and as it falls.
             if on || self.strobe {
-                self.shift = self.pads.map(Option::unwrap_or_default);
+                self.shift = std::array::from_fn(|line| self.latched(line));
             }
             self.strobe = on;
         }
@@ -368,33 +430,42 @@ impl NesBus {
 
     fn read_pad(&mut self, port: usize) -> u8 {
         let bus = self.open_bus & 0xE0;
-        if let (1, Some((at, trigger))) = (port, self.gun) {
+        let (at, trigger) = self.pointer;
+        if (port, self.controllers) == (1, Controllers::Zapper) {
             self.catch_up();
             let dark = !at.is_some_and(|(x, y)| self.ppu.lit(x, y));
             return bus | (dark as u8) << 3 | (trigger as u8) << 4;
         }
-        let Some(pad) = self.pads[port] else {
-            return bus;
-        };
         self.see_strobe();
+        // A button or a pen has lines of its own.
+        let (other, bus) = match (self.controllers, port) {
+            (Controllers::Paddle, 1) => (4, bus | (trigger as u8) << 3),
+            (Controllers::PaddleFamicom, 0) => (1, bus | (trigger as u8) << 1),
+            (Controllers::Tablet, 1) if self.strobe => match self.pen {
+                (_, false) => (1, bus | 0x04),
+                (bits, true) => (1, bus | (bits >> 15 & 0x08) as u8 ^ 0x08),
+            },
+            _ => (1, bus),
+        };
+        let bits = |lines: [i32; 2]| (lines[0] & 1) as u8 | ((lines[1] & 1) as u8) << other;
         if self.strobe {
-            return (pad & 1) | bus;
+            return bits([port, port + 2].map(|line| self.latched(line))) | bus;
         }
         let (cycle, last, bit) = self.pad_read;
         if last == port && cycle + 1 >= self.cycles && cycle > 0 {
             self.pad_read.0 = self.cycles;
             return bit | bus;
         }
-        let bit = self.shift[port] & 1;
+        let bit = bits([self.shift[port], self.shift[port + 2]]);
         self.pad_read = (self.cycles, port, bit);
-        // After eight reads an official controller returns 1s.
-        self.shift[port] = (self.shift[port] >> 1) | 0x80;
+        self.shift[port] >>= 1;
+        self.shift[port + 2] >>= 1;
         bit | bus
     }
 
     pub fn save(&self, w: &mut StateWriter) {
         w.bytes(&self.ram);
-        w.bytes(&self.shift);
+        w.bytes(&[self.shift[0] as u8, self.shift[1] as u8]);
         w.bool(self.strobe);
         w.u8(self.open_bus);
         w.u8(self.inner_bus);
@@ -424,12 +495,19 @@ impl NesBus {
         self.ppu.save(w);
         self.apu.save(w);
         self.cart.save(w);
+        for v in self.shift {
+            w.u32(v as u32);
+        }
+        w.u8(self.paddle);
+        w.u32(self.pen.0);
+        w.bool(self.pen.1);
     }
 
-    pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+    /// `version` is the whole state's.
+    pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
         self.start_even();
         r.bytes_into(&mut self.ram)?;
-        r.bytes_into(&mut self.shift)?;
+        let shift = [r.u8()?, r.u8()?];
         self.strobe = r.bool()?;
         self.open_bus = r.u8()?;
         self.inner_bus = r.u8()?;
@@ -451,7 +529,18 @@ impl NesBus {
         self.extra_dot = r.u8()?.clamp(1, 5);
         self.ppu.load(r)?;
         self.apu.load(r)?;
-        self.cart.load(r)
+        self.cart.load(r)?;
+        self.shift = [shift[0], shift[1], 0, 0].map(|v| !0xFF | v as i32);
+        if version == 4 {
+            self.shift[2..].fill(0);
+            return Ok(());
+        }
+        for v in &mut self.shift {
+            *v = r.u32()? as i32;
+        }
+        self.paddle = r.u8()?;
+        self.pen = (r.u32()?, r.bool()?);
+        Ok(())
     }
 }
 
@@ -483,6 +572,7 @@ impl Bus for NesBus {
             0x4014 => self.oam_dma = Some(v),
             0x4016 => {
                 self.see_strobe();
+                self.clock_pen(v);
                 let put = self.cycles & 1 == 0;
                 self.out = Some((v & 1 != 0, self.cycles + put as u64));
             }

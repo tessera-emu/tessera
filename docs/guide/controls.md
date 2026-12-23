@@ -49,7 +49,7 @@ Controllers can be connected and disconnected at any time. In
 `"Pad:Back+Pad:North"` is Select and the top button, which don't act on
 their own meanwhile.
 
-## Light gun
+## Light gun and paddle
 
 NES games made for the Zapper, such as Duck Hunt, have one plugged in.
 
@@ -60,8 +60,12 @@ NES games made for the Zapper, such as Duck Hunt, have one plugged in.
 | A controller's right stick, which shows a crosshair | R1 (W on a keyboard) |
 
 Clicking or tapping beside the picture fires away from the screen. If a gun
-game doesn't react, its file is probably too old to say it uses one: turn
-on **Light gun** in Settings › Systems › NES, for that game or for all.
+game doesn't react, its file is probably too old to say it uses one: choose
+the light gun under **Controllers** in Settings › Systems › NES, for that
+game.
+
+Arkanoid's paddle and the Oeka Kids games' drawing tablet work the same way:
+point where the paddle or the pen should be, and fire.
 
 ## Touch
 

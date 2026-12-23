@@ -8,10 +8,11 @@ betas before 0.1.0 are on the
 
 ### Added
 
-- **NES:** NES and Famicom games play, NTSC and PAL, with two players, save
-  states, rewind and battery saves.
+- **NES:** NES and Famicom games play, NTSC and PAL, with up to four
+  players, save states, rewind and battery saves.
 - **NES:** light-gun games such as Duck Hunt. Aim and fire with the mouse, by
   tapping the picture, or with a controller's right stick and R1.
+- **NES:** Arkanoid's paddle and the Oeka Kids drawing tablet work the same way.
 - **Library:** hacks, translations, homebrew, prototypes and demos are
   labeled, and games with the same title say what differs, such as "Japan" or
   "Rev 1". It goes by the tags in a game's file name and by folders called

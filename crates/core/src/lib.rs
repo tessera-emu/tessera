@@ -70,7 +70,8 @@ pub trait System {
         self.run_frame(&inputs.first().copied().flatten().unwrap_or_default());
     }
 
-    /// Whether a light gun is plugged in: the first player aims it
+    /// Whether a light gun is plugged in, or something else that goes by
+    /// where the player points (a paddle, a tablet): the first player aims it
     /// ([`InputState::gun`]).
     fn light_gun(&self) -> bool {
         false
