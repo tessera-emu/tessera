@@ -4,6 +4,22 @@ What changed in each version of Tessera, for the people who use it. The
 betas before 0.1.0 are on the
 [releases page](https://github.com/tessera-emu/tessera/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Library:** hacks, translations, homebrew, prototypes and demos are
+  labeled, and games with the same title say what differs, such as "Japan" or
+  "Rev 1". It goes by the tags in a game's file name and by folders called
+  `Hacks`, `Translations` or `Homebrew`.
+- **Library:** a system's games can be filtered to originals, hacks,
+  translations or homebrew, and a search lists originals first.
+
+### Changed
+
+- **Library:** a name too long for its card scrolls when the game is selected, and
+  the home screen shows long names in full.
+
 ## [0.1.1] - 2026-12-22
 
 ### Fixed
