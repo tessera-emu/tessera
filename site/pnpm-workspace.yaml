@@ -10,3 +10,9 @@ overrides:
   devalue: '>=5.8.1'
   # 8.2 needs astro 7.5; the other sites are on 7.4 (they move together).
   '@astrojs/mdx': '~8.1.6'
+  # css-what < 8.1 and domutils < 4.1 choke on deeply nested input (nine
+  # advisories, 2026-12-22). They come from astro's svgo, which only sees our
+  # own files. Drop these once svgo moves to css-select 7.
+  css-select: '^7.0.0'
+  css-what: '^8.1.0'
+  domutils: '^4.1.0'
