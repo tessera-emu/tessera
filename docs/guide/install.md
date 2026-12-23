@@ -21,6 +21,13 @@ for either kind of PC:
 - **`.msi`** installs for everyone on the PC, and asks for an admin.
 - **`.zip`** isn't installed: unpack it anywhere and start `tessera.exe`.
 
+**With [Scoop](https://scoop.sh)** instead of a download:
+
+```powershell
+scoop bucket add tessera-emu https://github.com/tessera-emu/scoop-bucket
+scoop install tessera
+```
+
 **The first time,** Windows may say it protected your PC, as Tessera isn't
 signed yet. Choose **More info**, then **Run anyway**.
 
@@ -33,6 +40,15 @@ to Applications. It runs on Apple silicon and Intel, on macOS 11 or later.
 Apple yet. Close the message, open **System Settings › Privacy & Security**,
 and choose **Open Anyway** next to Tessera. It only asks once for each
 version you download.
+
+**With [Homebrew](https://brew.sh)** instead of a download, which also skips
+that message:
+
+```sh
+brew tap tessera-emu/tap
+brew trust tessera-emu/tap
+brew install --cask tessera
+```
 
 ## Linux
 
@@ -69,6 +85,9 @@ Tessera asks GitHub once at each start whether there's a newer version, and
 says so on Home and in Settings › About. It never downloads one by itself.
 To update, install the new file the same way: your settings, saves and
 library stay. General › Check for updates turns the check off.
+
+With Homebrew, run `brew upgrade --cask tessera`; with Scoop, `scoop update
+tessera`. They get a new version within 6 hours or so of its release.
 
 ## Betas
 
