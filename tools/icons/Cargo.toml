@@ -9,4 +9,4 @@ publish = false
 [dependencies]
 # The version Slint already brings in, so this builds offline. Shapes only:
 # the icon has no text or pictures.
-resvg = { version = "0.49", default-features = false }
+resvg = { version = "0.51", default-features = false }

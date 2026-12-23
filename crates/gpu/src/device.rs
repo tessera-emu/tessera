@@ -5,7 +5,7 @@
 //! `VK_EXT_fragment_shader_interlock` where the GPU has it). wgpu wraps the
 //! device, and the app hands it to Slint, so the UI, the game pass and raw
 //! renderers all share one device. Proven in two prototypes
-//! first, for desktop and Android; see `docs/gui-evaluation.md`.
+//! first, for desktop and Android; see `docs/research/gui-evaluation.md`.
 
 use std::ffi::CStr;
 use std::sync::{Arc, Mutex};
@@ -238,4 +238,29 @@ unsafe fn create_device(
         second_queue,
         shader_interlock,
     })
+}
+
+/// Where there's no Vulkan (macOS without MoltenVK), a device on the
+/// platform's own API (Metal) for Slint and the app's renderers, asking
+/// for what the GPU supports as the Vulkan one does. Left to itself Slint
+/// asks for wgpu's defaults, which allow no storage buffers in fragment
+/// shaders, and the PlayStation's renderer needs one.
+pub fn native_device() -> Result<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY - wgpu::Backends::VULKAN,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = spin_on::spin_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .context("no GPU")?;
+    let (device, queue) = spin_on::spin_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("tessera"),
+        required_limits: adapter.limits(),
+        ..Default::default()
+    }))
+    .context("making the GPU device")?;
+    log::info!("gpu: {:?} on {:?}", adapter.get_info().name, adapter.get_info().backend);
+    Ok((instance, adapter, device, queue))
 }

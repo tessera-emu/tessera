@@ -19,4 +19,4 @@ spin_on = "0.1"
 # over MoltenVK and needs `vulkan-portability`. Without MoltenVK installed,
 # no Vulkan GPU is found and the app lets Slint pick its own device (Metal).
 [target.'cfg(target_vendor = "apple")'.dependencies]
-wgpu = { version = "30", default-features = false, features = ["vulkan-portability"] }
+wgpu = { version = "30", default-features = false, features = ["vulkan-portability", "metal"] }

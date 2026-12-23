@@ -7,7 +7,7 @@
 //! | `sm83`    | Game Boy / Game Boy Color                       | started |
 //! | `mos6502` | NES                                             | started |
 //! | `m68k`    | Genesis, Saturn (sub), Neo Geo                  | planned |
-//! | `mips`    | PS1, N64, PS2 (EE + IOP), PSP                   | planned |
+//! | `mips`    | PS1 (R3000A); later N64, PS2 (EE + IOP), PSP    | started |
 //! | `arm`     | GBA, DS, 3DS                                    | planned |
 //! | `sh`      | Saturn (SH-2), Dreamcast (SH-4)                 | planned |
 //! | `ppc`     | GameCube, Wii, Wii U, Xbox 360, PS3 PPU         | planned |
@@ -16,5 +16,6 @@
 //! Older CPUs run as interpreters. From PS1 onward, front ends will also
 //! lower guest code into the shared IR in `tessera-jit` for recompilation.
 
+pub mod mips;
 pub mod mos6502;
 pub mod sm83;

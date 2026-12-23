@@ -1,7 +1,7 @@
 name: Release
 
 # Builds Tessera for every platform and, for a version tag, publishes a
-# GitHub release (docs/releases.md).
+# GitHub release (docs/development/releases.md).
 #
 # - A tag v0.2.0 is a Stable release; v0.2.0-beta.1 or v0.2.0-rc.1 a Beta
 #   one, marked as a pre-release.
@@ -223,7 +223,7 @@ jobs:
           # Ad-hoc signed: Apple silicon runs nothing unsigned. Gatekeeper
           # refuses a downloaded copy until the user picks Open Anyway in
           # System Settings > Privacy & Security, until the app
-          # is signed with a Developer ID (docs/releases.md).
+          # is signed with a Developer ID (docs/development/releases.md).
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" "dist/$FILE.zip"

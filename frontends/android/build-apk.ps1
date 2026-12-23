@@ -55,7 +55,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 $keytool = "$env:JAVA_HOME\bin\keytool.exe"
 
 # The release channel (TESSERA_CHANNEL, which the Rust build reads too:
-# stable, beta, or dev by default; see docs/releases.md) picks the app id,
+# stable, beta, or dev by default; see docs/development/releases.md) picks the app id,
 # name and icons, so channels install side by side.
 $channel = if ($env:TESSERA_CHANNEL) { $env:TESSERA_CHANNEL } else { "dev" }
 $package, $label = switch ($channel) {

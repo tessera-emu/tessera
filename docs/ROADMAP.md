@@ -101,7 +101,7 @@ renderers for the 360 and PS3 share that device. Prototyped on desktop
 and proven on Android (Retroid Pocket 5, Adreno 650): pacing, integer
 scaling, shaders, multi-touch, controllers, live skin switching and a
 raw Vulkan renderer on a second queue all work. Measurements, workarounds
-and open issues are in [gui-evaluation.md](gui-evaluation.md).
+and open issues are in [gui-evaluation.md](research/gui-evaluation.md).
 
 **Shape of the app**
 - `crates/app` (new): the whole app. Slint UI logic, the built-in skin,
@@ -118,7 +118,7 @@ and open issues are in [gui-evaluation.md](gui-evaluation.md).
   renderers. The ash presenter is retired; wgpu presents.
 - The prototypes stayed until the Game Boy was finished (through Phase 5),
   then were deleted (2026-12-16); their findings stay in
-  [gui-evaluation.md](gui-evaluation.md).
+  [gui-evaluation.md](research/gui-evaluation.md).
 
 Milestones run in order. Each ends with something that runs on desktop
 **and** Android.
@@ -137,7 +137,7 @@ production structure.
 - [x] Audio output: SDL3 on desktop, AAudio on Android, both behind `tessera-platform::AudioOutput`
 - [x] Android lifecycle: background/resume keeps the game (paused), activity restarts stop what they started, battery saves and auto-state written on pause
 - [x] Android basics: immersive full screen, keyboard kept hidden, 16 KB page-size support
-- [x] Skin contract v1: the properties, callbacks and structs a skin gets, versioned, documented ([skins.md](skins.md)), and checked when a skin loads (missing or extra names reported, not crashed on)
+- [x] Skin contract v1: the properties, callbacks and structs a skin gets, versioned, documented ([skins.md](guide/skins.md)), and checked when a skin loads (missing or extra names reported, not crashed on)
 - [x] CI: build the Android APK (uploaded as an artifact) and the desktop app on every PR. The `--exclude` workarounds for the prototypes went with them
 
 **Done when:** a game picked from a hard-coded folder plays with sound
@@ -149,7 +149,7 @@ the new crates.
 - [x] ROM folders: watched folders on desktop; on Android the Storage Access Framework (pick a folder once, keep the grant) instead of "All files access"
 - [x] Library views: grid and list, search, filter by system; fast with thousands of entries (2,881 games on the Retroid: only the rows on screen exist, frames stay under 8 ms, and the last scan is cached so the library shows at once)
 - [x] Metadata from ROM headers; content hashing (CRC32/SHA-1) for identification (each game is read once in the background, on 4 threads: 2,881 games, 993 MB, in 28 s through SAF on the Retroid; then kept in `library-ids.tsv` until the file changes)
-- [x] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later (Logiqx XML DATs from the game folders or the data folder's `dats`, matched by SHA-1; a tile shows the game's newest state picture or screenshot. Box art isn't scheduled yet; [box-art-research.md](box-art-research.md) covers where frontends get it and how they play video previews)
+- [x] Optional No-Intro DAT matching for proper titles; thumbnails from save states or screenshots, box art later (Logiqx XML DATs from the game folders or the data folder's `dats`, matched by SHA-1; a tile shows the game's newest state picture or screenshot. Box art isn't scheduled yet; [box-art-research.md](research/box-art.md) covers where frontends get it and how they play video previews)
 - [x] Recent games, favorites, resume where you left off ("Recently played" and "Favorites" filters; R2 or Space marks a favorite; the library opens on the last game played, which carries on from its automatic state. Kept in `played.tsv` by the name saves use, so they follow a moved folder)
 - [x] Desktop: open-file dialog, drag-and-drop (plain and zipped) (O or the "Open file" button opens the system dialog, through rfd's portal backend on Linux, so no GTK; a file dropped on the window starts too. Either way the game starts in place of any running)
 
@@ -222,7 +222,7 @@ Distribution moved to 3.7 (2026-12-10); the old SDL3 + ash frontend code and `pr
 
 Distribution (moved from 3.6, 2026-12-10)
 
-- [x] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (measured: about 3.5 MB); keep only the font weights used. Done 2026-12-13: Slint's unused features off and `strip`, APK 57.6 → 39.0 MB; fat LTO and `panic = "abort"` not in ([binary-size.md](binary-size.md)). Decided 2026-12-14: the skin interpreter ships in every build, since folder skins (and a skins repo) need it; the fonts stay as they are, already only the weights used (Chakra Petch 600 and 700) or one variable file (Inter, Space Grotesk), 0.8 MB in all
+- [x] Binary size: trim Slint features, LTO, strip; decide whether the skin interpreter ships in every build (measured: about 3.5 MB); keep only the font weights used. Done 2026-12-13: Slint's unused features off and `strip`, APK 57.6 → 39.0 MB; fat LTO and `panic = "abort"` not in ([binary-size.md](development/binary-size.md)). Decided 2026-12-14: the skin interpreter ships in every build, since folder skins (and a skins repo) need it; the fonts stay as they are, already only the weights used (Chakra Petch 600 and 700) or one variable file (Inter, Space Grotesk), 0.8 MB in all
 - [x] Release builds from CI to GitHub Releases: Windows zip, Linux AppImage, macOS `.app`, Android APK; F-Droid / Play Store later. Done with v0.1.0-beta.1 (2026-12-14): every platform's files from a tag, with checksums and attestations; the Windows x64 installer and the APK were tested, the macOS dmg, Linux AppImage and Windows arm64 installer not yet
 - [ ] Android TV banner (320×180) with the launcher entry (set aside with Android TV)
 
@@ -253,14 +253,14 @@ set aside until there's a device to test on.
 - [x] PPU: variable mode 3 length, VRAM/OAM access blocking, LY=153 quirk, accurate OAM DMA timing,
   and mid-line register changes, drawn by catching up to the current column (2026-12-14)
 - [x] PPU: a pixel FIFO, mode 3 dot by dot after SameBoy's. Mealybug Tearoom's tests (mid-line register changes, pixel by pixel) all pass, 24 on a DMG and 27 on a Color, up from 1 and 1 with drawing in spans; acid2 and every Mooneye test still pass (2026-12-15)
-- [x] DMG: the OAM corruption bug (reads, writes and 16-bit increments of an address in OAM during mode 2 scramble it), with SameBoy's patterns, and a `model` setting to run any game on an original Game Boy. Blargg's `oam_bug` passes 9 of 9, one of them with its text log switched off (docs/gb-test-roms.md) (2026-12-14)
+- [x] DMG: the OAM corruption bug (reads, writes and 16-bit increments of an address in OAM during mode 2 scramble it), with SameBoy's patterns, and a `model` setting to run any game on an original Game Boy. Blargg's `oam_bug` passes 9 of 9, one of them with its text log switched off (docs/systems/gb/test-roms.md) (2026-12-14)
 - [x] CPU: memory accesses on M-cycle boundaries (`mem_timing`) (2026-12-14)
 - [x] Timer: TIMA overflow reload delay (2026-12-14)
-- [x] Super Game Boy: Hardware on "Super Game Boy" gives games that support it their own colors and border (the picture grows to 256x224 when one arrives; "Super Game Boy border" turns it off), and Nintendo's earlier games the palettes it picks by title. Its commands are handled directly, without emulating a Super Nintendo: palettes, attributes, masks, borders and the multiplayer adapter. Its starting state matches the real SGB2 boot ROM's, and Mooneye's Super Game Boy tests pass (66). 25 games checked, in [gb-compatibility.md](gb-compatibility.md). Not done: the sounds and code games send to the Super Nintendo, its built-in borders, and a second player (2026-12-15)
+- [x] Super Game Boy: Hardware on "Super Game Boy" gives games that support it their own colors and border (the picture grows to 256x224 when one arrives; "Super Game Boy border" turns it off), and Nintendo's earlier games the palettes it picks by title. Its commands are handled directly, without emulating a Super Nintendo: palettes, attributes, masks, borders and the multiplayer adapter. Its starting state matches the real SGB2 boot ROM's, and Mooneye's Super Game Boy tests pass (66). 25 games checked, in [the Game Boy's compatibility list](systems/gb/compatibility.md). Not done: the sounds and code games send to the Super Nintendo, its built-in borders, and a second player (2026-12-15)
 - [x] Test-ROM suites downloaded and run, with a published pass/fail table:
   Blargg (`cpu_instrs`, `instr_timing`, `mem_timing`, `halt_bug`), `dmg-acid2`, `cgb-acid2`, a Mooneye subset.
   Run locally, not in CI: too much CI time with many systems. `tools/fetch-gb-test-roms.sh`;
-  results and known failures in [gb-test-roms.md](gb-test-roms.md) (2026-12-14)
+  results and known failures in [the Game Boy's test ROMs](systems/gb/test-roms.md) (2026-12-14)
 
 **Exit criteria:** all listed test ROMs pass, and a compatibility list of
 50+ popular GB/GBC titles plays without known issues, on desktop and
@@ -268,7 +268,7 @@ Android.
 
 - [x] The listed test ROMs pass (2026-12-14)
 - [x] The compatibility list: 80 games (40 original, 40 Color) and 25 as a Super Game Boy, in
-  [gb-compatibility.md](gb-compatibility.md). Each ran for a minute from the real boot ROM with scripted presses:
+  [the Game Boy's compatibility list](systems/gb/compatibility.md). Each ran for a minute from the real boot ROM with scripted presses:
   no lockups, screens that look right, and the same picture and sound in every frame on desktop and the Retroid.
   Problems later in a game would only show in real play (2026-12-15)
 
@@ -315,31 +315,38 @@ catch regressions, so every later system starts from known numbers and
 has to fit within them.
 
 **Measure**
-- [x] One repeatable run that prints frame times (library, menus, playing) and memory (macOS phys_footprint, Linux and Android PSS, Windows private bytes) for a library of 20 and of 3,000 games, kept with the results per release in `docs/performance.md` (`tessera bench`, `frontends/android/bench.ps1`; first results 2026-12-12)
-- [ ] The same on the Retroid (Snapdragon 865: done 2026-12-12), a Mali device and a low-end phone
+- [x] One repeatable run that prints frame times (library, menus, playing) and memory (macOS phys_footprint, Linux and Android PSS, Windows private bytes) for a library of 20 and of 3,000 games, kept with the results per release in `docs/development/performance.md` (`tessera bench`, `frontends/android/bench.ps1`; first results 2026-12-12)
+- [x] The same on the Retroid (Snapdragon 865), 2026-12-12 and again 2026-12-17
+- [ ] The same on a device with a Mali GPU and on a low-end phone: waiting for one to test on
 
-**Budgets** (proposed; confirm with the first measurements)
-- [ ] Frame time: library and menus under 8 ms on the Retroid with the new design's glows and animation; emulation plus the game pass under 5 ms per frame there (met: 4.6 ms with the dot-by-dot pixel pipeline, 2026-12-15)
-- [ ] Memory: the library's memory doesn't grow with the number of games beyond their entries (a bug broke this once: 395 MB against 124 MB with 2,881 games, fixed in cc62ac2); the idle library within 10% of the pre-redesign skin
-- [ ] Startup: the cached library on screen at once; a first scan of the 2,881-game SD card (993 MB, 12.6 s on macOS) reads only what identifying a game needs
+**Budgets** (settled 2026-12-17; on the Retroid unless said)
+- [x] Menus and the library: no late frames with 3,000 games, and 95% of frames drawn within 13 ms of the 16.7 ms there are. Draw time alone doesn't say much there: Android draws light screens on the slow cores (see the performance notes). Met but for one late frame, the first row scrolled in after opening the library
+- [x] Playing: emulation plus the game pass within 5 ms for the usual (median) frame and 6 ms for 99% of them (4.6 and 5.3 ms, 2026-12-17). For the Game Boy; a heavier system sets its own when it's added, with no late frames
+- [x] With nothing pressed, an input tick within 0.5 ms however large the library (0.2 ms)
+- [x] Memory: within 130 MB (PSS) through the benchmark with 3,000 games, and no more than 5 KB a game over 20 games (115 MB, about 4 KB a game). A bug broke this once: 395 MB against 124 MB with 2,881 games, fixed in cc62ac2
+- [x] Startup: the first frame within half a second with the library cached (0.3 s; 0.5 s on the desktop)
+- [ ] A first scan of the 2,881-game SD card (993 MB, 12.6 s on macOS) reads only what identifying a game needs
 - [ ] Binary size: see 3.6
 
 **Guard**
-- [ ] A test that the built-in skin creates only the rows on screen with 3,000 games
-- [ ] A headless emulation-speed check per system in CI (frames per second over a fixed run of a test ROM), failing on a large drop
+- [x] A test that the built-in skins make only the rows on screen with 3,000 games, 2026-12-17
+- [x] A headless emulation-speed check per system in CI, failing on a large drop: a frame of a made-up game next to a fixed piece of work, so it doesn't depend on the machine or on test ROMs (`crates/loader/tests/speed.rs`), 2026-12-17
 - [x] The FPS counter shows frame time as well as fps, for checks by hand: Settings › Video › FPS counter is Off, Simple (fps) or Advanced (speed, frame time, display and late frames, picture, shader, audio, GPU), 2026-12-12
 
 **Known now**
-- [ ] The redesigned library takes about 60 MB more than the old skin whatever the library's size (190 MB against 125 MB on macOS); find where it goes
-- [ ] The mosaic and gradient placeholders cost the same (192 MB and 190 MB)
+- [x] The redesigned library took about 60 MB more than the old skin whatever the library's size (190 MB against 125 MB on macOS). Found 2026-12-16: the skin compiler's state, the text's textures and the cards' round clips (82 MB on Home now, see the performance notes)
 - [x] Scrolling a 3,000-game library: half the frames took 15 ms to draw on the desktop (49 fps) and 10 ms on the Retroid. The selected card grew by animating its size, laying out its mosaic again every frame; it now grows by a transform (1.4 ms and 59 fps on the desktop, 6.4 ms on the Retroid, 2026-12-12)
-- [ ] A letter jump in a large library makes a screen of new rows at once: 20-28 ms, a late frame each time on the desktop and the Retroid; reusing rows instead of making new ones would avoid it
-- [ ] The systems screen on the Retroid: 9.7 ms a frame with 20 games, 3.2 ms with 3,000; find what a small library costs there
-- [ ] With 3,000 games the input tick on the systems screen reaches 7.4 ms on the Retroid while nothing is pressed (0.2 ms with 20)
-- [ ] Settings on the Retroid: 8 ms a frame, 15 ms at the 95th percentile, 8-9 late frames in 3 s
+- [x] A letter jump in a large library made a screen of new rows at once, a late frame each time on the desktop and the Retroid. Rows are reused and icons shared now: none late, 2026-12-17
+- [x] The systems screen on the Retroid: 9.7 ms a frame with 20 games, 3.2 ms with 3,000. Not a drawing cost: the counting below kept the app on a fast core, 2026-12-17
+- [x] With 3,000 games the input tick on the systems screen reached 7.4 ms on the Retroid while nothing was pressed: it counted the library each time. 0.2 ms now, 2026-12-17
+- [x] Settings on the Retroid: 8-11 late frames in 3 s, since each press rebuilt every row. None now, 2026-12-17
+- [ ] The first row scrolled in after opening the library on the Retroid takes about 32 ms, one late frame
 
 **Exit criteria:** the budgets are written down, the Game Boy meets them
-on desktop and the Retroid, and CI fails when one regresses.
+on desktop and the Retroid, and CI fails when the library makes rows that
+aren't on screen or a system gets much slower. (Met 2026-12-17. CI's
+machines can't measure the Retroid's frame times or memory: the benchmark
+is run by hand for those.)
 
 ---
 
@@ -350,8 +357,8 @@ emulators, and may want to take them back. Make that easy before more
 systems multiply the formats.
 
 **Know where we stand**
-- [x] Battery saves: Tessera's `.sav` is the cartridge's RAM plus, for clock carts, the 48-byte RTC block VBA-M, BGB and mGBA write. Check it round-trips with RetroArch's `.srm` from the Gambatte, SameBoy, mGBA and Gearboy cores, clock games (Pokémon Gold / Silver / Crystal) included, and write down what each core does with the clock ([saves.md](saves.md). The block now holds the time in both register sets, since mGBA carries on from the latched ones. Each core's clock comes across; Gambatte drops the stopped and overflow flags, and Gearboy's clock stands still while Gearboy isn't running. Checked with a real Crystal save through each core in RetroArch, 2026-12-12)
-- [x] Save states: Tessera's own format (`TSST` header, then its own snapshot). States don't move between emulators (RetroArch's don't between its own cores either), so say so plainly in the docs rather than promise it (said in [saves.md](saves.md))
+- [x] Battery saves: Tessera's `.sav` is the cartridge's RAM plus, for clock carts, the 48-byte RTC block VBA-M, BGB and mGBA write. Check it round-trips with RetroArch's `.srm` from the Gambatte, SameBoy, mGBA and Gearboy cores, clock games (Pokémon Gold / Silver / Crystal) included, and write down what each core does with the clock ([saves.md](guide/saves.md). The block now holds the time in both register sets, since mGBA carries on from the latched ones. Each core's clock comes across; Gambatte drops the stopped and overflow flags, and Gearboy's clock stands still while Gearboy isn't running. Checked with a real Crystal save through each core in RetroArch, 2026-12-12)
+- [x] Save states: Tessera's own format (`TSST` header, then its own snapshot). States don't move between emulators (RetroArch's don't between its own cores either), so say so plainly in the docs rather than promise it (said in [saves.md](guide/saves.md))
 
 **A conversion tool**
 - [x] Import: point Tessera at a RetroArch `saves` folder (or another emulator's) and copy each game's save next to its ROM's name, converting the clock data where the formats differ; never overwrite a newer Tessera save without asking (`tessera import-saves`: the core from its folder or clock file; a newer Tessera save kept unless `--replace-newer`, a replaced one kept as `.sav.bak`; RetroArch's RZIP-compressed saves read)
@@ -382,6 +389,54 @@ ES-DE's.
 **Exit criteria:** an ES-DE ROMs folder (the Retroid's, after renaming to
 ES-DE's names) opens as a library with every game on the right system and
 its BIOS found.
+
+---
+
+## Portable folders (before the NES)
+
+One layout on every device, the server included, so a handheld's SD card
+moves to another handheld, or a desktop, and everything comes with it:
+games, firmware, saves (decided 2026-12-19). It builds on ES-DE's
+layout (above), as handhelds' cards already hold it:
+
+```
+<root>/                  an SD card's root, a desktop drive, a server's share
+  ROMs/<system id>/      ES-DE's names: gb, gbc, psx, nes, snes, megadrive…
+  BIOS/                  any layout inside: flat, per system, merged collections
+  Tessera/               saves/, states/, screenshots/, per-game settings
+```
+
+ES-DE keeps its own data in an `ES-DE` folder the same way, which is why
+it carries over on a card. What belongs to the device (controls, screen,
+shaders, performance) stays on the device; what belongs to the games goes
+in `Tessera/`.
+
+- [ ] Firmware known by its checksum as well as its name and size: a good
+  file found under any name; a known bad copy (the library's
+  `scph5000.bin`) skipped and named in Settings › Folders; duplicates
+  across merged collections don't matter
+- [ ] Saves, states and screenshots in `<root>/Tessera` when it's there,
+  beside the `ROMs` the game came from; Tessera's own storage otherwise.
+  On desktop, `game_data` follows the same rule
+- [ ] Per-game settings (the system's options, palette, shader, cheats) in
+  `Tessera/` too, so they travel with the saves
+- [ ] Paths kept relative to the root, so a card read at
+  `/storage/4A21-0000`, `E:\` or `/media/…` is the same library, with the
+  same play history and favorites
+- [ ] `ROMs` and `roms`, `BIOS` and `bios` alike, as Linux tells them apart
+- [ ] Android: "All files access", as ES-DE and RetroArch use, so the
+  card's root is read as on desktop. The system's folder picker can't
+  grant a volume's root, so without it `ROMs`, `BIOS` and `Tessera` would
+  each need picking. Google Play limits that permission; Tessera ships
+  from GitHub for now, and the picker stays as the fallback
+- [ ] Moving an existing install: saves and states from Tessera's own
+  storage copied into `Tessera/` once, with nothing overwritten
+- [ ] The home server laid out the same: `library/ROMs`, `library/BIOS`
+  (the merged collection), so its share is a card's image
+
+**Exit criteria:** the Retroid's card, moved to another Android handheld
+and to a desktop, shows the same library with the same saves, states and
+firmware found, with no setup beyond the first grant.
 
 ---
 
@@ -421,9 +476,9 @@ Planned 2026-12-11 in three parts, each usable without the next:
 
 **2. Local multiplayer** (several controllers on one device)
 - [x] The core: `System::run_frame_with` takes an `InputState` per player; single-player systems are unchanged (2026-12-16)
-- [ ] `SystemInfo` saying how many a system takes (the NES and SNES 2, with multitaps up to 4; N64 4); single-player systems unchanged
+- [x] `SystemInfo` saying how many a system takes (`players`, its controller ports: the PlayStation 2, the Game Boy 1). The pause menu's Player 2 appears for a system with two, as for a linked pair (2026-12-20)
 - [x] Controllers assigned to two players: the second gets the one the first isn't using, changed from the pause menu, where the keyboard can be theirs too. Each has their own buttons and their controller's input profile (2026-12-16)
-- [ ] The same for more than two players, with the first system that takes them
+- [x] The same for more than two players, with the PlayStation's multitaps: up to eight, each past the first with a Player row in the pause menu and their own controller. `run_frame_with` takes an `Option<InputState>` per player, `None` for a place no one plays, and `players` follows the system's settings (2026-12-20)
 - [x] Two Game Boys linked on one device: two cores side by side over an emulated link cable, each with its own player and save (2026-12-16)
 
 **3. Online play**
@@ -439,7 +494,7 @@ skins and on-screen gamepad pick it up from those.
 
 What the GPU-heavy systems (Xbox 360, PS3, Wii U, PS2, GameCube/Wii,
 Switch, Vita) will take, and the architecture changes Tessera needs first:
-[heavy-systems-research.md](heavy-systems-research.md) (2026-12-10).
+[the heavy-systems research](research/heavy-systems.md) (2026-12-10).
 
 Internal resolution (2026-12-11): 3D systems (N64 and PS1 onward) draw at
 1x to 4x their native resolution, picked per system on its settings page,
@@ -453,24 +508,19 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [x] The ES-DE folder layout (above), apart from the extensions systems share
 - [x] `prototypes/` and the old SDL3 + ash frontend code deleted, with CI's `--exclude` lists for them
 - [ ] The default for aspect correction, with the first system whose pixels aren't square
+- [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
-1. **NES** (6502): proves the multi-system library and settings UX
-2. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
-3. **SNES** and **Genesis** (65C816, 68000 + Z80)
-4. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu)
+1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md). Playable since 2026-12-20: 70 games checked, the recompiler on x86-64 and ARM64, the GPU renderer up to 9×, and 4× at full speed on the Retroid ([its README](systems/psx/README.md))
+2. **NES** (6502): proves the multi-system library and settings UX
+3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
+4. **SNES** and **Genesis** (65C816, 68000 + Z80)
 5. Onward toward Gen 6 and Gen 7 (see README). The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
 
 The **DS** and **3DS** wait for the multiple screens (above).
 
-**Per-system definition of done** (the full checklist, for anyone adding a system: [adding-a-system.md](adding-a-system.md))
-- [ ] Within the performance budgets (above) on desktop and the Retroid
-- [ ] Its saves import from and export to RetroArch's cores for that system (the save tool above)
-- [ ] Its ES-DE folder names in `SYSTEMS`, and its games found in them (the layout above)
-- [ ] Its console and controller icons in `crates/app/systems`, wired in `SYSTEM_ICONS` (lib.rs) and `Theme.system-icon` (tokens.slint)
-- [ ] The `System` trait implemented in full: its info and buttons, settings, memory regions, firmware files and battery saves
-- [ ] Save states and rewind verified deterministic (the `replay` example)
-- [ ] Headless test-ROM suite in CI
-- [ ] Appears correctly in the library, settings, input-mapping UIs and on-screen gamepad on desktop and Android
+**Done, for a system:** everything in [Adding a system](systems/adding-a-system.md),
+its documents included, and within the performance budgets above on desktop
+and the Retroid.
 
 ## After Phase 6
 

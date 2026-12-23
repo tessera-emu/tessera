@@ -115,10 +115,12 @@ export global Theme {
     // A system's short code and maker, by the name the library gives it (the
     // same table as SYSTEMS in library.rs); an unknown system keeps its name.
     public pure function system-code(name: string) -> string {
-        name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA" : name == "NES" ? "NES" : name
+        name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA"
+            : name == "PlayStation" ? "PS1" : name == "NES" ? "NES" : name
     }
     public pure function system-maker(name: string) -> string {
-        name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES" ? "Nintendo" : ""
+        name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES" ? "Nintendo"
+            : name == "PlayStation" ? "Sony" : ""
     }
 
     // One icon per system, in the order of SYSTEMS in library.rs: Tessera
@@ -130,9 +132,17 @@ export global Theme {
     public pure function system-icon(system: string) -> image {
         system == "GB" || system == "Game Boy" ? system-icons[0]
             : system == "GBC" || system == "Game Boy Color" ? system-icons[1]
-            : system == "NES" ? system-icons[2]
+            : system == "PS1" || system == "PlayStation" ? system-icons[2]
+            : system == "NES" ? system-icons[3]
             : @image-url("")
     }
+
+    // A system's icon as a picture, all in `tint`, for a square this large:
+    // the same picture for every place that shows it, where an Image with
+    // `colorize` draws one of its own. For cards, which come by the
+    // screenful. Tessera does the drawing.
+    pure callback drawn-at(icon: image, size: length, tint: color) -> image;
+    drawn-at(icon, size, tint) => { icon }
 
     // The hue of each system (HANDOFF.md), by the short code.
     public pure function system-hue(code: string) -> float {

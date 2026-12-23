@@ -1,6 +1,6 @@
 //! Makes every app icon Tessera ships from `assets/icons/tessera.svg`, for
 //! each release channel: Stable as drawn, Beta with an orange ring, Dev with
-//! a green one (see `docs/releases.md`).
+//! a green one (see `docs/development/releases.md`).
 //!
 //! `cargo run -p tessera-icons` writes them to `assets/icons/<channel>/`;
 //! `cargo run -p tessera-icons -- --check` only says whether the files there
@@ -252,7 +252,7 @@ fn one_color(markup: &str) -> String {
 
 /// A PNG `size` pixels square of a square SVG.
 fn render_svg(svg: &str, size: u32) -> Vec<u8> {
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("the layer SVG parses");
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).expect("the layer SVG parses");
     let mut pixmap = tiny_skia::Pixmap::new(size, size).expect("a nonzero size");
     let scale = size as f32 / tree.size().width();
     resvg::render(
@@ -288,7 +288,7 @@ fn ringed(source: &str, channel: &Channel, px: f32) -> String {
 /// its middle.
 fn render(source: &str, channel: &Channel, size: u32, inner: f32) -> Vec<u8> {
     let svg = ringed(source, channel, inner);
-    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).expect("the icon SVG parses");
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default()).expect("the icon SVG parses");
     let mut pixmap = tiny_skia::Pixmap::new(size, size).expect("a nonzero size");
     let scale = inner / tree.size().width();
     let offset = (size as f32 - inner) / 2.0;

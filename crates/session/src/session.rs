@@ -88,8 +88,10 @@ pub struct Session {
     paths: Paths,
     config: Config,
     partner: Option<Partner>,
-    /// The partner's buttons for the next frame.
-    partner_input: InputState,
+    /// The other players' buttons for the next frame, from the second on:
+    /// the linked partner's, or those at the system's other controllers.
+    /// `None`: no one there.
+    others: Vec<Option<InputState>>,
 
     paused: bool,
     frame_advance: bool,
@@ -139,10 +141,14 @@ impl Session {
         let mut session = Self::with(system, title, files, game_crc, paths, config);
         session.load_battery();
         session.load_cheats();
-        if session.config.general.auto_resume && session.files.state(&session.paths, Slot::Auto).exists() {
+        let left_off = session.files.state(&session.paths, Slot::Auto);
+        if session.config.general.auto_resume && left_off.exists() {
             match session.load_from(Slot::Auto) {
                 Ok(()) => session.notify("Resumed where you left off"),
-                Err(e) => session.notify(format!("Could not resume: {e}")),
+                Err(e) => {
+                    session.notify(format!("Could not resume: {e}"));
+                    keep_unreadable(&left_off);
+                }
             }
         }
         session
@@ -207,7 +213,7 @@ impl Session {
             files,
             paths,
             partner: None,
-            partner_input: InputState::default(),
+            others: Vec::new(),
             paused: false,
             frame_advance: false,
             ff_held: false,
@@ -252,6 +258,8 @@ impl Session {
         if before.is_some_and(|b| b != recording::checksum(self.system())) {
             self.stop_movie();
         }
+        // How many can play: the PlayStation's multitaps.
+        self.info.players = self.system.info().players;
         result
     }
 
@@ -260,9 +268,10 @@ impl Session {
         self.partner.is_some()
     }
 
-    /// The second player's buttons, for the frames to come.
-    pub fn set_partner_input(&mut self, input: InputState) {
-        self.partner_input = input;
+    /// The other players' buttons, from the second on, for the frames to
+    /// come; `None` for a place no one plays.
+    pub fn set_other_inputs(&mut self, inputs: Vec<Option<InputState>>) {
+        self.others = inputs;
     }
 
     /// The `i`th machine of a linked pair, or the one there is.
@@ -286,6 +295,12 @@ impl Session {
         self.system.as_ref()
     }
 
+    /// What the system's frames left for its hardware renderer
+    /// ([`System::hardware_video`]); it changes nothing in the game.
+    pub fn hardware_video(&mut self) -> Option<&mut dyn std::any::Any> {
+        self.system.hardware_video()
+    }
+
     /// Frames emulated so far: the frame rate is how fast this grows.
     pub fn frames_run(&self) -> u64 {
         self.frames_run
@@ -305,6 +320,12 @@ impl Session {
         } else {
             Status::Running
         }
+    }
+
+    /// What the game can't start without and doesn't have, if anything
+    /// ([`System::missing_firmware`]): a session to drop, not to play.
+    pub fn missing_firmware(&self) -> Option<&'static str> {
+        self.system.missing_firmware()
     }
 
     /// Notices raised since the last call.
@@ -407,6 +428,13 @@ impl Session {
         };
         self.run_system(&input);
         self.frames_run += 1;
+        // A PlayStation's frame rate is the standard its GPU is set to,
+        // NTSC or PAL, which the BIOS or the game picks as it starts.
+        let rate = self.system.info().frame_rate;
+        if rate != self.info.frame_rate {
+            log::info!("frame rate now {rate:.4} fps");
+            self.info.frame_rate = rate;
+        }
         let strayed = match &mut self.movie {
             Some(MovieState::Recording { rec, .. }) => {
                 rec.check(self.system.as_ref());
@@ -438,7 +466,7 @@ impl Session {
         self.frames_since_rewind += 1;
         if self.frames_since_rewind >= self.config.emulation.rewind_interval.max(1) {
             self.frames_since_rewind = 0;
-            let mut w = StateWriter::new();
+            let mut w = StateWriter::reusing(self.rewind.take_spare());
             self.system.save_state(&mut w);
             self.rewind.push(w.into_bytes());
         }
@@ -455,7 +483,10 @@ impl Session {
         for (region, offset, bytes) in &self.ram_patches {
             self.system.write_memory(region, *offset, bytes);
         }
-        self.system.run_frame_with(&[*input, self.partner_input]);
+        let mut inputs = Vec::with_capacity(1 + self.others.len());
+        inputs.push(Some(*input));
+        inputs.extend_from_slice(&self.others);
+        self.system.run_frame_with(&inputs);
     }
 
     /// Rewind plays back captured states at the native frame rate.
@@ -537,6 +568,17 @@ impl Session {
         }
         self.rewinding = on;
         self.pacer.reset();
+    }
+
+    /// Put in disc `i` of a game on several discs ([`System::discs`]).
+    pub fn change_disc(&mut self, i: usize) {
+        if self.movie_blocks("change discs") {
+            return;
+        }
+        match self.system.change_disc(i) {
+            Ok(()) => self.notify(format!("{} in", self.system.discs().get(i).map_or("Disc", String::as_str))),
+            Err(e) => self.notify(e),
+        }
     }
 
     pub fn reset(&mut self) {
@@ -985,15 +1027,28 @@ fn carry_on(machine: &mut dyn System, files: &GameFiles, seat: &Seat) -> Result<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("Could not read save file: {e}")),
     }
-    let left = |_| std::fs::read(files.state(&seat.paths, Slot::Auto)).ok();
-    let state = match &seat.state {
-        Some(s) => s.clone(),
-        None => match Some(()).filter(|()| seat.config.general.auto_resume).and_then(left) {
-            Some(file) => storage::unwrap_state(id, &file)?.to_vec(),
-            None => return Ok(()),
-        },
+    let mut resume = |state: &[u8]| machine.load_state(&mut StateReader::new(state)).map_err(|e| e.to_string());
+    if let Some(state) = &seat.state {
+        return resume(state).map_err(|e| format!("Could not resume: {e}"));
+    }
+    let left_off = files.state(&seat.paths, Slot::Auto);
+    let Some(file) = Some(()).filter(|()| seat.config.general.auto_resume).and_then(|()| std::fs::read(&left_off).ok())
+    else {
+        return Ok(());
     };
-    machine.load_state(&mut StateReader::new(&state)).map_err(|e| format!("Could not resume: {e}"))
+    storage::unwrap_state(id, &file).and_then(resume).map_err(|e| {
+        keep_unreadable(&left_off);
+        format!("Could not resume: {e}")
+    })
+}
+
+/// Keep a resume state that couldn't be loaded from being written over when
+/// the game is left: a version of Tessera that reads it could still use it.
+fn keep_unreadable(left_off: &Path) {
+    match storage::set_aside(left_off) {
+        Ok(aside) => log::warn!("kept the state that couldn't be resumed as {}", aside.display()),
+        Err(e) => log::error!("couldn't keep {} aside, so leaving the game writes over it: {e}", left_off.display()),
+    }
 }
 
 /// Write a save if it isn't `last`, which it becomes. True if it did.
@@ -1064,13 +1119,19 @@ pub fn find_bios(bios: &tessera_core::BiosFile, system_id: &str, roots: &[PathBu
 }
 
 /// The firmware folders a session searches: the config's, then Tessera's own,
-/// then a `bios` folder in a game folder, where ES-DE has it beside the
-/// systems'.
+/// then for each game folder a `bios` folder in it, where ES-DE has it beside
+/// the systems', or beside it, as handhelds' cards have `ROMs` and `BIOS`
+/// side by side; or the game folder itself, if it's named so.
 pub fn bios_roots(config: &Config, paths: &Paths) -> Vec<PathBuf> {
     let mut roots = config.paths.bios.clone();
     roots.push(paths.bios.clone());
     let names = ["bios", "BIOS", "Bios"];
-    roots.extend(config.paths.roms.iter().filter_map(|r| names.iter().map(|n| r.join(n)).find(|p| p.is_dir())));
+    let named = |dir: &Path| names.iter().map(|n| dir.join(n)).find(|p| p.is_dir());
+    for r in &config.paths.roms {
+        let is_bios = r.file_name().is_some_and(|n| names.iter().any(|b| n.eq_ignore_ascii_case(b)));
+        let found = [is_bios.then(|| r.clone()), named(r), r.parent().and_then(named)];
+        roots.extend(found.into_iter().flatten().filter(|p| !roots.contains(p)).collect::<Vec<_>>());
+    }
     roots
 }
 

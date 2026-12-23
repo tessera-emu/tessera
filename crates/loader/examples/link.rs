@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 inputs[*who].set(*b, true);
             }
         }
-        system.run_frame_with(&inputs);
+        system.run_frame_with(&inputs.map(Some));
         sound.clear();
         system.drain_audio(&mut sound);
         for (_, path) in pictures.iter().filter(|(at, _)| *at == f) {

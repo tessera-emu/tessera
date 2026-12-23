@@ -41,6 +41,7 @@ mod fonts;
 mod link;
 mod game_pass;
 pub mod gpu;
+mod icons;
 pub mod input;
 pub mod library;
 pub mod save_transfer;
@@ -59,6 +60,7 @@ mod touch;
 pub use audio::NullAudio;
 pub use input::{InputFrame, InputSource, Pad};
 pub use library::{DirFolders, FoundFile, GameFolders};
+pub use tessera_loader::ReadSeek;
 pub use pacing::VsyncSource;
 pub use skin::SkinSource;
 pub use tessera_loader::extensions as game_extensions;
@@ -174,8 +176,11 @@ enum MenuItem {
     /// Join another Game Boy, or while joined, take the cable out.
     Link,
     Unplug,
-    /// What the second player of a linked pair holds.
-    SecondPlayer,
+    /// What a player past the first holds (2 to 8): a linked pair's second,
+    /// or one at the system's other controllers.
+    Player(u8),
+    /// A game on several discs: the disc in the drive, stepped through.
+    Disc,
     Settings,
     TouchControls,
     WindowSize,
@@ -197,7 +202,8 @@ impl MenuItem {
             MenuItem::Recordings => "Recordings",
             MenuItem::Link => "Link cable",
             MenuItem::Unplug => "Unplug the cable",
-            MenuItem::SecondPlayer => "Second player",
+            MenuItem::Player(n) => ["Player 2", "Player 3", "Player 4", "Player 5", "Player 6", "Player 7", "Player 8"][(n.clamp(2, 8) - 2) as usize],
+            MenuItem::Disc => "Disc",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
             MenuItem::WindowSize => "Window size",
@@ -218,7 +224,8 @@ impl MenuItem {
             MenuItem::Cheats => "bolt",
             MenuItem::Recordings => "record",
             MenuItem::Link | MenuItem::Unplug => "link",
-            MenuItem::SecondPlayer => "pad",
+            MenuItem::Player(_) => "pad",
+            MenuItem::Disc => "load",
             MenuItem::Settings => "settings",
             MenuItem::TouchControls => "grid",
             MenuItem::WindowSize
@@ -267,6 +274,9 @@ fn menu_for(
 
 /// Put the pause menu for the skin and the screen in the skin.
 fn set_menu(st: &mut State, ui: &ComponentInstance) {
+    // The selection stays on its item when rows come and go (a multitap's
+    // Player rows), not on its place.
+    let selected = st.menu.get(st.menu_item).copied();
     st.menu = menu_for(
         ui.get_property("slots").is_ok(),
         st.touch_used,
@@ -277,15 +287,37 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
     match at {
         Some(i) if link::is_linked(st) => {
-            st.menu.splice(i..=i, [MenuItem::SecondPlayer, MenuItem::Unplug]);
+            st.menu.splice(i..=i, [MenuItem::Player(2), MenuItem::Unplug]);
         }
         Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
         _ => {}
+    }
+    // A system with more controllers: who plays each, but not while a
+    // recording runs, which keeps only the first player's buttons (and
+    // none while they play).
+    let movie = st.session.as_ref().is_some_and(|s| s.movie().is_some());
+    if link::has_second_port(st) && !movie {
+        let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
+        let at = at.or_else(|| st.menu.iter().position(|&m| m == MenuItem::Reset)).unwrap_or(st.menu.len());
+        let rows = (2..=link::places(st) as u8 + 1).map(MenuItem::Player);
+        st.menu.splice(at..at, rows);
+        if link::others_hold(st) {
+            st.menu.retain(|&m| m != MenuItem::Recordings);
+        }
+    }
+    // A game on several discs can change them, after the state items.
+    if st.session.as_ref().is_some_and(|s| !s.system().discs().is_empty()) {
+        let at = st.menu.iter().position(|&m| m == MenuItem::LoadState).map_or(1, |i| i + 1);
+        st.menu.insert(at, MenuItem::Disc);
     }
     // Borderless needs the skin to bind `no-frame` to it.
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
     }
+    st.menu_item = match selected.and_then(|s| st.menu.iter().position(|&m| m == s)) {
+        Some(i) => i,
+        None => st.menu_item.min(st.menu.len().saturating_sub(1)),
+    };
     let entries: Vec<Value> = st
         .menu
         .iter()
@@ -307,7 +339,11 @@ fn menu_detail(st: &State, ui: &ComponentInstance, item: MenuItem) -> String {
             n => format!("{n} on"),
         },
         MenuItem::Recordings => recordings::menu_detail(st),
-        MenuItem::SecondPlayer => link::held_name(st),
+        MenuItem::Player(n) => link::held_name(st, n as usize - 2),
+        MenuItem::Disc => st.session.as_ref().map_or_else(String::new, |s| {
+            let discs = s.system().discs();
+            format!("{} of {}", s.system().current_disc() + 1, discs.len())
+        }),
         MenuItem::Fullscreen => on_off(st.config.window.fullscreen),
         MenuItem::Borderless => on_off(st.config.window.borderless),
         MenuItem::WindowSize => {
@@ -419,7 +455,9 @@ struct State {
     /// When each game was last played, and favorites.
     played: Played,
     /// When the FPS counter last measured, and the frame count then.
-    fps_since: Option<(Instant, u64)>,
+    /// When the counter last updated, with the frames run and the game's
+    /// pictures shown then.
+    fps_since: Option<(Instant, u64, Option<u64>)>,
     /// What the FPS counter gathers between updates.
     stats: stats::Stats,
     /// The time since the frame before and the display's rate, from the
@@ -436,6 +474,8 @@ struct State {
     touch_laid_out_for: Option<[f32; 6]>,
     /// How the controls looked when last sent to the skin.
     touch_looks: Vec<touch::Pressed>,
+    /// The fingers on the gamepad, and the stick each has.
+    touch_fingers: touch::Fingers,
     /// The hotkeys held on the gamepad (rewind, fast-forward).
     touch_hotkeys: Vec<Action>,
     /// The screen has been touched this run: the pause menu offers to
@@ -559,6 +599,11 @@ struct State {
     /// The systems screen: the focused system and the maker tab.
     system_item: usize,
     maker: usize,
+    /// How many systems and maker tabs the systems screen shows. Counting
+    /// them goes through the whole library, which input, running every few
+    /// milliseconds, mustn't.
+    system_count: usize,
+    maker_count: usize,
     /// The skin's taps on the systems screen.
     system_opened: Option<usize>,
     maker_clicked: Option<usize>,
@@ -583,6 +628,8 @@ struct State {
     typing: Option<Typing>,
     /// The TV home: the game in focus in its row.
     tv_item: usize,
+    /// How many games the TV home shows.
+    tv_count: usize,
     /// The pause menu, for this skin.
     menu: Vec<MenuItem>,
     /// The selected pause-menu item.
@@ -784,6 +831,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         touch_controls: Vec::new(),
         touch_laid_out_for: None,
         touch_looks: Vec::new(),
+        touch_fingers: touch::Fingers::default(),
         touch_hotkeys: Vec::new(),
         touch_used: false,
         arranging: false,
@@ -844,6 +892,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         selected: 0,
         system_item: 0,
         maker: 0,
+        system_count: 0,
+        maker_count: 0,
         system_opened: None,
         maker_clicked: None,
         all_games_clicked: false,
@@ -857,6 +907,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         search_from: Screen::Systems,
         typing: None,
         tv_item: 0,
+        tv_count: 0,
         menu,
         menu_item: 0,
         slot_action: None,
@@ -1008,6 +1059,7 @@ fn select_last_played(st: &mut State, ui: &ComponentInstance) {
 /// (touch and mouse); the load check has already reported a skin without
 /// them.
 fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
+    icons::wire(ui);
     let st = state.clone();
     let _ = ui.set_callback("tile-clicked", move |args| {
         if let Some(Value::Number(i)) = args.first() {
@@ -1491,7 +1543,7 @@ const BUTTON_NAMES: [(ButtonNames, &str, &str, &str); 4] = [
 
 /// The release channel this build is for: `"stable"` or `"beta"` for a
 /// release, `"dev"` for every other build (`TESSERA_CHANNEL` when it was
-/// built; see docs/releases.md).
+/// built; see docs/development/releases.md).
 pub const CHANNEL: &str = env!("TESSERA_CHANNEL");
 
 /// The app id of this build's channel: what Linux desktops match windows,
@@ -1891,7 +1943,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     if st.hold_until_release {
         st.hold_until_release = !frame.codes.is_empty();
         pad = InputState::default();
-        st.link.input = InputState::default();
+        st.link.others.iter_mut().for_each(|o| o.input = InputState::default());
     }
 
     let mut open = st.clicked.take();
@@ -2257,6 +2309,7 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
     skin::set_if_changed(ui, "touch-opacity", Value::Number(opacity.into()));
     let Some(session) = st.session.as_ref().filter(|_| shown) else {
         st.drag = None;
+        st.touch_fingers = touch::Fingers::default();
         return touch::Touched::default();
     };
 
@@ -2294,15 +2347,17 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
             );
         }
         st.touch_laid_out_for = Some(key);
+        st.touch_fingers = touch::Fingers::default();
     }
 
-    let fingers: Vec<(f32, f32)> = frame
+    let fingers: Vec<(u64, f32, f32)> = frame
         .touches
         .iter()
-        .map(|&(x, y)| (x / sf, y / sf))
+        .map(|&(id, x, y)| (id, x / sf, y / sf))
         .collect();
     let mut touched = if st.arranging {
-        relaid |= drag_control(st, &fingers, frame.touch_began, screen);
+        let at: Vec<(f32, f32)> = fingers.iter().map(|&(_, x, y)| (x, y)).collect();
+        relaid |= drag_control(st, &at, frame.touch_began, screen);
         let mut looks = vec![touch::Pressed::default(); st.touch_controls.len()];
         if let Some((i, _)) = st.drag {
             looks[i].on = true;
@@ -2312,7 +2367,7 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
             ..Default::default()
         }
     } else {
-        touch::press(&st.touch_controls, &fingers)
+        touch::press(&st.touch_controls, &fingers, &mut st.touch_fingers)
     };
     if relaid || touched.looks != st.touch_looks {
         let controls: Vec<Value> = st
@@ -2444,11 +2499,18 @@ fn merge(a: InputState, b: InputState) -> InputState {
     let mut out = a;
     for button in [
         Up, Down, Left, Right, South, East, West, North, L1, R1, L2, R2, L3, R3, Start, Select,
-        Home,
+        Home, Analog,
     ] {
         if b.is_pressed(button) {
             out.set(button, true);
         }
+    }
+    // A stick pushed on the screen, over a controller's left alone.
+    if b.left_stick != (0.0, 0.0) {
+        out.left_stick = b.left_stick;
+    }
+    if b.right_stick != (0.0, 0.0) {
+        out.right_stick = b.right_stick;
     }
     out
 }
@@ -2658,6 +2720,9 @@ fn system_cards(st: &State) -> Vec<SystemCard> {
 /// Put the systems screen's state in the skin.
 fn show_systems(st: &mut State, ui: &ComponentInstance) {
     let cards = system_cards(st);
+    let makers = maker_tabs(st);
+    st.system_count = cards.len();
+    st.maker_count = makers.len();
     st.system_item = st.system_item.min(cards.len().saturating_sub(1));
     let pictures = st.pictures.get_or_insert_with(|| load_pictures(&st.paths));
     let values: Vec<Value> = cards
@@ -2688,13 +2753,13 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
         .collect();
     skin::set(ui, "system-cards", skin::model(values));
     skin::set(ui, "system-item", Value::Number(st.system_item as f64));
-    skin::set(ui, "makers", skin::strings(&maker_tabs(st)));
+    skin::set(ui, "makers", skin::strings(&makers));
     skin::set(ui, "maker", Value::Number(st.maker as f64));
 }
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 4] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -2704,6 +2769,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
         "gbc",
         include_bytes!("../systems/consoles/gbc.svg"),
         include_bytes!("../systems/controllers/gbc.svg"),
+    ),
+    (
+        "psx",
+        include_bytes!("../systems/consoles/psx.svg"),
+        include_bytes!("../systems/controllers/psx.svg"),
     ),
     (
         "nes",
@@ -2716,6 +2786,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
 /// order. A skin in a folder can bring its own as `systems/<folder>.svg`;
 /// a system with neither is an empty image (the skin shows its code).
 fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
+    thread_local! {
+        /// The built-in ones loaded so far, by their SVG's address: the same
+        /// image each time, so `icons::drawn` draws it once.
+        static BUILT_IN: RefCell<HashMap<*const u8, slint::Image>> = RefCell::default();
+    }
     let own = match skin {
         SkinSource::File(path) if path.ends_with("skin.slint") => {
             path.parent().map(|d| d.join("systems"))
@@ -2734,7 +2809,14 @@ fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
                     tessera_session::SystemIcons::Consoles => console,
                     tessera_session::SystemIcons::Controllers => pad,
                 };
-                slint::Image::load_from_svg_data(svg).ok()
+                BUILT_IN.with_borrow_mut(|loaded| {
+                    if let Some(icon) = loaded.get(&svg.as_ptr()) {
+                        return Some(icon.clone());
+                    }
+                    let icon = slint::Image::load_from_svg_data(svg).ok()?;
+                    loaded.insert(svg.as_ptr(), icon.clone());
+                    Some(icon)
+                })
             };
             Value::Image(own.or_else(built_in).unwrap_or_default())
         })
@@ -3323,6 +3405,7 @@ fn recent_entries(st: &State) -> Vec<usize> {
 /// Put the TV home's state in the skin.
 fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
     let recent = recent_entries(st);
+    st.tv_count = recent.len();
     st.tv_item = st.tv_item.min(recent.len().saturating_sub(1));
     // Played times are in milliseconds.
     let now = SystemTime::now()
@@ -3536,7 +3619,6 @@ fn tv_home_input(
         }
         _ => {}
     }
-    let count = recent_entries(st).len();
     let mut moved = false;
     for a in actions {
         match tv_bar(st, ui, a, false) {
@@ -3548,7 +3630,7 @@ fn tv_home_input(
             // The row is the home's only content: Up goes to the bar.
             NavAction::Up => set_nav_row(st, ui, ROW_BAR),
             NavAction::Left => st.tv_item = st.tv_item.saturating_sub(1),
-            NavAction::Right => st.tv_item = (st.tv_item + 1).min(count.saturating_sub(1)),
+            NavAction::Right => st.tv_item = (st.tv_item + 1).min(st.tv_count.saturating_sub(1)),
             NavAction::Accept => {
                 if let Some(&i) = recent_entries(st).get(st.tv_item) {
                     let entry = st.entries[i].clone();
@@ -3584,8 +3666,8 @@ fn systems_input(
 ) {
     poll_library(st, ui, now);
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
-    let count = system_cards(st).len();
     let mut changed = false;
+    let mut moved = false;
     if let Some(i) = st.system_opened.take() {
         open_system(st, ui, i);
         return;
@@ -3618,7 +3700,7 @@ fn systems_input(
     if players::switch_asked(st, ui, select) || tv_tab_clicked(st, ui) {
         return;
     }
-    let tabs = maker_tabs(st).len().max(1);
+    let tabs = st.maker_count.max(1);
     if lt {
         st.maker = (st.maker + tabs - 1) % tabs;
         st.system_item = 0;
@@ -3648,11 +3730,17 @@ fn systems_input(
             // The systems are a row under the makers: Up goes to them.
             NavAction::Up => set_nav_row(st, ui, ROW_TABS),
             NavAction::Down => continue,
-            NavAction::Left => st.system_item = st.system_item.saturating_sub(1),
-            NavAction::Right => {
-                st.system_item = (st.system_item + 1).min(count.saturating_sub(1))
+            NavAction::Left => {
+                st.system_item = st.system_item.saturating_sub(1);
+                moved = true;
+                continue;
             }
-            NavAction::Accept if count > 0 => {
+            NavAction::Right => {
+                st.system_item = (st.system_item + 1).min(st.system_count.saturating_sub(1));
+                moved = true;
+                continue;
+            }
+            NavAction::Accept if st.system_count > 0 => {
                 open_system(st, ui, st.system_item);
                 return;
             }
@@ -3679,6 +3767,9 @@ fn systems_input(
     }
     if changed {
         show_systems(st, ui);
+    } else if moved {
+        // The same systems, another one picked.
+        skin::set(ui, "system-item", Value::Number(st.system_item as f64));
     }
 }
 
@@ -3756,14 +3847,16 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
     };
     skin::set_if_changed(ui, "fast-forward", Value::Bool(s.fast_forwarding()));
     let frames = s.frames_run();
+    let pictures = s.system().game_frames();
     match st.fps_since {
-        Some((t0, f0)) if now.duration_since(t0) >= FPS_INTERVAL => {
+        Some((t0, f0, p0)) if now.duration_since(t0) >= FPS_INTERVAL => {
             let secs = now.duration_since(t0).as_secs_f64();
             let info = s.info();
             let fb = s.framebuffer();
             let rate = st.audio.sample_rate().max(1);
             let facts = stats::Facts {
                 fps: frames.saturating_sub(f0) as f64 / secs,
+                game_fps: pictures.zip(p0).map(|(p, p0)| p.saturating_sub(p0) as f64 / secs),
                 native: info.frame_rate,
                 fast_forward: s.fast_forwarding(),
                 rewinding: s.rewinding(),
@@ -3784,12 +3877,12 @@ fn update_stats(st: &mut State, ui: &ComponentInstance, now: Instant) {
                 .map(|(label, value)| skin::stat_line(label, value))
                 .collect();
             skin::set(ui, "stats-detail", skin::model(lines));
-            st.fps_since = Some((now, frames));
+            st.fps_since = Some((now, frames, pictures));
         }
         Some(_) => {}
         None => {
             st.stats.reset();
-            st.fps_since = Some((now, frames));
+            st.fps_since = Some((now, frames, pictures));
         }
     }
 }
@@ -3919,8 +4012,13 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
             NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Picture => {
                 step_picture(st, ui, a == NavAction::Right)
             }
-            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::SecondPlayer => {
-                link::step_held(st, a == NavAction::Right);
+            NavAction::Left | NavAction::Right if st.menu[st.menu_item] == MenuItem::Disc => {
+                step_disc(st, ui, a == NavAction::Right)
+            }
+            NavAction::Left | NavAction::Right if matches!(st.menu[st.menu_item], MenuItem::Player(_)) => {
+                if let MenuItem::Player(n) = st.menu[st.menu_item] {
+                    link::step_held(st, n as usize - 2, a == NavAction::Right);
+                }
                 set_menu(st, ui);
             }
             NavAction::Back | NavAction::Menu => resume = true,
@@ -3934,8 +4032,8 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                     link::unplug(st, ui);
                     return;
                 }
-                MenuItem::SecondPlayer => {
-                    link::step_held(st, true);
+                MenuItem::Player(n) => {
+                    link::step_held(st, n as usize - 2, true);
                     set_menu(st, ui);
                 }
                 MenuItem::SaveState => {
@@ -3968,6 +4066,7 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                 }
                 MenuItem::WindowSize => step_window_size(st, ui, true),
                 MenuItem::Picture => step_picture(st, ui, true),
+                MenuItem::Disc => step_disc(st, ui, true),
                 MenuItem::Fullscreen => {
                     toggle_fullscreen(st, ui);
                     set_menu(st, ui);
@@ -4032,7 +4131,7 @@ fn window_sizes(st: &State, ui: &ComponentInstance) -> Vec<(u32, u32)> {
         return Vec::new();
     };
     let fb = s.framebuffer();
-    let width = (fb.width as f32 * s.info().pixel_aspect).round() as u32;
+    let width = (fb.width as f32 * s.system().pixel_aspect()).round() as u32;
     let monitor = st.window.as_ref().and_then(|w| w.monitor_size(ui.window()));
     window_presets((width, fb.height), monitor, st.config.window.borderless)
 }
@@ -4051,6 +4150,19 @@ fn window_scale(st: &State, ui: &ComponentInstance) -> Option<u32> {
 }
 
 /// The pause menu's Picture: step the scaling, as Settings › Video does.
+/// The next disc in (or the one before), wrapping around: the lid opens,
+/// and closes on it a second into the game.
+fn step_disc(st: &mut State, ui: &ComponentInstance, forward: bool) {
+    if let Some(s) = st.session.as_mut() {
+        let n = s.system().discs().len();
+        if n > 1 {
+            let i = (s.system().current_disc() + if forward { 1 } else { n - 1 }) % n;
+            s.change_disc(i);
+            set_menu(st, ui);
+        }
+    }
+}
+
 fn step_picture(st: &mut State, ui: &ComponentInstance, forward: bool) {
     if let Some(entry) = settings::by_key("scaling") {
         change_setting(st, ui, entry, forward);
@@ -4449,7 +4561,7 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
     // system.
     let whose = |own: bool| {
         if own {
-            " Set for this game; X goes back to the setting for all games."
+            " Set for this game; X or Delete goes back to the setting for all games."
         } else if st.settings_for_game {
             " As for all games until you change it."
         } else {
@@ -4860,7 +4972,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         if confirm {
             format!("{full}. Press X again to remove it.")
         } else {
-            format!("{full}. X removes it ({what} stay where they are).")
+            format!("{full}. X or Delete removes it ({what} stay where they are).")
         }
     };
     match row {
@@ -4887,7 +4999,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::AddGames => (
             "Add a game folder".into(),
             String::new(),
-            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios.".into(),
+            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios, or in a BIOS folder picked here.".into(),
         ),
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
@@ -4948,7 +5060,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 format!("{}. Quit the game to move them.", dir.display())
             } else if st.config.paths.game_data.is_some() {
                 format!(
-                    "{}. A picks another folder and moves them there; X moves them back to the usual folder.",
+                    "{}. A picks another folder and moves them there; X or Delete moves them back to the usual folder.",
                     dir.display()
                 )
             } else {
@@ -4978,7 +5090,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::ExportCore => (
             "RetroArch core".into(),
             st.export_core.into(),
-            "The core Export writes saves for. Each keeps a game's clock its own way, so pick the one you play with.".into(),
+            "The core Export writes saves for. Game Boy cores each keep a game's clock their own way, so pick the one you play with.".into(),
         ),
         FolderRow::ExportSaves => {
             let core = st.export_core;
@@ -5559,11 +5671,15 @@ fn bind_row_shown(st: &State, page: &BindPage, i: usize, now: Instant) -> (Strin
                      button the controller's, and the other stays. X or Delete puts back the \
                      default. For {system} games, in the {profile} profile."
                 ),
-                None => format!(
-                    "{} Press A, then the buttons to use, or two together for a combo. X puts \
-                     back the default.",
-                    bindings::hotkey_help(row.action)
-                ),
+                None => {
+                    let taken = bindings::taken_note(&st.config, row.action);
+                    format!(
+                        "{}{}{taken} Press A, then the buttons to use, or two together for a \
+                         combo. X puts back the default.",
+                        bindings::hotkey_help(row.action),
+                        if taken.is_empty() { "" } else { " " },
+                    )
+                }
             };
             (value, false, help)
         }
@@ -5696,7 +5812,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     let (other, other_kinds, other_chips, other_start, other_count) =
         other_column(st).unwrap_or_default();
     let other = fold_kinds(other, &other_kinds, &[], other_chips);
-    skin::set(ui, "settings-other-rows", skin::model(other));
+    skin::set_rows(ui, "settings-other-rows", other);
     skin::set(
         ui,
         "settings-other-bind-start",
@@ -5715,11 +5831,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     // The pause menu's own pages aren't the settings': no tab is theirs.
     let page = if from_pause_menu(st) { -1.0 } else { st.settings_page as f64 };
     skin::set(ui, "settings-page", Value::Number(page));
-    skin::set(
-        ui,
-        "settings-rows",
-        Value::Model(ModelRc::new(VecModel::from(rows))),
-    );
+    skin::set_rows(ui, "settings-rows", rows);
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
     skin::set(ui, "settings-help", Value::String(help.into()));
     skin::set(ui, "settings-preview", Value::Bool(previewing_shader(st)));
@@ -6257,10 +6369,13 @@ fn settings_input(
             }
             SettingsEvent::Back => {
                 st.screen = st.settings_from;
-                // The library may have changed on the Folders page.
+                // The library may have changed on the Folders page, and the
+                // pause menu's rows with a system's settings (its Player
+                // rows follow the PlayStation's multitaps).
                 match st.screen {
                     Screen::TvHome => show_tv_home_screen(st, ui),
                     Screen::Systems => show_systems_screen(st, ui),
+                    Screen::Paused => set_menu(st, ui),
                     _ => {}
                 }
                 return;
@@ -6542,10 +6657,13 @@ fn bindings_changed(st: &mut State) {
 fn rebuild_mapper(st: &mut State) {
     let (bindings, profile) = match &st.session {
         Some(s) => {
-            let id = s.info().id;
-            let profile = st.config.profile_for(id, &st.controllers);
+            let info = s.info();
+            let profile = st.config.profile_for(info.id, &st.controllers);
             (
-                st.config.bindings_in(id, profile),
+                tessera_session::game_buttons_first(
+                    st.config.bindings_in(info.id, profile),
+                    info.buttons,
+                ),
                 profile.map(str::to_string),
             )
         }
@@ -6827,7 +6945,7 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
                 e.in_color(),
                 thumb,
                 &monogram(&e.title),
-                "",
+                e.region(),
                 st.played.is_favorite(&stem),
                 &played_when(st.played.last_played(&stem), now, short),
             )
@@ -6926,41 +7044,55 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
         |n| n.to_string_lossy().into_owned(),
     );
     let from = link::GameFrom::File(path.to_path_buf());
-    start_game(st, ui, link::Game { title: name.clone(), name, system: String::new(), from });
+    start_game(st, ui, link::Game { title: String::new(), name, system: String::new(), from });
 }
 
-/// Start a game (its system "" if unknown) in place of any running.
-fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
-    let data = game.from.read(st);
-    let link::Game { name, title, system, .. } = &game;
-    let (name, title, system) = (name.as_str(), title.as_str(), system.as_str());
-    let loaded = match data.and_then(|d| Ok(tessera_loader::load(name, d)?)) {
+/// Start a game (its title and system "" if unknown) in place of any
+/// running.
+fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
+    let name = game.name.clone();
+    let name = name.as_str();
+    // A disc is read in pieces, never whole.
+    let loaded = if tessera_loader::disc::is_disc(name) {
+        game.from.load_disc(st, name)
+    } else {
+        game.from.read(st).and_then(|d| Ok(tessera_loader::load(name, d)?))
+    };
+    let loaded = match loaded {
         Ok(l) => l,
         Err(e) => {
             log::error!("could not start {name}: {e:#}");
+            let title = if game.title.is_empty() { name } else { &game.title };
             toast(st, format!("Could not start {title}"));
             return;
         }
     };
-    players::count_time(st, false);
-    // Named as its saves are: after the game inside its zip, if any.
-    st.played
-        .started(&tessera_session::storage::GameFiles::new(&loaded.file.name).stem);
+    // The library's name for the game; a file opened on its own gets the
+    // one it would have there.
+    if game.title.is_empty() {
+        game.title = library::file_title(&loaded.file.name).unwrap_or_else(|| loaded.title.clone());
+    }
+    let link::Game { title, system, .. } = &game;
+    let stem = tessera_session::storage::GameFiles::new(&loaded.file.name).stem;
     let session = Session::new(loaded, st.paths.clone(), st.config.clone());
+    // Not started, rather than a black screen: Folders says where firmware
+    // goes. Nothing of the session is kept.
+    if let Some(what) = session.missing_firmware() {
+        log::warn!("not starting {name}: it needs {what}");
+        toast(st, format!("{title} needs {what} (see Folders in Settings)"));
+        return;
+    }
+    players::count_time(st, false);
+    link::forget_others(st);
+    // Named as its saves are: after the game inside its zip, if any.
+    st.played.started(&stem);
     log::info!(
         "playing {:?} on {} @ {:.4} fps",
         session.title(),
         session.info().name,
         session.info().frame_rate
     );
-    // The library's name for the game; a file opened on its own has none,
-    // so the name inside the game.
-    st.game_title = if title.is_empty() {
-        session.title()
-    } else {
-        title
-    }
-    .to_string();
+    st.game_title = title.clone();
     skin::set(
         ui,
         "game-title",
@@ -6995,6 +7127,7 @@ fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
 /// Before Slint draws a frame: run the game up to now and draw its picture.
 fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     sync_shader(st, pass);
+    let others = link::other_inputs(st, st.screen == Screen::Playing);
     let Some(session) = st.session.as_mut() else {
         return;
     };
@@ -7008,7 +7141,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         // sees it.
         st.audio_fill.record(&mut st.audio, latency, primed);
     }
-    session.set_partner_input(if st.screen == Screen::Playing { st.link.input } else { InputState::default() });
+    session.set_other_inputs(others);
     let new_frame = session.update(tick.elapsed, &st.pad, &mut st.audio);
     st.clock.record(new_frame);
 
@@ -7018,15 +7151,22 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     if std::mem::take(&mut st.skin_needs_picture) {
         pass.new_picture();
     }
+    // A system drawing on the GPU (its setting) leaves its picture there.
+    let id = session.info().id;
+    let hw = pass.hardware(id, session.hardware_video());
     if let Some(p) = pass.draw(
         session.framebuffer(),
+        hw.as_ref(),
         (size.width, size.height),
         st.crt,
         st.config.video.scaling,
+        // Without aspect correction, only the console's own pixel shape
+        // goes: a picture whose shape is set by its size (the
+        // PlayStation's 4:3) keeps it.
         if st.config.video.aspect_correction {
-            session.info().pixel_aspect
+            session.system().pixel_aspect()
         } else {
-            1.0
+            session.system().pixel_aspect() / session.info().pixel_aspect
         },
     ) {
         st.stats.picture(p.w, p.h);

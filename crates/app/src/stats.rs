@@ -59,6 +59,9 @@ impl Stats {
 /// What the counter knows about the game and the app, for the panel.
 pub struct Facts {
     pub fps: f64,
+    /// New pictures a second the game itself shows, where it can be less
+    /// than the frame rate (a PlayStation game drawing at 30).
+    pub game_fps: Option<f64>,
     /// The system's own frame rate.
     pub native: f64,
     pub fast_forward: bool,
@@ -100,7 +103,11 @@ pub fn show(stats: &mut Stats, f: &Facts, advanced: bool) -> Shown {
     }
     let ratio = f.fps / f.native;
     let speed = if f.fast_forward { times(ratio) } else { String::new() };
-    let mut shown = Shown { fps: format!("{:.1} fps", f.fps), speed, lines: Vec::new() };
+    let fps = match f.game_fps {
+        Some(g) => format!("{:.1} fps · game {g:.0}", f.fps),
+        None => format!("{:.1} fps", f.fps),
+    };
+    let mut shown = Shown { fps, speed, lines: Vec::new() };
     if !advanced {
         return shown;
     }
@@ -114,6 +121,9 @@ pub fn show(stats: &mut Stats, f: &Facts, advanced: bool) -> Shown {
         format!("{percent:.0}% of full speed, {:.2} fps: falling behind", f.native)
     };
     lines.push(("Speed".into(), speed));
+    if let Some(g) = f.game_fps {
+        lines.push(("Game".into(), format!("{g:.1} new pictures a second")));
+    }
     if let Some((avg, max)) = work {
         lines.push((
             "Frame time".into(),
@@ -177,6 +187,7 @@ mod tests {
     fn facts(fps: f64) -> Facts {
         Facts {
             fps,
+            game_fps: None,
             native: 59.7275,
             fast_forward: false,
             rewinding: false,
@@ -193,6 +204,15 @@ mod tests {
         let s = show(&mut Stats::default(), &facts(59.7275), false);
         assert_eq!(s.one_line(), "59.7 fps");
         assert!(s.lines.is_empty());
+    }
+
+    #[test]
+    fn a_game_drawing_slower_than_the_console_says_so() {
+        let mut f = facts(59.3);
+        f.game_fps = Some(23.4);
+        assert_eq!(show(&mut Stats::default(), &f, false).one_line(), "59.3 fps · game 23");
+        let s = show(&mut Stats::default(), &f, true);
+        assert!(s.lines.iter().any(|(l, v)| l == "Game" && v == "23.4 new pictures a second"));
     }
 
     #[test]

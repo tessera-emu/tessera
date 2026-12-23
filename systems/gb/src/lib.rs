@@ -545,6 +545,7 @@ impl System for GameBoy {
             audio_sample_rate: AUDIO_RATE,
             pixel_aspect: 1.0,
             buttons: BUTTONS,
+            players: 1,
         }
     }
 
@@ -1286,7 +1287,7 @@ mod tests {
     }
 
     /// The real boot ROMs, where there are any, leave what starting without
-    /// one does (docs/gb-test-roms.md says where they go).
+    /// one does (docs/systems/gb/test-roms.md says where they go).
     #[test]
     fn real_boot_roms_hand_off_as_the_built_in_start_does() {
         let dir = std::env::var("TESSERA_GB_BOOT_ROMS").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../test-roms/gb/boot").into());

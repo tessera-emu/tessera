@@ -1,6 +1,6 @@
 //! Skins: the whole UI is a `.slint` file compiled at runtime. A skin must
 //! export a component named `App` with the properties and callbacks of the
-//! skin contract ([`CONTRACT`], documented in `docs/skins.md`). A skin that
+//! skin contract ([`CONTRACT`], documented in `docs/guide/skins.md`). A skin that
 //! breaks the contract still loads: what's missing or mistyped is reported,
 //! and the parts of the UI that depend on it don't work.
 
@@ -84,7 +84,7 @@ const MODEL: Kind = Kind::Property(ValueType::Model);
 const IMAGE: Kind = Kind::Property(ValueType::Image);
 const BOOL: Kind = Kind::Property(ValueType::Bool);
 
-/// Skin contract v1. `docs/skins.md` describes each name.
+/// Skin contract v1. `docs/guide/skins.md` describes each name.
 pub const CONTRACT: &[Item] = &[
     req("skin-contract", NUMBER),
     req("screen", NUMBER),
@@ -286,7 +286,7 @@ fn log_report(report: &Report) -> Option<String> {
     }
     if !report.wrong_kind.is_empty() {
         log::warn!(
-            "skin: wrong type for contract names (see docs/skins.md): {}",
+            "skin: wrong type for contract names (see docs/guide/skins.md): {}",
             report.wrong_kind.join(", ")
         );
     }
@@ -417,6 +417,39 @@ pub fn toast(text: &str, icon: &str) -> Value {
 /// A list of struct values as a skin model.
 pub fn model(items: Vec<Value>) -> Value {
     Value::Model(ModelRc::new(VecModel::from(items)))
+}
+
+/// Set a list the skin shows, changing only the rows that differ while it's
+/// as long as before: for every row of a new list, the skin makes the row
+/// anew.
+pub fn set_rows(ui: &ComponentInstance, name: &str, rows: Vec<Value>) {
+    if let Ok(Value::Model(shown)) = ui.get_property(name)
+        && shown.row_count() == rows.len()
+        && !rows.is_empty()
+    {
+        for (i, row) in rows.into_iter().enumerate() {
+            if !shown.row_data(i).is_some_and(|old| same(&old, &row)) {
+                shown.set_row_data(i, row);
+            }
+        }
+    } else {
+        set(ui, name, model(rows));
+    }
+}
+
+/// Whether two values are the same to look at. (Two lists are equal to
+/// Slint only when they're one and the same.)
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Model(a), Value::Model(b)) => {
+            a.row_count() == b.row_count() && a.iter().zip(b.iter()).all(|(a, b)| same(&a, &b))
+        }
+        (Value::Struct(a), Value::Struct(b)) => {
+            a.iter().count() == b.iter().count()
+                && a.iter().all(|(name, a)| b.get_field(name).is_some_and(|b| same(a, b)))
+        }
+        _ => a == b,
+    }
 }
 
 /// A `SettingRow` for the skin's `settings-rows`: `steps` when Left and
@@ -657,7 +690,7 @@ pub fn create(
     {
         anyhow::bail!(
             "the skin was written for skin contract v{}; this Tessera needs v{CONTRACT_VERSION} \
-             (see docs/skins.md)",
+             (see docs/guide/skins.md)",
             v as i32
         );
     }
@@ -727,6 +760,8 @@ pub fn get_number(ui: &ComponentInstance, name: &str) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+    use slint::ComponentHandle;
 
     #[test]
     fn skins_get_the_built_in_tokens_unless_they_have_their_own() {
@@ -1044,5 +1079,84 @@ mod tests {
             export component App inherits Window { in property <[Game]> games; }"#,
         );
         assert!(!game_struct_matches(&other.create().unwrap()));
+    }
+
+    /// A list that notes which of its rows are asked for.
+    struct Watched {
+        rows: Vec<Value>,
+        asked: Rc<RefCell<HashSet<usize>>>,
+    }
+
+    impl Model for Watched {
+        type Data = Value;
+        fn row_count(&self) -> usize {
+            self.rows.len()
+        }
+        fn row_data(&self, row: usize) -> Option<Value> {
+            self.asked.borrow_mut().insert(row);
+            self.rows.get(row).cloned()
+        }
+        fn model_tracker(&self) -> &dyn slint::ModelTracker {
+            &()
+        }
+    }
+
+    /// Let the skin lay itself out and run what follows from changes.
+    fn settle(ui: &ComponentInstance) {
+        for x in 0..4 {
+            slint::platform::update_timers_and_animations();
+            ui.window().dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(900.0 + x as f32, 600.0),
+            });
+        }
+    }
+
+    #[test]
+    fn a_large_library_makes_only_the_rows_on_screen() {
+        i_slint_backend_testing::init_no_event_loop();
+        for (skin, source) in [("default", BUILT_IN.to_string()), ("library", library_source())] {
+            for view in [0, 1] {
+                let ui = compile(&source).create().unwrap();
+                ui.window().set_size(slint::PhysicalSize::new(1920, 1080));
+                let asked = Rc::new(RefCell::new(HashSet::new()));
+                let rows = (0..3000)
+                    .map(|i| game(&format!("Game {i}"), "Game Boy", false, Image::default(), "G", "", false, ""))
+                    .collect();
+                set(&ui, "library-view", Value::Number(view as f64));
+                set(&ui, "games", Value::Model(ModelRc::new(Watched { rows, asked: asked.clone() })));
+                ui.show().unwrap();
+                settle(&ui);
+                // From the top, then a letter jump: what's on screen, the
+                // selected game with it, and never the rest.
+                for at in [0, 2000] {
+                    asked.borrow_mut().clear();
+                    set(&ui, "selected", Value::Number(at as f64));
+                    settle(&ui);
+                    let asked = asked.borrow();
+                    let what = format!("{skin}, view {view}, at {at}: {} games", asked.len());
+                    assert!(asked.len() <= 60, "{what}");
+                    assert!(at == 0 || asked.contains(&at), "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn set_rows_changes_only_the_rows_that_differ() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = compile(BUILT_IN).create().unwrap();
+        let row = |value: &str| with_kind(setting_row("Row", value, true), "choice", &["a".into(), "b".into()], Vec::new());
+        let shown = || match ui.get_property("settings-rows").unwrap() {
+            Value::Model(m) => m,
+            _ => unreachable!(),
+        };
+        set_rows(&ui, "settings-rows", vec![row("a"), row("a")]);
+        let first = shown();
+        set_rows(&ui, "settings-rows", vec![row("a"), row("b")]);
+        // The same list, its second row changed.
+        assert!(first == shown());
+        assert!(same(&first.row_data(0).unwrap(), &row("a")) && same(&first.row_data(1).unwrap(), &row("b")));
+        set_rows(&ui, "settings-rows", vec![row("a")]);
+        assert!(first != shown() && shown().row_count() == 1);
     }
 }

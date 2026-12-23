@@ -195,6 +195,7 @@ impl System for Nes {
             audio_sample_rate: AUDIO_RATE,
             pixel_aspect: 8.0 / 7.0,
             buttons: BUTTONS,
+            players: 1,
         }
     }
 

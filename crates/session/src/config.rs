@@ -189,7 +189,8 @@ pub struct PathSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Emulation {
-    /// How far back rewind can go. 0 disables rewind.
+    /// How far back rewind can go, in at most 128 MB (fewer seconds where
+    /// states change a lot). 0 disables rewind.
     pub rewind_seconds: u32,
     /// Capture a rewind point every N frames (higher = less memory, coarser rewind).
     pub rewind_interval: u32,
@@ -362,8 +363,10 @@ impl Config {
     fn fill_missing_bindings(&mut self) {
         for (action, codes) in default_bindings() {
             let keys: Vec<String> = codes.iter().filter(|c| c.starts_with("Key:")).cloned().collect();
+            let is_rewind = action == "rewind";
             let saved = self.input.bindings.entry(action).or_insert_with(|| codes.clone());
-            if *saved == keys && keys != codes {
+            let old_rewind = is_rewind && *saved == crate::input::OLD_REWIND;
+            if (*saved == keys && keys != codes) || old_rewind {
                 *saved = codes;
             }
         }
