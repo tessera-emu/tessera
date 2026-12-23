@@ -518,7 +518,13 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
 1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md). Playable since 2026-12-20: 70 games checked, the recompiler on x86-64 and ARM64, the GPU renderer up to 9×, and 4× at full speed on the Retroid ([its README](systems/psx/README.md))
-2. **NES** (6502): proves the multi-system library and settings UX
+2. **NES** (6502): proves the multi-system library and settings UX ([its README](systems/nes/README.md)), a step at a time:
+   - [x] The experiment's core brought up to date, with the common boards (MMC1, MMC3 and the one-chip ones), two players, and interrupts and DMA on the right cycle (2026-12-22)
+   - [ ] The boards with sound chips of their own (MMC5, VRC6 and VRC7, Namco 163, Sunsoft FME-7), then VRC2 and VRC4, Sunsoft-4, Bandai's FCG and the rarer ones
+   - [ ] The rest of the timing: sprite evaluation over its dots, sample DMA, the length counters
+   - [ ] PAL and Dendy
+   - [ ] The light gun, and four players
+   - [ ] A sweep of the library, on desktop and the Retroid
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
 4. **SNES** and **Genesis** (65C816, 68000 + Z80)
 5. Onward toward Gen 6 and Gen 7 (see README). The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs

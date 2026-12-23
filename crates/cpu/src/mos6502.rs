@@ -37,6 +37,42 @@ pub enum StepError {
     Jammed { opcode: u8, pc: u16 },
 }
 
+/// What a bus knows of the interrupt lines. The 6502 samples them in every
+/// cycle, and decides at the end of an instruction from what it saw in the
+/// cycle before the last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Interrupts {
+    /// The NMI line fell and the NMI hasn't been taken.
+    pub nmi: bool,
+    /// `nmi`, as it was a cycle ago.
+    pub nmi_before: bool,
+    /// The IRQ line was held low a cycle ago.
+    pub irq_before: bool,
+}
+
+/// A bus with the 6502's interrupt lines. One without any keeps the
+/// defaults.
+pub trait Lines: Bus {
+    fn interrupts(&self) -> Interrupts {
+        Interrupts::default()
+    }
+
+    /// The NMI is being taken.
+    fn take_nmi(&mut self) {}
+}
+
+/// How the instruction that just ran looked at the interrupt lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Poll {
+    /// In its cycle before the last.
+    #[default]
+    Usual,
+    /// Not at all: BRK, and an interrupt's own sequence.
+    Never,
+    /// Earlier, with this answer for IRQ: a branch taken within its page.
+    Early(bool),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cpu {
     pub a: u8,
@@ -47,10 +83,14 @@ pub struct Cpu {
     pub pc: u16,
     /// Bus accesses (cycles) since power-on.
     pub cycles: u64,
-    /// An NMI edge was seen; taken before the next instruction.
+    /// An NMI is taken before the next instruction.
     pub nmi: bool,
-    /// The IRQ line is held low (by any source); taken while I is clear.
+    /// An IRQ is taken before the next instruction.
     pub irq: bool,
+    /// The I flag in the last cycle, and in the one before.
+    i_last: bool,
+    i_before: bool,
+    poll: Poll,
     pub jammed: Option<StepError>,
 }
 
@@ -95,6 +135,9 @@ impl Cpu {
             cycles: 0,
             nmi: false,
             irq: false,
+            i_last: true,
+            i_before: true,
+            poll: Poll::Usual,
             jammed: None,
         }
     }
@@ -102,7 +145,7 @@ impl Cpu {
     /// The reset sequence: three stack reads that don't write, then the
     /// vector. Seven cycles. Registers other than S, I and PC keep their
     /// values.
-    pub fn reset(&mut self, bus: &mut impl Bus) {
+    pub fn reset(&mut self, bus: &mut impl Lines) {
         let pc = self.pc;
         self.read(bus, pc);
         self.read(bus, pc);
@@ -117,44 +160,52 @@ impl Cpu {
     }
 
     #[inline]
-    fn read(&mut self, bus: &mut impl Bus, addr: u16) -> u8 {
+    fn read(&mut self, bus: &mut impl Lines, addr: u16) -> u8 {
         self.cycles += 1;
+        self.note_i();
         bus.read8(addr as u64)
     }
 
     #[inline]
-    fn write(&mut self, bus: &mut impl Bus, addr: u16, v: u8) {
+    fn note_i(&mut self) {
+        self.i_before = self.i_last;
+        self.i_last = self.flag(FLAG_I);
+    }
+
+    #[inline]
+    fn write(&mut self, bus: &mut impl Lines, addr: u16, v: u8) {
         self.cycles += 1;
+        self.note_i();
         bus.write8(addr as u64, v);
     }
 
-    fn read_word(&mut self, bus: &mut impl Bus, addr: u16) -> u16 {
+    fn read_word(&mut self, bus: &mut impl Lines, addr: u16) -> u16 {
         let lo = self.read(bus, addr);
         let hi = self.read(bus, addr.wrapping_add(1));
         u16::from_le_bytes([lo, hi])
     }
 
     #[inline]
-    fn fetch(&mut self, bus: &mut impl Bus) -> u8 {
+    fn fetch(&mut self, bus: &mut impl Lines) -> u8 {
         let pc = self.pc;
         self.pc = pc.wrapping_add(1);
         self.read(bus, pc)
     }
 
-    fn push(&mut self, bus: &mut impl Bus, v: u8) {
+    fn push(&mut self, bus: &mut impl Lines, v: u8) {
         let s = self.s;
         self.write(bus, 0x100 | s as u16, v);
         self.s = s.wrapping_sub(1);
     }
 
-    fn pull(&mut self, bus: &mut impl Bus) -> u8 {
+    fn pull(&mut self, bus: &mut impl Lines) -> u8 {
         self.s = self.s.wrapping_add(1);
         let s = self.s;
         self.read(bus, 0x100 | s as u16)
     }
 
     /// The read of the stack before a pull, which doesn't move S.
-    fn peek_stack(&mut self, bus: &mut impl Bus) {
+    fn peek_stack(&mut self, bus: &mut impl Lines) {
         let s = self.s;
         self.read(bus, 0x100 | s as u16);
     }
@@ -176,7 +227,7 @@ impl Cpu {
     }
 
     /// The operand's address, with the dummy reads the mode makes.
-    fn address(&mut self, bus: &mut impl Bus, mode: Mode, access: Access) -> u16 {
+    fn address(&mut self, bus: &mut impl Lines, mode: Mode, access: Access) -> u16 {
         match mode {
             Mode::Imm => {
                 let pc = self.pc;
@@ -229,7 +280,7 @@ impl Cpu {
 
     /// Add an index: the chip first reads from the address with only the
     /// low byte carried, and reads again if the high byte had to change.
-    fn indexed(&mut self, bus: &mut impl Bus, base: u16, index: u8, access: Access) -> u16 {
+    fn indexed(&mut self, bus: &mut impl Lines, base: u16, index: u8, access: Access) -> u16 {
         let addr = base.wrapping_add(index as u16);
         let crossed = (base ^ addr) & 0xFF00 != 0;
         if crossed || access == Access::Write {
@@ -238,12 +289,12 @@ impl Cpu {
         addr
     }
 
-    fn load(&mut self, bus: &mut impl Bus, mode: Mode) -> u8 {
+    fn load(&mut self, bus: &mut impl Lines, mode: Mode) -> u8 {
         let addr = self.address(bus, mode, Access::Read);
         self.read(bus, addr)
     }
 
-    fn store(&mut self, bus: &mut impl Bus, mode: Mode, v: u8) {
+    fn store(&mut self, bus: &mut impl Lines, mode: Mode, v: u8) {
         let addr = self.address(bus, mode, Access::Write);
         self.write(bus, addr, v);
     }
@@ -251,7 +302,7 @@ impl Cpu {
     /// Read-modify-write: read, write the old value back, write the new.
     fn modify(
         &mut self,
-        bus: &mut impl Bus,
+        bus: &mut impl Lines,
         mode: Mode,
         op: impl FnOnce(&mut Self, u8) -> u8,
     ) -> u8 {
@@ -264,38 +315,46 @@ impl Cpu {
     }
 
     /// The dummy read of the next byte that one-byte instructions make.
-    fn implied(&mut self, bus: &mut impl Bus) {
+    fn implied(&mut self, bus: &mut impl Lines) {
         let pc = self.pc;
         self.read(bus, pc);
     }
 
-    fn branch(&mut self, bus: &mut impl Bus, taken: bool) {
+    fn branch(&mut self, bus: &mut impl Lines, taken: bool) {
         let offset = self.fetch(bus) as i8;
         if !taken {
             return;
         }
+        let early = bus.interrupts().irq_before && !self.i_before;
         self.implied(bus);
         let target = self.pc.wrapping_add(offset as u16);
         if (target ^ self.pc) & 0xFF00 != 0 {
             self.read(bus, (self.pc & 0xFF00) | (target & 0x00FF));
+        } else {
+            self.poll = Poll::Early(early);
         }
         self.pc = target;
     }
 
-    fn interrupt(&mut self, bus: &mut impl Bus, vector: u16, brk: bool) {
+    /// Push PC and the flags, and jump through a vector. Which one is only
+    /// settled after PC is pushed: an NMI that came by then takes over a BRK
+    /// or an IRQ.
+    fn interrupt(&mut self, bus: &mut impl Lines, brk: bool) {
         let pc = self.pc;
         self.push(bus, (pc >> 8) as u8);
         self.push(bus, pc as u8);
+        let vector = if bus.interrupts().nmi {
+            bus.take_nmi();
+            NMI_VECTOR
+        } else {
+            IRQ_VECTOR
+        };
         let p = self.p | FLAG_U | if brk { FLAG_B } else { 0 };
         self.push(bus, p);
         self.p |= FLAG_I;
-        // An NMI that arrives during a BRK or IRQ takes over its vector.
-        let vector = if vector != NMI_VECTOR && std::mem::take(&mut self.nmi) {
-            NMI_VECTOR
-        } else {
-            vector
-        };
         self.pc = self.read_word(bus, vector);
+        // The handler's first instruction always runs.
+        self.poll = Poll::Never;
     }
 
     // ----- arithmetic --------------------------------------------------------
@@ -366,7 +425,7 @@ impl Cpu {
     /// `SHX`, `SHY`, `SHA`, `TAS`: store a register ANDed with the target's
     /// high byte plus one; on a page cross the address's high byte becomes
     /// that value too.
-    fn store_high(&mut self, bus: &mut impl Bus, base: u16, index: u8, value: u8) {
+    fn store_high(&mut self, bus: &mut impl Lines, base: u16, index: u8, value: u8) {
         let addr = base.wrapping_add(index as u16);
         self.read(bus, (base & 0xFF00) | (addr & 0x00FF));
         let v = value & ((base >> 8) as u8).wrapping_add(1);
@@ -378,7 +437,7 @@ impl Cpu {
         self.write(bus, addr, v);
     }
 
-    fn abs_operand(&mut self, bus: &mut impl Bus) -> u16 {
+    fn abs_operand(&mut self, bus: &mut impl Lines) -> u16 {
         let lo = self.fetch(bus);
         let hi = self.fetch(bus);
         u16::from_le_bytes([lo, hi])
@@ -386,27 +445,31 @@ impl Cpu {
 
     /// Take a pending NMI or IRQ, then run one instruction. Returns the
     /// cycles used.
-    pub fn step(&mut self, bus: &mut impl Bus) -> Result<u32, StepError> {
+    pub fn step(&mut self, bus: &mut impl Lines) -> Result<u32, StepError> {
         if let Some(e) = self.jammed {
             // A jammed CPU keeps the bus busy reading.
             self.read(bus, 0xFFFF);
             return Err(e);
         }
         let start = self.cycles;
-        if self.nmi {
-            self.nmi = false;
+        self.poll = Poll::Usual;
+        if self.nmi || self.irq {
             self.implied(bus);
             self.implied(bus);
-            self.interrupt(bus, NMI_VECTOR, false);
-            return Ok((self.cycles - start) as u32);
+            self.interrupt(bus, false);
+        } else {
+            self.execute(bus)?;
         }
-        if self.irq && !self.flag(FLAG_I) {
-            self.implied(bus);
-            self.implied(bus);
-            self.interrupt(bus, IRQ_VECTOR, false);
-            return Ok((self.cycles - start) as u32);
-        }
+        let seen = bus.interrupts();
+        (self.nmi, self.irq) = match std::mem::take(&mut self.poll) {
+            Poll::Usual => (seen.nmi_before, seen.irq_before && !self.i_before),
+            Poll::Early(irq) => (seen.nmi_before, irq),
+            Poll::Never => (false, false),
+        };
+        Ok((self.cycles - start) as u32)
+    }
 
+    fn execute(&mut self, bus: &mut impl Lines) -> Result<(), StepError> {
         let pc = self.pc;
         let op = self.fetch(bus);
         use Mode::*;
@@ -649,7 +712,7 @@ impl Cpu {
             }
             0x00 => {
                 self.fetch(bus);
-                self.interrupt(bus, IRQ_VECTOR, true);
+                self.interrupt(bus, true);
             }
             0x10 => self.branch(bus, !self.flag(FLAG_N)),
             0x30 => self.branch(bus, self.flag(FLAG_N)),
@@ -812,7 +875,7 @@ impl Cpu {
                 return Err(e);
             }
         }
-        Ok((self.cycles - start) as u32)
+        Ok(())
     }
 
     fn inc_silent(&mut self, v: u8) -> u8 {
@@ -831,6 +894,8 @@ impl Cpu {
         w.u64(self.cycles);
         w.bool(self.nmi);
         w.bool(self.irq);
+        w.bool(self.i_last);
+        w.bool(self.i_before);
         match self.jammed {
             Some(StepError::Jammed { opcode, pc }) => {
                 w.bool(true);
@@ -850,6 +915,8 @@ impl Cpu {
         cpu.cycles = r.u64()?;
         cpu.nmi = r.bool()?;
         cpu.irq = r.bool()?;
+        cpu.i_last = r.bool()?;
+        cpu.i_before = r.bool()?;
         if r.bool()? {
             let opcode = r.u8()?;
             let pc = r.u16()?;
@@ -913,6 +980,75 @@ mod tests {
         fn write8(&mut self, addr: u64, v: u8) {
             self.0[addr as usize] = v;
         }
+    }
+
+    impl Lines for Ram {}
+
+    /// Memory with the interrupt lines held as `lines` says.
+    struct Wired {
+        ram: Ram,
+        lines: Interrupts,
+    }
+
+    impl Bus for Wired {
+        fn read8(&mut self, addr: u64) -> u8 {
+            self.ram.read8(addr)
+        }
+        fn write8(&mut self, addr: u64, v: u8) {
+            self.ram.write8(addr, v);
+        }
+    }
+
+    impl Lines for Wired {
+        fn interrupts(&self) -> Interrupts {
+            self.lines
+        }
+        fn take_nmi(&mut self) {
+            self.lines.nmi = false;
+            self.lines.nmi_before = false;
+        }
+    }
+
+    /// `program` at 0x8000, the NMI vector at 0x9000 and IRQ's at 0xA000.
+    fn wired(program: &[u8], lines: Interrupts) -> (Cpu, Wired) {
+        let mut ram = Ram(vec![0xEA; 0x10000]);
+        ram.0[0x8000..0x8000 + program.len()].copy_from_slice(program);
+        ram.0[0xFFFA..].copy_from_slice(&[0x00, 0x90, 0x00, 0x80, 0x00, 0xA0]);
+        let mut bus = Wired { ram, lines };
+        let mut cpu = Cpu::new();
+        cpu.reset(&mut bus);
+        (cpu, bus)
+    }
+
+    const IRQ: Interrupts = Interrupts {
+        nmi: false,
+        nmi_before: false,
+        irq_before: true,
+    };
+
+    #[test]
+    fn one_instruction_runs_after_cli() {
+        // CLI; NOP; NOP
+        let (mut cpu, mut bus) = wired(&[0x58, 0xEA, 0xEA], IRQ);
+        cpu.step(&mut bus).unwrap();
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.pc, 0x8002, "the NOP after CLI");
+        assert_eq!(cpu.step(&mut bus), Ok(7));
+        assert_eq!(cpu.pc, 0xA000);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.pc, 0xA001, "I is set now");
+    }
+
+    #[test]
+    fn an_nmi_takes_over_a_brk() {
+        let lines = Interrupts {
+            nmi: true,
+            ..Default::default()
+        };
+        let (mut cpu, mut bus) = wired(&[0x00], lines);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.pc, 0x9000);
+        assert_ne!(bus.ram.0[0x01FB] & FLAG_B, 0, "it still says BRK");
     }
 
     fn run(program: &[u8], steps: usize) -> (Cpu, Ram) {
@@ -982,16 +1118,17 @@ mod tests {
 
     #[test]
     fn nmi_pushes_state_and_jumps() {
-        let mut ram = Ram(vec![0; 0x10000]);
-        ram.0[0xFFFA] = 0x00;
-        ram.0[0xFFFB] = 0x90;
-        let mut cpu = Cpu::new();
-        cpu.pc = 0x8000;
-        cpu.nmi = true;
-        assert_eq!(cpu.step(&mut ram), Ok(7));
+        let lines = Interrupts {
+            nmi: true,
+            nmi_before: true,
+            irq_before: false,
+        };
+        let (mut cpu, mut bus) = wired(&[], lines);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.step(&mut bus), Ok(7));
         assert_eq!(cpu.pc, 0x9000);
         assert!(cpu.flag(FLAG_I));
-        assert_eq!(ram.0[0x01FB] & FLAG_B, 0, "B clear on the pushed flags");
+        assert_eq!(bus.ram.0[0x01FB] & FLAG_B, 0, "B clear on the pushed flags");
     }
 
     #[test]

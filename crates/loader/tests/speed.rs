@@ -20,9 +20,9 @@ use tessera_loader::{SystemKind, load};
 /// the performance notes.
 /// The PlayStation measured 16 (OpenBIOS's animation, debug build, an
 /// M-series Mac, 2026-12-18, once its devices were ticked in batches).
-/// The NES measured 3.3 (its background drawn while the CPU spins, debug
+/// The NES measured 4.2 (its background drawn while the CPU spins, debug
 /// build, a Windows desktop, 2026-12-22).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 6.6)];
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 8.4)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.

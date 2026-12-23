@@ -32,7 +32,7 @@ checks the parts of it a script can, and CI runs it.
 | [Game Boy](systems/gb/README.md) | The core's status, options, firmware, design and known gaps |
 | [PlayStation](systems/psx/README.md) | The PS1 core's status, options, firmware, design and known gaps |
 | [PlayStation plan](systems/psx/plan.md) | How the PS1 core was built, with its measurements, and what's left |
-| [NES](systems/nes/README.md) | The NES core: an experiment, kept on a draft branch |
+| [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**
 

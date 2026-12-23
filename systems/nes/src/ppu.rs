@@ -3,11 +3,11 @@
 //! The background comes through the hardware's shift registers and the
 //! "loopy" scroll registers (v, t, x, w), so mid-frame scroll and split
 //! screens work as on hardware. Sprites are found for each line at dot 257
-//! (all at once, not over dots 65 to 256) and drawn from that list; sprite
-//! 0 hit and the overflow flag (without its hardware bug) follow from it.
-//! Not modeled: the open bus decay, reads and writes of 0x2007 while
-//! rendering, and the exact dots of sprite fetches (which only MMC3-style
-//! scanline counters would notice).
+//! (all at once, not over dots 65 to 256), and their patterns fetched over
+//! dots 257 to 320 as the hardware does, which is what MMC3-style scanline
+//! counters watch for. Sprite 0 hit and the overflow flag (without its
+//! hardware bug) follow from that list.
+//! Not modeled: reads and writes of 0x2007 while rendering.
 
 use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 
@@ -19,14 +19,34 @@ pub const DOTS_PER_LINE: u16 = 341;
 pub const LINES: u16 = 262;
 const PRE_RENDER: u16 = 261;
 const VBLANK_LINE: u16 = 241;
+/// How long the register latch holds a bit, about 600 ms. It varies from
+/// console to console, and with its temperature.
+const LATCH_DOTS: u64 = 3_200_000;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct LineSprite {
+    /// Where its row of the pattern is.
+    addr: u16,
     x: u8,
     lo: u8,
     hi: u8,
     attr: u8,
     zero: bool,
+}
+
+impl LineSprite {
+    fn set(&mut self, high: bool, v: u8) {
+        let v = if self.attr & 0x40 != 0 {
+            v.reverse_bits()
+        } else {
+            v
+        };
+        if high {
+            self.hi = v;
+        } else {
+            self.lo = v;
+        }
+    }
 }
 
 pub struct Ppu {
@@ -39,8 +59,12 @@ pub struct Ppu {
     fine_x: u8,
     w: bool,
     read_buffer: u8,
-    /// The last value written to or read from a register.
+    /// The last value written to or read from a register. Each bit fades to
+    /// 0 some time after it was last driven, on the dot in `latch_fades`.
     latch: u8,
+    latch_fades: [u64; 8],
+    /// `mask` had drawing on, as of the last dot.
+    was_rendering: bool,
     pub nametables: [u8; 0x1000],
     pub palette: [u8; 32],
     pub oam: [u8; 256],
@@ -60,9 +84,12 @@ pub struct Ppu {
     /// Draw at most eight sprites a line, as the hardware does.
     pub sprite_limit: bool,
     sprite_count: usize,
-    nmi: bool,
+    /// 0x2002 was read just as vblank began: the flag stays clear.
+    miss_vblank: bool,
     frame_ready: bool,
     pub frames: u64,
+    /// Dots since power-on, for boards that time what the PPU does.
+    dots: u64,
     frame: Framebuffer,
     colors: Box<[[u8; 4]; 512]>,
 }
@@ -80,6 +107,8 @@ impl Ppu {
             w: false,
             read_buffer: 0,
             latch: 0,
+            latch_fades: [0; 8],
+            was_rendering: false,
             nametables: [0; 0x1000],
             palette: [0; 32],
             oam: [0; 256],
@@ -97,9 +126,10 @@ impl Ppu {
             sprites: [LineSprite::default(); 64],
             sprite_limit: true,
             sprite_count: 0,
-            nmi: false,
+            miss_vblank: false,
             frame_ready: false,
             frames: 0,
+            dots: 0,
             frame: Framebuffer::new(WIDTH, HEIGHT),
             colors: crate::palette::generate(),
         }
@@ -109,8 +139,9 @@ impl Ppu {
         &self.frame
     }
 
-    pub fn take_nmi(&mut self) -> bool {
-        std::mem::take(&mut self.nmi)
+    /// The NMI line: held through vblank while NMIs are on.
+    pub fn nmi_line(&self) -> bool {
+        self.status & self.ctrl & 0x80 != 0
     }
 
     pub fn take_frame_ready(&mut self) -> bool {
@@ -133,11 +164,12 @@ impl Ppu {
         if i & 0x13 == 0x10 { i & 0x0F } else { i }
     }
 
-    fn read(&self, cart: &Cartridge, addr: u16) -> u8 {
+    fn read(&self, cart: &mut Cartridge, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
+        cart.ppu_address(addr, self.dots);
         match addr {
             0x0000..=0x1FFF => cart.chr_read(addr),
-            0x2000..=0x3EFF => self.nametables[cart.mirroring().map(addr)],
+            0x2000..=0x3EFF => self.nametables[cart.nametable_index(addr)],
             _ => self.palette[Self::palette_index(addr)],
         }
     }
@@ -146,61 +178,78 @@ impl Ppu {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF => cart.chr_write(addr, v),
-            0x2000..=0x3EFF => self.nametables[cart.mirroring().map(addr)] = v,
+            0x2000..=0x3EFF => self.nametables[cart.nametable_index(addr)] = v,
             _ => self.palette[Self::palette_index(addr)] = v & 0x3F,
+        }
+    }
+
+    /// The bits of the latch in `bits` are driven to `v`'s.
+    fn drive_latch(&mut self, bits: u8, v: u8) {
+        self.latch = (self.latch & !bits) | (v & bits);
+        for (i, fades) in self.latch_fades.iter_mut().enumerate() {
+            if bits & 1 << i != 0 {
+                *fades = self.dots + LATCH_DOTS;
+            }
+        }
+    }
+
+    fn fade_latch(&mut self) {
+        for (i, &fades) in self.latch_fades.iter().enumerate() {
+            if self.dots >= fades {
+                self.latch &= !(1 << i);
+            }
         }
     }
 
     // ----- registers -------------------------------------------------------------
 
     /// A CPU read of 0x2000 to 0x2007 (mirrored up to 0x3FFF).
-    pub fn read_register(&mut self, cart: &Cartridge, reg: u16) -> u8 {
-        let v = match reg & 7 {
+    pub fn read_register(&mut self, cart: &mut Cartridge, reg: u16) -> u8 {
+        self.fade_latch();
+        let (driven, v) = match reg & 7 {
             2 => {
-                let v = (self.status & 0xE0) | (self.latch & 0x1F);
+                let v = self.status;
                 self.status &= !0x80;
                 self.w = false;
-                v
+                if self.scanline == VBLANK_LINE && self.dot == 1 {
+                    self.miss_vblank = true;
+                }
+                (0xE0, v)
             }
-            4 => self.oam[self.oam_addr as usize],
+            4 => (0xFF, self.oam[self.oam_addr as usize]),
             7 => {
                 let addr = self.v & 0x3FFF;
-                let v = if addr >= 0x3F00 {
+                let read = if addr >= 0x3F00 {
                     // Palette reads come at once; the buffer gets the
                     // nametable byte underneath.
                     self.read_buffer = self.read(cart, addr - 0x1000);
-                    (self.read(cart, addr) & 0x3F) | (self.latch & 0xC0)
+                    (0x3F, self.read(cart, addr))
                 } else {
                     let v = self.read_buffer;
                     self.read_buffer = self.read(cart, addr);
-                    v
+                    (0xFF, v)
                 };
                 self.increment_v();
-                v
+                self.show_v(cart);
+                read
             }
-            _ => self.latch,
+            _ => (0, 0),
         };
-        self.latch = v;
-        v
+        self.drive_latch(driven, v);
+        self.latch
     }
 
     pub fn write_register(&mut self, cart: &mut Cartridge, reg: u16, v: u8) {
-        self.latch = v;
+        self.drive_latch(0xFF, v);
         match reg & 7 {
             0 => {
-                let was = self.ctrl;
                 self.ctrl = v;
                 self.t = (self.t & 0xF3FF) | ((v as u16 & 3) << 10);
-                // Turning NMIs on during vblank raises one at once.
-                if was & 0x80 == 0 && v & 0x80 != 0 && self.status & 0x80 != 0 {
-                    self.nmi = true;
-                }
             }
             1 => self.mask = v,
             3 => self.oam_addr = v,
             4 => {
-                self.oam[self.oam_addr as usize] = v;
-                self.oam_addr = self.oam_addr.wrapping_add(1);
+                self.write_oam(v);
             }
             5 => {
                 if !self.w {
@@ -217,6 +266,7 @@ impl Ppu {
                 } else {
                     self.t = (self.t & 0xFF00) | v as u16;
                     self.v = self.t;
+                    self.show_v(cart);
                 }
                 self.w = !self.w;
             }
@@ -224,6 +274,7 @@ impl Ppu {
                 let addr = self.v;
                 self.write(cart, addr, v);
                 self.increment_v();
+                self.show_v(cart);
             }
             _ => {}
         }
@@ -231,8 +282,18 @@ impl Ppu {
 
     /// OAM DMA's writes go through 0x2004.
     pub fn write_oam(&mut self, v: u8) {
+        // Three bits of a sprite's attributes don't exist.
+        let v = if self.oam_addr & 3 == 2 { v & 0xE3 } else { v };
         self.oam[self.oam_addr as usize] = v;
         self.oam_addr = self.oam_addr.wrapping_add(1);
+    }
+
+    /// While it isn't drawing, the PPU's bus has `v` on it.
+    fn show_v(&self, cart: &mut Cartridge) {
+        let drawing = self.rendering() && (self.scanline < 240 || self.scanline == PRE_RENDER);
+        if !drawing {
+            cart.ppu_address(self.v & 0x3FFF, self.dots);
+        }
     }
 
     fn increment_v(&mut self) {
@@ -286,7 +347,7 @@ impl Ppu {
         self.shift_attr_hi <<= 1;
     }
 
-    fn fetch_background(&mut self, cart: &Cartridge) {
+    fn fetch_background(&mut self, cart: &mut Cartridge) {
         match (self.dot - 1) % 8 {
             0 => {
                 self.load_shifters();
@@ -326,8 +387,8 @@ impl Ppu {
         if self.ctrl & 0x20 != 0 { 16 } else { 8 }
     }
 
-    /// Find the sprites on the next line and fetch their patterns.
-    fn evaluate_sprites(&mut self, cart: &Cartridge) {
+    /// Find the sprites on the next line.
+    fn evaluate_sprites(&mut self) {
         let height = self.sprite_height();
         let line = self.scanline;
         self.sprite_count = 0;
@@ -359,20 +420,53 @@ impl Ppu {
                 let table = if self.ctrl & 0x08 != 0 { 0x1000 } else { 0 };
                 table + tile * 16 + row
             };
-            let mut lo = self.read(cart, addr);
-            let mut hi = self.read(cart, addr + 8);
-            if attr & 0x40 != 0 {
-                lo = lo.reverse_bits();
-                hi = hi.reverse_bits();
-            }
             self.sprites[self.sprite_count] = LineSprite {
+                addr,
                 x,
-                lo,
-                hi,
+                lo: 0,
+                hi: 0,
                 attr,
                 zero: n == 0,
             };
             self.sprite_count += 1;
+        }
+    }
+
+    /// The sprite fetches of dots 257 to 320: eight dots for each of eight
+    /// sprites, the first four spent on nametable bytes that go nowhere.
+    /// With fewer sprites the empty places fetch tile 0xFF.
+    fn fetch_sprites(&mut self, cart: &mut Cartridge) {
+        let at = self.dot as usize - 257;
+        let slot = at / 8;
+        let high = match at % 8 {
+            0 | 2 => {
+                self.read(cart, 0x2000 | (self.v & 0x0FFF));
+                return;
+            }
+            4 => false,
+            6 => true,
+            _ => return,
+        };
+        let addr = if slot < self.sprite_count {
+            self.sprites[slot].addr
+        } else if self.sprite_height() == 16 {
+            0x1FE0
+        } else if self.ctrl & 0x08 != 0 {
+            0x1FF0
+        } else {
+            0x0FF0
+        };
+        let v = self.read(cart, addr + if high { 8 } else { 0 });
+        if slot < self.sprite_count {
+            self.sprites[slot].set(high, v);
+        }
+        if slot == 7 && high {
+            // Those the sprite limit would leave out come from nowhere the
+            // hardware knows, so the board doesn't see them.
+            for s in &mut self.sprites[..self.sprite_count].iter_mut().skip(8) {
+                s.set(false, cart.chr_peek(s.addr));
+                s.set(true, cart.chr_peek(s.addr + 8));
+            }
         }
     }
 
@@ -430,7 +524,8 @@ impl Ppu {
     }
 
     /// Advance one dot.
-    pub fn tick(&mut self, cart: &Cartridge) {
+    pub fn tick(&mut self, cart: &mut Cartridge) {
+        self.dots += 1;
         let visible = self.scanline < 240;
         let pre = self.scanline == PRE_RENDER;
         let dot = self.dot;
@@ -449,10 +544,17 @@ impl Ppu {
                     self.load_shifters();
                     self.v = (self.v & !0x041F) | (self.t & 0x041F);
                     if visible {
-                        self.evaluate_sprites(cart);
+                        self.evaluate_sprites();
                     } else {
                         self.sprite_count = 0;
                     }
+                }
+                if (257..=320).contains(&dot) {
+                    self.fetch_sprites(cart);
+                }
+                // Two more nametable bytes that go nowhere.
+                if dot == 337 || dot == 339 {
+                    self.read(cart, 0x2000 | (self.v & 0x0FFF));
                 }
                 if pre && (280..=304).contains(&dot) {
                     self.v = (self.v & !0x7BE0) | (self.t & 0x7BE0);
@@ -474,9 +576,8 @@ impl Ppu {
             }
         }
         if self.scanline == VBLANK_LINE && dot == 1 {
-            self.status |= 0x80;
-            if self.ctrl & 0x80 != 0 {
-                self.nmi = true;
+            if !std::mem::take(&mut self.miss_vblank) {
+                self.status |= 0x80;
             }
             self.frame_ready = true;
             self.frames += 1;
@@ -486,9 +587,10 @@ impl Ppu {
         }
 
         // Odd frames skip the pre-render line's last dot while rendering.
-        if pre && dot == 339 && self.odd_frame && self.rendering() {
+        if pre && dot == 339 && self.odd_frame && self.was_rendering {
             self.dot = 340;
         }
+        self.was_rendering = self.rendering();
         self.dot += 1;
         if self.dot == DOTS_PER_LINE {
             self.dot = 0;
@@ -534,15 +636,19 @@ impl Ppu {
         }
         w.u8(self.sprite_count as u8);
         for s in &self.sprites[..self.sprite_count] {
+            w.u16(s.addr);
             for v in [s.x, s.lo, s.hi, s.attr] {
                 w.u8(v);
             }
             w.bool(s.zero);
         }
-        w.bool(self.nmi);
+        w.bool(self.miss_vblank);
         w.u64(self.frames);
-        // The picture, so a state shows what it was taken on.
-        w.bytes(&self.frame.pixels);
+        w.u64(self.dots);
+        w.bool(self.was_rendering);
+        for v in self.latch_fades {
+            w.u64(v);
+        }
     }
 
     pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -584,14 +690,19 @@ impl Ppu {
         }
         self.sprite_count = (r.u8()? as usize).min(64);
         for s in &mut self.sprites[..self.sprite_count] {
+            s.addr = r.u16()?;
             for v in [&mut s.x, &mut s.lo, &mut s.hi, &mut s.attr] {
                 *v = r.u8()?;
             }
             s.zero = r.bool()?;
         }
-        self.nmi = r.bool()?;
+        self.miss_vblank = r.bool()?;
         self.frames = r.u64()?;
-        r.bytes_into(&mut self.frame.pixels)?;
+        self.dots = r.u64()?;
+        self.was_rendering = r.bool()?;
+        for v in &mut self.latch_fades {
+            *v = r.u64()?;
+        }
         self.frame_ready = false;
         Ok(())
     }
@@ -614,14 +725,14 @@ mod tests {
         ppu.write_register(&mut c, 0, 0x80);
         let mut dots = 0;
         while !ppu.take_frame_ready() {
-            ppu.tick(&c);
+            ppu.tick(&mut c);
             dots += 1;
         }
         assert_eq!(dots, 241 * 341 + 2);
-        assert!(ppu.take_nmi());
+        assert!(ppu.nmi_line());
         let mut dots = 0;
         while !ppu.take_frame_ready() {
-            ppu.tick(&c);
+            ppu.tick(&mut c);
             dots += 1;
         }
         assert_eq!(dots, 341 * 262, "rendering off: no dot skipped");
@@ -632,13 +743,13 @@ mod tests {
         let mut c = cart();
         let mut ppu = Ppu::new();
         while !ppu.take_frame_ready() {
-            ppu.tick(&c);
+            ppu.tick(&mut c);
         }
-        assert_eq!(ppu.read_register(&c, 2) & 0x80, 0x80);
-        assert_eq!(ppu.read_register(&c, 2) & 0x80, 0);
+        assert_eq!(ppu.read_register(&mut c, 2) & 0x80, 0x80);
+        assert_eq!(ppu.read_register(&mut c, 2) & 0x80, 0);
         // The first write of 0x2006 again after the read.
         ppu.write_register(&mut c, 6, 0x21);
-        ppu.read_register(&c, 2);
+        ppu.read_register(&mut c, 2);
         ppu.write_register(&mut c, 6, 0x23);
         ppu.write_register(&mut c, 6, 0x45);
         assert_eq!(ppu.v, 0x2345);
@@ -654,15 +765,15 @@ mod tests {
         ppu.write_register(&mut c, 7, 0x22);
         ppu.write_register(&mut c, 6, 0x20);
         ppu.write_register(&mut c, 6, 0x00);
-        ppu.read_register(&c, 7);
-        assert_eq!(ppu.read_register(&c, 7), 0x11);
-        assert_eq!(ppu.read_register(&c, 7), 0x22);
+        ppu.read_register(&mut c, 7);
+        assert_eq!(ppu.read_register(&mut c, 7), 0x11);
+        assert_eq!(ppu.read_register(&mut c, 7), 0x22);
         ppu.write_register(&mut c, 6, 0x3F);
         ppu.write_register(&mut c, 6, 0x10);
         ppu.write_register(&mut c, 7, 0x2A);
         ppu.write_register(&mut c, 6, 0x3F);
         ppu.write_register(&mut c, 6, 0x00);
-        assert_eq!(ppu.read_register(&c, 7), 0x2A, "0x3F10 mirrors 0x3F00");
+        assert_eq!(ppu.read_register(&mut c, 7), 0x2A, "0x3F10 mirrors 0x3F00");
     }
 
     fn poke(ppu: &mut Ppu, c: &mut Cartridge, addr: u16, data: &[u8]) {
@@ -692,7 +803,7 @@ mod tests {
         ppu.write_register(&mut c, 1, 0x1E);
         for _ in 0..2 {
             while !ppu.take_frame_ready() {
-                ppu.tick(&c);
+                ppu.tick(&mut c);
             }
         }
         let px = |x: usize, y: usize| ppu.frame().pixels[(y * 256 + x) * 4..][..3].to_vec();
@@ -706,16 +817,16 @@ mod tests {
         assert_eq!(px(12, 9), black);
         assert_eq!(px(3, 9), black, "line 9 is outside tile 1's eight lines");
         assert_eq!(
-            ppu.read_register(&c, 2) & 0x40,
+            ppu.read_register(&mut c, 2) & 0x40,
             0,
             "the sprite never meets the background"
         );
         // Moved up onto the tile, it hits.
         ppu.oam[0] = 2;
         while !ppu.take_frame_ready() {
-            ppu.tick(&c);
+            ppu.tick(&mut c);
         }
-        assert_eq!(ppu.read_register(&c, 2) & 0x40, 0x40, "sprite 0 hit");
+        assert_eq!(ppu.read_register(&mut c, 2) & 0x40, 0x40, "sprite 0 hit");
     }
 
     #[test]

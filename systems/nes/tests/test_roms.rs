@@ -6,6 +6,8 @@
 //!   DE B0 61 once they're reporting, 0x6000 is 0x80 while running, 0x81
 //!   when they want the Reset button, and the result (0 = pass) after; the
 //!   text starts at 0x6004.
+//! - Older ones only write on the screen, in tiles that are ASCII: "PASSED"
+//!   or "FAILED", or a result code, where $01 is a pass.
 //!
 //! Test ROMs are not redistributed with Tessera. Put them under
 //! `test-roms/nes/` at the workspace root (any nesting), or point
@@ -21,94 +23,29 @@ use tessera_nes::{Cartridge, Nes};
 
 const MAX_FRAMES: usize = 60 * 60;
 
-/// Blargg ROMs that pass today, by the end of their path (in
-/// christopherpow/nes-test-roms; many share a file name). The test fails
-/// if one of these stops passing; the rest are reported only.
-const MUST_PASS: &[&str] = &[
-    "apu_mixer/dmc.nes",
-    "apu_mixer/noise.nes",
-    "apu_mixer/square.nes",
-    "apu_mixer/triangle.nes",
-    "apu_reset/4015_cleared.nes",
-    "apu_reset/4017_timing.nes",
-    "apu_reset/4017_written.nes",
-    "apu_reset/irq_flag_cleared.nes",
-    "apu_reset/len_ctrs_enabled.nes",
-    "apu_reset/works_immediately.nes",
-    "apu_test/apu_test.nes",
-    "apu_test/rom_singles/1-len_ctr.nes",
-    "apu_test/rom_singles/2-len_table.nes",
-    "apu_test/rom_singles/3-irq_flag.nes",
-    "apu_test/rom_singles/4-jitter.nes",
-    "apu_test/rom_singles/5-len_timing.nes",
-    "apu_test/rom_singles/6-irq_flag_timing.nes",
-    "apu_test/rom_singles/7-dmc_basics.nes",
-    "apu_test/rom_singles/8-dmc_rates.nes",
-    "cpu_dummy_writes/cpu_dummy_writes_oam.nes",
-    "cpu_dummy_writes/cpu_dummy_writes_ppumem.nes",
-    "cpu_exec_space/test_cpu_exec_space_apu.nes",
-    "cpu_exec_space/test_cpu_exec_space_ppuio.nes",
-    "cpu_reset/ram_after_reset.nes",
-    "cpu_reset/registers.nes",
-    "instr_misc/instr_misc.nes",
-    "instr_misc/rom_singles/01-abs_x_wrap.nes",
-    "instr_misc/rom_singles/02-branch_wrap.nes",
-    "instr_misc/rom_singles/03-dummy_reads.nes",
-    "instr_misc/rom_singles/04-dummy_reads_apu.nes",
-    "instr_test-v3/all_instrs.nes",
-    "instr_test-v3/official_only.nes",
-    "instr_test-v3/rom_singles/01-implied.nes",
-    "instr_test-v3/rom_singles/02-immediate.nes",
-    "instr_test-v3/rom_singles/03-zero_page.nes",
-    "instr_test-v3/rom_singles/04-zp_xy.nes",
-    "instr_test-v3/rom_singles/05-absolute.nes",
-    "instr_test-v3/rom_singles/06-abs_xy.nes",
-    "instr_test-v3/rom_singles/07-ind_x.nes",
-    "instr_test-v3/rom_singles/08-ind_y.nes",
-    "instr_test-v3/rom_singles/09-branches.nes",
-    "instr_test-v3/rom_singles/10-stack.nes",
-    "instr_test-v3/rom_singles/11-jmp_jsr.nes",
-    "instr_test-v3/rom_singles/12-rts.nes",
-    "instr_test-v3/rom_singles/13-rti.nes",
-    "instr_test-v3/rom_singles/14-brk.nes",
-    "instr_test-v3/rom_singles/15-special.nes",
-    "instr_test-v5/all_instrs.nes",
-    "instr_test-v5/official_only.nes",
-    "instr_test-v5/rom_singles/01-basics.nes",
-    "instr_test-v5/rom_singles/02-implied.nes",
-    "instr_test-v5/rom_singles/03-immediate.nes",
-    "instr_test-v5/rom_singles/04-zero_page.nes",
-    "instr_test-v5/rom_singles/05-zp_xy.nes",
-    "instr_test-v5/rom_singles/06-absolute.nes",
-    "instr_test-v5/rom_singles/07-abs_xy.nes",
-    "instr_test-v5/rom_singles/08-ind_x.nes",
-    "instr_test-v5/rom_singles/09-ind_y.nes",
-    "instr_test-v5/rom_singles/10-branches.nes",
-    "instr_test-v5/rom_singles/11-stack.nes",
-    "instr_test-v5/rom_singles/12-jmp_jsr.nes",
-    "instr_test-v5/rom_singles/13-rts.nes",
-    "instr_test-v5/rom_singles/14-rti.nes",
-    "instr_test-v5/rom_singles/15-brk.nes",
-    "instr_test-v5/rom_singles/16-special.nes",
-    "instr_timing/instr_timing.nes",
-    "instr_timing/rom_singles/1-instr_timing.nes",
-    "instr_timing/rom_singles/2-branch_timing.nes",
-    "nes_instr_test/rom_singles/01-implied.nes",
-    "nes_instr_test/rom_singles/02-immediate.nes",
-    "nes_instr_test/rom_singles/03-zero_page.nes",
-    "nes_instr_test/rom_singles/04-zp_xy.nes",
-    "nes_instr_test/rom_singles/05-absolute.nes",
-    "nes_instr_test/rom_singles/06-abs_xy.nes",
-    "nes_instr_test/rom_singles/07-ind_x.nes",
-    "nes_instr_test/rom_singles/08-ind_y.nes",
-    "nes_instr_test/rom_singles/09-branches.nes",
-    "nes_instr_test/rom_singles/10-stack.nes",
-    "nes_instr_test/rom_singles/11-special.nes",
-    "oam_read/oam_read.nes",
-    "ppu_read_buffer/test_ppu_read_buffer.nes",
-    "ppu_vbl_nmi/rom_singles/01-vbl_basics.nes",
-    "ppu_vbl_nmi/rom_singles/03-vbl_clear_time.nes",
-    "ppu_vbl_nmi/rom_singles/09-even_odd_frames.nes",
+/// ROMs that fail today, by the end of their path (in
+/// christopherpow/nes-test-roms). The test fails if any other does. Why each
+/// one fails is in docs/systems/nes/test-roms.md.
+const KNOWN_FAILURES: &[&str] = &[
+    "blargg_apu_2005.07.30/09.reset_timing.nes",
+    "blargg_apu_2005.07.30/10.len_halt_timing.nes",
+    "blargg_apu_2005.07.30/11.len_reload_timing.nes",
+    "blargg_ppu_tests_2005.09.15b/power_up_palette.nes",
+    "dmc_dma_during_read4/dma_4016_read.nes",
+    "mmc3_irq_tests/5.MMC3_rev_A.nes",
+    "mmc3_test/6-MMC6.nes",
+    "mmc3_test_2/rom_singles/6-MMC3_alt.nes",
+    "pal_apu_tests/04.clock_jitter.nes",
+    "pal_apu_tests/05.len_timing_mode0.nes",
+    "pal_apu_tests/06.len_timing_mode1.nes",
+    "pal_apu_tests/07.irq_flag_timing.nes",
+    "pal_apu_tests/08.irq_timing.nes",
+    "pal_apu_tests/10.len_halt_timing.nes",
+    "pal_apu_tests/11.len_reload_timing.nes",
+    "sprdma_and_dmc_dma/sprdma_and_dmc_dma.nes",
+    "sprdma_and_dmc_dma/sprdma_and_dmc_dma_512.nes",
+    "sprite_overflow_tests/3.Timing.nes",
+    "sprite_overflow_tests/4.Obscure.nes",
 ];
 
 fn rom_dir() -> PathBuf {
@@ -234,6 +171,29 @@ fn ram_result(nes: &Nes) -> Option<(u8, String)> {
     ))
 }
 
+/// What an older ROM has written on the screen, if that says how it went.
+fn screen_result(nes: &Nes) -> Option<Outcome> {
+    let mut tiles = [0u8; 0x3C0];
+    nes.read_memory("nametables", 0, &mut tiles);
+    let text: String = tiles
+        .iter()
+        .map(|&t| if (0x20..0x7F).contains(&t) { t as char } else { ' ' })
+        .collect();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let upper = text.to_uppercase();
+    if upper.contains("FAILED") {
+        return Some(Outcome::Failed(text));
+    }
+    if upper.contains("PASSED") {
+        return Some(Outcome::Passed);
+    }
+    match text.strip_prefix('$') {
+        Some("01") => Some(Outcome::Passed),
+        Some(code) if code.len() == 2 => Some(Outcome::Failed(text)),
+        _ => None,
+    }
+}
+
 fn run(path: &Path) -> Outcome {
     let cart = match Cartridge::from_bytes(&std::fs::read(path).unwrap()) {
         Ok(c) => c,
@@ -266,9 +226,15 @@ fn run(path: &Path) -> Outcome {
         if let Some(e) = nes.cpu_error() {
             return Outcome::Failed(format!("CPU jammed: {e:?}"));
         }
-        // Most ROMs that report this way start within a second.
-        if frame == 600 && ram_result(&nes).is_none() {
-            return Outcome::Skipped("doesn't report through cartridge RAM".into());
+        // Most ROMs that report through RAM start within a second. The rest
+        // get half a minute to write on the screen.
+        if frame >= 600 && frame % 60 == 0 && ram_result(&nes).is_none() {
+            if let Some(outcome) = screen_result(&nes) {
+                return outcome;
+            }
+            if frame >= 1800 {
+                return Outcome::Skipped("doesn't say how it went".into());
+            }
         }
     }
     Outcome::Failed(match ram_result(&nes) {
@@ -291,16 +257,34 @@ fn blargg_test_roms() {
         eprintln!("no test ROMs in {}; skipping", dir.display());
         return;
     }
-    let mut regressions = Vec::new();
+    let mut unexpected = Vec::new();
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
-    for rom in &roms {
+    // Each runs on its own, so they share the computer's cores.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(2, |n| (n.get() - 1).max(1));
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                while let Some(rom) =
+                    roms.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let outcome = run(rom);
+                    results.lock().unwrap().push((rom, outcome));
+                }
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap();
+    results.sort_by_key(|(rom, _)| *rom);
+    for (rom, outcome) in results {
         let name = rom
             .strip_prefix(&dir)
             .unwrap_or(rom)
             .display()
             .to_string()
             .replace('\\', "/");
-        match run(rom) {
+        match outcome {
             Outcome::Passed => {
                 passed += 1;
                 eprintln!("PASS {name}");
@@ -308,8 +292,8 @@ fn blargg_test_roms() {
             Outcome::Failed(why) => {
                 failed += 1;
                 eprintln!("FAIL {name}: {}", why.replace('\n', " / "));
-                if MUST_PASS.iter().any(|m| name.ends_with(m)) {
-                    regressions.push(name);
+                if !KNOWN_FAILURES.iter().any(|m| name.ends_with(m)) {
+                    unexpected.push(name);
                 }
             }
             Outcome::Skipped(why) => {
@@ -320,7 +304,7 @@ fn blargg_test_roms() {
     }
     eprintln!("{passed} passed, {failed} failed, {skipped} skipped");
     assert!(
-        regressions.is_empty(),
-        "these used to pass: {regressions:?}"
+        unexpected.is_empty(),
+        "not on the list of known failures: {unexpected:?}"
     );
 }

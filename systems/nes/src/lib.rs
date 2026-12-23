@@ -2,13 +2,14 @@
 //!
 //! Implemented: the 2A03's 6502 (`tessera-cpu`'s `mos6502`), the PPU
 //! (background, sprites, scrolling, sprite 0 hit, NMI), the APU (all five
-//! channels and the frame counter), player 1's controller, OAM DMA, and the
-//! NROM, MMC1, UxROM and CNROM boards, from iNES and NES 2.0 files.
-//! Battery-backed PRG RAM, save states.
-//! Not yet: PAL timing (PAL games run at NTSC speed), player 2, the other
-//! boards (MMC3 above all), the Famicom Disk System.
+//! channels and the frame counter), two controllers, OAM DMA, and the common
+//! boards (`board`), from iNES and NES 2.0 files. Battery-backed PRG RAM,
+//! save states.
+//! Not yet: PAL timing (PAL games run at NTSC speed), the boards with
+//! sound chips of their own, the light gun, the Famicom Disk System.
 
 mod apu;
+mod board;
 mod bus;
 pub mod cartridge;
 mod palette;
@@ -37,7 +38,7 @@ pub const AUDIO_RATE: u32 = apu::AUDIO_RATE;
 const CYCLES_PER_FRAME: u64 = 29_781;
 
 const STATE_TAG: [u8; 4] = *b"NES ";
-const STATE_VERSION: u16 = 2;
+const STATE_VERSION: u16 = 3;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -130,12 +131,7 @@ impl Nes {
 
     /// Run one instruction (or interrupt), as `run_frame` does.
     pub fn step(&mut self) -> Result<u32, StepError> {
-        self.cpu.irq = self.bus.irq();
-        let r = self.cpu.step(&mut self.bus);
-        if self.bus.ppu.take_nmi() {
-            self.cpu.nmi = true;
-        }
-        r
+        self.cpu.step(&mut self.bus)
     }
 
     /// The controller's shift-register order: A, B, Select, Start, Up,
@@ -181,6 +177,7 @@ impl Nes {
         self.bus.ppu = ppu::Ppu::new();
         self.bus.apu = apu::Apu::new();
         self.bus.cart.reset();
+        self.bus.reset();
         self.cpu = Cpu::new();
         self.cpu.reset(&mut self.bus);
     }
@@ -195,13 +192,18 @@ impl System for Nes {
             audio_sample_rate: AUDIO_RATE,
             pixel_aspect: 8.0 / 7.0,
             buttons: BUTTONS,
-            players: 1,
+            players: 2,
         }
     }
 
-    /// Runs until the PPU enters vblank.
     fn run_frame(&mut self, input: &InputState) {
-        self.bus.pad = Self::pad_bits(input);
+        self.run_frame_with(&[Some(*input)]);
+    }
+
+    /// Runs until the PPU enters vblank.
+    fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
+        self.bus.pads =
+            [0, 1].map(|port| inputs.get(port).copied().flatten().map(|i| Self::pad_bits(&i)));
         let start = self.bus.cycles;
         loop {
             // A jammed CPU still keeps the bus (and so the PPU) going.
@@ -264,6 +266,8 @@ impl System for Nes {
         self.bus.write8(0x2000, 0);
         self.bus.write8(0x2001, 0);
         self.bus.apu.reset();
+        self.bus.reset();
+        (self.cpu.nmi, self.cpu.irq) = (false, false);
         self.cpu.reset(&mut self.bus);
     }
 
@@ -310,18 +314,17 @@ impl System for Nes {
             guest_base,
             writable: true,
         };
-        vec![
+        let mut regions = vec![
             region("ram", "Work RAM", 0x800, 0x0000),
-            region(
-                "cart_ram",
-                "Cartridge RAM",
-                self.bus.cart.prg_ram().len(),
-                0x6000,
-            ),
             region("nametables", "Nametables (PPU)", 0x800, 0x2000),
             region("oam", "Sprite attributes (OAM)", 0x100, 0),
             region("palette", "Palette (PPU)", 0x20, 0x3F00),
-        ]
+        ];
+        let ram = self.bus.cart.prg_ram().len();
+        if ram > 0 {
+            regions.insert(1, region("cart_ram", "Cartridge RAM", ram, 0x6000));
+        }
+        regions
     }
 
     fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {
