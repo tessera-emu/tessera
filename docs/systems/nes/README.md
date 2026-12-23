@@ -68,8 +68,12 @@ experiment found about shared code is in
 - **Other controllers:** the Power Pad, keyboards, Party Tap, pachinko and
   mahjong controllers and R.O.B. aren't emulated.
 - **Famicom Disk System:** not emulated.
-- **Aspect:** the NES's pixels are 8:7, but Video › Aspect correction is off
-  by default, so pictures are a little narrow until it's turned on.
+
+## Picture shape
+
+The NES's pixels weren't square on a TV: 8:7 for NTSC, and about 1.39:1 for
+PAL and the Dendy. Games show that way by default. Settings › Video › Aspect
+ratio has 4:3, which makes the whole picture an old TV's shape, and Square.
 
 ## Options
 

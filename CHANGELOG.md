@@ -22,6 +22,11 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Video:** Aspect correction is now Aspect ratio: Original (the default), 4:3
+  or Square. It matters to the NES; Game Boy and PlayStation games look the
+  same on all three.
+- **Video:** pixels come out even in width when the picture isn't a whole
+  multiple of the game's.
 - **Library:** a name too long for its card scrolls when the game is selected, and
   the home screen shows long names in full.
 

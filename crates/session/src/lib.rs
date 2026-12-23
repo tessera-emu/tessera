@@ -17,7 +17,7 @@ pub mod storage;
 pub mod timing;
 
 pub use cheats::Cheat;
-pub use config::{ButtonNames, Config, FpsCounter, LibraryView, Profile, Scaling, SearchKeyboard, SystemIcons, ThemeChoice};
+pub use config::{Aspect, ButtonNames, Config, FpsCounter, LibraryView, Profile, Scaling, SearchKeyboard, SystemIcons, ThemeChoice};
 pub use input::{Action, HotkeyEvent, InputMapper, default_bindings, game_buttons_first};
 pub use nav::{NavAction, NavInput};
 pub use players::{Player, Players};

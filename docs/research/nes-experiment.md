@@ -56,7 +56,8 @@ what the NES needs now, and each finding says what became of it.
   Aspect correction (`SystemInfo::pixel_aspect`) costs the Game Boy
   nothing, its pixels being square; the NES's are 8:7, so by default every
   NES game shows a little too narrow. The default probably wants to be on,
-  or the setting per system.
+  or the setting per system. *Done: it's Aspect ratio now, on Original by
+  default, with 4:3 and Square.*
 - **Does `load_state` bring back the picture?** The trait doesn't say. The
   Game Boy's PPU doesn't save its framebuffer, so until the next frame a
   loaded state (or a rewind step while paused) shows the picture from

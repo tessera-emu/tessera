@@ -164,7 +164,7 @@ the new crates.
 ### 3.4 Settings
 
 - [x] Settings screen: pages switched with the shoulders, each setting changed a step with Left and Right, a line of help for the selected one; from the library (Back, or the Settings button) and the pause menu
-- [x] Video: integer / fit / stretch scaling, aspect correction, the FPS counter, and fullscreen and borderless on desktop (vsync stays on: Slint's wgpu renderer always presents with it, and frame pacing relies on it)
+- [x] Video: integer / fit / stretch scaling, aspect ratio (original, 4:3 or square pixels), the FPS counter, and fullscreen and borderless on desktop (vsync stays on: Slint's wgpu renderer always presents with it, and frame pacing relies on it)
 - [x] Audio: volume (in 5% steps), latency (16 to 256 ms), and the output device on desktop (System default, or one by name; it changes at once, and a device that's gone falls back to the default)
 - [x] Input: interactive rebinding ("press a button", or two together for a combo; X puts back the default), hotkeys (on controllers, Select with another button: Select + R1 saves, Select + L1 loads, Select + Left and Right pick the slot, Select + R2 turns fast-forward on or off, Select + X takes a screenshot; Android shows only controller bindings), per-system bindings (each system's Controls page binds its own buttons, by the names its controller prints; hotkeys are shared)
 - [x] Input profiles: named sets of control bindings, kept per system; each system chooses one (Profile, on its Controls page), and a profile tied to a controller ("Use with") takes over while that controller is connected. Hotkeys are shared by every profile. Renaming waits for a text field (the config file meanwhile)
@@ -514,7 +514,7 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [x] Shared code free of Game Boy assumptions: systems known by id instead of by name; their folders, file types and RetroArch cores in the loader; a soft reset in the `System` trait (found by the NES experiment, PR #48)
 - [x] The ES-DE folder layout (above), apart from the extensions systems share
 - [x] `prototypes/` and the old SDL3 + ash frontend code deleted, with CI's `--exclude` lists for them
-- [ ] The default for aspect correction, with the first system whose pixels aren't square
+- [x] The default for aspect ratio, with the first system whose pixels aren't square: the original display's shape (the NES)
 - [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
 1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md). Playable since 2026-12-20: 70 games checked, the recompiler on x86-64 and ARM64, the GPU renderer up to 9×, and 4× at full speed on the Retroid ([its README](systems/psx/README.md))

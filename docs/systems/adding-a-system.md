@@ -74,11 +74,10 @@ can be left out only where the system has nothing to offer.
     Entertainment System").
   - `frame_rate`: exact, not rounded (the Game Boy's is 59.7275). Pacing and
     the audio's rate control depend on it.
-  - `audio_sample_rate` and `pixel_aspect`. The app uses `pixel_aspect`
-    only while Settings › Video › Aspect correction is on, and that's one
-    switch for every system, off by default. A system whose pixels aren't
-    square (the NES's are 8:7) shows too narrow until it's turned on, so
-    check it both ways and say so in the pull request.
+  - `audio_sample_rate` and `pixel_aspect`. The app shows
+    `pixel_aspect` unless Settings › Video › Aspect ratio is on 4:3 or
+    Square, which change only systems whose pixels aren't square (the
+    NES's are 8:7). Check all three.
   - `buttons`: each button the controller has, placed by **position**, with
     the label printed on it. Nintendo's A is on the right, so it's
     `Button::East` labeled "A". The controls page and the on-screen gamepad

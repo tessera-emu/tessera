@@ -4398,13 +4398,21 @@ fn window_presets(
     out
 }
 
+/// How many times as wide as tall the game's pixels are shown, by Settings ›
+/// Video › Aspect ratio.
+fn shown_aspect(st: &State, s: &Session) -> f32 {
+    let fb = s.framebuffer();
+    let (original, now) = (s.info().pixel_aspect, s.system().pixel_aspect());
+    st.config.video.aspect.of(original, now, (fb.width, fb.height))
+}
+
 /// The window sizes on offer for the game playing, if any.
 fn window_sizes(st: &State, ui: &ComponentInstance) -> Vec<(u32, u32)> {
     let Some(s) = st.session.as_ref() else {
         return Vec::new();
     };
     let fb = s.framebuffer();
-    let width = (fb.width as f32 * s.system().pixel_aspect()).round() as u32;
+    let width = (fb.width as f32 * shown_aspect(st, s)).round() as u32;
     let monitor = st.window.as_ref().and_then(|w| w.monitor_size(ui.window()));
     window_presets((width, fb.height), monitor, st.config.window.borderless)
 }
@@ -7554,20 +7562,15 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     // A system drawing on the GPU (its setting) leaves its picture there.
     let id = session.info().id;
     let hw = pass.hardware(id, session.hardware_video());
+    let session = st.session.as_ref().unwrap();
+    let aspect = shown_aspect(st, session);
     if let Some(p) = pass.draw(
         session.framebuffer(),
         hw.as_ref(),
         (size.width, size.height),
         st.crt,
         st.config.video.scaling,
-        // Without aspect correction, only the console's own pixel shape
-        // goes: a picture whose shape is set by its size (the
-        // PlayStation's 4:3) keeps it.
-        if st.config.video.aspect_correction {
-            session.system().pixel_aspect()
-        } else {
-            session.system().pixel_aspect() / session.info().pixel_aspect
-        },
+        aspect,
     ) {
         st.stats.picture(p.w, p.h);
         if let Some(img) = p.new_image {
