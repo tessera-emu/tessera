@@ -98,6 +98,7 @@ pub const CONTRACT: &[Item] = &[
     req("menu", MODEL),
     req("menu-item", NUMBER),
     opt("games-in-color", BOOL),
+    opt("game-labels", MODEL),
     opt("game-title", STRING),
     opt("game-system", STRING),
     opt("toasts", MODEL),
@@ -963,6 +964,7 @@ mod tests {
             r.missing_optional,
             [
                 "games-in-color",
+                "game-labels",
                 "game-title",
                 "game-system",
                 "toasts",

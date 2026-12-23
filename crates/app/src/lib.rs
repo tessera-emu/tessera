@@ -43,6 +43,7 @@ mod link;
 mod game_pass;
 pub mod gpu;
 mod icons;
+mod labels;
 pub mod input;
 pub mod library;
 pub mod save_transfer;
@@ -2667,6 +2668,7 @@ fn filter_counts(st: &State) -> Vec<usize> {
                 .iter()
                 .filter(|e| st.played.is_favorite(&e.files_stem()))
                 .count(),
+            Filter::Kind(k) => in_view.iter().filter(|e| e.kind == k).count(),
             Filter::System(s) => in_view.iter().filter(|e| e.system == Some(s)).count(),
             Filter::Other => in_view.iter().filter(|e| e.system.is_none()).count(),
         })
@@ -3453,7 +3455,10 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
             let saved = tessera_session::storage::GameFiles { stem: stem.clone() }
                 .last_slot(&st.paths)
                 .map(|(n, t)| (n, millis(t)));
-            let detail = tv_meta(when, saved, now);
+            let mut detail = tv_meta(when, saved, now);
+            if !e.label.is_empty() {
+                detail = format!("{} · {detail}", e.label);
+            }
             skin::game(
                 &e.title,
                 e.system_name(),
@@ -7305,6 +7310,8 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         "games",
         Value::Model(ModelRc::new(VecModel::from(games))),
     );
+    let labels: Vec<String> = st.browse.shown.iter().map(|&i| st.entries[i].label.clone()).collect();
+    skin::set(ui, "game-labels", skin::strings(&labels));
     // For the color mark's key in the hint bar.
     let in_color = st
         .browse
@@ -7358,7 +7365,7 @@ fn show_entries(st: &mut State, ui: &ComponentInstance, entries: Vec<Entry>) {
         && entries
             .iter()
             .zip(&st.entries)
-            .all(|(a, b)| a.location == b.location && a.system == b.system && a.title == b.title);
+            .all(|(a, b)| a.location == b.location && a.system == b.system && a.title == b.title && a.label == b.label);
     if !same {
         let keep = selected_location(st);
         st.entries = entries;

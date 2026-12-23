@@ -18,6 +18,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tessera_loader::{GameSystem, ReadSeek, SystemKind, clean_title, folder_key};
 use tessera_session::storage::Paths;
 
+use crate::labels::{Kind, label};
+
 /// How many folder levels below a game folder are searched, and again below
 /// a system's own folder: enough for `roms/Nintendo/Game Boy/Tetris.gb` and
 /// for `roms/gb/Hacks/Mario/Mario.gb`.
@@ -315,6 +317,10 @@ pub struct Entry {
     pub modified: u64,
     /// What reading the file found, once it has been read.
     pub id: Option<Id>,
+    /// Whether it's a hack, a translation or homebrew, and that in words
+    /// with what tells it from others of its title: see [`crate::labels`].
+    pub kind: Kind,
+    pub label: String,
 }
 
 impl Entry {
@@ -597,6 +603,7 @@ fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
         .map(|(e, _)| e.clone())
         .collect();
     one_per_set(&mut shown);
+    label(&mut shown);
     shown.sort_by_cached_key(|e| e.title.to_lowercase());
     shown
 }
@@ -1109,6 +1116,7 @@ fn known_games(files: Vec<FoundFile>, known: &HashMap<String, Known>) -> Vec<Ent
         _ => true,
     });
     one_per_set(&mut entries);
+    label(&mut entries);
     entries.sort_by_cached_key(|e| e.title.to_lowercase());
     entries
 }
@@ -1255,6 +1263,8 @@ fn probe(file: FoundFile) -> Option<Entry> {
         size: file.size,
         modified: file.modified,
         id: None,
+        kind: Kind::default(),
+        label: String::new(),
     })
 }
 

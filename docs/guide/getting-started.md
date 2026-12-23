@@ -38,10 +38,17 @@ bring saves over from RetroArch.
 
 ## The library
 
-In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
+In the library, `/` (Y on a gamepad) searches, F (X) filters by system
+(or, among one system's games, by originals, hacks, translations and homebrew),
 V (Select) switches between grid and list, Page Up / Page Down (the
 shoulder buttons) jump to the previous or next letter, and Space (R2)
 marks a favorite. The library opens on the game played last.
+
+Hacks, translations, homebrew, prototypes and demos have a label. Tessera
+knows them by the tags in the file's name, such as `(Hack)`, `[T+Eng]`, `(PD)`
+or `(Proto)`, or by a folder called `Hacks`, `Translations` or `Homebrew`.
+Games with the same title say what differs, such as "Japan" or "Rev 1".
+
 On desktop, O opens a game file outside the library, and a file dropped on
 the window starts at once, zipped or not.
 
