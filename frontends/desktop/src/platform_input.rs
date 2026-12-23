@@ -27,11 +27,13 @@ struct Keys {
     touches: HashMap<u64, (f32, f32)>,
     /// A finger went down since the last poll.
     touch_began: bool,
-    /// With `TESSERA_MOUSE_TOUCH` set, the mouse is a finger too: where it
-    /// is, and whether its left button is down.
+    /// With `TESSERA_MOUSE_TOUCH` set, the mouse is a finger.
     mouse_touch: bool,
+    /// Where the mouse is, and whether its left button is down, or was since
+    /// the last poll.
     cursor: (f32, f32),
     mouse_down: bool,
+    mouse_clicked: bool,
 }
 
 pub struct DesktopInput {
@@ -111,11 +113,10 @@ impl InputSource for DesktopInput {
                 WindowEvent::CursorMoved { position, .. } => {
                     keys.cursor = (position.x as f32, position.y as f32);
                 }
-                WindowEvent::MouseInput { state, button: MouseButton::Left, .. }
-                    if keys.mouse_touch =>
-                {
+                WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                     keys.mouse_down = state.is_pressed();
-                    keys.touch_began |= keys.mouse_down;
+                    keys.mouse_clicked |= keys.mouse_down;
+                    keys.touch_began |= keys.mouse_down && keys.mouse_touch;
                 }
                 _ => {}
             }
@@ -151,11 +152,14 @@ impl InputSource for DesktopInput {
         let pressed = std::mem::take(&mut keys.pressed);
         let dropped = std::mem::take(&mut keys.dropped);
         let mut touches: Vec<(u64, f32, f32)> = keys.touches.iter().map(|(&id, &(x, y))| (id, x, y)).collect();
-        if keys.mouse_down {
+        if keys.mouse_down && keys.mouse_touch {
             // The mouse as a finger, with an id no touch has.
             touches.push((u64::MAX, keys.cursor.0, keys.cursor.1));
         }
         let touch_began = std::mem::take(&mut keys.touch_began);
+        let clicked = std::mem::take(&mut keys.mouse_clicked) || keys.mouse_down;
+        // As a finger it's in `touches`.
+        let mouse = (!keys.mouse_touch).then_some((keys.cursor.0, keys.cursor.1, clicked));
         let key_codes: BTreeSet<String> = keys.held.values().cloned().chain(pressed).collect();
         InputFrame {
             // SDL's keyboard state is empty without an SDL window; keys come
@@ -171,6 +175,7 @@ impl InputSource for DesktopInput {
             pads,
             touches,
             touch_began,
+            mouse,
         }
     }
 

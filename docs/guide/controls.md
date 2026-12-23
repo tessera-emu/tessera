@@ -49,6 +49,20 @@ Controllers can be connected and disconnected at any time. In
 `"Pad:Back+Pad:North"` is Select and the top button, which don't act on
 their own meanwhile.
 
+## Light gun
+
+NES games made for the Zapper, such as Duck Hunt, have one plugged in.
+
+| Aim with | Fire with |
+|---|---|
+| The mouse | Its left button |
+| A finger: tap the picture where you want to shoot | The tap |
+| A controller's right stick, which shows a crosshair | R1 (W on a keyboard) |
+
+Clicking or tapping beside the picture fires away from the screen. If a gun
+game doesn't react, its file is probably too old to say it uses one: turn
+on **Light gun** in Settings › Systems › NES, for that game or for all.
+
 ## Touch
 
 On a touch screen, touching the game shows an on-screen gamepad laid out

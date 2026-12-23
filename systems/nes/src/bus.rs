@@ -36,6 +36,9 @@ pub struct NesBus {
     /// sends them: A, B, Select, Start, Up, Down, Left, Right from bit 0.
     /// `None` with nothing plugged in.
     pub pads: [Option<u8>; 2],
+    /// The light gun in the second port, in place of a controller: the pixel
+    /// it points at, if it's on the screen, and its trigger.
+    pub gun: Option<(Option<(u32, u32)>, bool)>,
     shift: [u8; 2],
     strobe: bool,
     /// The last value on the data bus; unmapped reads return it.
@@ -83,6 +86,7 @@ impl NesBus {
             apu_quiet: 0,
             apu_irq: false,
             pads: [Some(0), None],
+            gun: None,
             shift: [0; 2],
             strobe: false,
             open_bus: 0,
@@ -364,6 +368,11 @@ impl NesBus {
 
     fn read_pad(&mut self, port: usize) -> u8 {
         let bus = self.open_bus & 0xE0;
+        if let (1, Some((at, trigger))) = (port, self.gun) {
+            self.catch_up();
+            let dark = !at.is_some_and(|(x, y)| self.ppu.lit(x, y));
+            return bus | (dark as u8) << 3 | (trigger as u8) << 4;
+        }
         let Some(pad) = self.pads[port] else {
             return bus;
         };

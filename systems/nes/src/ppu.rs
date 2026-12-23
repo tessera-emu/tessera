@@ -268,6 +268,28 @@ impl Ppu {
         (self.scanline, self.dot)
     }
 
+    /// Whether a light gun pointed at a pixel sees light: something bright
+    /// near it that the beam drew a moment ago.
+    pub fn lit(&self, x: u32, y: u32) -> bool {
+        // How far the gun sees around where it points, how bright is bright,
+        // and how many lines it takes the gun's sensor to settle. The last
+        // two are Mesen's.
+        const REACH: u32 = 3;
+        const BRIGHT: u32 = 85;
+        const LINES: u32 = 20;
+        let line = self.scanline as u32;
+        // Whole lines only: one half drawn has the last frame's other half.
+        (y.saturating_sub(REACH)..=(y + REACH).min(HEIGHT - 1))
+            .filter(|&py| line > py && line - py <= LINES)
+            .any(|py| {
+                (x.saturating_sub(REACH)..=(x + REACH).min(WIDTH - 1)).any(|px| {
+                    let at = ((py * WIDTH + px) * 4) as usize;
+                    let rgb = &self.frame.pixels[at..at + 3];
+                    rgb.iter().map(|&c| c as u32).sum::<u32>() / 3 >= BRIGHT
+                })
+            })
+    }
+
     fn rendering(&self) -> bool {
         self.mask & 0x18 != 0
     }

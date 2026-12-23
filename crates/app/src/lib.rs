@@ -42,6 +42,7 @@ mod fonts;
 mod link;
 mod game_pass;
 pub mod gpu;
+mod gun;
 mod icons;
 mod labels;
 pub mod input;
@@ -485,6 +486,8 @@ struct State {
     touch_fingers: touch::Fingers,
     /// The hotkeys held on the gamepad (rewind, fast-forward).
     touch_hotkeys: Vec<Action>,
+    /// A light gun's aim, in a game that has one.
+    aiming: gun::Aiming,
     /// The screen has been touched this run: the pause menu offers to
     /// arrange the gamepad.
     touch_used: bool,
@@ -850,6 +853,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         touch_looks: Vec::new(),
         touch_fingers: touch::Fingers::default(),
         touch_hotkeys: Vec::new(),
+        aiming: gun::Aiming::default(),
         touch_used: false,
         arranging: false,
         drag: None,
@@ -2063,8 +2067,11 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     if touch_hotkeys(st, &touched.hotkeys) && st.screen == Screen::Playing {
         pause(st, ui, now, &frame);
     }
+    let gun = update_gun(st, ui, &frame, &pad, now);
     st.pad = if st.screen == Screen::Playing {
-        merge(pad, touched.state)
+        let mut pad = merge(pad, touched.state);
+        pad.gun = gun;
+        pad
     } else {
         InputState::default()
     };
@@ -2415,6 +2422,41 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
         st.touch_looks = std::mem::take(&mut touched.looks);
     }
     touched
+}
+
+/// A light gun's aim and trigger, for a game that has one, and the
+/// crosshair a stick moves.
+fn update_gun(
+    st: &mut State,
+    ui: &ComponentInstance,
+    frame: &InputFrame,
+    pad: &InputState,
+    now: Instant,
+) -> tessera_core::Gun {
+    let playing = st.screen == Screen::Playing
+        && !st.hold_until_release
+        && st.session.as_ref().is_some_and(|s| s.system().light_gun());
+    let sf = ui.window().scale_factor();
+    let num = |name| skin::get_number(ui, name) as f32;
+    let picture = (num("frame-x"), num("frame-y"), num("frame-width"), num("frame-height"));
+    let fingers: Vec<_> = frame.touches.iter().map(|&(id, x, y)| (id, x / sf, y / sf)).collect();
+    let aim = gun::Aim {
+        picture,
+        mouse: frame.mouse.map(|(x, y, down)| (x / sf, y / sf, down)),
+        fingers: &fingers,
+        stick: pad.right_stick,
+        button: pad.is_pressed(tessera_core::Button::R1),
+    };
+    let controls = &st.touch_controls;
+    let shown = st.touch_visible;
+    let gun = st.aiming.update(&aim, playing, |x, y| shown && touch::hit(controls, x, y).is_some(), now);
+    let crosshair = st.aiming.crosshair();
+    skin::set_if_changed(ui, "crosshair-visible", Value::Bool(crosshair.is_some()));
+    if let Some((x, y)) = crosshair {
+        skin::set_number_if_changed(ui, "crosshair-x", (picture.0 + x * picture.2) as f64);
+        skin::set_number_if_changed(ui, "crosshair-y", (picture.1 + y * picture.3) as f64);
+    }
+    gun
 }
 
 /// Rewind and fast-forward held on the gamepad: tell the session when

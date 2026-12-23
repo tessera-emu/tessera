@@ -72,6 +72,8 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `touch-arranging` | `bool` | no | The player is arranging the gamepad (Touch controls, in the pause menu): show it over the paused game with Smaller, Larger, Fainter, Bolder, rewind and fast-forward on or off, Reset and Done buttons instead of the menu. Dragging a control moves it. |
 | `touch-speed-buttons` | `bool` | no | Whether the gamepad has its rewind and fast-forward buttons, for showing that while it's arranged (`touch-controls` already leaves them out when they're off). |
 | `touch-opacity` | `float` | no | How opaque the player wants the gamepad drawn, 0.1 to 0.6 (0.14 at first), set with Fainter and Bolder while arranging it. |
+| `crosshair-visible` | `bool` | no | A controller's stick is aiming a light gun: draw a crosshair over the game. With a mouse or a finger there's none. |
+| `crosshair-x`, `crosshair-y` | `length` | no | The middle of the crosshair, in the window's coordinates. |
 | `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
 | `can-add-folders` | `bool` | no | Tessera can ask the user for a game folder (Android's folder picker, the desktop's open dialog). Show a way to do it: A and Start do it while the library is empty, and Start does it from the library on Android. |
 | `can-open-files` | `bool` | no | The platform can ask the user for a game file to open (desktop). Show a way to do it: O does it from the library. |

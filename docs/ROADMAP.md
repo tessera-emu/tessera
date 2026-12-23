@@ -523,7 +523,8 @@ The groundwork, needed whichever system comes first (2026-12-16):
    - [x] The boards with sound chips of their own (MMC5, VRC6 and VRC7, Namco 163, Sunsoft FME-7), then VRC2 and VRC4, Sunsoft-4, Bandai's FCG and the rarer ones (2026-12-22; four boards with ten games between them are left, in [its README](systems/nes/README.md))
    - [x] The rest of the timing: sprite evaluation over its dots, sample DMA, the length counters (2026-12-23; all of AccuracyCoin's 147 tests pass)
    - [x] PAL and Dendy, by the header or a Region setting (2026-12-22)
-   - [ ] The light gun, and four players
+   - [x] The light gun, with the mouse, touch or a stick (2026-12-23)
+   - [ ] Four players
    - [ ] A sweep of the library, on desktop and the Retroid (without the app and by picture only, 2026-12-22: 1,381 of 1,391 games load; sound still to be heard)
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
 4. **SNES** and **Genesis** (65C816, 68000 + Z80)
