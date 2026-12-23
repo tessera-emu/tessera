@@ -788,6 +788,7 @@ impl Mmc3 {
     }
 
     /// The PPU put `addr` on its bus.
+    #[inline]
     fn ppu_address(&mut self, header: &Header, addr: u16, dot: u64) {
         let high = addr & 0x1000 != 0;
         if high && !self.a12 && dot.wrapping_sub(self.a12_fell) >= A12_LOW_DOTS {
@@ -797,6 +798,19 @@ impl Mmc3 {
             self.a12_fell = dot;
         }
         self.a12 = high;
+    }
+
+    /// The counter can't step more than once in [`A12_LOW_DOTS`].
+    fn quiet_dots(&self) -> u32 {
+        if !self.irq_enabled || self.irq && self.kind != Mmc3Kind::Tc0690 {
+            return u32::MAX;
+        }
+        let steps = if self.irq_counter == 0 || self.irq_reload {
+            self.irq_latch as u32 + 1
+        } else {
+            self.irq_counter as u32
+        };
+        1 + (steps - 1) * A12_LOW_DOTS as u32
     }
 
     fn clock_irq(&mut self, header: &Header) {
@@ -1181,8 +1195,9 @@ impl Board {
 
     /// One CPU cycle, for the boards that are `clocked`. `true` if the
     /// banks changed.
-    pub fn clock(&mut self, header: &Header) -> bool {
+    pub fn clock(&mut self, header: &Header, owed: bool) -> bool {
         let changed = match &mut self.chip {
+            Chip::Other(c) if owed => c.clock_owed(),
             Chip::Other(c) => c.clock(),
             Chip::Mmc3(m) => {
                 m.clock();
@@ -1245,6 +1260,7 @@ impl Board {
         }
     }
 
+    #[inline]
     pub fn ppu_address(&mut self, header: &Header, addr: u16, dot: u64) {
         if let Chip::Mmc3(m) = &mut self.chip {
             m.ppu_address(header, addr, dot);
@@ -1261,6 +1277,26 @@ impl Board {
             self.map(header);
         }
         changed
+    }
+
+    pub fn shows_ppu(&self, addr: u16) -> bool {
+        matches!(&self.chip, Chip::Other(c) if c.shows_ppu(addr))
+    }
+
+    pub fn settle(&mut self, clocks: Option<u32>, held: u32) {
+        if let Chip::Other(c) = &mut self.chip {
+            c.settle(clocks, held);
+        }
+    }
+
+    /// PPU dots that can go by before the board could ask for an interrupt
+    /// because of them.
+    pub fn quiet_dots(&self, drawing: bool) -> u32 {
+        match &self.chip {
+            Chip::Other(c) => c.quiet_dots(drawing),
+            Chip::Mmc3(m) => m.quiet_dots(),
+            _ => u32::MAX,
+        }
     }
 
     pub fn irq(&self) -> bool {
@@ -1568,10 +1604,10 @@ mod tests {
         for (addr, v) in [(0xF000, 0x0D), (0xF001, 0x0F), (0xF002, 6)] {
             c.cpu_write(addr, v, 0);
         }
-        c.clock();
-        c.clock();
+        c.clock(false);
+        c.clock(false);
         assert!(!c.irq());
-        c.clock();
+        c.clock(false);
         assert!(c.irq());
         c.cpu_write(0xF003, 0, 0);
         assert!(!c.irq());
@@ -1579,10 +1615,10 @@ mod tests {
         c.cpu_write(0xF000, 0x0F, 0);
         c.cpu_write(0xF002, 2, 0);
         for _ in 0..113 {
-            c.clock();
+            c.clock(false);
         }
         assert!(!c.irq());
-        c.clock();
+        c.clock(false);
         assert!(c.irq());
     }
 
@@ -1640,7 +1676,7 @@ mod tests {
                 } else {
                     c.nametable_read(addr);
                 }
-                c.clock();
+                c.clock(false);
             }
             lines += 1;
             assert!(lines < 10);
@@ -1663,7 +1699,7 @@ mod tests {
             for (i, addr) in (0x4100..=0xFFFFu16).step_by(0x3FD).enumerate() {
                 c.cpu_write(addr, (i * 37) as u8 & 0x7F, i as u64 * 9);
                 c.ppu_address(if i % 2 == 0 { 0 } else { 0x1000 }, i as u64 * 50);
-                c.clock();
+                c.clock(false);
             }
             let mut w = StateWriter::new();
             c.save(&mut w);

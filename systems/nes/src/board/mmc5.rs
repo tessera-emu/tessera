@@ -12,6 +12,8 @@ use crate::cartridge::Header;
 
 /// CPU cycles between the pulses' envelope and length steps, 240 Hz.
 const QUARTER: u16 = 7457;
+/// CPU cycles without a PPU read that mean it has stopped drawing.
+const IDLE: u8 = 3;
 
 #[derive(Debug, Clone)]
 pub struct Mmc5 {
@@ -344,7 +346,7 @@ impl Chip for Mmc5 {
             }
         }
         self.watch_lines(addr);
-        self.idle = 3;
+        self.idle = IDLE;
         self.last_read = addr;
         if self.ram_mode < 2 && self.in_frame {
             let background = !(32..40).contains(&self.tile);
@@ -393,6 +395,47 @@ impl Chip for Mmc5 {
     }
 
     fn clock(&mut self) -> bool {
+        self.clock_owed();
+        if self.idle > 0 {
+            self.idle -= 1;
+            if self.idle == 0 {
+                self.in_frame = false;
+                return self.pick_banks();
+            }
+        }
+        false
+    }
+
+    fn quiet_dots(&self, drawing: bool) -> u32 {
+        if !drawing {
+            // Until it has noticed.
+            return if self.idle == 0 { u32::MAX } else { 1 };
+        }
+        if !self.in_frame {
+            return 1;
+        }
+        if !self.irq_enabled || self.irq_pending {
+            return u32::MAX;
+        }
+        // The lines to the one it waits for, less the one under way. A line
+        // is 341 dots, or once a frame 340.
+        let lines = self.line_target.wrapping_sub(self.line).wrapping_sub(1);
+        1 + lines as u32 * 340
+    }
+
+    fn shows_ppu(&self, addr: u16) -> bool {
+        matches!(addr, 0x5000..=0x5FFF | 0xFFFA | 0xFFFB)
+    }
+
+    /// While drawing the PPU never goes long enough without a read to seem
+    /// to have stopped, and `quiet_dots` sees to it that it's up to date
+    /// when it does stop.
+    fn settle(&mut self, clocks: Option<u32>, held: u32) {
+        let (from, clocks) = clocks.map_or((self.idle, held), |c| (IDLE, c));
+        self.idle = from.saturating_sub(clocks.min(IDLE as u32) as u8);
+    }
+
+    fn clock_owed(&mut self) -> bool {
         self.odd = !self.odd;
         if self.odd {
             for p in &mut self.pulses {
@@ -405,13 +448,6 @@ impl Chip for Mmc5 {
             for p in &mut self.pulses {
                 p.clock_quarter();
                 p.clock_half();
-            }
-        }
-        if self.idle > 0 {
-            self.idle -= 1;
-            if self.idle == 0 {
-                self.in_frame = false;
-                return self.pick_banks();
             }
         }
         false

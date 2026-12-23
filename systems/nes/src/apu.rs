@@ -101,6 +101,19 @@ impl Envelope {
     }
 }
 
+/// `n` clocks of a timer that counts down to 0 and starts again from
+/// `from`. Returns how many times it did.
+fn run_down(timer: &mut u16, from: u16, n: u32) -> u32 {
+    if n <= *timer as u32 {
+        *timer -= n as u16;
+        return 0;
+    }
+    let past = n - *timer as u32 - 1;
+    let round = from as u32 + 1;
+    *timer = from - (past % round) as u16;
+    1 + past / round
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Pulse {
     /// Pulse 1 negates its sweep in ones' complement.
@@ -184,6 +197,17 @@ impl Pulse {
                 self.envelope.start = true;
             }
         }
+    }
+
+    /// `n` calls of [`Self::clock_timer`].
+    fn run_timer(&mut self, n: u32) {
+        let steps = run_down(&mut self.timer, self.period, n);
+        self.step = (self.step as u32 + steps) as u8 & 7;
+    }
+
+    /// What it puts out stays 0 whatever its timer does.
+    fn quiet(&self) -> bool {
+        self.length == 0 || self.muted() || self.envelope.output() == 0
     }
 
     /// Clocked every other CPU cycle.
@@ -310,6 +334,19 @@ impl Triangle {
         }
     }
 
+    /// `n` calls of [`Self::clock_timer`].
+    fn run_timer(&mut self, n: u32) {
+        let steps = run_down(&mut self.timer, self.period, n);
+        if !self.quiet() {
+            self.step = (self.step as u32 + steps) as u8 & 31;
+        }
+    }
+
+    /// It stays on its step.
+    fn quiet(&self) -> bool {
+        self.length == 0 || self.linear == 0
+    }
+
     fn clock_quarter(&mut self) {
         if self.reload {
             self.linear = self.reload_value;
@@ -413,13 +450,15 @@ impl Noise {
     }
 
     fn clock_timer(&mut self) {
-        if self.timer == 0 {
-            self.timer = self.period - 1;
+        self.run_timer(1);
+    }
+
+    /// `n` calls of [`Self::clock_timer`].
+    fn run_timer(&mut self, n: u32) {
+        for _ in 0..run_down(&mut self.timer, self.period - 1, n) {
             let other = if self.short_mode { 6 } else { 1 };
             let feedback = (self.shift ^ (self.shift >> other)) & 1;
             self.shift = (self.shift >> 1) | (feedback << 14);
-        } else {
-            self.timer -= 1;
         }
     }
 
@@ -522,11 +561,22 @@ impl Dmc {
     }
 
     fn clock_timer(&mut self) {
-        if self.timer > 0 {
-            self.timer -= 1;
-            return;
+        self.run_timer(1);
+    }
+
+    /// `n` calls of [`Self::clock_timer`].
+    fn run_timer(&mut self, n: u32) {
+        for _ in 0..run_down(&mut self.timer, self.rate - 1, n) {
+            self.step();
         }
-        self.timer = self.rate - 1;
+    }
+
+    /// Nothing is playing or waiting to.
+    fn quiet(&self) -> bool {
+        self.silent && self.buffer.is_none()
+    }
+
+    fn step(&mut self) {
         if !self.silent {
             if self.shift & 1 != 0 {
                 if self.level <= 125 {
@@ -547,6 +597,17 @@ impl Dmc {
                 }
                 None => self.silent = true,
             }
+        }
+    }
+
+    /// Cycles until it could want a byte.
+    fn quiet_until(&self) -> u32 {
+        if self.remaining == 0 {
+            u32::MAX
+        } else if self.buffer.is_none() {
+            1
+        } else {
+            self.timer as u32 + 1 + (self.bits as u32 - 1) * self.rate as u32
         }
     }
 
@@ -675,6 +736,11 @@ pub struct Apu {
     /// CPU cycles until a 0x4017 write restarts the sequence (0: none due).
     frame_reset_in: u8,
     odd_cycle: bool,
+    /// The channels' level, which stays as it is for the next `asleep`
+    /// cycles. The last `slept` cycles haven't reached the timers yet.
+    level: f32,
+    asleep: u32,
+    slept: u32,
     // Resampling.
     phase: u64,
     sum: f32,
@@ -717,6 +783,9 @@ impl Apu {
             // written with 0.
             frame_reset_in: 3,
             odd_cycle: false,
+            level: 0.0,
+            asleep: 0,
+            slept: 0,
             phase: 0,
             sum: 0.0,
             count: 0,
@@ -734,6 +803,7 @@ impl Apu {
     }
 
     pub fn set_tv(&mut self, tv: Tv) {
+        self.wake();
         self.clock = tv.clock();
         self.phase %= self.clock.0;
         // Dendy's chip keeps the NTSC console's figures.
@@ -752,6 +822,7 @@ impl Apu {
     }
 
     pub fn write(&mut self, addr: u16, v: u8) {
+        self.wake();
         match addr {
             0x4000..=0x4003 => self.pulse[0].write(addr, v),
             0x4004..=0x4007 => self.pulse[1].write(addr, v),
@@ -797,6 +868,7 @@ impl Apu {
 
     /// A read of 0x4015.
     pub fn read_status(&mut self) -> u8 {
+        self.wake();
         let v = (self.pulse[0].length > 0) as u8
             | ((self.pulse[1].length > 0) as u8) << 1
             | ((self.triangle.length > 0) as u8) << 2
@@ -878,10 +950,58 @@ impl Apu {
         }
     }
 
-    /// Advance one CPU cycle, with the cartridge's sound at `extra` if it
-    /// makes any. Returns the address of a DMC sample byte to
-    /// fetch, if it wants one; hand it over with [`Apu::dmc_fill`].
-    pub fn tick(&mut self, extra: Option<f32>) -> Option<u16> {
+    /// Bring the timers up to now.
+    pub fn settle(&mut self) {
+        let n = std::mem::take(&mut self.slept);
+        self.frame_cycle += n;
+        self.triangle.run_timer(n);
+        self.noise.run_timer(n);
+        self.dmc.run_timer(n);
+        // The pulses' come every other cycle.
+        let pulses = (n + !self.odd_cycle as u32) / 2;
+        self.odd_cycle ^= n & 1 != 0;
+        self.pulse[0].run_timer(pulses);
+        self.pulse[1].run_timer(pulses);
+    }
+
+    /// Before a change to the channels: the next cycle works all out again.
+    fn wake(&mut self) {
+        self.settle();
+        self.asleep = 0;
+    }
+
+    /// How many cycles from now the level can't change in, nor anything
+    /// else that shows.
+    fn quiet_cycles(&self) -> u32 {
+        if self.frame_reset_in > 0 {
+            return 0;
+        }
+        let [first, half, third, raise, long] = self.steps;
+        let last = if self.five_step { long } else { raise };
+        let mut n = [first, half, third, last]
+            .into_iter()
+            .find(|&at| at > self.frame_cycle)
+            .map_or(0, |at| at - self.frame_cycle - 1);
+        if !self.triangle.quiet() {
+            n = n.min(self.triangle.timer as u32);
+        }
+        if self.noise.length > 0 {
+            n = n.min(self.noise.timer as u32);
+        }
+        if !self.dmc.quiet() {
+            n = n.min(self.dmc.timer as u32);
+        }
+        for p in &self.pulse {
+            if !p.quiet() {
+                n = n.min(p.timer as u32 * 2 + self.odd_cycle as u32);
+            }
+        }
+        n
+    }
+
+    /// One cycle of everything, and the level after it.
+    fn step(&mut self) {
+        self.settle();
         self.clock_frame_counter();
         self.triangle.clock_timer();
         self.noise.clock_timer();
@@ -891,12 +1011,54 @@ impl Apu {
             self.pulse[0].clock_timer();
             self.pulse[1].clock_timer();
         }
-
         let pulse = self.pulse_table[(self.pulse[0].output() + self.pulse[1].output()) as usize];
         let tnd = 3 * self.triangle.output() as usize
             + 2 * self.noise.output() as usize
             + self.dmc.level as usize;
-        self.sum += pulse + self.tnd_table[tnd] + extra.unwrap_or(0.0);
+        self.level = pulse + self.tnd_table[tnd];
+        self.asleep = self.quiet_cycles();
+    }
+
+    /// Advance `n` CPU cycles, with the cartridge's sound at `extra` if it
+    /// makes any. Returns the address of a DMC sample byte to
+    /// fetch, if it wants one; hand it over with [`Apu::dmc_fill`].
+    pub fn run(&mut self, mut n: u32, extra: Option<f32>) -> Option<u16> {
+        while n > 0 {
+            let mut same = n.min(self.asleep);
+            if same > 0 {
+                self.asleep -= same;
+                self.slept += same;
+            } else {
+                self.step();
+                same = 1;
+            }
+            n -= same;
+            for _ in 0..same {
+                self.mix(extra);
+            }
+        }
+        self.dmc.wants()
+    }
+
+    /// How many cycles from now the APU could raise its interrupt or want a
+    /// sample byte, at the soonest: it can be run that late, but for writes
+    /// and reads. At least one.
+    pub fn quiet_until(&mut self) -> u32 {
+        self.settle();
+        if self.frame_reset_in > 0 {
+            return 1;
+        }
+        let frame = if self.five_step || self.irq_inhibit {
+            u32::MAX
+        } else {
+            self.steps[3].saturating_sub(self.frame_cycle)
+        };
+        frame.min(self.dmc.quiet_until()).max(1)
+    }
+
+    #[inline]
+    fn mix(&mut self, extra: Option<f32>) {
+        self.sum += self.level + extra.unwrap_or(0.0);
         self.count += 1;
         self.phase += AUDIO_RATE as u64 * self.clock.1;
         if self.phase >= self.clock.0 {
@@ -914,10 +1076,10 @@ impl Apu {
             self.out.push(s);
             self.out.push(s);
         }
-        self.dmc.wants()
     }
 
     pub fn dmc_fill(&mut self, byte: u8) {
+        self.wake();
         self.dmc.fill(byte);
     }
 
@@ -973,6 +1135,7 @@ impl Apu {
             f.prev_out = f32::from_bits(r.u32()?);
         }
         self.out.clear();
+        (self.asleep, self.slept) = (0, 0);
         Ok(())
     }
 }
@@ -983,7 +1146,7 @@ mod tests {
 
     fn run(apu: &mut Apu, cycles: u32) {
         for _ in 0..cycles {
-            apu.tick(None);
+            apu.run(1, None);
         }
     }
 
@@ -1035,9 +1198,9 @@ mod tests {
         apu.write(0x4013, 0x00); // one byte
         apu.write(0x4010, 0x8F); // IRQ on, fastest
         apu.write(0x4015, 0x10);
-        assert_eq!(apu.tick(None), Some(0xC040));
+        assert_eq!(apu.run(1, None), Some(0xC040));
         apu.dmc_fill(0xFF);
         assert!(apu.irq(), "the last byte read raises the IRQ");
-        assert_eq!(apu.tick(None), None);
+        assert_eq!(apu.run(1, None), None);
     }
 }

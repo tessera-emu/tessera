@@ -98,6 +98,29 @@ pub trait Chip: Debug + Send {
         (Fetch::Banks, false)
     }
 
+    /// The PPU is run in stretches, some time after the CPU. How many dots
+    /// it can be left behind before the board could ask for an interrupt
+    /// because of its reads, or notice that they stopped. `drawing`: it's
+    /// reading all the time.
+    fn quiet_dots(&self, _drawing: bool) -> u32 {
+        u32::MAX
+    }
+
+    /// `clock`, while the PPU is behind: what goes by its reads waits for
+    /// `settle`.
+    fn clock_owed(&mut self) -> bool {
+        self.clock()
+    }
+
+    /// The PPU has caught up, after `held` calls of `clock_owed`. If it read
+    /// anything meanwhile, `clocks` of them came after the last read.
+    fn settle(&mut self, _clocks: Option<u32>, _held: u32) {}
+
+    /// What a CPU read of `addr` gives or does goes by the PPU's reads.
+    fn shows_ppu(&self, _addr: u16) -> bool {
+        false
+    }
+
     /// A write to a nametable; `true` if it stays in the board.
     fn nametable_write(&mut self, _addr: u16, _v: u8) -> bool {
         false

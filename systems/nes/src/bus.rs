@@ -1,6 +1,6 @@
-//! The CPU's view of the console. Every access is one CPU cycle, and moves
-//! the PPU three dots (PAL: 3.2) and the APU one cycle around it, so the chips stay in
-//! step without a scheduler.
+//! The CPU's view of the console. Every access is one CPU cycle, worth three
+//! PPU dots (PAL: 3.2) and an APU cycle around it. The two are run late, many
+//! at a time, but always before anything could notice.
 
 use tessera_core::{Bus, StateError, StateReader, StateWriter};
 
@@ -12,7 +12,7 @@ use tessera_cpu::mos6502::{Interrupts, Lines};
 
 /// Of a cycle's three PPU dots, how many come before the CPU's access. The
 /// console can start up in any of a few alignments; this is a common one.
-const DOTS_BEFORE: u8 = 2;
+const DOTS_BEFORE: u32 = 2;
 
 pub struct NesBus {
     tv: Tv,
@@ -22,6 +22,16 @@ pub struct NesBus {
     pub ppu: Ppu,
     pub apu: Apu,
     pub cart: Cartridge,
+    /// Dots the PPU is behind, and how far behind it can fall before that
+    /// could be noticed. See [`Self::catch_up`].
+    behind: u32,
+    quiet: u32,
+    /// Board clocks since the PPU was last up to date.
+    held: u32,
+    /// CPU cycles the APU is behind, how many it can be, and its interrupt.
+    apu_behind: u32,
+    apu_quiet: u32,
+    apu_irq: bool,
     /// Each port's buttons, in the order the controller's shift register
     /// sends them: A, B, Select, Start, Up, Down, Left, Right from bit 0.
     /// `None` with nothing plugged in.
@@ -53,6 +63,12 @@ impl NesBus {
             ppu: Ppu::new(tv),
             apu: Apu::new(tv),
             cart,
+            behind: 0,
+            quiet: 0,
+            held: 0,
+            apu_behind: 0,
+            apu_quiet: 0,
+            apu_irq: false,
             pads: [Some(0), None],
             shift: [0; 2],
             strobe: false,
@@ -68,45 +84,114 @@ impl NesBus {
     }
 
     pub fn set_tv(&mut self, tv: Tv) {
+        // What has gone by went by at the old speed.
+        self.settle();
         self.tv = tv;
         self.ppu.set_tv(tv);
+        self.quiet = 0;
         self.apu.set_tv(tv);
+        self.apu_quiet = 0;
     }
 
     /// The part of a CPU cycle before its access.
+    #[inline]
     fn begin_cycle(&mut self) {
         self.cycles += 1;
-        self.cart.clock();
+        let owed = self.behind > 0;
+        self.held += owed as u32;
+        self.cart.clock(owed);
+        self.apu_behind += 1;
+        if self.apu_behind >= self.apu_quiet {
+            self.run_apu();
+        }
+        self.dots(DOTS_BEFORE, DOTS_BEFORE);
+    }
+
+    /// Run the cycles the APU is behind, and see how long it can be left.
+    fn run_apu(&mut self) {
         let extra = self.cart.sounds().then(|| self.cart.sound());
-        if let Some(addr) = self.apu.tick(extra)
+        let n = std::mem::take(&mut self.apu_behind);
+        if let Some(addr) = self.apu.run(n, extra)
             && self.dmc_dma.is_none()
         {
             self.dmc_dma = Some(addr);
             self.dmc_wait = 2;
         }
-        for _ in 0..DOTS_BEFORE {
-            self.ppu.tick(&mut self.cart);
+        // The cartridge's sound has to be heard every cycle.
+        self.apu_quiet = if extra.is_some() {
+            1
+        } else {
+            self.apu.quiet_until()
+        };
+        self.apu_irq = self.apu.irq();
+    }
+
+    /// Something is done to the APU, with it up to date.
+    fn with_apu<T>(&mut self, f: impl FnOnce(&mut Apu) -> T) -> T {
+        if self.apu_behind > 0 {
+            self.run_apu();
+        }
+        let v = f(&mut self.apu);
+        self.apu_quiet = 0;
+        self.apu_irq = self.apu.irq();
+        v
+    }
+
+    /// `n` dots go by. The PPU runs them later, many at a time, unless
+    /// something would notice.
+    /// `into` is how many of this cycle's dots that makes, at most three.
+    #[inline]
+    fn dots(&mut self, n: u32, into: u32) {
+        self.behind += n;
+        if self.behind >= self.quiet {
+            self.run_ppu(into);
+            self.quiet = self.ppu.quiet_dots(&self.cart);
+        }
+    }
+
+    /// Run the dots the PPU is behind: before anything the game does to it,
+    /// or to the cartridge's banks, and before looking at it.
+    fn catch_up(&mut self) {
+        self.run_ppu(DOTS_BEFORE);
+        self.quiet = 0;
+    }
+
+    /// Bring everything up to now, between instructions.
+    pub fn settle(&mut self) {
+        self.run_ppu(3);
+        self.quiet = 0;
+        self.with_apu(Apu::settle);
+    }
+
+    fn run_ppu(&mut self, into: u32) {
+        let dots = std::mem::take(&mut self.behind);
+        let held = std::mem::take(&mut self.held);
+        self.ppu.run(&mut self.cart, dots);
+        if held > 0 {
+            let ago = self.ppu.dots_since_read();
+            let clocks = (ago < dots as u64).then(|| (ago as u32 + 3 - into) / 3);
+            self.cart.settle(clocks, held);
         }
     }
 
     /// The part after it, with the interrupt lines sampled at the end.
+    #[inline]
     fn end_cycle(&mut self) {
-        for _ in DOTS_BEFORE..3 {
-            self.ppu.tick(&mut self.cart);
-        }
+        let mut dots = 3 - DOTS_BEFORE;
         if self.tv == Tv::Pal {
             self.extra_dot -= 1;
             if self.extra_dot == 0 {
                 self.extra_dot = 5;
-                self.ppu.tick(&mut self.cart);
+                dots += 1;
             }
         }
+        self.dots(dots, 3);
         self.lines.nmi_before = self.lines.nmi;
         let line = self.ppu.nmi_line();
         self.lines.nmi |= line && !self.nmi_line;
         self.nmi_line = line;
         self.lines.irq_before = self.irq_line;
-        self.irq_line = self.apu.irq() || self.cart.irq();
+        self.irq_line = self.apu_irq || self.cart.irq();
     }
 
     /// Both kinds of DMA halt the CPU when it next reads, at `addr`. They
@@ -123,7 +208,7 @@ impl NesBus {
             match (self.dmc_dma, self.oam_dma) {
                 (Some(from), _) if waited && self.dmc_wait == 0 && get => {
                     let v = self.cart.cpu_read(from).unwrap_or(self.open_bus);
-                    self.apu.dmc_fill(v);
+                    self.with_apu(|apu| apu.dmc_fill(v));
                     self.dmc_dma = None;
                 }
                 (_, Some(page)) if !halting && get && copied & 1 == 0 => {
@@ -131,6 +216,7 @@ impl NesBus {
                     copied += 1;
                 }
                 (_, Some(_)) if !halting && !get && copied & 1 == 1 => {
+                    self.catch_up();
                     self.ppu.write_oam(byte);
                     copied += 1;
                     if copied == 512 {
@@ -154,17 +240,29 @@ impl NesBus {
     }
 
     /// A read, without the time it takes.
+    #[inline]
     fn access(&mut self, addr: u16) -> u8 {
+        if let Some(v) = self.cart.rom(addr) {
+            self.open_bus = v;
+            return v;
+        }
         let v = match addr {
             0x0000..=0x1FFF => self.ram[addr as usize & 0x7FF],
-            0x2000..=0x3FFF => self.ppu.read_register(&mut self.cart, addr),
-            0x4015 => self.apu.read_status() | (self.open_bus & 0x20),
+            0x2000..=0x3FFF => {
+                self.catch_up();
+                self.ppu.read_register(&mut self.cart, addr)
+            }
+            0x4015 => self.with_apu(Apu::read_status) | (self.open_bus & 0x20),
             0x4016 | 0x4017 => self.read_pad(addr as usize & 1),
             0x4000..=0x401F => self.open_bus,
-            _ => self
-                .cart
-                .cpu_access(addr, self.open_bus)
-                .unwrap_or(self.open_bus),
+            _ => {
+                if self.cart.shows_ppu(addr) {
+                    self.catch_up();
+                }
+                self.cart
+                    .cpu_access(addr, self.open_bus)
+                    .unwrap_or(self.open_bus)
+            }
         };
         // 0x4015 doesn't drive the data bus.
         if addr != 0x4015 {
@@ -173,11 +271,18 @@ impl NesBus {
         v
     }
 
+    /// Nothing is behind, and nothing known about what's ahead.
+    fn start_even(&mut self) {
+        (self.behind, self.held, self.quiet) = (0, 0, 0);
+        (self.apu_behind, self.apu_quiet) = (0, 0);
+    }
+
     /// The Reset button, for what's under way on the bus.
     pub fn reset(&mut self) {
         self.lines = Interrupts::default();
         self.oam_dma = None;
         self.dmc_dma = None;
+        self.start_even();
     }
 
     fn read_pad(&mut self, port: usize) -> u8 {
@@ -221,6 +326,7 @@ impl NesBus {
     }
 
     pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        self.start_even();
         r.bytes_into(&mut self.ram)?;
         r.bytes_into(&mut self.shift)?;
         self.strobe = r.bool()?;
@@ -261,7 +367,10 @@ impl Bus for NesBus {
         self.open_bus = v;
         match addr {
             0x0000..=0x1FFF => self.ram[addr as usize & 0x7FF] = v,
-            0x2000..=0x3FFF => self.ppu.write_register(&mut self.cart, addr, v),
+            0x2000..=0x3FFF => {
+                self.catch_up();
+                self.ppu.write_register(&mut self.cart, addr, v);
+            }
             0x4014 => self.oam_dma = Some(v),
             0x4016 => {
                 // The buttons are latched while the strobe is high and as it falls.
@@ -271,9 +380,10 @@ impl Bus for NesBus {
                     self.shift = self.pads.map(Option::unwrap_or_default);
                 }
             }
-            0x4000..=0x4013 | 0x4015 | 0x4017 => self.apu.write(addr, v),
+            0x4000..=0x4013 | 0x4015 | 0x4017 => self.with_apu(|apu| apu.write(addr, v)),
             0x4018..=0x401F => {}
             _ => {
+                self.catch_up();
                 let cycle = self.cycles;
                 self.cart.cpu_write(addr, v, cycle);
             }

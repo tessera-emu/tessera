@@ -174,6 +174,7 @@ impl Nes {
             cropped: Framebuffer::new(SCREEN_W, SCREEN_H),
         };
         nes.cpu.reset(&mut nes.bus);
+        nes.bus.settle();
         nes
     }
 
@@ -223,7 +224,9 @@ impl Nes {
 
     /// Run one instruction (or interrupt), as `run_frame` does.
     pub fn step(&mut self) -> Result<u32, StepError> {
-        self.cpu.step(&mut self.bus)
+        let cycles = self.cpu.step(&mut self.bus);
+        self.bus.settle();
+        cycles
     }
 
     /// The controller's shift-register order: A, B, Select, Start, Up,
@@ -284,6 +287,7 @@ impl Nes {
         self.bus.reset();
         self.cpu = Cpu::new();
         self.cpu.reset(&mut self.bus);
+        self.bus.settle();
     }
 }
 
@@ -316,11 +320,12 @@ impl System for Nes {
         let start = self.bus.cycles;
         loop {
             // A jammed CPU still keeps the bus (and so the PPU) going.
-            let _ = self.step();
+            let _ = self.cpu.step(&mut self.bus);
             if self.bus.ppu.take_frame_ready() || self.bus.cycles - start > 2 * CYCLES_PER_FRAME {
                 break;
             }
         }
+        self.bus.settle();
         if self.crops() {
             self.crop();
         }
@@ -378,6 +383,7 @@ impl System for Nes {
         self.bus.reset();
         (self.cpu.nmi, self.cpu.irq) = (false, false);
         self.cpu.reset(&mut self.bus);
+        self.bus.settle();
     }
 
     fn diagnostics(&self) -> Vec<String> {

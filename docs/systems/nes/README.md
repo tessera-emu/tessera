@@ -71,13 +71,22 @@ None: the NES has no BIOS.
 
 ## How it's built
 
-- **Timing:** the 6502 makes one bus access per cycle, and each access steps
-  the PPU three dots and the APU one cycle (`bus.rs`), two of the dots before
-  it. PAL's PPU runs 3.2 dots a cycle, so every fifth has a fourth. The interrupt lines are sampled at the end of each cycle, and the 6502
-  goes by what they were in an instruction's cycle before the last. So there's no
-  scheduler; a frame runs until the PPU enters vblank.
+- **Timing:** the 6502 makes one bus access per cycle, and each access is worth
+  three PPU dots and one APU cycle (`bus.rs`), two of the dots before it. PAL's
+  PPU runs 3.2 dots a cycle, so every fifth has a fourth. The interrupt lines
+  are sampled at the end of each cycle, and the 6502 goes by what they were in
+  an instruction's cycle before the last. A frame runs until the PPU enters
+  vblank.
+- **Catching up:** the PPU and APU run late, many dots or cycles at a time, and
+  nothing can tell. They catch up before the game touches them or changes the
+  cartridge's banks, and each says how long it can be left (`quiet_dots`,
+  `quiet_until`) before it could raise an interrupt, or the APU want a sample
+  byte. A board that asks for interrupts by the PPU's reads (MMC3, MMC5) says so
+  too. Cartridges with sound of their own keep the APU running every cycle.
 - **Picture:** the PPU draws a 256×240 frame in the 2C02's palette
-  (`palette.rs`); cropping copies out the part that shows.
+  (`palette.rs`); cropping copies out the part that shows. It does a tile's
+  eight dots in one go where it has them all to do (`Ppu::run`), and otherwise
+  goes dot by dot (`Ppu::tick`). The two have to match exactly.
 - **Cartridges:** `cartridge.rs` reads iNES and NES 2.0 headers. The boards are
   in `board.rs` and `board/`: each fills in a table of where its banks point,
   nametables included, and the cartridge reads through that. The larger chips

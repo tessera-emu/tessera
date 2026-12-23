@@ -1,4 +1,4 @@
-//! The 2C02 PPU, dot by dot, and its PAL and Dendy versions, which draw
+//! The 2C02 PPU, dot by dot (or whole tiles where that's the same), and its PAL and Dendy versions, which draw
 //! more lines.
 //!
 //! The background comes through the hardware's shift registers and the
@@ -21,6 +21,26 @@ pub const DOTS_PER_LINE: u16 = 341;
 /// How long the register latch holds a bit, about 600 ms. It varies from
 /// console to console, and with its temperature.
 const LATCH_DOTS: u64 = 3_200_000;
+
+/// Each bit of a byte as a byte of its own, the highest first in memory.
+static SPREAD: [u64; 256] = {
+    let mut table = [0; 256];
+    let mut v = 0;
+    while v < 256 {
+        let mut bit = 0;
+        while bit < 8 {
+            table[v] |= ((v >> (7 - bit)) as u64 & 1) << (bit * 8);
+            bit += 1;
+        }
+        v += 1;
+    }
+    table
+};
+
+/// In a laid-out sprite pixel, above its palette entry: it goes behind the
+/// background, and it's the first sprite's.
+const SPRITE_BEHIND: u8 = 0x20;
+const SPRITE_ZERO: u8 = 0x40;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct LineSprite {
@@ -86,12 +106,17 @@ pub struct Ppu {
     /// Draw at most eight sprites a line, as the hardware does.
     pub sprite_limit: bool,
     sprite_count: usize,
+    /// Those sprites' pixels, if `line_ready`; worked out as they're needed.
+    sprite_line: [u8; WIDTH as usize],
+    line_ready: bool,
     /// 0x2002 was read just as vblank began: the flag stays clear.
     miss_vblank: bool,
     frame_ready: bool,
     pub frames: u64,
     /// Dots since power-on, for boards that time what the PPU does.
     dots: u64,
+    /// The dot of the last read from the cartridge or nametables.
+    last_read: u64,
     frame: Framebuffer,
     colors: Box<[[u8; 4]; 512]>,
 }
@@ -130,10 +155,13 @@ impl Ppu {
             sprites: [LineSprite::default(); 64],
             sprite_limit: true,
             sprite_count: 0,
+            sprite_line: [0; WIDTH as usize],
+            line_ready: false,
             miss_vblank: false,
             frame_ready: false,
             frames: 0,
             dots: 0,
+            last_read: 0,
             frame: Framebuffer::new(WIDTH, HEIGHT),
             colors: crate::palette::generate(),
         };
@@ -180,8 +208,10 @@ impl Ppu {
         if i & 0x13 == 0x10 { i & 0x0F } else { i }
     }
 
-    fn read(&self, cart: &mut Cartridge, addr: u16) -> u8 {
+    #[inline]
+    fn read(&mut self, cart: &mut Cartridge, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
+        self.last_read = self.dots;
         cart.ppu_address(addr, self.dots);
         match addr {
             0x0000..=0x1FFF => cart.chr_read(addr),
@@ -372,24 +402,30 @@ impl Ppu {
         self.shift_attr_hi <<= 1;
     }
 
+    fn fetch_tile(&mut self, cart: &mut Cartridge) {
+        self.tile = self.read(cart, 0x2000 | (self.v & 0x0FFF));
+    }
+
+    fn fetch_attr(&mut self, cart: &mut Cartridge) {
+        let v = self.v;
+        let addr = 0x23C0 | (v & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 0x07);
+        let mut at = self.read(cart, addr);
+        if v & 0x40 != 0 {
+            at >>= 4;
+        }
+        if v & 0x02 != 0 {
+            at >>= 2;
+        }
+        self.attr = at & 3;
+    }
+
     fn fetch_background(&mut self, cart: &mut Cartridge) {
         match (self.dot - 1) % 8 {
             0 => {
                 self.load_shifters();
-                self.tile = self.read(cart, 0x2000 | (self.v & 0x0FFF));
+                self.fetch_tile(cart);
             }
-            2 => {
-                let v = self.v;
-                let addr = 0x23C0 | (v & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 0x07);
-                let mut at = self.read(cart, addr);
-                if v & 0x40 != 0 {
-                    at >>= 4;
-                }
-                if v & 0x02 != 0 {
-                    at >>= 2;
-                }
-                self.attr = at & 3;
-            }
+            2 => self.fetch_attr(cart),
             4 => {
                 let addr = self.background_table() + self.tile as u16 * 16 + ((self.v >> 12) & 7);
                 self.pattern_lo = self.read(cart, addr);
@@ -410,6 +446,21 @@ impl Ppu {
 
     fn sprite_height(&self) -> u16 {
         if self.ctrl & 0x20 != 0 { 16 } else { 8 }
+    }
+
+    /// Dot 257: back to the line's left, and the next line's sprites found.
+    fn start_sprites(&mut self, visible: bool) {
+        self.v = (self.v & !0x041F) | (self.t & 0x041F);
+        self.line_ready = false;
+        if visible {
+            self.evaluate_sprites();
+        } else {
+            self.sprite_count = 0;
+        }
+    }
+
+    fn copy_vertical(&mut self) {
+        self.v = (self.v & !0x7BE0) | (self.t & 0x7BE0);
     }
 
     /// Find the sprites on the next line.
@@ -488,6 +539,7 @@ impl Ppu {
         let v = self.read(cart, addr + if high { 8 } else { 0 });
         if slot < self.sprite_count {
             self.sprites[slot].set(high, v);
+            self.line_ready = false;
         }
         if slot == 7 && high {
             // Those the sprite limit would leave out come from nowhere the
@@ -544,21 +596,298 @@ impl Ppu {
         self.put_pixel(x, self.palette[Self::palette_index(addr as u16)]);
     }
 
-    fn put_pixel(&mut self, x: u16, color: u8) {
+    /// What the mask does to colors: the bits kept, and the emphasis.
+    fn shade(&self) -> (u8, usize) {
         let gray = if self.mask & 0x01 != 0 { 0x30 } else { 0x3F };
         let mut emphasis = self.mask as usize >> 5;
         if self.tv != Tv::Ntsc {
             // Red and green are swapped.
             emphasis = emphasis & 4 | (emphasis & 1) << 1 | emphasis >> 1 & 1;
         }
-        let index = emphasis << 6 | (color & gray) as usize;
+        (gray, emphasis << 6)
+    }
+
+    /// With rendering off: the backdrop, or the palette entry v points at.
+    fn backdrop(&self) -> u8 {
+        if self.v & 0x3F00 == 0x3F00 {
+            self.palette[Self::palette_index(self.v)]
+        } else {
+            self.palette[0]
+        }
+    }
+
+    fn put_pixel(&mut self, x: u16, color: u8) {
+        let (gray, emphasis) = self.shade();
+        let index = emphasis | (color & gray) as usize;
         let rgba = self.colors[index];
         let i = (self.scanline as usize * WIDTH as usize + x as usize) * 4;
         self.frame.pixels[i..i + 4].copy_from_slice(&rgba);
     }
 
+    // ----- many dots at once ------------------------------------------------------
+
+    /// How many dots can go by before anything but the PPU itself could
+    /// notice that they haven't been run: vblank beginning, or a board that
+    /// watches the PPU's bus asking for an interrupt. At least one.
+    pub fn quiet_dots(&self, cart: &Cartridge) -> u32 {
+        let line = DOTS_PER_LINE as u32;
+        let at = self.scanline as u32 * line + self.dot as u32;
+        let vblank = self.vblank_line as u32 * line + 2;
+        // From vblank to the end of the frame, whose last dot may be left
+        // out. What happens there shows only through registers.
+        let end = self.pre_render as u32 * line + 339;
+        let mut dots = if at < vblank {
+            vblank - at
+        } else {
+            end.saturating_sub(at)
+        };
+        if cart.fetches() {
+            dots = dots.min(self.steady_dots(at));
+        }
+        dots.min(cart.quiet_dots(self.drawing())).max(1)
+    }
+
+    /// For a board that notices the PPU's reads starting and stopping: the
+    /// dots until they could.
+    fn steady_dots(&self, at: u32) -> u32 {
+        let line = DOTS_PER_LINE as u32;
+        if !self.drawing() {
+            let pre = self.pre_render as u32 * line;
+            // With drawing off only a register can start it.
+            return if at < pre { pre - at } else { u32::MAX };
+        }
+        if self.tv == Tv::Pal {
+            // The board counts CPU cycles, which PAL's dots don't line up with.
+            1
+        } else if self.scanline == self.pre_render {
+            line - self.dot as u32
+        } else {
+            (239 * line + 338).saturating_sub(at)
+        }
+    }
+
+    /// How many dots ago the PPU last read.
+    pub fn dots_since_read(&self) -> u64 {
+        self.dots.wrapping_sub(self.last_read)
+    }
+
+    /// Run `n` dots: as many calls of [`Self::tick`], but whole tiles and
+    /// empty stretches go in one step.
+    pub fn run(&mut self, cart: &mut Cartridge, mut n: u32) {
+        while n > 0 {
+            let left = n.min(DOTS_PER_LINE as u32) as u16;
+            let done = self.run_some(cart, left);
+            n -= done as u32;
+        }
+    }
+
+    /// Runs at least one dot, and at most `left`. Returns how many.
+    #[inline]
+    fn run_some(&mut self, cart: &mut Cartridge, left: u16) -> u16 {
+        let dot = self.dot;
+        let visible = self.scanline < 240;
+        let pre = self.scanline == self.pre_render;
+        if (visible || pre) && self.rendering() {
+            let tile = dot % 8 == 1 && (dot < 257 || dot == 321 || dot == 329);
+            if tile && left >= 8 && !(pre && dot == 1) {
+                self.run_tile(cart, visible && dot < 257);
+                return 8;
+            }
+            if dot == 257 && left >= 64 {
+                self.run_sprite_fetches(cart, visible);
+                return 64;
+            }
+        } else if visible {
+            let n = left.min(DOTS_PER_LINE - dot);
+            self.fill_backdrop(dot, dot + n);
+            self.skip(n);
+            return n;
+        } else {
+            // The dots where something happens, and the end of the line.
+            let next = [1, if pre { 339 } else { 1 }, DOTS_PER_LINE]
+                .into_iter()
+                .find(|&d| d >= dot)
+                .unwrap_or(DOTS_PER_LINE);
+            if next > dot {
+                let n = left.min(next - dot);
+                self.skip(n);
+                return n;
+            }
+        }
+        self.tick(cart);
+        1
+    }
+
+    /// Dots that change nothing.
+    fn skip(&mut self, n: u16) {
+        self.dots += n as u64;
+        self.was_rendering = self.rendering();
+        self.dot += n;
+        self.wrap_line();
+    }
+
+    /// Eight dots of background fetches, from the first of a tile's, and
+    /// the pixels they draw.
+    fn run_tile(&mut self, cart: &mut Cartridge, draw: bool) {
+        let start = self.dots + 1;
+        if self.dot != 1 && self.dot != 321 {
+            self.shift();
+        }
+        self.load_shifters();
+        if draw {
+            self.draw_tile();
+        }
+        self.shift_lo <<= 7;
+        self.shift_hi <<= 7;
+        self.shift_attr_lo <<= 7;
+        self.shift_attr_hi <<= 7;
+        if cart.plain_chr() {
+            self.read_tile(cart, start);
+        } else {
+            self.fetch_whole_tile(cart, start);
+        }
+        self.dots = start + 7;
+        self.increment_x();
+        if self.dot == 249 {
+            self.increment_y();
+        }
+        self.dot += 8;
+        self.was_rendering = true;
+    }
+
+    /// The same reads as [`Self::fetch_whole_tile`], of boards that don't
+    /// mind them. One that watches the address lines sees them change twice.
+    fn read_tile(&mut self, cart: &mut Cartridge, start: u64) {
+        let v = self.v;
+        let table = 8 + (v >> 10 & 3) as usize;
+        cart.ppu_address(0x2000, start);
+        self.tile = cart.window(table, v);
+        let attr = cart.window(table, 0x3C0 | v >> 4 & 0x38 | v >> 2 & 7);
+        self.attr = attr >> (v >> 4 & 4 | v & 2) & 3;
+        let row = self.background_table() + self.tile as u16 * 16 + (v >> 12 & 7);
+        cart.ppu_address(row, start + 4);
+        [self.pattern_lo, self.pattern_hi] = cart.tile_row(row);
+        self.last_read = start + 6;
+    }
+
+    fn fetch_whole_tile(&mut self, cart: &mut Cartridge, start: u64) {
+        self.dots = start;
+        self.fetch_tile(cart);
+        self.dots = start + 2;
+        self.fetch_attr(cart);
+        self.dots = start + 4;
+        let row = self.background_table() + self.tile as u16 * 16 + ((self.v >> 12) & 7);
+        self.pattern_lo = self.read(cart, row);
+        self.dots = start + 6;
+        self.pattern_hi = self.read(cart, row + 8);
+    }
+
+    /// The eight pixels from the current dot on.
+    fn draw_tile(&mut self) {
+        let x = self.dot as usize - 1;
+        let edge = x == 0;
+        // A byte a pixel: the palette and color, 0 to 15.
+        let mut bg = 0;
+        if self.mask & 0x08 != 0 && !(edge && self.mask & 0x02 == 0) {
+            let plane = |shifter: u16| SPREAD[(shifter << self.fine_x >> 8) as usize];
+            bg = plane(self.shift_lo)
+                | plane(self.shift_hi) << 1
+                | plane(self.shift_attr_lo) << 2
+                | plane(self.shift_attr_hi) << 3;
+        }
+        let mut sprites = 0;
+        if self.sprite_count > 0 && self.mask & 0x10 != 0 && !(edge && self.mask & 0x04 == 0) {
+            if !self.line_ready {
+                self.lay_out_sprites();
+            }
+            let bytes = self.sprite_line[x..x + 8].try_into().expect("eight bytes");
+            sprites = u64::from_le_bytes(bytes);
+        }
+        let (gray, emphasis) = self.shade();
+        let i = (self.scanline as usize * WIDTH as usize + x) * 4;
+        let row = self.frame.pixels[i..i + 32].as_chunks_mut::<4>().0;
+        for (k, out) in row.iter_mut().enumerate() {
+            let mut entry = (bg >> (k * 8)) as u8;
+            let opaque = entry & 3 != 0;
+            if !opaque {
+                entry = 0;
+            }
+            let s = (sprites >> (k * 8)) as u8;
+            if s != 0 {
+                if opaque && s & SPRITE_ZERO != 0 && x + k != 255 {
+                    self.status |= 0x40;
+                }
+                if !opaque || s & SPRITE_BEHIND == 0 {
+                    entry = s & 0x1F;
+                }
+            }
+            let color = self.palette[entry as usize & 0x1F] & gray;
+            *out = self.colors[(emphasis | color as usize) & 0x1FF];
+        }
+    }
+
+    /// The line's sprite pixels, the frontmost at each place.
+    fn lay_out_sprites(&mut self) {
+        self.sprite_line = [0; WIDTH as usize];
+        for s in &self.sprites[..self.sprite_count] {
+            let flags = 0x10
+                | (s.attr & 3) << 2
+                | if s.attr & 0x20 != 0 { SPRITE_BEHIND } else { 0 }
+                | if s.zero { SPRITE_ZERO } else { 0 };
+            for (k, out) in self.sprite_line[s.x as usize..]
+                .iter_mut()
+                .take(8)
+                .enumerate()
+            {
+                let color = (s.hi >> (7 - k) & 1) << 1 | s.lo >> (7 - k) & 1;
+                if color != 0 && *out == 0 {
+                    *out = flags | color;
+                }
+            }
+        }
+        self.line_ready = true;
+    }
+
+    /// Dots 257 to 320, while drawing.
+    fn run_sprite_fetches(&mut self, cart: &mut Cartridge, visible: bool) {
+        let start = self.dots + 1;
+        self.shift();
+        self.load_shifters();
+        self.start_sprites(visible);
+        self.oam_addr = 0;
+        for at in (0..64).step_by(2) {
+            self.dot = 257 + at;
+            self.dots = start + at as u64;
+            // Dots 280 to 304 all copy the same.
+            if !visible && at == 24 {
+                self.copy_vertical();
+            }
+            self.fetch_sprites(cart);
+        }
+        self.dot = 321;
+        self.dots = start + 63;
+        self.was_rendering = true;
+    }
+
+    /// What shows while nothing's drawn, for dots `from` up to `to`.
+    fn fill_backdrop(&mut self, from: u16, to: u16) {
+        let (from, to) = (from.max(1) as usize - 1, to.clamp(1, 257) as usize - 1);
+        if from >= to {
+            return;
+        }
+        let (gray, emphasis) = self.shade();
+        let color = self.colors[emphasis | (self.backdrop() & gray) as usize];
+        let line = self.scanline as usize * WIDTH as usize * 4;
+        for out in self.frame.pixels[line + from * 4..line + to * 4]
+            .as_chunks_mut::<4>()
+            .0
+        {
+            *out = color;
+        }
+    }
+
     /// Advance one dot.
-    pub fn tick(&mut self, cart: &mut Cartridge) {
+    fn tick(&mut self, cart: &mut Cartridge) {
         self.dots += 1;
         let visible = self.scanline < 240;
         let pre = self.scanline == self.pre_render;
@@ -576,12 +905,7 @@ impl Ppu {
                 }
                 if dot == 257 {
                     self.load_shifters();
-                    self.v = (self.v & !0x041F) | (self.t & 0x041F);
-                    if visible {
-                        self.evaluate_sprites();
-                    } else {
-                        self.sprite_count = 0;
-                    }
+                    self.start_sprites(visible);
                 }
                 if (257..=320).contains(&dot) {
                     self.fetch_sprites(cart);
@@ -594,21 +918,14 @@ impl Ppu {
                     self.read(cart, 0x2000 | (self.v & 0x0FFF));
                 }
                 if pre && (280..=304).contains(&dot) {
-                    self.v = (self.v & !0x7BE0) | (self.t & 0x7BE0);
+                    self.copy_vertical();
                 }
             }
             if visible && (1..=256).contains(&dot) {
                 if self.rendering() {
                     self.render_pixel();
                 } else {
-                    // With rendering off, the backdrop, or the palette entry
-                    // v points at.
-                    let color = if self.v & 0x3F00 == 0x3F00 {
-                        self.palette[Self::palette_index(self.v)]
-                    } else {
-                        self.palette[0]
-                    };
-                    self.put_pixel(dot - 1, color);
+                    self.put_pixel(dot - 1, self.backdrop());
                 }
             }
         }
@@ -629,6 +946,10 @@ impl Ppu {
         }
         self.was_rendering = self.rendering();
         self.dot += 1;
+        self.wrap_line();
+    }
+
+    fn wrap_line(&mut self) {
         if self.dot == DOTS_PER_LINE {
             self.dot = 0;
             self.scanline += 1;
@@ -724,6 +1045,7 @@ impl Ppu {
             *v = r.u16()?;
         }
         self.sprite_count = (r.u8()? as usize).min(64);
+        self.line_ready = false;
         for s in &mut self.sprites[..self.sprite_count] {
             s.addr = r.u16()?;
             for v in [&mut s.x, &mut s.lo, &mut s.hi, &mut s.attr] {
@@ -734,6 +1056,7 @@ impl Ppu {
         self.miss_vblank = r.bool()?;
         self.frames = r.u64()?;
         self.dots = r.u64()?;
+        self.last_read = 0;
         self.was_rendering = r.bool()?;
         for v in &mut self.latch_fades {
             *v = r.u64()?;
@@ -904,5 +1227,58 @@ mod tests {
         ppu.write_register(&mut c, 5, 0x5E);
         assert_eq!(ppu.fine_x, 5);
         assert_eq!(ppu.t, 0x0400 | 0x0F | (0x0B << 5) | (6 << 12));
+    }
+
+    #[test]
+    fn many_dots_at_once_match_one_at_a_time() {
+        for tv in [Tv::Ntsc, Tv::Pal, Tv::Dendy] {
+            let (mut ca, mut cb) = (cart(), cart());
+            let (mut a, mut b) = (Ppu::new(tv), Ppu::new(tv));
+            let mut seed = 1u32;
+            let mut random = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed
+            };
+            for at in 0..0x3000 {
+                let v = random() as u8;
+                ca.chr_write(at & 0x1FFF, v);
+                cb.chr_write(at & 0x1FFF, v);
+                ca.nametable_write(0x2000 | at & 0xFFF, v);
+                cb.nametable_write(0x2000 | at & 0xFFF, v);
+            }
+            for i in 0..32 {
+                let v = random() as u8 & 0x3F;
+                (a.palette[i], b.palette[i]) = (v, v);
+            }
+            for i in 0..256 {
+                let v = random() as u8;
+                (a.oam[i], b.oam[i]) = (v, v);
+            }
+            for turn in 0..6000 {
+                // Registers other than 0x2007, now and then.
+                if turn % 4 == 0 {
+                    let (reg, mut v) = ([0, 1, 5, 6][random() as usize % 4], random() as u8);
+                    if reg == 1 && random() % 4 != 0 {
+                        v |= 0x18;
+                    }
+                    a.write_register(&mut ca, reg, v);
+                    b.write_register(&mut cb, reg, v);
+                }
+                let n = random() % if turn % 7 == 0 { 3000 } else { 40 };
+                a.run(&mut ca, n);
+                for _ in 0..n {
+                    b.tick(&mut cb);
+                }
+                let state = |p: &Ppu| {
+                    let mut w = StateWriter::new();
+                    p.save(&mut w);
+                    w.into_bytes()
+                };
+                assert!(state(&a) == state(&b), "{tv:?}, turn {turn}");
+                assert!(a.frame.pixels == b.frame.pixels, "{tv:?}, turn {turn}");
+            }
+        }
     }
 }

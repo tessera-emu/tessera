@@ -265,6 +265,10 @@ pub struct Cartridge {
     /// The windows that aren't ROM: a bit each for RAM, and for nothing.
     prg_in_ram: u8,
     prg_off: u8,
+    /// They're all ROM, and the board only switches it.
+    plain_rom: bool,
+    /// The PPU's reads go by the banks alone, and the board doesn't mind them.
+    plain_chr: bool,
     /// The pattern tables' eight kilobytes, then the four nametables.
     chr_at: [(Memory, usize); 12],
     /// Battery RAM was written since the last save.
@@ -323,6 +327,8 @@ impl Cartridge {
             prg_at: [0; 4],
             prg_in_ram: 0,
             prg_off: 0,
+            plain_rom: false,
+            plain_chr: false,
             chr_at: [(Memory::Rom, 0); 12],
             dirty: false,
         };
@@ -352,6 +358,8 @@ impl Cartridge {
                 bank as usize % count * 0x2000
             };
         }
+        self.plain_rom = self.prg_in_ram | self.prg_off == 0 && !self.board.reads;
+        self.plain_chr = !self.board.fetches && !self.board.watches_fetches && banks.chr_on;
         let ram_banks = self.chr_ram.len() / 0x400;
         let rom_banks = self.chr_rom.len() / 0x400;
         for (at, &bank) in self
@@ -384,6 +392,16 @@ impl Cartridge {
         }
     }
 
+    /// A CPU read from ROM, on the boards where that's all it is.
+    #[inline]
+    pub fn rom(&self, addr: u16) -> Option<u8> {
+        if addr < 0x8000 || !self.plain_rom {
+            return None;
+        }
+        let at = self.prg_at[(addr >> 13 & 3) as usize] + (addr as usize & 0x1FFF);
+        self.prg_rom.get(at).copied()
+    }
+
     /// A CPU read, which some boards answer themselves and act on.
     pub fn cpu_access(&mut self, addr: u16, open_bus: u8) -> Option<u8> {
         if self.board.reads
@@ -394,11 +412,38 @@ impl Cartridge {
         self.cpu_read(addr)
     }
 
-    /// One CPU cycle, for boards that count them.
+    /// One CPU cycle, for boards that count them. `owed`: the PPU hasn't
+    /// been run up to it yet.
     #[inline]
-    pub fn clock(&mut self) {
-        if self.board.clocked && self.board.clock(&self.header) {
+    pub fn clock(&mut self, owed: bool) {
+        if self.board.clocked && self.board.clock(&self.header, owed) {
             self.remap();
+        }
+    }
+
+    /// PPU dots that can go by before the board could do something the CPU
+    /// notices because of them.
+    pub fn quiet_dots(&self, drawing: bool) -> u32 {
+        self.board.quiet_dots(drawing)
+    }
+
+    /// The board answers the PPU's reads itself.
+    #[inline]
+    pub fn fetches(&self) -> bool {
+        self.board.fetches
+    }
+
+    /// A CPU read of `addr` depends on what the PPU has done.
+    #[inline]
+    pub fn shows_ppu(&self, addr: u16) -> bool {
+        self.board.fetches && self.board.shows_ppu(addr)
+    }
+
+    /// The PPU is up to date again, after `held` clocks when it wasn't:
+    /// `clocks` of them since its last read, if it made any.
+    pub fn settle(&mut self, clocks: Option<u32>, held: u32) {
+        if self.board.fetches {
+            self.board.settle(clocks, held);
         }
     }
 
@@ -492,7 +537,8 @@ impl Cartridge {
         self.board.banks.nametables
     }
 
-    fn window(&self, slot: usize, addr: u16) -> u8 {
+    #[inline]
+    pub fn window(&self, slot: usize, addr: u16) -> u8 {
         let (memory, at) = self.chr_at[slot];
         let at = at + (addr as usize & 0x3FF);
         match memory {
@@ -565,6 +611,28 @@ impl Cartridge {
     pub fn ppu_address(&mut self, addr: u16, dot: u64) {
         if self.board.watches_ppu {
             self.board.ppu_address(&self.header, addr, dot);
+        }
+    }
+
+    /// A PPU read below 0x3000 has no effect but what `ppu_address` has.
+    #[inline]
+    pub fn plain_chr(&self) -> bool {
+        self.plain_chr
+    }
+
+    /// The two planes of a tile's row, from the address of the first.
+    #[inline]
+    pub fn tile_row(&self, addr: u16) -> [u8; 2] {
+        let (memory, at) = self.chr_at[(addr >> 10 & 7) as usize];
+        let at = at + (addr as usize & 0x3F7);
+        let memory = match memory {
+            Memory::Rom => &self.chr_rom[..],
+            Memory::Ram => &self.chr_ram,
+            Memory::Vram => &self.vram,
+        };
+        match memory.get(at..at + 9) {
+            Some(row) => [row[0], row[8]],
+            None => [0; 2],
         }
     }
 
