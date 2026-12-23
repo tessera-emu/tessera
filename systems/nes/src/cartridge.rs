@@ -6,7 +6,7 @@ use std::fmt;
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
-use crate::board::{Board, CHR_RAM};
+use crate::board::{Board, CHR_RAM, Fetch, PRG_OFF, PRG_RAM, PRG_ROM, VRAM};
 
 /// How the console's two kilobytes of nametable RAM fill the four
 /// nametables.
@@ -23,15 +23,17 @@ pub enum Mirroring {
 }
 
 impl Mirroring {
-    /// The kilobyte of nametable RAM each of the four nametables shows.
-    pub fn pages(self) -> [u8; 4] {
-        match self {
+    /// The kilobyte of nametable RAM each of the four nametables shows, as
+    /// banks.
+    pub fn pages(self) -> [u32; 4] {
+        let pages = match self {
             Mirroring::Horizontal => [0, 0, 1, 1],
             Mirroring::Vertical => [0, 1, 0, 1],
             Mirroring::SingleLower => [0; 4],
             Mirroring::SingleUpper => [1; 4],
             Mirroring::FourScreen => [0, 1, 2, 3],
-        }
+        };
+        pages.map(|p| VRAM | p)
     }
 }
 
@@ -54,6 +56,8 @@ pub struct Header {
     /// CHR RAM, when the board has no CHR ROM.
     pub chr_ram: usize,
     pub prg_ram: usize,
+    /// The serial memory the header counts as RAM, on Bandai's boards.
+    pub eeprom: usize,
     pub battery: bool,
     pub trainer: bool,
     pub mirroring: Mirroring,
@@ -94,7 +98,7 @@ impl std::error::Error for CartridgeError {}
 pub fn mapper_name(mapper: u16) -> &'static str {
     match mapper {
         0 => "NROM",
-        1 | 155 => "MMC1",
+        1 | 105 | 155 => "MMC1",
         2 => "UxROM",
         3 | 185 => "CNROM",
         4 => "MMC3",
@@ -109,16 +113,22 @@ pub fn mapper_name(mapper: u16) -> &'static str {
         19 | 210 => "Namco 163",
         21 | 22 | 23 | 25 => "VRC2/VRC4",
         24 | 26 => "VRC6",
-        33 | 48 => "Taito TC0190",
+        32 => "Irem G-101",
+        33 => "Taito TC0190",
         34 => "BNROM/NINA-001",
+        48 => "Taito TC0690",
+        65 => "Irem H3001",
         66 => "GxROM",
         67 => "Sunsoft-3",
         68 => "Sunsoft-4",
         69 => "Sunsoft FME-7",
         71 | 232 => "Camerica",
+        73 => "VRC3",
         75 | 151 => "VRC1",
         76 | 88 | 95 | 154 | 206 => "Namco 108",
         79 => "NINA-003",
+        80 | 207 => "Taito X1-005",
+        82 | 552 => "Taito X1-017",
         85 => "VRC7",
         94 | 180 => "UxROM",
         118 => "TxSROM",
@@ -169,6 +179,7 @@ impl Header {
                     chr_ram
                 },
                 prg_ram: shift(h[10] & 0x0F) + shift(h[10] >> 4),
+                eeprom: 0,
                 battery,
                 trainer,
                 mirroring,
@@ -194,6 +205,7 @@ impl Header {
                 chr_ram: if chr_rom == 0 { 0x2000 } else { 0 },
                 // iNES 1 doesn't say; 8 KiB is what boards with RAM have.
                 prg_ram: 0x2000,
+                eeprom: 0,
                 battery,
                 trainer,
                 mirroring,
@@ -204,6 +216,30 @@ impl Header {
                 },
                 nes2,
             })
+        }
+    }
+
+    /// Fill in what headers leave out, or can't say, about a board's
+    /// memory.
+    fn settle(&mut self) {
+        self.chr_ram = match self.mapper {
+            13 => 0x4000,
+            77 => 0x1800,
+            119 => 0x2000,
+            _ => self.chr_ram,
+        };
+        match self.mapper {
+            // The chip's own RAM.
+            80 | 207 => self.prg_ram = 0x80,
+            82 | 552 => self.prg_ram = 0x1400,
+            // These save in a serial memory.
+            16 | 157 | 159 => self.eeprom = std::mem::take(&mut self.prg_ram),
+            // Old headers can't say how much; this fits every board.
+            5 if !self.nes2 => self.prg_ram = 0x1_0000,
+            // Some games save in the sound chip, with no RAM besides.
+            19 if self.nes2 => {}
+            _ if self.battery && self.prg_ram == 0 => self.prg_ram = 0x2000,
+            _ => {}
         }
     }
 
@@ -220,14 +256,27 @@ pub struct Cartridge {
     chr_rom: Vec<u8>,
     chr_ram: Vec<u8>,
     prg_ram: Vec<u8>,
+    /// The console's two kilobytes of nametable RAM, and the two more some
+    /// cartridges add. They're here because the board routes them.
+    pub vram: [u8; 0x1000],
     board: Board,
     /// Where each window of the board's banks starts, in bytes.
     prg_at: [usize; 4],
-    chr_at: [usize; 8],
-    /// Which kilobytes of the pattern tables are CHR RAM, a bit each.
-    chr_in_ram: u8,
+    /// The windows that aren't ROM: a bit each for RAM, and for nothing.
+    prg_in_ram: u8,
+    prg_off: u8,
+    /// The pattern tables' eight kilobytes, then the four nametables.
+    chr_at: [(Memory, usize); 12],
     /// Battery RAM was written since the last save.
     dirty: bool,
+}
+
+/// What the PPU sees through a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Memory {
+    Rom,
+    Ram,
+    Vram,
 }
 
 /// `data`, repeated or not until it fills whole banks of `bank` bytes.
@@ -242,6 +291,7 @@ fn whole_banks(data: &[u8], bank: usize) -> Vec<u8> {
 impl Cartridge {
     pub fn from_bytes(data: &[u8]) -> Result<Self, CartridgeError> {
         let mut header = Header::parse(data)?;
+        header.settle();
         let board = Board::new(&header).ok_or(CartridgeError::UnsupportedMapper(header.mapper))?;
         let start = header.data_offset();
         let expected = start
@@ -259,25 +309,21 @@ impl Cartridge {
         } else {
             Vec::new()
         };
-        // Old headers don't mention these boards' RAM.
-        header.chr_ram = match header.mapper {
-            13 => 0x4000,
-            119 => 0x2000,
-            _ => header.chr_ram,
-        };
-        if header.battery && header.prg_ram == 0 {
-            header.prg_ram = 0x2000;
-        }
         let mut cart = Self {
             prg_rom,
             chr_rom,
             chr_ram: vec![0; header.chr_ram],
-            prg_ram: vec![0; header.prg_ram],
+            // RAM powers up holding anything. Famicom Jump II (153) runs its
+            // sound driver before setting it up, which only returns if this
+            // isn't zero.
+            prg_ram: vec![if header.mapper == 153 { 0xFF } else { 0 }; header.prg_ram],
             header,
             board,
+            vram: [0; 0x1000],
             prg_at: [0; 4],
-            chr_at: [0; 8],
-            chr_in_ram: 0,
+            prg_in_ram: 0,
+            prg_off: 0,
+            chr_at: [(Memory::Rom, 0); 12],
             dirty: false,
         };
         cart.remap();
@@ -292,60 +338,139 @@ impl Cartridge {
     fn remap(&mut self) {
         let banks = &self.board.banks;
         let count = self.prg_rom.len() / 0x2000;
-        self.prg_at = banks.prg.map(|b| b as usize % count * 0x2000);
-        self.chr_in_ram = 0;
-        for (i, &bank) in banks.chr.iter().enumerate() {
-            let ram = self.chr_rom.is_empty() || bank & CHR_RAM != 0 && !self.chr_ram.is_empty();
-            let count = if ram {
-                self.chr_in_ram |= 1 << i;
-                self.chr_ram.len() / 0x400
+        (self.prg_in_ram, self.prg_off) = (0, 0);
+        for (i, &bank) in banks.prg.iter().enumerate() {
+            let ram = bank & PRG_RAM != 0;
+            if bank & PRG_OFF != 0 || ram && self.prg_ram.is_empty() {
+                self.prg_off |= 1 << i;
+            } else if ram {
+                self.prg_in_ram |= 1 << i;
+            }
+            self.prg_at[i] = if ram {
+                (bank & !PRG_RAM) as usize * 0x2000
             } else {
-                self.chr_rom.len() / 0x400
+                bank as usize % count * 0x2000
             };
-            self.chr_at[i] = (bank & !CHR_RAM) as usize % count.max(1) * 0x400;
+        }
+        let ram_banks = self.chr_ram.len() / 0x400;
+        let rom_banks = self.chr_rom.len() / 0x400;
+        for (at, &bank) in self
+            .chr_at
+            .iter_mut()
+            .zip(banks.chr.iter().chain(&banks.nametables))
+        {
+            let number = (bank & !(CHR_RAM | VRAM)) as usize;
+            *at = if bank & VRAM != 0 {
+                (Memory::Vram, number % 4 * 0x400)
+            } else if ram_banks > 0 && (rom_banks == 0 || bank & CHR_RAM != 0) {
+                (Memory::Ram, number % ram_banks * 0x400)
+            } else {
+                (Memory::Rom, number % rom_banks.max(1) * 0x400)
+            };
         }
     }
 
-    fn ram_at(&self, addr: u16) -> usize {
-        (self.board.banks.ram as usize * 0x2000 + (addr as usize & 0x1FFF)) % self.prg_ram.len()
+    /// Where a CPU address in cartridge RAM's window lands, and whether it
+    /// can be read and written.
+    fn ram_at(&self, addr: u16) -> (usize, bool, bool) {
+        let len = self.prg_ram.len();
+        match self.board.ram(addr) {
+            Some(r) => (r.at % len, r.read, r.write),
+            None => {
+                let b = &self.board.banks;
+                let at = b.ram as usize * 0x2000 + (addr as usize & 0x1FFF);
+                (at % len, b.ram_read, b.ram_write)
+            }
+        }
     }
 
-    /// A CPU read from 0x4020 to 0xFFFF; `None` where nothing answers.
+    /// A CPU read, which some boards answer themselves and act on.
+    pub fn cpu_access(&mut self, addr: u16, open_bus: u8) -> Option<u8> {
+        if self.board.reads
+            && let Some(v) = self.board.read(addr, open_bus)
+        {
+            return Some(v);
+        }
+        self.cpu_read(addr)
+    }
+
+    /// One CPU cycle, for boards that count them.
+    #[inline]
+    pub fn clock(&mut self) {
+        if self.board.clocked && self.board.clock(&self.header) {
+            self.remap();
+        }
+    }
+
+    /// The board makes sound of its own.
+    pub fn sounds(&self) -> bool {
+        self.board.sounds
+    }
+
+    /// The level of the board's own sound.
+    #[inline]
+    pub fn sound(&self) -> f32 {
+        if self.board.sounds {
+            self.board.sound()
+        } else {
+            0.0
+        }
+    }
+
+    /// A CPU read from 0x4020 to 0xFFFF with no effect on the board; `None`
+    /// where nothing answers.
     pub fn cpu_read(&self, addr: u16) -> Option<u8> {
         if addr >= 0x8000 {
-            let at = self.prg_at[(addr >> 13 & 3) as usize];
-            return Some(self.prg_rom[at + (addr as usize & 0x1FFF)]);
+            let slot = (addr >> 13 & 3) as usize;
+            let at = self.prg_at[slot] + (addr as usize & 0x1FFF);
+            if (self.prg_in_ram | self.prg_off) & 1 << slot == 0 {
+                return Some(self.prg_rom[at]);
+            }
+            let ram = self.prg_in_ram & 1 << slot != 0;
+            return ram.then(|| self.prg_ram[at % self.prg_ram.len()]);
         }
-        if addr < 0x6000 || self.prg_ram.is_empty() {
+        if addr < 0x6000 {
             return None;
         }
-        if let Some((read, _)) = self.board.mmc6_ram(addr) {
-            return read.then(|| self.prg_ram[addr as usize & 0x3FF]);
+        let bank = self.board.banks.ram;
+        if bank & PRG_ROM != 0 {
+            let at = (bank & !PRG_ROM) as usize * 0x2000 + (addr as usize & 0x1FFF);
+            return Some(self.prg_rom[at % self.prg_rom.len()]);
         }
-        self.board
-            .banks
-            .ram_read
-            .then(|| self.prg_ram[self.ram_at(addr)])
+        if self.prg_ram.is_empty() {
+            return None;
+        }
+        let (at, read, _) = self.ram_at(addr);
+        read.then(|| self.prg_ram[at])
     }
 
     /// A CPU write from 0x4020 to 0xFFFF, on CPU cycle `cycle`.
     pub fn cpu_write(&mut self, addr: u16, mut v: u8, cycle: u64) {
-        if (0x6000..0x8000).contains(&addr) && !self.prg_ram.is_empty() {
-            let at = match self.board.mmc6_ram(addr) {
-                Some((_, write)) => write.then_some(addr as usize & 0x3FF),
-                None => self.board.banks.ram_write.then(|| self.ram_at(addr)),
-            };
-            if let Some(at) = at {
-                self.prg_ram[at] = v;
-                self.dirty |= self.header.battery;
+        let at = match addr {
+            _ if self.prg_ram.is_empty() => None,
+            0x6000..0x8000 => {
+                let (at, _, write) = self.ram_at(addr);
+                (write && self.board.banks.ram & PRG_ROM == 0).then_some(at)
             }
+            0x8000.. => {
+                let slot = (addr >> 13 & 3) as usize;
+                let ram = self.prg_in_ram & 1 << slot != 0 && self.board.banks.ram_write;
+                ram.then(|| (self.prg_at[slot] + (addr as usize & 0x1FFF)) % self.prg_ram.len())
+            }
+            _ => None,
+        };
+        if let Some(at) = at {
+            self.prg_ram[at] = v;
+            self.dirty |= self.header.battery;
         }
         if self.board.answers(addr) {
             if self.board.bus_conflicts {
                 v &= self.cpu_read(addr).unwrap_or(0xFF);
             }
-            self.board.write(&self.header, addr, v, cycle);
-            self.remap();
+            if self.board.write(&self.header, addr, v, cycle) {
+                self.remap();
+            }
+            self.dirty |= self.header.battery && !self.board.kept().is_empty();
         }
     }
 
@@ -354,12 +479,84 @@ impl Cartridge {
         self.board.irq()
     }
 
-    /// The kilobyte of nametable RAM behind a PPU address from 0x2000 to
-    /// 0x3EFF, and the offset in it, as one index.
-    #[inline]
+    /// Where a nametable's address is in nametable RAM.
+    #[cfg(test)]
     pub fn nametable_index(&self, addr: u16) -> usize {
-        let page = self.board.banks.nametables[(addr >> 10 & 3) as usize];
-        page as usize * 0x400 + (addr as usize & 0x3FF)
+        let (memory, at) = self.chr_at[8 + (addr >> 10 & 3) as usize];
+        assert_eq!(memory, Memory::Vram);
+        at + (addr as usize & 0x3FF)
+    }
+
+    #[cfg(test)]
+    pub fn nametable_banks(&self) -> [u32; 4] {
+        self.board.banks.nametables
+    }
+
+    fn window(&self, slot: usize, addr: u16) -> u8 {
+        let (memory, at) = self.chr_at[slot];
+        let at = at + (addr as usize & 0x3FF);
+        match memory {
+            Memory::Rom => self.chr_rom.get(at),
+            Memory::Ram => self.chr_ram.get(at),
+            Memory::Vram => self.vram.get(at),
+        }
+        .copied()
+        .unwrap_or(0)
+    }
+
+    fn write_window(&mut self, slot: usize, addr: u16, v: u8) {
+        let (memory, at) = self.chr_at[slot];
+        let at = at + (addr as usize & 0x3FF);
+        let byte = match memory {
+            Memory::Rom => None,
+            Memory::Ram => self.chr_ram.get_mut(at),
+            Memory::Vram => self.vram.get_mut(at),
+        };
+        if let Some(b) = byte {
+            *b = v;
+        }
+    }
+
+    /// The board's own answer to a PPU read.
+    fn fetch(&mut self, addr: u16) -> Option<u8> {
+        let (found, changed) = self.board.fetch(&self.header, addr);
+        if changed {
+            self.remap();
+        }
+        match found {
+            Fetch::Banks => None,
+            Fetch::Byte(v) => Some(v),
+            Fetch::Pattern(at) => {
+                let memory = if self.chr_rom.is_empty() {
+                    &self.chr_ram
+                } else {
+                    &self.chr_rom
+                };
+                memory.get(at % memory.len().max(1)).copied()
+            }
+        }
+    }
+
+    /// A PPU read from the nametables (0x2000 to 0x3EFF).
+    #[inline]
+    pub fn nametable_read(&mut self, addr: u16) -> u8 {
+        if self.board.fetches
+            && let Some(v) = self.fetch(addr)
+        {
+            return v;
+        }
+        self.window(8 + (addr >> 10 & 3) as usize, addr)
+    }
+
+    pub fn nametable_write(&mut self, addr: u16, v: u8) {
+        if !(self.board.fetches && self.board.nametable_write(addr, v)) {
+            self.write_window(8 + (addr >> 10 & 3) as usize, addr, v);
+        }
+    }
+
+    /// The game wrote `v` to the PPU's 0x2000, which MMC5 listens to.
+    pub fn ppu_control(&mut self, v: u8) {
+        self.board.ppu_control(v);
     }
 
     /// The PPU put `addr` on its bus, on PPU dot `dot`. Some boards count
@@ -367,13 +564,18 @@ impl Cartridge {
     #[inline]
     pub fn ppu_address(&mut self, addr: u16, dot: u64) {
         if self.board.watches_ppu {
-            self.board.ppu_address(addr, dot);
+            self.board.ppu_address(&self.header, addr, dot);
         }
     }
 
     /// A PPU read from pattern memory (0x0000 to 0x1FFF).
     #[inline]
     pub fn chr_read(&mut self, addr: u16) -> u8 {
+        if self.board.fetches
+            && let Some(v) = self.fetch(addr)
+        {
+            return v;
+        }
         let v = self.chr_peek(addr);
         if self.board.watches_fetches && self.board.fetched(&self.header, addr) {
             self.remap();
@@ -384,27 +586,16 @@ impl Cartridge {
     /// The same, with no effect on the board.
     #[inline]
     pub fn chr_peek(&self, addr: u16) -> u8 {
-        let slot = (addr >> 10 & 7) as usize;
-        let at = self.chr_at[slot] + (addr as usize & 0x3FF);
         if !self.board.banks.chr_on {
             // Nothing drives the bus: the address's low byte is still on it.
             return addr as u8;
         }
-        let memory = if self.chr_in_ram & 1 << slot != 0 {
-            &self.chr_ram
-        } else {
-            &self.chr_rom
-        };
-        memory.get(at).copied().unwrap_or(0)
+        self.window((addr >> 10 & 7) as usize, addr)
     }
 
     pub fn chr_write(&mut self, addr: u16, v: u8) {
-        let slot = (addr >> 10 & 7) as usize;
-        if self.chr_in_ram & 1 << slot != 0 && self.board.banks.chr_on {
-            let at = self.chr_at[slot] + (addr as usize & 0x3FF);
-            if let Some(b) = self.chr_ram.get_mut(at) {
-                *b = v;
-            }
+        if self.board.banks.chr_on {
+            self.write_window((addr >> 10 & 7) as usize, addr, v);
         }
     }
 
@@ -424,24 +615,36 @@ impl Cartridge {
         std::mem::take(&mut self.dirty)
     }
 
+    /// Everything the battery keeps: the RAM, then the board's own memory.
+    pub fn battery(&self) -> Vec<u8> {
+        [&self.prg_ram[..], self.board.kept()].concat()
+    }
+
     pub fn load_battery(&mut self, data: &[u8]) -> Result<(), String> {
         let n = self.prg_ram.len();
-        if data.len() < n {
+        // With no RAM at all, the board's memory is all there is.
+        let least = if n == 0 { self.board.kept().len() } else { n };
+        if data.len() < least {
             return Err(format!(
-                "the save is {} bytes; this cartridge keeps {n}",
+                "the save is {} bytes; this cartridge keeps {least}",
                 data.len()
             ));
         }
         // Longer files are fine: other emulators sometimes append data.
         self.prg_ram.copy_from_slice(&data[..n]);
+        self.board.load_kept(&data[n..]);
         Ok(())
     }
 
     /// Power cycling resets the board's registers; RAM stays.
     pub fn reset(&mut self) {
-        if let Some(board) = Board::new(&self.header) {
+        if let Some(mut board) = Board::new(&self.header) {
+            if self.header.battery {
+                board.load_kept(self.board.kept());
+            }
             self.board = board;
         }
+        self.vram = [0; 0x1000];
         self.remap();
     }
 
@@ -449,6 +652,7 @@ impl Cartridge {
         w.u16(self.header.mapper);
         w.blob(&self.prg_ram);
         w.blob(&self.chr_ram);
+        w.bytes(&self.vram);
         self.board.save(w);
     }
 
@@ -462,10 +666,13 @@ impl Cartridge {
         if ram.len() != self.prg_ram.len() || chr.len() != self.chr_ram.len() {
             return Err(StateError::UnexpectedEof);
         }
+        let mut vram = [0; 0x1000];
+        r.bytes_into(&mut vram)?;
         let mut board = self.board.clone();
         board.load(&self.header, r)?;
         self.prg_ram.copy_from_slice(ram);
         self.chr_ram.copy_from_slice(chr);
+        self.vram = vram;
         self.board = board;
         self.remap();
         Ok(())
@@ -550,8 +757,8 @@ pub(crate) mod tests {
             Err(CartridgeError::Truncated { .. })
         ));
         assert_eq!(
-            Cartridge::from_bytes(&rom(5, 2, 1, 0)).err(),
-            Some(CartridgeError::UnsupportedMapper(5))
+            Cartridge::from_bytes(&rom(6, 2, 1, 0)).err(),
+            Some(CartridgeError::UnsupportedMapper(6))
         );
     }
 

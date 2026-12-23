@@ -1,4 +1,5 @@
-//! The 2C02 PPU, dot by dot.
+//! The 2C02 PPU, dot by dot, and its PAL and Dendy versions, which draw
+//! more lines.
 //!
 //! The background comes through the hardware's shift registers and the
 //! "loopy" scroll registers (v, t, x, w), so mid-frame scroll and split
@@ -11,14 +12,12 @@
 
 use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 
+use crate::Tv;
 use crate::cartridge::Cartridge;
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 240;
 pub const DOTS_PER_LINE: u16 = 341;
-pub const LINES: u16 = 262;
-const PRE_RENDER: u16 = 261;
-const VBLANK_LINE: u16 = 241;
 /// How long the register latch holds a bit, about 600 ms. It varies from
 /// console to console, and with its temperature.
 const LATCH_DOTS: u64 = 3_200_000;
@@ -65,7 +64,10 @@ pub struct Ppu {
     latch_fades: [u64; 8],
     /// `mask` had drawing on, as of the last dot.
     was_rendering: bool,
-    pub nametables: [u8; 0x1000],
+    tv: Tv,
+    /// The line vblank starts on, and the last, before the picture.
+    vblank_line: u16,
+    pre_render: u16,
     pub palette: [u8; 32],
     pub oam: [u8; 256],
     scanline: u16,
@@ -95,8 +97,8 @@ pub struct Ppu {
 }
 
 impl Ppu {
-    pub fn new() -> Self {
-        Self {
+    pub fn new(tv: Tv) -> Self {
+        let mut ppu = Self {
             ctrl: 0,
             mask: 0,
             status: 0,
@@ -109,7 +111,9 @@ impl Ppu {
             latch: 0,
             latch_fades: [0; 8],
             was_rendering: false,
-            nametables: [0; 0x1000],
+            tv,
+            vblank_line: 0,
+            pre_render: 0,
             palette: [0; 32],
             oam: [0; 256],
             scanline: 0,
@@ -132,6 +136,18 @@ impl Ppu {
             dots: 0,
             frame: Framebuffer::new(WIDTH, HEIGHT),
             colors: crate::palette::generate(),
+        };
+        ppu.set_tv(tv);
+        ppu
+    }
+
+    pub fn set_tv(&mut self, tv: Tv) {
+        self.tv = tv;
+        self.vblank_line = tv.vblank_line();
+        self.pre_render = tv.lines() - 1;
+        if self.scanline > self.pre_render {
+            self.scanline = self.vblank_line;
+            self.dot = 0;
         }
     }
 
@@ -169,7 +185,7 @@ impl Ppu {
         cart.ppu_address(addr, self.dots);
         match addr {
             0x0000..=0x1FFF => cart.chr_read(addr),
-            0x2000..=0x3EFF => self.nametables[cart.nametable_index(addr)],
+            0x2000..=0x3EFF => cart.nametable_read(addr),
             _ => self.palette[Self::palette_index(addr)],
         }
     }
@@ -178,7 +194,7 @@ impl Ppu {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF => cart.chr_write(addr, v),
-            0x2000..=0x3EFF => self.nametables[cart.nametable_index(addr)] = v,
+            0x2000..=0x3EFF => cart.nametable_write(addr, v),
             _ => self.palette[Self::palette_index(addr)] = v & 0x3F,
         }
     }
@@ -211,7 +227,7 @@ impl Ppu {
                 let v = self.status;
                 self.status &= !0x80;
                 self.w = false;
-                if self.scanline == VBLANK_LINE && self.dot == 1 {
+                if self.scanline == self.vblank_line && self.dot == 1 {
                     self.miss_vblank = true;
                 }
                 (0xE0, v)
@@ -244,6 +260,7 @@ impl Ppu {
         match reg & 7 {
             0 => {
                 self.ctrl = v;
+                cart.ppu_control(v);
                 self.t = (self.t & 0xF3FF) | ((v as u16 & 3) << 10);
             }
             1 => self.mask = v,
@@ -280,8 +297,17 @@ impl Ppu {
         }
     }
 
+    fn drawing(&self) -> bool {
+        self.rendering() && (self.scanline < 240 || self.scanline == self.pre_render)
+    }
+
     /// OAM DMA's writes go through 0x2004.
     pub fn write_oam(&mut self, v: u8) {
+        if self.drawing() {
+            // Nothing is written, and the address moves on by a sprite.
+            self.oam_addr = self.oam_addr.wrapping_add(4) & 0xFC;
+            return;
+        }
         // Three bits of a sprite's attributes don't exist.
         let v = if self.oam_addr & 3 == 2 { v & 0xE3 } else { v };
         self.oam[self.oam_addr as usize] = v;
@@ -290,8 +316,7 @@ impl Ppu {
 
     /// While it isn't drawing, the PPU's bus has `v` on it.
     fn show_v(&self, cart: &mut Cartridge) {
-        let drawing = self.rendering() && (self.scanline < 240 || self.scanline == PRE_RENDER);
-        if !drawing {
+        if !self.drawing() {
             cart.ppu_address(self.v & 0x3FFF, self.dots);
         }
     }
@@ -439,8 +464,12 @@ impl Ppu {
         let at = self.dot as usize - 257;
         let slot = at / 8;
         let high = match at % 8 {
-            0 | 2 => {
+            0 => {
                 self.read(cart, 0x2000 | (self.v & 0x0FFF));
+                return;
+            }
+            2 => {
+                self.read(cart, 0x23C0 | (self.v & 0x0C00));
                 return;
             }
             4 => false,
@@ -517,7 +546,12 @@ impl Ppu {
 
     fn put_pixel(&mut self, x: u16, color: u8) {
         let gray = if self.mask & 0x01 != 0 { 0x30 } else { 0x3F };
-        let index = ((self.mask as usize >> 5) << 6) | (color & gray) as usize;
+        let mut emphasis = self.mask as usize >> 5;
+        if self.tv != Tv::Ntsc {
+            // Red and green are swapped.
+            emphasis = emphasis & 4 | (emphasis & 1) << 1 | emphasis >> 1 & 1;
+        }
+        let index = emphasis << 6 | (color & gray) as usize;
         let rgba = self.colors[index];
         let i = (self.scanline as usize * WIDTH as usize + x as usize) * 4;
         self.frame.pixels[i..i + 4].copy_from_slice(&rgba);
@@ -527,7 +561,7 @@ impl Ppu {
     pub fn tick(&mut self, cart: &mut Cartridge) {
         self.dots += 1;
         let visible = self.scanline < 240;
-        let pre = self.scanline == PRE_RENDER;
+        let pre = self.scanline == self.pre_render;
         let dot = self.dot;
         if visible || pre {
             if self.rendering() {
@@ -551,6 +585,9 @@ impl Ppu {
                 }
                 if (257..=320).contains(&dot) {
                     self.fetch_sprites(cart);
+                    // Games count on this: a copy into sprite memory after a
+                    // drawn line starts at its beginning.
+                    self.oam_addr = 0;
                 }
                 // Two more nametable bytes that go nowhere.
                 if dot == 337 || dot == 339 {
@@ -575,7 +612,7 @@ impl Ppu {
                 }
             }
         }
-        if self.scanline == VBLANK_LINE && dot == 1 {
+        if self.scanline == self.vblank_line && dot == 1 {
             if !std::mem::take(&mut self.miss_vblank) {
                 self.status |= 0x80;
             }
@@ -586,8 +623,8 @@ impl Ppu {
             self.status &= !0xE0;
         }
 
-        // Odd frames skip the pre-render line's last dot while rendering.
-        if pre && dot == 339 && self.odd_frame && self.was_rendering {
+        // NTSC's odd frames skip the pre-render line's last dot while rendering.
+        if self.tv == Tv::Ntsc && pre && dot == 339 && self.odd_frame && self.was_rendering {
             self.dot = 340;
         }
         self.was_rendering = self.rendering();
@@ -595,7 +632,7 @@ impl Ppu {
         if self.dot == DOTS_PER_LINE {
             self.dot = 0;
             self.scanline += 1;
-            if self.scanline == LINES {
+            if self.scanline > self.pre_render {
                 self.scanline = 0;
                 self.odd_frame = !self.odd_frame;
             }
@@ -617,7 +654,6 @@ impl Ppu {
         w.u16(self.v);
         w.u16(self.t);
         w.bool(self.w);
-        w.bytes(&self.nametables);
         w.bytes(&self.palette);
         w.bytes(&self.oam);
         w.u16(self.scanline);
@@ -666,10 +702,9 @@ impl Ppu {
         self.v = r.u16()?;
         self.t = r.u16()?;
         self.w = r.bool()?;
-        r.bytes_into(&mut self.nametables)?;
         r.bytes_into(&mut self.palette)?;
         r.bytes_into(&mut self.oam)?;
-        self.scanline = r.u16()? % LINES;
+        self.scanline = r.u16()? % (self.pre_render + 1);
         self.dot = r.u16()? % DOTS_PER_LINE;
         self.odd_frame = r.bool()?;
         for v in [
@@ -720,7 +755,7 @@ mod tests {
     #[test]
     fn a_frame_is_341_by_262_dots_and_raises_nmi() {
         let cart = cart();
-        let mut ppu = Ppu::new();
+        let mut ppu = Ppu::new(Tv::Ntsc);
         let mut c = cart;
         ppu.write_register(&mut c, 0, 0x80);
         let mut dots = 0;
@@ -739,9 +774,40 @@ mod tests {
     }
 
     #[test]
+    fn a_drawn_line_starts_the_sprite_address_over() {
+        let mut c = cart();
+        let mut ppu = Ppu::new(Tv::Ntsc);
+        ppu.scanline = 10;
+        ppu.write_register(&mut c, 3, 4);
+        ppu.write_register(&mut c, 1, 0x18);
+        ppu.write_register(&mut c, 4, 0x55);
+        assert_eq!((ppu.oam[4], ppu.oam_addr), (0, 8), "not while drawing");
+        for _ in 0..330 {
+            ppu.tick(&mut c);
+        }
+        assert_eq!(ppu.oam_addr, 0);
+    }
+
+    #[test]
+    fn pal_and_dendy_frames_are_longer() {
+        for (tv, vblank) in [(Tv::Pal, 241), (Tv::Dendy, 291)] {
+            let mut c = cart();
+            let mut ppu = Ppu::new(tv);
+            let mut dots = [0; 2];
+            for n in &mut dots {
+                while !ppu.take_frame_ready() {
+                    ppu.tick(&mut c);
+                    *n += 1;
+                }
+            }
+            assert_eq!(dots, [vblank * 341 + 2, 341 * 312], "{tv:?}");
+        }
+    }
+
+    #[test]
     fn reading_status_clears_vblank_and_the_latch() {
         let mut c = cart();
-        let mut ppu = Ppu::new();
+        let mut ppu = Ppu::new(Tv::Ntsc);
         while !ppu.take_frame_ready() {
             ppu.tick(&mut c);
         }
@@ -758,7 +824,7 @@ mod tests {
     #[test]
     fn vram_reads_are_buffered_but_palette_reads_are_not() {
         let mut c = cart();
-        let mut ppu = Ppu::new();
+        let mut ppu = Ppu::new(Tv::Ntsc);
         ppu.write_register(&mut c, 6, 0x20);
         ppu.write_register(&mut c, 6, 0x00);
         ppu.write_register(&mut c, 7, 0x11);
@@ -787,7 +853,7 @@ mod tests {
     #[test]
     fn draws_tiles_and_sprites_and_sees_sprite_zero_hit() {
         let mut c = cart(); // CHR RAM
-        let mut ppu = Ppu::new();
+        let mut ppu = Ppu::new(Tv::Ntsc);
         // Tile 1: solid color 1.
         poke(&mut ppu, &mut c, 0x0010, &[0xFF; 8]);
         // Top-left nametable entry is tile 1.
@@ -832,7 +898,7 @@ mod tests {
     #[test]
     fn scroll_writes_fill_t_and_fine_x() {
         let mut c = cart();
-        let mut ppu = Ppu::new();
+        let mut ppu = Ppu::new(Tv::Ntsc);
         ppu.write_register(&mut c, 0, 0x01);
         ppu.write_register(&mut c, 5, 0x7D);
         ppu.write_register(&mut c, 5, 0x5E);

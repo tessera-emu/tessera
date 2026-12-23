@@ -1,9 +1,10 @@
 //! The CPU's view of the console. Every access is one CPU cycle, and moves
-//! the PPU three dots and the APU one cycle around it, so the chips stay in
+//! the PPU three dots (PAL: 3.2) and the APU one cycle around it, so the chips stay in
 //! step without a scheduler.
 
 use tessera_core::{Bus, StateError, StateReader, StateWriter};
 
+use crate::Tv;
 use crate::apu::Apu;
 use crate::cartridge::Cartridge;
 use crate::ppu::Ppu;
@@ -14,6 +15,9 @@ use tessera_cpu::mos6502::{Interrupts, Lines};
 const DOTS_BEFORE: u8 = 2;
 
 pub struct NesBus {
+    tv: Tv,
+    /// PAL cycles until the one with a fourth dot.
+    extra_dot: u8,
     pub ram: [u8; 0x800],
     pub ppu: Ppu,
     pub apu: Apu,
@@ -41,11 +45,13 @@ pub struct NesBus {
 }
 
 impl NesBus {
-    pub fn new(cart: Cartridge) -> Self {
+    pub fn new(cart: Cartridge, tv: Tv) -> Self {
         Self {
+            tv,
+            extra_dot: 5,
             ram: [0; 0x800],
-            ppu: Ppu::new(),
-            apu: Apu::new(),
+            ppu: Ppu::new(tv),
+            apu: Apu::new(tv),
             cart,
             pads: [Some(0), None],
             shift: [0; 2],
@@ -61,10 +67,18 @@ impl NesBus {
         }
     }
 
+    pub fn set_tv(&mut self, tv: Tv) {
+        self.tv = tv;
+        self.ppu.set_tv(tv);
+        self.apu.set_tv(tv);
+    }
+
     /// The part of a CPU cycle before its access.
     fn begin_cycle(&mut self) {
         self.cycles += 1;
-        if let Some(addr) = self.apu.tick()
+        self.cart.clock();
+        let extra = self.cart.sounds().then(|| self.cart.sound());
+        if let Some(addr) = self.apu.tick(extra)
             && self.dmc_dma.is_none()
         {
             self.dmc_dma = Some(addr);
@@ -79,6 +93,13 @@ impl NesBus {
     fn end_cycle(&mut self) {
         for _ in DOTS_BEFORE..3 {
             self.ppu.tick(&mut self.cart);
+        }
+        if self.tv == Tv::Pal {
+            self.extra_dot -= 1;
+            if self.extra_dot == 0 {
+                self.extra_dot = 5;
+                self.ppu.tick(&mut self.cart);
+            }
         }
         self.lines.nmi_before = self.lines.nmi;
         let line = self.ppu.nmi_line();
@@ -140,7 +161,10 @@ impl NesBus {
             0x4015 => self.apu.read_status() | (self.open_bus & 0x20),
             0x4016 | 0x4017 => self.read_pad(addr as usize & 1),
             0x4000..=0x401F => self.open_bus,
-            _ => self.cart.cpu_read(addr).unwrap_or(self.open_bus),
+            _ => self
+                .cart
+                .cpu_access(addr, self.open_bus)
+                .unwrap_or(self.open_bus),
         };
         // 0x4015 doesn't drive the data bus.
         if addr != 0x4015 {
@@ -190,6 +214,7 @@ impl NesBus {
         w.u8(self.oam_dma.unwrap_or(0));
         w.u16(self.dmc_dma.unwrap_or(0));
         w.u8(self.dmc_wait);
+        w.u8(self.extra_dot);
         self.ppu.save(w);
         self.apu.save(w);
         self.cart.save(w);
@@ -211,6 +236,7 @@ impl NesBus {
         self.oam_dma = oam.then_some(page);
         self.dmc_dma = dmc.then_some(sample);
         self.dmc_wait = r.u8()?;
+        self.extra_dot = r.u8()?.clamp(1, 5);
         self.ppu.load(r)?;
         self.apu.load(r)?;
         self.cart.load(r)

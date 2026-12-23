@@ -35,11 +35,6 @@ const KNOWN_FAILURES: &[&str] = &[
     "mmc3_irq_tests/5.MMC3_rev_A.nes",
     "mmc3_test/6-MMC6.nes",
     "mmc3_test_2/rom_singles/6-MMC3_alt.nes",
-    "pal_apu_tests/04.clock_jitter.nes",
-    "pal_apu_tests/05.len_timing_mode0.nes",
-    "pal_apu_tests/06.len_timing_mode1.nes",
-    "pal_apu_tests/07.irq_flag_timing.nes",
-    "pal_apu_tests/08.irq_timing.nes",
     "pal_apu_tests/10.len_halt_timing.nes",
     "pal_apu_tests/11.len_reload_timing.nes",
     "sprdma_and_dmc_dma/sprdma_and_dmc_dma.nes",
@@ -177,7 +172,13 @@ fn screen_result(nes: &Nes) -> Option<Outcome> {
     nes.read_memory("nametables", 0, &mut tiles);
     let text: String = tiles
         .iter()
-        .map(|&t| if (0x20..0x7F).contains(&t) { t as char } else { ' ' })
+        .map(|&t| {
+            if (0x20..0x7F).contains(&t) {
+                t as char
+            } else {
+                ' '
+            }
+        })
         .collect();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let upper = text.to_uppercase();
@@ -200,6 +201,10 @@ fn run(path: &Path) -> Outcome {
         Err(e) => return Outcome::Skipped(e.to_string()),
     };
     let mut nes = Nes::new(cart);
+    // Their old headers don't say they're for PAL.
+    if path.components().any(|c| c.as_os_str() == "pal_apu_tests") {
+        nes.apply_setting("region", "pal").unwrap();
+    }
     let input = InputState::default();
     let mut reset_at = None;
     // After a reset 0x6000 still says 0x81 until the ROM's reset code is

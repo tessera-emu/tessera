@@ -6,12 +6,32 @@
 //! reads through the table, so a memory access costs the same on every
 //! board.
 
+mod bandai;
+mod chip;
+mod konami;
+mod mmc5;
+mod namco163;
+mod opll;
+mod others;
+mod sunsoft;
+
 use tessera_core::{StateError, StateReader, StateWriter};
+
+pub use chip::Fetch;
+use chip::{Io, RamAt};
 
 use crate::cartridge::{Header, Mirroring};
 
 /// Set in a [`Banks::chr`] bank that is CHR RAM on a board with both.
 pub const CHR_RAM: u32 = 0x8000_0000;
+/// Set in a CHR or nametable bank that is the console's nametable RAM.
+pub const VRAM: u32 = 0x4000_0000;
+/// Set in a [`Banks::prg`] bank that is cartridge RAM.
+pub const PRG_RAM: u32 = 0x8000_0000;
+/// A [`Banks::prg`] bank where nothing answers.
+pub const PRG_OFF: u32 = 0x4000_0000;
+/// Set in [`Banks::ram`] when that window shows ROM.
+pub const PRG_ROM: u32 = 0x8000_0000;
 
 /// PPU dots the pattern table line (A12) has to have been low before a rise
 /// counts, on the boards that count scanlines with it. The chip wants the
@@ -27,8 +47,9 @@ pub struct Banks {
     pub prg: [u32; 4],
     /// 1 KiB banks from 0x0000 to 0x1FFF.
     pub chr: [u32; 8],
-    /// The kilobyte of nametable RAM each nametable shows.
-    pub nametables: [u8; 4],
+    /// The kilobyte each nametable shows: nametable RAM with [`VRAM`], a
+    /// CHR bank without.
+    pub nametables: [u32; 4],
     /// The 8 KiB bank of cartridge RAM at 0x6000.
     pub ram: u32,
     pub ram_read: bool,
@@ -79,6 +100,36 @@ impl Banks {
     }
 }
 
+/// The last 8 KiB bank of the game's ROM.
+fn last_8k(header: &Header) -> u32 {
+    (header.prg_rom / 0x2000).max(2) as u32 - 1
+}
+
+/// The last 16 KiB bank.
+fn last_16k(header: &Header) -> u32 {
+    (header.prg_rom / 0x4000).max(1) as u32 - 1
+}
+
+/// The four nametable arrangements, in the order most chips number them.
+fn arrangement(n: u8) -> [u32; 4] {
+    match n & 3 {
+        0 => Mirroring::Vertical,
+        1 => Mirroring::Horizontal,
+        2 => Mirroring::SingleLower,
+        _ => Mirroring::SingleUpper,
+    }
+    .pages()
+}
+
+/// A register that has no say until it's first written.
+fn sync_option(io: &mut Io, v: &mut Option<u8>) -> Result<(), StateError> {
+    let (mut set, mut value) = (v.is_some(), v.unwrap_or(0));
+    io.bools([&mut set])?;
+    io.u8s([&mut value])?;
+    *v = set.then_some(value);
+    Ok(())
+}
+
 /// Boards made of ordinary logic chips: a write sets one register, and
 /// that's all there is to them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +166,17 @@ enum Latch {
     Sunsoft89,
     Sunsoft93,
     Sunsoft184,
+    /// Jaleco's JF-13 (86), without its speech.
+    Jaleco86,
+    /// JF-17 and JF-19 (72, 92): a bank is taken as its bit rises.
+    Jaleco72,
+    Jaleco92,
+    /// Napoleon Senki (77): mostly CHR RAM, which also holds nametables.
+    Irem77,
+    /// Kaiketsu Yanchamaru (97): the fixed bank comes first.
+    Irem97,
+    /// Karaoke Studio (188), without the microphone.
+    Bandai188,
 }
 
 impl Latch {
@@ -124,7 +186,13 @@ impl Latch {
         match self {
             // NES 2.0 says so for these; 0 is "not known".
             Latch::Uxrom | Latch::Cnrom | Latch::Axrom => header.submapper == 2,
-            Latch::Cprom | Latch::ColorDreams | Latch::UxromInverted => true,
+            Latch::Cprom
+            | Latch::ColorDreams
+            | Latch::UxromInverted
+            | Latch::Jaleco72
+            | Latch::Jaleco92
+            | Latch::Irem77
+            | Latch::Bandai188 => true,
             _ => false,
         }
     }
@@ -138,6 +206,7 @@ impl Latch {
             Latch::Jaleco87 | Latch::Jaleco140 | Latch::Sunsoft184 => {
                 (0x6000..0x8000).contains(&addr)
             }
+            Latch::Jaleco86 => (0x6000..0x7000).contains(&addr),
             _ => addr >= 0x8000,
         }
     }
@@ -153,13 +222,23 @@ impl Latch {
             }
             Latch::Camerica if addr < 0xC000 => {}
             Latch::CamericaQuattro if addr < 0xC000 => regs[1] = v,
+            Latch::Jaleco72 | Latch::Jaleco92 => {
+                let rose = v & !regs[0];
+                if rose & 0x80 != 0 {
+                    regs[1] = v & 0x0F;
+                }
+                if rose & 0x40 != 0 {
+                    regs[2] = v & 0x0F;
+                }
+                regs[0] = v;
+            }
             _ => regs[0] = v,
         }
     }
 
     fn map(self, regs: &[u8; 3], header: &Header, b: &mut Banks) {
         let v = regs[0] as u32;
-        let last_16k = (header.prg_rom / 0x4000).max(1) as u32 - 1;
+        let last_16k = last_16k(header);
         let single = |upper: bool| {
             if upper {
                 Mirroring::SingleUpper.pages()
@@ -273,6 +352,55 @@ impl Latch {
                 // The chip's top bit for this one is always set.
                 b.chr_4k(1, (v >> 4 & 7) | 4);
             }
+            Latch::Jaleco86 => {
+                b.prg_32k(v >> 4 & 3);
+                b.chr_8k(v & 3 | v >> 4 & 4);
+            }
+            Latch::Jaleco72 => {
+                b.prg_16k(0, regs[1] as u32 & 7);
+                b.prg_16k(1, last_16k);
+                b.chr_8k(regs[2] as u32);
+            }
+            Latch::Jaleco92 => {
+                b.prg_16k(0, 0);
+                b.prg_16k(
+                    1,
+                    if regs[0] == 0 {
+                        last_16k
+                    } else {
+                        regs[1] as u32
+                    },
+                );
+                b.chr_8k(regs[2] as u32);
+            }
+            Latch::Irem77 => {
+                b.prg_32k(v & 0x0F);
+                b.chr_2k(0, v >> 4);
+                for (i, bank) in b.chr[2..].iter_mut().enumerate() {
+                    *bank = CHR_RAM | i as u32;
+                }
+                b.nametables = Mirroring::FourScreen.pages();
+            }
+            Latch::Irem97 => {
+                b.prg_16k(0, last_16k);
+                b.prg_16k(1, v & 0x0F);
+                b.nametables = match v >> 6 {
+                    0 => single(false),
+                    1 => arrangement(1),
+                    2 => arrangement(0),
+                    _ => single(true),
+                };
+            }
+            Latch::Bandai188 => {
+                // Bit 4 picks between the machine and a cartridge in it.
+                b.prg_16k(0, v & 7 | (!v & 0x10) >> 1);
+                if v & 0x10 == 0 && header.prg_rom < 0x40000 {
+                    b.prg[0] = PRG_OFF;
+                    b.prg[1] = PRG_OFF;
+                }
+                b.prg_16k(1, 7);
+                b.nametables = arrangement((v >> 5 & 1) as u8);
+            }
         }
     }
 }
@@ -287,7 +415,23 @@ struct Mmc1 {
     prg: u8,
     /// The cycle of the last write: the second of two in a row is ignored.
     last_write: u64,
+    event: Option<Event>,
 }
+
+/// What the Nintendo World Championships cartridge (105) adds: a clock
+/// that ends the game, set by switches.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Event {
+    clock: u32,
+    /// The clock's register has been set and cleared, which lets the game
+    /// have all its banks.
+    unlocked: bool,
+    irq: bool,
+}
+
+/// Six minutes and a quarter, in CPU cycles: the switches as the contest
+/// had them.
+const EVENT_CYCLES: u32 = 0x2800_0000;
 
 impl Mmc1 {
     fn new() -> Self {
@@ -298,6 +442,21 @@ impl Mmc1 {
             chr: [0; 2],
             prg: 0,
             last_write: u64::MAX,
+            event: None,
+        }
+    }
+
+    fn clock(&mut self) {
+        if let Some(e) = &mut self.event {
+            if self.chr[0] & 0x10 != 0 {
+                *e = Event {
+                    unlocked: true,
+                    ..Event::default()
+                };
+            } else {
+                e.clock = e.clock.wrapping_add(1);
+                e.irq |= e.clock == EVENT_CYCLES;
+            }
         }
     }
 
@@ -360,6 +519,24 @@ impl Mmc1 {
             b.prg_16k(0, half + (low & last));
             b.prg_16k(1, half + (high & last));
         }
+        if let Some(e) = &self.event {
+            b.chr_8k(0);
+            if !e.unlocked {
+                b.prg_32k(0);
+            } else if chr0 & 8 == 0 {
+                b.prg_32k(chr0 >> 1 & 3);
+            } else {
+                // The second chip, eight 16 KiB banks up.
+                let bank = self.prg as u32 & 7;
+                let (low, high) = match (self.control >> 2) & 3 {
+                    0 | 1 => (bank & !1, bank | 1),
+                    2 => (0, bank),
+                    _ => (bank, 7),
+                };
+                b.prg_16k(0, 8 + low);
+                b.prg_16k(1, 8 + high);
+            }
+        }
         // More than 8 KiB of RAM is switched by the CHR register too.
         b.ram = match header.prg_ram {
             0x8000.. => chr0 >> 2 & 3,
@@ -413,7 +590,11 @@ impl Mmc2 {
     fn fetched(&mut self, addr: u16) -> bool {
         let half = (addr >> 12 & 1) as usize;
         // MMC2's first latch looks at the address's low bits too.
-        let row = if half == 0 && !self.mmc4 { 0x0FFF } else { 0x0FF8 };
+        let row = if half == 0 && !self.mmc4 {
+            0x0FFF
+        } else {
+            0x0FF8
+        };
         let latch = match addr & row {
             0x0FD8 => 0,
             0x0FE8 => 1,
@@ -464,6 +645,10 @@ enum Mmc3Kind {
     Namco95,
     /// Megami Tensei (76): four 2 KiB CHR banks.
     Namco76,
+    /// Taito's TC0690 (48): the TC0190's registers with MMC3's counter.
+    Tc0690,
+    /// An unlicensed board (115) that can hold PRG banks of its own.
+    Outer115,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +668,9 @@ struct Mmc3 {
     irq: bool,
     a12: bool,
     a12_fell: u64,
+    /// TC0690's interrupt comes some CPU cycles late.
+    irq_in: u8,
+    outer: [u8; 2],
 }
 
 impl Mmc3 {
@@ -502,6 +690,42 @@ impl Mmc3 {
             irq: false,
             a12: false,
             a12_fell: 0,
+            irq_in: 0,
+            outer: [0; 2],
+        }
+    }
+
+    /// TC0690's registers. Later boards (submapper 1) run their interrupt
+    /// a little differently.
+    fn write_tc0690(&mut self, header: &Header, addr: u16, v: u8) {
+        match addr & 0xE003 {
+            0x8000 => self.regs[6] = v & 0x3F,
+            0x8001 => self.regs[7] = v & 0x3F,
+            a @ 0x8002..=0x8003 => self.regs[a as usize & 1] = v,
+            a @ 0xA000..=0xA003 => self.regs[2 + (a as usize & 3)] = v,
+            0xC000 => {
+                self.irq = false;
+                self.irq_latch = (!v).wrapping_add((header.submapper == 1) as u8);
+            }
+            0xC001 => {
+                self.irq = false;
+                self.irq_counter = 0;
+                self.irq_reload = true;
+            }
+            0xC002 => self.irq_enabled = true,
+            0xC003 => {
+                self.irq_enabled = false;
+                self.irq = false;
+            }
+            0xE000 => self.horizontal = Some(v & 0x40 != 0),
+            _ => {}
+        }
+    }
+
+    fn clock(&mut self) {
+        if self.irq_in > 0 {
+            self.irq_in -= 1;
+            self.irq |= self.irq_in == 0;
         }
     }
 
@@ -516,7 +740,14 @@ impl Mmc3 {
         )
     }
 
-    fn write(&mut self, addr: u16, v: u8) {
+    fn write(&mut self, header: &Header, addr: u16, v: u8) {
+        if self.kind == Mmc3Kind::Tc0690 {
+            return self.write_tc0690(header, addr, v);
+        }
+        if addr < 0x8000 {
+            self.outer[addr as usize & 1] = v;
+            return;
+        }
         if self.is_108() {
             if self.kind == Mmc3Kind::Namco154 {
                 self.horizontal = Some(v & 0x40 != 0);
@@ -557,10 +788,10 @@ impl Mmc3 {
     }
 
     /// The PPU put `addr` on its bus.
-    fn ppu_address(&mut self, addr: u16, dot: u64) {
+    fn ppu_address(&mut self, header: &Header, addr: u16, dot: u64) {
         let high = addr & 0x1000 != 0;
         if high && !self.a12 && dot.wrapping_sub(self.a12_fell) >= A12_LOW_DOTS {
-            self.clock_irq();
+            self.clock_irq(header);
         }
         if !high && self.a12 {
             self.a12_fell = dot;
@@ -568,7 +799,7 @@ impl Mmc3 {
         self.a12 = high;
     }
 
-    fn clock_irq(&mut self) {
+    fn clock_irq(&mut self, header: &Header) {
         let was = self.irq_counter;
         let reload = std::mem::take(&mut self.irq_reload);
         if was == 0 || reload {
@@ -577,7 +808,11 @@ impl Mmc3 {
             self.irq_counter -= 1;
         }
         if self.irq_counter == 0 && self.irq_enabled && (!self.rev_a || was != 0 || reload) {
-            self.irq = true;
+            if self.kind == Mmc3Kind::Tc0690 {
+                self.irq_in = if header.submapper == 1 { 6 } else { 22 };
+            } else {
+                self.irq = true;
+            }
         }
     }
 
@@ -607,7 +842,7 @@ impl Mmc3 {
                 match self.kind {
                     // The two halves of its kilobyte are on their own bits;
                     // the cartridge asks `mmc6_ram` for them.
-                    Mmc3Kind::Mmc6 => {}
+                    Mmc3Kind::Mmc6 | Mmc3Kind::Tc0690 => {}
                     _ => {
                         b.ram_read = self.ram & 0x80 != 0;
                         b.ram_write = self.ram & 0xC0 == 0x80;
@@ -629,7 +864,7 @@ impl Mmc3 {
         match self.kind {
             Mmc3Kind::Txsrom => {
                 for (table, page) in b.nametables.iter_mut().enumerate() {
-                    *page = (b.chr[table] >> 7 & 1) as u8;
+                    *page = VRAM | b.chr[table] >> 7 & 1;
                 }
                 b.chr = b.chr.map(|c| c & 0x7F);
             }
@@ -648,13 +883,30 @@ impl Mmc3 {
                 }
             }
             Mmc3Kind::Namco95 => {
-                let page = |r: u32| (r >> 5 & 1) as u8;
+                let page = |r: u32| VRAM | r >> 5 & 1;
                 b.nametables = [page(r[0]), page(r[0]), page(r[1]), page(r[1])];
                 b.chr = b.chr.map(|c| c & 0x1F);
             }
             Mmc3Kind::Namco76 => {
                 for slot in 0..4 {
                     b.chr_2k(slot, r[2 + slot]);
+                }
+            }
+            Mmc3Kind::Tc0690 => {
+                // These count in 2 KiB, unlike MMC3's.
+                b.chr_2k(0, r[0]);
+                b.chr_2k(1, r[1]);
+            }
+            Mmc3Kind::Outer115 => {
+                let [prg, chr] = self.outer.map(u32::from);
+                b.chr = b.chr.map(|c| c | (chr & 1) << 8);
+                if prg & 0x80 != 0 {
+                    if prg & 0x20 != 0 {
+                        b.prg_32k(prg >> 1 & 7);
+                    } else {
+                        b.prg_16k(0, prg & 0x0F);
+                        b.prg_16k(1, prg & 0x0F);
+                    }
                 }
             }
             _ => {}
@@ -675,14 +927,16 @@ impl Simple {
     fn write(&mut self, addr: u16, v: u8) {
         if self.vrc1 {
             match addr >> 12 {
-                0x8 => self.regs[0] = v & 0x0F,
+                // The chip has four bits for these; a later release of a game
+                // in a larger ROM uses five.
+                0x8 => self.regs[0] = v,
                 0x9 => {
                     self.horizontal = Some(v & 1 != 0);
                     self.regs[3] = (self.regs[3] & 0x0F) | (v & 2) << 3;
                     self.regs[4] = (self.regs[4] & 0x0F) | (v & 4) << 2;
                 }
-                0xA => self.regs[1] = v & 0x0F,
-                0xC => self.regs[2] = v & 0x0F,
+                0xA => self.regs[1] = v,
+                0xC => self.regs[2] = v,
                 0xE => self.regs[3] = (self.regs[3] & 0x10) | (v & 0x0F),
                 0xF => self.regs[4] = (self.regs[4] & 0x10) | (v & 0x0F),
                 _ => {}
@@ -726,13 +980,14 @@ impl Simple {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Chip {
     Latch(Latch, [u8; 3]),
     Mmc1(Mmc1),
     Mmc2(Mmc2),
     Mmc3(Mmc3),
     Simple(Simple),
+    Other(Box<dyn chip::Chip>),
 }
 
 #[derive(Debug, Clone)]
@@ -744,6 +999,13 @@ pub struct Board {
     /// The board does something when a pattern is fetched.
     pub watches_fetches: bool,
     pub bus_conflicts: bool,
+    /// It answers some CPU reads itself.
+    pub reads: bool,
+    /// It does something every CPU cycle.
+    pub clocked: bool,
+    pub sounds: bool,
+    /// It answers the PPU's reads itself.
+    pub fetches: bool,
 }
 
 impl Board {
@@ -753,7 +1015,12 @@ impl Board {
             // CNROM's protected boards want no particular bank at first.
             Chip::Latch(l, [0; 3])
         };
-        let mmc3 = |kind| Chip::Mmc3(Mmc3::new(kind, kind == Mmc3Kind::Mmc3 && header.submapper == 4));
+        let mmc3 = |kind| {
+            Chip::Mmc3(Mmc3::new(
+                kind,
+                kind == Mmc3Kind::Mmc3 && header.submapper == 4,
+            ))
+        };
         let simple = |vrc1| {
             Chip::Simple(Simple {
                 vrc1,
@@ -764,34 +1031,59 @@ impl Board {
         let chip = match header.mapper {
             0 => latch(Latch::Nrom),
             1 | 155 => Chip::Mmc1(Mmc1::new()),
+            105 => Chip::Mmc1(Mmc1 {
+                event: Some(Event::default()),
+                ..Mmc1::new()
+            }),
             2 => latch(Latch::Uxrom),
             3 => latch(Latch::Cnrom),
             4 if header.submapper == 1 => mmc3(Mmc3Kind::Mmc6),
             4 => mmc3(Mmc3Kind::Mmc3),
+            5 => Chip::Other(Box::new(mmc5::Mmc5::new())),
             7 => latch(Latch::Axrom),
             9 => Chip::Mmc2(Mmc2::new(false)),
             10 => Chip::Mmc2(Mmc2::new(true)),
             11 => latch(Latch::ColorDreams),
             13 => latch(Latch::Cprom),
+            16 | 153 | 157 | 159 => Chip::Other(Box::new(bandai::Fcg::new(header))),
+            18 => Chip::Other(Box::new(others::Ss88006::default())),
+            19 | 210 => Chip::Other(Box::new(namco163::Namco163::new(header))),
+            21 | 22 | 23 | 25 => Chip::Other(Box::new(konami::Vrc4::new(header))),
+            24 | 26 => Chip::Other(Box::new(konami::Vrc6::new(header))),
+            32 => Chip::Other(Box::new(others::IremG101::default())),
             33 => simple(false),
             // Two unrelated boards share the number.
             34 if header.submapper == 1 || header.submapper == 0 && header.chr_rom > 0x2000 => {
                 latch(Latch::Nina001)
             }
             34 => latch(Latch::Bnrom),
+            48 => mmc3(Mmc3Kind::Tc0690),
+            65 => Chip::Other(Box::new(others::IremH3001::new())),
             66 => latch(Latch::Gxrom),
+            67 => Chip::Other(Box::new(sunsoft::Sunsoft3::default())),
+            68 => Chip::Other(Box::new(sunsoft::Sunsoft4::default())),
+            69 => Chip::Other(Box::new(sunsoft::Fme7::default())),
             70 => latch(Latch::Bandai70),
             71 => latch(Latch::Camerica),
+            72 => latch(Latch::Jaleco72),
+            73 => Chip::Other(Box::new(konami::Vrc3::default())),
             75 | 151 => simple(true),
             76 => mmc3(Mmc3Kind::Namco76),
+            77 => latch(Latch::Irem77),
             78 => latch(Latch::Irem78),
             79 => latch(Latch::Nina003),
+            80 | 82 | 207 | 552 => Chip::Other(Box::new(others::TaitoX1::new(header))),
+            85 => Chip::Other(Box::new(konami::Vrc7::new())),
+            86 => latch(Latch::Jaleco86),
             87 => latch(Latch::Jaleco87),
             88 => mmc3(Mmc3Kind::Namco88),
             89 => latch(Latch::Sunsoft89),
+            92 => latch(Latch::Jaleco92),
             93 => latch(Latch::Sunsoft93),
             94 => latch(Latch::Un1rom),
             95 => mmc3(Mmc3Kind::Namco95),
+            97 => latch(Latch::Irem97),
+            115 => mmc3(Mmc3Kind::Outer115),
             118 => mmc3(Mmc3Kind::Txsrom),
             119 => mmc3(Mmc3Kind::Tqrom),
             140 => latch(Latch::Jaleco140),
@@ -800,13 +1092,27 @@ impl Board {
             180 => latch(Latch::UxromInverted),
             184 => latch(Latch::Sunsoft184),
             185 => latch(Latch::CnromProtected),
+            188 => latch(Latch::Bandai188),
             206 => mmc3(Mmc3Kind::Namco108),
             232 => latch(Latch::CamericaQuattro),
             _ => return None,
         };
         let watches_ppu = matches!(&chip, Chip::Mmc3(m) if !m.is_108());
         let bus_conflicts = matches!(&chip, Chip::Latch(l, _) if l.has_bus_conflicts(header));
+        let other = match &chip {
+            Chip::Other(c) => Some(c),
+            _ => None,
+        };
         let mut board = Self {
+            reads: other.is_some_and(|c| c.reads()),
+            sounds: other.is_some_and(|c| c.sounds()),
+            fetches: other.is_some_and(|c| c.fetches()),
+            clocked: match &chip {
+                Chip::Other(c) => c.clocked(),
+                Chip::Mmc1(m) => m.event.is_some(),
+                Chip::Mmc3(m) => m.kind == Mmc3Kind::Tc0690,
+                _ => false,
+            },
             watches_ppu,
             watches_fetches: matches!(chip, Chip::Mmc2(_)),
             bus_conflicts,
@@ -825,6 +1131,7 @@ impl Board {
             Chip::Mmc2(m) => m.map(header, b),
             Chip::Mmc3(m) => m.map(header, b),
             Chip::Simple(m) => m.map(header, b),
+            Chip::Other(c) => c.map(header, b),
         }
     }
 
@@ -832,26 +1139,115 @@ impl Board {
     pub fn answers(&self, addr: u16) -> bool {
         match &self.chip {
             Chip::Latch(l, _) => l.answers(addr),
+            Chip::Other(c) => c.answers(addr),
+            Chip::Mmc3(m) if m.kind == Mmc3Kind::Outer115 => addr >= 0x6000,
             _ => addr >= 0x8000,
         }
     }
 
     /// `cycle` is the CPU cycle, which MMC1 needs to ignore the second of
-    /// two writes in a row.
-    pub fn write(&mut self, header: &Header, addr: u16, v: u8, cycle: u64) {
+    /// two writes in a row. `true` if the banks may have changed.
+    pub fn write(&mut self, header: &Header, addr: u16, v: u8, cycle: u64) -> bool {
         match &mut self.chip {
             Chip::Latch(l, regs) => l.write(regs, header, addr, v),
             Chip::Mmc1(m) => m.write(addr, v, cycle),
             Chip::Mmc2(m) => m.write(addr, v),
-            Chip::Mmc3(m) => m.write(addr, v),
+            Chip::Mmc3(m) => m.write(header, addr, v),
             Chip::Simple(m) => m.write(addr, v),
+            Chip::Other(c) => {
+                if !c.write(header, addr, v) {
+                    return false;
+                }
+            }
         }
         self.map(header);
+        true
     }
 
-    pub fn ppu_address(&mut self, addr: u16, dot: u64) {
+    fn other(&self) -> Option<&dyn chip::Chip> {
+        match &self.chip {
+            Chip::Other(c) => Some(c.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// The board's own answer to a CPU read, if it has one.
+    pub fn read(&mut self, addr: u16, open_bus: u8) -> Option<u8> {
+        match &mut self.chip {
+            Chip::Other(c) => c.read(addr, open_bus),
+            _ => None,
+        }
+    }
+
+    /// One CPU cycle, for the boards that are `clocked`. `true` if the
+    /// banks changed.
+    pub fn clock(&mut self, header: &Header) -> bool {
+        let changed = match &mut self.chip {
+            Chip::Other(c) => c.clock(),
+            Chip::Mmc3(m) => {
+                m.clock();
+                false
+            }
+            Chip::Mmc1(m) => {
+                m.clock();
+                false
+            }
+            _ => false,
+        };
+        if changed {
+            self.map(header);
+        }
+        changed
+    }
+
+    pub fn sound(&self) -> f32 {
+        self.other().map_or(0.0, |c| c.sound())
+    }
+
+    /// The answer to a PPU read, on the boards with `fetches`, and whether
+    /// the banks changed.
+    pub fn fetch(&mut self, header: &Header, addr: u16) -> (Fetch, bool) {
+        let Chip::Other(c) = &mut self.chip else {
+            return (Fetch::Banks, false);
+        };
+        let (found, changed) = c.fetch(addr);
+        if changed {
+            self.map(header);
+        }
+        (found, changed)
+    }
+
+    /// `true` if a write to a nametable stays in the board.
+    pub fn nametable_write(&mut self, addr: u16, v: u8) -> bool {
+        match &mut self.chip {
+            Chip::Other(c) => c.nametable_write(addr, v),
+            _ => false,
+        }
+    }
+
+    pub fn ppu_control(&mut self, v: u8) {
+        if let Chip::Other(c) = &mut self.chip {
+            c.ppu_control(v);
+        }
+    }
+
+    /// The chip's own memory that a battery keeps.
+    pub fn kept(&self) -> &[u8] {
+        self.other().map_or(&[], |c| c.kept())
+    }
+
+    pub fn load_kept(&mut self, data: &[u8]) {
+        if let Chip::Other(c) = &mut self.chip {
+            let kept = c.kept_mut();
+            let n = kept.len().min(data.len());
+            kept[..n].copy_from_slice(&data[..n]);
+            c.kept_loaded();
+        }
+    }
+
+    pub fn ppu_address(&mut self, header: &Header, addr: u16, dot: u64) {
         if let Chip::Mmc3(m) = &mut self.chip {
-            m.ppu_address(addr, dot);
+            m.ppu_address(header, addr, dot);
         }
     }
 
@@ -868,25 +1264,33 @@ impl Board {
     }
 
     pub fn irq(&self) -> bool {
-        matches!(&self.chip, Chip::Mmc3(m) if m.irq)
+        match &self.chip {
+            Chip::Mmc3(m) => m.irq,
+            Chip::Other(c) => c.irq(),
+            Chip::Mmc1(m) => m.event.as_ref().is_some_and(|e| e.irq),
+            _ => false,
+        }
     }
 
-    /// MMC6's own RAM, a kilobyte at 0x7000 in two halves that are switched
-    /// apart: whether `addr` can be read and written. `None` on every other
-    /// board.
-    pub fn mmc6_ram(&self, addr: u16) -> Option<(bool, bool)> {
-        let Chip::Mmc3(m) = &self.chip else {
-            return None;
+    /// Where 0x6000 to 0x7FFF lands, on the boards that don't just switch
+    /// 8 KiB banks there; `None` on the others.
+    pub fn ram(&self, addr: u16) -> Option<RamAt> {
+        let m = match &self.chip {
+            Chip::Other(c) => return c.ram(addr),
+            Chip::Mmc3(m) if m.kind == Mmc3Kind::Mmc6 => m,
+            _ => return None,
         };
-        if m.kind != Mmc3Kind::Mmc6 {
-            return None;
-        }
-        if addr < 0x7000 {
-            return Some((false, false));
-        }
-        let bits = if addr & 0x200 != 0 { m.ram >> 6 } else { m.ram >> 4 };
-        let read = bits & 2 != 0;
-        Some((read, read && bits & 1 != 0))
+        // MMC6's own kilobyte at 0x7000, in two halves switched apart.
+        let bits = match addr {
+            ..0x7000 => 0,
+            _ if addr & 0x200 != 0 => m.ram >> 6,
+            _ => m.ram >> 4,
+        };
+        Some(RamAt {
+            at: addr as usize & 0x3FF,
+            read: bits & 2 != 0,
+            write: bits & 3 == 3,
+        })
     }
 
     pub fn save(&self, w: &mut StateWriter) {
@@ -902,6 +1306,11 @@ impl Board {
             Chip::Mmc1(m) => {
                 w.bytes(&[m.shift, m.count, m.control, m.chr[0], m.chr[1], m.prg]);
                 w.u64(m.last_write);
+                if let Some(e) = &m.event {
+                    w.u32(e.clock);
+                    w.bool(e.unlocked);
+                    w.bool(e.irq);
+                }
             }
             Chip::Mmc2(m) => {
                 w.bytes(&[m.prg, m.chr[0][0], m.chr[0][1], m.chr[1][0], m.chr[1][1]]);
@@ -917,10 +1326,17 @@ impl Board {
                     w.bool(v);
                 }
                 w.u64(m.a12_fell);
+                w.bytes(&[m.irq_in, m.outer[0], m.outer[1]]);
             }
             Chip::Simple(m) => {
                 w.bytes(&m.regs);
                 side(w, m.horizontal);
+            }
+            Chip::Other(c) => {
+                // The same list of fields saves and loads, and wants to be
+                // able to change them.
+                let done = c.clone().sync(&mut Io::Save(w));
+                debug_assert!(done.is_ok(), "writing can't fail");
             }
         }
     }
@@ -943,6 +1359,11 @@ impl Board {
                 m.chr = [v[3], v[4]];
                 m.prg = v[5];
                 m.last_write = r.u64()?;
+                if let Some(e) = &mut m.event {
+                    e.clock = r.u32()?;
+                    e.unlocked = r.bool()?;
+                    e.irq = r.bool()?;
+                }
             }
             Chip::Mmc2(m) => {
                 let mut v = [0; 7];
@@ -964,11 +1385,14 @@ impl Board {
                 m.irq = r.bool()?;
                 m.a12 = r.bool()?;
                 m.a12_fell = r.u64()?;
+                m.irq_in = r.u8()?;
+                r.bytes_into(&mut m.outer)?;
             }
             Chip::Simple(m) => {
                 r.bytes_into(&mut m.regs)?;
                 m.horizontal = side(r)?;
             }
+            Chip::Other(c) => c.sync(&mut Io::Load(r))?,
         }
         self.banks = Banks::new(header);
         self.map(header);
@@ -1102,7 +1526,11 @@ mod tests {
         c.cpu_write(0x7FFD, 1, 0);
         c.cpu_write(0x7FFE, 2, 0);
         assert_eq!((c.cpu_read(0x8000), c.chr_peek(0)), (Some(4), 8));
-        assert_eq!(c.cpu_read(0x7FFD), Some(1), "the RAM underneath gets it too");
+        assert_eq!(
+            c.cpu_read(0x7FFD),
+            Some(1),
+            "the RAM underneath gets it too"
+        );
     }
 
     #[test]
@@ -1126,6 +1554,107 @@ mod tests {
     }
 
     #[test]
+    fn vrc4_banks_and_counts() {
+        let mut c = cart(23, 8, 16);
+        c.cpu_write(0x8000, 5, 0);
+        c.cpu_write(0xA000, 6, 0);
+        assert_eq!(prg(&c), [5, 6, 14, 15]);
+        c.cpu_write(0x9002, 2, 0);
+        assert_eq!(prg(&c), [14, 6, 5, 15]);
+        c.cpu_write(0xB002, 0x0A, 0);
+        c.cpu_write(0xB003, 0x01, 0);
+        assert_eq!(chr(&c)[1], 0x1A);
+        // Count cycles from 0xFD: the third one is the overflow.
+        for (addr, v) in [(0xF000, 0x0D), (0xF001, 0x0F), (0xF002, 6)] {
+            c.cpu_write(addr, v, 0);
+        }
+        c.clock();
+        c.clock();
+        assert!(!c.irq());
+        c.clock();
+        assert!(c.irq());
+        c.cpu_write(0xF003, 0, 0);
+        assert!(!c.irq());
+        // By lines, a step is 341 dots at three a cycle.
+        c.cpu_write(0xF000, 0x0F, 0);
+        c.cpu_write(0xF002, 2, 0);
+        for _ in 0..113 {
+            c.clock();
+        }
+        assert!(!c.irq());
+        c.clock();
+        assert!(c.irq());
+    }
+
+    #[test]
+    fn fme7_shows_rom_or_ram_at_0x6000() {
+        let mut c = cart(69, 8, 16);
+        let set = |c: &mut Cartridge, r, v| {
+            c.cpu_write(0x8000, r, 0);
+            c.cpu_write(0xA000, v, 0);
+        };
+        set(&mut c, 8, 3);
+        assert_eq!(c.cpu_read(0x6000), Some(3));
+        c.cpu_write(0x6000, 9, 0);
+        assert_eq!(c.cpu_read(0x6000), Some(3), "ROM can't be written");
+        set(&mut c, 8, 0xC0);
+        c.cpu_write(0x6000, 9, 0);
+        assert_eq!(c.cpu_read(0x6000), Some(9));
+        set(&mut c, 8, 0x40);
+        assert_eq!(c.cpu_read(0x6000), None, "off");
+    }
+
+    #[test]
+    fn namco163_shows_nametable_ram_as_patterns_and_keeps_its_own() {
+        let mut data = rom(19, 8, 16, 2);
+        data[7] |= 0x08;
+        let mut c = Cartridge::from_bytes(&data).unwrap();
+        c.cpu_write(0x8000, 0xE1, 0);
+        c.vram[0x400] = 0x77;
+        assert_eq!(c.chr_peek(0), 0x77);
+        c.cpu_write(0xE800, 0x40, 0);
+        assert_ne!(c.chr_peek(0), 0x77);
+        c.cpu_write(0xF800, 0x85, 0);
+        c.cpu_write(0x4800, 0x12, 0);
+        c.cpu_write(0x4800, 0x34, 0);
+        assert_eq!(c.battery()[5..7], [0x12, 0x34]);
+        let mut again = Cartridge::from_bytes(&data).unwrap();
+        again.load_battery(&c.battery()).unwrap();
+        again.reset();
+        again.cpu_write(0xF800, 0x06, 0);
+        assert_eq!(again.cpu_access(0x4800, 0), Some(0x34));
+    }
+
+    #[test]
+    fn mmc5_counts_lines_by_the_nametable_reads() {
+        let mut c = cart(5, 8, 16);
+        c.cpu_write(0x5203, 2, 0);
+        c.cpu_write(0x5204, 0x80, 0);
+        let mut lines = 0;
+        while !c.irq() {
+            // Three of the same nametable read, then the attributes.
+            for addr in [0x2000, 0x2000, 0x2000, 0x23C0, 0x0000, 0x0008] {
+                c.ppu_address(addr, 0);
+                if addr < 0x2000 {
+                    c.chr_read(addr);
+                } else {
+                    c.nametable_read(addr);
+                }
+                c.clock();
+            }
+            lines += 1;
+            assert!(lines < 10);
+        }
+        assert_eq!(lines, 3, "the first is line 0");
+        assert_eq!(c.cpu_access(0x5204, 0), Some(0x80 | 0x40));
+        assert!(!c.irq(), "reading it answers it");
+        c.cpu_write(0x5205, 200, 0);
+        c.cpu_write(0x5206, 100, 0);
+        let product = [0x5205, 0x5206].map(|a| c.cpu_access(a, 0).unwrap());
+        assert_eq!(u16::from_le_bytes(product), 20_000);
+    }
+
+    #[test]
     fn every_board_starts_and_round_trips() {
         for mapper in 0..=255 {
             let Ok(mut c) = Cartridge::from_bytes(&rom(mapper, 8, 16, 2)) else {
@@ -1134,15 +1663,22 @@ mod tests {
             for (i, addr) in (0x4100..=0xFFFFu16).step_by(0x3FD).enumerate() {
                 c.cpu_write(addr, (i * 37) as u8 & 0x7F, i as u64 * 9);
                 c.ppu_address(if i % 2 == 0 { 0 } else { 0x1000 }, i as u64 * 50);
+                c.clock();
             }
             let mut w = StateWriter::new();
             c.save(&mut w);
             let state = w.into_bytes();
             let mut again = Cartridge::from_bytes(&rom(mapper, 8, 16, 2)).unwrap();
             again.load(&mut StateReader::new(&state)).unwrap();
-            assert_eq!(prg(&c), prg(&again), "mapper {mapper}");
+            for addr in (0x6000..=0xFFFF).step_by(0x1000) {
+                assert_eq!(c.cpu_read(addr), again.cpu_read(addr), "mapper {mapper}");
+            }
             assert_eq!(chr(&c), chr(&again), "mapper {mapper}");
-            assert_eq!(pages(&c), pages(&again), "mapper {mapper}");
+            assert_eq!(
+                c.nametable_banks(),
+                again.nametable_banks(),
+                "mapper {mapper}"
+            );
             assert_eq!(c.irq(), again.irq(), "mapper {mapper}");
         }
     }

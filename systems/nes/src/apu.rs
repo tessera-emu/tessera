@@ -1,18 +1,17 @@
 //! The 2A03's sound: two pulse channels, a triangle, noise and the delta
 //! modulation channel (DMC), with the frame counter that clocks their
-//! envelopes, sweeps and length counters. NTSC timings. Written from the
-//! NESdev wiki's APU pages.
+//! envelopes, sweeps and length counters. Written from the NESdev wiki's APU
+//! pages; the PAL figures are Mesen's (GPL-3.0).
 //!
 //! Each CPU cycle produces one mixed level; those are averaged down to
 //! [`AUDIO_RATE`] and passed through the console's high-pass filters.
-//! Not modeled: the DMC's CPU stalls.
+//! The cartridge's own sound, if it has any, is mixed in before the filters.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
+use crate::Tv;
+
 pub const AUDIO_RATE: u32 = 48_000;
-/// The CPU clock is 236.25 MHz ÷ 11 ÷ 12: as a fraction.
-const CPU_HZ_NUM: u64 = 19_687_500;
-const CPU_HZ_DEN: u64 = 11;
 
 const LENGTHS: [u8; 32] = [
     10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14, 12, 16, 24, 18, 48, 20, 96, 22,
@@ -26,6 +25,16 @@ const TRIANGLE: [u8; 32] = [
 const NOISE_PERIODS: [u16; 16] = [
     4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068,
 ];
+const NOISE_PERIODS_PAL: [u16; 16] = [
+    4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778,
+];
+const DMC_RATES_PAL: [u16; 16] = [
+    398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50,
+];
+/// The frame counter's steps, in CPU cycles: the quarters, the cycle the
+/// interrupt is first raised, and the end of the longer sequence.
+const STEPS: [u32; 5] = [7457, 14913, 22371, 29828, 37281];
+const STEPS_PAL: [u32; 5] = [8313, 16627, 24939, 33252, 41565];
 const DMC_RATES: [u16; 16] = [
     428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54,
 ];
@@ -93,9 +102,11 @@ impl Envelope {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Pulse {
+pub struct Pulse {
     /// Pulse 1 negates its sweep in ones' complement.
     first: bool,
+    /// MMC5's have no sweep, nor its limits on the pitch.
+    plain: bool,
     enabled: bool,
     duty: u8,
     step: u8,
@@ -112,6 +123,28 @@ struct Pulse {
 }
 
 impl Pulse {
+    pub fn mmc5() -> Self {
+        Self {
+            plain: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn enable(&mut self, on: bool) {
+        self.enabled = on;
+        if !on {
+            self.length = 0;
+        }
+    }
+
+    pub fn playing(&self) -> bool {
+        self.length > 0
+    }
+
+    pub fn clock_quarter(&mut self) {
+        self.envelope.clock();
+    }
+
     fn target(&self) -> u16 {
         let change = self.period >> self.sweep_shift;
         if self.sweep_negate {
@@ -124,15 +157,16 @@ impl Pulse {
     }
 
     fn muted(&self) -> bool {
-        self.period < 8 || (!self.sweep_negate && self.target() > 0x7FF)
+        !self.plain && (self.period < 8 || (!self.sweep_negate && self.target() > 0x7FF))
     }
 
-    fn write(&mut self, reg: u16, v: u8) {
+    pub fn write(&mut self, reg: u16, v: u8) {
         match reg & 3 {
             0 => {
                 self.duty = v >> 6;
                 self.envelope.write(v);
             }
+            1 if self.plain => {}
             1 => {
                 self.sweep_enabled = v & 0x80 != 0;
                 self.sweep_period = (v >> 4) & 7;
@@ -153,7 +187,7 @@ impl Pulse {
     }
 
     /// Clocked every other CPU cycle.
-    fn clock_timer(&mut self) {
+    pub fn clock_timer(&mut self) {
         if self.timer == 0 {
             self.timer = self.period;
             self.step = (self.step + 1) & 7;
@@ -162,7 +196,7 @@ impl Pulse {
         }
     }
 
-    fn clock_half(&mut self) {
+    pub fn clock_half(&mut self) {
         if self.length > 0 && !self.envelope.looping {
             self.length -= 1;
         }
@@ -177,7 +211,7 @@ impl Pulse {
         }
     }
 
-    fn output(&self) -> u8 {
+    pub fn output(&self) -> u8 {
         if self.length == 0 || self.muted() || DUTIES[self.duty as usize] & (0x80 >> self.step) == 0
         {
             0
@@ -186,7 +220,7 @@ impl Pulse {
         }
     }
 
-    fn save(&self, w: &mut StateWriter) {
+    pub fn save(&self, w: &mut StateWriter) {
         for v in [
             self.enabled,
             self.sweep_enabled,
@@ -210,7 +244,7 @@ impl Pulse {
         self.envelope.save(w);
     }
 
-    fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+    pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         self.enabled = r.bool()?;
         self.sweep_enabled = r.bool()?;
         self.sweep_negate = r.bool()?;
@@ -336,6 +370,7 @@ impl Triangle {
 #[derive(Debug, Clone)]
 struct Noise {
     enabled: bool,
+    periods: &'static [u16; 16],
     short_mode: bool,
     period: u16,
     timer: u16,
@@ -349,6 +384,7 @@ impl Default for Noise {
         Self {
             enabled: false,
             short_mode: false,
+            periods: &NOISE_PERIODS,
             period: NOISE_PERIODS[0],
             timer: 0,
             shift: 1,
@@ -364,7 +400,7 @@ impl Noise {
             0 => self.envelope.write(v),
             2 => {
                 self.short_mode = v & 0x80 != 0;
-                self.period = NOISE_PERIODS[v as usize & 0x0F];
+                self.period = self.periods[v as usize & 0x0F];
             }
             3 => {
                 if self.enabled {
@@ -424,6 +460,7 @@ impl Noise {
 
 #[derive(Debug, Clone)]
 struct Dmc {
+    rates: &'static [u16; 16],
     irq_enabled: bool,
     looping: bool,
     rate: u16,
@@ -445,6 +482,7 @@ impl Default for Dmc {
         Self {
             irq_enabled: false,
             looping: false,
+            rates: &DMC_RATES,
             rate: DMC_RATES[0],
             timer: 0,
             level: 0,
@@ -467,7 +505,7 @@ impl Dmc {
             0 => {
                 self.irq_enabled = v & 0x80 != 0;
                 self.looping = v & 0x40 != 0;
-                self.rate = DMC_RATES[v as usize & 0x0F];
+                self.rate = self.rates[v as usize & 0x0F];
                 if !self.irq_enabled {
                     self.irq = false;
                 }
@@ -620,6 +658,9 @@ impl Filter {
 }
 
 pub struct Apu {
+    /// The CPU's clock in Hz, as a fraction.
+    clock: (u64, u64),
+    steps: [u32; 5],
     pulse: [Pulse; 2],
     triangle: Triangle,
     noise: Noise,
@@ -645,7 +686,7 @@ pub struct Apu {
 }
 
 impl Apu {
-    pub fn new() -> Self {
+    pub fn new(tv: Tv) -> Self {
         let mut pulse_table = [0.0; 31];
         for (n, v) in pulse_table.iter_mut().enumerate().skip(1) {
             *v = 95.52 / (8128.0 / n as f32 + 100.0);
@@ -654,7 +695,9 @@ impl Apu {
         for (n, v) in tnd_table.iter_mut().enumerate().skip(1) {
             *v = 163.67 / (24329.0 / n as f32 + 100.0);
         }
-        Self {
+        let mut apu = Self {
+            clock: tv.clock(),
+            steps: STEPS,
             pulse: [
                 Pulse {
                     first: true,
@@ -685,7 +728,23 @@ impl Apu {
             out: Vec::new(),
             pulse_table,
             tnd_table,
-        }
+        };
+        apu.set_tv(tv);
+        apu
+    }
+
+    pub fn set_tv(&mut self, tv: Tv) {
+        self.clock = tv.clock();
+        self.phase %= self.clock.0;
+        // Dendy's chip keeps the NTSC console's figures.
+        let pal = tv == Tv::Pal;
+        self.steps = if pal { STEPS_PAL } else { STEPS };
+        self.noise.periods = if pal {
+            &NOISE_PERIODS_PAL
+        } else {
+            &NOISE_PERIODS
+        };
+        self.dmc.rates = if pal { &DMC_RATES_PAL } else { &DMC_RATES };
     }
 
     pub fn irq(&self) -> bool {
@@ -793,34 +852,36 @@ impl Apu {
         }
         self.frame_cycle += 1;
         let irq = !self.irq_inhibit;
-        match (self.frame_cycle, self.five_step) {
-            (7457, _) | (22371, _) => self.clock_quarter(),
-            (14913, _) => {
+        let [first, half, third, raise, long] = self.steps;
+        let at = self.frame_cycle;
+        if at == first || at == third {
+            self.clock_quarter();
+        } else if at == half {
+            self.clock_quarter();
+            self.clock_half();
+        } else if self.five_step {
+            if at == long {
                 self.clock_quarter();
                 self.clock_half();
-            }
-            (29828, false) => self.frame_irq |= irq,
-            (29829, false) => {
-                self.clock_quarter();
-                self.clock_half();
-                self.frame_irq |= irq;
-            }
-            (29830, false) => {
-                self.frame_irq |= irq;
+            } else if at > long {
                 self.frame_cycle = 0;
             }
-            (37281, true) => {
+        } else if at >= raise {
+            // The interrupt is raised three cycles in a row.
+            self.frame_irq |= irq;
+            if at == raise + 1 {
                 self.clock_quarter();
                 self.clock_half();
+            } else if at > raise + 1 {
+                self.frame_cycle = 0;
             }
-            (37282, true) => self.frame_cycle = 0,
-            _ => {}
         }
     }
 
-    /// Advance one CPU cycle. Returns the address of a DMC sample byte to
+    /// Advance one CPU cycle, with the cartridge's sound at `extra` if it
+    /// makes any. Returns the address of a DMC sample byte to
     /// fetch, if it wants one; hand it over with [`Apu::dmc_fill`].
-    pub fn tick(&mut self) -> Option<u16> {
+    pub fn tick(&mut self, extra: Option<f32>) -> Option<u16> {
         self.clock_frame_counter();
         self.triangle.clock_timer();
         self.noise.clock_timer();
@@ -835,19 +896,21 @@ impl Apu {
         let tnd = 3 * self.triangle.output() as usize
             + 2 * self.noise.output() as usize
             + self.dmc.level as usize;
-        self.sum += pulse + self.tnd_table[tnd];
+        self.sum += pulse + self.tnd_table[tnd] + extra.unwrap_or(0.0);
         self.count += 1;
-        self.phase += AUDIO_RATE as u64 * CPU_HZ_DEN;
-        if self.phase >= CPU_HZ_NUM {
-            self.phase -= CPU_HZ_NUM;
+        self.phase += AUDIO_RATE as u64 * self.clock.1;
+        if self.phase >= self.clock.0 {
+            self.phase -= self.clock.0;
             let mut s = self.sum / self.count as f32;
             self.sum = 0.0;
             self.count = 0;
             for f in &mut self.filters {
                 s = f.run(s);
             }
-            // The mix peaks near 1.0 with everything at full; keep headroom.
-            let s = (s * 1.5).clamp(-1.0, 1.0);
+            // The console's mix peaks near 1.0 with everything at full, and a
+            // cartridge can add as much again.
+            let gain = if extra.is_some() { 1.1 } else { 1.5 };
+            let s = (s * gain).clamp(-1.0, 1.0);
             self.out.push(s);
             self.out.push(s);
         }
@@ -902,7 +965,7 @@ impl Apu {
         self.frame_cycle = r.u32()?;
         self.last_4017 = r.u8()?;
         self.frame_reset_in = r.u8()?.min(4);
-        self.phase = r.u64()? % CPU_HZ_NUM;
+        self.phase = r.u64()? % self.clock.0;
         self.sum = f32::from_bits(r.u32()?);
         self.count = r.u32()?;
         for f in &mut self.filters {
@@ -920,13 +983,13 @@ mod tests {
 
     fn run(apu: &mut Apu, cycles: u32) {
         for _ in 0..cycles {
-            apu.tick();
+            apu.tick(None);
         }
     }
 
     #[test]
     fn makes_48000_samples_a_second() {
-        let mut apu = Apu::new();
+        let mut apu = Apu::new(Tv::Ntsc);
         run(&mut apu, 1_789_773);
         let mut out = Vec::new();
         apu.drain(&mut out);
@@ -935,7 +998,7 @@ mod tests {
 
     #[test]
     fn a_pulse_note_sounds_and_its_length_runs_out() {
-        let mut apu = Apu::new();
+        let mut apu = Apu::new(Tv::Ntsc);
         apu.write(0x4015, 0x01);
         apu.write(0x4000, 0xBF); // 50% duty, halt off? (0x20 set = halt): constant volume 15
         apu.write(0x4002, 0xFD);
@@ -955,7 +1018,7 @@ mod tests {
 
     #[test]
     fn the_frame_counter_raises_its_irq_unless_inhibited() {
-        let mut apu = Apu::new();
+        let mut apu = Apu::new(Tv::Ntsc);
         run(&mut apu, 29_831);
         assert!(apu.irq());
         assert_eq!(apu.read_status() & 0x40, 0x40);
@@ -967,14 +1030,14 @@ mod tests {
 
     #[test]
     fn the_dmc_asks_for_its_samples() {
-        let mut apu = Apu::new();
+        let mut apu = Apu::new(Tv::Ntsc);
         apu.write(0x4012, 0x01); // 0xC040
         apu.write(0x4013, 0x00); // one byte
         apu.write(0x4010, 0x8F); // IRQ on, fastest
         apu.write(0x4015, 0x10);
-        assert_eq!(apu.tick(), Some(0xC040));
+        assert_eq!(apu.tick(None), Some(0xC040));
         apu.dmc_fill(0xFF);
         assert!(apu.irq(), "the last byte read raises the IRQ");
-        assert_eq!(apu.tick(), None);
+        assert_eq!(apu.tick(None), None);
     }
 }

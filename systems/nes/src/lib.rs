@@ -1,12 +1,11 @@
-//! Nintendo Entertainment System (NTSC).
+//! Nintendo Entertainment System: NTSC, PAL and the Dendy.
 //!
 //! Implemented: the 2A03's 6502 (`tessera-cpu`'s `mos6502`), the PPU
 //! (background, sprites, scrolling, sprite 0 hit, NMI), the APU (all five
-//! channels and the frame counter), two controllers, OAM DMA, and the common
-//! boards (`board`), from iNES and NES 2.0 files. Battery-backed PRG RAM,
-//! save states.
-//! Not yet: PAL timing (PAL games run at NTSC speed), the boards with
-//! sound chips of their own, the light gun, the Famicom Disk System.
+//! channels and the frame counter), two controllers, OAM DMA, and the boards of
+//! nearly every licensed game (`board`) with their sound, from iNES and
+//! NES 2.0 files. Battery saves, save states.
+//! Not yet: the light gun, four players, the Famicom Disk System.
 
 mod apu;
 mod board;
@@ -27,18 +26,82 @@ use tessera_cpu::mos6502::{Cpu, StepError};
 
 pub const SCREEN_W: u32 = ppu::WIDTH;
 pub const SCREEN_H: u32 = ppu::HEIGHT;
+
+/// The TV system the console was built for, which sets its clocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tv {
+    Ntsc,
+    Pal,
+    /// The Russian and Asian clones' own: PAL's lines and speed, with
+    /// vblank as short and a CPU nearly as fast as NTSC's.
+    Dendy,
+}
+
+impl Tv {
+    /// The one a game was made for. Those for any play on NTSC, faster.
+    pub fn of(region: Region) -> Self {
+        match region {
+            Region::Ntsc | Region::Multi => Tv::Ntsc,
+            Region::Pal => Tv::Pal,
+            Region::Dendy => Tv::Dendy,
+        }
+    }
+
+    /// The CPU's clock in Hz, as a fraction: NTSC is 236.25 MHz ÷ 11 ÷ 12,
+    /// the others 26.6017125 MHz ÷ 16 or 15.
+    const fn clock(self) -> (u64, u64) {
+        match self {
+            Tv::Ntsc => (19_687_500, 11),
+            Tv::Pal => (53_203_425, 32),
+            Tv::Dendy => (53_203_425, 30),
+        }
+    }
+
+    const fn lines(self) -> u16 {
+        match self {
+            Tv::Ntsc => 262,
+            _ => 312,
+        }
+    }
+
+    const fn vblank_line(self) -> u16 {
+        match self {
+            Tv::Dendy => 291,
+            _ => 241,
+        }
+    }
+
+    pub const fn frame_rate(self) -> f64 {
+        let (num, den) = self.clock();
+        let dots_per_cycle = match self {
+            Tv::Pal => 3.2,
+            _ => 3.0,
+        };
+        // Every other NTSC frame skips a dot.
+        let skipped = match self {
+            Tv::Ntsc => 0.5,
+            _ => 0.0,
+        };
+        num as f64 / den as f64 * dots_per_cycle / (341.0 * self.lines() as f64 - skipped)
+    }
+
+    /// How wide a pixel is on its TV.
+    const fn pixel_aspect(self) -> f64 {
+        match self {
+            Tv::Ntsc => 8.0 / 7.0,
+            _ => 7_375_000.0 / 5_320_342.5,
+        }
+    }
+}
+
 /// Lines hidden at the top and bottom when overscan is cropped.
 const OVERSCAN: u32 = 8;
-/// CPU clock: 236.25 MHz ÷ 11 ÷ 12.
-pub const CPU_HZ: f64 = 236_250_000.0 / 11.0 / 12.0;
-/// PPU dots per frame, averaged over the odd frames that skip one.
-pub const DOTS_PER_FRAME: f64 = 341.0 * 262.0 - 0.5;
-pub const FRAME_RATE: f64 = CPU_HZ * 3.0 / DOTS_PER_FRAME;
 pub const AUDIO_RATE: u32 = apu::AUDIO_RATE;
-const CYCLES_PER_FRAME: u64 = 29_781;
+/// The longest a frame is, on the Dendy.
+const CYCLES_PER_FRAME: u64 = 35_464;
 
 const STATE_TAG: [u8; 4] = *b"NES ";
-const STATE_VERSION: u16 = 3;
+const STATE_VERSION: u16 = 4;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -52,6 +115,18 @@ const BUTTONS: &[(Button, &str)] = &[
 ];
 
 const SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "The console the game runs on. Auto goes by the game's header, which old files often get wrong: a European game that runs too fast wants PAL. NTSC runs at 60 frames a second, PAL and Dendy at 50.",
+        kind: SettingKind::Choice(&[
+            ("auto", "Auto"),
+            ("ntsc", "NTSC (America, Japan)"),
+            ("pal", "PAL (Europe, Australia)"),
+            ("dendy", "Dendy (clones)"),
+        ]),
+        default: "auto",
+    },
     SettingDef {
         key: "crop_overscan",
         label: "Crop overscan",
@@ -69,6 +144,7 @@ const SETTINGS: &[SettingDef] = &[
 ];
 
 pub struct Nes {
+    tv: Tv,
     cpu: Cpu,
     bus: NesBus,
     frame_count: u64,
@@ -78,9 +154,11 @@ pub struct Nes {
 
 impl Nes {
     pub fn new(cart: Cartridge) -> Self {
+        let tv = Tv::of(cart.header.region);
         let mut nes = Self {
+            tv,
             cpu: Cpu::new(),
-            bus: NesBus::new(cart),
+            bus: NesBus::new(cart, tv),
             frame_count: 0,
             crop_overscan: false,
             cropped: Framebuffer::new(SCREEN_W, SCREEN_H - 2 * OVERSCAN),
@@ -95,6 +173,10 @@ impl Nes {
         let mut rom = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         rom.resize(16 + 0x4000 + 0x2000, 0);
         Self::new(Cartridge::from_bytes(&rom).expect("a valid empty NROM"))
+    }
+
+    pub fn tv(&self) -> Tv {
+        self.tv
     }
 
     pub fn cartridge(&self) -> &Cartridge {
@@ -174,8 +256,10 @@ impl Nes {
 
     fn power_on(&mut self) {
         self.bus.ram = [0; 0x800];
-        self.bus.ppu = ppu::Ppu::new();
-        self.bus.apu = apu::Apu::new();
+        let limit = self.bus.ppu.sprite_limit;
+        self.bus.ppu = ppu::Ppu::new(self.tv);
+        self.bus.apu = apu::Apu::new(self.tv);
+        self.bus.ppu.sprite_limit = limit;
         self.bus.cart.reset();
         self.bus.reset();
         self.cpu = Cpu::new();
@@ -188,9 +272,9 @@ impl System for Nes {
         SystemInfo {
             id: "nes",
             name: "Nintendo Entertainment System",
-            frame_rate: FRAME_RATE,
+            frame_rate: self.tv.frame_rate(),
             audio_sample_rate: AUDIO_RATE,
-            pixel_aspect: 8.0 / 7.0,
+            pixel_aspect: self.tv.pixel_aspect() as _,
             buttons: BUTTONS,
             players: 2,
         }
@@ -202,8 +286,13 @@ impl System for Nes {
 
     /// Runs until the PPU enters vblank.
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
-        self.bus.pads =
-            [0, 1].map(|port| inputs.get(port).copied().flatten().map(|i| Self::pad_bits(&i)));
+        self.bus.pads = [0, 1].map(|port| {
+            inputs
+                .get(port)
+                .copied()
+                .flatten()
+                .map(|i| Self::pad_bits(&i))
+        });
         let start = self.bus.cycles;
         loop {
             // A jammed CPU still keeps the bus (and so the PPU) going.
@@ -276,9 +365,10 @@ impl System for Nes {
         let h = &cart.header;
         vec![
             format!(
-                "cart: mapper {} ({}), {} KiB PRG, {} KiB CHR{}, {:?} mirroring{}",
+                "cart: mapper {} ({}), {:?}, {} KiB PRG, {} KiB CHR{}, {:?} mirroring{}",
                 h.mapper,
                 cart.mapper_name(),
+                self.tv,
                 h.prg_rom / 1024,
                 h.chr_rom.max(h.chr_ram) / 1024,
                 if h.chr_rom == 0 { " RAM" } else { "" },
@@ -293,10 +383,7 @@ impl System for Nes {
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
-        self.bus
-            .cart
-            .has_battery()
-            .then(|| self.bus.cart.prg_ram().to_vec())
+        self.bus.cart.has_battery().then(|| self.bus.cart.battery())
     }
 
     fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
@@ -331,7 +418,7 @@ impl System for Nes {
         let src: &[u8] = match region {
             "ram" => &self.bus.ram,
             "cart_ram" => self.bus.cart.prg_ram(),
-            "nametables" => &self.bus.ppu.nametables[..0x800],
+            "nametables" => &self.bus.cart.vram[..0x800],
             "oam" => &self.bus.ppu.oam,
             "palette" => &self.bus.ppu.palette,
             _ => return false,
@@ -349,7 +436,7 @@ impl System for Nes {
         let dst: &mut [u8] = match region {
             "ram" => &mut self.bus.ram,
             "cart_ram" => self.bus.cart.prg_ram_mut(),
-            "nametables" => &mut self.bus.ppu.nametables[..0x800],
+            "nametables" => &mut self.bus.cart.vram[..0x800],
             "oam" => &mut self.bus.ppu.oam,
             "palette" => &mut self.bus.ppu.palette,
             _ => return false,
@@ -368,6 +455,17 @@ impl System for Nes {
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        if key == "region" {
+            self.tv = match value {
+                "auto" => Tv::of(self.bus.cart.header.region),
+                "ntsc" => Tv::Ntsc,
+                "pal" => Tv::Pal,
+                "dendy" => Tv::Dendy,
+                _ => return Err(format!("no region {value:?}")),
+            };
+            self.bus.set_tv(self.tv);
+            return Ok(());
+        }
         let on = match value {
             "true" => true,
             "false" => false,
@@ -414,8 +512,18 @@ mod tests {
         let a = nes.cycles();
         nes.run_frame(&InputState::default());
         let b = nes.cycles();
-        assert!((b - a).abs_diff(CYCLES_PER_FRAME) <= 4, "{}", b - a);
-        assert!((FRAME_RATE - 60.0988).abs() < 0.0001, "{FRAME_RATE}");
+        assert!((b - a).abs_diff(29_781) <= 4, "{}", b - a);
+        assert!((nes.info().frame_rate - 60.0988).abs() < 0.0001);
+        // PAL: 341 by 312 dots, 3.2 to a CPU cycle; Dendy 3.
+        for (region, cycles) in [("pal", 33_247), ("dendy", 35_464)] {
+            nes.apply_setting("region", region).unwrap();
+            nes.run_frame(&InputState::default());
+            let a = nes.cycles();
+            nes.run_frame(&InputState::default());
+            let took = nes.cycles() - a;
+            assert!(took.abs_diff(cycles) <= 4, "{region}: {took}");
+            assert!((nes.info().frame_rate - 50.0070).abs() < 0.0001);
+        }
     }
 
     #[test]

@@ -1,13 +1,13 @@
 # NES
 
-The Nintendo Entertainment System, NTSC. It began as an experiment to see how
+The Nintendo Entertainment System and Famicom. It began as an experiment to see how
 much of Tessera is system-neutral, and became the second system of Phase 6.
 
 | | |
 |---|---|
-| **Status** | In progress, 2026-12-22: plays the common boards |
+| **Status** | In progress, 2026-12-22: plays nearly every licensed game, NTSC and PAL |
 | **Code** | `systems/nes`, with the CPU in `crates/cpu/src/mos6502.rs` |
-| **Machines** | NES and Famicom, NTSC timing only |
+| **Machines** | NES and Famicom, NTSC and PAL, and the Dendy |
 | **Games** | `.nes` (iNES and NES 2.0), zipped or not, in the ES-DE folder `nes` (or `famicom`) |
 | **Firmware** | None |
 | **Players** | Two |
@@ -24,6 +24,13 @@ experiment found about shared code is in
   counter, MMC6, AxROM, MMC2 and MMC4, TxSROM, TQROM, Namco 108, and the
   one-chip boards from Color Dreams, Camerica, Bandai, Irem, Jaleco, Sunsoft,
   Taito and AVE.
+- The boards with more to them: MMC5 (split screen, a palette per tile), Konami's
+  VRC2, 3, 4, 6 and 7, Namco's 163, 175 and 340, Sunsoft-3, Sunsoft-4 and FME-7,
+  Bandai's FCG with its serial memories, Jaleco's SS 88006, Taito's TC0690,
+  X1-005 and X1-017, Irem's G-101 and H3001, and a few one-game boards.
+- Their sound: VRC6, VRC7's FM, MMC5, Namco 163 and Sunsoft 5B, mixed with the
+  console's.
+- PAL and Dendy timing, picked by the game's header or by hand.
 - Interrupts on the cycle the console takes them, and sprite and sample DMA
   that stop the CPU.
 - Battery saves, save states, rewind, and the Reset button (the pause
@@ -33,10 +40,13 @@ experiment found about shared code is in
 
 ## Known gaps
 
-- **Boards:** none with a sound chip of its own (MMC5, VRC6 and VRC7, Namco
-  163, Sunsoft FME-7), nor VRC2 and VRC4, Bandai's FCG, Sunsoft-3 and 4 and
-  the rarer ones.
-- **PAL:** PAL games run at NTSC speed.
+- **Boards:** four in the test library aren't done: 96 (a drawing tablet), 268,
+  446 and 547. MMC3 clones by Acclaim count lines as Nintendo's chip does.
+- **Extras in cartridges:** the Datach's barcode reader, Karaoke Studio's
+  microphone and Jaleco's speech chips aren't emulated, nor the 5B's noise and
+  envelope, which its one game doesn't use.
+- **Sound levels:** how loud a cartridge's sound is next to the console's
+  follows Mesen, not measurements.
 - **Light gun and paddles:** not emulated.
 - **Famicom Disk System:** not emulated.
 - **Timing:** a sample byte fetched during sprite DMA is a cycle or two off, and
@@ -50,6 +60,7 @@ In Settings › Systems › NES, for every game or for one.
 
 | Option | Key | What it does |
 |---|---|---|
+| Region | `region` | The console the game runs on: Auto (by the game's header), NTSC, PAL or Dendy. Old headers often don't say PAL, and those games run too fast until it's set |
 | Crop overscan | `crop_overscan` | Hides the top and bottom eight lines, which TVs cut off: 256×224. Off by default |
 | Sprite limit | `sprite_limit` | At most eight sprites on a line, as the console does; off stops the flicker. On by default |
 
@@ -61,14 +72,16 @@ None: the NES has no BIOS.
 
 - **Timing:** the 6502 makes one bus access per cycle, and each access steps
   the PPU three dots and the APU one cycle (`bus.rs`), two of the dots before
-  it. The interrupt lines are sampled at the end of each cycle, and the 6502
+  it. PAL's PPU runs 3.2 dots a cycle, so every fifth has a fourth. The interrupt lines are sampled at the end of each cycle, and the 6502
   goes by what they were in an instruction's cycle before the last. So there's no
   scheduler; a frame runs until the PPU enters vblank.
 - **Picture:** the PPU draws a 256×240 frame in the 2C02's palette
   (`palette.rs`); cropping copies out the middle 224 lines.
 - **Cartridges:** `cartridge.rs` reads iNES and NES 2.0 headers. The boards are
-  in `board.rs`: each fills in a table of where its banks point, and the
-  cartridge reads through that. MMC3 watches the PPU's address bus, as the
+  in `board.rs` and `board/`: each fills in a table of where its banks point,
+  nametables included, and the cartridge reads through that. The larger chips
+  are a trait (`board/chip.rs`), with calls for the few that count CPU cycles,
+  make sound, or answer the PPU's reads themselves (MMC5). MMC3 watches the PPU's address bus, as the
   chip does, so it counts lines right whatever a game does with its sprites. The library hashes games without the 16-byte header, as
   No-Intro does.
 - **Save states** leave the picture out, which keeps them (and so rewind) small.
@@ -77,5 +90,9 @@ None: the NES has no BIOS.
 
 - [NESdev Wiki](https://www.nesdev.org/wiki/): the CPU, PPU, APU and
   boards.
+- [Mesen](https://github.com/SourMesen/Mesen2) (GPL-3.0): the larger boards,
+  their sound, and PAL's figures.
+- [emu2413](https://github.com/digital-sound-antiques/emu2413) (MIT): how
+  VRC7's envelopes and rounding work.
 - [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms):
   nestest and Blargg's ROMs ([test ROMs](test-roms.md)).
