@@ -325,8 +325,10 @@ KDE and the rest, on X11 and Wayland:
      AppImage once mends the menu.
 5. **Later:** the update check, the third-party licenses file and binary
    size (done), then signing and notarization
-   and winget / Homebrew / Flathub / F-Droid, which need a published
-   release and, for signing, paid accounts.
+   and winget / Flathub / F-Droid, which need a published release and, for
+   signing, paid accounts. Homebrew and Scoop are done: `homebrew-tap` and
+   `scoop-bucket` in the tessera-emu organization look for a new stable
+   release every 6 hours and update themselves.
 
 Each step is a PR, checked on Windows, a Linux desktop (GNOME on Wayland,
 and X11), macOS, and the Retroid.
