@@ -16,7 +16,8 @@ results in [gui-evaluation.md](../../docs/research/gui-evaluation.md#android-spi
 - Audio: AAudio, implementing `tessera_platform::AudioOutput`.
 - Game folders: the Storage Access Framework (`src/folders.rs`). The user
   picks each folder once in the system picker and the app keeps read access;
-  no storage permission.
+  no storage permission. Only keeping saves beside `ROMs` (a setting) asks
+  for "All files access", as the picker can't reach a card's root.
 - Pacing: driven by the display's vsync (Choreographer).
 - 16 KB page sizes (Android 15+): the build script checks the library's
   segment alignment (NDK r28+ links for 16 KB) and page-aligns it in the APK.

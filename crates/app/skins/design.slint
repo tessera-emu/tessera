@@ -158,13 +158,16 @@ export component HintBar inherits Rectangle {
 export component StatusPill inherits Rectangle {
     in property <string> text;
     in property <string> icon;               // an icons.slint name, or "" for none
-    border-radius: self.height / 2;
+    // Round ends on a line; the same corners when the text wraps.
+    border-radius: min(self.height / 2, 20px * Theme.scale);
     background: Theme.surface;
     border-width: 1px;
     border-color: Theme.ring;
     min-height: 40px * Theme.scale;
     preferred-width: pill-row.preferred-width;
     pill-row := HorizontalLayout {
+        padding-top: 8px * Theme.scale;
+        padding-bottom: 8px * Theme.scale;
         padding-left: (root.icon == "" ? 16px : 12px) * Theme.scale;
         padding-right: 16px * Theme.scale;
         spacing: 8px * Theme.scale;
@@ -517,32 +520,27 @@ export component PlayerPicture inherits Rectangle {
 // --- Selection, tabs and the logo -----------------------------------------
 
 // A card or row that shows when it's selected: the selected surface and a
-// ring in the focus color, eased in 150 ms. Cards also lift (or, in the dark
-// library, grow 4%); rows only ring. Put the content inside. No glow: the
+// ring in the focus color, eased in 150 ms. Cards also lift; rows only ring.
+// None changes size. Put the content inside. No glow: the
 // mock-ups' orange glow was dropped (2026-12-10) after a look on the systems
 // strip, where it also showed the strip's edge.
 export component Card inherits Rectangle {
     in property <bool> selected;
     in property <bool> lift: true;      // false for rows
-    in property <bool> grow;            // the dark library: scale 1.04 instead of lifting
+
     in property <brush> fill: selected ? Theme.selected : Theme.surface;
     in property <length> radius: Theme.radius-card;
     in property <bool> edge: true;      // a 1 px edge while not selected
-    property <length> up: selected && lift && !grow ? Theme.lift : 0px;
-    property <float> big: selected && grow ? 1.04 : 1;
-    // Grown by a transform, not a bigger size: the face's contents (a
-    // mosaic of 20 tiles, say) aren't laid out again on every frame of
-    // the animation, which made scrolling a large library stutter.
+    property <length> up: selected && lift ? Theme.lift : 0px;
     face := Rectangle {
         y: -up;
-        transform-scale: big;
         border-radius: root.radius;
         background: root.fill;
         border-width: root.selected ? Theme.ring-width : root.edge ? 1px : 0px;
         border-color: root.selected ? Theme.focus : Theme.line;
         // Not clipped: each clip with round corners is a picture of its own on
         // the GPU, every frame it changes. What's in a card stays inside it.
-        animate y, transform-scale { duration: Theme.ease; easing: ease; }
+        animate y { duration: Theme.ease; easing: ease; }
         @children
     }
 }

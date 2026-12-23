@@ -87,8 +87,10 @@ Android), and About says Beta or Dev.
   doesn't set one.)
 - **Packages:** a portable zip, and a per-user installer (no admin prompt)
   with a Start menu shortcut and an uninstaller. Recommended: Inno Setup
-  (one script, free, runs on the Windows runner). An MSI and winget can
-  come later, as Zorite does for stable only.
+  (one script, free, runs on the Windows runner). An `.msi` beside it
+  (`packaging/windows/tessera.wxs`, WiX 3.14) installs for everyone on the
+  PC, with an admin prompt: winget takes it, as Zorite's. Its version can
+  only be numbers, so betas have none. winget itself comes later.
 - **Signing:** unsigned builds get a SmartScreen warning until they gain
   reputation. Unsigned while in alpha; Azure Trusted Signing (about $10 a
   month) later.
@@ -144,9 +146,15 @@ KDE and the rest, on X11 and Wayland:
   - A `.tar.gz` with the binary, desktop entry, icons and metainfo laid
     out for `/usr` or `~/.local` (and an `install.sh`), for handhelds and
     distros where AppImage is awkward.
-  - Later: `.deb` and `.rpm` (Zorite builds both; they need runtime
-    dependencies listed by hand), and Flathub (the best reach, its own
-    review).
+  - `.deb`, `.rpm` and an Arch package (`.pkg.tar.zst`), as Zorite has,
+    for x86_64 and aarch64: `packaging/linux/packages.sh` makes the three
+    with fpm from the same layout as the tar.gz, each with what Tessera
+    needs to start in its system's own names. Every run that builds them
+    also installs each on its systems (Debian 12, Ubuntu 22.04 and 24.04,
+    Fedora, openSUSE Tumbleweed, Arch), starts Tessera on a virtual screen
+    and removes it (`packaging/linux/try-package.sh`), and a release waits
+    for that. They need glibc 2.35, so not RHEL 9 and its kin.
+  - Later: Flathub (the best reach, its own review).
 - **Runtime libraries:** SDL is static already. The rest come from the
   system: the Vulkan loader, fontconfig, libxkbcommon, Wayland and X11
   client libraries, D-Bus (file dialogs through the portal). The AppImage
@@ -189,11 +197,12 @@ KDE and the rest, on X11 and Wayland:
 
   | Job | Runner | Produces |
   |---|---|---|
-  | Windows x64 | `windows-latest` | zip, installer |
-  | Windows arm64 | `windows-11-arm` | zip, installer |
+  | Windows x64 | `windows-latest` | zip, installer, .msi (not for betas) |
+  | Windows arm64 | `windows-11-arm` | zip, installer, .msi (not for betas) |
   | macOS | `macos-26` (x86_64 cross-compiled, joined with `lipo`) | universal `.app` in a dmg and a zip |
-  | Linux x86_64 | `ubuntu-22.04` | AppImage + zsync, tar.gz |
-  | Linux aarch64 | `ubuntu-22.04-arm` | AppImage + zsync, tar.gz |
+  | Linux x86_64 | `ubuntu-22.04` | AppImage + zsync, tar.gz, .deb, .rpm, Arch package |
+  | Linux aarch64 | `ubuntu-22.04-arm` | AppImage + zsync, tar.gz, .deb, .rpm, Arch package |
+  | Try Linux | containers | nothing: installs, starts and removes each package |
   | Android | `windows-latest` (the build script drives the SDK's Windows tools) | APK |
 
 - **Publish** (one job, the only one allowed to write): download every
@@ -201,8 +210,9 @@ KDE and the rest, on X11 and Wayland:
   anyone can check with `gh attestation verify`), write the notes, and
   create the release from the tag.
 - **Release notes:** GitHub's generated list of what was merged since the
-  last release, while Tessera is alpha. A `CHANGELOG.md` section on top
-  (Zorite's approach) can come once there are users to tell.
+  last release. `CHANGELOG.md` says the same for the people who use it, a
+  section a version; the workflow doesn't put it on top yet, as Zorite's
+  does.
 - **Names**, one pattern everywhere:
   `tessera-<version>-<os>-<arch>.<ext>` (`tessera-0.2.0-linux-x86_64.AppImage`,
   `tessera-0.2.0-windows-arm64-setup.exe`, `tessera-0.2.0-macos-universal.dmg`,

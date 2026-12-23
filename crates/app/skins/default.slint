@@ -387,14 +387,13 @@ component SystemTag inherits Rectangle {
 }
 
 // A game in the grid: the picture (or a mosaic), the title and its system.
-// The selected card grows 4% with a ring and a glow.
+
 component GameCard inherits Card {
     in property <Game> game;
     in property <bool> purple;         // one system's games (SystemGames.dc.html): the purple look
     in property <string> monogram;     // the initials on its mosaic
     property <string> code: Theme.system-code(game.system);
     callback clicked;
-    grow: !purple;
     radius: 16px;
     fill: purple ? (root.selected ? Theme.selected : Theme.surface)
         : root.selected ? Theme.library-raised : Theme.library-surface;
@@ -660,8 +659,8 @@ component SettingCard inherits Card {
     lift: false;
     TouchArea { clicked => { root.clicked(); } }
     HorizontalLayout {
-        padding-left: root.badge != "" ? 14px : kind == "binding" ? 14px : 20px;
-        padding-right: 12px;
+        padding-left: 16px;
+        padding-right: 16px;
         spacing: kind == "binding" ? 8px : 16px;
         if root.badge != "" : Placeholder {
             width: 36px;
@@ -778,9 +777,9 @@ component SettingsColumn inherits Rectangle {
     property <int> buttons: root.rows.length > 0 && root.rows[root.rows.length - 1].kind == "button"
         ? (root.rows.length > 1 && root.rows[root.rows.length - 2].kind == "button" ? 2 : 1) : 0;
     if root.heading != "" || root.buttons > 0 : HorizontalLayout {
-        x: 4px;
+        x: 0;
         y: 0;
-        width: root.width - 8px;
+        width: root.width;
         height: 30px;
         spacing: 8px;
         Text {
@@ -829,9 +828,9 @@ component SettingsColumn inherits Rectangle {
             visible: row.kind != "button";
             property <bool> bind: row.kind == "binding";
             property <int> bi: i - root.bind-start;
-            x: 4px + (bind && mod(bi, 2) == 1 ? (list.width - 8px) / 2 + 4px : 0px);
-            y: root.row-y(i) + 4px;
-            width: bind ? (list.width - 8px) / 2 - 4px : list.width - 8px;
+            x: bind && mod(bi, 2) == 1 ? (list.width + 8px) / 2 : 0px;
+            y: root.row-y(i);
+            width: bind ? (list.width - 8px) / 2 : list.width;
             height: bind ? 48px : 56px;
             setting: row;
             kind: row.kind;
@@ -874,6 +873,7 @@ component TvBar inherits HorizontalLayout {
     in property <bool> wordmark: true;
     in property <int> current;   // 0 Home, 1 Systems (a system's games too), 2 All games
     in property <bool> focused;
+    in property <int> icon;      // the icon the caret is on instead (`nav-icon`): 1 search, 2 settings, 3 the player
     callback tab(int);
     callback search;
     callback settings;
@@ -882,7 +882,6 @@ component TvBar inherits HorizontalLayout {
     in property <Player> player;
     callback switch-player;
     height: 80px * u;
-    padding-right: 96px * u;
     spacing: 48px * u;
     HorizontalLayout {
         horizontal-stretch: 0;
@@ -908,7 +907,7 @@ component TvBar inherits HorizontalLayout {
             width: tv-tab-text.preferred-width + 56px * root.u;
             border-radius: self.height / 2;
             background: i == root.current ? Theme.text : transparent;
-            border-width: root.focused && i == root.current ? Theme.ring-width : 0px;
+            border-width: root.focused && root.icon == 0 && i == root.current ? Theme.ring-width : 0px;
             border-color: Theme.focus;
             tv-tab-text := Text {
                 text: tab;
@@ -926,7 +925,10 @@ component TvBar inherits HorizontalLayout {
         width: 72px * root.u;
         height: self.width;
         border-radius: self.width / 2;
-        background: Theme.raised.transparentize(0.4);
+        property <bool> selected: root.focused && root.icon == i + 1;
+        background: selected ? Theme.selected : Theme.raised.transparentize(0.4);
+        border-width: selected ? Theme.ring-width : 0px;
+        border-color: Theme.focus;
         Icon { name: b; size: 32px * root.u; tint: Theme.text; }
         TouchArea {
             clicked => {
@@ -939,7 +941,10 @@ component TvBar inherits HorizontalLayout {
         height: 72px * root.u;
         width: root.wordmark ? player-row.preferred-width : self.height;
         border-radius: self.height / 2;
-        background: Theme.raised.transparentize(0.4);
+        property <bool> selected: root.focused && root.icon == 3;
+        background: selected ? Theme.selected : Theme.raised.transparentize(0.4);
+        border-width: selected ? Theme.ring-width : 0px;
+        border-color: Theme.focus;
         player-row := HorizontalLayout {
             padding-left: 8px * root.u;
             padding-right: root.wordmark ? 27px * root.u : 8px * root.u;
@@ -1055,6 +1060,11 @@ export component App inherits Window {
     // Where Tessera opens and where B goes back to: the systems, or every
     // game ("library", as the Library skin has it).
     in-out property <string> home: "systems";
+    // For a skin whose home is the library, what the caret can go to over
+    // the games: its buttons ("search", "view", "open-file", "settings"), and
+    // whether its filters are a column beside them, with Settings below.
+    in-out property <[string]> nav-bar: [];
+    in-out property <bool> nav-side: false;
     // A skin built on this one draws its own library (the Library skin's
     // sidebar) instead of this one's.
     in-out property <bool> own-library: true;
@@ -1084,6 +1094,7 @@ export component App inherits Window {
     callback tv-clicked(int);                 // a game of the row tapped, or -1 for Systems
     callback tv-tab-clicked(int);             // a tab of the TV bar tapped: 0 Home, 1 Systems, 2 All games
     in property <int> nav-row;                // TV: where the caret is: 0 the screen, 1 its tabs, 2 the bar
+    in property <int> nav-icon;               // TV: in the bar, the icon the caret is on: 1 search, 2 settings, 3 the player, 0 its tab
     in property <[Player]> players;           // who plays on this device
     in property <int> player-item;            // the picker (screen 8): the one in focus, or one past the last for Add a player
     in property <int> player-current: -1;     // who's playing, for the bar of Home, Systems and All games; -1 with one player
@@ -1124,7 +1135,7 @@ export component App inherits Window {
     in property <bool> fast-forward;       // fast-forward is on
     in property <string> movie;            // "Recording 0:12" or "Playing back 0:12 / 2:10", else ""
     in property <bool> movie-recording;    // it's being recorded, not played back
-    in-out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * lib-pad + lib-gap) / (lib-compact ? 150px : 240px)));
+    in-out property <int> columns: library-view == 1 ? 1 : max(1, floor((self.width - 2 * Theme.page-x + Theme.card-gap) / (lib-compact ? 150px : 240px)));
     callback tile-clicked(int);
     callback menu-clicked(int);
     in property <string> library-status;  // what to do when there are no games
@@ -1242,8 +1253,7 @@ export component App inherits Window {
     property <float> tv-u: min(self.width / 1440px, self.height / 1080px);
     // Room for the TV bar's wordmark (the bar's width at that scale).
     property <bool> tv-wordmark: self.width / tv-u >= 1600px;
-    property <length> lib-pad: lib-compact ? 20px : 32px;
-    property <length> lib-gap: lib-compact ? 12px : 20px;
+
 
     // The library (Main.dc.html): a top bar, the filter pills, the games as
     // a grid of cards or a list, and the hints.
@@ -1252,15 +1262,20 @@ export component App inherits Window {
     if screen == 5 || typing : Rectangle {
         background: Theme.background;
         VerticalLayout {
-            padding-left: root.lib-pad;
-            padding-right: root.lib-pad;
-            // 4:3 (not mocked): shorter field, results and keys so all of it
+            // Placed: its cards are sized from the window, so it mustn't
+            // size the window.
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
+            padding-left: Theme.page-x;
+            padding-right: Theme.page-x;
+            // 4:3 (not mocked): shorter results and keys so all of it
             // fits in 480.
-            padding-top: root.lib-compact ? 12px : 24px;
-            padding-bottom: root.lib-compact ? 62px : 84px;
-            spacing: root.lib-compact ? 8px : 18px;
+            padding-top: Theme.page-top;
+            padding-bottom: Theme.page-bottom;
+            spacing: root.lib-compact ? 8px : Theme.page-gap;
             HorizontalLayout {
-                height: root.lib-compact ? 44px : 56px;
+                height: 44px;
                 spacing: 16px;
                 Button { label: "Back"; icon: "chevron-left"; y: (parent.height - self.height) / 2; clicked => { root.back-clicked(); } }
                 Rectangle {
@@ -1333,7 +1348,7 @@ export component App inherits Window {
                     vertical-alignment: center;
                 }
                 HorizontalLayout {
-                    spacing: 16px;
+                    spacing: Theme.card-gap;
                     alignment: start;
                     // Only the cards shown exist: the library can hold thousands.
                     // The same counts as SEARCH_CARDS in Tessera.
@@ -1341,7 +1356,9 @@ export component App inherits Window {
                         property <int> n: search-first + i;
                         property <Game> game: games[n];
                         property <bool> focused: n == search-result;
-                        width: root.lib-compact ? 116px : 160px;
+                        // The cards fill the row.
+                        property <int> across: root.lib-compact ? 4 : 7;
+                        width: (root.width - 2 * Theme.page-x - (across - 1) * Theme.card-gap) / across;
                         border-radius: 16px;
                         background: focused ? Theme.selected : Theme.surface;
                         border-width: focused ? Theme.ring-width : 1px;
@@ -1350,7 +1367,7 @@ export component App inherits Window {
                             padding: 8px;
                             padding-bottom: 10px;
                             Rectangle {
-                                height: root.lib-compact ? 56px : (parent.width - 16px) * 0.9;
+                                height: root.lib-compact ? 56px : 130px;
                                 border-radius: 10px;
                                 clip: game.thumb.width > 0;
                                 if game.thumb.width > 0 : Image {
@@ -1401,7 +1418,7 @@ export component App inherits Window {
                 HorizontalLayout {
                     alignment: center;
                     spacing: 8px;
-                    for key[j] in [{ label: "Space", w: 232px }, { label: "Delete", w: 104px }, { label: "Clear", w: 104px }, { label: "Done", w: 136px }] : Rectangle {
+                    for key[j] in [{ label: "Space", w: 232px }, { label: "Delete", w: 112px }, { label: "Clear", w: 112px }, { label: "Done", w: 112px }] : Rectangle {
                         property <int> k: 40 + j;
                         width: key.w;
                         height: root.lib-compact ? 40px : 48px;
@@ -1416,10 +1433,10 @@ export component App inherits Window {
             }
         }
         HintBar {
-            x: root.lib-pad;
-            y: parent.height - self.height - (root.lib-compact ? 10px : 20px);
-            width: parent.width - 2 * root.lib-pad;
-            height: 52px;
+            x: Theme.page-x;
+            y: parent.height - self.height - Theme.hints-bottom;
+            width: parent.width - 2 * Theme.page-x;
+            height: Theme.hints-height;
             // A keyboard types straight in: no A to type with.
             // The system's keyboard has its own keys: A goes to the results.
             // In the results, A plays and B goes back to the keys.
@@ -1428,7 +1445,8 @@ export component App inherits Window {
             if search-result < 0 && games.length > 0 && !root.typing : Hint { button: "↑"; label: "Results"; }
             if (search-result < 0 || root.typing) && Theme.glyphs != "keyboard" && !root.system-keyboard : Hint { button: "A"; label: "Type"; }
             if (search-result < 0 || root.typing) && !root.system-keyboard : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
-            if (search-result < 0 || root.typing) && !root.system-keyboard : Hint { button: "Y"; key: "Space"; label: "Space"; }
+            // A keyboard's space bar needs no hint, and 4:3 has no room for it.
+            if (search-result < 0 || root.typing) && !root.system-keyboard && Theme.glyphs != "keyboard" : Hint { button: "Y"; label: "Space"; }
             Hint { button: "Start"; key: "Enter"; label: root.typing ? "Done" : "Go to results"; }
             if !root.lib-compact && !root.typing : Hint { button: "LB / RB"; label: "Scope"; }
             if search-result < 0 || root.typing : Hint { button: "B"; label: "Back"; }
@@ -1477,13 +1495,16 @@ export component App inherits Window {
             x: 0; y: 0;
             width: parent.width;
             height: parent.height;
-            padding-left: 96px * u;
-            padding-top: 54px * u;
+            // Not on the right: the row runs off that edge.
+            padding-left: Theme.page-x;
+            padding-top: Theme.page-top;
             alignment: start;
             TvBar {
+                padding-right: Theme.page-x;
                 u: u;
                 wordmark: root.tv-wordmark;
                 focused: nav-row == 2;
+                icon: nav-icon;
                 tab(i) => { root.tv-tab-clicked(i); }
                 search => { root.search-clicked(); }
                 settings => { root.settings-clicked(); }
@@ -1491,7 +1512,7 @@ export component App inherits Window {
                 switch-player => { root.switch-player-clicked(); }
             }
             VerticalLayout {
-                height: 380px * u;
+                height: 398px * u;
                 alignment: center;
                 spacing: 14px * u;
                 Text { text: hero.system; color: Theme.muted; font-size: 32px * u; font-weight: 600; }
@@ -1510,7 +1531,7 @@ export component App inherits Window {
                     spacing: 40px * u;
                     alignment: start;
                     // With nothing played yet, A goes to the systems.
-                    for h[i] in [{ b: "A", k: "", l: tv-games.length > 0 ? "Play" : "Systems" }, { b: "Y", k: "/", l: "Search" }, { b: "Start", k: "S", l: "Settings" }, { b: "Select", k: "", l: player-current >= 0 ? "Switch player" : "" }] : HorizontalLayout {
+                    for h[i] in [{ b: "A", k: "", l: tv-games.length > 0 ? "Play" : "Systems" }, { b: "Y", k: "/", l: "Search" }, { b: "Start", k: "S", l: "Settings" }, { b: "Select", k: "", l: player-current >= 0 && root.tv-wordmark ? "Switch player" : "" }] : HorizontalLayout {
                         visible: h.l != "";
                         spacing: 14px * u;
                         // The controller in use's name for the button (Theme.glyphs).
@@ -1553,8 +1574,8 @@ export component App inherits Window {
             row := Flickable {
                 height: 400px * u;
                 interactive: false;
-                property <length> pitch: 332px * u;
-                content-width: tv-games.length * pitch + 96px * u;
+                property <length> pitch: 300px * u + Theme.card-gap;
+                content-width: tv-games.length * pitch - Theme.card-gap + Theme.page-x;
                 content-x: min(0px, max(self.width - self.content-width, -(tv-item - 2) * pitch));
                 for g[i] in tv-games : Card {
                     x: i * row.pitch;
@@ -1596,7 +1617,7 @@ export component App inherits Window {
             text: app-version;
             color: Theme.dim;
             font-size: 22px * u;
-            x: parent.width - self.width - 64px * u;
+            x: parent.width - self.width - Theme.page-x;
             y: parent.height - self.height - 40px * u;
         }
         // A newer release, above it.
@@ -1604,7 +1625,7 @@ export component App inherits Window {
             text: "Tessera " + update-notice;
             color: Theme.orange;
             font-size: 22px * u;
-            x: parent.width - self.width - 64px * u;
+            x: parent.width - self.width - Theme.page-x;
             y: parent.height - self.height - 40px * u - 34px * u;
         }
     }
@@ -1614,11 +1635,12 @@ export component App inherits Window {
     if screen == 8 : Rectangle {
         background: Theme.background;
         property <bool> q: Theme.compact;
-        property <length> edge: q ? 24px : 64px;
+        property <length> edge: Theme.page-x;
         HorizontalLayout {
             x: edge;
-            y: q ? 22px : 40px;
-            height: q ? 40px : 38px;
+            y: Theme.page-top;
+            // As tall as the bar on the screens after it.
+            height: 80px * root.tv-u;
             spacing: q ? 14px : 12px;
             alignment: start;
             Logo { size: 38px; y: (parent.height - self.height) / 2; }
@@ -1643,7 +1665,7 @@ export component App inherits Window {
         }
         cards := Flickable {
             property <length> card: q ? 184px : 212px;
-            property <length> pitch: card + (q ? 14px : 20px);
+            property <length> pitch: card + Theme.card-gap;
             property <int> item: player-item;
             // The focus ring and the lift need room above and to the left.
             x: 0;
@@ -1684,9 +1706,9 @@ export component App inherits Window {
         }
         HintBar {
             x: edge;
-            y: parent.height - self.height - (q ? 8px : 20px);
+            y: parent.height - self.height - Theme.hints-bottom;
             width: parent.width - 2 * edge;
-            height: 52px;
+            height: Theme.hints-height;
             Hint { button: "A"; label: player-item < players.length ? "Play as " + players[player-item].name : "Add a player"; }
             if player-item < players.length : Hint { button: "X"; key: "E"; label: "Edit"; }
             Hint { button: "Start"; key: "S"; label: "Settings"; }
@@ -1698,10 +1720,11 @@ export component App inherits Window {
     if screen == 9 : Rectangle {
         background: Theme.background;
         property <bool> q: Theme.compact;
-        property <length> edge: q ? 20px : 32px;
+        property <length> edge: Theme.page-x;
+        property <length> top: Theme.page-top + 44px + Theme.page-gap;   // under the heading
         HorizontalLayout {
             x: edge;
-            y: q ? 12px : 24px;
+            y: Theme.page-top;
             width: parent.width - 2 * edge;
             height: 44px;
             spacing: 16px;
@@ -1721,9 +1744,9 @@ export component App inherits Window {
         // 4:3 has no room for it: the pictures show the color there.
         if !q : Rectangle {
             x: edge;
-            y: 112px;
+            y: top;
             width: 320px;
-            height: parent.height - 208px;
+            height: parent.height - top - Theme.page-bottom;
             border-radius: 18px;
             background: Theme.surface;
             border-width: 1px;
@@ -1750,8 +1773,8 @@ export component App inherits Window {
             }
         }
         VerticalLayout {
-            x: q ? edge : 392px;
-            y: q ? 66px : 112px;
+            x: q ? edge : edge + 320px + Theme.column-gap;
+            y: top;
             width: parent.width - self.x - edge;
             alignment: start;
             spacing: q ? 10px : 26px;
@@ -1764,8 +1787,8 @@ export component App inherits Window {
                     radius: 14px;
                     selected: edit-item == 0;
                     HorizontalLayout {
-                        padding-left: 18px;
-                        padding-right: 18px;
+                        padding-left: 16px;
+                        padding-right: 16px;
                         spacing: 8px;
                         Text { text: edit-player.name; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                         Icon { name: "pencil"; size: 16px; tint: Theme.muted; y: (parent.height - self.height) / 2; }
@@ -1818,9 +1841,9 @@ export component App inherits Window {
         }
         HintBar {
             x: edge;
-            y: parent.height - self.height - (q ? 8px : 20px);
+            y: parent.height - self.height - Theme.hints-bottom;
             width: parent.width - 2 * edge;
-            height: q ? 44px : 52px;
+            height: Theme.hints-height;
             visible: remove-player < 0;   // the dialog has its own
             Hint { button: "A"; label: edit-item == 0 ? "Type a name" : "Choose"; }
             if edit-new : Hint { button: "Start"; key: "S"; label: "Save"; }
@@ -1842,19 +1865,19 @@ export component App inherits Window {
             x: 0; y: 0;
             width: parent.width;
             height: parent.height;
-            padding-left: root.lib-pad;
-            padding-right: root.lib-pad;
-            padding-top: root.lib-compact ? 16px : 24px;
-            padding-bottom: root.lib-compact ? 76px : 84px;
-            spacing: root.lib-compact ? 10px : 22px;
+            padding-left: Theme.page-x;
+            padding-right: Theme.page-x;
+            padding-top: Theme.page-top;
+            padding-bottom: Theme.page-bottom;
+            spacing: Theme.page-gap;
             // The systems are a step from Home: the bar, and the makers under
             // it.
             TvBar {
                 u: root.tv-u;
                 wordmark: root.tv-wordmark;
-                padding-right: 0;
                 current: 1;
                 focused: nav-row == 2;
+                icon: nav-icon;
                 tab(i) => { root.tv-tab-clicked(i); }
                 search => { root.all-games-clicked(); root.search-clicked(); }
                 settings => { root.settings-clicked(); }
@@ -1934,23 +1957,23 @@ export component App inherits Window {
                 vertical-stretch: 1;
                 property <length> card-w: root.lib-compact ? 120px : 184px;
                 property <length> art-h: (card-w - 16px) * 0.75;
-                property <length> pitch: card-w + 16px;
-                content-width: system-cards.length * pitch + 16px;
+                property <length> pitch: card-w + Theme.card-gap;
+                content-width: system-cards.length * pitch - Theme.card-gap;
                 property <int> item: system-item;
                 function show-item() {
                     if self.width <= 0 { return; }
-                    let x = 8px + self.item * pitch;
+                    let x = self.item * pitch;
                     if (x < -self.content-x) {
-                        self.content-x = -x + 8px;
-                    } else if (x + pitch > -self.content-x + self.width) {
-                        self.content-x = -(x + pitch - self.width);
+                        self.content-x = -x;
+                    } else if (x + card-w > -self.content-x + self.width) {
+                        self.content-x = -(x + card-w - self.width);
                     }
                 }
                 changed item => { self.show-item(); }
                 // A new skin: once the strip has its size.
                 changed width => { self.show-item(); }
                 for card[i] in system-cards : Card {
-                    x: 8px + i * strip.pitch;
+                    x: i * strip.pitch;
                     y: 10px;
                     width: strip.card-w;
                     height: strip.art-h + 66px;
@@ -1981,10 +2004,10 @@ export component App inherits Window {
             }
         }
         HintBar {
-            x: root.lib-pad;
-            y: parent.height - self.height - 20px;
-            width: parent.width - 2 * root.lib-pad;
-            height: 52px;
+            x: Theme.page-x;
+            y: parent.height - self.height - Theme.hints-bottom;
+            width: parent.width - 2 * Theme.page-x;
+            height: Theme.hints-height;
             Hint { button: "A"; label: "Open"; }
             // On TV the bumpers step along the bar, which shows them; the
             // triggers step the makers, and RB goes to All games.
@@ -2008,19 +2031,19 @@ export component App inherits Window {
             x: 0; y: 0;
             width: parent.width;
             height: parent.height;
-            padding-left: root.lib-pad;
-            padding-right: root.lib-pad;
-            padding-top: root.lib-compact ? 16px : 24px;
-            padding-bottom: 20px;
-            spacing: 16px;
+            padding-left: Theme.page-x;
+            padding-right: Theme.page-x;
+            padding-top: Theme.page-top;
+            padding-bottom: Theme.page-bottom;
+            spacing: Theme.page-gap;
             // On TV: the bar, Systems lit for a system's games; then the
             // system, and the filters as tabs.
             TvBar {
                 u: root.tv-u;
                 wordmark: root.tv-wordmark;
-                padding-right: 0;
                 current: library-system != "" ? 1 : 2;
                 focused: nav-row == 2;
+                icon: nav-icon;
                 tab(i) => { root.tv-tab-clicked(i); }
                 search => { root.search-clicked(); }
                 settings => { root.settings-clicked(); }
@@ -2069,13 +2092,15 @@ export component App inherits Window {
             // a letter jump, which changes every row at once.
             Rectangle {
                 lv := ScrollView {
+                    // Wider than the page, for the scrollbar: beside the cards,
+                    // in the page's margin.
+                    x: 0;
+                    width: parent.width + 14px;
                     property <int> sel: root.selected;
-                    // Room at the sides for the selected card's growth and glow, and the scrollbar.
-                    property <length> inset: 10px;
                     // From the window's width, not the list's: the list has none in
                     // its first layout, and tiny rows then make it create them all.
-                    property <length> card-w: max(100px, (root.width - 2 * root.lib-pad - 2 * inset - (columns - 1) * root.lib-gap) / columns);
-                    property <length> row-h: library-view == 1 ? 66px : (card-w - 16px) * 0.9 + 50px + root.lib-gap;
+                    property <length> card-w: max(100px, (root.width - 2 * Theme.page-x - (columns - 1) * Theme.card-gap) / columns);
+                    property <length> row-h: library-view == 1 ? 66px : (card-w - 16px) * 0.9 + 50px + Theme.card-gap;
                     property <int> rows: ceil(games.length / columns);
                     // How many rows exist, and the first on screen.
                     property <int> made: ceil(self.visible-height / row-h) + 1;
@@ -2111,9 +2136,9 @@ export component App inherits Window {
                         height: lv.row-h;
                         visible: r < lv.rows;
                         if library-view == 1 : GameRow {
-                            x: lv.inset;
+                            x: 0;
                             y: 5px;
-                            width: parent.width - 2 * lv.inset;
+                            width: root.width - 2 * Theme.page-x;
                             height: parent.height - 10px;
                             game: games[r];
                             purple: library-system != "";
@@ -2123,10 +2148,10 @@ export component App inherits Window {
                         if library-view != 1 : Rectangle {
                             for c in columns : GameCard {
                                 property <int> i: r * columns + c;
-                                x: lv.inset + c * (lv.card-w + root.lib-gap);
-                                y: root.lib-gap / 2;
+                                x: c * (lv.card-w + Theme.card-gap);
+                                y: Theme.card-gap / 2;
                                 width: lv.card-w;
-                                height: parent.height - root.lib-gap;
+                                height: parent.height - Theme.card-gap;
                                 visible: i < games.length;
                                 game: games[i];
                                 purple: library-system != "";
@@ -2145,27 +2170,28 @@ export component App inherits Window {
                     open-file => { root.open-file-clicked(); }
                 }
             }
-            HorizontalLayout {
-                height: 44px;
-                spacing: 22px;
-                alignment: start;
-                if games.length > 0 : Hint { button: "A"; label: "Play"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                // With no games there are no systems (or TV home) to go back to.
-                // With search results showing, B clears them first.
-                if library-back || search != "" : Hint { button: "B"; label: search != "" ? "Clear search" : library-system == "" ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                Hint { button: "Y"; key: "/"; label: "Search"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                // Only what does something: no filter choices or games, no hint.
-                if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if games.length > 0 && !root.lib-compact : Hint { button: "L2 / R2"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if games.length > 0 && !root.lib-compact : Hint { button: "X"; key: "Space"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if !root.lib-compact : Hint { button: "Start"; key: "S"; label: "Settings"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
-                // The key to the color mark on Game Boy games that also play in color.
-                if games-in-color && !root.lib-compact : HorizontalLayout {
-                    spacing: 8px * Theme.scale;
-                    VerticalLayout { alignment: center; ColorMark { size: 11px * Theme.scale; } }
-                    Text { text: "Also in color"; color: root.lib-label; font-family: Theme.body-font; font-weight: 500; font-size: 14px * Theme.scale; vertical-alignment: center; }
-                }
+        }
+        HintBar {
+            x: Theme.page-x;
+            y: parent.height - self.height - Theme.hints-bottom;
+            width: parent.width - 2 * Theme.page-x;
+            height: Theme.hints-height;
+            if games.length > 0 || nav-icon > 0 : Hint { button: "A"; label: nav-icon > 0 ? "Open" : "Play"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            // With no games there are no systems (or TV home) to go back to.
+            // With search results showing, B clears them first.
+            if library-back || search != "" : Hint { button: "B"; label: search != "" ? "Clear search" : library-system == "" ? "Home" : "Systems"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            Hint { button: "Y"; key: "/"; label: "Search"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            // Only what does something: no filter choices or games, no hint.
+            if games.length > 0 && !root.lib-compact : Hint { button: "Select"; label: "Grid / list"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            if games.length > 0 && !root.lib-compact : Hint { button: "L2 / R2"; label: "Letter"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            if games.length > 0 && !root.lib-compact : Hint { button: "X"; key: "Space"; label: "Favorite"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            if !root.lib-compact : Hint { button: "Start"; key: "S"; label: "Settings"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            if can-open-files && Theme.glyphs == "keyboard" : Hint { button: "O"; label: "Open file"; glyph-color: root.lib-glyph; label-color: root.lib-label; }
+            // The key to the color mark on Game Boy games that also play in color.
+            if games-in-color && !root.lib-compact : HorizontalLayout {
+                spacing: 8px * Theme.scale;
+                VerticalLayout { alignment: center; ColorMark { size: 11px * Theme.scale; } }
+                Text { text: "Also in color"; color: root.lib-label; font-family: Theme.body-font; font-weight: 500; font-size: 14px * Theme.scale; vertical-alignment: center; }
             }
         }
     }
@@ -2186,8 +2212,8 @@ export component App inherits Window {
     // along the bottom, in the settings' look.
     if screen == 3 && settings-preview && settings-item < settings-rows.length : Rectangle {
         property <SettingRow> current: settings-rows[settings-item];
-        x: 24px;
-        width: parent.width - 48px;
+        x: Theme.page-x;
+        width: parent.width - 2 * Theme.page-x;
         height: bar.preferred-height;
         y: parent.height - self.height - 24px;
         background: Theme.surface.transparentize(6%);
@@ -2234,8 +2260,8 @@ export component App inherits Window {
     if screen == 2 && slot-action == "" && !touch-arranging : Rectangle {
         background: @linear-gradient(90deg, #110c22f2 0%, #110c22cc 35%, #110c2299 100%);
         paused := StatusPill {
-            x: parent.width - self.width - 24px;
-            y: 24px;
+            x: parent.width - self.width - Theme.page-x;
+            y: Theme.page-top;
             width: self.preferred-width;
             height: 40px;
             text: "Paused";
@@ -2253,12 +2279,12 @@ export component App inherits Window {
             drop-shadow-blur: 48px;
             drop-shadow-color: #00000099;
             VerticalLayout {
-                padding-left: 28px;
-                padding-right: 28px;
+                padding-left: Theme.page-x;
+                padding-right: Theme.page-x;
                 // Tighter on a small 4:3 screen: nine items and the hints fit
                 // in 480.
-                padding-top: Theme.compact ? 16px : 32px;
-                padding-bottom: Theme.compact ? 6px : 28px;
+                padding-top: Theme.page-top;
+                padding-bottom: Theme.hints-bottom;
                 spacing: Theme.compact ? 10px : 26px;
                 HorizontalLayout {
                     spacing: 16px;
@@ -2332,7 +2358,7 @@ export component App inherits Window {
                 }
                 Rectangle { vertical-stretch: 1; }
                 HintBar {
-                    height: Theme.compact ? 44px : 52px;
+                    height: Theme.hints-height;
                     Hint { button: "A"; label: "Select"; }
                     Hint { button: "B"; label: "Resume"; }
                 }
@@ -2352,14 +2378,14 @@ export component App inherits Window {
         property <bool> saving: slot-action == "save";
         // Cards shrink to fit: five across, two down, between the top bar
         // and the hints.
-        property <length> card-w: max(80px, min((self.width - 64px - 4 * 16px) / 5,
-            ((self.height - 24px - 44px - 22px - 16px - 100px) / 2 - 62px) / 0.9 + 16px));
+        property <length> card-w: max(80px, min((self.width - 2 * Theme.page-x - 4 * Theme.card-gap) / 5,
+            ((self.height - Theme.page-top - 44px - 2 * Theme.page-gap - Theme.page-bottom) / 2 - 62px) / 0.9 + 16px));
         VerticalLayout {
-            x: 32px;
-            y: 24px;
-            width: parent.width - 64px;
+            x: Theme.page-x;
+            y: Theme.page-top;
+            width: parent.width - 2 * Theme.page-x;
             height: self.preferred-height;
-            spacing: 22px;
+            spacing: Theme.page-gap;
             HorizontalLayout {
                 height: 44px;
                 spacing: 18px;
@@ -2370,7 +2396,7 @@ export component App inherits Window {
                     color: Theme.text;
                     font-family: Theme.display-font;
                     font-weight: 700;
-                    font-size: 32px;
+                    font-size: Theme.compact ? 24px : 32px;
                     vertical-alignment: center;
                 }
                 Text {
@@ -2390,24 +2416,27 @@ export component App inherits Window {
                 Hint { button: "RB"; spacing: 0; horizontal-stretch: 0; }
             }
             // Five across, as the skin contract fixes.
-            for row in [0, 1] : HorizontalLayout {
-                spacing: 16px;
-                alignment: start;
-                for col in [0, 1, 2, 3, 4] : SlotCard {
-                    width: card-w;
-                    height: (card-w - 16px) * 0.9 + 62px;
-                    slot: slots[row * 5 + col];
-                    selected: row * 5 + col == slot-item;
-                    saving: saving;
-                    clicked => { root.slot-clicked(row * 5 + col); }
+            VerticalLayout {
+                spacing: Theme.card-gap;
+                for row in [0, 1] : HorizontalLayout {
+                    spacing: Theme.card-gap;
+                    alignment: start;
+                    for col in [0, 1, 2, 3, 4] : SlotCard {
+                        width: card-w;
+                        height: (card-w - 16px) * 0.9 + 62px;
+                        slot: slots[row * 5 + col];
+                        selected: row * 5 + col == slot-item;
+                        saving: saving;
+                        clicked => { root.slot-clicked(row * 5 + col); }
+                    }
                 }
             }
         }
         HintBar {
-            x: 32px;
-            y: parent.height - self.height - 20px;
-            width: parent.width - 64px;
-            height: 52px;
+            x: Theme.page-x;
+            y: parent.height - self.height - Theme.hints-bottom;
+            width: parent.width - 2 * Theme.page-x;
+            height: Theme.hints-height;
             Hint { button: "A"; label: saving ? "Save" : "Load"; }
             Hint { button: "LB / RB"; label: "Save / load"; }
             if can-copy : Rectangle {
@@ -2418,8 +2447,8 @@ export component App inherits Window {
             Hint { button: "B"; label: "Back"; }
         }
         if toasts.length > 0 : StatusPill {
-            x: parent.width - self.width - 32px;
-            y: parent.height - 20px - 44px + 8px;
+            x: parent.width - self.width - Theme.page-x;
+            y: parent.height - Theme.hints-bottom - self.height;
             width: self.preferred-width;
             height: 36px;
             text: toasts[toasts.length - 1].text;
@@ -2431,8 +2460,8 @@ export component App inherits Window {
     // left, who gets it on the right, and what that does under them.
     if screen == 2 && copy-item >= 0 : Rectangle {
         background: Theme.background;
-        property <length> edge: Theme.compact ? 20px : 32px;
-        property <length> gap: Theme.compact ? 16px : 40px;
+        property <length> edge: Theme.page-x;
+        property <length> gap: Theme.column-gap;
         property <bool> ticking: copy-item < copy-what.length;
         TouchArea { }   // not through to the slots
         VerticalLayout {
@@ -2442,8 +2471,8 @@ export component App inherits Window {
             height: parent.height;
             padding-left: edge;
             padding-right: edge;
-            padding-top: Theme.compact ? 16px : 24px;
-            padding-bottom: Theme.compact ? 64px : 88px;
+            padding-top: Theme.page-top;
+            padding-bottom: Theme.page-bottom;
             spacing: Theme.compact ? 8px : 16px;
             HorizontalLayout {
                 height: 44px * Theme.scale;
@@ -2494,17 +2523,17 @@ export component App inherits Window {
                         changed height => { self.show-item(); }
                         for i in copies.count : Card {
                             property <int> number: side == 0 ? i : copy-what.length + i;
-                            x: 4px;
-                            y: i * copies.pitch + 4px;
-                            width: copies.width - 8px;
+                            x: 0;
+                            y: i * copies.pitch;
+                            width: copies.width;
                             height: copies.pitch - 8px;
                             radius: 14px;
                             lift: false;
                             selected: number == copy-item;
                             TouchArea { clicked => { root.copy-clicked(number); } }
                             HorizontalLayout {
-                                padding-left: Theme.compact ? 12px : 18px;
-                                padding-right: Theme.compact ? 12px : 18px;
+                                padding-left: 16px;
+                                padding-right: 16px;
                                 spacing: Theme.compact ? 10px : 14px;
                                 if side == 0 : Rectangle {
                                     width: 26px;
@@ -2542,16 +2571,19 @@ export component App inherits Window {
                 border-radius: 14px;
                 background: Theme.raised;
                 VerticalLayout {
-                    padding: Theme.compact ? 10px : 18px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: Theme.compact ? 10px : 16px;
+                    padding-bottom: Theme.compact ? 10px : 16px;
                     Text { text: copy-note; color: Theme.text; font-size: Theme.compact ? 14px : 17px; wrap: word-wrap; }
                 }
             }
         }
         HintBar {
             x: edge;
-            y: parent.height - self.height - (Theme.compact ? 8px : 20px);
+            y: parent.height - self.height - Theme.hints-bottom;
             width: parent.width - 2 * edge;
-            height: 52px;
+            height: Theme.hints-height;
             Hint { button: "A"; label: !ticking ? "Copy to " + copy-to[copy-item - copy-what.length].name : copy-what[copy-item].used ? "Untick" : "Tick"; }
             Hint { button: "B"; label: "Back"; }
         }
@@ -2572,11 +2604,11 @@ export component App inherits Window {
         // 4:3 (QSettings): one column, 44 px rows, the help in a bar under them.
         property <length> row-pitch: Theme.compact ? 50px : 68px;
         VerticalLayout {
-            padding-left: Theme.compact ? 20px : 32px;
-            padding-right: Theme.compact ? 20px : 32px;
-            padding-top: Theme.compact ? 16px : 24px;
-            padding-bottom: Theme.compact ? 60px : 84px;
-            spacing: Theme.compact ? 10px : 18px;
+            padding-left: Theme.page-x;
+            padding-right: Theme.page-x;
+            padding-top: Theme.page-top;
+            padding-bottom: Theme.page-bottom;
+            spacing: Theme.page-gap;
             HorizontalLayout {
                 height: 44px * Theme.scale;   // the Back button's height
                 spacing: 16px;
@@ -2655,7 +2687,7 @@ export component App inherits Window {
             // A system's page on a wide screen: Options and Controls side by
             // side, with the help under Options.
             if root.two-columns : HorizontalLayout {
-                spacing: 28px;
+                spacing: Theme.column-gap;
                 VerticalLayout {
                     // Equal halves, whatever the rows hold: no minimum from
                     // their contents, which change as the selection moves.
@@ -2738,7 +2770,7 @@ export component App inherits Window {
                         padding-right: 20px;
                         padding-top: 14px;
                         padding-bottom: 14px;
-                        spacing: 12px;
+                        spacing: 16px;
                         Text {
                             horizontal-stretch: 0;
                             text: settings-item < settings-rows.length ? settings-rows[settings-item].label : "";
@@ -2746,20 +2778,19 @@ export component App inherits Window {
                             font-size: 15px;
                             font-weight: 600;
                         }
-                        Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
+                        Text { horizontal-stretch: 1; text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
                     }
                 }
             }
-            // Button names: its cards, two to a row (four on 4:3), as large
-            // as the page allows.
+            // Button names: its cards in a row across the page.
             if root.button-names-page : VerticalLayout {
-                spacing: 14px;
+                spacing: Theme.page-gap;
                 Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
                 pads := Rectangle {
                     vertical-stretch: 1;
-                    property <int> cols: Theme.compact ? 4 : 2;
+                    property <int> cols: 4;
                     property <int> lines: Math.ceil(settings-rows.length / cols);
-                    property <length> gap: 16px;
+                    property <length> gap: Theme.card-gap;
                     // A card is its drawing (5:8) plus 86 px of padding, title and caption.
                     property <length> by-width: (self.width - (cols - 1) * gap) / cols;
                     property <length> by-height: ((self.height - (lines - 1) * gap) / lines - 86px) / 0.625 + 32px;
@@ -2779,7 +2810,7 @@ export component App inherits Window {
             }
             // Players: each with their picture, and what the selected one has.
             if root.players-page : HorizontalLayout {
-                spacing: 32px;
+                spacing: Theme.column-gap;
                 people := Flickable {
                     horizontal-stretch: 1;
                     property <length> pitch: Theme.compact ? 56px : 76px;
@@ -2799,9 +2830,9 @@ export component App inherits Window {
                     for row[i] in settings-rows : Card {
                         property <bool> person: i < players.length;
                         property <length> face: Theme.compact ? 36px : 44px;
-                        x: 4px;
-                        y: i * people.pitch + 4px;
-                        width: people.width - 8px;
+                        x: 0;
+                        y: i * people.pitch;
+                        width: people.width;
                         height: people.pitch - 8px;
                         radius: 14px;
                         lift: false;
@@ -2813,9 +2844,9 @@ export component App inherits Window {
                             }
                         }
                         HorizontalLayout {
-                            padding-left: 18px;
-                            padding-right: 18px;
-                            spacing: 14px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 16px;
                             if person : PlayerPicture { size: face; y: (parent.height - self.height) / 2; tone: players[i].color; picture: players[i].picture; }
                             if i == players.length : AddPicture { size: face; y: (parent.height - self.height) / 2; }
                             Text { text: row.label; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
@@ -2854,7 +2885,7 @@ export component App inherits Window {
                 }
             }
             if !root.two-columns && !root.button-names-page && !root.players-page && !(root.hotkeys-page && !Theme.compact) : HorizontalLayout {
-                spacing: 32px;
+                spacing: Theme.column-gap;
                 // The rows scroll, keeping the selected one in view.
                 rows := Flickable {
                     horizontal-stretch: 1;
@@ -2878,9 +2909,9 @@ export component App inherits Window {
                     // the top: once the rows have their size.
                     changed height => { self.show-item(); }
                     for row[i] in settings-rows : SettingCard {
-                        x: 4px;
-                        y: i * row-pitch + 4px;
-                        width: rows.width - 8px;
+                        x: 0;
+                        y: i * row-pitch;
+                        width: rows.width;
                         height: row-pitch - 8px;
                         setting: row;
                         kind: row.kind;
@@ -2969,12 +3000,13 @@ export component App inherits Window {
             }
             // 4:3: what the selected setting does, in a bar under the rows.
             if Theme.compact && !root.button-names-page && settings-help != "" : Rectangle {
+                min-width: 0px;   // a long folder can't widen the page
                 height: q-help.preferred-height;
                 border-radius: 10px;
                 background: Theme.surface;
                 q-help := HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
+                    padding-left: 16px;
+                    padding-right: 16px;
                     padding-top: 8px;
                     padding-bottom: 8px;
                     Text { text: settings-help; color: Theme.help; font-size: 15px; wrap: word-wrap; }
@@ -2982,10 +3014,10 @@ export component App inherits Window {
             }
         }
         HintBar {
-            x: Theme.compact ? 20px : 32px;
-            y: parent.height - self.height - (Theme.compact ? 8px : 20px);
-            width: parent.width - (Theme.compact ? 40px : 64px);
-            height: Theme.compact ? 44px : 52px;
+            x: Theme.page-x;
+            y: parent.height - self.height - Theme.hints-bottom;
+            width: parent.width - 2 * Theme.page-x;
+            height: Theme.hints-height;
             visible: remove-player < 0;   // the dialog has its own
             if !root.about-page || root.about-action != "" : Hint { button: "A"; label: root.about-page ? root.about-action : root.systems-tab ? "Open" : settings-title == "Recordings" ? (settings-item > 0 ? "Play" : movie != "" ? "Stop" : "Record") : settings-title == "Link cable" && settings-item > 0 ? (settings-item == 1 ? "Pick" : "Connect") : settings-title == "Their game" ? (settings-item == 0 ? "Find" : "Pick") : root.players-page ? (settings-item < players.length ? "Edit" : settings-item == players.length ? "Add" : "Change") : root.button-names-page ? "Choose" : "Change"; }
             if settings-section >= 0 || root.hotkeys-page || root.options-page || root.button-names-page : Hint { button: "X"; key: "Del"; label: "Default"; }
@@ -3009,17 +3041,17 @@ export component App inherits Window {
         background: #0A0716E0;
         TouchArea { }   // nothing under it can be tapped
         HintBar {
-            x: q ? 20px : 32px;
-            y: parent.height - self.height - (q ? 8px : 20px);
-            width: parent.width - 2 * self.x;
-            height: q ? 44px : 52px;
+            x: Theme.page-x;
+            y: parent.height - self.height - Theme.hints-bottom;
+            width: parent.width - 2 * Theme.page-x;
+            height: Theme.hints-height;
             rule: false;
             // Over the dimmed screen, light or dark.
             Hint { button: "A"; label: "Select"; label-color: #D6CFF0; }
             Hint { button: "B"; label: "Keep " + who.name; label-color: #D6CFF0; }
         }
         Rectangle {
-            width: min(580px, parent.width - 40px);
+            width: min(580px, parent.width - 2 * Theme.page-x);
             height: remove-col.preferred-height;
             border-radius: 18px;
             background: Theme.surface;
@@ -3049,7 +3081,9 @@ export component App inherits Window {
                     padding-top: q ? 4px : 10px;
                     spacing: 16px;
                     for choice[i] in ["Keep " + who.name, "Remove"] : Rectangle {
+                        // The same width, whatever they say.
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         preferred-width: 0px;
                         height: q ? 48px : 56px;
                         border-radius: 12px;
@@ -3224,10 +3258,10 @@ export component App inherits Window {
     if !(screen == 2 && slot-action != "" && copy-item < 0) : VerticalLayout {
         // Over anything a skin built on this one adds.
         z: 10;
-        x: parent.width - self.width - 24px;
+        x: parent.width - self.width - Theme.page-x;
         // Under the recording's words, when they're up, and under the
         // pause menu's "Paused".
-        y: screen == 1 && movie != "" ? 60px : screen == 2 && slot-action == "" && !touch-arranging ? 24px + 40px + 8px : 24px;
+        y: screen == 1 && movie != "" ? 60px : screen == 2 && slot-action == "" && !touch-arranging ? Theme.page-top + 40px + 8px : Theme.page-top;
         width: 280px;
         height: self.preferred-height;
         spacing: 8px;

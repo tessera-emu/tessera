@@ -168,7 +168,7 @@ draw the value: `"toggle"` (On / Off), `"choice"` (two or three choices, in
 Controls heading), `"pad"` (a card on the Button names page: `choices[0]` is the
 `Theme.glyphs` it shows, `choices[1]` is `"on"` for the one chosen, `label`
 names it and `value` says what tells it apart; Left, Right, Up and Down move
-through the cards two to a row, four on 4:3) or `""` (a value to open or act
+through the cards four to a row) or `""` (a value to open or act
 on). A chip is a key
 (`pad` false) or a controller button (`pad` true); `sep` marks the words
 between chips: "+" in a combo, "or" between a hotkey's alternatives, and
@@ -208,6 +208,9 @@ to slot 2"), `pause` for "Paused", or empty.
 | `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped (`-1` for its Systems tab still works, from before `tv-tab-clicked`). |
 | `tv-tab-clicked(int)` | callback | no | A tab of the TV layout's bar was tapped: `0` Home, `1` Systems, `2` All games. The bar is on all three screens; a system's games are under Systems. |
 | `nav-row` | `int` | no | In the TV layout, where the caret is: `0` the screen (its games or systems), `1` its tab row (the systems' makers, the library's filters), `2` the bar. Up from the top of the screen goes into the tab row, then the bar; Down comes back. LB and RB step along the bar from anywhere (PgUp and PgDn on a keyboard); LT and RT step the makers on the systems and jump by letter in the library (`[` and `]`), and X marks a favorite. Draw the focus ring in the row it names, and not on the screen's selection while it's 1 or 2. |
+| `nav-icon` | `int` | no | While `nav-row` is 2, the icon at the end of the bar the caret is on: `1` search, `2` settings, `3` the player (with more than one), or `0` for the bar's tab. Right from All games goes to them, Left comes back, and A opens one. A skin without `nav-icon` keeps the caret on the tabs. |
+| `nav-bar` | `[string]` | no | Read, in a skin whose `home` is the library: the buttons in the row over its games, left to right, for a controller to reach: `"search"`, `"view"` (Grid or List), `"open-file"`, `"settings"`. Up from the top games goes there, and A opens one; `nav-row` is 2 and `nav-icon` the button, from 1. Without it, the caret has nothing to go to. |
+| `nav-side` | `bool` | no | Read, with `nav-bar`: the filters (`systems`) are a column left of the games with Settings under them, not a row between the games and the buttons. Left from the first column goes there; `nav-row` is 1, and `nav-icon` 1 on Settings. LB and RB step the filters from anywhere. |
 | `players` | `[Player]` | no | Who plays on this device: `struct Player { name: string, detail: string, color: int, picture: int }` (exactly these fields), with `detail` "Played yesterday" and the color and picture as `PlayerPicture` in design.slint numbers them. A skin without `players` is never asked who's playing. |
 | `player-item` | `int` | no | The picker (`screen` 8): the player in focus, or one past the last for Add a player. Left and Right move, A plays as them, X edits, B carries on as whoever played last. Tessera opens on it with more than one player, unless Settings › Players turns that off; Select on Home and the systems goes to it. |
 | `player-current` | `int` | no | Who's playing, to show in the bar of Home, Systems and All games; -1 with one player. |
@@ -330,10 +333,15 @@ Two more files work the same way:
   `Button` (a back, text or icon button), `Scrollbar` and `Fade`. The controls
   draw the state they're given and report taps through callbacks; the skin
   passes those on to Tessera, which decides what changes. Also `Card` (a card
-  or row that rings and lifts when `selected`; `lift: false` for rows,
-  `grow: true` for the dark library's 4% growth), `Tabs` (text tabs with an
+  or row that rings and lifts when `selected`; `lift: false` for rows), `Tabs` (text tabs with an
   orange underline), `Logo` (Tessera's mark) and `Wordmark` (the mark and
   "TESSERA").
+
+Line your screens up with the built-in ones by the page sizes in `Theme`:
+`page-x` (the side margin, 32 px, or 20 on a small 4:3 screen), `page-top`,
+`page-bottom` (where the content ends, over the hints), `page-gap`,
+`column-gap`, `card-gap`, and `hints-height` and `hints-bottom` for a
+`HintBar`. Rows, cards and panels all start and end at `page-x`.
 
 Tessera sets `Theme.form-factor` while the skin runs. It's always 2, the TV
 design, on every device and screen: Tessera looks the same everywhere,

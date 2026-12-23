@@ -415,22 +415,29 @@ in `Tessera/`.
   file found under any name; a known bad copy (the library's
   `scph5000.bin`) skipped and named in Settings › Folders; duplicates
   across merged collections don't matter
-- [ ] Saves, states and screenshots in `<root>/Tessera` when it's there,
-  beside the `ROMs` the game came from; Tessera's own storage otherwise.
-  On desktop, `game_data` follows the same rule
+- [x] Saves, states, screenshots, cheats, recordings and play history in
+  `<root>/Tessera`, beside `ROMs`: a setting, "Keep saves with the games"
+  (Settings › Folders), used without asking on a device with no saves of
+  its own. One folder for all games, not one for each root
+- [ ] Players' names on the card too: `players/2` there is whoever is
+  player 2 on the device
 - [ ] Per-game settings (the system's options, palette, shader, cheats) in
   `Tessera/` too, so they travel with the saves
 - [ ] Paths kept relative to the root, so a card read at
   `/storage/4A21-0000`, `E:\` or `/media/…` is the same library, with the
   same play history and favorites
 - [ ] `ROMs` and `roms`, `BIOS` and `bios` alike, as Linux tells them apart
-- [ ] Android: "All files access", as ES-DE and RetroArch use, so the
+- [ ] Android: "All files access" (asked for by the setting above, and used
+  for `Tessera/` only so far), as ES-DE and RetroArch use, so the
   card's root is read as on desktop. The system's folder picker can't
   grant a volume's root, so without it `ROMs`, `BIOS` and `Tessera` would
   each need picking. Google Play limits that permission; Tessera ships
   from GitHub for now, and the picker stays as the fallback
-- [ ] Moving an existing install: saves and states from Tessera's own
-  storage copied into `Tessera/` once, with nothing overwritten
+- [x] Moving an existing install: saves and states from Tessera's own
+  storage moved into `Tessera/` when the setting goes on, with nothing
+  overwritten
+- [ ] Saves made while the card was out brought to it when it's back, the
+  newer one winning
 - [ ] The home server laid out the same: `library/ROMs`, `library/BIOS`
   (the merged collection), so its share is a card's image
 

@@ -184,6 +184,11 @@ pub struct PathSettings {
     /// Where saves, states and screenshots go (in `saves`, `states` and
     /// `screenshots` folders there), if not the data folder.
     pub game_data: Option<std::path::PathBuf>,
+    /// Keep them, and the play history, in a `Tessera` folder beside the
+    /// `ROMs` folder the games are in, so they go where a card goes. Not
+    /// set: only if another device left some there and this one has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside_games: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

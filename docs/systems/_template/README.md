@@ -11,7 +11,7 @@
 | **Firmware** | <Required or optional; the files are below> |
 | **Players** | <How many, and how> |
 
-Also here: [plan](plan.md), [test ROMs](test-roms.md),
+For players: its page in the guide. Also here: [plan](plan.md), [test ROMs](test-roms.md),
 [saves](saves.md), [compatibility](compatibility.md).
 
 ## What works

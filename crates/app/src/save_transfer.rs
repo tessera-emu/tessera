@@ -467,9 +467,11 @@ pub fn run(command: &str, args: &[String], mut paths: Paths) -> Result<()> {
     let (folder, opts) = parse(args).map_err(|e| anyhow::anyhow!("{e}\n\n{USAGE}"))?;
     let config = tessera_session::config::Config::load_or_create(&paths.config_file)
         .map_err(|e| anyhow::anyhow!("{}: {e}", paths.config_file.display()))?;
-    if let Some(dir) = &config.paths.game_data {
-        paths.use_game_data_folder(dir);
+    let beside = crate::beside::decide(&config.paths, &config.paths.roms, &paths);
+    if beside == crate::beside::Beside::Missing {
+        bail!("the folder with the saves, beside the games, can't be reached");
     }
+    paths = crate::beside::paths(&paths, &config.paths, &beside);
     if config.paths.roms.is_empty() {
         bail!("no game folders in {}; add one in Settings › Folders", paths.config_file.display());
     }

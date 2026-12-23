@@ -17,7 +17,7 @@ defaults:
     shell: bash
 
 jobs:
-  # Docs-only changes (Markdown anywhere, or anything under docs/) skip the
+  # Docs-only changes (Markdown anywhere, anything under docs/ or site/) skip the
   # builds. The jobs below still run and report success under their usual
   # names, because main's ruleset requires those checks by name; only their
   # steps are skipped, on an Ubuntu runner.
@@ -39,7 +39,7 @@ jobs:
           # Anything unexpected (a new branch, a force-push) builds everything.
           if ! files=$(git diff --name-only "$range" 2>/dev/null) || [ -z "$files" ]; then
             code=true
-          elif grep -qvE '(\.md$|^docs/)' <<< "$files"; then
+          elif grep -qvE '(\.md$|^docs/|^site/)' <<< "$files"; then
             code=true
           else
             code=false
@@ -131,7 +131,7 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: |
           echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
+          printf '%s\n' "ANDROID_NDK_HOME=$ANDROID_HOME\\ndk\\$NDK_VERSION" >> "$GITHUB_ENV"
       - run: cargo install cargo-ndk --locked
         if: needs.changes.outputs.code == 'true'
       - name: Build the APK

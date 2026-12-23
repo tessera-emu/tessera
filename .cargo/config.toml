@@ -1,0 +1,10 @@
+# On Windows, the C and C++ runtime goes in tessera.exe. Without this it needs
+# VCRUNTIME140.dll and MSVCP140.dll, which a fresh Windows doesn't have, and
+# doesn't start. release.yml checks the result.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# SDL is built with CMake, which has to be told separately.
+[env]
+CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc = { value = "packaging/windows/static-runtime.cmake", relative = true }
+CMAKE_TOOLCHAIN_FILE_aarch64_pc_windows_msvc = { value = "packaging/windows/static-runtime.cmake", relative = true }

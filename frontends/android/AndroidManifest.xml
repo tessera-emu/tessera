@@ -10,6 +10,9 @@
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <!-- Settings › Get shaders downloads presets from libretro/slang-shaders. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Keeping saves in a Tessera folder beside ROMs (Settings › Folders):
+         asked for only when that's switched on. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- Rumble, on the device's motor when the controllers have none. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

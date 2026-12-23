@@ -1,0 +1,52 @@
+# Changelog
+
+What changed in each version of Tessera, for the people who use it. The
+betas before 0.1.0 are on the
+[releases page](https://github.com/tessera-emu/tessera/releases).
+
+## [0.1.1] - 2026-12-22
+
+### Fixed
+
+- **Windows:** Tessera starts on PCs without Microsoft's Visual C++ files,
+  such as a fresh install of Windows. 0.1.0 stopped there with an error about
+  a missing `VCRUNTIME140.dll` or `MSVCP140.dll`.
+
+## [0.1.0] - 2026-12-22
+
+The first release: Game Boy, Game Boy Color and PlayStation games on
+Windows, macOS, Linux and Android.
+
+### Systems
+
+- **Game Boy and Game Boy Color:** every licensed cartridge type, with
+  clocks, rumble, tilt and the camera; Super Game Boy colors and borders; and
+  two linked Game Boys side by side.
+- **PlayStation:** 70 games checked. It starts games without a BIOS, draws
+  3D at up to 9 times the console's resolution with steady polygons (PGXP),
+  and has the DualShock's sticks and rumble, memory cards, games on several
+  discs and up to eight players.
+
+### Playing
+
+- Save states, resuming where you left off, rewind and fast-forward.
+- Cheats, recordings, and a profile with its own saves for each player.
+- Shaders, and an on-screen gamepad you can arrange.
+- Saves to and from RetroArch, or kept in a folder beside your games.
+
+### The app
+
+- One library for a controller, a keyboard, a mouse or a touch screen, with
+  search, favorites and skins.
+- Packages for each system: an installer, `.msi` and zip for Windows; a
+  universal app for macOS; `.deb`, `.rpm`, Arch, AppImage and `.tar.gz` for
+  Linux; an APK for Android.
+
+### Known gaps
+
+- Windows and macOS warn the first time, as the app isn't signed yet:
+  [Installing](docs/guide/install.md) says what to do.
+- With PGXP, a thin gap can show now and then in a few PlayStation games.
+
+[0.1.1]: https://github.com/tessera-emu/tessera/releases/tag/v0.1.1
+[0.1.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.1.0

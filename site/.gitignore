@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.astro/
+
+# Written from ../docs, ../CHANGELOG.md and ../assets by scripts/sync-docs.mjs.
+src/content/docs/*
+!src/content/docs/index.mdx
+public/

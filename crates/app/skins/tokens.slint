@@ -101,9 +101,20 @@ export global Theme {
     out property <length> hint-glyph: 28px * scale;
     out property <length> hint-gap: 22px * scale;
     out property <length> hint-bottom: 20px * scale;
-    // TV safe area.
-    out property <length> safe-x: 96px;
-    out property <length> safe-y: 54px;
+
+    // --- The page, the same on every screen ---------------------------------
+    // Everything starts and ends at `page-x`: the bar, headings, rows, cards,
+    // panels and hints. Nothing is set in from it to make room for the ring,
+    // which is drawn inside a card's edge.
+    out property <length> page-x: compact ? 20px : 32px;
+    out property <length> page-top: compact ? 16px : 24px;
+    out property <length> page-gap: compact ? 10px : 18px;     // between the bar, tabs and content
+    out property <length> column-gap: compact ? 16px : 32px;   // between a list and what's beside it
+    out property <length> card-gap: compact ? 12px : 16px;
+    out property <length> hints-height: compact ? 44px : 52px;
+    out property <length> hints-bottom: compact ? 8px : 20px;
+    // Where the content ends, over the hints.
+    out property <length> page-bottom: hints-height + hints-bottom + 12px;
 
     // A color from hue (degrees), saturation and lightness (0-1, or %),
     // as the design's placeholders give them.
