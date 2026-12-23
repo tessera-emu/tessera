@@ -4,6 +4,14 @@ What changed in each version of Tessera, for the people who use it. The
 betas before 0.1.0 are on the
 [releases page](https://github.com/tessera-emu/tessera/releases).
 
+## [0.1.1] - 2026-12-22
+
+### Fixed
+
+- **Windows:** Tessera starts on PCs without Microsoft's Visual C++ files,
+  such as a fresh install of Windows. 0.1.0 stopped there with an error about
+  a missing `VCRUNTIME140.dll` or `MSVCP140.dll`.
+
 ## [0.1.0] - 2026-12-22
 
 The first release: Game Boy, Game Boy Color and PlayStation games on
@@ -40,4 +48,5 @@ Windows, macOS, Linux and Android.
   [Installing](docs/guide/install.md) says what to do.
 - With PGXP, a thin gap can show now and then in a few PlayStation games.
 
+[0.1.1]: https://github.com/tessera-emu/tessera/releases/tag/v0.1.1
 [0.1.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.1.0

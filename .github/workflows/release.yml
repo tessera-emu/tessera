@@ -19,6 +19,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - packaging/**
+      - .cargo/**
       - frontends/android/build-apk.ps1
       - frontends/desktop/build.rs
       - about.toml
@@ -149,6 +150,19 @@ jobs:
         if: needs.meta.outputs.publish == 'true'
         run: packaging/stage.sh set-version "${{ needs.meta.outputs.version }}"
       - run: cargo build --release -p tessera-desktop
+      # A fresh Windows has none of Visual C++'s DLLs; this runner has them all,
+      # so nothing else here would notice.
+      - name: It needs no Visual C++ DLLs
+        run: |
+          dumpbin="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" \
+            -latest -products '*' -find '**\dumpbin.exe' | tail -1 | tr -d '\r')"
+          needs="$("$dumpbin" -nologo -dependents target/release/tessera.exe)"
+          echo "$needs"
+          grep -qi 'kernel32\.dll' <<< "$needs"
+          if grep -iE 'vcruntime|msvcp|ucrtbase|api-ms-win-crt' <<< "$needs"; then
+            echo "::error::tessera.exe needs DLLs a fresh Windows doesn't have (.cargo/config.toml)"
+            exit 1
+          fi
       - name: Package
         run: |
           mkdir -p "dist/$FILE"
