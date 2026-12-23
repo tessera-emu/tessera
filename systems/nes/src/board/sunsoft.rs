@@ -3,7 +3,7 @@
 
 use tessera_core::StateError;
 
-use super::chip::{Chip, Io};
+use super::chip::{Chip, Io, PULSE};
 use super::{Banks, PRG_OFF, PRG_ROM, arrangement, last_8k, last_16k, sync_option};
 use crate::cartridge::Header;
 
@@ -277,7 +277,7 @@ impl Chip for Fme7 {
             .filter(|&i| self.sound[7] & 1 << i == 0 && self.steps[i] < 8)
             .map(|i| LEVELS[self.sound[8 + i] as usize & 0x0F])
             .sum::<f32>()
-            * 0.003
+            * (0.861 * PULSE / LEVELS[12])
     }
 
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {

@@ -62,7 +62,9 @@ experiment found about shared code is in
   microphone and Jaleco's speech chips aren't emulated, nor the 5B's noise and
   envelope, which its one game doesn't use.
 - **Sound levels:** how loud a cartridge's sound is next to the console's
-  follows Mesen, not measurements.
+  follows measurements of a Famicom, which differ a little from one console
+  to the next. Namco 163 boards differ more, and old headers don't say which
+  a game has, so those get a middling level.
 - **Light gun:** one Zapper, in the second port. Tried with Duck Hunt; the
   other gun games are known only to start with it plugged in.
 - **Other controllers:** the Power Pad, keyboards, Party Tap, pachinko and

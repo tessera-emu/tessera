@@ -8,6 +8,12 @@ use tessera_core::{StateError, StateReader, StateWriter};
 use super::Banks;
 use crate::cartridge::Header;
 
+/// How far one of the console's pulse channels swings at full volume. The
+/// chips' levels are given against it, as rainwarrior measured them on a
+/// Famicom (nesdev's forum, topic 17741): VRC6 +0.2 dB, MMC5 +1.0, VRC7
+/// +11.3, 5B -1.3 at volume 12, and the Namco 163 by its board.
+pub const PULSE: f32 = 0.148_8;
+
 /// Where a CPU address in 0x6000 to 0x7FFF lands in cartridge RAM, on the
 /// boards that do more than switch 8 KiB banks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

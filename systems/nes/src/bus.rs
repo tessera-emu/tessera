@@ -528,7 +528,7 @@ impl NesBus {
         self.pad_read = (r.u64()?, r.u8()? as usize, r.u8()?);
         self.extra_dot = r.u8()?.clamp(1, 5);
         self.ppu.load(r)?;
-        self.apu.load(r)?;
+        self.apu.load(r, version)?;
         self.cart.load(r)?;
         self.shift = [shift[0], shift[1], 0, 0].map(|v| !0xFF | v as i32);
         if version == 4 {

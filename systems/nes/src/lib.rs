@@ -103,8 +103,9 @@ pub const AUDIO_RATE: u32 = apu::AUDIO_RATE;
 const CYCLES_PER_FRAME: u64 = 35_464;
 
 const STATE_TAG: [u8; 4] = *b"NES ";
-/// 4 had two controllers and nothing to say about others.
-const STATE_VERSION: u16 = 5;
+/// 4 had two controllers and nothing to say about others, and 5 one more
+/// sound filter.
+const STATE_VERSION: u16 = 6;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),

@@ -3,7 +3,7 @@
 
 use tessera_core::StateError;
 
-use super::chip::{Chip, Io};
+use super::chip::{Chip, Io, PULSE};
 use super::opll::Opll;
 use super::{Banks, VRAM, arrangement, last_8k, last_16k};
 use crate::cartridge::Header;
@@ -482,7 +482,7 @@ impl Chip for Vrc6 {
 
     fn sound(&self) -> f32 {
         let [a, b, saw] = &self.voices;
-        (a.pulse_level() + b.pulse_level() + (saw.sum >> 3)) as f32 * 0.015
+        (a.pulse_level() + b.pulse_level() + (saw.sum >> 3)) as f32 * (1.023 * PULSE / 15.0)
     }
 
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {

@@ -5,7 +5,7 @@
 
 use tessera_core::StateError;
 
-use super::chip::{Chip, Fetch, Io};
+use super::chip::{Chip, Fetch, Io, PULSE};
 use super::{Banks, PRG_RAM, VRAM};
 use crate::apu::Pulse;
 use crate::cartridge::Header;
@@ -465,7 +465,7 @@ impl Chip for Mmc5 {
 
     fn sound(&self) -> f32 {
         let pulses = self.pulses[0].output() + self.pulses[1].output();
-        (pulses as f32 + self.pcm as f32) * 0.0086
+        (pulses as f32 + self.pcm as f32) * (1.122 * PULSE / 15.0)
     }
 
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
