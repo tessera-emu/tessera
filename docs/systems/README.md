@@ -70,10 +70,10 @@ meant to come.
 | `dos` | DOS (PC) | dosbox_pure, dosbox_core, dosbox_svn, virtualxt |  |
 | `dreamcast` | Sega Dreamcast | flycast |  |
 | `easyrpg` | EasyRPG Game Engine | easyrpg |  |
-| `famicom` | Nintendo Family Computer | mesen, mesen2, nestopia, fceumm, quicknes, rustynes |  |
+| `famicom` | Nintendo Family Computer | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Playable ([the NES](nes/README.md), Phase 6, second) |
 | `fba` | FinalBurn Alpha | fbalpha2012, fbalpha2012_neogeo, fbalpha2012_cps1, fbalpha2012_cps2, fbalpha2012_cps3 |  |
 | `fbneo` | FinalBurn Neo | fbneo |  |
-| `fds` | Nintendo Famicom Disk System | mesen, mesen2, nestopia, fceumm, rustynes | In progress ([the NES](nes/README.md), Phase 6) |
+| `fds` | Nintendo Famicom Disk System | mesen, mesen2, nestopia, fceumm, rustynes | Playable ([the NES](nes/README.md), Phase 6, second) |
 | `fmtowns` | Fujitsu FM Towns | mame |  |
 | `gamate` | Bit Corporation Gamate | mame |  |
 | `gameandwatch` | Nintendo Game and Watch | mame, gw |  |
@@ -120,7 +120,7 @@ meant to come.
 | `neogeo` | SNK Neo Geo | fbneo, geolith, mame |  |
 | `neogeocd` | SNK Neo Geo CD | neocd, fbneo, geolith |  |
 | `neogeocdjp` | SNK Neo Geo CD | neocd, fbneo, geolith |  |
-| `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | In progress ([the NES](nes/README.md), Phase 6) |
+| `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Playable ([the NES](nes/README.md), Phase 6, second) |
 | `ngp` | SNK Neo Geo Pocket | mednafen_ngp, race |  |
 | `ngpc` | SNK Neo Geo Pocket Color | mednafen_ngp, race |  |
 | `odyssey2` | Magnavox Odyssey 2 | o2em, mame |  |

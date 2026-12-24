@@ -9,13 +9,13 @@ play well.
 |---|---|---|
 | 1 | [Game Boy and Game Boy Color](game-boy.md) | ✅ Playable |
 | 2 | [PlayStation](playstation.md) | ✅ Playable |
-| 3 | NES and Famicom | In progress (0.2.0) |
+| 3 | [NES and Famicom](../systems/nes/README.md) | ✅ Playable |
 | 4 | Game Boy Advance |  |
 | 5 | Super Nintendo |  |
 | 6 | Genesis / Mega Drive |  |
 | 7 | Master System, Game Gear and SG-1000 |  |
 | 8 | Sega CD / Mega-CD and 32X |  |
-| 9 | Famicom Disk System | In progress, with the NES |
+| 9 | [Famicom Disk System](../systems/nes/README.md#firmware) | ✅ Playable, with the NES; needs its BIOS |
 | 10 | TurboGrafx-16 / PC Engine, its CD add-on, and SuperGrafx |  |
 | 11 | Neo Geo and Neo Geo CD |  |
 | 12 | Arcade: Capcom's CPS-1, CPS-2 and CPS-3 |  |
