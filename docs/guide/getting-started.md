@@ -15,7 +15,7 @@ are:
 | System | Files |
 |---|---|
 | [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, in a `.zip` or `.7z` or not |
-| [NES, Famicom](../systems/nes/README.md) | `.nes`, and Famicom Disk System disks as `.fds` or `.qd`, in a `.zip` or `.7z` or not |
+| [NES, Famicom](nes.md) | `.nes`, and Famicom Disk System disks as `.fds` or `.qd`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 
 Folders for each system, named as [ES-DE](https://es-de.org) names them
@@ -23,7 +23,7 @@ Folders for each system, named as [ES-DE](https://es-de.org) names them
 beside it only shows from a `psx` folder.
 
 No BIOS is needed, except for Famicom Disk System disks, which need
-[the Disk System's](../systems/nes/README.md#firmware). Some add a console's
+[the Disk System's](nes.md#famicom-disk-system). Some add a console's
 own startup screen, and a few PlayStation games want Sony's: see
 [PlayStation](playstation.md#bios) and
 [the Game Boy's files](../systems/gb/README.md#firmware).

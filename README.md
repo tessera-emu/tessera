@@ -42,7 +42,7 @@ is included.</sub>
 |---|---|---|
 | [Game Boy, Game Boy Color](docs/guide/game-boy.md) | Playable: passes every accuracy test it runs | [80 games checked](docs/systems/gb/compatibility.md) |
 | [PlayStation](docs/guide/playstation.md) | Playable: 3D at up to 9× the resolution | [70 games checked](docs/systems/psx/compatibility.md) |
-| [NES, Famicom, Famicom Disk System](docs/systems/nes/README.md) | Playable: passes all of AccuracyCoin's tests | |
+| [NES, Famicom, Famicom Disk System](docs/guide/nes.md) | Playable: passes all of AccuracyCoin's tests | [1,391 games start](docs/systems/nes/test-roms.md#games) |
 
 The aim is the consoles from the 8-bit era up to the PS3 and Xbox 360: see
 [which systems are next](docs/guide/roadmap.md).

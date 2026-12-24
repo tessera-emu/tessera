@@ -521,7 +521,7 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
 1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md). Playable since 2026-12-20: 70 games checked, the recompiler on x86-64 and ARM64, the GPU renderer up to 9×, and 4× at full speed on the Retroid ([its README](systems/psx/README.md))
-2. **NES** (6502): proves the multi-system library and settings UX ([its README](systems/nes/README.md)), a step at a time. Playable since 0.2.0 (2026-12-24), the Famicom Disk System with it:
+2. **NES** (6502): proves the multi-system library and settings UX ([its README](systems/nes/README.md), [the player's page](guide/nes.md)), a step at a time. Playable since 0.2.0 (2026-12-24), the Famicom Disk System with it:
    - [x] The experiment's core brought up to date, with the common boards (MMC1, MMC3 and the one-chip ones), two players, and interrupts and DMA on the right cycle (2026-12-22)
    - [x] The boards with sound chips of their own (MMC5, VRC6 and VRC7, Namco 163, Sunsoft FME-7), then VRC2 and VRC4, Sunsoft-4, Bandai's FCG and the rarer ones (2026-12-22), and the four left with ten games between them, the copiers' and a few bootlegs' (2026-12-23)
    - [x] The rest of the timing: sprite evaluation over its dots, sample DMA, the length counters (2026-12-23; all of AccuracyCoin's 147 tests pass)

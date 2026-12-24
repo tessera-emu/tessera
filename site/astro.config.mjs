@@ -51,6 +51,14 @@ export default defineConfig({
 								{ label: 'Options and details', slug: 'playstation/details' },
 							],
 						},
+						{
+							label: 'NES and Famicom',
+							items: [
+								{ label: 'Overview', slug: 'nes' },
+								{ label: 'Accuracy tests', slug: 'nes/tests' },
+								{ label: 'Options and details', slug: 'nes/details' },
+							],
+						},
 					],
 				},
 				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'files', 'skins', 'troubleshooting'] },
