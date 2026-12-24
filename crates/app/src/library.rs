@@ -1346,7 +1346,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "atomiswave", "bbcmicro", "c64", "cdimono1", "cdtv", "channelf", "coco", "colecovision",
     "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
     "electron", "fba", "fbneo", "fm7", "fmtowns", "gameandwatch", "gamecom",
-    "gamecube", "gamegear", "gba", "gc", "genesis", "gmaster", "gx4000", "intellivision",
+    "gamecube", "gamegear", "gc", "genesis", "gmaster", "gx4000", "intellivision",
     "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "mastersystem", "megacd",
     "megadrive", "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",

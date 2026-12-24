@@ -81,12 +81,17 @@ request or a few.
 
 ### 0. Groundwork
 
-- [ ] `gba` in the loader: the system, its file types and folder, the title,
-  game code and maker read from the header, and the header's checksum
-- [ ] What the app knows before the core exists: the buttons (L and R among
+- [x] `gba` in the loader: the system, its file types and folder, the title,
+  game code and maker read from the header, and the header's checksum. All
+  1,543 games of one library were read: every title there, no checksum
+  wrong (2026-12-24)
+- [x] What the app knows before the core exists: the buttons (L and R among
   them), the BIOS file and its size, 59.7275 frames a second
-- [ ] `tools/fetch-gba-test-roms.sh`, pinned by SHA-256 like the others.
-  Nothing is downloaded until asked. The AGS aging cartridge is Nintendo's
+- [x] `tools/fetch-gba-test-roms.sh`, pinned by SHA-256 like the others.
+  Nothing is downloaded until asked. Four sets, fetched once to pin them
+  (2026-12-24); the CPU's single steps, about 900 MB, only with
+  `--cpu-steps`, and not pinned yet. mGBA's suite comes only as source, so it isn't
+  in the script. The AGS aging cartridge is Nintendo's
   own and isn't fetched; it's used only if it's already in a library
 
 **Done when:** GBA games show in the library with their titles, and

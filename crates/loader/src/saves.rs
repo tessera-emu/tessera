@@ -72,6 +72,8 @@ impl SystemKind {
             SystemKind::GameBoy => gb::Core::ALL.into_iter().map(Core::GameBoy).collect(),
             SystemKind::PlayStation => psx::Core::ALL.into_iter().map(Core::PlayStation).collect(),
             SystemKind::Nes => nes::Core::ALL.into_iter().map(Core::Nes).collect(),
+            // With the core.
+            SystemKind::Gba => Vec::new(),
         }
     }
 
@@ -87,6 +89,7 @@ impl SystemKind {
             SystemKind::PlayStation => Vec::new(),
             // No NES cartridge has a clock.
             SystemKind::Nes => Vec::new(),
+            SystemKind::Gba => Vec::new(),
         }
     }
 }

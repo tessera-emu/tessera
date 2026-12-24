@@ -22,7 +22,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -34,6 +34,8 @@ pub enum SystemKind {
     GameBoy,
     PlayStation,
     Nes,
+    /// The Game Boy Advance: its games are known, and can't be played yet.
+    Gba,
 }
 
 impl SystemKind {
@@ -43,10 +45,12 @@ impl SystemKind {
             SystemKind::GameBoy => true,
             SystemKind::PlayStation => false,
             SystemKind::Nes => false,
+            // It has one, which the core doesn't yet.
+            SystemKind::Gba => false,
         }
     }
 
-    pub const ALL: [SystemKind; 3] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes];
+    pub const ALL: [SystemKind; 4] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -54,6 +58,7 @@ impl SystemKind {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).info(),
             SystemKind::PlayStation => tessera_psx::INFO,
             SystemKind::Nes => tessera_nes::Nes::without_game().info(),
+            SystemKind::Gba => tessera_gba::INFO,
         }
     }
 
@@ -73,6 +78,7 @@ impl SystemKind {
             SystemKind::GameBoy => "Game Boy",
             SystemKind::PlayStation => "PlayStation",
             SystemKind::Nes => "NES",
+            SystemKind::Gba => "Game Boy Advance",
         }
     }
 
@@ -82,6 +88,7 @@ impl SystemKind {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).bios_files(),
             SystemKind::PlayStation => tessera_psx::BIOS,
             SystemKind::Nes => tessera_nes::Nes::without_game().bios_files(),
+            SystemKind::Gba => tessera_gba::BIOS,
         }
     }
 
@@ -91,6 +98,7 @@ impl SystemKind {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).settings(),
             SystemKind::PlayStation => tessera_psx::system::SETTINGS,
             SystemKind::Nes => tessera_nes::Nes::without_game().settings(),
+            SystemKind::Gba => tessera_gba::SETTINGS,
         }
     }
 
@@ -103,6 +111,8 @@ impl SystemKind {
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
             // .fds and .qd = a Famicom Disk System disk.
             SystemKind::Nes => &["nes", "fds", "qd"],
+            // .mb = a game sent over the link cable, which starts in RAM.
+            SystemKind::Gba => &["gba", "agb", "mb"],
         }
     }
 
@@ -348,6 +358,10 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             // iNES headers have no title.
             (&NES, None, String::new())
         }
+        SystemKind::Gba => {
+            let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
+            (&GAME_BOY_ADVANCE, None, title)
+        }
     };
     Ok(Identity {
         kind,
@@ -443,6 +457,7 @@ pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError>
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
             Some(kind @ SystemKind::Nes) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ SystemKind::Gba) => return Err(LoadError::NotPlayableYet { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -501,6 +516,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             // iNES headers have no title.
             (Box::new(tessera_nes::Nes::new(cart)), String::new())
         }
+        SystemKind::Gba => return Err(LoadError::NotPlayableYet { system: kind.label() }),
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
     Ok(Loaded { system, kind, title, file })
@@ -599,6 +615,22 @@ mod tests {
         assert!(is_archive("A Game (Japan).7Z") && is_archive("a.zip") && !is_archive("a.gb"));
         // Cut short, it says so.
         assert!(matches!(unpack("Game.7z", SEVEN_ZIP[..150].to_vec()), Err(LoadError::SevenZip(_))));
+    }
+
+    /// Game Boy Advance games are known by their header, and say plainly
+    /// that they can't be played yet.
+    #[test]
+    fn a_gba_game_is_known_but_not_played_yet() {
+        let mut rom = vec![0u8; 0x200];
+        rom[0xA0..0xAC].copy_from_slice(b"POKEMON EMER");
+        rom[0xAC..0xB0].copy_from_slice(b"BPEE");
+        let id = identify("Pokemon - Emerald Version (USA, Europe).gba", rom.clone()).unwrap();
+        assert_eq!((id.kind, id.system.id, id.header_title.as_str()), (SystemKind::Gba, "gba", "POKEMON EMER"));
+        assert_eq!(id.crc32, Some(crc32fast::hash(&rom)));
+        assert_eq!(GameSystem::by_folder("Game Boy Advance").map(|s| s.id), Some("gba"));
+        assert_eq!(SystemKind::from_file_name("game.AGB"), Some(SystemKind::Gba));
+        let Err(e) = load("game.gba", rom) else { panic!("it has no core yet") };
+        assert_eq!(e.to_string(), "Game Boy Advance games can't be played yet");
     }
 
     #[test]

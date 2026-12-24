@@ -93,6 +93,8 @@ fn game(kind: SystemKind) -> Box<dyn System> {
             rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0x80]);
             load("speed.nes", rom).unwrap().system
         }
+        // Its limit comes with its core.
+        SystemKind::Gba => unreachable!("no Game Boy Advance core yet"),
     }
 }
 
@@ -111,6 +113,10 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 #[test]
 fn no_system_got_much_slower() {
     for kind in SystemKind::ALL {
+        // No core yet: its limit comes with it.
+        if kind == SystemKind::Gba {
+            continue;
+        }
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
         let mut system = game(kind);
         let input = InputState::default();

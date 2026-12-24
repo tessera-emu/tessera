@@ -80,7 +80,7 @@ meant to come.
 | `gamecom` | Tiger Electronics Game.com | mame |  |
 | `gamegear` | Sega Game Gear | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, smsplus, picodrive, blastem, mesen2 |  |
 | `gb` | Nintendo Game Boy | gambatte, sameboy, gearboy, tgbdual, DoubleCherryGB, irogb, mesen-s, mesen2, bsnes, mgba, vbam, skyemu | In progress (the Game Boy, Phases 1–5) |
-| `gba` | Nintendo Game Boy Advance | mgba, vbam, vba_next, gpsp, noods, skyemu, mesen2 | Phase 6, third |
+| `gba` | Nintendo Game Boy Advance | mgba, vbam, vba_next, gpsp, noods, skyemu, mesen2 | Phase 6, third: games show in the library and can't be played yet ([the plan](gba/plan.md)) |
 | `gbc` | Nintendo Game Boy Color | gambatte, sameboy, gearboy, tgbdual, DoubleCherryGB, irogb, mesen-s, mesen2, bsnes, mgba, vbam, skyemu | Phase 4 (Game Boy Color) |
 | `gc` | Nintendo GameCube | dolphin |  |
 | `genesis` | Sega Genesis | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth |
