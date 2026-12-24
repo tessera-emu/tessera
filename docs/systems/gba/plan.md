@@ -122,13 +122,22 @@ starting one says they can't be played yet.
   (`systems/gba/src/bus.rs`, 2026-12-24)
 - [x] Interrupts, timers, DMA, `HALT`, each with the cycles it lags by
   (2026-12-24)
-- [ ] The picture: modes 0 to 5, sprites, windows, blending, mosaic are
-  drawn (`systems/gba/src/ppu.rs`, 2026-12-24), but a line at a time, when
-  its blank starts. Still to do for the dot-accurate renderer this plan
-  decided on: catching the picture up when a register is written mid-line,
-  the limit on sprites per line, the delay before `DISPCNT` takes hold,
-  green swap, mosaic on rotated backgrounds, and the cycles video memory
-  makes the CPU wait while the picture reads it
+- [x] The picture, dot by dot: modes 0 to 5, sprites, windows, blending,
+  mosaic and green swap, each read of video memory on its own cycle of the
+  line and the picture caught up before the game touches a register or
+  video memory (`systems/gba/src/ppu.rs`, 2026-12-24). Sprites are drawn a
+  line ahead and stop when the line's time runs out, a layer turned on in
+  `DISPCNT` shows two lines later, and the CPU waits a cycle when it wants
+  video memory the picture is reading. NanoBoyAdvance's picture tests now
+  show what they mean to: colors changing mid-line in the bitmap and
+  rotated modes, sprite mosaic, the `DISPCNT` delay
+- [ ] Not checked against a console or another emulator's picture: those
+  tests score nothing, so they were judged by eye against their sources.
+  The one that maps which cycles video memory makes the CPU wait
+  (`ram-access-timing`) needs its menus worked and hasn't been run
+- [ ] Speed on a handheld. On a desktop the picture takes about a
+  millisecond a frame; a handheld can't be measured until the app starts
+  games (step 5)
 - [x] jsmolka's `arm`, `thumb`, `memory`, `nes` and `bios` pass on the whole
   machine, `bios` from the handheld's BIOS (2026-12-24). `unsafe` fails at
   its first test, which wants save memory: step 3
@@ -137,8 +146,7 @@ starting one says they can't be played yet.
   listed in `systems/gba/tests/test_roms.rs`: a DMA that writes the
   register that halts the CPU (three cycles out), the video capture
   channel's first transfer (two cycles out), and an interrupt taken back
-  through `IE` just as the CPU takes it. Its picture tests score nothing
-  and wait for the dot-accurate renderer
+  through `IE` just as the CPU takes it
 - [ ] The mGBA suite's memory, timing, timer, interrupt, DMA and video
   tests. It has to be built from source first, with devkitARM
 
@@ -228,7 +236,7 @@ Union Room.
 | Risk | What we do |
 |---|---|
 | Timing is where GBA emulators differ, and a game or two depends on each detail | The suites from step 2 on, and every access counted from the start, not added later |
-| Catching the picture up mid-line costs speed | Measure on a handheld in step 2. Lines where nothing changes are drawn in one go, as the NES's are |
+| Catching the picture up mid-line costs speed | Measured on a desktop in step 2: about a millisecond a frame. A handheld is measured in step 5, once the app starts games. The picture is only caught up when the game touches it, each part over a whole stretch of cycles |
 | Four machines at once | Each is a quarter of the processor's work of a PlayStation. Measured in step 7; if it's short, the machines that aren't seen draw nothing |
 | The bundled BIOS behaves differently from Nintendo's | Tests run on both, and the differences are listed. Single-cartridge play may need the real one |
 | Link timing: games time out if the other side answers late | The machines take turns by cycles, never by frames, and the order is always the same |

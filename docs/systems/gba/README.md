@@ -26,13 +26,12 @@ loader and the library know its games, and the core follows
   system has its settings page.
 - The core runs test programs, with or without the handheld's BIOS: the
   processor, memory with its timing, interrupts, timers, DMA and the
-  picture, drawn a line at a time. The app doesn't start games on it yet.
+  picture, drawn dot by dot. The app doesn't start games on it yet.
 
 ## Gaps
 
-Sound, saves, the free BIOS, the link cable, cartridge hardware, and a
-picture exact within a line. [The plan](plan.md) has them in order, with
-what the tests still fail.
+Sound, saves, the free BIOS, the link cable and cartridge hardware.
+[The plan](plan.md) has them in order, with what the tests still fail.
 
 ## Tests
 

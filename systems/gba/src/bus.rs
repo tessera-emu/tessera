@@ -20,7 +20,7 @@
 use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::arm7tdmi::{Access, ArmBus};
 
-use crate::ppu::{HEIGHT, Ppu};
+use crate::ppu::{HEIGHT, Memory, Ppu};
 
 /// Cycles in a line, and where its visible part and the wait before
 /// horizontal blank end.
@@ -377,7 +377,6 @@ impl Bus {
             Event::Hblank => {
                 self.in_hblank = true;
                 if (self.ppu.vcount as usize) < HEIGHT {
-                    self.ppu.draw_line(self.ppu.vcount as usize);
                     self.ask_dma(at, AT_HBLANK);
                 }
                 self.add(at + 1, Event::HblankIrq);
@@ -429,16 +428,12 @@ impl Bus {
     /// A line begins. Its flags and interrupts each have their own cycle.
     fn line_start(&mut self, at: u64) {
         let line = (self.ppu.vcount + 1) % LINES;
-        self.ppu.vcount = line;
+        self.ppu.begin_line(at, line);
         self.in_hblank = false;
-        match line {
-            0..=159 => self.ppu.start_line(line as usize),
-            160 => {
-                self.frame_done = true;
-                self.ask_dma(at, AT_VBLANK);
-                self.add(at + 1, Event::VblankIrq);
-            }
-            _ => {}
+        if line == 160 {
+            self.frame_done = true;
+            self.ask_dma(at, AT_VBLANK);
+            self.add(at + 1, Event::VblankIrq);
         }
         // The video capture channel: a transfer a line from 2 to 161.
         let capturing = self.dma[3].control & 0xB000 == 0xB000;
@@ -723,6 +718,16 @@ impl Bus {
         }
     }
 
+    fn video_access(&mut self, memory: Memory) {
+        loop {
+            self.step(1);
+            self.ppu.sync(self.now);
+            if !self.ppu.busy(memory, self.now) {
+                break;
+            }
+        }
+    }
+
     /// Let the time an access takes pass.
     fn time(&mut self, addr: u32, size: u32, access: Access) {
         let last_dma = std::mem::replace(&mut self.last_dma, self.in_dma);
@@ -735,7 +740,22 @@ impl Bus {
         }
         match addr >> 24 {
             0x02 => self.step(if size == 4 { 6 } else { 3 }),
-            0x05 | 0x06 => self.step(if size == 4 { 2 } else { 1 }),
+            // Video memory: the picture is drawn up to now first, and
+            // where it's reading the same memory the CPU waits its turn.
+            // The palette and the tiles are a halfword wide.
+            0x05 => {
+                for _ in 0..size.div_ceil(2) {
+                    self.video_access(Memory::Palette);
+                }
+            }
+            0x06 => {
+                let sprites = if self.ppu.dispcnt & 7 >= 3 { 0x1_4000 } else { 0x1_0000 };
+                let memory = if addr & 0x1_FFFF >= sprites { Memory::Sprites } else { Memory::Backgrounds };
+                for _ in 0..size.div_ceil(2) {
+                    self.video_access(memory);
+                }
+            }
+            0x07 => self.video_access(Memory::Oam),
             0x0E | 0x0F => {
                 self.stop_prefetch();
                 self.step(1 + [4, 3, 2, 8][(self.waitcnt & 3) as usize]);
@@ -907,6 +927,10 @@ impl Bus {
     fn io_write(&mut self, reg: u32, value: u16, mask: u16) {
         let whole = self.stored(reg) & !mask | value & mask;
         self.io[reg as usize..reg as usize + 2].copy_from_slice(&whole.to_le_bytes());
+        // What's drawn so far was drawn with the old value.
+        if reg < 0x56 {
+            self.ppu.sync(self.now);
+        }
         let p = &mut self.ppu;
         match reg {
             // Bit 3 says a Game Boy Color game is running: the BIOS's to set.
