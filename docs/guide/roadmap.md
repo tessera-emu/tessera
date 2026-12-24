@@ -1,81 +1,64 @@
 # Which systems Tessera plays
 
-What Tessera plays today, what's coming, and in what order. The aim is to
-play nearly every console, handheld, arcade machine and home computer that
-RetroArch does, in one app. There are no dates: a system comes out when its
-games play well.
+Every system Tessera is meant to play, in the order they're planned. The aim is
+nearly everything RetroArch plays, in one app, and then the Xbox 360 and
+PlayStation 3. There are no dates: a system gets its check mark when its games
+play well.
 
-| Stage | Systems |
-|---|---|
-| **Playable** | [Game Boy and Game Boy Color](game-boy.md), [PlayStation](playstation.md) |
-| **Next release** | NES and Famicom |
-| **Planned, in this order** | 1. Game Boy Advance<br>2. Super Nintendo and Genesis / Mega Drive |
-| **Later** | [Everything below](#later), in an order that isn't decided |
-| **Long-term goals** | Xbox 360, PlayStation 3 |
+| | System | Status |
+|---|---|---|
+| 1 | [Game Boy and Game Boy Color](game-boy.md) | ✅ Playable |
+| 2 | [PlayStation](playstation.md) | ✅ Playable |
+| 3 | NES and Famicom | In progress (0.2.0) |
+| 4 | Game Boy Advance |  |
+| 5 | Super Nintendo |  |
+| 6 | Genesis / Mega Drive |  |
+| 7 | Master System, Game Gear and SG-1000 |  |
+| 8 | Sega CD / Mega-CD and 32X |  |
+| 9 | Famicom Disk System |  |
+| 10 | TurboGrafx-16 / PC Engine, its CD add-on, and SuperGrafx |  |
+| 11 | Neo Geo and Neo Geo CD |  |
+| 12 | Arcade: Capcom's CPS-1, CPS-2 and CPS-3 |  |
+| 13 | Nintendo 64 and 64DD |  |
+| 14 | Nintendo DS |  |
+| 15 | PSP |  |
+| 16 | Saturn |  |
+| 17 | Dreamcast, with the NAOMI and Atomiswave arcade boards |  |
+| 18 | GameCube and Wii |  |
+| 19 | PlayStation 2 |  |
+| 20 | Nintendo 3DS |  |
+| 21 | Neo Geo Pocket and Pocket Color |  |
+| 22 | WonderSwan and WonderSwan Color |  |
+| 23 | Atari Lynx |  |
+| 24 | Virtual Boy |  |
+| 25 | Atari 2600, 5200 and 7800 |  |
+| 26 | ColecoVision and Intellivision |  |
+| 27 | MSX and MSX2 |  |
+| 28 | Commodore 64, VIC-20 and Plus/4 |  |
+| 29 | Amiga and Amiga CD32 |  |
+| 30 | ZX Spectrum and ZX81 |  |
+| 31 | Atari ST, 800 and XE |  |
+| 32 | Amstrad CPC, Apple II and BBC Micro |  |
+| 33 | PC-88, PC-98, Sharp X1 and X68000 |  |
+| 34 | 3DO, Philips CD-i, Atari Jaguar and PC-FX |  |
+| 35 | Vectrex, Odyssey 2 / Videopac and Channel F |  |
+| 36 | Pokémon Mini, Game & Watch, Watara Supervision and Mega Duck |  |
+| 37 | Other arcade boards, with Sega's Model 2 and Model 3 |  |
+| 38 | Wii U |  |
+| 39 | Xbox 360 |  |
+| 40 | PlayStation 3 |  |
 
-## Playable
+The further down the list, the more likely the order is to change.
 
-Out now, on Windows, macOS, Linux and Android. Each has a page with what it
-does, the games checked and how it does in accuracy tests:
-[Game Boy](game-boy.md) and [PlayStation](playstation.md).
+## Why this order
 
-## Next release
-
-The NES's games already play in the development version. It's being finished
-for version 0.2.0.
-
-## Later
-
-None of these has been started.
-
-### Consoles
-
-| Maker | Systems |
-|---|---|
-| Nintendo | Famicom Disk System, Nintendo 64 and 64DD, GameCube, Wii, Wii U |
-| Sega | SG-1000, Master System, Sega CD / Mega-CD, 32X, Saturn, Dreamcast |
-| Sony | PlayStation 2 |
-| NEC | TurboGrafx-16 / PC Engine, its CD add-on, SuperGrafx, PC-FX |
-| SNK | Neo Geo, Neo Geo CD |
-| Atari | 2600, 5200, 7800, Jaguar, Jaguar CD |
-| Others | ColecoVision, Intellivision, Odyssey 2 / Videopac, Vectrex, Channel F, 3DO, Philips CD-i, Amiga CD32 |
-
-### Handhelds
-
-| Maker | Systems |
-|---|---|
-| Nintendo | DS, 3DS, Virtual Boy, Pokémon Mini, Game & Watch |
-| Sega | Game Gear |
-| Sony | PSP |
-| SNK | Neo Geo Pocket and Pocket Color |
-| Bandai | WonderSwan and WonderSwan Color |
-| Atari | Lynx |
-| Others | Watara Supervision, Mega Duck |
-
-The DS and 3DS wait until Tessera can show two screens, on one display or on
-two.
-
-### Arcade
-
-Capcom's CPS-1, CPS-2 and CPS-3, Sega's NAOMI, Model 2 and Model 3,
-Atomiswave, and other arcade boards.
-
-### Home computers
-
-| Maker | Systems |
-|---|---|
-| Commodore | Commodore 64, VIC-20, Plus/4, Amiga |
-| Atari | 800, XE, ST |
-| Sinclair | ZX81, ZX Spectrum |
-| NEC | PC-88, PC-98 |
-| Sharp | X1, X68000 |
-| Others | MSX and MSX2, Amstrad CPC, Apple II, BBC Micro |
-
-## Long-term goals
-
-The Xbox 360 and PlayStation 3 go beyond what RetroArch plays. They need large
-changes inside Tessera first, and a fast computer. Many of their games may
-never run well on a phone or a handheld.
+- **What's done helps what's next.** The Genesis has most of what the Master
+  System and Neo Geo need, and the PlayStation's work carries over to the PSP.
+- **The DS and 3DS** need Tessera to show two screens first, on one display or on
+  two.
+- **The Wii U, Xbox 360 and PlayStation 3** come last. They need large changes
+  inside Tessera and a fast computer, and many of their games may never run well
+  on a phone or a handheld.
 
 ## Not listed?
 
