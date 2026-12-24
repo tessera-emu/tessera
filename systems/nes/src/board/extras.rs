@@ -64,6 +64,80 @@ impl Chip for OekaKids {
     }
 }
 
+/// Action 53 (28): homebrew's board for many small games in one cartridge,
+/// each on the simple board it was made for.
+#[derive(Debug, Clone)]
+pub struct Action53 {
+    select: u8,
+    /// CHR, inner PRG, mode, outer PRG.
+    regs: [u8; 4],
+    /// Which nametable shows, in the modes with one.
+    screen: u8,
+}
+
+impl Default for Action53 {
+    fn default() -> Self {
+        Self {
+            select: 0,
+            // It starts at the end of the ROM, where the menu is.
+            regs: [0, 0, 0, 0xFF],
+            screen: 0,
+        }
+    }
+}
+
+impl Chip for Action53 {
+    fn answers(&self, addr: u16) -> bool {
+        addr >= 0x8000 || addr >> 12 == 5
+    }
+
+    fn write(&mut self, _: &Header, addr: u16, v: u8) -> bool {
+        if addr < 0x8000 {
+            self.select = v >> 6 & 2 | v & 1;
+            return false;
+        }
+        match self.select {
+            0 | 1 => self.screen = v >> 4 & 1,
+            2 => self.screen = v & 1,
+            _ => {}
+        }
+        self.regs[self.select as usize] = v;
+        true
+    }
+
+    fn map(&self, _: &Header, b: &mut Banks) {
+        let [chr, inner, mode, outer] = self.regs.map(u32::from);
+        b.chr_8k(chr & 3);
+        b.nametables = match mode & 3 {
+            2 => arrangement(0),
+            3 => arrangement(1),
+            _ => arrangement(2 + self.screen),
+        };
+        let outer = outer << 1;
+        // A game has 32 KiB, or two, four or eight times that.
+        let size = (2 << (mode >> 4 & 3)) - 1;
+        let bank = |inner: u32| outer & !size | inner & size;
+        let banks = match mode >> 2 & 3 {
+            0 | 1 => [bank(inner << 1), bank(inner << 1 | 1)],
+            2 => [outer, bank(inner & 15)],
+            _ => [bank(inner & 15), outer | 1],
+        };
+        b.prg_16k(0, banks[0]);
+        b.prg_16k(1, banks[1]);
+    }
+
+    fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
+        io.bytes(&mut self.regs)?;
+        io.u8s([&mut self.select, &mut self.screen])?;
+        self.select &= 3;
+        Ok(())
+    }
+
+    fn boxed(&self) -> Box<dyn Chip> {
+        Box::new(self.clone())
+    }
+}
+
 /// PPU dots A12 has to have been low for the RAMBO-1.
 const RAMBO_LOW_DOTS: u64 = 30;
 

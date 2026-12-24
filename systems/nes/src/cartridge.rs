@@ -133,7 +133,7 @@ impl std::error::Error for CartridgeError {}
 /// The board's usual name, for messages.
 pub fn mapper_name(mapper: u16) -> &'static str {
     match mapper {
-        0 => "NROM",
+        0 | 474 => "NROM",
         1 | 105 | 155 => "MMC1",
         2 => "UxROM",
         3 | 185 => "CNROM",
@@ -150,6 +150,7 @@ pub fn mapper_name(mapper: u16) -> &'static str {
         19 | 210 => "Namco 163",
         21 | 22 | 23 | 25 => "VRC2/VRC4",
         24 | 26 => "VRC6",
+        28 => "Action 53",
         32 => "Irem G-101",
         33 => "Taito TC0190",
         34 => "BNROM/NINA-001",
@@ -297,6 +298,17 @@ impl Header {
             19 if self.nes2 => {}
             _ if (self.battery || self.trainer) && self.prg_ram == 0 => self.prg_ram = 0x2000,
             _ => {}
+        }
+    }
+
+    /// NROM with 48 KiB of ROM from 0x4000 on, and the first address it
+    /// answers at: homebrew's NROM-368, or 383 by its own number.
+    pub fn low_rom(&self) -> Option<u16> {
+        match (self.mapper, self.submapper) {
+            _ if self.prg_rom != 0xC000 => None,
+            (474, 0) => Some(0x4020),
+            (0 | 474, _) => Some(0x4800),
+            _ => None,
         }
     }
 
@@ -553,7 +565,11 @@ impl Cartridge {
             return ram.then(|| self.prg_ram[at % self.prg_ram.len()]);
         }
         if addr < 0x6000 {
-            return None;
+            return self
+                .header
+                .low_rom()
+                .filter(|&from| addr >= from)
+                .map(|_| self.prg_rom[addr as usize - 0x4000]);
         }
         let bank = self.board.banks.ram;
         if bank & PRG_ROM != 0 {

@@ -32,6 +32,7 @@ experiment found about shared code is in
   Retro-Bit's and Pixel Heart's reissues (268, and 446 as an H3001), Konami's
   VRC5 with its kanji ROM, Front Fareast's copiers (6 and 17), and bootlegs'
   15, 120, 193, 224, 244 and 250.
+- Homebrew's Action 53 (28) and NROM-368 (0 with 48 KiB of ROM, or 474).
 - Their sound: VRC6, VRC7's FM, MMC5, Namco 163 and Sunsoft 5B, mixed with the
   console's.
 - PAL and Dendy timing, picked by the game's header or by hand.

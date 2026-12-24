@@ -29,8 +29,10 @@ presses Start, which runs them all, and reads each one's result from RAM.
 
 Most of the skipped ones are demos. On 2026-12-23 the 30 most like tests were
 run and their screens looked at. Both `scanline` tests and blargg's
-`cpu_test5` show no errors. `nrom368` fails: it's a homebrew board Tessera
-doesn't have. NEStress gave 12 of 14 on the page seen, not looked into.
+`cpu_test5` show no errors, and `nrom368` shows its text. `test28` says "Fail!
+2", which is its own mistake: the collection has its first release, and the
+next one "fixed bus conflict detection". A unit test checks that board (28)
+against its published bank table instead. NEStress gave 12 of 14 on the page seen, not looked into.
 `dmc_tests` only beeps, and nothing with it says what for; the others show
 nothing to judge by, or need someone to press the buttons they ask for.
 

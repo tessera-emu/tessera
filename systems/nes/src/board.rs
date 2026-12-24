@@ -251,7 +251,12 @@ impl Latch {
             }
         };
         match self {
-            Latch::Nrom => {}
+            Latch::Nrom => {
+                if header.low_rom().is_some() {
+                    b.prg = [2, 3, 4, 5];
+                    b.ram = PRG_ROM | 1;
+                }
+            }
             Latch::Uxrom => {
                 b.prg_16k(0, v);
                 b.prg_16k(1, last_16k);
@@ -1131,7 +1136,7 @@ impl Board {
             })
         };
         let chip = match header.mapper {
-            0 => latch(Latch::Nrom),
+            0 | 474 => latch(Latch::Nrom),
             1 | 155 => Chip::Mmc1(Mmc1::new()),
             105 => Chip::Mmc1(Mmc1 {
                 event: Some(Event::default()),
@@ -1154,6 +1159,7 @@ impl Board {
             19 | 210 => Chip::Other(Box::new(namco163::Namco163::new(header))),
             21 | 22 | 23 | 25 => Chip::Other(Box::new(konami::Vrc4::new(header))),
             24 | 26 => Chip::Other(Box::new(konami::Vrc6::new(header))),
+            28 => Chip::Other(Box::new(extras::Action53::default())),
             32 => Chip::Other(Box::new(others::IremG101::default())),
             33 => simple(false),
             // Two unrelated boards share the number.
@@ -1954,6 +1960,85 @@ mod tests {
         c.cpu_write(0x5206, 100, 0);
         let product = [0x5205, 0x5206].map(|a| c.cpu_access(a, 0).unwrap());
         assert_eq!(u16::from_le_bytes(product), 20_000);
+    }
+
+    #[test]
+    fn nrom_368_has_rom_from_0x4800() {
+        let mut data = rom(0, 3, 1, 0);
+        for (i, page) in data[16..16 + 0xC000].chunks_mut(0x800).enumerate() {
+            page.fill(i as u8);
+        }
+        let c = Cartridge::from_bytes(&data).unwrap();
+        assert_eq!(c.cpu_read(0x47FF), None);
+        for (addr, page) in [
+            (0x4800, 1),
+            (0x5FFF, 3),
+            (0x6000, 4),
+            (0x8000, 8),
+            (0xFFFF, 23),
+        ] {
+            assert_eq!(c.cpu_read(addr), Some(page), "{addr:#X}");
+        }
+        let plain = Cartridge::from_bytes(&rom(0, 2, 1, 0)).unwrap();
+        assert_eq!(plain.cpu_read(0x5000), None);
+    }
+
+    /// Every bank in every mode, by the table at
+    /// nesdev.org/wiki/Action_53_mapper: `o` is a bit of the outer bank and
+    /// `i` one of the inner.
+    #[test]
+    fn action_53_follows_the_published_table() {
+        const TABLE: [(u8, &str, &str); 12] = [
+            (0x00, "oooooooo0", "oooooooo1"),
+            (0x08, "oooooooo0", "ooooooooi"),
+            (0x0C, "ooooooooi", "oooooooo1"),
+            (0x10, "oooooooi0", "oooooooi1"),
+            (0x18, "oooooooo0", "oooooooii"),
+            (0x1C, "oooooooii", "oooooooo1"),
+            (0x20, "ooooooii0", "ooooooii1"),
+            (0x28, "oooooooo0", "ooooooiii"),
+            (0x2C, "ooooooiii", "oooooooo1"),
+            (0x30, "oooooiii0", "oooooiii1"),
+            (0x38, "oooooooo0", "oooooiiii"),
+            (0x3C, "oooooiiii", "oooooooo1"),
+        ];
+        let bank = |row: &str, outer: u32, inner: u32| {
+            let inner_bits = row.matches('i').count();
+            let mut left = inner_bits;
+            row.chars().enumerate().fold(0, |n, (at, c)| {
+                let bit = match c {
+                    'o' => outer >> (7 - at) & 1,
+                    'i' => {
+                        left -= 1;
+                        inner >> left & 1
+                    }
+                    c => c as u32 - '0' as u32,
+                };
+                n << 1 | bit
+            })
+        };
+        let mut data = rom(28, 32, 0, 0);
+        for (i, bank) in data[16..16 + 32 * 0x4000].chunks_mut(0x4000).enumerate() {
+            bank.fill(i as u8);
+        }
+        let mut c = Cartridge::from_bytes(&data).unwrap();
+        assert_eq!(c.cpu_read(0xFFFF), Some(31), "it starts at the end");
+        let set = |c: &mut Cartridge, reg, v| {
+            c.cpu_write(0x5000, reg, 0);
+            c.cpu_write(0x8000, v, 0);
+        };
+        for (mode, low, high) in TABLE {
+            set(&mut c, 0x80, mode);
+            for outer in 0..16 {
+                set(&mut c, 0x81, outer);
+                for inner in 0..16 {
+                    set(&mut c, 0x01, inner);
+                    let want = [low, high].map(|r| bank(r, outer as u32, inner as u32) as u8);
+                    let got = [0x8000, 0xC000].map(|a| c.cpu_read(a).unwrap());
+                    assert_eq!(got, want, "mode {mode:#X} outer {outer} inner {inner}");
+                }
+            }
+        }
     }
 
     #[test]
