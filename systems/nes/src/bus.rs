@@ -55,7 +55,10 @@ pub struct NesBus {
     coins: [(u8, bool); 2],
     /// How far the VS. System's copy protection has got.
     protection: u8,
-    /// The tablet's bits still to come, and the clock that moves them.
+    /// The mat's spots stepped on, a bit each by side B's numbers.
+    pub mat: u16,
+    /// The tablet's bits still to come, and the clock that moves them. A
+    /// Famicom's mat keeps the rows it's asked for here.
     pen: (u32, bool),
     /// What each port has left to send: on its usual line, then on the
     /// other ones. The last bit stays.
@@ -116,6 +119,7 @@ impl NesBus {
             paddle: PADDLE_LEFT + PADDLE_TURN / 2,
             coins: [(0, false); 2],
             protection: 0,
+            mat: 0,
             pen: (0, false),
             shift: [0; 4],
             strobe: false,
@@ -455,7 +459,16 @@ impl NesBus {
     fn latched(&self, line: usize) -> i32 {
         let alone = |v: u8| !0xFF | v as i32;
         let pad = |n: usize| self.pads[n].unwrap_or_default() as i32;
+        let mat = |spots: &[u8]| {
+            let bit = |(i, n): (usize, &u8)| ((self.mat >> (n - 1) & 1) as i32) << i;
+            spots.iter().enumerate().map(bit).sum::<i32>()
+        };
         match (self.controllers, line) {
+            // The spots in the order they're wired.
+            (Controllers::Mat { famicom: false, .. }, 1) => {
+                !0xFF | mat(&[2, 1, 5, 9, 6, 10, 11, 7])
+            }
+            (Controllers::Mat { famicom: false, .. }, 3) => !0x0F | mat(&[4, 3, 12, 8]),
             // Two controllers, then which port it is.
             (Controllers::FourScore, 0 | 1) => {
                 pad(line) | pad(line + 2) << 8 | 0x08 >> line << 16 | 0xFF << 24
@@ -473,8 +486,20 @@ impl NesBus {
         }
     }
 
+    /// The Famicom's mat gives the four columns, low where stepped on, of
+    /// the rows whose lines are low.
+    fn mat_columns(&self) -> u8 {
+        let rows = (0..3).filter(|row| self.pen.0 >> (2 - row) & 1 == 0);
+        let on = rows.fold(0, |on, row| on | self.mat >> (4 * row)) as u8 & 0x0F;
+        (!on).reverse_bits() >> 3 & 0x1E
+    }
+
     /// The tablet's own clock, on the lines of 0x4016, takes effect at once.
     fn clock_pen(&mut self, v: u8) {
+        if let Controllers::Mat { famicom: true, .. } = self.controllers {
+            self.pen.0 = v as u32 & 7;
+            return;
+        }
         let (bits, clock) = self.pen;
         if v & 1 == 0 {
             // The picture's edges are off the paper.
@@ -525,6 +550,9 @@ impl NesBus {
             self.catch_up();
         }
         self.see_strobe();
+        if let (1, Controllers::Mat { famicom: true, .. }) = (port, self.controllers) {
+            return bus | self.mat_columns();
+        }
         // A button or a pen has lines of its own.
         let (other, bus) = match (self.controllers, port) {
             (Controllers::Paddle, 1) => (4, bus | (trigger as u8) << 3),
@@ -535,7 +563,12 @@ impl NesBus {
             },
             _ => (1, bus),
         };
-        let bits = |lines: [i32; 2]| (lines[0] & 1) as u8 | ((lines[1] & 1) as u8) << other;
+        // The Power Pad's are the two above.
+        let up = match (self.controllers, port) {
+            (Controllers::Mat { .. }, 1) => 3,
+            _ => 0,
+        };
+        let bits = |lines: [i32; 2]| ((lines[0] & 1) as u8 | ((lines[1] & 1) as u8) << other) << up;
         if self.strobe {
             return bits([port, port + 2].map(|line| self.latched(line))) | bus;
         }

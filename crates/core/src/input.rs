@@ -27,6 +27,38 @@ pub enum Button {
     Home,
     /// The DualShock's Analog button: the sticks on or off.
     Analog,
+    /// The spots of a mat stepped on (the NES's Power Pad), as the player
+    /// facing the screen sees them: three rows of four, from the top left.
+    Mat1,
+    Mat2,
+    Mat3,
+    Mat4,
+    Mat5,
+    Mat6,
+    Mat7,
+    Mat8,
+    Mat9,
+    Mat10,
+    Mat11,
+    Mat12,
+}
+
+impl Button {
+    /// The mat's spots, in order.
+    pub const MAT: [Button; 12] = [
+        Button::Mat1,
+        Button::Mat2,
+        Button::Mat3,
+        Button::Mat4,
+        Button::Mat5,
+        Button::Mat6,
+        Button::Mat7,
+        Button::Mat8,
+        Button::Mat9,
+        Button::Mat10,
+        Button::Mat11,
+        Button::Mat12,
+    ];
 }
 
 /// A light gun, for a system that has one plugged in

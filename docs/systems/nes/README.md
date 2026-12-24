@@ -53,6 +53,8 @@ experiment found about shared code is in
 - The Zapper, Arkanoid's paddle (the NES's and the Famicom's) and the Oeka Kids
   tablet, with the mouse, a finger or a stick
   ([controls](../../guide/controls.md#light-gun-and-paddle)).
+- The Power Pad and the Famicom's Family Trainer mat, both sides, with keys or
+  by touch ([controls](../../guide/controls.md#power-pad)).
 - Battery saves, save states, rewind, and the Reset button (the pause
   menu's Reset keeps RAM, as the console's does).
 - Freeware games play from the library on desktop and Android, at full speed
@@ -78,7 +80,7 @@ experiment found about shared code is in
   a game has, so those get a middling level.
 - **Light gun:** one Zapper, in the second port. Tried with Duck Hunt; the
   other gun games are known only to start with it plugged in.
-- **Other controllers:** the Power Pad, keyboards, Party Tap, pachinko and
+- **Other controllers:** keyboards, Party Tap, pachinko and
   mahjong controllers and R.O.B. aren't emulated.
 - **Famicom Disk System:** not emulated.
 
@@ -98,7 +100,7 @@ In Settings › Systems › NES, for every game or for one.
 | Crop overscan | `crop_overscan` | Hides the top and bottom eight lines, which TVs cut off: 256×224. Off by default |
 | Crop sides | `crop_sides` | Hides the left and right eight columns. Many games that scroll sideways leave a strip of the wrong scenery there: Super Mario Bros. 3 has one screen's width of scenery in memory, so up to four columns at the right edge show the left edge's until it redraws them, on the console too. Off by default |
 | Sprite limit | `sprite_limit` | At most eight sprites on a line, as the console does; off stops the flicker. On by default |
-| Controllers | `controllers` | What's plugged in: Auto (by the game's header), two controllers, four (the Four Score, or a Famicom's adapter), a light gun or a paddle. Only NES 2.0 headers say, as No-Intro's files have |
+| Controllers | `controllers` | What's plugged in: Auto (by the game's header), two controllers, four (the Four Score, or a Famicom's adapter), a light gun, a paddle or the Power Pad. Only NES 2.0 headers say, as No-Intro's files have |
 
 ## Firmware
 

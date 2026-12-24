@@ -479,7 +479,7 @@ struct State {
     touch_controls: Vec<touch::Control>,
     /// The window size and picture rectangle the controls were laid out
     /// for.
-    touch_laid_out_for: Option<[f32; 6]>,
+    touch_laid_out_for: Option<[f32; 7]>,
     /// How the controls looked when last sent to the skin.
     touch_looks: Vec<touch::Pressed>,
     /// The fingers on the gamepad, and the stick each has.
@@ -2369,6 +2369,7 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
         picture.1,
         picture.2,
         picture.3,
+        session.info().buttons.len() as f32,
     ];
     let mut relaid = st.touch_laid_out_for != Some(key);
     if relaid {
@@ -2494,7 +2495,9 @@ fn touch_key(session: &Session, screen: (f32, f32)) -> String {
     } else {
         "portrait"
     };
-    format!("{}-{shape}", session.info().id)
+    // A mat's games have more on the screen.
+    let mat = if touch::has_mat(session.info().buttons) { "-mat" } else { "" };
+    format!("{}{mat}-{shape}", session.info().id)
 }
 
 /// While arranging: a finger put on a control carries it, and where it's
@@ -4986,6 +4989,8 @@ fn system_setting_changed(st: &mut State, page: &SystemPage, def: &tessera_core:
         if let Err(e) = s.apply_setting(def.key, &value) {
             log::warn!("{}: {e}", def.key);
         }
+        // It may have plugged in something with other buttons.
+        rebuild_mapper(st);
     }
 }
 
@@ -5897,7 +5902,7 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
             if profile.is_some() {
                 rows.push(BindRow::Device);
             }
-            rows.extend(bindings::control_rows(&info).into_iter().map(BindRow::Bind));
+            rows.extend(bindings::control_rows(kind.all_buttons()).into_iter().map(BindRow::Bind));
             rows.push(BindRow::NewProfile);
             if profile.is_some() {
                 rows.push(BindRow::DeleteProfile);

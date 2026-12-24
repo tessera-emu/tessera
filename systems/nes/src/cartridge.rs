@@ -69,6 +69,13 @@ pub enum Controllers {
     VsSwapped,
     /// Its light gun, which answers like a controller.
     VsGun,
+    /// A mat with twelve spots to step on: the Power Pad, in the second
+    /// port, or a Famicom's Family Trainer. Side B has numbers on it, and
+    /// side A is its back, so the other way around.
+    Mat {
+        famicom: bool,
+        side_a: bool,
+    },
 }
 
 impl Controllers {
@@ -78,6 +85,10 @@ impl Controllers {
 
     pub fn paddle(self) -> bool {
         matches!(self, Self::Paddle | Self::PaddleFamicom)
+    }
+
+    pub fn mat(self) -> bool {
+        matches!(self, Self::Mat { .. })
     }
 
     /// The player points at the picture.
@@ -258,6 +269,10 @@ impl Header {
                     0x07 => Controllers::VsGun,
                     0x03 => Controllers::FourFamicom,
                     0x08 => Controllers::Zapper,
+                    side @ 0x0B..=0x0E => Controllers::Mat {
+                        famicom: side >= 0x0D,
+                        side_a: side & 1 == 1,
+                    },
                     0x0F => Controllers::Paddle,
                     0x10 | 0x11 => Controllers::PaddleFamicom,
                     0x17 => Controllers::Tablet,

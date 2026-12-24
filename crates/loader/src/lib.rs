@@ -57,6 +57,15 @@ impl SystemKind {
         }
     }
 
+    /// Every button its games may use, for binding them: with the NES's mat,
+    /// which few games have plugged in.
+    pub fn all_buttons(self) -> &'static [(tessera_core::Button, &'static str)] {
+        match self {
+            SystemKind::Nes => tessera_nes::ALL_BUTTONS,
+            _ => self.info().buttons,
+        }
+    }
+
     /// The short name players know it by, as the library and settings
     /// show it.
     pub fn label(self) -> &'static str {

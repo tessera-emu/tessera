@@ -67,6 +67,27 @@ game.
 Arkanoid's paddle and the Oeka Kids games' drawing tablet work the same way:
 point where the paddle or the pen should be, and fire.
 
+## Power Pad
+
+NES games made for the Power Pad, and Famicom ones for the Family Trainer, have
+the mat plugged in. Its twelve spots are keys in the same places:
+
+| | | | |
+|---|---|---|---|
+| T | Y | U | I |
+| G | H | J | K |
+| B | N | M | , |
+
+On a touch screen they're on the on-screen gamepad, half on each side in
+landscape. A controller has too few buttons left for them, so none are set. To
+use one, or a real dance mat that connects as a controller, set **Mat 1** to
+**Mat 12** in the NES's controls in Settings. The first controller works as usual, for the
+games' menus.
+
+If a game doesn't react, its file is probably too old to say it uses the mat:
+choose **Power Pad, side B** under **Controllers** in Settings › Systems › NES, for
+that game. Side B has the numbers, and most games use it. A few use side A.
+
 ## Touch
 
 On a touch screen, touching the game shows an on-screen gamepad laid out
