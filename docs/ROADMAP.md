@@ -528,7 +528,7 @@ The groundwork, needed whichever system comes first (2026-12-16):
    - [x] PAL and Dendy, by the header or a Region setting (2026-12-22)
    - [x] The light gun, with the mouse, touch or a stick (2026-12-23)
    - [x] Four players, the paddle and the Oeka Kids tablet (2026-12-23)
-   - [x] The Famicom Disk System: `.fds` and `.qd` disks, sides that turn themselves, the sound channel with its filter; all 198 disks in the library start (2026-12-23). Still to do: its sound heard by ear, and a game played through a side change in the app
+   - [x] The Famicom Disk System: `.fds` and `.qd` disks, sides that turn themselves, the sound channel with its filter; all 198 disks in the library start (2026-12-23), and it plays and sounds right in the app on Windows and a handheld (2026-12-24). Not compared with a console's sound
    - [ ] A sweep of the library, on desktop and the Retroid (2026-12-23: all 1,391 games run 1,500 frames without the app, with save states replaying and sound measured, and a sample plays in the app on both; sound still to be heard by ear)
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
 4. **SNES**, then **Genesis** (65C816, 68000 + Z80)
