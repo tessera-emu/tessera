@@ -1277,7 +1277,7 @@ pub fn settle(draws: &mut Vec<Draw>) {
                 let t = (from[0] * along[0] + from[1] * along[1]) / length;
                 let off = (from[0] * along[1] - from[1] * along[0]).abs() / length.sqrt();
                 // The edge's depth there: 1 / depth runs evenly along it.
-                let depth = (za > 0 && zb > 0 && z > 0).then(|| 1.0 / ((1.0 - t) / za as f64 + t / zb as f64));
+                let depth = (za > 0 && zb > 0 && z > 0).then_some(1.0 / ((1.0 - t) / za as f64 + t / zb as f64));
                 // A corner the CPU made is on its whole pixel, cut in both
                 // directions, so it can be a little farther off.
                 let most = if z > 0 { 65536.0 } else { 1.5 * 65536.0 };
@@ -1373,7 +1373,7 @@ fn fitted(&[n, sx, sy, sxx, sxy, syy, sq, sxq, syq]: &Fit) -> Option<f64> {
         return None;
     }
     let q = (sq * (sxx * syy - sxy * sxy) - sx * (sxq * syy - sxy * syq) + sy * (sxq * sxy - sxx * syq)) / det;
-    (q > 0.0).then(|| 1.0 / q)
+    (q > 0.0).then_some(1.0 / q)
 }
 
 /// Depths in the same units (PGXP): a game may project its nearest corners
