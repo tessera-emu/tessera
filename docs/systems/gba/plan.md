@@ -109,18 +109,42 @@ starting one says they can't be played yet.
   (`crates/cpu/tests/arm7tdmi.rs`, 2026-12-24). They come from
   NanoBoyAdvance, not a console, so where the manual calls a case
   unpredictable they say what that emulator does
-- [ ] ARMWrestler, which needs the picture and the buttons of step 2
+- [x] ARMWrestler: every line of every screen says OK, picked from its menu
+  with the buttons by `systems/gba/tests/test_roms.rs` and judged by eye
+  (2026-12-24)
 
 **Done when:** all three pass.
 
 ### 2. Memory, timing and the first picture
 
-- [ ] The bus with its wait states and prefetch buffer, open bus, the BIOS
-  with its protection
-- [ ] Interrupts, timers, DMA, `HALT`
-- [ ] The picture: modes 0 to 5, sprites, windows, blending, mosaic
-- [ ] jsmolka's gba-tests, and the mGBA suite's memory, timing, timer,
-  interrupt, DMA and video tests
+- [x] The bus with its wait states and prefetch buffer, open bus, the BIOS
+  with its protection, and the cartridge's own address counter
+  (`systems/gba/src/bus.rs`, 2026-12-24)
+- [x] Interrupts, timers, DMA, `HALT`, each with the cycles it lags by
+  (2026-12-24)
+- [ ] The picture: modes 0 to 5, sprites, windows, blending, mosaic are
+  drawn (`systems/gba/src/ppu.rs`, 2026-12-24), but a line at a time, when
+  its blank starts. Still to do for the dot-accurate renderer this plan
+  decided on: catching the picture up when a register is written mid-line,
+  the limit on sprites per line, the delay before `DISPCNT` takes hold,
+  green swap, mosaic on rotated backgrounds, and the cycles video memory
+  makes the CPU wait while the picture reads it
+- [x] jsmolka's `arm`, `thumb`, `memory`, `nes` and `bios` pass on the whole
+  machine, `bios` from the handheld's BIOS (2026-12-24). `unsafe` fails at
+  its first test, which wants save memory: step 3
+- [x] NanoBoyAdvance's hardware tests, started from the handheld's BIOS as
+  they need: 12 of the 15 that score themselves pass. The known failures,
+  listed in `systems/gba/tests/test_roms.rs`: a DMA that writes the
+  register that halts the CPU (three cycles out), the video capture
+  channel's first transfer (two cycles out), and an interrupt taken back
+  through `IE` just as the CPU takes it. Its picture tests score nothing
+  and wait for the dot-accurate renderer
+- [ ] The mGBA suite's memory, timing, timer, interrupt, DMA and video
+  tests. It has to be built from source first, with devkitARM
+
+Without the handheld's BIOS a game starts as the BIOS would leave it, on a
+few instructions that pass interrupts on. The BIOS's calls do nothing until
+the free BIOS of step 3.
 
 **Done when:** the suites pass apart from a list of known failures, and
 test programs and free homebrew draw correctly without the app.

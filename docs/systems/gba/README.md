@@ -7,7 +7,7 @@ loader and the library know its games, and the core follows
 | | |
 |---|---|
 | **Status** | Not playable. Games show in the library with their titles, and starting one says they can't be played yet (2026-12-24) |
-| **Code** | `systems/gba`; the CPU will be in `crates/cpu/src/arm7tdmi.rs` |
+| **Code** | `systems/gba`; the CPU is `crates/cpu/src/arm7tdmi.rs` |
 | **Machines** | Game Boy Advance. Game Boy and Game Boy Color games stay with [the Game Boy core](../gb/README.md) |
 | **Games** | `.gba`, `.agb` and `.mb` in the ES-DE folder `gba`; in a `.zip` or `.7z` or not |
 | **Firmware** | `gba_bios.bin` (16 KiB), optional: the plan is a free BIOS built in for when it's missing |
@@ -24,13 +24,26 @@ loader and the library know its games, and the core follows
 - The buttons (L and R among them), the BIOS file and the frame rate
   (16,777,216 ÷ 280,896, about 59.7275 a second) are known to the app, so the
   system has its settings page.
+- The core runs test programs, with or without the handheld's BIOS: the
+  processor, memory with its timing, interrupts, timers, DMA and the
+  picture, drawn a line at a time. The app doesn't start games on it yet.
 
 ## Gaps
 
-Everything else: the processor, memory, picture, sound, saves and the link
-cable. [The plan](plan.md) has them in order.
+Sound, saves, the free BIOS, the link cable, cartridge hardware, and a
+picture exact within a line. [The plan](plan.md) has them in order, with
+what the tests still fail.
 
 ## Tests
 
 `tools/fetch-gba-test-roms.sh` fetches the test ROMs into `test-roms/gba`,
-each archive pinned by commit and SHA-256. Nothing runs them yet.
+each archive pinned by commit and SHA-256. They run on this computer only,
+not in CI:
+
+    cargo test --release -p tessera-gba -- --nocapture
+    cargo test --release -p tessera-cpu --test arm7tdmi
+
+`TESSERA_GBA_BIOS=file` starts them from the handheld's BIOS, which the
+timing tests and jsmolka's `bios` need; without it those are run but not
+judged. `TESSERA_GBA_SHOTS=folder` writes each ROM's last picture and two
+sheets of them all, for the ones only a look can judge.

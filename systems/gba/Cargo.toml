@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 tessera-core.workspace = true
+tessera-cpu.workspace = true
 
 [dev-dependencies]
-# The machine will use it; so far only the CPU's test ROMs do.
-tessera-cpu.workspace = true
+png.workspace = true
