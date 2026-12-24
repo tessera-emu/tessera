@@ -19,6 +19,7 @@ checks the parts of it a script can, and CI runs it.
 | [Which systems](guide/roadmap.md) | What Tessera plays, what's coming, and in what order |
 | [Game Boy](guide/game-boy.md) | What it does with Game Boy games, and how accurate it is |
 | [PlayStation](guide/playstation.md) | The same for the PlayStation, and setting it up |
+| [NES and Famicom](guide/nes.md) | The same for the NES, and the Famicom Disk System's BIOS |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |

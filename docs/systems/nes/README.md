@@ -5,11 +5,11 @@ much of Tessera is system-neutral, and became the second system of Phase 6.
 
 | | |
 |---|---|
-| **Status** | In progress, 2026-12-23: loads every game in the test library, NTSC and PAL, and passes all of AccuracyCoin |
+| **Status** | Playable since 0.2.0 (2026-12-24): loads every game in the test library, NTSC and PAL, and passes all of AccuracyCoin |
 | **Code** | `systems/nes`, with the CPU in `crates/cpu/src/mos6502.rs` |
-| **Machines** | NES and Famicom, NTSC and PAL, and the Dendy |
-| **Games** | `.nes` (iNES and NES 2.0), zipped or not, in the ES-DE folder `nes` (or `famicom`) |
-| **Firmware** | None |
+| **Machines** | NES and Famicom, NTSC and PAL, the Dendy, and the Famicom Disk System |
+| **Games** | `.nes` (iNES and NES 2.0) in the ES-DE folder `nes` (or `famicom`); disks as `.fds` or `.qd` in `fds`; in a `.zip` or `.7z` or not |
+| **Firmware** | None for cartridges; disks need [the Disk System's BIOS](#firmware) |
 | **Players** | Two, or four with an adapter |
 
 Also here: [test ROMs](test-roms.md), [saves](saves.md). What the

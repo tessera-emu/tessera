@@ -521,13 +521,14 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
 1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md). Playable since 2026-12-20: 70 games checked, the recompiler on x86-64 and ARM64, the GPU renderer up to 9×, and 4× at full speed on the Retroid ([its README](systems/psx/README.md))
-2. **NES** (6502): proves the multi-system library and settings UX ([its README](systems/nes/README.md)), a step at a time:
+2. **NES** (6502): proves the multi-system library and settings UX ([its README](systems/nes/README.md), [the player's page](guide/nes.md)), a step at a time. Playable since 0.2.0 (2026-12-24), the Famicom Disk System with it:
    - [x] The experiment's core brought up to date, with the common boards (MMC1, MMC3 and the one-chip ones), two players, and interrupts and DMA on the right cycle (2026-12-22)
    - [x] The boards with sound chips of their own (MMC5, VRC6 and VRC7, Namco 163, Sunsoft FME-7), then VRC2 and VRC4, Sunsoft-4, Bandai's FCG and the rarer ones (2026-12-22), and the four left with ten games between them, the copiers' and a few bootlegs' (2026-12-23)
    - [x] The rest of the timing: sprite evaluation over its dots, sample DMA, the length counters (2026-12-23; all of AccuracyCoin's 147 tests pass)
    - [x] PAL and Dendy, by the header or a Region setting (2026-12-22)
    - [x] The light gun, with the mouse, touch or a stick (2026-12-23)
    - [x] Four players, the paddle and the Oeka Kids tablet (2026-12-23)
+   - [x] The Famicom Disk System: `.fds` and `.qd` disks, sides that turn themselves, the sound channel with its filter; all 198 disks in the library start (2026-12-23), and it plays and sounds right in the app on Windows and a handheld (2026-12-24). Not compared with a console's sound
    - [ ] A sweep of the library, on desktop and the Retroid (2026-12-23: all 1,391 games run 1,500 frames without the app, with save states replaying and sound measured, and a sample plays in the app on both; sound still to be heard by ear)
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
 4. **SNES**, then **Genesis** (65C816, 68000 + Z80)
