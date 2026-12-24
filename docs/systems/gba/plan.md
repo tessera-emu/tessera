@@ -1,6 +1,6 @@
 # Game Boy Advance plan
 
-Draft, 2026-12-24. Nothing here is built yet.
+Agreed 2026-12-24. Nothing here is built yet.
 
 **Goal:** a Game Boy Advance core that is accurate first: it passes the test
 suites the best emulators are measured by, plays the whole library, and has
@@ -22,9 +22,11 @@ DS and 3DS need too.
 | Does everything work? | Each row of [Features](#features) is checked with a game that uses it |
 | Is it deterministic? | The session's `replay` example gives the same memory, picture and sound on every playback, linked machines included |
 
-## Decisions needed
+## Decisions
 
-| # | Question | Recommendation |
+All seven decided as recommended, 2026-12-24.
+
+| # | Question | Decided |
 |---|---|---|
 | 1 | BIOS: the user's own, or a free one? | Both, as the PlayStation does. The user's `gba_bios.bin` is preferred and shows Nintendo's startup. A free replacement is bundled as the fallback, so games run with no setup: [Cult-of-GBA's](https://github.com/Cult-of-GBA/BIOS) is the candidate, its license to be confirmed before it comes in. The test suites that check BIOS behavior run against the real one |
 | 2 | Interpreter or recompiler? | Interpreter only. The GBA's processor runs at 16.8 MHz, a quarter of the PlayStation's, and accuracy here means counting every bus access, which a recompiler makes hard. If the handheld's power draw turns out poor, measure first, then decide |
