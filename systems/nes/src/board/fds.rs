@@ -28,23 +28,47 @@ const REWIND: u32 = 50_000;
 const BYTE: u32 = 149;
 /// Cycles with no disk in while sides are changed: about a second.
 const SWAP: u32 = 1_800_000;
+/// How far the sound heard moves toward the channel's level each cycle. The
+/// RAM adapter sends it through a low-pass filter, one resistor and one
+/// capacitor, that lets through up to about 2 kHz (nesdev's wiki, "FDS
+/// audio"; NSFPlay, which was matched to recordings, uses the same): this
+/// is 1 - e^(-2 pi 2,000 / 1,789,773).
+const SMOOTH: f32 = 0.006_996_6;
+/// The filter is taken to have settled this close to the level, in the
+/// channel's 63 steps.
+const SETTLED: f32 = 1.0 / 256.0;
+/// While it settles, the mixer hears of it at least this often, in cycles.
+const HEARD_EVERY: u32 = 15;
+/// A side in a `.qd` file, which has each block's checksum after it too.
+pub const QD_SIDE: usize = 65_536;
+/// The gap before a side's first block, in bytes: 28,300 bits.
+const LEAD: usize = 28_300 / 8;
+/// A frame, in CPU cycles, near enough: what turning the disk by itself
+/// counts in, as Mesen does.
+const FRAME: u64 = 29_781;
+/// The BIOS routine that checks the disk is the one the game asked for,
+/// against the ten bytes the word at 0 points to.
+pub const CHECKS_DISK: u16 = 0xE445;
 
 /// A side as the head finds it: the file's blocks, each after a gap and a
 /// start mark and with its checksum after, as the BIOS expects them. `.fds`
 /// files leave those out.
 fn with_gaps(side: &[u8]) -> Vec<u8> {
     let at = |i: usize| side.get(i).copied().unwrap_or(0) as usize;
-    // 28,300 bits of gap before the first block.
-    let mut out = vec![0; 28_300 / 8];
+    let qd = side.len() == QD_SIDE;
+    // A file's length is in its header, which a checksum comes after in a
+    // `.qd`.
+    let back = if qd { 5 } else { 3 };
+    let mut out = vec![0; LEAD];
     let mut i = 0;
-    while i < SIDE {
+    while i < side.len() {
         let len = match at(i) {
             // The disk's header, the number of files, and a file's header.
             1 => 56,
             2 => 2,
             3 => 16,
             // A file, as long as its header said.
-            4 => 1 + (at(i.wrapping_sub(3)) | at(i.wrapping_sub(2)) << 8),
+            4 => 1 + (at(i.wrapping_sub(back)) | at(i.wrapping_sub(back - 1)) << 8),
             // Something else: the rest of the side as it is.
             _ => {
                 out.push(0x80);
@@ -52,13 +76,17 @@ fn with_gaps(side: &[u8]) -> Vec<u8> {
                 break;
             }
         };
+        // With its checksum, in a `.qd`.
+        let len = len + 2 * qd as usize;
         if i + len >= side.len() {
             break;
         }
         out.push(0x80);
         out.extend_from_slice(&side[i..i + len]);
-        // The checksum isn't in the file; the BIOS doesn't look at it.
-        out.extend_from_slice(&[0x4D, 0x62]);
+        if !qd {
+            // The checksum isn't in the file; the BIOS doesn't look at it.
+            out.extend_from_slice(&[0x4D, 0x62]);
+        }
         // 976 bits of gap after a block.
         out.resize(out.len() + 976 / 8, 0);
         i += len;
@@ -73,7 +101,9 @@ pub fn sides(data: &[u8]) -> Option<Vec<&[u8]>> {
         Some(_) => data.get(16..)?,
         None => data,
     };
-    let sides: Vec<&[u8]> = data.as_chunks::<SIDE>().0.iter().map(|s| &s[..]).collect();
+    // A `.qd` has no header, and its sides are longer.
+    let qd = data.len().is_multiple_of(QD_SIDE) && !data.len().is_multiple_of(SIDE);
+    let sides: Vec<&[u8]> = data.chunks_exact(if qd { QD_SIDE } else { SIDE }).collect();
     (!sides.is_empty() && sides.len() <= 16 && sides[0].starts_with(b"\x01*NINTENDO-HVC*")).then_some(sides)
 }
 
@@ -168,6 +198,8 @@ struct Sound {
     wave_sum: u16,
     wave_at: u8,
     out: u8,
+    /// `out` after the adapter's filter.
+    heard: f32,
     // The modulator.
     counter: i8,
     bend_off: bool,
@@ -194,6 +226,7 @@ impl Sound {
             wave_sum: 0,
             wave_at: 0,
             out: 0,
+            heard: 0.0,
             counter: 0,
             bend_off: false,
             table: [0; 64],
@@ -274,6 +307,12 @@ impl Sound {
             }
         }
         self.out = self.level();
+        let gap = self.out as f32 - self.heard;
+        if gap.abs() < SETTLED {
+            self.heard = self.out as f32;
+        } else {
+            self.heard += gap * SMOOTH;
+        }
         let pitch = self.pitch();
         if !self.halted && pitch > 0 {
             let (sum, over) = self.wave_sum.overflowing_add(pitch as u16);
@@ -304,6 +343,9 @@ impl Sound {
         }
         if !self.halted {
             n = n.min(until(self.wave_sum, self.pitch()));
+        }
+        if self.heard != self.out as f32 {
+            n = n.min(HEARD_EVERY);
         }
         n
     }
@@ -401,6 +443,9 @@ impl Sound {
             *v &= 0x3F;
         }
         self.out = self.out.min(63);
+        let mut heard = self.heard.to_bits();
+        io.u32(&mut heard)?;
+        self.heard = Some(f32::from_bits(heard)).filter(|h| h.is_finite()).map_or(self.out as f32, |h| h.clamp(0.0, 63.0));
         self.bent = self.bent.clamp(-0x4000, 0x4000);
         Ok(())
     }
@@ -452,6 +497,35 @@ pub struct Fds {
     /// The game wrote to the disk since this was last asked.
     changed: bool,
     sound: Sound,
+    /// The side the game asks for is put in for the player ([`Auto`]).
+    pub turns_itself: bool,
+    auto: Auto,
+}
+
+/// Putting the side a game asks for in the drive, as Mesen does it. A game
+/// that wants another side reads the drive's status over and over, waiting
+/// for the disk to come out: so it comes out, and a moment later a disk
+/// goes in. Which side is settled when the BIOS checks the disk's label
+/// against what the game asked for ([`CHECKS_DISK`]).
+#[derive(Clone, Default)]
+struct Auto {
+    /// Cycles since power on.
+    now: u64,
+    /// Frames after the head reaches the end until the disk may come out;
+    /// 0 when it may, `None` while the disk is being read.
+    eject: Option<u32>,
+    /// Frames until a disk goes in, once the disk is out.
+    insert: Option<u32>,
+    /// Frames the game has to start reading the disk that went in, before
+    /// it's taken to be the wrong one.
+    retry: Option<u32>,
+    /// Reads of the status close together, and when the last was.
+    checks: u32,
+    checked: u64,
+    /// The side this took out for the game, until the BIOS has checked the
+    /// one that went in: when several fit what the game asked for, the next
+    /// after this one is tried. (Mesen stops turning the disk then.)
+    took_out: Option<u8>,
 }
 
 impl Fds {
@@ -490,6 +564,8 @@ impl Fds {
             file: Arc::from([]),
             changed: false,
             sound: Sound::new(),
+            turns_itself: true,
+            auto: Auto::default(),
         }
     }
 
@@ -513,6 +589,7 @@ impl Fds {
             starts: std::mem::take(&mut self.starts),
             file: self.file.clone(),
             changed: self.changed,
+            turns_itself: self.turns_itself,
             side,
             ..Self::new()
         };
@@ -533,6 +610,75 @@ impl Fds {
         if side < self.sides() {
             self.side = None;
             self.swap = Some((side as u8, SWAP));
+        }
+    }
+
+    /// The BIOS is checking the disk against the ten bytes `wanted`, where
+    /// 0xFF is any: the side that fits goes in, if it's the only one.
+    pub fn checks_disk(&mut self, wanted: [u8; 10]) {
+        if !self.turns_itself {
+            return;
+        }
+        // Past a side's own mark and "*NINTENDO-HVC*": the maker, the game,
+        // its version, the side and the disk.
+        let label = |side: usize| self.file.get(self.starts[side]..).and_then(|s| s.get(LEAD + 16..LEAD + 26));
+        let fits = |side: &usize| label(*side).is_some_and(|l| l.iter().zip(wanted).all(|(l, w)| w == 0xFF || w == *l));
+        let fitting: Vec<usize> = (0..self.sides()).filter(fits).collect();
+        let side = match (fitting.as_slice(), self.auto.took_out) {
+            ([side], _) => Some(*side),
+            // Several fit, as when the game doesn't say which side: the
+            // one after the side that came out. The disk as the player has
+            // it stays, if this didn't take one out.
+            ([first, ..], Some(out)) => fitting.iter().find(|s| **s > out as usize).or(Some(first)).copied(),
+            _ => None,
+        };
+        if let Some(side) = side {
+            self.side = Some(side as u8);
+            self.swap = None;
+        }
+        self.auto.took_out = None;
+        // Not turned again until the disk has been read.
+        self.auto.insert = None;
+        self.auto.retry = None;
+    }
+
+    /// A frame of turning the disk for the game.
+    fn auto_frame(&mut self) {
+        let auto = &mut self.auto;
+        if let Some(n @ 1..) = auto.eject {
+            auto.eject = Some(n - 1);
+        } else if let Some(n @ 1..) = auto.insert {
+            auto.insert = Some(n - 1);
+            if n == 1 {
+                // Any side: the BIOS's check settles which.
+                self.side = (self.starts.len() > 1).then_some(0);
+                self.swap = None;
+                auto.retry = Some(200);
+            }
+        } else if let Some(n @ 1..) = auto.retry {
+            auto.retry = Some(n - 1);
+            if n == 1 {
+                auto.eject = Some(34);
+                auto.insert = None;
+            }
+        }
+    }
+
+    /// The game read the drive's status.
+    fn auto_status(&mut self) {
+        let auto = &mut self.auto;
+        if !self.turns_itself {
+            return;
+        }
+        auto.checks = if auto.now - auto.checked < 100 * FRAME { auto.checks + 1 } else { 0 };
+        auto.checked = auto.now;
+        if auto.checks > 20 && auto.eject == Some(0) && auto.insert.is_none() && self.swap.is_none() {
+            // It's waiting for the disk to come out.
+            auto.checks = 0;
+            auto.checked = 0;
+            auto.insert = Some(77);
+            auto.took_out = self.side.or(auto.took_out);
+            self.side = None;
         }
     }
 
@@ -613,6 +759,8 @@ impl Fds {
             return;
         }
         self.scanning = true;
+        self.auto.eject = None;
+        self.auto.insert = None;
         let at = bytes.start + self.position as usize;
         let mut irq = self.irq_each_byte;
         if self.reading {
@@ -663,6 +811,7 @@ impl Fds {
             // Kosodate Gokko's copier waits for an interrupt about when the
             // head reaches the end.
             self.disk_irq |= self.irq_each_byte;
+            self.auto.eject = Some(77);
         } else {
             self.delay = BYTE;
         }
@@ -772,7 +921,11 @@ impl Chip for Fds {
                 Some(self.read_data)
             }
             // No disk, not ready, and can't be written.
-            0x4032 => Some(open_bus & 0xF8 | out as u8 | ((out || !self.scanning) as u8) << 1 | (out as u8) << 2),
+            0x4032 => {
+                let v = open_bus & 0xF8 | out as u8 | ((out || !self.scanning) as u8) << 1 | (out as u8) << 2;
+                self.auto_status();
+                Some(v)
+            }
             // The battery is always good.
             0x4033 => Some(self.port),
             _ => None,
@@ -787,6 +940,10 @@ impl Chip for Fds {
         self.clock_timer();
         self.sound.clock();
         self.clock_drive();
+        self.auto.now += 1;
+        if self.turns_itself && self.auto.now.is_multiple_of(FRAME) {
+            self.auto_frame();
+        }
         false
     }
 
@@ -800,7 +957,7 @@ impl Chip for Fds {
 
     fn sound(&self) -> f32 {
         // At its loudest, about 2.4 times a pulse channel.
-        self.sound.out as f32 * (2.4 * PULSE / 63.0)
+        self.sound.heard * (2.4 * PULSE / 63.0)
     }
 
     fn sound_steady(&self) -> u32 {
@@ -853,6 +1010,20 @@ impl Chip for Fds {
         self.position = self.position.min(len.saturating_sub(1));
         self.delay = self.delay.min(REWIND);
         self.sound.sync(io)?;
+        let auto = &mut self.auto;
+        io.u64(&mut auto.now)?;
+        io.u64(&mut auto.checked)?;
+        io.u32(&mut auto.checks)?;
+        // One more than the frames left; 0 for none.
+        for count in [&mut auto.eject, &mut auto.insert, &mut auto.retry] {
+            let mut v = count.map_or(0, |n| n + 1);
+            io.u32(&mut v)?;
+            *count = v.checked_sub(1).map(|n| n.min(200));
+        }
+        let mut out = auto.took_out.unwrap_or(0xFF);
+        io.u8s([&mut out])?;
+        auto.took_out = side_in(out).then_some(out);
+        auto.checked = auto.checked.min(auto.now);
         // The disk, as what's different from the file: a place, a length
         // and the bytes, until a length of none.
         match io {
@@ -933,6 +1104,87 @@ mod tests {
         assert!(sides(&[]).is_none());
     }
 
+    /// The same side as a `.qd` has it: a checksum after each block.
+    fn qd_side() -> Vec<u8> {
+        let plain = side();
+        let mut s = Vec::new();
+        let mut i = 0;
+        for len in [56, 2, 16, 301, 16, 41] {
+            s.extend_from_slice(&plain[i..i + len]);
+            s.extend_from_slice(&[0xC5, 0x5C]);
+            i += len;
+        }
+        s.resize(QD_SIDE, 0);
+        s
+    }
+
+    #[test]
+    fn a_qd_file_keeps_its_own_checksums() {
+        let file = [qd_side(), qd_side()].concat();
+        let cut = sides(&file).unwrap();
+        assert_eq!((cut.len(), cut[0].len()), (2, QD_SIDE));
+        // The same disk as the `.fds`, but for the checksums.
+        let (qd, fds) = (with_gaps(cut[0]), with_gaps(&side()));
+        let differ: Vec<usize> = (0..fds.len()).filter(|&i| qd[i] != fds[i]).collect();
+        assert_eq!(differ.len(), 12);
+        assert!(differ.iter().all(|&i| [0xC5, 0x5C].contains(&qd[i]) && [0x4D, 0x62].contains(&fds[i])));
+    }
+
+    /// A jump in the channel's level is heard rounded off, as through the
+    /// adapter's filter: 63% of the way after 80 millionths of a second.
+    #[test]
+    fn the_sound_is_smoothed() {
+        let mut s = Sound::new();
+        // The wave all at its highest, at full volume, and playing.
+        s.write(0x4089, 0x80);
+        for at in 0x4040..0x4080 {
+            s.write(at, 0x3F);
+        }
+        s.write(0x4089, 0);
+        s.write(0x4080, 0x80 | 32);
+        s.write(0x4082, 0xFF);
+        s.write(0x4083, 0x0F);
+        s.clock();
+        assert_eq!(s.out, 63);
+        assert!(s.heard > 0.0 && s.heard < 1.0);
+        assert!(s.steady() <= HEARD_EVERY);
+        for _ in 1..143 {
+            s.clock();
+        }
+        let part = s.heard / 63.0;
+        assert!((part - 0.632).abs() < 0.005, "{part}");
+        // And it gets there.
+        for _ in 0..3000 {
+            s.clock();
+        }
+        assert_eq!(s.heard, 63.0);
+    }
+
+    /// The BIOS asks for a side by the disk's label; the drive has it in.
+    #[test]
+    fn the_side_the_game_asks_for_goes_in() {
+        let mut fds = Fds::new();
+        let (a, mut b) = (side(), side());
+        // The side's number, in the label.
+        b[21] = 1;
+        fds.insert(&[&a, &b]);
+        let mut wanted = [0xFF; 10];
+        wanted[6] = 1;
+        fds.checks_disk(wanted);
+        assert_eq!(fds.side(), Some(1));
+        // Either would do: the disk stays as the player has it.
+        fds.checks_disk([0xFF; 10]);
+        assert_eq!(fds.side(), Some(1));
+        // Unless the drive took one out for the game: then the other.
+        fds.auto.took_out = Some(1);
+        fds.checks_disk([0xFF; 10]);
+        assert_eq!(fds.side(), Some(0));
+        // And not at all with the setting off.
+        fds.turns_itself = false;
+        fds.checks_disk(wanted);
+        assert_eq!(fds.side(), Some(0));
+    }
+
     #[test]
     fn blocks_get_their_gaps_marks_and_checksums() {
         let gapped = with_gaps(&side());
@@ -990,7 +1242,7 @@ mod tests {
             fds.write(&header, 0x4040 + i, random() as u8);
         }
         fds.write(&header, 0x4089, 0);
-        let (mut changes, mut held) = (0, 0u32);
+        let (mut changes, mut held, mut since) = (0, 0u32, 0u32);
         for _ in 0..600_000 {
             if random() % 700 == 0 {
                 let reg = [0x4080, 0x4082, 0x4083, 0x4084, 0x4085, 0x4086, 0x4087, 0x4088, 0x408A][random() as usize % 9];
@@ -1003,18 +1255,23 @@ mod tests {
                 fds.write(&header, reg, v);
                 held = 0;
             }
-            let before = fds.sound();
+            // The channel's level, and what's heard of it through the
+            // filter, which is let run on a little way between looks.
+            let before = (fds.sound.out, fds.sound());
             if held == 0 {
                 fds.clock();
                 held = fds.sound_steady();
+                since = 0;
             } else {
                 if held != u32::MAX {
                     held -= 1;
                 }
                 fds.clock();
-                assert!(fds.sound() == before);
+                since += 1;
+                assert!(fds.sound.out == before.0);
+                assert!(fds.sound() == before.1 || since <= HEARD_EVERY);
             }
-            changes += (fds.sound() != before) as u32;
+            changes += (fds.sound.out != before.0) as u32;
         }
         assert!(changes > 1000, "{changes} changes");
     }

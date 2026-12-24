@@ -101,8 +101,8 @@ impl SystemKind {
             // .sgb = Super Game Boy-enhanced; plays as a regular Game Boy game.
             SystemKind::GameBoy => &["gb", "gbc", "sgb"],
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
-            // .fds = a Famicom Disk System disk.
-            SystemKind::Nes => &["nes", "fds"],
+            // .fds and .qd = a Famicom Disk System disk.
+            SystemKind::Nes => &["nes", "fds", "qd"],
         }
     }
 

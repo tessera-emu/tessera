@@ -6,6 +6,7 @@ use tessera_core::{Bus, StateError, StateReader, StateWriter};
 
 use crate::Tv;
 use crate::apu::Apu;
+use crate::board::fds;
 use crate::cartridge::{Cartridge, Controllers};
 use crate::ppu::Ppu;
 use crate::vs::Vs;
@@ -383,6 +384,9 @@ impl NesBus {
                 if self.cart.shows_ppu(addr) {
                     self.catch_up();
                 }
+                if addr == fds::CHECKS_DISK && self.cart.header.mapper == 20 {
+                    self.disk_checked();
+                }
                 self.cart
                     .cpu_access(addr, self.open_bus)
                     .unwrap_or(self.open_bus)
@@ -393,6 +397,21 @@ impl NesBus {
             self.open_bus = v;
         }
         v
+    }
+
+    /// The Disk System's BIOS is checking the disk's label: the drive is
+    /// told what the game asked for, so it can have that side in.
+    #[cold]
+    fn disk_checked(&mut self) {
+        let at = u16::from_le_bytes([self.ram[0], self.ram[1]]);
+        let wanted = std::array::from_fn(|i| {
+            let addr = at.wrapping_add(i as u16);
+            // Not the routine itself: that would be this read again.
+            if addr == fds::CHECKS_DISK { 0 } else { self.peek8(addr as u64) }
+        });
+        if let Some(drive) = self.cart.fds_mut() {
+            drive.checks_disk(wanted);
+        }
     }
 
     /// Nothing is behind, and nothing known about what's ahead.

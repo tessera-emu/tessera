@@ -169,6 +169,13 @@ const SETTINGS: &[SettingDef] = &[
         default: "true",
     },
     SettingDef {
+        key: "disk_sides",
+        label: "Turn disks automatically",
+        description: "Famicom Disk System: put in the side a game asks for, so \"Please set side B\" passes by itself. Off, sides are turned from the Disc menu, which always works too.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+    SettingDef {
         key: "controllers",
         label: "Controllers",
         description: "What's plugged in. Auto goes by the game's header; choose for a game whose file is too old to say. With four, the players past the first get a controller from the pause menu. Aim and fire the light gun, or move the paddle, with the mouse, by touching the picture, or with the right stick and R1. Most mat games use side B, the numbered one.",
@@ -707,6 +714,11 @@ impl System for Nes {
                 }
             }
             "sprite_limit" => self.bus.ppu.sprite_limit = on,
+            "disk_sides" => {
+                if let Some(drive) = self.bus.cart.fds_mut() {
+                    drive.turns_itself = on;
+                }
+            }
             _ => return Err(format!("unknown setting {key:?}")),
         }
         Ok(())
