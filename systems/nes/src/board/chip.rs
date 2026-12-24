@@ -23,6 +23,15 @@ pub struct RamAt {
     pub write: bool,
 }
 
+/// What a CPU address shows on a board whose windows aren't the usual ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    /// A place in PRG ROM.
+    Rom(usize),
+    /// Cartridge RAM; what `banks` say still answers where this can't.
+    Ram(RamAt),
+}
+
 /// What a board answers to a PPU read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fetch {
@@ -54,6 +63,30 @@ pub trait Chip: Debug + Send {
     fn read(&mut self, _addr: u16, _open_bus: u8) -> Option<u8> {
         None
     }
+
+    /// Where `addr` is, if the banks don't say. Only for boards with
+    /// `reads`.
+    fn window(&self, _addr: u16) -> Option<Window> {
+        None
+    }
+
+    /// The CPU read `v` from `addr`, on a board with `reads`, which can
+    /// change it. `true` if the banks changed.
+    fn after_read(&mut self, _addr: u16, _v: &mut u8) -> bool {
+        false
+    }
+
+    /// Given the ROM once, for boards that need a look at it.
+    fn insert(&mut self, _prg: &[u8]) {}
+
+    /// The board starts over with the Reset button, and has been told to
+    /// this often. Cartridges of many games do, to get back to their menu,
+    /// and some go to the next game with each.
+    fn resets(&self) -> Option<u8> {
+        None
+    }
+
+    fn set_resets(&mut self, _n: u8) {}
 
     /// The register gets what's written ANDed with the ROM there.
     fn bus_conflicts(&self) -> bool {
@@ -106,6 +139,11 @@ pub trait Chip: Debug + Send {
 
     fn kept_mut(&mut self) -> &mut [u8] {
         &mut []
+    }
+
+    /// A write to `addr` can change it.
+    fn saves(&self, _addr: u16) -> bool {
+        true
     }
 
     /// `kept_mut` was just filled from a save file.
@@ -199,6 +237,14 @@ impl Io<'_, '_> {
         match self {
             Io::Save(w) => w.u32(*v),
             Io::Load(r) => *v = r.u32()?,
+        }
+        Ok(())
+    }
+
+    pub fn u64(&mut self, v: &mut u64) -> Result<(), StateError> {
+        match self {
+            Io::Save(w) => w.u64(*v),
+            Io::Load(r) => *v = r.u64()?,
         }
         Ok(())
     }

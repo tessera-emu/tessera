@@ -7,7 +7,7 @@ use tessera_core::StateError;
 
 use super::chip::{Chip, Fetch, Io};
 use super::others::IremH3001;
-use super::{Banks, arrangement, last_8k, sync_option};
+use super::{Banks, VRAM, arrangement, last_8k, sync_option};
 use crate::cartridge::{Header, Mirroring};
 
 /// Bandai's for the Oeka Kids tablet (96): the nametable being drawn picks
@@ -57,6 +57,40 @@ impl Chip for OekaKids {
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
         io.u8s([&mut self.reg, &mut self.inner])?;
         io.u16s([&mut self.last])
+    }
+
+    fn boxed(&self) -> Box<dyn Chip> {
+        Box::new(self.clone())
+    }
+}
+
+/// The VS. System's (99): a line from the controllers' register, 0x4016,
+/// picks the CHR bank, and in the one larger game the first PRG bank.
+#[derive(Debug, Clone, Default)]
+pub struct VsBoard {
+    bank: u8,
+}
+
+impl Chip for VsBoard {
+    fn answers(&self, addr: u16) -> bool {
+        addr == 0x4016
+    }
+
+    fn write(&mut self, _: &Header, _: u16, v: u8) -> bool {
+        self.bank = v >> 2 & 1;
+        true
+    }
+
+    fn map(&self, header: &Header, b: &mut Banks) {
+        b.prg_32k(0);
+        if header.prg_rom > 0x8000 {
+            b.prg[0] = (self.bank as u32) << 2;
+        }
+        b.chr_8k(self.bank as u32);
+    }
+
+    fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
+        io.u8s([&mut self.bank])
     }
 
     fn boxed(&self) -> Box<dyn Chip> {
@@ -161,9 +195,21 @@ pub struct Rambo1 {
     prescaler: u8,
     a12: bool,
     a12_fell: u64,
+    /// On 158 the top bit of the CHR banks picks the nametables' page.
+    tables: Option<[u8; 4]>,
 }
 
 impl Rambo1 {
+    pub fn new(header: &Header) -> Self {
+        Self {
+            tables: (header.mapper == 158).then_some(match header.mirroring {
+                Mirroring::Horizontal => [0, 0, 1, 1],
+                _ => [0, 1, 0, 1],
+            }),
+            ..Self::default()
+        }
+    }
+
     /// Steps from a reload to 0.
     fn full(&self) -> u8 {
         self.latch
@@ -187,8 +233,18 @@ impl Chip for Rambo1 {
     fn write(&mut self, _: &Header, addr: u16, v: u8) -> bool {
         match addr & 0xE001 {
             0x8000 => self.select = v,
-            0x8001 => self.regs[self.select as usize & 0x0F] = v,
-            0xA000 => self.horizontal = Some(v & 1),
+            0x8001 => {
+                self.regs[self.select as usize & 0x0F] = v;
+                if let Some(t) = &mut self.tables {
+                    let (which, page) = (self.select as usize & 7, v >> 7);
+                    match (self.select & 0x80 != 0, which) {
+                        (true, 2..=5) => t[which - 2] = page,
+                        (false, 0 | 1) => t[which * 2..][..2].fill(page),
+                        _ => {}
+                    }
+                }
+            }
+            0xA000 if self.tables.is_none() => self.horizontal = Some(v & 1),
             0xC000 => self.latch = v,
             0xC001 => {
                 let by_cpu = v & 1 != 0;
@@ -221,6 +277,9 @@ impl Chip for Rambo1 {
         }
         if let Some(h) = self.horizontal {
             b.nametables = arrangement(h);
+        }
+        if let Some(t) = self.tables {
+            b.nametables = t.map(|page| VRAM | page as u32);
         }
     }
 
@@ -300,6 +359,9 @@ impl Chip for Rambo1 {
         io.u32(&mut low)?;
         io.u32(&mut high)?;
         self.a12_fell = (high as u64) << 32 | low as u64;
+        if let Some(t) = &mut self.tables {
+            io.bytes(t)?;
+        }
         Ok(())
     }
 
@@ -383,11 +445,13 @@ impl Chip for Smd172b {
     }
 }
 
-/// Front Fareast's copiers (6 and 17), which ran games changed to fit them.
+/// Front Fareast's copiers (6, 8 and 17), which ran games changed to fit them.
 #[derive(Debug, Clone)]
 pub struct Ffe {
     /// 17 has banks of 8 KiB and 1 KiB; 6 has one register for both.
     small_banks: bool,
+    /// 8 always has both banks in its register.
+    both: bool,
     prg: [u8; 4],
     chr: [u8; 8],
     /// The register has a PRG bank in it too, where there's CHR ROM.
@@ -403,6 +467,7 @@ impl Ffe {
         let small_banks = header.mapper == 17;
         Self {
             small_banks,
+            both: header.mapper == 8,
             prg: if small_banks {
                 [0xFC, 0xFD, 0xFE, 0xFF]
             } else {
@@ -441,6 +506,10 @@ impl Chip for Ffe {
             }
             0x4504..=0x4507 if self.small_banks => self.prg[addr as usize & 3] = v,
             0x4510..=0x4517 if self.small_banks => self.chr[addr as usize & 7] = v,
+            0x8000.. if self.both => {
+                self.prg[0] = v >> 3;
+                self.chr[0] = v & 7;
+            }
             0x8000.. if header.chr_rom == 0 || self.shared => {
                 self.prg[0] = v >> 2;
                 self.chr[0] = v & 3;
@@ -457,7 +526,7 @@ impl Chip for Ffe {
             b.chr = self.chr.map(u32::from);
         } else {
             b.prg_16k(0, self.prg[0] as u32);
-            b.prg_16k(1, 7);
+            b.prg_16k(1, if self.both { 1 } else { 7 });
             b.chr_8k(self.chr[0] as u32);
         }
         if let Some(m) = self.mirroring {

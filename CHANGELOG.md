@@ -13,6 +13,9 @@ betas before 0.1.0 are on the
 - **NES:** light-gun games such as Duck Hunt. Aim and fire with the mouse, by
   tapping the picture, or with a controller's right stick and R1.
 - **NES:** Arkanoid's paddle and the Oeka Kids drawing tablet work the same way.
+- **NES:** nearly every cartridge type other emulators play, with bootlegs,
+  collections and homebrew that saves in its own cartridge. VS. System arcade
+  games play too: Select drops a coin.
 - **Library:** hacks, translations, homebrew, prototypes and demos are
   labeled, and games with the same title say what differs, such as "Japan" or
   "Rev 1". It goes by the tags in a game's file name and by folders called

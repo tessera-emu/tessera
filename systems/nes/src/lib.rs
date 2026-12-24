@@ -15,6 +15,7 @@ pub mod cartridge;
 mod palette;
 mod ppu;
 pub mod retroarch;
+mod vs;
 
 pub use cartridge::{Cartridge, CartridgeError, Controllers, Header, Mirroring, Region};
 
@@ -328,6 +329,7 @@ impl Nes {
         // It starts before the CPU does.
         self.bus.apu.run(4, None);
         self.bus.ppu.sprite_limit = limit;
+        self.bus.ppu.set_vs(self.bus.cart.header.vs);
         self.bus.cart.reset();
         self.bus.reset();
         self.bus.cycles = 0;
@@ -433,6 +435,7 @@ impl System for Nes {
         self.bus.write8(0x2000, 0);
         self.bus.write8(0x2001, 0);
         self.bus.apu.reset();
+        self.bus.cart.press_reset();
         self.bus.reset();
         (self.cpu.nmi, self.cpu.irq) = (false, false);
         self.cpu.reset(&mut self.bus);
@@ -852,5 +855,31 @@ mod tests {
         for def in nes.settings() {
             assert!(def.validate(def.default).is_ok());
         }
+    }
+
+    /// In the arcade Select drops a coin, which passes the switch once
+    /// however long it's held, and Start is where a pad has Select.
+    #[test]
+    fn the_arcade_takes_coins() {
+        // Counts the frames a coin is seen for, by the frame's NMI.
+        let mut data = rom(99, 2, 1, 0);
+        let main = [0xA9, 0x80, 0x8D, 0x00, 0x20, 0x4C, 0x05, 0x80];
+        // LDA $4016, AND #$20, BEQ +2, INC $10, RTI.
+        let nmi = [0xAD, 0x16, 0x40, 0x29, 0x20, 0xF0, 0x02, 0xE6, 0x10, 0x40];
+        data[16..16 + main.len()].copy_from_slice(&main);
+        data[16 + 0x100..][..nmi.len()].copy_from_slice(&nmi);
+        data[16 + 0x7FFA..16 + 0x8000].copy_from_slice(&[0, 0x81, 0, 0x80, 0, 0x80]);
+        let mut nes = Nes::new(Cartridge::from_bytes(&data).unwrap());
+        let mut input = InputState::default();
+        for _ in 0..10 {
+            nes.run_frame(&input);
+        }
+        let seen = |nes: &Nes| nes.bus.ram[0x10];
+        assert_eq!(seen(&nes), 0);
+        input.set(Button::Select, true);
+        for _ in 0..30 {
+            nes.run_frame(&input);
+        }
+        assert_eq!(seen(&nes), 4);
     }
 }

@@ -101,7 +101,7 @@ impl Vrc4 {
             (22, _) | (25, 1 | 3) => [0x02, 0x01],
             (25, 2) => [0x08, 0x04],
             (25, _) => [0x0A, 0x05],
-            (23, 1 | 3) => [0x01, 0x02],
+            (23, 1 | 3) | (27, _) => [0x01, 0x02],
             (23, 2) => [0x04, 0x08],
             _ => [0x05, 0x0A],
         };
@@ -197,6 +197,71 @@ impl Chip for Vrc4 {
         io.bools([&mut self.swap])?;
         super::sync_option(io, &mut self.mirroring)?;
         io.u8s([&mut self.bit])?;
+        self.irq.sync(io)
+    }
+
+    fn boxed(&self) -> Box<dyn Chip> {
+        Box::new(self.clone())
+    }
+}
+
+/// Waixing's (252): VRC4's registers and counter, on lines of its own.
+#[derive(Debug, Clone, Default)]
+pub struct Waixing252 {
+    prg: [u8; 2],
+    chr: [u8; 8],
+    irq: VrcIrq,
+}
+
+impl Chip for Waixing252 {
+    fn write(&mut self, _: &Header, addr: u16, v: u8) -> bool {
+        let high = addr & 4 != 0;
+        let nibble = |r: u8| {
+            if high {
+                r & 0x0F | v << 4
+            } else {
+                r & 0xF0 | v & 0x0F
+            }
+        };
+        match addr >> 12 {
+            8 => self.prg[0] = v,
+            0xA => self.prg[1] = v,
+            page @ 0xB..=0xE => {
+                let r = &mut self.chr[(page as usize - 0xB) * 2 + (addr as usize >> 3 & 1)];
+                *r = nibble(*r);
+            }
+            0xF => match addr >> 2 & 3 {
+                0 | 1 => self.irq.reload = nibble(self.irq.reload),
+                2 => self.irq.control(v),
+                _ => self.irq.acknowledge(),
+            },
+            _ => {}
+        }
+        true
+    }
+
+    fn map(&self, header: &Header, b: &mut Banks) {
+        let last = last_8k(header);
+        b.prg = [self.prg[0] as u32, self.prg[1] as u32, last - 1, last];
+        b.chr = self.chr.map(u32::from);
+    }
+
+    fn clocked(&self) -> bool {
+        true
+    }
+
+    fn clock(&mut self) -> bool {
+        self.irq.clock();
+        false
+    }
+
+    fn irq(&self) -> bool {
+        self.irq.irq
+    }
+
+    fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
+        io.bytes(&mut self.prg)?;
+        io.bytes(&mut self.chr)?;
         self.irq.sync(io)
     }
 

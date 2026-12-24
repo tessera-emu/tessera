@@ -8,11 +8,15 @@ use crate::Tv;
 use crate::apu::Apu;
 use crate::cartridge::{Cartridge, Controllers};
 use crate::ppu::Ppu;
+use crate::vs::Vs;
 use tessera_cpu::mos6502::{Interrupts, Lines};
 
 /// Of a cycle's three PPU dots, how many come before the CPU's access. The
 /// console can start up in any of a few alignments; this is a common one.
 const DOTS_BEFORE: u32 = 2;
+
+/// How long a coin takes to fall past the switch.
+const COIN_FRAMES: u8 = 4;
 
 /// The paddle turned all the way left, and how much more it is on the right.
 const PADDLE_LEFT: u8 = 0x54;
@@ -46,6 +50,11 @@ pub struct NesBus {
     pointer: (Option<(u32, u32)>, bool),
     /// How far the paddle is turned.
     paddle: u8,
+    /// Frames each coin slot still sees a coin for, and whether the button
+    /// for it was down.
+    coins: [(u8, bool); 2],
+    /// How far the VS. System's copy protection has got.
+    protection: u8,
     /// The tablet's bits still to come, and the clock that moves them.
     pen: (u32, bool),
     /// What each port has left to send: on its usual line, then on the
@@ -86,11 +95,13 @@ pub struct NesBus {
 
 impl NesBus {
     pub fn new(cart: Cartridge, tv: Tv) -> Self {
+        let mut ppu = Ppu::new(tv);
+        ppu.set_vs(cart.header.vs);
         Self {
             tv,
             extra_dot: 5,
             ram: [0; 0x800],
-            ppu: Ppu::new(tv),
+            ppu,
             apu: Apu::new(tv),
             cart,
             behind: 0,
@@ -103,6 +114,8 @@ impl NesBus {
             pads: [Some(0), None, None, None],
             pointer: (None, false),
             paddle: PADDLE_LEFT + PADDLE_TURN / 2,
+            coins: [(0, false); 2],
+            protection: 0,
             pen: (0, false),
             shift: [0; 4],
             strobe: false,
@@ -348,6 +361,7 @@ impl NesBus {
             0x4015 => self.with_apu(Apu::read_status) | (self.inner_bus & 0x20),
             0x4016 | 0x4017 => self.read_pad(addr as usize & 1),
             0x4000..=0x401F => self.open_bus,
+            0x4020..=0x5FFF if self.cart.header.vs.is_some() => self.read_vs(addr),
             _ => {
                 if self.cart.shows_ppu(addr) {
                     self.catch_up();
@@ -390,6 +404,50 @@ impl NesBus {
         if let (true, Some((x, _))) = (controllers.paddle(), at) {
             self.paddle = PADDLE_LEFT + (x * PADDLE_TURN as u32 / 255) as u8;
         }
+        if let Some(vs) = self.cart.header.vs {
+            self.plug_arcade(vs);
+        }
+    }
+
+    /// The arcade's controls from a pad's: Start is the cabinet's button for
+    /// that player, where a pad has Select, and Select puts a coin in.
+    fn plug_arcade(&mut self, vs: Vs) {
+        for ((left, was), pad) in self.coins.iter_mut().zip(&mut self.pads) {
+            let v = pad.unwrap_or_default();
+            let coin = v & 0x04 != 0;
+            *left = if coin && !*was {
+                COIN_FRAMES
+            } else {
+                left.saturating_sub(1)
+            };
+            *was = coin;
+            // One game checks that a line nothing's on is high.
+            let high = if vs.kind == 4 { 0x08 } else { 0 };
+            *pad = Some(v & 0xF3 | (v & 0x08) >> 1 | high);
+        }
+        if self.controllers == Controllers::VsSwapped {
+            let [a, b, ..] = self.pads.map(Option::unwrap_or_default);
+            self.pads[0] = Some(b & 0xF3 | a & 0x0C);
+            self.pads[1] = Some(a & 0xF3 | b & 0x0C);
+        }
+    }
+
+    /// Where the arcade has copy protection and nothing else.
+    fn read_vs(&mut self, addr: u16) -> u8 {
+        let vs = self.cart.header.vs;
+        let everywhere = vs.is_some_and(|vs| vs.kind == 3);
+        if addr == 0x5E00 {
+            self.protection = 0;
+        } else if (addr == 0x5E01) != everywhere
+            && let Some(answers) = vs.and_then(Vs::protection)
+        {
+            let v = answers[self.protection as usize & 0x1F];
+            self.protection = self.protection.wrapping_add(1);
+            return v;
+        }
+        self.cart
+            .cpu_access(addr, self.open_bus)
+            .unwrap_or(self.open_bus)
     }
 
     /// What's latched on one of `shift`'s lines, first bit lowest. An
@@ -401,6 +459,11 @@ impl NesBus {
             // Two controllers, then which port it is.
             (Controllers::FourScore, 0 | 1) => {
                 pad(line) | pad(line + 2) << 8 | 0x08 >> line << 16 | 0xFF << 24
+            }
+            (Controllers::VsGun, 0) => {
+                let (at, trigger) = self.pointer;
+                let light = at.is_some_and(|(x, y)| self.ppu.lit(x, y));
+                alone(0x10 | (light as u8) << 6 | (trigger as u8) << 7)
             }
             (Controllers::FourFamicom, _) | (_, 0 | 1) => self.pads[line].map_or(0, alone),
             (Controllers::Paddle | Controllers::PaddleFamicom, 3) => {
@@ -442,12 +505,24 @@ impl NesBus {
     }
 
     fn read_pad(&mut self, port: usize) -> u8 {
-        let bus = self.open_bus & 0xE0;
+        // The arcade drives every line: its switches, all off, and coins.
+        let bus = match self.cart.header.vs {
+            Some(_) if port == 1 => 0,
+            Some(_) => [0x20, 0x40]
+                .iter()
+                .zip(&self.coins)
+                .fold(0, |v, (bit, (left, _))| if *left > 0 { v | bit } else { v }),
+            None => self.open_bus & 0xE0,
+        };
         let (at, trigger) = self.pointer;
         if (port, self.controllers) == (1, Controllers::Zapper) {
             self.catch_up();
             let dark = !at.is_some_and(|(x, y)| self.ppu.lit(x, y));
             return bus | (dark as u8) << 3 | (trigger as u8) << 4;
+        }
+        if self.controllers == Controllers::VsGun {
+            // It's latched like a pad, so what it sees is asked for then.
+            self.catch_up();
         }
         self.see_strobe();
         // A button or a pen has lines of its own.
@@ -514,6 +589,10 @@ impl NesBus {
         w.u8(self.paddle);
         w.u32(self.pen.0);
         w.bool(self.pen.1);
+        if self.cart.header.vs.is_some() {
+            w.bytes(&self.coins.map(|(left, _)| left));
+            w.u8(self.protection);
+        }
     }
 
     /// `version` is the whole state's.
@@ -554,6 +633,12 @@ impl NesBus {
         }
         self.paddle = r.u8()?;
         self.pen = (r.u32()?, r.bool()?);
+        if self.cart.header.vs.is_some() {
+            for (left, was) in &mut self.coins {
+                (*left, *was) = (r.u8()?, true);
+            }
+            self.protection = r.u8()?;
+        }
         Ok(())
     }
 }
@@ -589,6 +674,11 @@ impl Bus for NesBus {
                 self.clock_pen(v);
                 let put = self.cycles & 1 == 0;
                 self.out = Some((v & 1 != 0, self.cycles + put as u64));
+                if self.cart.header.vs.is_some() {
+                    self.catch_up();
+                    let cycle = self.cycles;
+                    self.cart.cpu_write(addr, v, cycle);
+                }
             }
             0x4000..=0x4013 | 0x4015 | 0x4017 => self.with_apu(|apu| apu.write(addr, v)),
             0x4018..=0x401F => {}

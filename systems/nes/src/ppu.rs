@@ -18,6 +18,7 @@ use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 
 use crate::Tv;
 use crate::cartridge::Cartridge;
+use crate::vs::Vs;
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 240;
@@ -170,6 +171,8 @@ pub struct Ppu {
     last_read: u64,
     frame: Framebuffer,
     colors: Box<[[u8; 4]; 512]>,
+    /// It's an arcade machine's.
+    vs: Option<Vs>,
 }
 
 impl Ppu {
@@ -236,6 +239,7 @@ impl Ppu {
             last_read: 0,
             frame: Framebuffer::new(WIDTH, HEIGHT),
             colors: crate::palette::generate(),
+            vs: None,
         };
         ppu.set_tv(tv);
         ppu
@@ -372,7 +376,10 @@ impl Ppu {
                 if self.scanline == self.vblank_line && self.dot == 1 {
                     self.miss_vblank = true;
                 }
-                (0xE0, v)
+                match self.vs.and_then(Vs::id) {
+                    Some(id) => (0xFF, v & 0xE0 | id),
+                    None => (0xE0, v),
+                }
             }
             4 => (0xFF, self.read_oam()),
             7 => {
@@ -407,9 +414,17 @@ impl Ppu {
         self.latch
     }
 
+    pub fn set_vs(&mut self, vs: Option<Vs>) {
+        self.vs = vs;
+        if let Some(vs) = vs {
+            self.colors = crate::palette::arcade(vs.colors());
+        }
+    }
+
     pub fn write_register(&mut self, cart: &mut Cartridge, reg: u16, v: u8) {
         self.drive_latch(0xFF, v);
-        match reg & 7 {
+        let swap = reg & 6 == 0 && self.vs.is_some_and(Vs::swapped);
+        match reg & 7 ^ swap as u16 {
             0 => {
                 // The sprites' size matters to it.
                 if (self.ctrl ^ v) & 0x20 != 0 {

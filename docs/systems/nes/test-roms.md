@@ -76,3 +76,22 @@ third and a fourth pressing buttons for 90 seconds. Both change what happens
 in 15 and one of them in six more; the others want more players picked in a
 menu first, and weren't tried further. Arkanoid's paddle, Arkanoid II's
 and the Oeka Kids games' pen go where they're pointed.
+
+## Boards with no games to test
+
+139 mapper numbers came in one go on 2026-12-23, nearly all for unlicensed games and
+collections that aren't in the test library. All but one were run beside the code of an
+emulator that has it, both given the same random writes, reads, PPU addresses
+and CPU cycles, 80 to 450 times over with ROMs of several sizes. After every
+step the two had to show the same PRG, CHR and nametables and agree on the
+interrupt. Our side was saved and loaded along the way.
+
+- 135 went against Mesen's boards. They agree except where Mesen simplifies:
+  165 never interrupts there, 163's switch halfway down the picture goes by the
+  scanline and not the PPU's address, and 158 differs after a counter value of
+  255.
+- 90, 209 and 211 went against FCEUmm's, which is newer. They agree.
+- The VS. System (99) was tried with three changed copies of VS. Super Mario
+  Bros., which take a coin, start and play.
+
+That shows the boards do what those emulators do, not that a game works.

@@ -8,9 +8,13 @@
 
 mod bandai;
 mod chip;
+mod clones;
+mod combined;
 mod extras;
+mod flash;
 mod konami;
 mod mmc5;
+mod multi;
 mod namco163;
 mod opll;
 mod others;
@@ -18,7 +22,7 @@ mod sunsoft;
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
-pub use chip::Fetch;
+pub use chip::{Fetch, Window};
 use chip::{Io, RamAt};
 
 use crate::cartridge::{Header, Mirroring};
@@ -74,6 +78,24 @@ impl Banks {
             chr_on: true,
             chr_write: true,
         }
+    }
+
+    fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
+        for bank in self
+            .prg
+            .iter_mut()
+            .chain(&mut self.chr)
+            .chain(&mut self.nametables)
+            .chain([&mut self.ram])
+        {
+            io.u32(bank)?;
+        }
+        io.bools([
+            &mut self.ram_read,
+            &mut self.ram_write,
+            &mut self.chr_on,
+            &mut self.chr_write,
+        ])
     }
 
     fn prg_32k(&mut self, bank: u32) {
@@ -665,6 +687,8 @@ enum Mmc3Kind {
     /// Flash cartridges (268) that reissues and collections come on, with
     /// registers from this address to pick each game's part of the ROM.
     Coolboy(u16),
+    /// The boards in `clones`, by mapper number.
+    Clone(u16),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -686,8 +710,8 @@ struct Mmc3 {
     a12_fell: u64,
     /// TC0690's interrupt comes some CPU cycles late.
     irq_in: u8,
-    /// The boards' own registers; only 268's has more than two.
-    outer: [u8; 4],
+    /// The boards' own registers: two on most, four on 268's.
+    outer: [u8; 16],
 }
 
 impl Mmc3 {
@@ -708,7 +732,7 @@ impl Mmc3 {
             a12: false,
             a12_fell: 0,
             irq_in: 0,
-            outer: [0; 4],
+            outer: [0; 16],
         }
     }
 
@@ -750,8 +774,25 @@ impl Mmc3 {
     fn outers(&self) -> usize {
         match self.kind {
             Mmc3Kind::Coolboy(_) => 4,
+            Mmc3Kind::Clone(_) => 16,
             _ => 2,
         }
+    }
+
+    fn starts_over(&self) -> bool {
+        matches!(self.kind, Mmc3Kind::Clone(_))
+    }
+
+    /// `true` if the banks changed, which they don't.
+    fn after_read(&mut self, addr: u16, v: &mut u8) -> bool {
+        // 254 flips bits of its RAM until the game has unlocked it.
+        if self.kind == Mmc3Kind::Clone(254)
+            && self.outer[0] == 0
+            && (0x6000..0x8000).contains(&addr)
+        {
+            *v ^= self.outer[1];
+        }
+        false
     }
 
     fn is_108(&self) -> bool {
@@ -768,6 +809,9 @@ impl Mmc3 {
     fn write(&mut self, header: &Header, addr: u16, v: u8) {
         if self.kind == Mmc3Kind::Tc0690 {
             return self.write_tc0690(header, addr, v);
+        }
+        if let Mmc3Kind::Clone(mapper) = self.kind {
+            return self.write_clone(mapper, addr, v);
         }
         if addr < 0x8000 {
             match self.kind {
@@ -794,6 +838,11 @@ impl Mmc3 {
             }
             return;
         }
+        self.write_mmc3(addr, v);
+    }
+
+    /// The chip's own registers.
+    fn write_mmc3(&mut self, addr: u16, v: u8) {
         match addr & 0xE001 {
             0x8000 => {
                 // MMC6 can't have its RAM set up while bit 5 is clear.
@@ -825,14 +874,21 @@ impl Mmc3 {
     /// The PPU put `addr` on its bus.
     #[inline]
     fn ppu_address(&mut self, header: &Header, addr: u16, dot: u64) {
-        let high = addr & 0x1000 != 0;
-        if high && !self.a12 && dot.wrapping_sub(self.a12_fell) >= A12_LOW_DOTS {
+        if self.a12_rose(addr, dot) {
             self.clock_irq(header);
         }
+    }
+
+    /// Whether A12 rose, after being low long enough to count.
+    #[inline]
+    fn a12_rose(&mut self, addr: u16, dot: u64) -> bool {
+        let high = addr & 0x1000 != 0;
+        let rose = high && !self.a12 && dot.wrapping_sub(self.a12_fell) >= A12_LOW_DOTS;
         if !high && self.a12 {
             self.a12_fell = dot;
         }
         self.a12 = high;
+        rose
     }
 
     /// The counter can't step more than once in [`A12_LOW_DOTS`].
@@ -849,14 +905,7 @@ impl Mmc3 {
     }
 
     fn clock_irq(&mut self, header: &Header) {
-        let was = self.irq_counter;
-        let reload = std::mem::take(&mut self.irq_reload);
-        if was == 0 || reload {
-            self.irq_counter = self.irq_latch;
-        } else {
-            self.irq_counter -= 1;
-        }
-        if self.irq_counter == 0 && self.irq_enabled && (!self.rev_a || was != 0 || reload) {
+        if self.count() {
             if self.kind == Mmc3Kind::Tc0690 {
                 self.irq_in = if header.submapper == 1 { 6 } else { 22 };
             } else {
@@ -865,11 +914,23 @@ impl Mmc3 {
         }
     }
 
+    /// The counter goes on. `true` if it asks for an interrupt.
+    fn count(&mut self) -> bool {
+        let was = self.irq_counter;
+        let reload = std::mem::take(&mut self.irq_reload);
+        if was == 0 || reload {
+            self.irq_counter = self.irq_latch;
+        } else {
+            self.irq_counter -= 1;
+        }
+        self.irq_counter == 0 && self.irq_enabled && (!self.rev_a || was != 0 || reload)
+    }
+
     fn map(&self, header: &Header, b: &mut Banks) {
         let r = self.regs.map(u32::from);
         let banks = match self.kind {
             // The last of whatever part is picked.
-            Mmc3Kind::Coolboy(_) => 0x1_0000,
+            Mmc3Kind::Coolboy(_) | Mmc3Kind::Clone(_) => 0x1_0000,
             _ => (header.prg_rom / 0x2000).max(2) as u32,
         };
         b.prg = [r[6], r[7], banks - 2, banks - 1];
@@ -967,13 +1028,14 @@ impl Mmc3 {
                 b.prg = b.prg.map(|p| p & 0x3F | half);
             }
             Mmc3Kind::Coolboy(_) => self.map_coolboy(b),
+            Mmc3Kind::Clone(mapper) => self.map_clone(mapper, header, b),
             _ => {}
         }
     }
 
     /// As in Mesen, whose version is from FCEUX's (GPL-2.0 or later).
     fn map_coolboy(&self, b: &mut Banks) {
-        let [r0, r1, r2, r3] = self.outer.map(u32::from);
+        let [r0, r1, r2, r3, ..] = self.outer.map(u32::from);
         // Bits off in the mask come from the board's registers.
         let mask = (0x3F | r1 & 0x40 | (r1 & 0x20) << 2) ^ (r0 & 0x40) >> 2 ^ (r1 & 0x80) >> 2;
         let base = (r0 & 7 | (r1 & 0x10) >> 1 | (r1 & 0x0C) << 2 | (r0 & 0x30) << 2) << 4;
@@ -1147,28 +1209,43 @@ impl Board {
             4 if header.submapper == 1 => mmc3(Mmc3Kind::Mmc6),
             4 => mmc3(Mmc3Kind::Mmc3),
             5 => Chip::Other(Box::new(mmc5::Mmc5::new())),
-            6 | 17 => Chip::Other(Box::new(extras::Ffe::new(header))),
+            6 | 8 | 17 => Chip::Other(Box::new(extras::Ffe::new(header))),
             7 => latch(Latch::Axrom),
             9 => Chip::Mmc2(Mmc2::new(false)),
             10 => Chip::Mmc2(Mmc2::new(true)),
-            11 => latch(Latch::ColorDreams),
+            11 | 144 => latch(Latch::ColorDreams),
             13 => latch(Latch::Cprom),
             15 | 120 | 244 => Chip::Other(Box::new(extras::Bootleg::new(header))),
             16 | 153 | 157 | 159 => Chip::Other(Box::new(bandai::Fcg::new(header))),
             18 => Chip::Other(Box::new(others::Ss88006::default())),
             19 | 210 => Chip::Other(Box::new(namco163::Namco163::new(header))),
-            21 | 22 | 23 | 25 => Chip::Other(Box::new(konami::Vrc4::new(header))),
+            21 | 22 | 23 | 25 | 27 => Chip::Other(Box::new(konami::Vrc4::new(header))),
             24 | 26 => Chip::Other(Box::new(konami::Vrc6::new(header))),
             28 => Chip::Other(Box::new(extras::Action53::default())),
             32 => Chip::Other(Box::new(others::IremG101::default())),
             33 => simple(false),
+            n if clones::supports(n) => Chip::Mmc3(Mmc3 {
+                outer: clones::outer(n, header),
+                ..Mmc3::new(Mmc3Kind::Clone(n), matches!(n, 12 | 114))
+            }),
+            30 | 111 => Chip::Other(Box::new(flash::FlashBoard::new(header))),
+            36 | 132 | 136 | 147 | 172 | 173 => {
+                Chip::Other(Box::new(combined::Txc::new(header.mapper)))
+            }
+            90 | 209 | 211 => Chip::Other(Box::new(combined::Jy::new(header.mapper))),
+            99 => Chip::Other(Box::new(extras::VsBoard::default())),
+            116 => Chip::Other(Box::new(combined::Three::default())),
+            163 => Chip::Other(Box::new(combined::Nanjing::default())),
+            252 => Chip::Other(Box::new(konami::Waixing252::default())),
+            176 => Chip::Other(Box::new(combined::Fk23c::new(header))),
+            n if multi::supports(n) => Chip::Other(Box::new(multi::Multi::new(header))),
             // Two unrelated boards share the number.
             34 if header.submapper == 1 || header.submapper == 0 && header.chr_rom > 0x2000 => {
                 latch(Latch::Nina001)
             }
             34 => latch(Latch::Bnrom),
             48 => mmc3(Mmc3Kind::Tc0690),
-            64 => Chip::Other(Box::new(extras::Rambo1::default())),
+            64 | 158 => Chip::Other(Box::new(extras::Rambo1::new(header))),
             65 => Chip::Other(Box::new(others::IremH3001::new())),
             66 => latch(Latch::Gxrom),
             67 => Chip::Other(Box::new(sunsoft::Sunsoft3::default())),
@@ -1182,7 +1259,7 @@ impl Board {
             76 => mmc3(Mmc3Kind::Namco76),
             77 => latch(Latch::Irem77),
             78 => latch(Latch::Irem78),
-            79 => latch(Latch::Nina003),
+            79 | 146 => latch(Latch::Nina003),
             80 | 82 | 207 | 552 => Chip::Other(Box::new(others::TaitoX1::new(header))),
             85 => Chip::Other(Box::new(konami::Vrc7::new())),
             86 => latch(Latch::Jaleco86),
@@ -1234,7 +1311,10 @@ impl Board {
             _ => None,
         };
         let mut board = Self {
-            reads: other.is_some_and(|c| c.reads()),
+            reads: match &chip {
+                Chip::Mmc3(m) => matches!(m.kind, Mmc3Kind::Clone(n) if clones::reads(n)),
+                _ => other.is_some_and(|c| c.reads()),
+            },
             sounds: other.is_some_and(|c| c.sounds()),
             fetches: other.is_some_and(|c| c.fetches()),
             clocked: match &chip {
@@ -1244,7 +1324,10 @@ impl Board {
                 _ => false,
             },
             watches_ppu,
-            watches_fetches: matches!(chip, Chip::Mmc2(_)),
+            watches_fetches: match &chip {
+                Chip::Mmc3(m) => m.kind == Mmc3Kind::Clone(165),
+                _ => matches!(chip, Chip::Mmc2(_)),
+            },
             bus_conflicts,
             banks: Banks::new(header),
             chip,
@@ -1270,6 +1353,10 @@ impl Board {
         match &self.chip {
             Chip::Latch(l, _) => l.answers(addr),
             Chip::Other(c) => c.answers(addr),
+            Chip::Mmc3(Mmc3 {
+                kind: Mmc3Kind::Clone(n),
+                ..
+            }) => clones::answers(*n, addr),
             Chip::Mmc3(m) => {
                 addr >= 0x8000
                     || match m.kind {
@@ -1313,8 +1400,53 @@ impl Board {
     /// The board's own answer to a CPU read, if it has one.
     pub fn read(&mut self, addr: u16, open_bus: u8) -> Option<u8> {
         match &mut self.chip {
+            Chip::Mmc3(m) => match m.kind {
+                Mmc3Kind::Clone(n) => m.read_clone(n, addr, open_bus),
+                _ => None,
+            },
             Chip::Other(c) => c.read(addr, open_bus),
             _ => None,
+        }
+    }
+
+    pub fn window(&self, addr: u16) -> Option<Window> {
+        if let Chip::Mmc3(m) = &self.chip {
+            return m.window(addr);
+        }
+        self.other().and_then(|c| c.window(addr))
+    }
+
+    /// `true` if the banks changed.
+    pub fn after_read(&mut self, header: &Header, addr: u16, v: &mut u8) -> bool {
+        let changed = match &mut self.chip {
+            Chip::Mmc3(m) => m.after_read(addr, v),
+            Chip::Other(c) => c.after_read(addr, v),
+            _ => false,
+        };
+        if changed {
+            self.map(header);
+        }
+        changed
+    }
+
+    pub fn insert(&mut self, prg: &[u8]) {
+        if let Chip::Other(c) = &mut self.chip {
+            c.insert(prg);
+        }
+    }
+
+    /// See [`chip::Chip::resets`].
+    pub fn resets(&self) -> Option<u8> {
+        match &self.chip {
+            Chip::Mmc3(m) => m.starts_over().then_some(0),
+            _ => self.other().and_then(|c| c.resets()),
+        }
+    }
+
+    pub fn set_resets(&mut self, header: &Header, n: u8) {
+        if let Chip::Other(c) = &mut self.chip {
+            c.set_resets(n);
+            self.map(header);
         }
     }
 
@@ -1376,6 +1508,12 @@ impl Board {
         self.other().map_or(&[], |c| c.kept())
     }
 
+    /// A write to `addr` can change what `kept` has.
+    pub fn saves(&self, addr: u16) -> bool {
+        self.other()
+            .is_some_and(|c| !c.kept().is_empty() && c.saves(addr))
+    }
+
     pub fn load_kept(&mut self, data: &[u8]) {
         if let Chip::Other(c) = &mut self.chip {
             let kept = c.kept_mut();
@@ -1404,10 +1542,11 @@ impl Board {
 
     /// A pattern byte was read. `true` if that changed the banks.
     pub fn fetched(&mut self, header: &Header, addr: u16) -> bool {
-        let Chip::Mmc2(m) = &mut self.chip else {
-            return false;
+        let changed = match &mut self.chip {
+            Chip::Mmc2(m) => m.fetched(addr),
+            Chip::Mmc3(m) => m.fetched_165(addr),
+            _ => false,
         };
-        let changed = m.fetched(addr);
         if changed {
             self.map(header);
         }
@@ -2068,5 +2207,81 @@ mod tests {
             );
             assert_eq!(c.irq(), again.irq(), "mapper {mapper}");
         }
+    }
+
+    /// 45: four registers in turn, then the last one's bit 6 locks them. And
+    /// 12's register is only below 0x6000, not where a game keeps its RAM.
+    #[test]
+    fn clones_keep_their_registers_apart() {
+        let mut c = cart(45, 32, 32);
+        for v in [0, 0x10, 0x0F, 0x70] {
+            c.cpu_write(0x6000, v, 0);
+        }
+        assert_eq!(prg(&c), [0x10, 0x11, 0x1E, 0x1F]);
+        c.cpu_write(0x6000, 0x80, 0);
+        assert_eq!(chr(&c)[0], 0);
+
+        let mut data = rom(12, 8, 64, 0);
+        data[16 + 8 * 0x4000 + 0x100 * 0x400] = 0x77;
+        let mut c = Cartridge::from_bytes(&data).unwrap();
+        c.cpu_write(0x6000, 0x11, 0);
+        assert_eq!(chr(&c)[0], 0);
+        c.cpu_write(0x4100, 0x01, 0);
+        assert_eq!(chr(&c)[0], 0x77);
+    }
+
+    /// The J.Y. chip counts down CPU cycles, eight at a time here.
+    #[test]
+    fn jy_counts_and_multiplies() {
+        let mut c = cart(90, 8, 8);
+        for (addr, v) in [(0xC001, 0x84), (0xC004, 7), (0xC005, 1), (0xC003, 0)] {
+            c.cpu_write(addr, v, 0);
+        }
+        let cycles = (1..100).find(|_| {
+            c.clock(false);
+            c.irq()
+        });
+        assert_eq!(cycles, Some(16));
+        c.cpu_write(0xC002, 0, 0);
+        assert!(!c.irq());
+        c.cpu_write(0x5800, 200, 0);
+        c.cpu_write(0x5801, 3, 0);
+        assert_eq!(
+            [0x5800, 0x5801].map(|a| c.cpu_access(a, 0)),
+            [Some(0x58), Some(2)]
+        );
+    }
+
+    /// GTROM writes its own ROM, and that's its save.
+    #[test]
+    fn flash_is_written_erased_and_kept() {
+        let mut c = cart(111, 2, 0);
+        let command = |c: &mut Cartridge, last: &[(u16, u8)]| {
+            for &(addr, v) in [(0xD555, 0xAA), (0xAAAA, 0x55)].iter().chain(last) {
+                c.cpu_write(addr, v, 0);
+            }
+        };
+        c.cpu_write(0x9000, 0, 0);
+        assert_eq!(c.cpu_read(0xA000), Some(1), "no command came first");
+        command(
+            &mut c,
+            &[
+                (0xD555, 0x80),
+                (0xD555, 0xAA),
+                (0xAAAA, 0x55),
+                (0xA000, 0x30),
+            ],
+        );
+        assert_eq!(
+            [0x9FFF, 0xA000, 0xAFFF, 0xB000].map(|a| c.cpu_access(a, 0)),
+            [Some(0), Some(0xFF), Some(0xFF), Some(1)]
+        );
+        command(&mut c, &[(0xD555, 0xA0), (0xA123, 0x42)]);
+        let mut w = StateWriter::new();
+        c.save(&mut w);
+        let mut again = cart(111, 2, 0);
+        again.load(&mut StateReader::new(&w.into_bytes())).unwrap();
+        assert_eq!(again.cpu_access(0xA123, 0), Some(0x42));
+        assert_eq!(again.cpu_access(0xA124, 0), Some(0xFF));
     }
 }

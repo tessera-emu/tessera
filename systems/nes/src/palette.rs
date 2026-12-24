@@ -77,6 +77,21 @@ pub fn generate() -> Box<[[u8; 4]; 512]> {
     out
 }
 
+/// The same for the arcade's PPUs, which do output RGB: `colors` with three
+/// bits of each. Emphasis turns a channel all the way up.
+pub fn arcade(colors: &[u16; 64]) -> Box<[[u8; 4]; 512]> {
+    let mut out = Box::new([[0xFF; 4]; 512]);
+    for (index, color) in out.iter_mut().enumerate() {
+        for (channel, v) in color[..3].iter_mut().enumerate() {
+            if index >> 6 & 1 << channel == 0 {
+                let level = colors[index & 0x3F] >> (6 - 3 * channel) & 7;
+                *v = (level * 255 / 7) as u8;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

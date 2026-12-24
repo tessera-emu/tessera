@@ -32,7 +32,13 @@ experiment found about shared code is in
   Retro-Bit's and Pixel Heart's reissues (268, and 446 as an H3001), Konami's
   VRC5 with its kanji ROM, Front Fareast's copiers (6 and 17), and bootlegs'
   15, 120, 193, 224, 244 and 250.
-- Homebrew's Action 53 (28) and NROM-368 (0 with 48 KiB of ROM, or 474).
+- Homebrew's Action 53 (28), NROM-368 (0 with 48 KiB of ROM, or 474), UNROM 512
+  (30) and GTROM (111), which save in their own ROM, and 29, 31 and 218.
+- Every iNES mapper number that Mesen, FCEUmm, FCEUX and Nestopia all have:
+  the bootleg MMC3s, collections of games, and unlicensed boards by J.Y.
+  Company, Sachen, Waixing, TXC, Kaiser and others.
+- The VS. System (99), Nintendo's arcade machine. Select drops a coin and Start
+  is the player's start button. Its switches are all off.
 - Their sound: VRC6, VRC7's FM, MMC5, Namco 163 and Sunsoft 5B, mixed with the
   console's.
 - PAL and Dendy timing, picked by the game's header or by hand.
@@ -55,10 +61,14 @@ experiment found about shared code is in
 ## Known gaps
 
 - **Boards:** 446 is only an H3001; its other forms aren't in the test
-  library. The VS. System (99) is an arcade machine, with coins and switches,
-  and isn't here. MMC3 clones by Acclaim count lines as Nintendo's chip does.
+  library. Most of the unlicensed boards and collections were checked only
+  against other emulators' code, not with games
+  ([how](test-roms.md#boards-with-no-games-to-test)). MMC3 clones by Acclaim count lines as Nintendo's chip does.
   Most games changed to run on a copier start, but Famicom Jump II, Dragon
   Ball: Dai Maou Fukkatsu and a few others don't. The originals do.
+- **VS. System:** games for two consoles in one cabinet don't start, and the
+  switches (price, difficulty) can't be set. Old headers don't say which colors
+  a game was made for, so those get Super Mario Bros.'s; NES 2.0 headers do.
 - **Extras in cartridges:** the Datach's barcode reader, Karaoke Studio's
   microphone and Jaleco's speech chips aren't emulated, nor the 5B's noise and
   envelope, which its one game doesn't use.
@@ -135,7 +145,7 @@ None: the NES has no BIOS.
   their sound, and PAL's figures.
 - [FCEUmm](https://github.com/libretro/libretro-fceumm) and
   [FCEUX](https://github.com/TASVideos/fceux) (GPL-2.0 or later): boards 446, 268
-  and VRC5's kanji table.
+  and J.Y. Company's, and VRC5's kanji table.
 - [emu2413](https://github.com/digital-sound-antiques/emu2413) (MIT): how
   VRC7's envelopes and rounding work.
 - [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms):
