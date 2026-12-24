@@ -3,7 +3,7 @@
 
 use tessera_core::StateError;
 
-use super::chip::{Chip, Io};
+use super::chip::{Chip, Io, PULSE};
 use super::{Banks, PRG_OFF, PRG_ROM, arrangement, last_8k, last_16k, sync_option};
 use crate::cartridge::Header;
 
@@ -268,6 +268,23 @@ impl Chip for Fme7 {
         true
     }
 
+    fn sound_steady(&self) -> u32 {
+        // A voice that's heard changes when its square wave turns over,
+        // every eight steps.
+        (0..3)
+            .filter(|&i| self.sound[7] & 1 << i == 0 && self.sound[8 + i] & 0x0F != 0)
+            .map(|i| {
+                let r = &self.sound[i * 2..];
+                let period = (r[0] as u32 | (r[1] as u32 & 0x0F) << 8).max(1);
+                let steps = 8 - (self.steps[i] as u32 & 7);
+                let ticks = (self.timers[i] as u32).max(1) + (steps - 1) * period;
+                // The timers tick on every other clock.
+                ticks * 2 - 1 - !self.half as u32
+            })
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+
     fn sound(&self) -> f32 {
         // Steps of 3 dB.
         const LEVELS: [f32; 16] = [
@@ -277,7 +294,7 @@ impl Chip for Fme7 {
             .filter(|&i| self.sound[7] & 1 << i == 0 && self.steps[i] < 8)
             .map(|i| LEVELS[self.sound[8 + i] as usize & 0x0F])
             .sum::<f32>()
-            * 0.003
+            * (0.861 * PULSE / LEVELS[12])
     }
 
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {

@@ -401,9 +401,14 @@ impl Opll {
         }
     }
 
-    /// The level now: a voice at full is about 0.4 either way.
+    /// Calls of [`Self::clock`] before the next sample.
+    pub fn steady(&self) -> u32 {
+        self.wait as u32 - 1
+    }
+
+    /// The level now: a voice at full is about 0.3 either way.
     pub fn level(&self) -> f32 {
-        self.sum as f32 / 5000.0
+        self.sum as f32 / 6818.0
     }
 
     pub fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
@@ -443,6 +448,7 @@ impl Opll {
 
 #[cfg(test)]
 mod tests {
+    use super::super::chip::PULSE;
     use super::*;
 
     fn play(instrument: u8, samples: usize) -> Vec<i32> {
@@ -471,6 +477,27 @@ mod tests {
             "{rises} waves in a quarter second"
         );
         assert!(tail.iter().any(|&s| s > 200), "it can be heard");
+    }
+
+    #[test]
+    fn as_loud_against_a_pulse_as_measured() {
+        // The nearest it has to a square wave, at full volume.
+        let mut fm = Opll::new();
+        let patch = [0x22, 0x21, 0x20, 0x07, 0xF0, 0xF0, 0x0F, 0x0F];
+        let regs = (0..)
+            .zip(patch)
+            .chain([(0x30, 0), (0x10, 0x22), (0x20, 0x19)]);
+        for (reg, v) in regs {
+            fm.select(reg);
+            fm.write(v);
+        }
+        let mut power = 0.0;
+        for _ in 0..49_716 {
+            fm.sample();
+            power += fm.level() * fm.level();
+        }
+        let db = 20.0 * ((power / 49_716.0).sqrt() / (PULSE / 2.0)).log10();
+        assert!((db - 11.3).abs() < 0.3, "{db} dB");
     }
 
     #[test]

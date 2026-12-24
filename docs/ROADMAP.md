@@ -164,7 +164,7 @@ the new crates.
 ### 3.4 Settings
 
 - [x] Settings screen: pages switched with the shoulders, each setting changed a step with Left and Right, a line of help for the selected one; from the library (Back, or the Settings button) and the pause menu
-- [x] Video: integer / fit / stretch scaling, aspect correction, the FPS counter, and fullscreen and borderless on desktop (vsync stays on: Slint's wgpu renderer always presents with it, and frame pacing relies on it)
+- [x] Video: integer / fit / stretch scaling, aspect ratio (original, 4:3 or square pixels), the FPS counter, and fullscreen and borderless on desktop (vsync stays on: Slint's wgpu renderer always presents with it, and frame pacing relies on it)
 - [x] Audio: volume (in 5% steps), latency (16 to 256 ms), and the output device on desktop (System default, or one by name; it changes at once, and a device that's gone falls back to the default)
 - [x] Input: interactive rebinding ("press a button", or two together for a combo; X puts back the default), hotkeys (on controllers, Select with another button: Select + R1 saves, Select + L1 loads, Select + Left and Right pick the slot, Select + R2 turns fast-forward on or off, Select + X takes a screenshot; Android shows only controller bindings), per-system bindings (each system's Controls page binds its own buttons, by the names its controller prints; hotkeys are shared)
 - [x] Input profiles: named sets of control bindings, kept per system; each system chooses one (Profile, on its Controls page), and a profile tied to a controller ("Use with") takes over while that controller is connected. Hotkeys are shared by every profile. Renaming waits for a text field (the config file meanwhile)
@@ -517,18 +517,18 @@ The groundwork, needed whichever system comes first (2026-12-16):
 - [x] Shared code free of Game Boy assumptions: systems known by id instead of by name; their folders, file types and RetroArch cores in the loader; a soft reset in the `System` trait (found by the NES experiment, PR #48)
 - [x] The ES-DE folder layout (above), apart from the extensions systems share
 - [x] `prototypes/` and the old SDL3 + ash frontend code deleted, with CI's `--exclude` lists for them
-- [ ] The default for aspect correction, with the first system whose pixels aren't square
+- [x] The default for aspect ratio, with the first system whose pixels aren't square: the original display's shape (the NES)
 - [ ] Portable folders (above): one layout on every device, saves on the card, before the NES
 
 1. **PS1** (MIPS): first system with the JIT and GPU emulation (wgpu). It goes first, ahead of the simpler ones, to find out early whether Tessera's approach holds up for a demanding system (decided 2026-12-15): [the plan](systems/psx/plan.md). Playable since 2026-12-20: 70 games checked, the recompiler on x86-64 and ARM64, the GPU renderer up to 9×, and 4× at full speed on the Retroid ([its README](systems/psx/README.md))
 2. **NES** (6502): proves the multi-system library and settings UX ([its README](systems/nes/README.md)), a step at a time:
    - [x] The experiment's core brought up to date, with the common boards (MMC1, MMC3 and the one-chip ones), two players, and interrupts and DMA on the right cycle (2026-12-22)
-   - [x] The boards with sound chips of their own (MMC5, VRC6 and VRC7, Namco 163, Sunsoft FME-7), then VRC2 and VRC4, Sunsoft-4, Bandai's FCG and the rarer ones (2026-12-22; four boards with ten games between them are left, in [its README](systems/nes/README.md))
+   - [x] The boards with sound chips of their own (MMC5, VRC6 and VRC7, Namco 163, Sunsoft FME-7), then VRC2 and VRC4, Sunsoft-4, Bandai's FCG and the rarer ones (2026-12-22), and the four left with ten games between them, the copiers' and a few bootlegs' (2026-12-23)
    - [x] The rest of the timing: sprite evaluation over its dots, sample DMA, the length counters (2026-12-23; all of AccuracyCoin's 147 tests pass)
    - [x] PAL and Dendy, by the header or a Region setting (2026-12-22)
    - [x] The light gun, with the mouse, touch or a stick (2026-12-23)
-   - [ ] Four players
-   - [ ] A sweep of the library, on desktop and the Retroid (without the app and by picture only, 2026-12-22: 1,381 of 1,391 games load; sound still to be heard)
+   - [x] Four players, the paddle and the Oeka Kids tablet (2026-12-23)
+   - [ ] A sweep of the library, on desktop and the Retroid (2026-12-23: all 1,391 games run 1,500 frames without the app, with save states replaying and sound measured, and a sample plays in the app on both; sound still to be heard by ear)
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
 4. **SNES**, then **Genesis** (65C816, 68000 + Z80)
 5. The rest of the systems RetroArch plays, listed in [Which systems Tessera plays](guide/roadmap.md), in that page's order (goal set 2026-12-23), and onward toward Gen 6 and Gen 7. The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs

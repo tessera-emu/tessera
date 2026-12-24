@@ -142,7 +142,7 @@ fps · game 23" for a game that draws 23 new pictures a second while the
 console runs at 60, as most 3D games of its time did.
 
 Shown at 4:3 whatever size the game draws (256 to 640 pixels wide, 240
-or 480 lines), as a TV showed it, with or without aspect correction: the
+or 480 lines), as a TV showed it, whatever the Aspect ratio setting: the
 lines a TV shows, 16 to 256 in NTSC and 20 to 308 in PAL. In 480i, as the
 BIOS intros draw, a field that moved is filled in from the newer one, as
 a TV shows one at a time; where nothing moved both are kept.

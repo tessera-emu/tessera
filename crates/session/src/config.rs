@@ -208,9 +208,36 @@ pub struct Emulation {
 #[serde(default)]
 pub struct Video {
     pub scaling: Scaling,
-    /// Show pixels at the original display's shape (`SystemInfo::pixel_aspect`)
-    /// rather than square.
-    pub aspect_correction: bool,
+    pub aspect: Aspect,
+}
+
+/// The shape of a picture whose pixels weren't square on its display.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Aspect {
+    /// As the display showed them (`SystemInfo::pixel_aspect`).
+    #[default]
+    #[serde(rename = "original")]
+    Original,
+    /// The whole picture at 4:3.
+    #[serde(rename = "4:3")]
+    FourThree,
+    #[serde(rename = "square")]
+    Square,
+}
+
+impl Aspect {
+    /// How many times as wide as tall to show the pixels of a `width` by
+    /// `height` picture. `original` is `SystemInfo::pixel_aspect`, `now`
+    /// `System::pixel_aspect`. A system of square pixels, or with a shape
+    /// of its own (the PlayStation's 4:3), keeps it.
+    pub fn of(self, original: f32, now: f32, (width, height): (u32, u32)) -> f32 {
+        match self {
+            _ if original == 1.0 => now,
+            Aspect::Original => now,
+            Aspect::FourThree => 4.0 / 3.0 * height as f32 / width as f32,
+            Aspect::Square => 1.0,
+        }
+    }
 }
 
 /// How the game picture fills the window.
@@ -439,6 +466,25 @@ mod tests {
         let cfg: Config = toml::from_str("").unwrap();
         assert_eq!(cfg.emulation.rewind_seconds, 20);
         assert!(cfg.general.auto_resume);
+    }
+
+    #[test]
+    fn aspect_changes_only_pixels_that_were_not_square() {
+        let nes = (256, 240);
+        assert_eq!(Aspect::Original.of(1.25, 1.25, nes), 1.25);
+        assert_eq!(Aspect::Square.of(1.25, 1.25, nes), 1.0);
+        let width = 256.0 * Aspect::FourThree.of(1.25, 1.25, nes);
+        assert!((width - 320.0).abs() < 0.01);
+        // A Game Boy, and a PlayStation that says 4:3 itself.
+        for a in [Aspect::Original, Aspect::FourThree, Aspect::Square] {
+            assert_eq!(a.of(1.0, 1.0, (160, 144)), 1.0);
+            assert_eq!(a.of(1.0, 0.5, (640, 240)), 0.5);
+        }
+        // Betas and 0.1 had an on/off switch, off by default.
+        let old: Config = toml::from_str("[video]\naspect_correction = false").unwrap();
+        assert_eq!(old.video.aspect, Aspect::Original);
+        let set: Config = toml::from_str("[video]\naspect = \"4:3\"").unwrap();
+        assert_eq!(set.video.aspect, Aspect::FourThree);
     }
 
     #[test]

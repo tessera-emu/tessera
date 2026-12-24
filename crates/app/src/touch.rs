@@ -106,6 +106,11 @@ pub type Rect = (f32, f32, f32, f32);
 /// still count (fingers are imprecise and cover what they press).
 const SLOP: f32 = 0.25;
 
+/// Whether there's a mat to step on (the NES's Power Pad).
+pub fn has_mat(buttons: &[(Button, &str)]) -> bool {
+    buttons.iter().any(|(b, _)| *b == Button::Mat1)
+}
+
 /// Lay out the controls for a system with `buttons` in a window of
 /// `window` (width, height) where the game is drawn at `frame`.
 pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Vec<Control> {
@@ -129,7 +134,10 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
     // A cluster (the d-pad, or the face buttons) is about 3.2 units wide,
     // plus a margin.
     let side_u = left_room.min(right_room) / 3.7;
-    let beside = side_u >= 48.0;
+    // A mat's twelve spots need the sides' whole height, so they and the
+    // rest go at the edges, over the picture if need be.
+    let mat = has_mat(buttons);
+    let beside = side_u >= 48.0 && !mat;
     if beside {
         u = u.min(side_u);
     }
@@ -139,6 +147,11 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
     let over = !beside && w > h;
     if over {
         u *= 0.85;
+    }
+    // The d-pad's height, the mat's three rows and the pills', with gaps.
+    if mat {
+        let room = if over { h } else { below_room.max(h / 2.0) };
+        u = u.min(room / 9.0);
     }
     // The sizes on the design board (TouchControls), where u is 53.6.
     let dpad_size = 2.9 * u;
@@ -205,6 +218,33 @@ pub fn layout(buttons: &[(Button, &str)], window: (f32, f32), frame: Rect) -> Ve
     }
 
     let mut out = Vec::new();
+    if mat {
+        // Half on each side of a wide screen, a thumb or two for each foot;
+        // in one piece under the picture otherwise.
+        let step = 1.08 * round;
+        let bottom = pills_y - pill_h / 2.0 - 0.2 * u;
+        cluster_y = bottom - 3.0 * step - 0.2 * u - dpad_size / 2.0;
+        for (i, b) in Button::MAT.into_iter().enumerate() {
+            let (row, col) = (i / 4, (i % 4) as f32);
+            let cx = if !over {
+                w / 2.0 + (col - 1.5) * step
+            } else if col < 2.0 {
+                0.3 * u + step * (col + 0.5)
+            } else {
+                w - 0.3 * u - step * (3.5 - col)
+            };
+            out.push(Control {
+                kind: Kind::Round,
+                button: b,
+                hotkey: None,
+                label: (i + 1).to_string(),
+                x: cx - round / 2.0,
+                y: bottom - step * (2.5 - row as f32) - round / 2.0,
+                width: round,
+                height: round,
+            });
+        }
+    }
     if [Button::Up, Button::Down, Button::Left, Button::Right]
         .iter()
         .all(|b| has(*b))
@@ -851,5 +891,33 @@ mod tests {
         assert_eq!(dpad_direction(0.0, -10.0, 10.0), (0.0, -1.0));
         assert_eq!(dpad_direction(-7.0, 7.0, 10.0), (-1.0, 1.0));
         assert_eq!(dpad_direction(0.5, 0.5, 10.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_mat_fits_with_the_controller() {
+        let names: Vec<(Button, &str)> = GB.iter().copied().chain(Button::MAT.map(|b| (b, ""))).collect();
+        // The Retroid, a phone both ways, a tablet both ways.
+        for (window, frame) in [
+            ((853.0, 480.0), (152.0, 0.0, 549.0, 480.0)),
+            ((915.0, 412.0), (222.0, 0.0, 471.0, 412.0)),
+            ((400.0, 800.0), (0.0, 0.0, 400.0, 350.0)),
+            ((1024.0, 768.0), (73.0, 0.0, 878.0, 768.0)),
+            ((768.0, 1024.0), (0.0, 0.0, 768.0, 672.0)),
+        ] {
+            let c = layout(&names, window, frame);
+            assert_eq!(c.len(), 20);
+            for (i, a) in c.iter().enumerate() {
+                assert!(a.x >= 0.0 && a.y >= 0.0 && a.x + a.width <= window.0 && a.y + a.height <= window.1, "{window:?}: {a:?} on screen");
+                for b in &c[i + 1..] {
+                    let round = |k| matches!(k, Kind::Round | Kind::DPad);
+                    let hits = if round(a.kind) && round(b.kind) { round_overlap(a, b) } else { overlap(a, b) };
+                    assert!(!hits, "{window:?}: {a:?} and {b:?}");
+                }
+            }
+            let (first, last) = (find(&c, Button::Mat1), find(&c, Button::Mat12));
+            assert!(first.x < last.x && first.y < last.y && first.width >= 44.0, "{window:?}: {first:?}");
+            let t = tap(&c, &[first.center(), last.center()]);
+            assert!(t.state.is_pressed(Button::Mat1) && t.state.is_pressed(Button::Mat12));
+        }
     }
 }

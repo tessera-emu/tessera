@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
-use tessera_core::SystemInfo;
+use tessera_core::Button;
 use tessera_loader::SystemKind;
 use tessera_session::{Action, Config, default_bindings, game_buttons_first};
 
@@ -27,8 +27,8 @@ pub struct Row {
 }
 
 /// A system's buttons, named as its controller prints them.
-pub fn control_rows(info: &SystemInfo) -> Vec<Row> {
-    info.buttons
+pub fn control_rows(buttons: &[(Button, &str)]) -> Vec<Row> {
+    buttons
         .iter()
         .filter_map(|(button, label)| {
             let action = Action::ALL

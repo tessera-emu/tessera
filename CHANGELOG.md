@@ -8,10 +8,15 @@ betas before 0.1.0 are on the
 
 ### Added
 
-- **NES:** NES and Famicom games play, NTSC and PAL, with two players, save
-  states, rewind and battery saves.
+- **NES:** NES and Famicom games play, NTSC and PAL, with up to four
+  players, save states, rewind and battery saves.
 - **NES:** light-gun games such as Duck Hunt. Aim and fire with the mouse, by
   tapping the picture, or with a controller's right stick and R1.
+- **NES:** Arkanoid's paddle and the Oeka Kids drawing tablet work the same way.
+- **NES:** Power Pad and Family Trainer games, with keys or by touch.
+- **NES:** nearly every cartridge type other emulators play, with bootlegs,
+  collections and homebrew that saves in its own cartridge. VS. System arcade
+  games play too: Select drops a coin.
 - **Library:** hacks, translations, homebrew, prototypes and demos are
   labeled, and games with the same title say what differs, such as "Japan" or
   "Rev 1". It goes by the tags in a game's file name and by folders called
@@ -21,6 +26,11 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Video:** Aspect correction is now Aspect ratio: Original (the default), 4:3
+  or Square. It matters to the NES; Game Boy and PlayStation games look the
+  same on all three.
+- **Video:** pixels come out even in width when the picture isn't a whole
+  multiple of the game's.
 - **Library:** a name too long for its card scrolls when the game is selected, and
   the home screen shows long names in full.
 

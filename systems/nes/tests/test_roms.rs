@@ -163,8 +163,7 @@ fn ram_result(nes: &Nes) -> Option<(u8, String)> {
     ))
 }
 
-/// What an older ROM has written on the screen, if that says how it went.
-fn screen_result(nes: &Nes) -> Option<Outcome> {
+fn screen_text(nes: &Nes) -> String {
     let mut tiles = [0u8; 0x3C0];
     nes.read_memory("nametables", 0, &mut tiles);
     let text: String = tiles
@@ -177,7 +176,12 @@ fn screen_result(nes: &Nes) -> Option<Outcome> {
             }
         })
         .collect();
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What an older ROM has written on the screen, if that says how it went.
+fn screen_result(nes: &Nes) -> Option<Outcome> {
+    let text = screen_text(nes);
     let upper = text.to_uppercase();
     if upper.contains("FAILED") {
         return Some(Outcome::Failed(text));
@@ -192,7 +196,21 @@ fn screen_result(nes: &Nes) -> Option<Outcome> {
     }
 }
 
+/// ROMs that write a checksum of what they saw, and those a console gives
+/// (it depends on how the CPU and PPU line up), from their source.
+const CHECKSUMS: &[(&str, &[&str])] = &[
+    ("dma_2007_read.nes", &["159A7A8F", "5E3DF9C4"]),
+    (
+        "double_2007_read.nes",
+        &["85CFD627", "F018C287", "440EF923", "E52F41A5"],
+    ),
+];
+
 fn run(path: &Path) -> Outcome {
+    let checksums = CHECKSUMS
+        .iter()
+        .find(|(name, _)| path.ends_with(name))
+        .map(|(_, sums)| sums);
     let cart = match Cartridge::from_bytes(&std::fs::read(path).unwrap()) {
         Ok(c) => c,
         Err(e) => return Outcome::Skipped(e.to_string()),
@@ -231,6 +249,14 @@ fn run(path: &Path) -> Outcome {
         // Most ROMs that report through RAM start within a second. The rest
         // get half a minute to write on the screen.
         if frame >= 600 && frame % 60 == 0 && ram_result(&nes).is_none() {
+            if let Some(sums) = checksums {
+                let text = screen_text(&nes);
+                return if sums.iter().any(|s| text.contains(s)) {
+                    Outcome::Passed
+                } else {
+                    Outcome::Failed(text)
+                };
+            }
             if let Some(outcome) = screen_result(&nes) {
                 return outcome;
             }

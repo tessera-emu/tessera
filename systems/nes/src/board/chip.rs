@@ -8,6 +8,12 @@ use tessera_core::{StateError, StateReader, StateWriter};
 use super::Banks;
 use crate::cartridge::Header;
 
+/// How far one of the console's pulse channels swings at full volume. The
+/// chips' levels are given against it, as rainwarrior measured them on a
+/// Famicom (nesdev's forum, topic 17741): VRC6 +0.2 dB, MMC5 +1.0, VRC7
+/// +11.3, 5B -1.3 at volume 12, and the Namco 163 by its board.
+pub const PULSE: f32 = 0.148_8;
+
 /// Where a CPU address in 0x6000 to 0x7FFF lands in cartridge RAM, on the
 /// boards that do more than switch 8 KiB banks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +21,15 @@ pub struct RamAt {
     pub at: usize,
     pub read: bool,
     pub write: bool,
+}
+
+/// What a CPU address shows on a board whose windows aren't the usual ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    /// A place in PRG ROM.
+    Rom(usize),
+    /// Cartridge RAM; what `banks` say still answers where this can't.
+    Ram(RamAt),
 }
 
 /// What a board answers to a PPU read.
@@ -25,6 +40,8 @@ pub enum Fetch {
     Byte(u8),
     /// A place in the pattern memory, in bytes.
     Pattern(usize),
+    /// A place in CHR RAM, on a board with both.
+    Ram(usize),
 }
 
 pub trait Chip: Debug + Send {
@@ -45,6 +62,45 @@ pub trait Chip: Debug + Send {
 
     fn read(&mut self, _addr: u16, _open_bus: u8) -> Option<u8> {
         None
+    }
+
+    /// Where `addr` is, if the banks don't say. Only for boards with
+    /// `reads`.
+    fn window(&self, _addr: u16) -> Option<Window> {
+        None
+    }
+
+    /// The CPU read `v` from `addr`, on a board with `reads`, which can
+    /// change it. `true` if the banks changed.
+    fn after_read(&mut self, _addr: u16, _v: &mut u8) -> bool {
+        false
+    }
+
+    /// Given the ROM once, for boards that need a look at it.
+    fn insert(&mut self, _prg: &[u8]) {}
+
+    /// The board starts over with the Reset button, and has been told to
+    /// this often. Cartridges of many games do, to get back to their menu,
+    /// and some go to the next game with each.
+    fn resets(&self) -> Option<u8> {
+        None
+    }
+
+    fn set_resets(&mut self, _n: u8) {}
+
+    /// The register gets what's written ANDed with the ROM there.
+    fn bus_conflicts(&self) -> bool {
+        false
+    }
+
+    /// The board watches the PPU's address bus, through `ppu_address`.
+    fn watches_ppu(&self) -> bool {
+        false
+    }
+
+    /// `true` if the banks changed.
+    fn ppu_address(&mut self, _addr: u16, _dot: u64) -> bool {
+        false
     }
 
     /// The board does something every CPU cycle.
@@ -85,6 +141,11 @@ pub trait Chip: Debug + Send {
         &mut []
     }
 
+    /// A write to `addr` can change it.
+    fn saves(&self, _addr: u16) -> bool {
+        true
+    }
+
     /// `kept_mut` was just filled from a save file.
     fn kept_loaded(&mut self) {}
 
@@ -104,6 +165,12 @@ pub trait Chip: Debug + Send {
     /// reading all the time.
     fn quiet_dots(&self, _drawing: bool) -> u32 {
         u32::MAX
+    }
+
+    /// Calls of `clock` from now that leave `sound` as it is, at least, with
+    /// nothing written meanwhile: the APU mixes them all at once.
+    fn sound_steady(&self) -> u32 {
+        0
     }
 
     /// `clock`, while the PPU is behind: what goes by its reads waits for
@@ -176,6 +243,14 @@ impl Io<'_, '_> {
         match self {
             Io::Save(w) => w.u32(*v),
             Io::Load(r) => *v = r.u32()?,
+        }
+        Ok(())
+    }
+
+    pub fn u64(&mut self, v: &mut u64) -> Result<(), StateError> {
+        match self {
+            Io::Save(w) => w.u64(*v),
+            Io::Load(r) => *v = r.u64()?,
         }
         Ok(())
     }

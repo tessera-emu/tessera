@@ -145,9 +145,10 @@ impl Envelope {
     fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         self.start = r.bool()?;
         self.constant = r.bool()?;
-        self.volume = r.u8()?;
+        // What it puts out picks from the mixer's tables.
+        self.volume = r.u8()? & 0x0F;
         self.divider = r.u8()?;
-        self.decay = r.u8()?;
+        self.decay = r.u8()? & 0x0F;
         Ok(())
     }
 }
@@ -263,6 +264,15 @@ impl Pulse {
     /// What it puts out stays 0 whatever its timer does.
     fn quiet(&self) -> bool {
         self.length.count == 0 || self.muted() || self.envelope.output() == 0
+    }
+
+    /// Calls of [`Self::clock_timer`] that can't change what it puts out.
+    pub fn steady(&self) -> u32 {
+        if self.quiet() {
+            u32::MAX
+        } else {
+            self.timer as u32
+        }
     }
 
     /// Clocked every other CPU cycle.
@@ -871,7 +881,7 @@ pub struct Apu {
     phase: u64,
     sum: f32,
     count: u32,
-    filters: [Filter; 3],
+    filters: [Filter; 2],
     out: Vec<f32>,
     pulse_table: [f32; 31],
     tnd_table: Box<[f32; 203]>,
@@ -919,8 +929,10 @@ impl Apu {
             sum: 0.0,
             count: 0,
             filters: [
-                Filter::new(90.0, true),
-                Filter::new(440.0, true),
+                // A recording of an NES playing volumes.nes (nes-test-roms)
+                // settles from a jump in level this slowly, not at the
+                // 90 Hz often given, and keeps a 1 kHz square flat.
+                Filter::new(10.0, true),
                 Filter::new(14_000.0, false),
             ],
             out: Vec::new(),
@@ -1208,7 +1220,14 @@ impl Apu {
                 _ => n.min((self.clock.0 - self.phase).div_ceil(step) as u32),
             };
             n -= now;
-            self.sum += level * now as f32;
+            if extra.is_some() {
+                // One at a time, to round as the cartridge's every cycle did.
+                for _ in 0..now {
+                    self.sum += level;
+                }
+            } else {
+                self.sum += level * now as f32;
+            }
             self.count += now;
             self.phase += step * now as u64;
             if self.phase >= self.clock.0 {
@@ -1273,7 +1292,8 @@ impl Apu {
         }
     }
 
-    pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+    /// `version` is the whole state's.
+    pub fn load(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
         self.pulse[0].load(r)?;
         self.pulse[1].load(r)?;
         self.triangle.load(r)?;
@@ -1292,7 +1312,11 @@ impl Apu {
         self.phase = r.u64()? % self.clock.0;
         self.sum = f32::from_bits(r.u32()?);
         self.count = r.u32()?;
-        for f in &mut self.filters {
+        for (i, f) in self.filters.iter_mut().enumerate() {
+            // There was another between these.
+            if i == 1 && version < 6 {
+                r.u64()?;
+            }
             f.prev_in = f32::from_bits(r.u32()?);
             f.prev_out = f32::from_bits(r.u32()?);
         }

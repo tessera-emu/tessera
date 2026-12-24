@@ -4,7 +4,7 @@
 
 use tessera_core::StateError;
 
-use super::chip::{Chip, Io, RamAt};
+use super::chip::{Chip, Io, PULSE, RamAt};
 use super::{Banks, VRAM, last_8k};
 use crate::cartridge::{Header, Mirroring};
 
@@ -66,14 +66,17 @@ impl Namco163 {
             wait: 0,
             voice: 7,
             out: [0; 8],
-            // NES 2.0's submappers: 12, 17 and 19 dB over a pulse channel.
-            gain: match header.submapper {
-                2 => 0.0,
-                3 => 0.002_65,
-                4 => 0.004_6,
-                5 => 0.005_7,
-                _ => 0.004,
-            },
+            // NES 2.0's submappers: 12, 17 and 19 dB over a pulse channel,
+            // for one voice from 0 to 15 at volume 15. The games measured
+            // are around 18.
+            gain: PULSE / 225.0
+                * match header.submapper {
+                    2 => 0.0,
+                    3 => 3.98,
+                    4 => 7.08,
+                    5 => 8.91,
+                    _ => 7.94,
+                },
         }
     }
 
@@ -240,6 +243,14 @@ impl Chip for Namco163 {
 
     fn sounds(&self) -> bool {
         self.kind == Kind::N163 && self.gain > 0.0
+    }
+
+    fn sound_steady(&self) -> u32 {
+        if self.silent {
+            u32::MAX
+        } else {
+            14u32.saturating_sub(self.wait as u32)
+        }
     }
 
     /// The chip sends its voices out in turn, too fast to hear one by one.

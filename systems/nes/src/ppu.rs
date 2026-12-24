@@ -18,6 +18,7 @@ use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 
 use crate::Tv;
 use crate::cartridge::Cartridge;
+use crate::vs::Vs;
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 240;
@@ -170,6 +171,8 @@ pub struct Ppu {
     last_read: u64,
     frame: Framebuffer,
     colors: Box<[[u8; 4]; 512]>,
+    /// It's an arcade machine's.
+    vs: Option<Vs>,
 }
 
 impl Ppu {
@@ -236,6 +239,7 @@ impl Ppu {
             last_read: 0,
             frame: Framebuffer::new(WIDTH, HEIGHT),
             colors: crate::palette::generate(),
+            vs: None,
         };
         ppu.set_tv(tv);
         ppu
@@ -372,7 +376,10 @@ impl Ppu {
                 if self.scanline == self.vblank_line && self.dot == 1 {
                     self.miss_vblank = true;
                 }
-                (0xE0, v)
+                match self.vs.and_then(Vs::id) {
+                    Some(id) => (0xFF, v & 0xE0 | id),
+                    None => (0xE0, v),
+                }
             }
             4 => (0xFF, self.read_oam()),
             7 => {
@@ -407,9 +414,17 @@ impl Ppu {
         self.latch
     }
 
+    pub fn set_vs(&mut self, vs: Option<Vs>) {
+        self.vs = vs;
+        if let Some(vs) = vs {
+            self.colors = crate::palette::arcade(vs.colors());
+        }
+    }
+
     pub fn write_register(&mut self, cart: &mut Cartridge, reg: u16, v: u8) {
         self.drive_latch(0xFF, v);
-        match reg & 7 {
+        let swap = reg & 6 == 0 && self.vs.is_some_and(Vs::swapped);
+        match reg & 7 ^ swap as u16 {
             0 => {
                 // The sprites' size matters to it.
                 if (self.ctrl ^ v) & 0x20 != 0 {
@@ -1121,12 +1136,19 @@ impl Ppu {
             return 1;
         }
         if (visible || pre) && self.on {
-            let tile = dot % 8 == 1 && (dot < 257 || dot == 321 || dot == 329);
-            if tile && left >= 8 && !(pre && dot == 1) {
+            let tiles = (1..=256).contains(&dot) || (321..=336).contains(&dot);
+            if tiles && !(pre && dot == 1) {
                 let draw = visible && dot < 257;
                 if !draw || self.plain || (!self.late && self.no_sprites()) {
-                    self.run_tile(cart, draw);
-                    return 8;
+                    // To the end of the tile, if there's that much to run.
+                    let rest = 8 - ((dot - 1) & 7);
+                    if rest == 8 && left >= 8 {
+                        self.run_tile(cart, draw);
+                        return 8;
+                    }
+                    let n = left.min(rest);
+                    self.run_part(cart, n, draw);
+                    return n;
                 }
             }
             if dot == 337 && left >= 4 && !pre {
@@ -1137,11 +1159,19 @@ impl Ppu {
                 self.skip(1);
                 return 1;
             }
-            if dot == 257 && left >= 64 {
-                self.search_sprites();
-                if self.oam2_addr == 0 && !self.oam2_full {
-                    self.run_sprite_fetches(cart, visible);
-                    return 64;
+            if (257..=320).contains(&dot) && (dot - 257) & 7 == 0 && left >= 8 {
+                let slot = (dot as usize - 257) / 8;
+                if slot == 0 {
+                    self.search_sprites();
+                }
+                // The sprites found come out in order.
+                if self.oam2_addr as usize == slot * 4 && !self.oam2_full {
+                    if slot == 0 && left >= 64 {
+                        self.run_sprite_fetches(cart, visible);
+                        return 64;
+                    }
+                    self.fetch_sprite(cart, slot, visible);
+                    return 8;
                 }
             }
         } else if visible {
@@ -1202,6 +1232,32 @@ impl Ppu {
         self.dot += 8;
     }
 
+    /// `n` dots of a tile's eight, from any of them, to its end at most.
+    #[inline(never)]
+    fn run_part(&mut self, cart: &mut Cartridge, n: u16, draw: bool) {
+        self.starting = false;
+        if draw {
+            self.draw_part(n as usize);
+            if !self.plain {
+                self.count_sprites(n);
+            }
+        }
+        for _ in 0..n {
+            self.dots += 1;
+            self.fetch(cart, false);
+            self.shift();
+            self.dot += 1;
+        }
+        let last = self.dot - 1;
+        if last & 7 == 0 {
+            self.load_shifters();
+            self.increment_x();
+        }
+        if last == 256 {
+            self.increment_y();
+        }
+    }
+
     /// The same reads as [`Self::fetch_whole_tile`], of boards that don't
     /// mind them. One that watches the address lines sees them change twice.
     fn read_tile(&mut self, cart: &mut Cartridge, start: u64) {
@@ -1234,9 +1290,16 @@ impl Ppu {
     }
 
     /// The eight pixels from the current dot on.
+    #[inline(never)]
     fn draw_tile(&mut self) {
+        self.draw_part(8);
+    }
+
+    /// The `n` pixels from the current dot on, all in one tile.
+    #[inline(always)]
+    fn draw_part(&mut self, n: usize) {
         let x = self.dot as usize - 1;
-        let edge = x == 0;
+        let edge = x < 8;
         // A byte a pixel: the palette and color, 0 to 15.
         let mut bg = 0;
         if self.mask & 0x08 != 0 && !(edge && self.mask & 0x02 == 0) {
@@ -1252,13 +1315,14 @@ impl Ppu {
                 self.lay_out_sprites();
             }
             if !self.line_empty {
-                let bytes = self.sprite_line[x..x + 8].try_into().expect("eight bytes");
+                let mut bytes = [0; 8];
+                bytes[..n].copy_from_slice(&self.sprite_line[x..x + n]);
                 sprites = u64::from_le_bytes(bytes);
             }
         }
         let (gray, emphasis) = self.shade();
         let i = (self.scanline as usize * WIDTH as usize + x) * 4;
-        let row = self.frame.pixels[i..i + 32].as_chunks_mut::<4>().0;
+        let row = self.frame.pixels[i..i + n * 4].as_chunks_mut::<4>().0;
         for (k, out) in row.iter_mut().enumerate() {
             let mut entry = (bg >> (k * 8)) as u8;
             let opaque = entry & 3 != 0;
@@ -1308,42 +1372,52 @@ impl Ppu {
     /// Dots 257 to 320, while drawing, with the second sprite memory read from
     /// its beginning.
     fn run_sprite_fetches(&mut self, cart: &mut Cartridge, visible: bool) {
-        let start = self.dots + 1;
-        let first = self.tile_address();
-        self.start_sprites(cart, visible);
         for slot in 0..8 {
-            // Dots 280 to 304 all copy the same.
-            if !visible && slot == 3 {
-                self.copy_vertical();
-            }
-            let at = start + slot as u64 * 8;
-            let [y, tile, attr, x] = self.oam2.as_chunks::<4>().0[slot];
-            (self.fetch_y, self.fetch_tile) = (y, tile);
-            let nametable = self.tile_address();
-            self.dots = at;
-            let shown = if slot == 0 { first } else { nametable };
-            self.show(cart, shown);
-            self.read_shown(cart, nametable & 0x3F00 | shown & 0xFF);
-            self.dots = at + 2;
-            self.read(cart, nametable);
-            let (row, on_line) = self.sprite_row(attr);
-            self.dots = at + 4;
-            let lo = self.read(cart, row);
-            self.dots = at + 6;
-            let hi = self.read(cart, row + 8);
-            self.low = row as u8 + 8;
-            self.data = hi;
-            let s = &mut self.sprites[slot];
-            (s.x, s.attr) = (x, attr);
-            s.zero = slot == 0 && self.zero_next;
-            s.set(false, if on_line { lo } else { 0 });
-            s.set(true, if on_line { hi } else { 0 });
+            self.fetch_sprite(cart, slot, visible);
+        }
+    }
+
+    /// The eight dots that fetch one of the next line's sprites, from 257 on.
+    fn fetch_sprite(&mut self, cart: &mut Cartridge, slot: usize, visible: bool) {
+        let at = self.dots + 1;
+        // The first address goes out before the dot's copy into `v`.
+        let shown = self.tile_address();
+        if slot == 0 {
+            self.start_sprites(cart, visible);
+        }
+        // Dots 280 to 304 of the line before the first all copy the same.
+        if !visible && (3..=5).contains(&slot) {
+            self.copy_vertical();
+        }
+        let [y, tile, attr, x] = self.oam2.as_chunks::<4>().0[slot];
+        (self.fetch_y, self.fetch_tile) = (y, tile);
+        let nametable = self.tile_address();
+        self.dots = at;
+        self.show(cart, shown);
+        self.read_shown(cart, nametable & 0x3F00 | shown & 0xFF);
+        self.dots = at + 2;
+        self.read(cart, nametable);
+        let (row, on_line) = self.sprite_row(attr);
+        self.dots = at + 4;
+        let lo = self.read(cart, row);
+        self.dots = at + 6;
+        let hi = self.read(cart, row + 8);
+        self.low = row as u8 + 8;
+        self.data = hi;
+        let s = &mut self.sprites[slot];
+        (s.x, s.attr) = (x, attr);
+        s.zero = slot == 0 && self.zero_next;
+        s.set(false, if on_line { lo } else { 0 });
+        s.set(true, if on_line { hi } else { 0 });
+        if !visible && (2..=5).contains(&slot) {
+            self.copy_vertical();
         }
         self.oam_addr = 0;
-        self.oam_out = self.oam2[31];
-        self.oam2_full = true;
-        self.dot = 321;
-        self.dots = start + 63;
+        self.oam_out = x;
+        self.oam2_addr = (slot as u8 * 4 + 4) & 31;
+        self.oam2_full = slot == 7;
+        self.dot += 8;
+        self.dots = at + 7;
     }
 
     /// The sprites just loaded start counting down.

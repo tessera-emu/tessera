@@ -3,7 +3,7 @@
 
 use tessera_core::StateError;
 
-use super::chip::{Chip, Io};
+use super::chip::{Chip, Io, PULSE};
 use super::opll::Opll;
 use super::{Banks, VRAM, arrangement, last_8k, last_16k};
 use crate::cartridge::Header;
@@ -101,7 +101,7 @@ impl Vrc4 {
             (22, _) | (25, 1 | 3) => [0x02, 0x01],
             (25, 2) => [0x08, 0x04],
             (25, _) => [0x0A, 0x05],
-            (23, 1 | 3) => [0x01, 0x02],
+            (23, 1 | 3) | (27, _) => [0x01, 0x02],
             (23, 2) => [0x04, 0x08],
             _ => [0x05, 0x0A],
         };
@@ -197,6 +197,71 @@ impl Chip for Vrc4 {
         io.bools([&mut self.swap])?;
         super::sync_option(io, &mut self.mirroring)?;
         io.u8s([&mut self.bit])?;
+        self.irq.sync(io)
+    }
+
+    fn boxed(&self) -> Box<dyn Chip> {
+        Box::new(self.clone())
+    }
+}
+
+/// Waixing's (252): VRC4's registers and counter, on lines of its own.
+#[derive(Debug, Clone, Default)]
+pub struct Waixing252 {
+    prg: [u8; 2],
+    chr: [u8; 8],
+    irq: VrcIrq,
+}
+
+impl Chip for Waixing252 {
+    fn write(&mut self, _: &Header, addr: u16, v: u8) -> bool {
+        let high = addr & 4 != 0;
+        let nibble = |r: u8| {
+            if high {
+                r & 0x0F | v << 4
+            } else {
+                r & 0xF0 | v & 0x0F
+            }
+        };
+        match addr >> 12 {
+            8 => self.prg[0] = v,
+            0xA => self.prg[1] = v,
+            page @ 0xB..=0xE => {
+                let r = &mut self.chr[(page as usize - 0xB) * 2 + (addr as usize >> 3 & 1)];
+                *r = nibble(*r);
+            }
+            0xF => match addr >> 2 & 3 {
+                0 | 1 => self.irq.reload = nibble(self.irq.reload),
+                2 => self.irq.control(v),
+                _ => self.irq.acknowledge(),
+            },
+            _ => {}
+        }
+        true
+    }
+
+    fn map(&self, header: &Header, b: &mut Banks) {
+        let last = last_8k(header);
+        b.prg = [self.prg[0] as u32, self.prg[1] as u32, last - 1, last];
+        b.chr = self.chr.map(u32::from);
+    }
+
+    fn clocked(&self) -> bool {
+        true
+    }
+
+    fn clock(&mut self) -> bool {
+        self.irq.clock();
+        false
+    }
+
+    fn irq(&self) -> bool {
+        self.irq.irq
+    }
+
+    fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
+        io.bytes(&mut self.prg)?;
+        io.bytes(&mut self.chr)?;
         self.irq.sync(io)
     }
 
@@ -332,6 +397,15 @@ impl Vrc6Voice {
         } else {
             0
         }
+    }
+
+    /// Steps to a pulse's level changing, if it ever does as it's set.
+    fn pulse_steps(&self) -> Option<u32> {
+        if !self.enabled || self.control & 0x80 != 0 || self.control & 0x0F == 0 {
+            return None;
+        }
+        let (step, duty) = (self.step as u32 & 15, self.control as u32 >> 4 & 7);
+        Some(if step <= duty { duty + 1 - step } else { 16 - step })
     }
 
     /// The accumulator is added to on every other step and cleared on the
@@ -480,9 +554,36 @@ impl Chip for Vrc6 {
         true
     }
 
+    fn sound_steady(&self) -> u32 {
+        if self.speed & 1 != 0 {
+            return u32::MAX;
+        }
+        let shift = match self.speed & 6 {
+            0 => 0,
+            2 => 4,
+            _ => 8,
+        };
+        let [a, b, saw] = &self.voices;
+        let saw_steps = match saw.step & 1 {
+            _ if !saw.enabled || saw.control & 0x3F == 0 && saw.sum == 0 => None,
+            // It adds on every other step.
+            0 => Some(2),
+            _ => Some(1),
+        };
+        [a.pulse_steps(), b.pulse_steps(), saw_steps]
+            .into_iter()
+            .zip(&self.voices)
+            .filter_map(|(steps, v)| {
+                let period = (v.period >> shift) as u32 + 1;
+                Some(v.timer as u32 + (steps? - 1) * period)
+            })
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+
     fn sound(&self) -> f32 {
         let [a, b, saw] = &self.voices;
-        (a.pulse_level() + b.pulse_level() + (saw.sum >> 3)) as f32 * 0.015
+        (a.pulse_level() + b.pulse_level() + (saw.sum >> 3)) as f32 * (1.023 * PULSE / 15.0)
     }
 
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
@@ -591,6 +692,10 @@ impl Chip for Vrc7 {
 
     fn sound(&self) -> f32 {
         self.fm.level()
+    }
+
+    fn sound_steady(&self) -> u32 {
+        self.fm.steady()
     }
 
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {

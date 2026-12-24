@@ -6,7 +6,8 @@ use std::fmt;
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
-use crate::board::{Board, CHR_RAM, Fetch, PRG_OFF, PRG_RAM, PRG_ROM, VRAM};
+use crate::board::{Board, CHR_RAM, Fetch, PRG_OFF, PRG_RAM, PRG_ROM, VRAM, Window};
+use crate::vs::Vs;
 
 /// How the console's two kilobytes of nametable RAM fill the four
 /// nametables.
@@ -47,6 +48,55 @@ pub enum Region {
     Dendy,
 }
 
+/// What's plugged into the console's ports, besides the first controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Controllers {
+    Pads,
+    /// Nintendo's Four Score, or the wireless Satellite: four, in turn
+    /// through the two ports.
+    FourScore,
+    /// A Famicom's adapter: the third and fourth on lines of their own.
+    FourFamicom,
+    /// A light gun in the second port.
+    Zapper,
+    /// Arkanoid's, in the second port.
+    Paddle,
+    /// The same for a Famicom's expansion port.
+    PaddleFamicom,
+    /// The Oeka Kids tablet: a pen.
+    Tablet,
+    /// The VS. System's two, on some games' cabinets the other way around.
+    VsSwapped,
+    /// Its light gun, which answers like a controller.
+    VsGun,
+    /// A mat with twelve spots to step on: the Power Pad, in the second
+    /// port, or a Famicom's Family Trainer. Side B has numbers on it, and
+    /// side A is its back, so the other way around.
+    Mat {
+        famicom: bool,
+        side_a: bool,
+    },
+}
+
+impl Controllers {
+    pub fn four(self) -> bool {
+        matches!(self, Self::FourScore | Self::FourFamicom)
+    }
+
+    pub fn paddle(self) -> bool {
+        matches!(self, Self::Paddle | Self::PaddleFamicom)
+    }
+
+    pub fn mat(self) -> bool {
+        matches!(self, Self::Mat { .. })
+    }
+
+    /// The player points at the picture.
+    pub fn points(self) -> bool {
+        self.paddle() || matches!(self, Self::Zapper | Self::Tablet | Self::VsGun)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Header {
     pub mapper: u16,
@@ -62,16 +112,23 @@ pub struct Header {
     pub trainer: bool,
     pub mirroring: Mirroring,
     pub region: Region,
-    /// The game is played with a light gun. Only NES 2.0 headers say.
-    pub light_gun: bool,
+    /// What the game is played with. Only NES 2.0 headers say.
+    pub controllers: Controllers,
+    /// The game is for the arcade's VS. System.
+    pub vs: Option<Vs>,
     pub nes2: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CartridgeError {
     NotNes,
-    Truncated { expected: usize, found: usize },
+    Truncated {
+        expected: usize,
+        found: usize,
+    },
     UnsupportedMapper(u16),
+    /// A VS. DualSystem game.
+    TwoConsoles,
 }
 
 impl fmt::Display for CartridgeError {
@@ -87,6 +144,10 @@ impl fmt::Display for CartridgeError {
                     "the header promises {expected} bytes of game, but the file has {found}"
                 )
             }
+            Self::TwoConsoles => write!(
+                f,
+                "this arcade game runs on two consoles at once (a VS. DualSystem), which isn't supported"
+            ),
             Self::UnsupportedMapper(m) => {
                 write!(f, "mapper {m} ({}) isn't supported yet", mapper_name(*m))
             }
@@ -99,12 +160,13 @@ impl std::error::Error for CartridgeError {}
 /// The board's usual name, for messages.
 pub fn mapper_name(mapper: u16) -> &'static str {
     match mapper {
-        0 => "NROM",
+        0 | 474 => "NROM",
         1 | 105 | 155 => "MMC1",
         2 => "UxROM",
         3 | 185 => "CNROM",
         4 => "MMC3",
         5 => "MMC5",
+        6 | 17 => "Front Fareast",
         7 => "AxROM",
         9 => "MMC2",
         10 => "MMC4",
@@ -113,12 +175,15 @@ pub fn mapper_name(mapper: u16) -> &'static str {
         16 | 153 | 157 | 159 => "Bandai FCG",
         18 => "Jaleco SS 88006",
         19 | 210 => "Namco 163",
-        21 | 22 | 23 | 25 => "VRC2/VRC4",
+        21 | 22 | 23 | 25 | 27 => "VRC2/VRC4",
         24 | 26 => "VRC6",
+        28 => "Action 53",
+        30 => "UNROM 512",
         32 => "Irem G-101",
         33 => "Taito TC0190",
         34 => "BNROM/NINA-001",
         48 => "Taito TC0690",
+        64 | 158 => "Tengen RAMBO-1",
         65 => "Irem H3001",
         66 => "GxROM",
         67 => "Sunsoft-3",
@@ -132,9 +197,16 @@ pub fn mapper_name(mapper: u16) -> &'static str {
         80 | 207 => "Taito X1-005",
         82 | 552 => "Taito X1-017",
         85 => "VRC7",
+        90 | 209 | 211 => "J.Y. Company",
         94 | 180 => "UxROM",
+        96 => "Oeka Kids",
+        99 => "VS. System",
+        111 => "GTROM",
         118 => "TxSROM",
         119 => "TQROM",
+        268 => "COOLBOY",
+        446 => "SMD172B",
+        547 => "VRC5",
         _ => "an unusual board",
     }
 }
@@ -191,7 +263,25 @@ impl Header {
                     2 => Region::Multi,
                     _ => Region::Dendy,
                 },
-                light_gun: h[15] & 0x3F == 0x08,
+                controllers: match h[15] & 0x3F {
+                    0x02 => Controllers::FourScore,
+                    0x05 => Controllers::VsSwapped,
+                    0x07 => Controllers::VsGun,
+                    0x03 => Controllers::FourFamicom,
+                    0x08 => Controllers::Zapper,
+                    side @ 0x0B..=0x0E => Controllers::Mat {
+                        famicom: side >= 0x0D,
+                        side_a: side & 1 == 1,
+                    },
+                    0x0F => Controllers::Paddle,
+                    0x10 | 0x11 => Controllers::PaddleFamicom,
+                    0x17 => Controllers::Tablet,
+                    _ => Controllers::Pads,
+                },
+                vs: (h[7] & 3 == 1).then_some(Vs {
+                    ppu: h[13] & 0x0F,
+                    kind: h[13] >> 4,
+                }),
                 nes2,
             })
         } else {
@@ -217,7 +307,8 @@ impl Header {
                 } else {
                     Region::Ntsc
                 },
-                light_gun: false,
+                controllers: Controllers::Pads,
+                vs: None,
                 nes2,
             })
         }
@@ -227,12 +318,44 @@ impl Header {
     /// memory.
     fn settle(&mut self) {
         self.chr_ram = match self.mapper {
+            6 | 8 | 17 if self.chr_rom == 0 => 0x8000,
+            29 if self.chr_rom == 0 => 0x8000,
+            30 if !self.nes2 => 0x8000,
+            111 => 0x8000,
+            // The RAM some of these add to their ROM.
+            74 | 191 | 194 => 0x800,
+            192 | 195 | 165 => 0x1000,
+            199 => 0x2000,
+            // How much, old headers can't say.
+            176 if !self.nes2 => 0x4_0000,
+            // The board writes to what the file has as ROM.
+            218 => 0,
             13 => 0x4000,
             77 => 0x1800,
             119 => 0x2000,
             _ => self.chr_ram,
         };
+        if self.mapper == 96 {
+            self.controllers = Controllers::Tablet;
+        }
+        if self.mapper == 99 && self.vs.is_none() {
+            // Two consoles' worth of ROM, or one's.
+            let kind = if self.prg_rom >= 0x1_0000 { 5 } else { 0 };
+            // ponytail: old headers can't say which colors either. These are
+            // Super Mario Bros.'s, the most common; the rest need NES 2.0's.
+            self.vs = Some(Vs { ppu: 5, kind });
+        }
         match self.mapper {
+            // These save in their ROM, and 111 needs no battery to.
+            30 | 111 => {
+                self.prg_ram = 0;
+                self.battery |= self.mapper == 111;
+            }
+            99 => self.prg_ram = 0x800,
+            103 => self.prg_ram = 0x4000,
+            176 if !self.nes2 => self.prg_ram = 0x8000,
+            178 => self.prg_ram = 0x8000,
+            198 if !self.battery => self.prg_ram = 0x1000,
             // The chip's own RAM.
             80 | 207 => self.prg_ram = 0x80,
             82 | 552 => self.prg_ram = 0x1400,
@@ -242,8 +365,19 @@ impl Header {
             5 if !self.nes2 => self.prg_ram = 0x1_0000,
             // Some games save in the sound chip, with no RAM besides.
             19 if self.nes2 => {}
-            _ if self.battery && self.prg_ram == 0 => self.prg_ram = 0x2000,
+            _ if (self.battery || self.trainer) && self.prg_ram == 0 => self.prg_ram = 0x2000,
             _ => {}
+        }
+    }
+
+    /// NROM with 48 KiB of ROM from 0x4000 on, and the first address it
+    /// answers at: homebrew's NROM-368, or 383 by its own number.
+    pub fn low_rom(&self) -> Option<u16> {
+        match (self.mapper, self.submapper) {
+            _ if self.prg_rom != 0xC000 => None,
+            (474, 0) => Some(0x4020),
+            (0 | 474, _) => Some(0x4800),
+            _ => None,
         }
     }
 
@@ -251,6 +385,13 @@ impl Header {
     /// No-Intro and DAT files hash from here.
     pub fn data_offset(&self) -> usize {
         Self::LEN + if self.trainer { 512 } else { 0 }
+    }
+
+    /// Where it ends, if the header's sizes are right.
+    fn end(&self) -> usize {
+        self.data_offset()
+            .saturating_add(self.prg_rom)
+            .saturating_add(self.chr_rom)
     }
 }
 
@@ -299,12 +440,27 @@ fn whole_banks(data: &[u8], bank: usize) -> Vec<u8> {
 impl Cartridge {
     pub fn from_bytes(data: &[u8]) -> Result<Self, CartridgeError> {
         let mut header = Header::parse(data)?;
+        // Junk in an old header can pass for NES 2.0, but not with the
+        // sizes it then gives.
+        if header.nes2 && data.len() < header.end() {
+            let mut old = [0; Header::LEN];
+            old[..7].copy_from_slice(&data[..7]);
+            let old = Header::parse(&old)?;
+            if data.len() >= old.end() {
+                header = old;
+            }
+        }
+        if header.mapper == 30 && data[6] & 9 == 8 {
+            // Not four screens here, but one the board switches.
+            header.mirroring = Mirroring::SingleLower;
+        }
         header.settle();
+        if header.vs.is_some_and(Vs::dual) {
+            return Err(CartridgeError::TwoConsoles);
+        }
         let board = Board::new(&header).ok_or(CartridgeError::UnsupportedMapper(header.mapper))?;
         let start = header.data_offset();
-        let expected = start
-            .saturating_add(header.prg_rom)
-            .saturating_add(header.chr_rom);
+        let expected = header.end();
         if data.len() < expected {
             return Err(CartridgeError::Truncated {
                 expected,
@@ -317,10 +473,16 @@ impl Cartridge {
         } else {
             Vec::new()
         };
+        // The one board known with tiles from its ROM that games write over.
+        let (chr_rom, chr_ram) = if header.mapper == 252 && !chr_rom.is_empty() {
+            (Vec::new(), chr_rom)
+        } else {
+            (chr_rom, vec![0; header.chr_ram])
+        };
         let mut cart = Self {
             prg_rom,
             chr_rom,
-            chr_ram: vec![0; header.chr_ram],
+            chr_ram,
             // RAM powers up holding anything. Famicom Jump II (153) runs its
             // sound driver before setting it up, which only returns if this
             // isn't zero.
@@ -336,6 +498,13 @@ impl Cartridge {
             chr_at: [(Memory::Rom, 0); 12],
             dirty: false,
         };
+        // Where a copier put code that games changed for it call.
+        if cart.header.trainer
+            && let Some(to) = cart.prg_ram.get_mut(0x1000..0x1200)
+        {
+            to.copy_from_slice(&data[Header::LEN..Header::LEN + 512]);
+        }
+        cart.board.insert(&cart.prg_rom);
         cart.remap();
         Ok(cart)
     }
@@ -408,12 +577,18 @@ impl Cartridge {
 
     /// A CPU read, which some boards answer themselves and act on.
     pub fn cpu_access(&mut self, addr: u16, open_bus: u8) -> Option<u8> {
-        if self.board.reads
-            && let Some(v) = self.board.read(addr, open_bus)
-        {
-            return Some(v);
+        if !self.board.reads {
+            return self.cpu_read(addr);
         }
-        self.cpu_read(addr)
+        let mut v = self
+            .board
+            .read(addr, open_bus)
+            .or_else(|| self.cpu_read(addr))
+            .unwrap_or(open_bus);
+        if self.board.after_read(&self.header, addr, &mut v) {
+            self.remap();
+        }
+        Some(v)
     }
 
     /// One CPU cycle, for boards that count them. `owed`: the PPU hasn't
@@ -466,9 +641,25 @@ impl Cartridge {
         }
     }
 
+    /// Clocks from now that leave the board's sound as loud as it is, at
+    /// least, with nothing written to it.
+    #[inline]
+    pub fn sound_steady(&self) -> u32 {
+        self.board.sound_steady()
+    }
+
     /// A CPU read from 0x4020 to 0xFFFF with no effect on the board; `None`
     /// where nothing answers.
     pub fn cpu_read(&self, addr: u16) -> Option<u8> {
+        if self.board.reads {
+            match self.board.window(addr) {
+                Some(Window::Rom(at)) => return Some(self.prg_rom[at % self.prg_rom.len()]),
+                Some(Window::Ram(r)) if r.read && !self.prg_ram.is_empty() => {
+                    return Some(self.prg_ram[r.at % self.prg_ram.len()]);
+                }
+                _ => {}
+            }
+        }
         if addr >= 0x8000 {
             let slot = (addr >> 13 & 3) as usize;
             let at = self.prg_at[slot] + (addr as usize & 0x1FFF);
@@ -479,7 +670,11 @@ impl Cartridge {
             return ram.then(|| self.prg_ram[at % self.prg_ram.len()]);
         }
         if addr < 0x6000 {
-            return None;
+            return self
+                .header
+                .low_rom()
+                .filter(|&from| addr >= from)
+                .map(|_| self.prg_rom[addr as usize - 0x4000]);
         }
         let bank = self.board.banks.ram;
         if bank & PRG_ROM != 0 {
@@ -495,8 +690,13 @@ impl Cartridge {
 
     /// A CPU write from 0x4020 to 0xFFFF, on CPU cycle `cycle`.
     pub fn cpu_write(&mut self, addr: u16, mut v: u8, cycle: u64) {
+        let window = match self.board.reads.then(|| self.board.window(addr)) {
+            Some(Some(Window::Ram(r))) if r.write => Some(r.at),
+            _ => None,
+        };
         let at = match addr {
             _ if self.prg_ram.is_empty() => None,
+            _ if window.is_some() => window.map(|at| at % self.prg_ram.len()),
             0x6000..0x8000 => {
                 let (at, _, write) = self.ram_at(addr);
                 (write && self.board.banks.ram & PRG_ROM == 0).then_some(at)
@@ -514,12 +714,17 @@ impl Cartridge {
         }
         if self.board.answers(addr) {
             if self.board.bus_conflicts {
-                v &= self.cpu_read(addr).unwrap_or(0xFF);
+                let rom = self.cpu_read(addr).unwrap_or(0xFF);
+                v &= rom;
+                // The ROM always wins the lowest bit here.
+                if self.header.mapper == 144 {
+                    v |= rom & 1;
+                }
             }
             if self.board.write(&self.header, addr, v, cycle) {
                 self.remap();
             }
-            self.dirty |= self.header.battery && !self.board.kept().is_empty();
+            self.dirty |= self.header.battery && self.board.saves(addr);
         }
     }
 
@@ -576,6 +781,7 @@ impl Cartridge {
         match found {
             Fetch::Banks => None,
             Fetch::Byte(v) => Some(v),
+            Fetch::Ram(at) => self.chr_ram.get(at % self.chr_ram.len().max(1)).copied(),
             Fetch::Pattern(at) => {
                 let memory = if self.chr_rom.is_empty() {
                     &self.chr_ram
@@ -613,8 +819,8 @@ impl Cartridge {
     /// lines by watching it.
     #[inline]
     pub fn ppu_address(&mut self, addr: u16, dot: u64) {
-        if self.board.watches_ppu {
-            self.board.ppu_address(&self.header, addr, dot);
+        if self.board.watches_ppu && self.board.ppu_address(&self.header, addr, dot) {
+            self.remap();
         }
     }
 
@@ -666,7 +872,7 @@ impl Cartridge {
     }
 
     pub fn chr_write(&mut self, addr: u16, v: u8) {
-        if self.board.banks.chr_on {
+        if self.board.banks.chr_on && self.board.banks.chr_write {
             self.write_window((addr >> 10 & 7) as usize, addr, v);
         }
     }
@@ -711,6 +917,7 @@ impl Cartridge {
     /// Power cycling resets the board's registers; RAM stays.
     pub fn reset(&mut self) {
         if let Some(mut board) = Board::new(&self.header) {
+            board.insert(&self.prg_rom);
             if self.header.battery {
                 board.load_kept(self.board.kept());
             }
@@ -718,6 +925,17 @@ impl Cartridge {
         }
         self.vram = [0; 0x1000];
         self.remap();
+    }
+
+    /// The Reset button, which only some boards notice.
+    pub fn press_reset(&mut self) {
+        if let Some(n) = self.board.resets() {
+            let vram = self.vram;
+            self.reset();
+            self.vram = vram;
+            self.board.set_resets(&self.header, n.wrapping_add(1));
+            self.remap();
+        }
     }
 
     pub fn save(&self, w: &mut StateWriter) {
@@ -785,6 +1003,73 @@ pub(crate) mod tests {
         data
     }
 
+    /// What the APU leans on to mix a cartridge's sound many cycles at once.
+    #[test]
+    fn a_board_keeps_its_sound_as_long_as_it_says() {
+        let mut seed = 7u32;
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for mapper in [5, 19, 24, 26, 69, 85] {
+            let mut c = Cartridge::from_bytes(&rom(mapper, 2, 1, 0)).unwrap();
+            assert!(c.sounds(), "mapper {mapper}");
+            let (mut changes, mut held) = (0, 0u32);
+            for cycle in 0..400_000u64 {
+                if random() % 500 == 0 {
+                    let addr = match mapper {
+                        5 => 0x5000 + random() % 0x16,
+                        19 => [0x4800, 0xE000, 0xF800][random() as usize % 3],
+                        69 => [0x8000, 0xA000, 0xC000, 0xE000][random() as usize % 4],
+                        85 => 0x8000,
+                        _ => 0x9000 + ((random() % 3) << 12) + random() % 4,
+                    };
+                    let v = match (mapper, addr) {
+                        // The registers that make sound, more often than not.
+                        (69, 0xC000) => random() as u8 % 14,
+                        (19, 0xF800) => 0x40 | (random() as u8 % 0x40),
+                        _ => random() as u8,
+                    };
+                    c.cpu_write(addr as u16, v, cycle);
+                    if mapper == 85 {
+                        // A voice's register, with its key down more often than not.
+                        let reg = [0x10, 0x20, 0x30][random() as usize % 3] | (random() as u8 % 6);
+                        let v = random() as u8 | if random() % 4 > 0 { 0x10 } else { 0 };
+                        c.cpu_write(0x9010, reg, cycle);
+                        c.cpu_write(0x9030, v, cycle);
+                    }
+                    if mapper == 69 {
+                        // A sound register, with tones short enough to turn over.
+                        let reg = random() as u8 % 11;
+                        let v = match reg {
+                            1 | 3 | 5 => 0,
+                            7 => random() as u8 & 0x38,
+                            _ => random() as u8,
+                        };
+                        c.cpu_write(0xC000, reg, cycle);
+                        c.cpu_write(0xE000, v, cycle);
+                    }
+                    held = 0;
+                }
+                let before = c.sound();
+                if held == 0 {
+                    c.clock(false);
+                    held = c.sound_steady();
+                } else {
+                    if held != u32::MAX {
+                        held -= 1;
+                    }
+                    c.clock(false);
+                    assert!(c.sound() == before, "mapper {mapper}, cycle {cycle}");
+                }
+                changes += (c.sound() != before) as u32;
+            }
+            assert!(changes > 100, "mapper {mapper}: {changes} changes");
+        }
+    }
+
     #[test]
     fn ines_header_parses() {
         let h = Header::parse(&rom(0, 2, 1, 0x03)).unwrap();
@@ -829,8 +1114,8 @@ pub(crate) mod tests {
             Err(CartridgeError::Truncated { .. })
         ));
         assert_eq!(
-            Cartridge::from_bytes(&rom(6, 2, 1, 0)).err(),
-            Some(CartridgeError::UnsupportedMapper(6))
+            Cartridge::from_bytes(&rom(100, 2, 1, 0)).err(),
+            Some(CartridgeError::UnsupportedMapper(100))
         );
     }
 
