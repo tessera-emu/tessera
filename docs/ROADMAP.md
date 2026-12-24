@@ -495,6 +495,9 @@ Planned 2026-12-11 in three parts, each usable without the next:
 
 ## Phase 6: Next systems
 
+Players see the order in [Which systems Tessera plays](guide/roadmap.md);
+change both.
+
 Each new system should only need its emulation code plus its descriptor,
 settings schema and memory map. The app,
 skins and on-screen gamepad pick it up from those.

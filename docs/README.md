@@ -16,6 +16,7 @@ checks the parts of it a script can, and CI runs it.
 | [Installing](guide/install.md) | Which file to download, and the first start |
 | [Getting started](guide/getting-started.md) | Adding games, the library, the window, cheats |
 | [Controls](guide/controls.md) | Keys, controllers and touch controls |
+| [Which systems](guide/roadmap.md) | What Tessera plays, what's coming, and in what order |
 | [Game Boy](guide/game-boy.md) | What it does with Game Boy games, and how accurate it is |
 | [PlayStation](guide/playstation.md) | The same for the PlayStation, and setting it up |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
