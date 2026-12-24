@@ -245,6 +245,14 @@ impl Chip for Namco163 {
         self.kind == Kind::N163 && self.gain > 0.0
     }
 
+    fn sound_steady(&self) -> u32 {
+        if self.silent {
+            u32::MAX
+        } else {
+            14u32.saturating_sub(self.wait as u32)
+        }
+    }
+
     /// The chip sends its voices out in turn, too fast to hear one by one.
     fn sound(&self) -> f32 {
         let voices = self.voices() as usize;

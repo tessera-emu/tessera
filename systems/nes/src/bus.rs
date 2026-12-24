@@ -39,6 +39,10 @@ pub struct NesBus {
     /// CPU cycles the APU is behind, how many it can be, and its interrupt.
     apu_behind: u32,
     apu_quiet: u32,
+    /// Cycles the cartridge's sound stays as loud as it is for, at least:
+    /// the APU can't be left behind over a change. Always the most on a
+    /// cartridge that makes none.
+    cart_steady: u32,
     apu_irq: bool,
     controllers: Controllers,
     /// Each player's buttons, in the order the controller's shift register
@@ -98,6 +102,7 @@ pub struct NesBus {
 
 impl NesBus {
     pub fn new(cart: Cartridge, tv: Tv) -> Self {
+        let cart_steady = if cart.sounds() { 0 } else { u32::MAX };
         let mut ppu = Ppu::new(tv);
         ppu.set_vs(cart.header.vs);
         Self {
@@ -112,6 +117,7 @@ impl NesBus {
             held: 0,
             apu_behind: 0,
             apu_quiet: 0,
+            cart_steady,
             apu_irq: false,
             controllers: Controllers::Pads,
             pads: [Some(0), None, None, None],
@@ -156,9 +162,21 @@ impl NesBus {
         self.cycles += 1;
         let owed = self.behind > 0;
         self.held += owed as u32;
-        self.cart.clock(owed);
+        if self.cart_steady == 0 {
+            // Its sound may change now: what's behind was at the old level.
+            if self.apu_behind > 0 {
+                self.run_apu();
+            }
+            self.cart.clock(owed);
+            self.cart_steady = self.cart.sound_steady();
+        } else {
+            if self.cart_steady != u32::MAX {
+                self.cart_steady -= 1;
+            }
+            self.cart.clock(owed);
+        }
         self.apu_behind += 1;
-        if self.apu_behind >= self.apu_quiet {
+        if self.apu_behind >= self.apu_quiet || self.cart_steady == 0 {
             self.run_apu();
         }
         self.dots(DOTS_BEFORE, DOTS_BEFORE);
@@ -183,12 +201,7 @@ impl NesBus {
             self.dmc_dma = Some(addr);
             self.dmc_wait = 2;
         }
-        // The cartridge's sound has to be heard every cycle.
-        self.apu_quiet = if extra.is_some() {
-            1
-        } else {
-            self.apu.quiet_until()
-        };
+        self.apu_quiet = self.apu.quiet_until();
         self.apu_irq = self.apu.irq();
     }
 
@@ -386,6 +399,7 @@ impl NesBus {
     fn start_even(&mut self) {
         (self.behind, self.held, self.quiet) = (0, 0, 0);
         (self.apu_behind, self.apu_quiet) = (0, 0);
+        self.cart_steady = if self.cart.sounds() { 0 } else { u32::MAX };
     }
 
     /// The Reset button, for what's under way on the bus.
@@ -717,6 +731,13 @@ impl Bus for NesBus {
             0x4018..=0x401F => {}
             _ => {
                 self.catch_up();
+                if self.cart.sounds() {
+                    // What it sounded like up to now is heard first.
+                    if self.apu_behind > 0 {
+                        self.run_apu();
+                    }
+                    self.cart_steady = 0;
+                }
                 let cycle = self.cycles;
                 self.cart.cpu_write(addr, v, cycle);
             }

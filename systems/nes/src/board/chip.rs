@@ -167,6 +167,12 @@ pub trait Chip: Debug + Send {
         u32::MAX
     }
 
+    /// Calls of `clock` from now that leave `sound` as it is, at least, with
+    /// nothing written meanwhile: the APU mixes them all at once.
+    fn sound_steady(&self) -> u32 {
+        0
+    }
+
     /// `clock`, while the PPU is behind: what goes by its reads waits for
     /// `settle`.
     fn clock_owed(&mut self) -> bool {

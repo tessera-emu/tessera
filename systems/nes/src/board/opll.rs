@@ -401,6 +401,11 @@ impl Opll {
         }
     }
 
+    /// Calls of [`Self::clock`] before the next sample.
+    pub fn steady(&self) -> u32 {
+        self.wait as u32 - 1
+    }
+
     /// The level now: a voice at full is about 0.3 either way.
     pub fn level(&self) -> f32 {
         self.sum as f32 / 6818.0

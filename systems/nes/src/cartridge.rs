@@ -641,6 +641,13 @@ impl Cartridge {
         }
     }
 
+    /// Clocks from now that leave the board's sound as loud as it is, at
+    /// least, with nothing written to it.
+    #[inline]
+    pub fn sound_steady(&self) -> u32 {
+        self.board.sound_steady()
+    }
+
     /// A CPU read from 0x4020 to 0xFFFF with no effect on the board; `None`
     /// where nothing answers.
     pub fn cpu_read(&self, addr: u16) -> Option<u8> {
@@ -994,6 +1001,73 @@ pub(crate) mod tests {
             data.extend(std::iter::repeat_n(0x80 | b, 0x2000));
         }
         data
+    }
+
+    /// What the APU leans on to mix a cartridge's sound many cycles at once.
+    #[test]
+    fn a_board_keeps_its_sound_as_long_as_it_says() {
+        let mut seed = 7u32;
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for mapper in [5, 19, 24, 26, 69, 85] {
+            let mut c = Cartridge::from_bytes(&rom(mapper, 2, 1, 0)).unwrap();
+            assert!(c.sounds(), "mapper {mapper}");
+            let (mut changes, mut held) = (0, 0u32);
+            for cycle in 0..400_000u64 {
+                if random() % 500 == 0 {
+                    let addr = match mapper {
+                        5 => 0x5000 + random() % 0x16,
+                        19 => [0x4800, 0xE000, 0xF800][random() as usize % 3],
+                        69 => [0x8000, 0xA000, 0xC000, 0xE000][random() as usize % 4],
+                        85 => 0x8000,
+                        _ => 0x9000 + ((random() % 3) << 12) + random() % 4,
+                    };
+                    let v = match (mapper, addr) {
+                        // The registers that make sound, more often than not.
+                        (69, 0xC000) => random() as u8 % 14,
+                        (19, 0xF800) => 0x40 | (random() as u8 % 0x40),
+                        _ => random() as u8,
+                    };
+                    c.cpu_write(addr as u16, v, cycle);
+                    if mapper == 85 {
+                        // A voice's register, with its key down more often than not.
+                        let reg = [0x10, 0x20, 0x30][random() as usize % 3] | (random() as u8 % 6);
+                        let v = random() as u8 | if random() % 4 > 0 { 0x10 } else { 0 };
+                        c.cpu_write(0x9010, reg, cycle);
+                        c.cpu_write(0x9030, v, cycle);
+                    }
+                    if mapper == 69 {
+                        // A sound register, with tones short enough to turn over.
+                        let reg = random() as u8 % 11;
+                        let v = match reg {
+                            1 | 3 | 5 => 0,
+                            7 => random() as u8 & 0x38,
+                            _ => random() as u8,
+                        };
+                        c.cpu_write(0xC000, reg, cycle);
+                        c.cpu_write(0xE000, v, cycle);
+                    }
+                    held = 0;
+                }
+                let before = c.sound();
+                if held == 0 {
+                    c.clock(false);
+                    held = c.sound_steady();
+                } else {
+                    if held != u32::MAX {
+                        held -= 1;
+                    }
+                    c.clock(false);
+                    assert!(c.sound() == before, "mapper {mapper}, cycle {cycle}");
+                }
+                changes += (c.sound() != before) as u32;
+            }
+            assert!(changes > 100, "mapper {mapper}: {changes} changes");
+        }
     }
 
     #[test]

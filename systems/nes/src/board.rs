@@ -1485,6 +1485,10 @@ impl Board {
         self.other().map_or(0.0, |c| c.sound())
     }
 
+    pub fn sound_steady(&self) -> u32 {
+        self.other().map_or(u32::MAX, |c| c.sound_steady())
+    }
+
     /// The answer to a PPU read, on the boards with `fetches`, and whether
     /// the banks changed.
     pub fn fetch(&mut self, header: &Header, addr: u16) -> (Fetch, bool) {

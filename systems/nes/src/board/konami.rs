@@ -399,6 +399,15 @@ impl Vrc6Voice {
         }
     }
 
+    /// Steps to a pulse's level changing, if it ever does as it's set.
+    fn pulse_steps(&self) -> Option<u32> {
+        if !self.enabled || self.control & 0x80 != 0 || self.control & 0x0F == 0 {
+            return None;
+        }
+        let (step, duty) = (self.step as u32 & 15, self.control as u32 >> 4 & 7);
+        Some(if step <= duty { duty + 1 - step } else { 16 - step })
+    }
+
     /// The accumulator is added to on every other step and cleared on the
     /// fourteenth.
     fn step_saw(&mut self) {
@@ -545,6 +554,33 @@ impl Chip for Vrc6 {
         true
     }
 
+    fn sound_steady(&self) -> u32 {
+        if self.speed & 1 != 0 {
+            return u32::MAX;
+        }
+        let shift = match self.speed & 6 {
+            0 => 0,
+            2 => 4,
+            _ => 8,
+        };
+        let [a, b, saw] = &self.voices;
+        let saw_steps = match saw.step & 1 {
+            _ if !saw.enabled || saw.control & 0x3F == 0 && saw.sum == 0 => None,
+            // It adds on every other step.
+            0 => Some(2),
+            _ => Some(1),
+        };
+        [a.pulse_steps(), b.pulse_steps(), saw_steps]
+            .into_iter()
+            .zip(&self.voices)
+            .filter_map(|(steps, v)| {
+                let period = (v.period >> shift) as u32 + 1;
+                Some(v.timer as u32 + (steps? - 1) * period)
+            })
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+
     fn sound(&self) -> f32 {
         let [a, b, saw] = &self.voices;
         (a.pulse_level() + b.pulse_level() + (saw.sum >> 3)) as f32 * (1.023 * PULSE / 15.0)
@@ -656,6 +692,10 @@ impl Chip for Vrc7 {
 
     fn sound(&self) -> f32 {
         self.fm.level()
+    }
+
+    fn sound_steady(&self) -> u32 {
+        self.fm.steady()
     }
 
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {

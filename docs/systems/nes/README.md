@@ -82,6 +82,9 @@ experiment found about shared code is in
   other gun games are known only to start with it plugged in.
 - **Other controllers:** keyboards, Party Tap, pachinko and
   mahjong controllers and R.O.B. aren't emulated.
+- **Collections:** Kid Dracula from the Castlevania Anniversary Collection
+  shows a gray screen without the save file the collection ships beside it;
+  that file isn't looked for.
 - **Famicom Disk System:** not emulated.
 
 ## Picture shape
@@ -119,7 +122,8 @@ None: the NES has no BIOS.
   cartridge's banks, and each says how long it can be left (`quiet_dots`,
   `quiet_until`) before it could raise an interrupt, or the APU want a sample
   byte. A board that asks for interrupts by the PPU's reads (MMC3, MMC5) says so
-  too. Cartridges with sound of their own keep the APU running every cycle.
+  too. A cartridge with sound of its own says how long its level holds
+  (`sound_steady`), and the APU mixes that many cycles at once.
 - **Picture:** the PPU draws a 256×240 frame in the 2C02's palette
   (`palette.rs`); cropping copies out the part that shows. It does a tile's
   eight dots in one go where it has them all to do (`Ppu::run`), a line's

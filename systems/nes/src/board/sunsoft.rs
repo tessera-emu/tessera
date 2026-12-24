@@ -268,6 +268,23 @@ impl Chip for Fme7 {
         true
     }
 
+    fn sound_steady(&self) -> u32 {
+        // A voice that's heard changes when its square wave turns over,
+        // every eight steps.
+        (0..3)
+            .filter(|&i| self.sound[7] & 1 << i == 0 && self.sound[8 + i] & 0x0F != 0)
+            .map(|i| {
+                let r = &self.sound[i * 2..];
+                let period = (r[0] as u32 | (r[1] as u32 & 0x0F) << 8).max(1);
+                let steps = 8 - (self.steps[i] as u32 & 7);
+                let ticks = (self.timers[i] as u32).max(1) + (steps - 1) * period;
+                // The timers tick on every other clock.
+                ticks * 2 - 1 - !self.half as u32
+            })
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+
     fn sound(&self) -> f32 {
         // Steps of 3 dB.
         const LEVELS: [f32; 16] = [

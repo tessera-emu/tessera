@@ -371,6 +371,26 @@ impl Nes {
         self.cpu.reset(&mut self.bus);
         self.bus.settle();
     }
+
+    /// [`System::load_state`], which may fail with part of it loaded.
+    fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        let version = r.section(STATE_TAG)?;
+        if !(4..=STATE_VERSION).contains(&version) {
+            return Err(StateError::UnsupportedVersion {
+                section: STATE_TAG,
+                version,
+            });
+        }
+        let cpu = Cpu::load_state(r)?;
+        let frame_count = r.u64()?;
+        self.bus.load(r, version)?;
+        self.cpu = cpu;
+        self.frame_count = frame_count;
+        if self.crops() {
+            self.crop();
+        }
+        Ok(())
+    }
 }
 
 impl System for Nes {
@@ -452,22 +472,16 @@ impl System for Nes {
     }
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
-        let version = r.section(STATE_TAG)?;
-        if !(4..=STATE_VERSION).contains(&version) {
-            return Err(StateError::UnsupportedVersion {
-                section: STATE_TAG,
-                version,
-            });
+        // A state that fails partway would leave the console half loaded.
+        let mut before = StateWriter::new();
+        self.save_state(&mut before);
+        let loaded = self.load(r);
+        if loaded.is_err() {
+            let before = before.into_bytes();
+            self.load(&mut StateReader::new(&before))
+                .expect("a state just saved loads");
         }
-        let cpu = Cpu::load_state(r)?;
-        let frame_count = r.u64()?;
-        self.bus.load(r, version)?;
-        self.cpu = cpu;
-        self.frame_count = frame_count;
-        if self.crops() {
-            self.crop();
-        }
-        Ok(())
+        loaded
     }
 
     fn reset(&mut self) {
@@ -903,6 +917,43 @@ mod tests {
         other.load_battery_save(&save).unwrap();
         assert_eq!(other.battery_save().unwrap(), save);
         assert!(Nes::without_game().battery_save().is_none());
+    }
+
+    #[test]
+    fn a_state_that_fails_to_load_changes_nothing() {
+        let code = [
+            0xA9, 0x01, 0x8D, 0x15, 0x40, 0xA9, 0xBF, 0x8D, 0x00, 0x40, 0xA9, 0x40, 0x8D, 0x02,
+            0x40, 0xA9, 0x08, 0x8D, 0x03, 0x40, 0xA9, 0x80, 0x8D, 0x00, 0x20, 0xA9, 0x1E, 0x8D,
+            0x01, 0x20, 0x4C, 0x1E, 0x80,
+        ];
+        let mut nes = program(&code, Some(&[0xE6, 0x10, 0x40]));
+        for _ in 0..10 {
+            nes.run_frame(&InputState::default());
+        }
+        let state = |nes: &Nes| {
+            let mut w = StateWriter::new();
+            nes.save_state(&mut w);
+            w.into_bytes()
+        };
+        let good = state(&nes);
+        // Cut short at every length, and with its bytes spoiled.
+        for len in (0..good.len()).step_by(7) {
+            let mut bad = good[..len].to_vec();
+            for b in bad.iter_mut().skip(16) {
+                *b = 0xFF;
+            }
+            assert!(nes.load_state(&mut StateReader::new(&bad)).is_err());
+            assert!(state(&nes) == good, "cut at {len}");
+        }
+        // Spoiled at full length it may load, and then has to run.
+        let mut bad = good.clone();
+        for b in bad.iter_mut().skip(16) {
+            *b = 0xFF;
+        }
+        let _ = nes.load_state(&mut StateReader::new(&bad));
+        for _ in 0..3 {
+            nes.run_frame(&InputState::default());
+        }
     }
 
     #[test]

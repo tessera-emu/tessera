@@ -463,6 +463,19 @@ impl Chip for Mmc5 {
         true
     }
 
+    fn sound_steady(&self) -> u32 {
+        // The envelopes and lengths, then the pulses' steps, every other
+        // cycle.
+        let mut n = self.quarter as u32 - 1;
+        for p in &self.pulses {
+            let calls = p.steady();
+            if calls != u32::MAX {
+                n = n.min(calls * 2 + self.odd as u32);
+            }
+        }
+        n
+    }
+
     fn sound(&self) -> f32 {
         let pulses = self.pulses[0].output() + self.pulses[1].output();
         (pulses as f32 + self.pcm as f32) * (1.122 * PULSE / 15.0)
