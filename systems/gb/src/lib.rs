@@ -311,6 +311,9 @@ impl GameBoy {
             _ if sgb => {
                 self.mem.power_on_sgb();
                 self.cpu.regs = tessera_cpu::sm83::Registers::post_boot_sgb2();
+                // Its boot ROM builds the header's packets at the start of
+                // work RAM, and leaves them.
+                self.mem.wram[..0x60].copy_from_slice(&sgb::header_packets(self.mem.cart.as_ref()));
                 sgb::hand_off(self.mem.cart.as_ref())
             }
             (false, _) => DMG_HAND_OFF,
@@ -325,6 +328,11 @@ impl GameBoy {
         };
         self.mem.boot_logo();
         if color_hw {
+            // The Color's boot ROM clears work RAM's bank 2, where it then
+            // keeps its palette tables (about 900 bytes, which only the
+            // boot ROM itself has: here they're left clear). The rest of
+            // work RAM is as the power left it.
+            self.mem.wram[0x2000..0x3000].fill(0);
             // The Color's boot ROM fills wave RAM; a DMG's is random.
             for i in 0..16 {
                 self.mem.apu.write(0xFF30 + i, if i % 2 == 0 { 0x00 } else { 0xFF });

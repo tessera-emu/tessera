@@ -87,6 +87,11 @@ fn models(rel: &str) -> Vec<&'static str> {
     if rel.starts_with("mealybug/") {
         return vec!["dmg", "cgb"];
     }
+    // BullyGB, not on a Super Game Boy: the DIV it expects there is marked
+    // unconfirmed in its source, and isn't what the real boot ROM leaves.
+    if rel.starts_with("bully/") {
+        return vec!["dmg", "cgb"];
+    }
     let Some(rest) = rel.strip_prefix("mooneye/") else { return vec!["auto"] };
     if !["acceptance/", "emulator-only/", "misc/"].iter().any(|d| rest.starts_with(d)) {
         return vec![];
@@ -262,12 +267,17 @@ fn ram_result(gb: &GameBoy) -> Option<(u8, String)> {
 
 /// Some of Blargg's ROMs (`halt_bug`, `interrupt_time`) report only on
 /// screen. Their text is ASCII tile numbers in the background map at 0x9800.
-fn screen_result(gb: &GameBoy) -> Option<Result<(), String>> {
+/// The background's tile numbers as text, for ROMs whose font is ASCII.
+fn screen_text(gb: &GameBoy) -> Option<String> {
     let mut map = [0u8; 0x400];
     if !gb.read_memory("vram", 0x1800, &mut map) {
         return None;
     }
-    let text: String = map.chunks(32).map(|row| row.iter().map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { ' ' }).collect::<String>().trim_end().to_string() + "\n").collect();
+    Some(map.chunks(32).map(|row| row.iter().map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { ' ' }).collect::<String>().trim_end().to_string() + "\n").collect())
+}
+
+fn screen_result(gb: &GameBoy) -> Option<Result<(), String>> {
+    let text = screen_text(gb)?;
     if text.contains("Passed") {
         Some(Ok(()))
     } else if text.contains("Failed") {
@@ -310,8 +320,20 @@ fn outcome(gb: &mut GameBoy, path: &Path) -> Result<(), String> {
     let input = InputState::default();
     let mooneye = path.to_string_lossy().replace('\\', "/").contains("/mooneye/");
     let frames = if mooneye { MOONEYE_FRAMES } else { MAX_FRAMES };
-    for _ in 0..frames {
+    let bully = path.to_string_lossy().replace('\\', "/").contains("/bully/");
+    for frame in 0..frames {
         gb.run_frame(&input);
+        // BullyGB stops at its first failure and says which, or that all passed.
+        if bully {
+            let text = screen_text(gb).unwrap_or_default();
+            if text.contains("All tests OK!") {
+                return Ok(());
+            }
+            if frame == 600 {
+                return Err(text.split_whitespace().collect::<Vec<_>>().join(" "));
+            }
+            continue;
+        }
         // Mooneye's result, in B C D E H L once it has finished.
         let r = gb.cpu_registers();
         let regs = [r.b, r.c, r.d, r.e, r.h, r.l];

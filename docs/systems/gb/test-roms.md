@@ -22,6 +22,7 @@ file pinned by version and SHA-256. It needs bash, curl, unzip and
 | Mooneye Test Suite | [gekkio.fi](https://gekkio.fi/files/mooneye-test-suite/), mts-20260714-0944-31510e1 | MIT |
 | dmg-acid2 | [mattcurrie/dmg-acid2](https://github.com/mattcurrie/dmg-acid2), v1.0 | MIT |
 | cgb-acid2 | [mattcurrie/cgb-acid2](https://github.com/mattcurrie/cgb-acid2), v1.1 | MIT |
+| BullyGB | [Ashiepaws/BullyGB](https://github.com/Ashiepaws/BullyGB), v1.2 | MIT |
 | Mealybug Tearoom tests | [mattcurrie/mealybug-tearoom-tests](https://github.com/mattcurrie/mealybug-tearoom-tests), commit 70e88fb (the ROMs and the reference screenshots, not the 64 MB of photos) | MIT |
 
 The test (`systems/gb/tests/test_roms.rs`) runs every ROM it finds, on
@@ -63,7 +64,7 @@ differs from its reference, and of each ROM that times out.
 
 ## Results
 
-As of 2026-12-22 (the same as on 2026-12-15):
+As of 2026-12-24:
 
 | Suite | Passed | What fails |
 |---|---|---|
@@ -77,6 +78,7 @@ As of 2026-12-22 (the same as on 2026-12-15):
 | Blargg `cgb_sound` | 13 of 13 | |
 | Blargg `oam_bug` | 9 of 9 (`7-timing_effect` patched, below) | |
 | Mealybug Tearoom | 51 of 51 (24 on a DMG, 27 on a Color) | |
+| BullyGB | 2 of 2 (a DMG and a Color) | Not run on a Super Game Boy: it stops at the starting DIV, where it expects 0xD9 (marked unconfirmed in its source) and the real boot ROM leaves 0xDA here. Mooneye's `boot_div-S` and `boot_div2-S` pass |
 | Mooneye `emulator-only` (MBC1, MBC2, MBC5) | 84 of 84 (28 on each) | |
 | Mooneye `acceptance` | 185 of 185 (66 on a DMG, 53 on a Color, 66 on a Super Game Boy) | |
 | Mooneye `misc` (the Color's boot state and registers) | 5 of 5 | |
