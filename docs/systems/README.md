@@ -22,7 +22,9 @@ Systems with documents of their own: the [Game Boy](gb/README.md) and the
 [PlayStation](psx/README.md). To build one, see
 [Adding a system](adding-a-system.md).
 
-The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
+The Tessera column follows `docs/ROADMAP.md`; blank means it has no place in
+the order yet. [Which systems Tessera plays](../guide/roadmap.md) says which of
+those are meant to come.
 
 ## With a RetroArch core (154)
 
