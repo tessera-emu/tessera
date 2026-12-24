@@ -28,7 +28,7 @@ All seven decided as recommended, 2026-12-24.
 
 | # | Question | Decided |
 |---|---|---|
-| 1 | BIOS: the user's own, or a free one? | Both, as the PlayStation does. The user's `gba_bios.bin` is preferred and shows Nintendo's startup. A free replacement is bundled as the fallback, so games run with no setup: [Cult-of-GBA's](https://github.com/Cult-of-GBA/BIOS) is the candidate, its license to be confirmed before it comes in. The test suites that check BIOS behavior run against the real one |
+| 1 | BIOS: the user's own, or a free one? | Both, as the PlayStation does. The user's `gba_bios.bin` is preferred and shows Nintendo's startup. Without it the core answers the BIOS's calls itself, in Rust, so games run with no setup (decided 2026-12-24, in place of bundling [Cult-of-GBA's](https://github.com/Cult-of-GBA/BIOS): it is MIT-licensed, but its sound file says it was decompiled from Nintendo's). The test suites that check BIOS behavior run against the real one |
 | 2 | Interpreter or recompiler? | Interpreter only. The GBA's processor runs at 16.8 MHz, a quarter of the PlayStation's, and accuracy here means counting every bus access, which a recompiler makes hard. If the handheld's power draw turns out poor, measure first, then decide |
 | 3 | How exact is the picture? | Drawn up to the dot where a register changes, the way the Game Boy and NES cores catch up, not a line at a time. Games change scroll, blending and windows mid-line, and a line renderer can't show that |
 | 4 | Share the Game Boy's sound channels? | Share the code only if the Game Boy stays bit-for-bit the same, proven by fingerprints. The GBA's four channels are the Game Boy Color's with small differences (two banks of wave memory, its own volume steps). If sharing bends either core, the GBA gets its own copy |
@@ -151,24 +151,88 @@ starting one says they can't be played yet.
   tests. It has to be built from source first, with devkitARM
 
 Without the handheld's BIOS a game starts as the BIOS would leave it, on a
-few instructions that pass interrupts on. The BIOS's calls do nothing until
-the free BIOS of step 3.
+few instructions that pass interrupts on, and the core answers the BIOS's
+calls itself (step 3).
 
 **Done when:** the suites pass apart from a list of known failures, and
 test programs and free homebrew draw correctly without the app.
 
 ### 3. First games
 
-- [ ] The buttons, the save types, and how each game's is found
-- [ ] The bundled BIOS, and the user's own
-- [ ] A first sweep: every game in the library started and run, pictures
-  looked over, save states replaying
+- [x] The buttons, the save types, and how each game's is found
+  (`systems/gba/src/save.rs`, 2026-12-24): battery-backed RAM, Flash of
+  64 and 128 KiB, and the serial EEPROM in both sizes. A game's kind is
+  read from the name its save library left in it; an EEPROM's size from
+  the length of the game's first transfer. jsmolka's save tests pass,
+  and `unsafe.gba` with them. The chips answer at once: the time a real
+  one takes to erase or write isn't counted
+- [x] The user's own BIOS: the app starts games with it when it's there
+- [x] Our own BIOS, for when the file is missing
+  (`systems/gba/src/bios.rs`, 2026-12-24): the core answers the BIOS's
+  calls itself, written from GBATEK's account of what each gives. The
+  arithmetic, the memory copies, the five ways of unpacking, the numbers
+  for rotated backgrounds and sprites, the resets and the waits. A game
+  starts at the point in the frame, and with the registers, that the
+  handheld's BIOS leaves, measured by running that BIOS here. jsmolka's
+  `bios` test passes on it
+- [ ] What it doesn't do: count the time a call takes on the handheld;
+  the BIOS's sound driver (two games in the library use it and don't
+  start: *Cyberdrive Zoids* and *Saibara Rieko no Dendou Mahjong*);
+  Multiboot, which waits for the link cable; the startup animation
+- [x] The two waits for an interrupt run as code in the BIOS's memory,
+  written by hand in ARM (`WAIT` in `systems/gba/src/lib.rs`), where the
+  other calls are answered from outside the machine. A game's interrupt
+  handler runs in the middle of a wait and can see where it interrupted:
+  *Bubble Bobble: Old & New* and *Elevator Action: Old & New* didn't
+  start until the wait was the BIOS's own code
+- [x] The sweep again on our own BIOS: 1,537 of the 1,543 reach a
+  picture, the 1,539 of that day less the two that want the sound driver. Every save
+  state replayed. Pictures weren't looked over a second time. The sweep
+  presses buttons by the clock, so a game can be on a different screen
+  on the two BIOSes, which start 270 frames apart: two casino games
+  looked blank on ours until both were given the same presses at the
+  same moments in the game, and then matched
+- [x] A first sweep (`gba_sweep`, 2026-12-24): all 1,543 games of one
+  library run for 35 seconds on the handheld's BIOS, Start and A pressed
+  in turn. 1,539 reach a picture. Every one's save state replayed to the
+  same picture, 300 frames on. About 45 pictures were looked over, the
+  twenty named games among them, and all were right; the rest were only
+  checked for not being blank
+- [x] *Dragon Ball Z: The Legacy of Goku II* and *Buu's Fury* waited for
+  an interrupt from sound's DMA, and start now that sound is in (step 4)
+- [ ] Two games don't start:
+  *Hello Kitty Collection: Miracle Fashion Maker* goes round a list in
+  memory without end; *BattleBots: Beyond the BattleBox* runs off into
+  video memory. Neither is understood yet
+- [ ] No game has been played to a save and back by hand: the sweep
+  shows save files being written (727 of the 1,180 games with a save
+  chip wrote one in their first 35 seconds) and states replaying, not a
+  player saving and loading
+- [ ] The cartridge's clock: Pokémon Emerald starts, and says its clock
+  events won't happen (step 7)
 
 **Done when:** a starting list of 20 games reaches play, saves and loads.
 
 ### 4. Sound
 
-- [ ] The four channels and the two FIFOs, mixed as the hardware does
+- [x] The four channels and the two FIFOs, mixed as the hardware does
+  (`systems/gba/src/apu.rs`, 2026-12-24). The FIFOs, the levels and what
+  the registers read back follow NanoBoyAdvance; the channels' length and
+  sweep corner cases are the Game Boy's, as mGBA has them. The Game Boy's
+  code isn't shared: the channels here sit around zero and count in the
+  GBA's cycles, so the GBA has its own copy, as decision 4 allows
+- [x] The library again with sound in (2026-12-24): 1,541 of the 1,543
+  reach a picture on the handheld's BIOS and 1,539 on ours, every save
+  state replays, and the sweep runs about a tenth slower. Four games
+  recorded for 30 seconds on each BIOS all have sound, none of it
+  clipped
+- [x] Heard on desktop in the app, in one game on our BIOS
+  (*Kirby: Nightmare in Dream Land*, 2026-12-24), and it sounded right
+- [x] Heard on a handheld too: the same game on the handheld's BIOS, at
+  full speed, and it sounded right (2026-12-24)
+- [ ] The rest of the starting list hasn't been listened to on either
+- [ ] The low bits the output drops at its faster rates, and whatever
+  the handheld's amplifier does after the mixer, aren't modeled
 - [ ] The mGBA suite's sound tests, and levels checked against recordings
   of a handheld where they can be found
 
@@ -177,15 +241,35 @@ a handheld.
 
 ### 5. In the app
 
-- [ ] Settings: color correction, frame blending, the BIOS's startup, the
-  solar level
-- [ ] Saves to and from RetroArch, both ways
-- [ ] Cheats
-- [ ] The on-screen gamepad, and speed on a handheld within the budget
+- [x] Settings (2026-12-24): color correction (on by default; higan's
+  model of the screen), frame blending, and the BIOS's startup, which can
+  be skipped with the handheld's BIOS installed. Checked in one game by
+  picture. The solar level waits for the sensor (step 6)
+- [x] Saves to and from RetroArch's mGBA, VBA-M and gpSP
+  ([saves](saves.md)), tested against files made to each core's layout.
+  Not yet against a save a core wrote, and VBA Next isn't covered
+- [x] A save file's length no longer decides which EEPROM a game has: a
+  file written before the game's first transfer was 8 KiB, and loading
+  it back would have made a 512-byte game's chip the large one
+- [x] Memory for cheats and achievements: both work RAMs, video memory,
+  sprites, palettes and the save chip, so a plain memory cheat
+  (`02000000=05`) works
+- [ ] GameShark, Action Replay and CodeBreaker codes. A cheat in these
+  is several lines that belong together, each cheat with its own
+  encryption, and the app hands a core one line at a time: the shared
+  cheat interface has to pass whole cheats first. mGBA's decoding has
+  been read and is the model
+- [x] The on-screen gamepad: laid out from the buttons, L and R included
+- [ ] Speed on a handheld: four games run at 2.7 to 6.7 times full speed
+  on a Snapdragon 865 (2026-12-24), but the slowest two take about 6 ms
+  a frame, over the 5 ms budget
+- [x] The speed check has a made-up game for it, with a limit
 - [ ] [Adding a system](../adding-a-system.md)'s checklist, documents
   included
 
-**Done when:** games play from the library on desktop and Android.
+**Done when:** games play from the library on desktop and Android. One
+game has been, on Android, from the library (2026-12-24); on desktop it
+was started by its file.
 
 ### 6. Cartridge hardware
 
@@ -238,7 +322,7 @@ Union Room.
 | Timing is where GBA emulators differ, and a game or two depends on each detail | The suites from step 2 on, and every access counted from the start, not added later |
 | Catching the picture up mid-line costs speed | Measured on a desktop in step 2: about a millisecond a frame. A handheld is measured in step 5, once the app starts games. The picture is only caught up when the game touches it, each part over a whole stretch of cycles |
 | Four machines at once | Each is a quarter of the processor's work of a PlayStation. Measured in step 7; if it's short, the machines that aren't seen draw nothing |
-| The bundled BIOS behaves differently from Nintendo's | Tests run on both, and the differences are listed. Single-cartridge play may need the real one |
+| Our own BIOS calls behave differently from Nintendo's | Tests and the library sweep run on both, and the differences are listed in step 3. Games that use the BIOS's sound driver need the real one |
 | Link timing: games time out if the other side answers late | The machines take turns by cycles, never by frames, and the order is always the same |
 | Shared sound code breaks the Game Boy | Fingerprints of the Game Boy's library before and after, or no sharing |
 

@@ -132,7 +132,18 @@ fn test_roms() {
         std::fs::create_dir_all(dir).unwrap();
     }
     // jsmolka's tests that leave the first failed test's number in R12.
-    let numbered = ["arm/arm.gba", "thumb/thumb.gba", "memory/memory.gba", "nes/nes.gba", "bios/bios.gba"];
+    let numbered = [
+        "arm/arm.gba",
+        "thumb/thumb.gba",
+        "memory/memory.gba",
+        "nes/nes.gba",
+        "bios/bios.gba",
+        "save/none.gba",
+        "save/sram.gba",
+        "save/flash64.gba",
+        "save/flash128.gba",
+        "unsafe/unsafe.gba",
+    ];
     // What's known to fail, and of how many checks it passes.
     let known = [
         // Taking an interrupt back through `IE` just as the CPU takes it.
@@ -168,10 +179,6 @@ fn test_roms() {
             }
             continue;
         };
-        if name.ends_with("bios.gba") && bios().is_none() {
-            println!("SKIP {name}: needs the BIOS");
-            continue;
-        }
         match gba.cpu.r[12] {
             0 => println!("PASS {name}"),
             n => {

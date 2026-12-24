@@ -1,16 +1,16 @@
 # Game Boy Advance
 
-The Game Boy Advance, Phase 6's third system. It can't play games yet: the
-loader and the library know its games, and the core follows
+The Game Boy Advance, Phase 6's third system. Games start, save and have sound,
+with or without the handheld's BIOS; the core follows
 [the plan](plan.md).
 
 | | |
 |---|---|
-| **Status** | Not playable. Games show in the library with their titles, and starting one says they can't be played yet (2026-12-24) |
+| **Status** | Games start, with sound. Of the 1,543 games in one library, 1,541 reach a picture on the handheld's BIOS and 1,539 without it (2026-12-24) |
 | **Code** | `systems/gba`; the CPU is `crates/cpu/src/arm7tdmi.rs` |
 | **Machines** | Game Boy Advance. Game Boy and Game Boy Color games stay with [the Game Boy core](../gb/README.md) |
 | **Games** | `.gba`, `.agb` and `.mb` in the ES-DE folder `gba`; in a `.zip` or `.7z` or not |
-| **Firmware** | `gba_bios.bin` (16 KiB), optional: the plan is a free BIOS built in for when it's missing |
+| **Firmware** | `gba_bios.bin` (16 KiB), optional. With it a game starts as on the handheld, startup animation and all; without it the core answers the BIOS's calls itself |
 | **Players** | One so far; up to four linked machines are in the plan |
 
 ## What works
@@ -24,14 +24,27 @@ loader and the library know its games, and the core follows
 - The buttons (L and R among them), the BIOS file and the frame rate
   (16,777,216 ÷ 280,896, about 59.7275 a second) are known to the app, so the
   system has its settings page.
-- The core runs test programs, with or without the handheld's BIOS: the
-  processor, memory with its timing, interrupts, timers, DMA and the
-  picture, drawn dot by dot. The app doesn't start games on it yet.
+- The core runs games and test programs: the processor, memory with its
+  timing, interrupts, timers, DMA and the picture, drawn dot by dot.
+- Saves: battery-backed RAM, Flash (64 and 128 KiB) and EEPROM (512 bytes
+  and 8 KiB), the kind found from the save library's name in the game.
+  The file is the chip's contents, as other emulators keep it.
+- Save states.
+- Settings: color correction, frame blending and skipping the BIOS's
+  startup.
+- Saves go to and from RetroArch's mGBA, VBA-M and gpSP: [saves](saves.md).
+- Plain memory cheats, through the memory the core names for cheats and
+  achievements.
+- With no BIOS file, the BIOS's calls are answered by the core
+  (`systems/gba/src/bios.rs`): written from what GBATEK says each call
+  gives, with none of Nintendo's code. A few games need the real one:
+  the plan lists them.
 
 ## Gaps
 
-Sound, saves, the free BIOS, the link cable and cartridge hardware.
-[The plan](plan.md) has them in order, with what the tests still fail.
+GameShark, Action Replay and CodeBreaker codes, the link cable, and cartridge hardware (the clock, rumble, tilt).
+[The plan](plan.md) has them in order, with the games that don't start
+and what the tests still fail.
 
 ## Tests
 
@@ -43,6 +56,12 @@ not in CI:
     cargo test --release -p tessera-cpu --test arm7tdmi
 
 `TESSERA_GBA_BIOS=file` starts them from the handheld's BIOS, which the
-timing tests and jsmolka's `bios` need; without it those are run but not
-judged. `TESSERA_GBA_SHOTS=folder` writes each ROM's last picture and two
+timing tests need; without it those are run but not judged. `TESSERA_GBA_SHOTS=folder` writes each ROM's last picture and two
 sheets of them all, for the ones only a look can judge.
+
+A library's worth of games at once, a line of results for each:
+
+    cargo run --release -p tessera-loader --example gba_sweep -- <folder> [bios] [--out pictures]
+
+`headless` (the same folder) runs one game and says where its processor
+is, which is where to start with one that doesn't.

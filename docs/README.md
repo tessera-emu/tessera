@@ -36,6 +36,7 @@ checks the parts of it a script can, and CI runs it.
 | [PlayStation plan](systems/psx/plan.md) | How the PS1 core was built, with its measurements, and what's left |
 | [Game Boy Advance](systems/gba/README.md) | The GBA core: where it stands |
 | [Game Boy Advance plan](systems/gba/plan.md) | How the GBA core will be built: what proves it, its features, and the steps |
+| [Game Boy Advance saves](systems/gba/saves.md) | Its save file, and what each RetroArch core does differently |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**

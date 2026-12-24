@@ -832,7 +832,9 @@ impl Ppu {
             (d.tile + block_y * 32) & 0x3E0 | (base + block_x * step) & 0x1F
         };
         let (x, y) = (x as u32 & 7, y as u32 & 7);
-        let at = 0x1_0000 + tile * 32 + if d.wide { y * 8 + x } else { y * 4 + x / 2 };
+        // A 256-color sprite on the last tile runs off the end of the
+        // sprites' memory and comes round to its start (as mGBA has it).
+        let at = 0x1_0000 + ((tile * 32 + if d.wide { y * 8 + x } else { y * 4 + x / 2 }) & 0x7FFF);
         // In the bitmap modes the picture has the first half of the tiles.
         if self.dispcnt & 7 >= 3 && at < 0x1_4000 {
             return 0;
@@ -1323,6 +1325,26 @@ mod tests {
         for (i, word) in words.into_iter().enumerate() {
             ppu.oam[index * 8 + i * 2..][..2].copy_from_slice(&word.to_le_bytes());
         }
+    }
+
+    /// A 256-color sprite on the last tile reads past the end of the
+    /// sprites' memory: it comes round to the start, and nothing breaks.
+    #[test]
+    fn a_sprite_on_the_last_tile_wraps() {
+        let (mut ppu, start) = started(0x1040);
+        // 8 by 8, 256 colors, tile 1023, on lines 11 to 18.
+        let words: [u16; 4] = [11 | 0x2000, 0, 1023, 0];
+        for (i, word) in words.into_iter().enumerate() {
+            ppu.oam[i * 2..][..2].copy_from_slice(&word.to_le_bytes());
+        }
+        ppu.palette[0x200 + 2] = 0x1F;
+        // Its lower half is the first tile's first 32 bytes.
+        ppu.vram[0x1_0000..0x1_0020].fill(1);
+        for line in 11..=20 {
+            ppu.begin_line(start + (line - 10) * LINE as u64, line as u16);
+        }
+        assert_eq!(dot(&ppu, 0, 11), [0, 0, 0]);
+        assert_eq!(dot(&ppu, 0, 15), [255, 0, 0]);
     }
 
     #[test]

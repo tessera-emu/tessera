@@ -21,8 +21,10 @@ use tessera_loader::{SystemKind, load};
 /// The PlayStation measured 16 (OpenBIOS's animation, debug build, an
 /// M-series Mac, 2026-12-18, once its devices were ticked in batches).
 /// The NES measured 1.3 (its background drawn while the CPU spins, debug
-/// build, a Windows desktop, 2026-12-22).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7)];
+/// build, a Windows desktop, 2026-12-22). The Game Boy Advance measured 5.9
+/// (every dot drawn while the CPU spins, the same build and desktop,
+/// 2026-12-24).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -93,8 +95,21 @@ fn game(kind: SystemKind) -> Box<dyn System> {
             rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0x80]);
             load("speed.nes", rom).unwrap().system
         }
-        // Its limit comes with its core.
-        SystemKind::Gba => unreachable!("no Game Boy Advance core yet"),
+        SystemKind::Gba => {
+            // Four backgrounds and the sprites on, and a loop: every dot
+            // is drawn while the CPU spins.
+            let mut rom = vec![0; 0x200];
+            let code: [u32; 4] = [
+                0xE3A0_0301, // MOV R0, #0x04000000
+                0xE3A0_1C1F, // MOV R1, #0x1F00
+                0xE1C0_10B0, // STRH R1, [R0]
+                0xEAFF_FFFE, // B .
+            ];
+            for (i, word) in code.into_iter().enumerate() {
+                rom[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+            }
+            load("speed.gba", rom).unwrap().system
+        }
     }
 }
 
@@ -113,10 +128,6 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 #[test]
 fn no_system_got_much_slower() {
     for kind in SystemKind::ALL {
-        // No core yet: its limit comes with it.
-        if kind == SystemKind::Gba {
-            continue;
-        }
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
         let mut system = game(kind);
         let input = InputState::default();

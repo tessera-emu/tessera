@@ -34,7 +34,6 @@ pub enum SystemKind {
     GameBoy,
     PlayStation,
     Nes,
-    /// The Game Boy Advance: its games are known, and can't be played yet.
     Gba,
 }
 
@@ -457,7 +456,8 @@ pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError>
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
             Some(kind @ SystemKind::Nes) => return Err(LoadError::NoLinkCable { system: kind.label() }),
-            Some(kind @ SystemKind::Gba) => return Err(LoadError::NotPlayableYet { system: kind.label() }),
+            // It has a link cable, which the core doesn't yet.
+            Some(kind @ SystemKind::Gba) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -516,7 +516,10 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             // iNES headers have no title.
             (Box::new(tessera_nes::Nes::new(cart)), String::new())
         }
-        SystemKind::Gba => return Err(LoadError::NotPlayableYet { system: kind.label() }),
+        SystemKind::Gba => {
+            let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
+            (Box::new(tessera_gba::Gba::new(file.data.clone())), title)
+        }
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
     Ok(Loaded { system, kind, title, file })
@@ -617,10 +620,9 @@ mod tests {
         assert!(matches!(unpack("Game.7z", SEVEN_ZIP[..150].to_vec()), Err(LoadError::SevenZip(_))));
     }
 
-    /// Game Boy Advance games are known by their header, and say plainly
-    /// that they can't be played yet.
+    /// Game Boy Advance games are known by their header, and start.
     #[test]
-    fn a_gba_game_is_known_but_not_played_yet() {
+    fn a_gba_game_is_known_and_starts() {
         let mut rom = vec![0u8; 0x200];
         rom[0xA0..0xAC].copy_from_slice(b"POKEMON EMER");
         rom[0xAC..0xB0].copy_from_slice(b"BPEE");
@@ -629,8 +631,10 @@ mod tests {
         assert_eq!(id.crc32, Some(crc32fast::hash(&rom)));
         assert_eq!(GameSystem::by_folder("Game Boy Advance").map(|s| s.id), Some("gba"));
         assert_eq!(SystemKind::from_file_name("game.AGB"), Some(SystemKind::Gba));
-        let Err(e) = load("game.gba", rom) else { panic!("it has no core yet") };
-        assert_eq!(e.to_string(), "Game Boy Advance games can't be played yet");
+        let loaded = load("game.gba", rom).unwrap();
+        assert_eq!((loaded.kind, loaded.title.as_str()), (SystemKind::Gba, "POKEMON EMER"));
+        // It answers the BIOS's calls itself: no file is needed.
+        assert!(loaded.system.missing_firmware().is_none());
     }
 
     #[test]

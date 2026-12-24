@@ -5,14 +5,21 @@
 //! come, and the app doesn't start games on it yet: the plan is
 //! `docs/systems/gba/plan.md`.
 
-use tessera_core::{BiosFile, Button, Framebuffer, InputState, SettingDef, StateError, StateReader, StateWriter, System, SystemInfo};
-use tessera_cpu::arm7tdmi::{Cpu, MODE_IRQ, MODE_SVC, MODE_SYS};
+use tessera_core::{
+    BiosFile, Button, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System, SystemInfo,
+};
+use tessera_cpu::arm7tdmi::{Access, ArmBus, Cpu, FLAG_T, MODE_IRQ, MODE_SVC, MODE_SYS};
 
+mod apu;
 mod bus;
+mod bios;
 mod header;
 pub mod ppu;
+pub mod retroarch;
+pub mod save;
 pub use bus::Bus;
 pub use header::Header;
+pub use save::Save;
 
 /// The handheld's clock, 2^24 Hz, over the 280,896 cycles of a frame: 228
 /// lines of 1,232.
@@ -60,27 +67,76 @@ pub const BIOS: &[BiosFile] = &[BiosFile {
     required: false,
 }];
 
-pub const SETTINGS: &[SettingDef] = &[];
+pub const SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "color_correction",
+        label: "Color correction",
+        description: "Show games with the darker, softer colors of the handheld's screen, as most were drawn for. Off shows the raw colors, which look brighter and suit games made for the backlit models.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+    SettingDef {
+        key: "frame_blending",
+        label: "Frame blending",
+        description: "Mix each picture with the one before, as the handheld's slow screen did. Some games flicker things on alternate frames to make them look see-through, and need this to look right.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+    SettingDef {
+        key: "boot_rom",
+        label: "Startup animation",
+        description: "Run the BIOS's startup (the logo and chime) before the game, if gba_bios.bin is installed. Off starts the game at once. Takes effect when a game starts or is reset.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+];
+
+/// The handheld's screen for each 15-bit color: darker, and with some of
+/// each color in the others. higan's Game Boy Advance color emulation
+/// (Talarubi's, GPL-3.0).
+fn screen_colors() -> Vec<[u8; 3]> {
+    (0..0x8000u32)
+        .map(|c| {
+            let part = |shift: u32| (((c >> shift) & 31) as f64 / 31.0).powf(4.0);
+            let (r, g, b) = (part(0), part(5), part(10));
+            let out = |r_by: f64, g_by: f64, b_by: f64| {
+                let v = ((r * r_by + g * g_by + b * b_by) / 255.0).powf(1.0 / 2.2) * 255.0 / 280.0;
+                (v * 255.0).round().clamp(0.0, 255.0) as u8
+            };
+            [out(255.0, 50.0, 0.0), out(10.0, 230.0, 30.0), out(50.0, 10.0, 220.0)]
+        })
+        .collect()
+}
 
 /// A Game Boy Advance.
 ///
 /// Without the handheld's BIOS it starts a game as the BIOS would leave
 /// it, on a few instructions of its own that pass interrupts on to the
-/// game. The BIOS's calls (`SWI`) do nothing then: the free BIOS that
-/// answers them is still to come (docs/systems/gba/plan.md).
+/// game, and answers the BIOS's calls (`SWI`) itself (`bios.rs`).
 pub struct Gba {
     pub cpu: Cpu,
     pub bus: Bus,
     has_bios: bool,
     frames: u64,
+    /// The settings, which outlast a reset.
+    color_correction: bool,
+    blending: bool,
+    intro: bool,
+    /// The corrected colors, made when first wanted; the last picture as
+    /// corrected, for blending; and the picture shown when either is on.
+    colors: Vec<[u8; 3]>,
+    previous: Vec<u8>,
+    shown: Framebuffer,
 }
 
 const STATE_TAG: [u8; 4] = *b"GBA ";
-const STATE_VERSION: u16 = 1;
+const STATE_VERSION: u16 = 4;
+
+const SWI_VECTOR: u32 = 0x08;
 
 /// What stands in for the BIOS: every vector returns, but the IRQ one,
 /// which calls the handler the game left at 0x03007FFC, as the BIOS does.
-const STAND_IN: [(usize, u32); 12] = [
+const STAND_IN: [(usize, u32); 13] = [
     (0x00, 0xEAFF_FFFE), // reset: stay
     (0x04, 0xE1B0_F00E), // undefined: MOVS PC, LR
     (0x08, 0xE1B0_F00E), // SWI: MOVS PC, LR
@@ -93,11 +149,84 @@ const STAND_IN: [(usize, u32); 12] = [
     (0x134, 0xE510_F004), // LDR PC, [R0, #-4]
     (0x138, 0xE8BD_500F), // LDMFD SP!, {R0-R3, R12, LR}
     (0x13C, 0xE25E_F004), // SUBS PC, LR, #4
+    // Never run: it's what was last fetched when the interrupt is over,
+    // and so what a game reading the BIOS's memory is given.
+    (0x144, 0xE55E_C002),
+];
+
+/// What a game reading the BIOS's memory is given after a call.
+const AFTER_CALL: u32 = 0xE3A0_2004;
+
+/// Where [`WAIT`] sits in the BIOS's memory, and which of its words a
+/// call starts at.
+const WAIT_AT: u32 = 0x1C0;
+const WAIT_ENTRY: u32 = 9;
+
+/// `IntrWait`, as code of the BIOS's own: sleep until an interrupt in R1
+/// has come and the game's handler has noted it at 0x03007FF8. With R0
+/// set, one noted before the call doesn't count.
+///
+/// It's code in the machine, where the other calls are answered from
+/// outside it, because the game's interrupt handler runs in the middle of
+/// it and can see where it was interrupted: four games in one library
+/// don't start when the wait is anything else. As on the handheld, it
+/// waits in system mode on the game's own stack, with what the `SWI`
+/// saved on the supervisor's.
+const WAIT: [u32; 33] = [
+    // Take what's noted and asked for: R0 has it, and Z says there was none.
+    0xE3A0_2000, // MOV R2, #0
+    0xE5CC_2208, // STRB R2, [R12, #0x208]  interrupts off (IME)
+    0xE15C_20B8, // LDRH R2, [R12, #-8]     what the handler has noted
+    0xE011_0002, // ANDS R0, R1, R2
+    0x1022_2000, // EORNE R2, R2, R0
+    0x114C_20B8, // STRNEH R2, [R12, #-8]
+    0xE3A0_2001, // MOV R2, #1
+    0xE5CC_2208, // STRB R2, [R12, #0x208]  interrupts on
+    0xE12F_FF1E, // BX LR
+    // The call starts here, in supervisor mode.
+    0xE92D_5800, // STMFD SP!, {R11, R12, LR}
+    0xE14F_B000, // MRS R11, SPSR
+    0xE92D_0800, // STMFD SP!, {R11}
+    0xE20B_B080, // AND R11, R11, #0x80     the caller's IRQ bit
+    0xE38B_B01F, // ORR R11, R11, #0x1F
+    0xE121_F00B, // MSR CPSR_c, R11         system mode
+    0xE92D_4004, // STMFD SP!, {R2, LR}
+    0xE3A0_C301, // MOV R12, #0x04000000
+    0xE350_0000, // CMP R0, #0
+    0x0A00_0002, // BEQ look
+    0xEBFF_FFEB, // BL take                 what was noted before is thrown away
+    0xE3A0_2000, // sleep: MOV R2, #0
+    0xE5CC_2301, // STRB R2, [R12, #0x301]  HALT
+    0xEBFF_FFE8, // look: BL take
+    0x0AFF_FFFB, // BEQ sleep
+    0xE8BD_4004, // LDMFD SP!, {R2, LR}
+    0xE3A0_C0D3, // MOV R12, #0xD3
+    0xE121_F00C, // MSR CPSR_c, R12         supervisor mode, IRQs off
+    0xE8BD_0800, // LDMFD SP!, {R11}
+    0xE169_F00B, // MSR SPSR_cf, R11
+    0xE8BD_5800, // LDMFD SP!, {R11, R12, LR}
+    0xE1B0_F00E, // MOVS PC, LR
+    0,
+    // Never run: what was last fetched when the call is over.
+    AFTER_CALL,
 ];
 
 impl Gba {
     pub fn new(rom: Vec<u8>) -> Self {
-        let mut gba = Self { cpu: Cpu::new(), bus: Bus::new(rom), has_bios: false, frames: 0 };
+        let save = Save::new(save::Kind::detect(&rom));
+        let mut gba = Self {
+            cpu: Cpu::new(),
+            bus: Bus::new(rom),
+            has_bios: false,
+            frames: 0,
+            color_correction: true,
+            blending: false,
+            intro: true,
+            colors: Vec::new(),
+            previous: Vec::new(),
+            shown: Framebuffer::new(ppu::WIDTH as u32, ppu::HEIGHT as u32),
+        };
+        gba.bus.save = save;
         gba.power_on();
         gba
     }
@@ -116,15 +245,26 @@ impl Gba {
     fn power_on(&mut self) {
         let rom = std::mem::take(&mut self.bus.rom);
         let bios = self.bus.bios.clone();
+        // The save outlasts the power switch.
+        let save = std::mem::replace(&mut self.bus.save, Save::new(save::Kind::None));
         self.bus = Bus::new(rom);
         self.bus.bios = bios;
+        self.bus.save = save;
         self.cpu = Cpu::new();
         self.frames = 0;
-        if self.has_bios {
+        self.previous.clear();
+        if self.has_bios && self.intro {
             self.cpu.reset(&mut self.bus);
             return;
         }
-        for (at, word) in STAND_IN {
+        // With the handheld's BIOS and its startup skipped, the game
+        // starts as that startup would have left it, and the BIOS's own
+        // code answers its calls.
+        for (at, word) in STAND_IN.into_iter().filter(|_| !self.has_bios) {
+            self.bus.bios[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        for (i, word) in WAIT.into_iter().enumerate().filter(|_| !self.has_bios) {
+            let at = WAIT_AT as usize + i * 4;
             self.bus.bios[at..at + 4].copy_from_slice(&word.to_le_bytes());
         }
         self.bus.skip_bios();
@@ -134,7 +274,38 @@ impl Gba {
         self.cpu.r[13] = 0x0300_7FA0;
         self.cpu.set_cpsr(MODE_SYS);
         self.cpu.r[13] = 0x0300_7F00;
+        self.cpu.r[14] = 0x0800_0000;
         self.cpu.jump(&mut self.bus, 0x0800_0000);
+        debug_assert_eq!(self.bus.now, 126 * 1232 + 841);
+    }
+
+    /// The picture as the settings have it: the screen's colors, and
+    /// mixed with the one before.
+    fn present(&mut self) {
+        if !self.color_correction && !self.blending {
+            return;
+        }
+        if self.color_correction && self.colors.is_empty() {
+            self.colors = screen_colors();
+        }
+        let raw = &self.bus.ppu.frame.pixels;
+        let blend = self.blending && self.previous.len() == raw.len();
+        let mut now = Vec::with_capacity(if self.blending { raw.len() } else { 0 });
+        for (i, (out, px)) in self.shown.pixels.as_chunks_mut::<4>().0.iter_mut().zip(raw.as_chunks::<4>().0).enumerate() {
+            let rgb = if self.color_correction {
+                self.colors[(px[0] as usize >> 3) | (px[1] as usize >> 3) << 5 | (px[2] as usize >> 3) << 10]
+            } else {
+                [px[0], px[1], px[2]]
+            };
+            for c in 0..3 {
+                out[c] = if blend { ((rgb[c] as u16 + self.previous[i * 4 + c] as u16) / 2) as u8 } else { rgb[c] };
+            }
+            out[3] = 255;
+            if self.blending {
+                now.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+        }
+        self.previous = now;
     }
 
     /// One instruction, one DMA, or the wait of a halted CPU.
@@ -147,9 +318,33 @@ impl Gba {
             } else {
                 self.bus.skip_to_event();
             }
+        } else if !self.has_bios && self.cpu.r[15] == SWI_VECTOR + 8 && self.cpu.cpsr & 0x3F == MODE_SVC {
+            self.bios_call();
         } else {
             self.cpu.irq = self.bus.irq_line();
             self.cpu.step(&mut self.bus);
+        }
+    }
+
+    /// With no BIOS file, a `SWI` has just been taken: answer it
+    /// ([`bios`]) and go back to the game.
+    fn bios_call(&mut self) {
+        let (was, after) = (self.cpu.spsr(), self.cpu.r[14]);
+        // The call's number is in the instruction itself.
+        let number = if was & FLAG_T != 0 {
+            self.bus.read16(after.wrapping_sub(2), Access::N) as u8
+        } else {
+            (self.bus.read32(after.wrapping_sub(4), Access::N) >> 16) as u8
+        };
+        match bios::call(&mut self.cpu, &mut self.bus, number) {
+            bios::Outcome::Jumped => {}
+            // Still in supervisor mode, as the `SWI` left it.
+            bios::Outcome::Wait => self.cpu.jump(&mut self.bus, WAIT_AT + WAIT_ENTRY * 4),
+            bios::Outcome::Return => {
+                self.bus.bios_latch = AFTER_CALL;
+                self.cpu.set_cpsr(was);
+                self.cpu.jump(&mut self.bus, after);
+            }
         }
     }
 
@@ -168,6 +363,7 @@ impl Gba {
         }
         self.cpu.load(r)?;
         self.frames = r.u64()?;
+        self.previous.clear();
         self.bus.load(r)
     }
 }
@@ -185,14 +381,101 @@ impl System for Gba {
             self.step();
         }
         self.frames += 1;
+        self.present();
     }
 
     fn framebuffer(&self) -> &Framebuffer {
-        &self.bus.ppu.frame
+        if self.color_correction || self.blending { &self.shown } else { &self.bus.ppu.frame }
     }
 
-    /// Sound is still to come.
-    fn drain_audio(&mut self, _out: &mut Vec<f32>) {}
+    fn settings(&self) -> &'static [SettingDef] {
+        SETTINGS
+    }
+
+    fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let def = SETTINGS.iter().find(|d| d.key == key).ok_or_else(|| format!("no setting {key:?}"))?;
+        def.validate(value)?;
+        let on = value == "true";
+        match key {
+            "color_correction" => self.color_correction = on,
+            "frame_blending" => {
+                self.blending = on;
+                self.previous.clear();
+            }
+            _ => {
+                // Before anything has run, it's this start it means.
+                if self.intro != on {
+                    self.intro = on;
+                    if self.frames == 0 && self.has_bios {
+                        self.power_on();
+                    }
+                }
+            }
+        }
+        // A paused game shows the change too.
+        self.present();
+        Ok(())
+    }
+
+    fn memory_regions(&self) -> Vec<MemoryRegion> {
+        let region = |id, name, size, guest_base| MemoryRegion { id, name, size, guest_base, writable: true };
+        let mut regions = vec![
+            region("iwram", "Work RAM in the CPU (32 KiB)", 0x8000, 0x0300_0000),
+            region("ewram", "Work RAM on the board (256 KiB)", 0x4_0000, 0x0200_0000),
+            region("vram", "Video RAM", 0x1_8000, 0x0600_0000),
+            region("oam", "Sprite attributes (OAM)", 0x400, 0x0700_0000),
+            region("palette", "Palettes", 0x400, 0x0500_0000),
+        ];
+        if self.bus.save.kind != save::Kind::None {
+            regions.push(region("cart_ram", "Cartridge save", self.bus.save.data().len(), 0x0E00_0000));
+        }
+        regions
+    }
+
+    fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {
+        let bus = &self.bus;
+        let src: &[u8] = match region {
+            "iwram" => &bus.iwram[..],
+            "ewram" => &bus.ewram[..],
+            "vram" => &bus.ppu.vram[..],
+            "oam" => &bus.ppu.oam[..],
+            "palette" => &bus.ppu.palette[..],
+            "cart_ram" if bus.save.kind != save::Kind::None => bus.save.data(),
+            _ => return false,
+        };
+        match offset.checked_add(buf.len()).and_then(|end| src.get(offset..end)) {
+            Some(bytes) => {
+                buf.copy_from_slice(bytes);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn write_memory(&mut self, region: &str, offset: usize, data: &[u8]) -> bool {
+        let bus = &mut self.bus;
+        let dst: &mut [u8] = match region {
+            "iwram" => &mut bus.iwram[..],
+            "ewram" => &mut bus.ewram[..],
+            "vram" => &mut bus.ppu.vram[..],
+            "oam" => &mut bus.ppu.oam[..],
+            "palette" => &mut bus.ppu.palette[..],
+            "cart_ram" if bus.save.kind != save::Kind::None => bus.save.data_mut(),
+            _ => return false,
+        };
+        match offset.checked_add(data.len()).and_then(|end| dst.get_mut(offset..end)) {
+            Some(bytes) => {
+                bytes.copy_from_slice(data);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        self.bus.apu.run(self.bus.now);
+        self.bus.apu.drain(out);
+    }
 
     fn save_state(&self, w: &mut StateWriter) {
         w.section(STATE_TAG, STATE_VERSION);
@@ -223,6 +506,33 @@ impl System for Gba {
 
     fn load_bios(&mut self, _file_name: &str, data: &[u8]) -> Result<(), String> {
         self.set_bios(data)
+    }
+
+    fn diagnostics(&self) -> Vec<String> {
+        let (cpu, bus) = (&self.cpu, &self.bus);
+        vec![
+            format!("save: {:?}", bus.save.kind),
+            format!(
+                "cpu: pc {:08X} ({}), mode {:02X}{}, lr {:08X}, sp {:08X}",
+                cpu.r[15],
+                if cpu.cpsr & 0x20 != 0 { "Thumb" } else { "ARM" },
+                cpu.cpsr & 0x1F,
+                if bus.halted { ", halted" } else { "" },
+                cpu.r[14],
+                cpu.r[13],
+            ),
+            format!("interrupts: IE {:04X}, IF {:04X}, IME {}", bus.ie, bus.irq_flags, bus.ime as u8),
+            format!("picture: DISPCNT {:04X}, DISPSTAT {:04X}, line {}", bus.ppu.dispcnt, bus.ppu.dispstat, bus.ppu.vcount),
+            format!("DMA control: {:04X} {:04X} {:04X} {:04X}", bus.dma_control(0), bus.dma_control(1), bus.dma_control(2), bus.dma_control(3)),
+        ]
+    }
+
+    fn battery_save(&self) -> Option<Vec<u8>> {
+        self.bus.save.file()
+    }
+
+    fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
+        self.bus.save.load_file(data)
     }
 
     fn game_frames(&self) -> Option<u64> {

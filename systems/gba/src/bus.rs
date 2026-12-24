@@ -20,7 +20,9 @@
 use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::arm7tdmi::{Access, ArmBus};
 
+use crate::apu::Apu;
 use crate::ppu::{HEIGHT, Memory, Ppu};
+use crate::save::{Kind, Save};
 
 /// Cycles in a line, and where its visible part and the wait before
 /// horizontal blank end.
@@ -39,6 +41,7 @@ pub const IRQ_KEYPAD: u32 = 12;
 const NOW: u16 = 0;
 const AT_VBLANK: u16 = 1;
 const AT_HBLANK: u16 = 2;
+const SPECIAL: u16 = 3;
 
 /// Things that happen at a set time. Most are a register or a flag
 /// catching up with what caused it a cycle or a few before.
@@ -147,11 +150,12 @@ struct Prefetch {
 
 pub struct Bus {
     pub ppu: Ppu,
+    pub apu: Apu,
     pub bios: Box<[u8; 0x4000]>,
     pub ewram: Box<[u8; 0x40000]>,
     pub iwram: Box<[u8; 0x8000]>,
     pub rom: Vec<u8>,
-    pub sram: Box<[u8; 0x10000]>,
+    pub save: Save,
     /// The registers as last written, a byte each.
     io: Box<[u8; 0x400]>,
 
@@ -207,18 +211,22 @@ pub struct Bus {
     code_addr: u32,
     code_thumb: bool,
     open: u32,
-    bios_latch: u32,
+    pub bios_latch: u32,
 }
+
+/// How long the first two fetches from the cartridge take.
+const HANDOVER_FETCHES: u32 = 14;
 
 impl Bus {
     pub fn new(rom: Vec<u8>) -> Self {
         let mut bus = Self {
             ppu: Ppu::new(),
+            apu: Apu::new(),
             bios: Box::new([0; 0x4000]),
             ewram: Box::new([0; 0x40000]),
             iwram: Box::new([0; 0x8000]),
             rom,
-            sram: Box::new([0xFF; 0x10000]),
+            save: Save::new(Kind::None),
             io: Box::new([0; 0x400]),
             now: 0,
             next_event: 0,
@@ -261,11 +269,19 @@ impl Bus {
     }
 
     /// The registers as the BIOS leaves them for a game.
+    /// The machine as the handheld's BIOS leaves it for the game, measured
+    /// by running that BIOS here: partway down a frame, which a game that
+    /// turns interrupts on before it's ready for them can depend on.
     pub fn skip_bios(&mut self) {
+        // Line 126, 841 cycles in, less the game's first two fetches.
+        self.step(126 * 1232 + 841 - HANDOVER_FETCHES);
         self.postflg = 1;
         self.bios_latch = 0xE129_F000;
-        // The sound bias, and the serial port in general-purpose mode.
-        self.io[0x89] = 0x02;
+        // The sound's mixing as the startup tune left it, the sound bias,
+        // and the serial port in general-purpose mode.
+        self.apu.write(0x82, 0x0E);
+        self.apu.write(0x83, 0x88);
+        self.apu.write(0x89, 0x02);
         self.io[0x135] = 0x80;
     }
 
@@ -479,6 +495,15 @@ impl Bus {
         if t.control & 0x40 != 0 {
             self.raise_at(at, IRQ_TIMER + i as u32);
         }
+        // The first two play the sound FIFOs.
+        if i < 2 {
+            let asks = self.apu.timer_overflow(i, at);
+            for n in 0..2 {
+                if asks & (1 << n) != 0 {
+                    self.ask_fifo_dma(at, n);
+                }
+            }
+        }
         if i < 3 && self.timers[i + 1].running() && self.cascades(i + 1) {
             let next = &mut self.timers[i + 1];
             next.counter = next.counter.wrapping_add(1);
@@ -525,7 +550,13 @@ impl Bus {
             d.from = d.source & align & if i == 0 { 0x07FF_FFFF } else { 0x0FFF_FFFF };
             d.to = d.dest & align & if i == 3 { 0x0FFF_FFFF } else { 0x07FF_FFFF };
             d.left = Self::dma_length(i, d.count);
-            if d.control >> 12 & 3 == NOW {
+            let (from, to, left, now) = (d.from, d.to, d.left, d.control >> 12 & 3 == NOW);
+            // A transfer to or from the EEPROM: its length says which size
+            // of chip the game was written for.
+            if i == 3 && (self.eeprom_at(to) && to >> 24 == 0x0D || self.eeprom_at(from) && from >> 24 == 0x0D) {
+                self.save.eeprom_transfer(left);
+            }
+            if now {
                 self.add(self.now + 2, Event::DmaStart(i as u8));
             }
         }
@@ -551,6 +582,17 @@ impl Bus {
         }
     }
 
+    /// A sound FIFO runs low: the channel pointed at it sends four words.
+    fn ask_fifo_dma(&mut self, at: u64, fifo: u32) {
+        for i in 1..3 {
+            let d = &mut self.dma[i];
+            if d.control & 0x8000 != 0 && d.control >> 12 & 3 == SPECIAL && d.to & !3 == 0x0400_00A0 + fifo * 4 {
+                d.left = 4;
+                self.add(at + 2, Event::DmaStart(i as u8));
+            }
+        }
+    }
+
     pub fn dma_waiting(&self) -> bool {
         self.dma.iter().any(|d| d.waiting)
     }
@@ -568,7 +610,9 @@ impl Bus {
     }
 
     fn run_channel(&mut self, i: usize) {
-        let wide = self.dma[i].control & 0x400 != 0;
+        // To a sound FIFO: words, always to the same place.
+        let fifo = (i == 1 || i == 2) && self.dma[i].control >> 12 & 3 == SPECIAL;
+        let wide = self.dma[i].control & 0x400 != 0 || fifo;
         let size: u32 = if wide { 4 } else { 2 };
         let step = |mode: u16, dest: bool| match mode {
             1 => size.wrapping_neg(),
@@ -577,6 +621,7 @@ impl Bus {
             _ => size,
         };
         let (to_step, from_step) = (step(self.dma[i].control >> 5 & 3, true), step(self.dma[i].control >> 7 & 3, false));
+        let to_step = if fifo { 0 } else { to_step };
         // The first access that reaches the cartridge starts over there;
         // the rest follow on.
         let mut first = true;
@@ -728,6 +773,17 @@ impl Bus {
         }
     }
 
+    /// A DMA channel's control register, for a report on the machine.
+    pub fn dma_control(&self, channel: usize) -> u16 {
+        self.dma[channel].control
+    }
+
+    /// Whether an address in the cartridge's last mirror is its EEPROM. A
+    /// game too big to leave the mirror free keeps only its top for it.
+    fn eeprom_at(&self, addr: u32) -> bool {
+        self.save.kind == Kind::Eeprom && (self.rom.len() <= 0x100_0000 || addr & 0x01FF_FF00 == 0x01FF_FF00)
+    }
+
     /// Let the time an access takes pass.
     fn time(&mut self, addr: u32, size: u32, access: Access) {
         let last_dma = std::mem::replace(&mut self.last_dma, self.in_dma);
@@ -792,6 +848,13 @@ impl Bus {
             0x02 => self.ewram[a & 0x3_FFFF],
             0x03 => self.iwram[a & 0x7FFF],
             0x04 if a & 0xFF_FFFF < 0x400 => match self.io_read(addr & 0x3FE) {
+                // Sound's registers, once it has caught up.
+                Some(_) if (0x60..0xA0).contains(&(addr & 0x3FE)) => {
+                    self.apu.run(self.now);
+                    let reg = addr & 0x3FE;
+                    let v = if reg < 0x90 { self.apu.read(reg) >> ((addr & 1) * 8) } else { self.apu.wave_read(a & 15) as u16 };
+                    v as u8
+                }
                 Some(v) => (v >> ((addr & 1) * 8)) as u8,
                 None => (self.open >> ((addr & 3) * 8)) as u8,
             },
@@ -806,7 +869,7 @@ impl Bus {
                     None => ((at >> 1) as u16 >> ((at & 1) * 8)) as u8,
                 }
             }
-            0x0E | 0x0F => self.sram[a & 0xFFFF],
+            0x0E | 0x0F => self.save.read(addr),
             _ => (self.open >> ((addr & 3) * 8)) as u8,
         }
     }
@@ -821,6 +884,8 @@ impl Bus {
         let v = if matches!(addr >> 24, 0x0E | 0x0F) {
             // The save chip has 8 data lines: its byte shows on all of them.
             self.byte(addr) as u32 * 0x0101_0101
+        } else if addr >> 24 == 0x0D && self.eeprom_at(addr) {
+            self.save.eeprom_read() as u32
         } else {
             (0..size).fold(0, |v, i| v | (self.byte(aligned + i) as u32) << (i * 8))
         };
@@ -844,6 +909,13 @@ impl Bus {
             0x03 => {
                 let at = a & 0x7FFF;
                 self.iwram[at..at + bytes.len()].copy_from_slice(bytes);
+            }
+            // The sound FIFOs take a write whole, whatever its size.
+            0x04 if (0xA0..0xA8).contains(&(a & 0xFF_FFFF)) => {
+                self.apu.run(self.now);
+                let offset = aligned & 3;
+                let value = if size == 4 { value } else { (value >> ((addr & (size - 1)) * 8)) & ((1 << (size * 8)) - 1) };
+                self.apu.fifo_write((a >> 2) & 1, offset, size, value);
             }
             0x04 if a & 0xFF_FFFF < 0x400 => match size {
                 1 => {
@@ -882,7 +954,8 @@ impl Bus {
                 let at = a & 0x3FF;
                 self.ppu.oam[at..at + bytes.len()].copy_from_slice(bytes);
             }
-            0x0E | 0x0F => self.sram[addr as usize & 0xFFFF] = (value >> ((addr & (size - 1)) * 8)) as u8,
+            0x0E | 0x0F => self.save.write(addr, (value >> ((addr & (size - 1)) * 8)) as u8),
+            0x0D if self.eeprom_at(addr) => self.save.eeprom_write(value & 1 != 0),
             _ => {}
         }
     }
@@ -905,8 +978,10 @@ impl Bus {
             0x04A => self.ppu.winout,
             0x050 => self.ppu.bldcnt,
             0x052 => self.ppu.bldalpha,
-            // Sound and the serial port: what was written, until they exist.
-            0x060..=0x08E | 0x120..=0x12E | 0x134..=0x15A => self.stored(reg),
+            // Sound: `byte` asks it. Above its last register nothing answers.
+            0x060..=0x08A | 0x090..=0x09E => 0,
+            // The serial port: what was written, until it exists.
+            0x120..=0x12E | 0x134..=0x15A => self.stored(reg),
             0x0B8 | 0x0C4 | 0x0D0 | 0x0DC => 0,
             0x0BA | 0x0C6 | 0x0D2 | 0x0DE => self.dma[(reg as usize - 0xBA) / 12].control,
             0x100 | 0x104 | 0x108 | 0x10C => self.timer_at((reg as usize - 0x100) / 4, self.now),
@@ -965,6 +1040,14 @@ impl Bus {
             0x050 => p.bldcnt = whole & 0x3FFF,
             0x052 => p.bldalpha = whole & 0x1F1F,
             0x054 => p.bldy = whole & 0x1F,
+            0x060..=0x09E => {
+                self.apu.run(self.now);
+                for k in 0..2 {
+                    if mask & (0xFF << (k * 8)) != 0 {
+                        self.apu.write(reg + k, (whole >> (k * 8)) as u8);
+                    }
+                }
+            }
             0x0B0..=0x0DE => {
                 let (i, part) = ((reg as usize - 0xB0) / 12, (reg - 0xB0) % 12);
                 let base = 0xB0 + i as u32 * 12;
@@ -1032,7 +1115,8 @@ impl Bus {
         self.ppu.save(w);
         w.bytes(&self.ewram[..]);
         w.bytes(&self.iwram[..]);
-        w.bytes(&self.sram[..]);
+        self.save.save(w);
+        self.apu.save(w);
         w.bytes(&self.io[..]);
         for v in [self.now, self.next_event] {
             w.u64(v);
@@ -1100,7 +1184,8 @@ impl Bus {
         self.ppu.load(r)?;
         r.bytes_into(&mut self.ewram[..])?;
         r.bytes_into(&mut self.iwram[..])?;
-        r.bytes_into(&mut self.sram[..])?;
+        self.save.load(r)?;
+        self.apu.load(r)?;
         r.bytes_into(&mut self.io[..])?;
         for v in [&mut self.now, &mut self.next_event] {
             *v = r.u64()?;
