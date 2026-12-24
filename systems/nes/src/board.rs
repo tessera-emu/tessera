@@ -893,7 +893,16 @@ impl Mmc3 {
 
     /// The counter can't step more than once in [`A12_LOW_DOTS`].
     fn quiet_dots(&self) -> u32 {
-        if !self.irq_enabled || self.irq && self.kind != Mmc3Kind::Tc0690 {
+        if self.irq && self.kind != Mmc3Kind::Tc0690 {
+            return u32::MAX;
+        }
+        self.dots_to_count()
+    }
+
+    /// The same with an interrupt already asked for, on boards that ask some
+    /// cycles after the count: one on its way could outlast the one before.
+    fn dots_to_count(&self) -> u32 {
+        if !self.irq_enabled {
             return u32::MAX;
         }
         let steps = if self.irq_counter == 0 || self.irq_reload {

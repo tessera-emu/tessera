@@ -676,7 +676,7 @@ impl Chip for Fk23c {
     }
 
     fn quiet_dots(&self, _: bool) -> u32 {
-        self.mmc3.quiet_dots()
+        self.mmc3.dots_to_count()
     }
 
     fn clocked(&self) -> bool {
@@ -1026,5 +1026,25 @@ impl Chip for Jy {
 
     fn boxed(&self) -> Box<dyn Chip> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fk23c_wants_its_lines_counted_with_an_interrupt_pending() {
+        let rom = crate::cartridge::tests::rom(176, 2, 1, 0);
+        let header = crate::cartridge::Cartridge::from_bytes(&rom).unwrap().header;
+        let mut chip = Fk23c::new(&header);
+        chip.write(&header, 0xC000, 3);
+        chip.write(&header, 0xC001, 0);
+        chip.write(&header, 0xE001, 0);
+        chip.mmc3.irq = true;
+        // A count left till after the game clears it would ask again.
+        assert!(chip.quiet_dots(true) < 341);
+        chip.write(&header, 0xE000, 0);
+        assert_eq!(chip.quiet_dots(true), u32::MAX);
     }
 }
