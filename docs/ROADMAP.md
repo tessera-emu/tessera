@@ -495,6 +495,9 @@ Planned 2026-12-11 in three parts, each usable without the next:
 
 ## Phase 6: Next systems
 
+Players see the order in [Which systems Tessera plays](guide/roadmap.md);
+change both.
+
 Each new system should only need its emulation code plus its descriptor,
 settings schema and memory map. The app,
 skins and on-screen gamepad pick it up from those.
@@ -527,8 +530,8 @@ The groundwork, needed whichever system comes first (2026-12-16):
    - [x] Four players, the paddle and the Oeka Kids tablet (2026-12-23)
    - [ ] A sweep of the library, on desktop and the Retroid (without the app and by picture only, 2026-12-22: all 1,391 games load since the 23rd; sound still to be heard)
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas
-4. **SNES** and **Genesis** (65C816, 68000 + Z80)
-5. Onward toward Gen 6 and Gen 7 (see README). The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
+4. **SNES**, then **Genesis** (65C816, 68000 + Z80)
+5. The rest of the systems RetroArch plays, listed in [Which systems Tessera plays](guide/roadmap.md), in that page's order (goal set 2026-12-23), and onward toward Gen 6 and Gen 7. The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
 
 The **DS** and **3DS** wait for the multiple screens (above).
 
