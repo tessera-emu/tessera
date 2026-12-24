@@ -21,10 +21,18 @@ cargo test --release -p tessera-nes --test test_roms -- --nocapture
 
 nestest runs from 0xC000 and is compared with its log, registers and cycle
 counts included. The others say how they went in cartridge RAM or, the older
-ones, on the screen, which the test reads as text. ROMs that only draw or
-play something are skipped. `pal_apu_tests` runs with the region set to PAL,
+ones, on the screen, which the test reads as text. Two write a checksum there,
+which has to be one of those a console gives. ROMs that only draw or play
+something are skipped. `pal_apu_tests` runs with the region set to PAL,
 which its headers don't say. AccuracyCoin is one ROM with 147 tests: the test
 presses Start, which runs them all, and reads each one's result from RAM.
+
+Most of the skipped ones are demos. On 2026-12-23 the 30 most like tests were
+run and their screens looked at. Both `scanline` tests and blargg's
+`cpu_test5` show no errors. `nrom368` fails: it's a homebrew board Tessera
+doesn't have. NEStress gave 12 of 14 on the page seen, not looked into.
+`dmc_tests` only beeps, and nothing with it says what for; the others show
+nothing to judge by, or need someone to press the buttons they ask for.
 
 ## Known failures
 
@@ -45,7 +53,7 @@ As of 2026-12-23, on macOS:
 |---|---|---|
 | nestest | All 8,991 instructions match the log | |
 | AccuracyCoin | All 147 | |
-| The collection's others | 174 of 178 that say how they went (111 skipped) | The list above. All of `cpu_interrupts_v2`, `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`, `sprite_hit_tests`, `instr_test-v5`, `instr_misc`, `instr_timing`, `apu_test`, `apu_reset`, `cpu_reset`, `sprite_overflow_tests`, `sprdma_and_dmc_dma` and `dmc_dma_during_read4` pass, as do MMC3's counting and scanline timing |
+| The collection's others | 176 of 180 that say how they went (109 skipped) | The list above. All of `cpu_interrupts_v2`, `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`, `sprite_hit_tests`, `instr_test-v5`, `instr_misc`, `instr_timing`, `apu_test`, `apu_reset`, `cpu_reset`, `sprite_overflow_tests`, `sprdma_and_dmc_dma` and `dmc_dma_during_read4` pass, as do MMC3's counting and scanline timing |
 
 ## Games
 

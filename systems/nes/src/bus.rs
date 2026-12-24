@@ -76,6 +76,9 @@ pub struct NesBus {
     /// What 0x4016 last had written to it, and the cycle the controllers see
     /// that at the end of: it changes only after get cycles.
     out: Option<(bool, u64)>,
+    /// The cycle 0x2007 was last read in. Two in a row are always within one
+    /// instruction, so states don't have it.
+    vram_read: u64,
     /// The cycle a controller was last read in, which, and what it said. The
     /// controllers see reads in a row as one.
     pad_read: (u64, usize, u8),
@@ -115,6 +118,7 @@ impl NesBus {
             dmc_abort: false,
             halted: false,
             out: None,
+            vram_read: 0,
             pad_read: (0, 0, 0),
         }
     }
@@ -330,6 +334,14 @@ impl NesBus {
         let v = match addr {
             0x0000..=0x1FFF => self.ram[addr as usize & 0x7FF],
             0x2000..=0x3FFF => {
+                // Of two reads of video memory in a row, as an indexed one
+                // that crosses a page makes, the PPU sees only the first.
+                if addr & 7 == 7 {
+                    if self.vram_read > 0 && self.vram_read + 1 == self.cycles {
+                        return self.open_bus;
+                    }
+                    self.vram_read = self.cycles;
+                }
                 self.catch_up();
                 self.ppu.read_register(&mut self.cart, addr)
             }
@@ -365,6 +377,7 @@ impl NesBus {
         self.dmc_dma = None;
         // These say when, and the count of cycles may start again.
         self.out = None;
+        self.vram_read = 0;
         self.pad_read = (0, 0, 0);
         self.start_even();
     }
@@ -525,6 +538,7 @@ impl NesBus {
         let written = r.bool()?;
         let out = (r.bool()?, r.u64()?);
         self.out = written.then_some(out);
+        self.vram_read = 0;
         self.pad_read = (r.u64()?, r.u8()? as usize, r.u8()?);
         self.extra_dot = r.u8()?.clamp(1, 5);
         self.ppu.load(r)?;
