@@ -6,7 +6,7 @@ use std::fmt;
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
-use crate::board::{Board, CHR_RAM, Fetch, PRG_OFF, PRG_RAM, PRG_ROM, VRAM, Window};
+use crate::board::{Board, fds, CHR_RAM, Fetch, PRG_OFF, PRG_RAM, PRG_ROM, VRAM, Window};
 use crate::vs::Vs;
 
 /// How the console's two kilobytes of nametable RAM fill the four
@@ -121,6 +121,8 @@ pub struct Header {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CartridgeError {
+    /// A Disk System disk whose sides can't be told apart.
+    BadDisk,
     NotNes,
     Truncated {
         expected: usize,
@@ -134,6 +136,7 @@ pub enum CartridgeError {
 impl fmt::Display for CartridgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::BadDisk => write!(f, "not a Famicom Disk System disk"),
             Self::NotNes => write!(
                 f,
                 "no iNES header (the file should start with \"NES\" and 0x1A)"
@@ -174,6 +177,7 @@ pub fn mapper_name(mapper: u16) -> &'static str {
         13 => "CPROM",
         16 | 153 | 157 | 159 => "Bandai FCG",
         18 => "Jaleco SS 88006",
+        20 => "Famicom Disk System",
         19 | 210 => "Namco 163",
         21 | 22 | 23 | 25 | 27 => "VRC2/VRC4",
         24 | 26 => "VRC6",
@@ -370,6 +374,27 @@ impl Header {
         }
     }
 
+    /// The Disk System's RAM adapter: 8 KiB of BIOS, 32 of RAM for the
+    /// game and 8 for its patterns. NES 2.0 has it as mapper 20.
+    pub fn disk() -> Self {
+        Self {
+            mapper: 20,
+            submapper: 0,
+            prg_rom: 0x2000,
+            chr_rom: 0,
+            chr_ram: 0x2000,
+            prg_ram: 0x8000,
+            eeprom: 0,
+            battery: false,
+            trainer: false,
+            mirroring: Mirroring::Vertical,
+            region: Region::Ntsc,
+            controllers: Controllers::Pads,
+            vs: None,
+            nes2: true,
+        }
+    }
+
     /// NROM with 48 KiB of ROM from 0x4000 on, and the first address it
     /// answers at: homebrew's NROM-368, or 383 by its own number.
     pub fn low_rom(&self) -> Option<u16> {
@@ -418,6 +443,8 @@ pub struct Cartridge {
     chr_at: [(Memory, usize); 12],
     /// Battery RAM was written since the last save.
     dirty: bool,
+    /// The Disk System's BIOS is in.
+    bios: bool,
 }
 
 /// What the PPU sees through a window.
@@ -437,9 +464,22 @@ fn whole_banks(data: &[u8], bank: usize) -> Vec<u8> {
     data.iter().copied().cycle().take(len).collect()
 }
 
+/// Whether `data` is a Disk System disk's file and not a cartridge's.
+pub fn is_disk(data: &[u8]) -> bool {
+    data.starts_with(b"FDS\x1A") || fds::sides(data).is_some()
+}
+
 impl Cartridge {
+    /// A game's file: a cartridge's, or a Disk System disk's.
     pub fn from_bytes(data: &[u8]) -> Result<Self, CartridgeError> {
+        if is_disk(data) {
+            return Self::from_disk(data);
+        }
         let mut header = Header::parse(data)?;
+        // Disks come as their own kind of file.
+        if header.mapper == 20 {
+            return Err(CartridgeError::UnsupportedMapper(20));
+        }
         // Junk in an old header can pass for NES 2.0, but not with the
         // sizes it then gives.
         if header.nes2 && data.len() < header.end() {
@@ -497,6 +537,7 @@ impl Cartridge {
             plain_chr: false,
             chr_at: [(Memory::Rom, 0); 12],
             dirty: false,
+            bios: false,
         };
         // Where a copier put code that games changed for it call.
         if cart.header.trainer
@@ -507,6 +548,61 @@ impl Cartridge {
         cart.board.insert(&cart.prg_rom);
         cart.remap();
         Ok(cart)
+    }
+
+    /// The Disk System with a disk in its drive, from a `.fds` file. Its
+    /// BIOS comes after, with [`Self::set_bios`].
+    fn from_disk(data: &[u8]) -> Result<Self, CartridgeError> {
+        let sides = fds::sides(data).ok_or(CartridgeError::BadDisk)?;
+        let header = Header::disk();
+        let mut board = Board::new(&header).expect("the Disk System is a board");
+        board.fds_mut().expect("the Disk System").insert(&sides);
+        let mut cart = Self {
+            prg_rom: vec![0; header.prg_rom],
+            chr_rom: Vec::new(),
+            chr_ram: vec![0; header.chr_ram],
+            prg_ram: vec![0; header.prg_ram],
+            header,
+            board,
+            vram: [0; 0x1000],
+            prg_at: [0; 4],
+            prg_in_ram: 0,
+            prg_off: 0,
+            plain_rom: false,
+            plain_chr: false,
+            chr_at: [(Memory::Rom, 0); 12],
+            dirty: false,
+            bios: false,
+        };
+        cart.remap();
+        Ok(cart)
+    }
+
+    /// The Disk System's adapter and drive, if that's what this is.
+    pub fn fds(&self) -> Option<&fds::Fds> {
+        self.board.fds()
+    }
+
+    pub fn fds_mut(&mut self) -> Option<&mut fds::Fds> {
+        self.board.fds_mut()
+    }
+
+    /// The Disk System's BIOS, which a disk's games can't start without.
+    pub fn set_bios(&mut self, bios: &[u8]) -> Result<(), String> {
+        if self.fds().is_none() {
+            return Err("only the Disk System has a BIOS".into());
+        }
+        if bios.len() != self.prg_rom.len() {
+            return Err(format!("the Disk System's BIOS is 8 KB; this is {} bytes", bios.len()));
+        }
+        self.prg_rom.copy_from_slice(bios);
+        self.bios = true;
+        Ok(())
+    }
+
+    /// A disk is in with no BIOS to start it.
+    pub fn needs_bios(&self) -> bool {
+        self.fds().is_some() && !self.bios
     }
 
     pub fn mapper_name(&self) -> &'static str {
@@ -885,20 +981,33 @@ impl Cartridge {
         &mut self.prg_ram
     }
 
+    /// There's something to keep between plays: battery RAM, or a disk,
+    /// which games write to.
     pub fn has_battery(&self) -> bool {
-        self.header.battery
+        self.header.battery || self.fds().is_some()
     }
 
     pub fn take_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.dirty)
+        let disk = self.fds_mut().is_some_and(|f| f.take_changed());
+        std::mem::take(&mut self.dirty) | disk
     }
 
     /// Everything the battery keeps: the RAM, then the board's own memory.
+    /// For a disk, the disk as it is now.
     pub fn battery(&self) -> Vec<u8> {
+        if let Some(fds) = self.fds() {
+            return fds.disk().to_vec();
+        }
         [&self.prg_ram[..], self.board.kept()].concat()
     }
 
     pub fn load_battery(&mut self, data: &[u8]) -> Result<(), String> {
+        if let Some(fds) = self.fds_mut() {
+            return match fds.load_disk(data) {
+                true => Ok(()),
+                false => Err("the save isn't of this disk".into()),
+            };
+        }
         let n = self.prg_ram.len();
         // With no RAM at all, the board's memory is all there is.
         let least = if n == 0 { self.board.kept().len() } else { n };
@@ -916,6 +1025,11 @@ impl Cartridge {
 
     /// Power cycling resets the board's registers; RAM stays.
     pub fn reset(&mut self) {
+        if self.board.power_fds(&self.header) {
+            self.vram = [0; 0x1000];
+            self.remap();
+            return;
+        }
         if let Some(mut board) = Board::new(&self.header) {
             board.insert(&self.prg_rom);
             if self.header.battery {

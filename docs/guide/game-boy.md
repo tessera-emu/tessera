@@ -6,7 +6,7 @@ worth knowing.
 | | |
 |---|---|
 | **Plays** | Game Boy, Game Boy Color and Super Game Boy games |
-| **Files** | `.gb`, `.gbc`, `.sgb`, zipped or not |
+| **Files** | `.gb`, `.gbc`, `.sgb`, in a `.zip` or `.7z` or not |
 | **BIOS** | Not needed |
 | **Players** | One, or two with a link cable |
 | **Games checked** | [80, with no known issues](../systems/gb/compatibility.md) |

@@ -32,6 +32,11 @@ experiment found about shared code is in
   Retro-Bit's and Pixel Heart's reissues (268, and 446 as an H3001), Konami's
   VRC5 with its kanji ROM, Front Fareast's copiers (6 and 17), and bootlegs'
   15, 120, 193, 224, 244 and 250.
+- The Famicom Disk System: `.fds` and `.qd` disks, with their timer, drive and
+  sound channel, which is heard through the RAM adapter's low-pass filter.
+  Games write to the disk, and it's kept as a save. The side a game asks for
+  goes in by itself, so "Please set side B" passes without a press; the Disc
+  menu turns the disk or changes it too. It needs [its BIOS](#firmware).
 - Homebrew's Action 53 (28), NROM-368 (0 with 48 KiB of ROM, or 474), UNROM 512
   (30) and GTROM (111), which save in their own ROM, and 29, 31 and 218.
 - Every iNES mapper number that Mesen, FCEUmm, FCEUX and Nestopia all have:
@@ -85,7 +90,11 @@ experiment found about shared code is in
 - **Collections:** Kid Dracula from the Castlevania Anniversary Collection
   shows a gray screen without the save file the collection ships beside it;
   that file isn't looked for.
-- **Famicom Disk System:** not emulated.
+- **Famicom Disk System:** a disk's save is Tessera's own
+  ([the save file](saves.md#disks)); other emulators' aren't read. A `.qd`
+  file's checksums are kept but a wrong one isn't reported to the game. A
+  few games wait for a button at their own "set side B" screen, and the
+  second disk of a two-disk story won't start by itself, as on the console.
 
 ## Picture shape
 
@@ -103,11 +112,21 @@ In Settings › Systems › NES, for every game or for one.
 | Crop overscan | `crop_overscan` | Hides the top and bottom eight lines, which TVs cut off: 256×224. Off by default |
 | Crop sides | `crop_sides` | Hides the left and right eight columns. Many games that scroll sideways leave a strip of the wrong scenery there: Super Mario Bros. 3 has one screen's width of scenery in memory, so up to four columns at the right edge show the left edge's until it redraws them, on the console too. Off by default |
 | Sprite limit | `sprite_limit` | At most eight sprites on a line, as the console does; off stops the flicker. On by default |
+| Turn disks automatically | `disk_sides` | Famicom Disk System: the side a game asks for goes in by itself. Off, sides are turned from the Disc menu. On by default |
 | Controllers | `controllers` | What's plugged in: Auto (by the game's header), two controllers, four (the Four Score, or a Famicom's adapter), a light gun, a paddle or the Power Pad. Only NES 2.0 headers say, as No-Intro's files have |
 
 ## Firmware
 
-None: the NES has no BIOS.
+None for cartridges: the NES has no BIOS.
+
+The Famicom Disk System needs the BIOS in its RAM adapter, 8 KiB, which starts
+every disk. It's looked for in the [BIOS folders](../../guide/files.md) under
+these names:
+
+| File | What |
+|---|---|
+| `disksys.rom`, `fdsbios.nes`, `fdsbios.bin`, `FDS_disksys.rom` | The RAM adapter's BIOS |
+| `FDS_disksys-twinfc.rom`, `disksys-twinfc.rom` | The Twin Famicom's, which starts disks the same |
 
 ## How it's built
 
@@ -124,6 +143,16 @@ None: the NES has no BIOS.
   byte. A board that asks for interrupts by the PPU's reads (MMC3, MMC5) says so
   too. A cartridge with sound of its own says how long its level holds
   (`sound_steady`), and the APU mixes that many cycles at once.
+- **Disks:** the Disk System is a board (`board/fds.rs`) with the BIOS as its
+  ROM and 32 KiB of RAM. A side is kept as the head finds it, with the gaps,
+  start marks and checksums a `.fds` file leaves out (a `.qd` has the
+  checksums), and goes by a byte every 149 cycles. Save states hold only what
+  differs from the file. Sides turn themselves as in Mesen: a game waiting for
+  another side reads the drive's status over and over, so the disk comes out
+  and one goes in a moment later, and which side is settled when the BIOS
+  checks the disk's label against what the game asked for (its routine at
+  0xE445). Where several sides fit, the one after the side that came out is
+  tried. The sound goes through a one-pole low-pass at about 2 kHz.
 - **Picture:** the PPU draws a 256×240 frame in the 2C02's palette
   (`palette.rs`); cropping copies out the part that shows. It does a tile's
   eight dots in one go where it has them all to do (`Ppu::run`), a line's
@@ -148,7 +177,7 @@ None: the NES has no BIOS.
 - [NESdev Wiki](https://www.nesdev.org/wiki/): the CPU, PPU, APU and
   boards.
 - [Mesen](https://github.com/SourMesen/Mesen2) (GPL-3.0): the larger boards,
-  their sound, and PAL's figures.
+  their sound, and PAL's figures; the Disk System's drive and sound channel.
 - [FCEUmm](https://github.com/libretro/libretro-fceumm) and
   [FCEUX](https://github.com/TASVideos/fceux) (GPL-2.0 or later): boards 446, 268
   and J.Y. Company's, and VRC5's kanji table.

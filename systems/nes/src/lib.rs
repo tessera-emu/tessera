@@ -17,10 +17,11 @@ mod ppu;
 pub mod retroarch;
 mod vs;
 
-pub use cartridge::{Cartridge, CartridgeError, Controllers, Header, Mirroring, Region};
+pub use cartridge::{Cartridge, CartridgeError, Controllers, Header, Mirroring, Region, is_disk};
 
 use bus::NesBus;
 use tessera_core::{
+    BiosFile,
     Bus, Button, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError,
     StateReader, StateWriter, System, SystemInfo,
 };
@@ -168,6 +169,13 @@ const SETTINGS: &[SettingDef] = &[
         default: "true",
     },
     SettingDef {
+        key: "disk_sides",
+        label: "Turn disks automatically",
+        description: "Famicom Disk System: put in the side a game asks for, so \"Please set side B\" passes by itself. Off, sides are turned from the Disc menu, which always works too.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+    SettingDef {
         key: "controllers",
         label: "Controllers",
         description: "What's plugged in. Auto goes by the game's header; choose for a game whose file is too old to say. With four, the players past the first get a controller from the pause menu. Aim and fire the light gun, or move the paddle, with the mouse, by touching the picture, or with the right stick and R1. Most mat games use side B, the numbered one.",
@@ -184,6 +192,17 @@ const SETTINGS: &[SettingDef] = &[
         default: "auto",
     },
 ];
+
+/// The Disk System's BIOS, under the names collections have it by. The
+/// Twin Famicom's starts games the same.
+const BIOS: &[BiosFile] = &[BiosFile {
+    file_name: "disksys.rom",
+    alt_names: &["fdsbios.nes", "FDS_disksys.rom", "FDS_disksys-twinfc.rom", "disksys-twinfc.rom", "fdsbios.bin"],
+    description: "Famicom Disk System BIOS",
+    size: 0x2000,
+    // Only disks need it.
+    required: false,
+}];
 
 pub struct Nes {
     tv: Tv,
@@ -523,6 +542,61 @@ impl System for Nes {
         ]
     }
 
+    fn bios_files(&self) -> &'static [BiosFile] {
+        BIOS
+    }
+
+    fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
+        if BIOS.iter().all(|b| b.file_name != file_name) {
+            return Err(format!("{file_name} isn't a firmware file for the NES"));
+        }
+        // A cartridge has no use for it.
+        if self.bus.cart.fds().is_none() {
+            return Ok(());
+        }
+        self.bus.cart.set_bios(data)?;
+        self.power_on();
+        Ok(())
+    }
+
+    fn missing_firmware(&self) -> Option<&'static str> {
+        self.bus.cart.needs_bios().then_some("the Famicom Disk System's BIOS (disksys.rom)")
+    }
+
+    fn discs(&self) -> Vec<String> {
+        let sides = self.bus.cart.fds().map_or(0, |f| f.sides());
+        if sides < 2 {
+            return Vec::new();
+        }
+        (0..sides)
+            .map(|i| {
+                let side = if i % 2 == 0 { 'A' } else { 'B' };
+                match sides {
+                    ..=2 => format!("Side {side}"),
+                    _ => format!("Disk {} Side {side}", i / 2 + 1),
+                }
+            })
+            .collect()
+    }
+
+    fn current_disc(&self) -> usize {
+        self.bus.cart.fds().and_then(|f| f.side()).unwrap_or(0)
+    }
+
+    /// The disk comes out and goes back in a moment later, turned over or
+    /// changed for the next.
+    fn change_disc(&mut self, i: usize) -> Result<(), String> {
+        self.bus.settle();
+        match self.bus.cart.fds_mut() {
+            Some(fds) if i < fds.sides() => {
+                fds.turn_to(i);
+                Ok(())
+            }
+            Some(_) => Err(format!("the disk has no side {}", i + 1)),
+            None => Err("a cartridge has no disk to change".into()),
+        }
+    }
+
     fn battery_save(&self) -> Option<Vec<u8>> {
         self.bus.cart.has_battery().then(|| self.bus.cart.battery())
     }
@@ -640,6 +714,11 @@ impl System for Nes {
                 }
             }
             "sprite_limit" => self.bus.ppu.sprite_limit = on,
+            "disk_sides" => {
+                if let Some(drive) = self.bus.cart.fds_mut() {
+                    drive.turns_itself = on;
+                }
+            }
             _ => return Err(format!("unknown setting {key:?}")),
         }
         Ok(())

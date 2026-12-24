@@ -20,6 +20,8 @@ pub struct SafFolders {
     app: AndroidApp,
     /// `foldersVersion()` at the last listing; `None` before the first.
     listed_version: Mutex<Option<i32>>,
+    /// `biosVersion()` when the BIOS folders were last listed.
+    listed_bios: Mutex<Option<i32>>,
 }
 
 impl SafFolders {
@@ -27,6 +29,7 @@ impl SafFolders {
         Self {
             app,
             listed_version: Mutex::new(None),
+            listed_bios: Mutex::new(None),
         }
     }
 
@@ -106,19 +109,33 @@ impl GameFolders for SafFolders {
                 .l()?;
             env.cast_local::<JString>(s)?.try_to_string(env)
         });
-        text.unwrap_or_default()
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.split('\t');
-                Some(FoundFile {
-                    name: fields.next()?.to_string(),
-                    folder: fields.next()?.to_string(),
-                    location: fields.next()?.to_string(),
-                    size: fields.next()?.parse().ok()?,
-                    modified: fields.next()?.parse().ok()?,
-                })
-            })
-            .collect()
+        found_files(&text.unwrap_or_default())
+    }
+
+    fn list_firmware(&self) -> Option<Vec<FoundFile>> {
+        let version = self.with_activity("biosVersion", |env, activity| {
+            env.call_method(activity, jni_str!("biosVersion"), jni_sig!("()I"), &[])?.i()
+        });
+        // Once for each time the app starts, and when a folder is picked.
+        let mut listed = self.listed_bios.lock().unwrap();
+        if version.is_none() || *listed == version {
+            return None;
+        }
+        *listed = version;
+        drop(listed);
+        let start = std::time::Instant::now();
+        let depth = tessera_app::library::DEPTH as i32;
+        let text = self.with_activity("listFirmware", |env, activity| {
+            let s = env
+                .call_method(activity, jni_str!("listFirmware"), jni_sig!("(I)Ljava/lang/String;"), &[JValue::Int(depth)])?
+                .l()?;
+            env.cast_local::<JString>(s)?.try_to_string(env)
+        });
+        let files = found_files(&text?);
+        if !files.is_empty() {
+            log::info!("BIOS folders: {} files in {:.2}s", files.len(), start.elapsed().as_secs_f32());
+        }
+        Some(files)
     }
 
     fn read(&self, location: &str) -> io::Result<Vec<u8>> {
@@ -158,6 +175,27 @@ impl GameFolders for SafFolders {
         });
     }
 
+    fn can_add_firmware(&self) -> bool {
+        true
+    }
+
+    fn add_firmware_folder(&self) {
+        self.with_activity("pickBiosFolder", |env, activity| {
+            env.call_method(activity, jni_str!("pickBiosFolder"), jni_sig!("()V"), &[])
+                .map(drop)
+        });
+    }
+
+    fn firmware(&self) -> Vec<bool> {
+        let kinds = self.with_activity("folderKinds", |env, activity| {
+            let s = env
+                .call_method(activity, jni_str!("folderKinds"), jni_sig!("()Ljava/lang/String;"), &[])?
+                .l()?;
+            env.cast_local::<JString>(s)?.try_to_string(env)
+        });
+        kinds.unwrap_or_default().chars().map(|c| c == 'B').collect()
+    }
+
     fn names(&self) -> Vec<String> {
         self.ids().iter().map(|id| folder_label(id)).collect()
     }
@@ -191,6 +229,22 @@ impl GameFolders for SafFolders {
                 .map(drop)
         });
     }
+}
+
+/// `listFiles`' lines as files.
+fn found_files(text: &str) -> Vec<FoundFile> {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            Some(FoundFile {
+                name: fields.next()?.to_string(),
+                folder: fields.next()?.to_string(),
+                location: fields.next()?.to_string(),
+                size: fields.next()?.parse().ok()?,
+                modified: fields.next()?.parse().ok()?,
+            })
+        })
+        .collect()
 }
 
 /// Run `f` with a JNI environment and `TesseraActivity`. Java exceptions are

@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tessera_loader::{GameSystem, ReadSeek, SystemKind, clean_title, folder_key};
-use tessera_session::storage::Paths;
+use tessera_session::storage::{FirmwareFile, FirmwareSource, Paths};
 
 use crate::labels::{Kind, label};
 
@@ -50,7 +50,7 @@ pub trait GameFolders: Send + Sync {
     /// Every file in every folder, up to [`DEPTH`] levels down, but none in
     /// a folder another system's games go in ([`skipped_folder`]). Files in
     /// a [`FIRMWARE_FOLDER`] are only worth listing where a path can't reach
-    /// them (Android): the scan copies the firmware from it. Along
+    /// them (Android): the scan keeps where they are ([`FirmwareIndex`]). Along
     /// the way, `progress` may be shown the files found so far.
     fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile>;
 
@@ -84,6 +84,32 @@ pub trait GameFolders: Send + Sync {
     /// picker). The answer comes later, through
     /// [`changed`](GameFolders::changed).
     fn add_folder(&self) {}
+
+    /// Whether [`add_firmware_folder`](GameFolders::add_firmware_folder)
+    /// can ask the user for a folder of firmware.
+    fn can_add_firmware(&self) -> bool {
+        false
+    }
+
+    /// Ask the user for a folder of firmware (Android), whatever it's
+    /// called: [`list_firmware`](GameFolders::list_firmware) gives its
+    /// files. The answer comes later, through
+    /// [`changed`](GameFolders::changed).
+    fn add_firmware_folder(&self) {}
+
+    /// The files in the folders of firmware, each in a [`FIRMWARE_FOLDER`];
+    /// `None` if those folders haven't changed since they were last listed.
+    /// Asked for after every [`list`](GameFolders::list), which leaves those
+    /// folders out.
+    fn list_firmware(&self) -> Option<Vec<FoundFile>> {
+        None
+    }
+
+    /// For each of [`names`](GameFolders::names), whether it's a folder of
+    /// firmware and not of games.
+    fn firmware(&self) -> Vec<bool> {
+        Vec::new()
+    }
 
     /// The folders, as the user knows them, if the platform keeps them
     /// (Android). Desktop folders come from the config instead.
@@ -466,8 +492,9 @@ fn run(
             p.library_cache.display()
         );
     }
-    if let Some(p) = paths {
-        keep_firmware(folders, &files, &p.bios);
+    let index = paths.and_then(FirmwareIndex::of);
+    if let Some(index) = index {
+        index.set(FirmwareIn::GameFolders, files.iter().filter(|f| folder_key(&f.folder) == FIRMWARE_FOLDER).cloned().collect());
     }
     let dat_files: Vec<FoundFile> = files.iter().filter(|f| is_dat(&f.name)).cloned().collect();
     let beside = Beside::new(&files);
@@ -591,6 +618,11 @@ fn run(
         }
     }
     send(shown(&entries, &gone), true);
+    // A folder picked for firmware is looked through last, with the library
+    // already shown: a collection for every system has thousands of files.
+    if let (Some(index), Some(files)) = (index, folders.list_firmware()) {
+        index.set(FirmwareIn::Picked, files);
+    }
 }
 
 /// The entries not `gone`, sorted by title (a DAT may have renamed some),
@@ -1162,36 +1194,128 @@ impl Scan {
 /// folder has it ([`folder_key`]). No games are in it.
 pub const FIRMWARE_FOLDER: &str = "bios";
 
-/// Copy each firmware file there isn't one of in `bios` yet from the
-/// [`FIRMWARE_FOLDER`]s among `files`. Only for folders that list those:
-/// the others' are read where they are (`tessera_session::bios_roots`).
-fn keep_firmware(folders: &dyn GameFolders, files: &[FoundFile], bios: &Path) {
-    let found: Vec<&FoundFile> = files.iter().filter(|f| folder_key(&f.folder) == FIRMWARE_FOLDER).collect();
-    if found.is_empty() {
-        return;
+/// Which folders an index's firmware files are in.
+#[derive(Clone, Copy)]
+enum FirmwareIn {
+    /// A [`FIRMWARE_FOLDER`] in a game folder ([`GameFolders::list`]).
+    GameFolders = 0,
+    /// A folder picked for firmware ([`GameFolders::list_firmware`]).
+    Picked = 1,
+}
+
+/// Where the firmware files are in folders no path reaches (Android's picked
+/// folders), so a game starts with them from where they are. The scan keeps
+/// it up to date, and it's kept in a file for the next start: listing a
+/// large collection takes seconds.
+pub struct FirmwareIndex {
+    folders: Arc<dyn GameFolders>,
+    cache: PathBuf,
+    files: Mutex<[Vec<FoundFile>; 2]>,
+}
+
+impl std::fmt::Debug for FirmwareIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FirmwareIndex({})", self.cache.display())
     }
-    for kind in SystemKind::ALL {
-        let id = kind.info().id;
-        for want in kind.bios_files() {
-            if tessera_session::find_bios(want, id, &[bios.to_path_buf()]).is_some() {
-                continue;
-            }
-            let fits = |size: usize| want.size == 0 || size == want.size;
-            let named = |name: &str| std::iter::once(&want.file_name).chain(want.alt_names).any(|n| n.eq_ignore_ascii_case(name));
-            // A size of 0 is one the platform didn't say.
-            let copied = found.iter().filter(|f| named(&f.name) && (f.size == 0 || fits(f.size as usize))).find_map(|f| {
-                let data = folders.read(&f.location).ok().filter(|d| fits(d.len()))?;
-                let to = bios.join(id).join(want.file_name);
-                std::fs::create_dir_all(bios.join(id))
-                    .and_then(|()| tessera_session::storage::write_atomic(&to, &data))
-                    .map_err(|e| log::warn!("cannot copy {} to {}: {e}", f.name, to.display()))
-                    .ok()?;
-                Some(to)
-            });
-            if let Some(to) = copied {
-                log::info!("firmware: copied from the games' bios folder to {}", to.display());
+}
+
+impl FirmwareIndex {
+    /// The index of `folders`' firmware, as `cache` has it from last time.
+    pub fn new(folders: Arc<dyn GameFolders>, cache: PathBuf) -> Self {
+        let mut files = [Vec::new(), Vec::new()];
+        for line in std::fs::read_to_string(&cache).unwrap_or_default().lines() {
+            let mut fields = line.split('\t');
+            let file = (|| {
+                let which: usize = fields.next()?.parse().ok()?;
+                let (name, location) = (fields.next()?.to_string(), fields.next()?.to_string());
+                let size = fields.next()?.parse().ok()?;
+                Some((which, FoundFile { name, folder: FIRMWARE_FOLDER.into(), location, size, modified: 0 }))
+            })();
+            if let Some((which, file)) = file.filter(|(which, _)| *which < 2) {
+                files[which].push(file);
             }
         }
+        Self { folders, cache, files: Mutex::new(files) }
+    }
+
+    /// The index `paths` has, if it's one of these.
+    fn of(paths: &Paths) -> Option<&Self> {
+        paths.firmware.as_ref()?.as_any().downcast_ref()
+    }
+
+    /// The files now in one kind of folder.
+    fn set(&self, which: FirmwareIn, mut found: Vec<FoundFile>) {
+        // Tab and newline can't be in a name the listing gives.
+        found.sort_by(|a, b| a.location.cmp(&b.location));
+        let mut files = self.files.lock().unwrap();
+        let same = |a: &FoundFile, b: &FoundFile| (&a.name, &a.location, a.size) == (&b.name, &b.location, b.size);
+        let old = &files[which as usize];
+        if old.len() == found.len() && old.iter().zip(&found).all(|(a, b)| same(a, b)) {
+            return;
+        }
+        files[which as usize] = found;
+        let mut text = String::new();
+        for (which, list) in files.iter().enumerate() {
+            for f in list {
+                text += &format!("{which}\t{}\t{}\t{}\n", f.name, f.location, f.size);
+            }
+        }
+        let kept = self.cache.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| tessera_session::storage::write_atomic(&self.cache, text.as_bytes()));
+        if let Err(e) = kept {
+            log::warn!("cannot keep the firmware list in {}: {e}", self.cache.display());
+        }
+    }
+}
+
+impl FirmwareSource for FirmwareIndex {
+    fn find(&self, name: &str) -> Vec<FirmwareFile> {
+        let files = self.files.lock().unwrap();
+        // A folder picked for firmware before one that happens to be in
+        // a game folder.
+        [&files[FirmwareIn::Picked as usize], &files[FirmwareIn::GameFolders as usize]]
+            .into_iter()
+            .flatten()
+            .filter(|f| f.name.eq_ignore_ascii_case(name))
+            .map(|f| FirmwareFile { shown: shown_location(&f.location), location: f.location.clone(), size: f.size })
+            .collect()
+    }
+
+    fn read(&self, file: &FirmwareFile) -> io::Result<Vec<u8>> {
+        self.folders.read(&file.location)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A file's location as people know the place. A document's address
+/// (`content://…/document/1234-ABCD%3ABIOS%2Fgb%2Fdmg_boot.bin`) is
+/// `SD card/BIOS/gb/dmg_boot.bin`; a path is itself.
+fn shown_location(location: &str) -> String {
+    let Some(id) = location.strip_prefix("content://").and_then(|l| l.rsplit('/').next()) else {
+        return location.to_string();
+    };
+    let mut bytes = Vec::new();
+    let mut rest = id.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let hex = (*first == b'%').then(|| tail.get(..2)).flatten().and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        match hex {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &tail[2..];
+            }
+            None => {
+                bytes.push(*first);
+                rest = tail;
+            }
+        }
+    }
+    let id = String::from_utf8_lossy(&bytes).into_owned();
+    match id.split_once(':') {
+        Some(("primary", path)) => format!("Internal storage/{path}"),
+        Some((_, path)) => format!("SD card/{path}"),
+        None => id,
     }
 }
 
@@ -1221,7 +1345,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "atari800", "atarijaguar", "atarijaguarcd", "atarilynx", "atarist", "atarixe",
     "atomiswave", "bbcmicro", "c64", "cdimono1", "cdtv", "channelf", "coco", "colecovision",
     "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
-    "electron", "fba", "fbneo", "fds", "fm7", "fmtowns", "gameandwatch", "gamecom",
+    "electron", "fba", "fbneo", "fm7", "fmtowns", "gameandwatch", "gamecom",
     "gamecube", "gamegear", "gba", "gc", "genesis", "gmaster", "gx4000", "intellivision",
     "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "mastersystem", "megacd",
     "megadrive", "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
@@ -1236,7 +1360,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "zmachine", "zx81", "zxspectrum",
 ];
 
-/// An entry for `file` if it looks like a game. A zip counts when it's
+/// An entry for `file` if it looks like a game. A zip or 7z counts when it's
 /// directly in a game folder or in a folder named for a system Tessera runs
 /// (`gb`, `Game Boy`); elsewhere it's another system's (an ES-DE `ROMs`
 /// folder holds dozens). What's inside is checked when it's opened. So is a
@@ -1251,7 +1375,7 @@ fn probe(file: FoundFile) -> Option<Entry> {
         // Its folder says which of the systems it plays, until it's read.
         Some(kind) => Some(folder.filter(|s| s.kind == kind).unwrap_or_else(|| kind.main_system())),
         None if tessera_loader::disc::is_loose(&file.name) => Some(folder.filter(|s| s.kind.uses_discs() && file.size > 512 * 1024)?),
-        None if !file.name.to_lowercase().ends_with(".zip") => return None,
+        None if !tessera_loader::is_archive(&file.name) => return None,
         None if folder.is_none() && !file.folder.is_empty() => return None,
         None => folder,
     };
@@ -1881,38 +2005,52 @@ mod tests {
     }
 
     #[test]
-    fn firmware_in_a_bios_folder_is_copied_once() {
+    fn firmware_in_a_bios_folder_is_used_where_it_is() {
+        use tessera_session::find_firmware;
         let dir = temp_dir("firmware");
-        let paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        let mut paths = Paths::new(&dir.join("config"), &dir.join("data"));
         let file = |folder: &str, name: &str, size: u64, data: Vec<u8>| {
             let location = format!("{folder}/{name}");
             let (name, folder) = (name.to_string(), folder.to_string());
             (FoundFile { name, folder, location, size, modified: 1 }, data)
         };
-        let folders = |byte: u8| {
-            Listed(vec![
-                file("gb", "game.gb", 0x150, vec![0; 0x150]),
-                // Not firmware here, however it's named.
-                file("gb", "cgb_boot.bin", 2304, vec![9; 2304]),
-                file("BIOS", "cgb_boot.bin", 2304, vec![byte; 2304]),
-                // The wrong size, and one whose size isn't known.
-                file("bios", "dmg_boot.bin", 3, vec![9; 3]),
-                file("bios", "DMG_BOOT.BIN", 0, vec![byte; 256]),
-                file("bios", "a game.gb", 0x150, vec![0; 0x150]),
-            ])
-        };
+        let folders = Arc::new(Listed(vec![
+            file("gb", "game.gb", 0x150, vec![0; 0x150]),
+            // Not firmware here, however it's named.
+            file("gb", "cgb_boot.bin", 2304, vec![9; 2304]),
+            file("BIOS", "cgb_boot.bin", 2304, vec![1; 2304]),
+            // The wrong size, and one whose size isn't known.
+            file("bios", "dmg_boot.bin", 3, vec![9; 3]),
+            file("bios", "DMG_BOOT.BIN", 0, vec![1; 256]),
+            file("bios", "a game.gb", 0x150, vec![0; 0x150]),
+        ]));
+        let cache = dir.join("data").join("firmware.tsv");
+        paths.firmware = Some(Arc::new(FirmwareIndex::new(folders.clone(), cache.clone())));
         let mut titles = Vec::new();
-        run(&folders(1), Some(&paths), &mut |entries, _| {
+        run(folders.as_ref(), Some(&paths), &mut |entries, _| {
             titles = entries.into_iter().map(|e| e.title).collect();
             true
         });
         assert_eq!(titles, ["game"], "no games in a bios folder");
-        let kept = |name: &str| std::fs::read(paths.bios.join("gb").join(name)).unwrap();
-        assert_eq!(kept("cgb_boot.bin"), vec![1; 2304]);
-        assert_eq!(kept("dmg_boot.bin"), vec![1; 256]);
-        // What's there stays.
-        run(&folders(2), Some(&paths), &mut |_, _| true);
-        assert_eq!(kept("cgb_boot.bin"), vec![1; 2304]);
+        let config = tessera_session::Config::default();
+        let wanted = SystemKind::GameBoy.bios_files();
+        let named = |name: &str| wanted.iter().find(|b| b.file_name == name).unwrap();
+        let found = |paths: &Paths, name: &str| find_firmware(named(name), "gb", &config, paths);
+        assert_eq!(found(&paths, "cgb_boot.bin").as_deref(), Some("BIOS/cgb_boot.bin"));
+        assert_eq!(found(&paths, "dmg_boot.bin").as_deref(), Some("bios/DMG_BOOT.BIN"));
+        assert_eq!(found(&paths, "sgb2_boot.bin"), None);
+        // Nothing is copied: a game gets the file from where it is.
+        assert!(!paths.bios.join("gb").exists());
+        let source = paths.firmware.clone().unwrap();
+        let cgb = source.find("cgb_boot.bin");
+        assert_eq!(source.read(&cgb[0]).unwrap(), vec![1; 2304]);
+        // The next start knows where they are before anything is listed.
+        paths.firmware = Some(Arc::new(FirmwareIndex::new(folders, cache)));
+        assert_eq!(found(&paths, "cgb_boot.bin").as_deref(), Some("BIOS/cgb_boot.bin"));
+        assert_eq!(
+            shown_location("content://com.android.externalstorage.documents/tree/1234-ABCD%3ABIOS/document/1234-ABCD%3ABIOS%2Fgb%2Fdmg_boot.bin"),
+            "SD card/BIOS/gb/dmg_boot.bin"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

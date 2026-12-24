@@ -11,6 +11,7 @@ mod chip;
 mod clones;
 mod combined;
 mod extras;
+pub mod fds;
 mod flash;
 mod konami;
 mod mmc5;
@@ -1227,6 +1228,7 @@ impl Board {
             15 | 120 | 244 => Chip::Other(Box::new(extras::Bootleg::new(header))),
             16 | 153 | 157 | 159 => Chip::Other(Box::new(bandai::Fcg::new(header))),
             18 => Chip::Other(Box::new(others::Ss88006::default())),
+            20 => Chip::Other(Box::new(fds::Fds::new())),
             19 | 210 => Chip::Other(Box::new(namco163::Namco163::new(header))),
             21 | 22 | 23 | 25 | 27 => Chip::Other(Box::new(konami::Vrc4::new(header))),
             24 | 26 => Chip::Other(Box::new(konami::Vrc6::new(header))),
@@ -1404,6 +1406,28 @@ impl Board {
             Chip::Other(c) => Some(c.as_ref()),
             _ => None,
         }
+    }
+
+    pub fn fds(&self) -> Option<&fds::Fds> {
+        self.other().and_then(|c| c.fds())
+    }
+
+    pub fn fds_mut(&mut self) -> Option<&mut fds::Fds> {
+        match &mut self.chip {
+            Chip::Other(c) => c.fds_mut(),
+            _ => None,
+        }
+    }
+
+    /// The Disk System switched off and on, its disk left in. `false` on
+    /// any other board.
+    pub fn power_fds(&mut self, header: &Header) -> bool {
+        let Some(fds) = self.fds_mut() else {
+            return false;
+        };
+        fds.power();
+        self.map(header);
+        true
     }
 
     /// The board's own answer to a CPU read, if it has one.

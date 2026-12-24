@@ -17,6 +17,14 @@ after the RAM, if there is any:
 | Bandai FCG (16, 157, 159) | The serial memory's 256 or 128 bytes, or both for the Datach game with two |
 | Taito X1-005 and X1-017 | The chip's 128 bytes or 5 KiB, in place of RAM |
 
+## Disks
+
+A Famicom Disk System game saves to its disk. `<game>.sav` is the whole disk
+as the drive's head finds it: each side from the outside in, with the gaps,
+start marks and checksums between its blocks, one side after another. The
+game's own file is never changed. Other emulators keep a disk's changes their
+own ways (Mesen as a patch), and those aren't read.
+
 ## RetroArch's cores
 
 | Core | Files | What's different |

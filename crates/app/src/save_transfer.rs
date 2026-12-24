@@ -202,7 +202,7 @@ impl Library {
     }
 
     fn unread_zip(game: &Entry) -> bool {
-        game.id.is_none() && game.name.to_ascii_lowercase().ends_with(".zip")
+        game.id.is_none() && tessera_loader::is_archive(&game.name)
     }
 
     /// The name game `i`'s saves have, looking into its zip if need be.

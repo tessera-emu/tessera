@@ -8,6 +8,31 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tessera_core::Framebuffer;
 
+/// A firmware file in a folder no path reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirmwareFile {
+    /// Where it is, as people know the place.
+    pub shown: String,
+    /// What [`FirmwareSource::read`] opens it by.
+    pub location: String,
+    /// 0 if it isn't known.
+    pub size: u64,
+}
+
+/// Firmware in folders that are read some other way than by a path: on
+/// Android, the folders picked in the system's picker. They're used where
+/// they are, after the folders paths reach ([`bios_roots`](crate::bios_roots)).
+pub trait FirmwareSource: Send + Sync + std::fmt::Debug {
+    /// The files called `name`, whatever its case, best first.
+    fn find(&self, name: &str) -> Vec<FirmwareFile>;
+
+    /// A file's contents.
+    fn read(&self, file: &FirmwareFile) -> std::io::Result<Vec<u8>>;
+
+    /// Itself, for the one that keeps it up to date.
+    fn as_any(&self) -> &dyn std::any::Any;
+}
+
 /// Directories the session reads and writes. Frontends choose them:
 /// platform data folders on desktop, app storage on Android.
 #[derive(Debug, Clone)]
@@ -40,6 +65,8 @@ pub struct Paths {
     pub skins: PathBuf,
     /// RetroArch slang shader presets (`.slangp`), in folders as they come.
     pub shaders: PathBuf,
+    /// Firmware that isn't under a path, if the platform has any.
+    pub firmware: Option<std::sync::Arc<dyn FirmwareSource>>,
 }
 
 impl Paths {
@@ -60,6 +87,7 @@ impl Paths {
             dats: data_dir.join("dats"),
             played: data_dir.join("played.tsv"),
             players: data_dir.join("players.toml"),
+            firmware: None,
         }
     }
 }

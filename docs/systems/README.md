@@ -73,7 +73,7 @@ meant to come.
 | `famicom` | Nintendo Family Computer | mesen, mesen2, nestopia, fceumm, quicknes, rustynes |  |
 | `fba` | FinalBurn Alpha | fbalpha2012, fbalpha2012_neogeo, fbalpha2012_cps1, fbalpha2012_cps2, fbalpha2012_cps3 |  |
 | `fbneo` | FinalBurn Neo | fbneo |  |
-| `fds` | Nintendo Famicom Disk System | mesen, mesen2, nestopia, fceumm, rustynes |  |
+| `fds` | Nintendo Famicom Disk System | mesen, mesen2, nestopia, fceumm, rustynes | In progress ([the NES](nes/README.md), Phase 6) |
 | `fmtowns` | Fujitsu FM Towns | mame |  |
 | `gamate` | Bit Corporation Gamate | mame |  |
 | `gameandwatch` | Nintendo Game and Watch | mame, gw |  |

@@ -22,7 +22,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{GAME_BOY, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -101,7 +101,8 @@ impl SystemKind {
             // .sgb = Super Game Boy-enhanced; plays as a regular Game Boy game.
             SystemKind::GameBoy => &["gb", "gbc", "sgb"],
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
-            SystemKind::Nes => &["nes"],
+            // .fds and .qd = a Famicom Disk System disk.
+            SystemKind::Nes => &["nes", "fds", "qd"],
         }
     }
 
@@ -124,10 +125,16 @@ impl SystemKind {
     }
 }
 
+/// Whether a file is an archive a cartridge's game can be in, by its name.
+pub fn is_archive(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.ends_with(".zip") || name.ends_with(".7z")
+}
+
 /// The extensions of every file that can hold a game: each system's, and
 /// archives'.
 pub fn extensions() -> Vec<&'static str> {
-    SystemKind::ALL.iter().flat_map(|k| k.extensions()).copied().chain(disc::LOOSE_EXTENSIONS).chain(["zip"]).collect()
+    SystemKind::ALL.iter().flat_map(|k| k.extensions()).copied().chain(disc::LOOSE_EXTENSIONS).chain(["zip", "7z"]).collect()
 }
 
 /// A title from a file name's stem, without No-Intro's, Redump's and
@@ -157,6 +164,8 @@ pub enum LoadError {
     NoGameInArchive { entries: Vec<String> },
     EntryTooLarge { name: String, size: u64 },
     Archive(zip::result::ZipError),
+    /// A 7z archive that couldn't be read.
+    SevenZip(String),
     Io(std::io::Error),
     /// The system rejected the ROM (bad header etc.).
     InvalidRom(Box<dyn std::error::Error + Send + Sync>),
@@ -181,6 +190,7 @@ impl fmt::Display for LoadError {
                 write!(f, "{name:?} is {size} bytes, over the {MAX_ENTRY_BYTES}-byte limit")
             }
             Self::Archive(e) => write!(f, "could not read archive: {e}"),
+            Self::SevenZip(e) => write!(f, "could not read 7z archive: {e}"),
             Self::Io(e) => write!(f, "could not decompress: {e}"),
             Self::InvalidRom(e) => write!(f, "invalid ROM: {e}"),
             Self::Disc(e) => write!(f, "{e}"),
@@ -207,8 +217,33 @@ fn is_zip(data: &[u8]) -> bool {
     data.starts_with(b"PK\x03\x04") || data.starts_with(b"PK\x05\x06")
 }
 
+fn is_7z(data: &[u8]) -> bool {
+    data.starts_with(b"7z\xBC\xAF\x27\x1C")
+}
+
+/// The game in a 7z archive: as [`unpack`] picks from a zip, the first
+/// supported file in name order.
+fn unpack_7z(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
+    let failed = |e: sevenz_rust2::Error| LoadError::SevenZip(e.to_string());
+    let mut archive = sevenz_rust2::ArchiveReader::new(Cursor::new(data), sevenz_rust2::Password::empty()).map_err(failed)?;
+    let mut entries: Vec<(String, u64)> =
+        archive.archive().files.iter().filter(|f| f.has_stream() && !f.is_directory()).map(|f| (f.name().to_string(), f.size())).collect();
+    entries.sort();
+    let Some((inner, size)) = entries.iter().find(|(n, _)| SystemKind::from_file_name(n).is_some()).cloned() else {
+        return Err(LoadError::NoGameInArchive { entries: entries.into_iter().map(|e| e.0).collect() });
+    };
+    if size > MAX_ENTRY_BYTES {
+        return Err(LoadError::EntryTooLarge { name: inner, size });
+    }
+    let out = archive.read_file(&inner).map_err(failed)?;
+    Ok(GameFile { name: inner, data: out, archive: Some(name.to_string()) })
+}
+
 /// Unpack `data` if it's an archive; otherwise pass it through.
 pub fn unpack(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
+    if is_7z(&data) {
+        return unpack_7z(name, data);
+    }
     if !is_zip(&data) {
         return Ok(GameFile { name: name.to_string(), data, archive: None });
     }
@@ -299,6 +334,13 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         },
         // Discs aren't read whole: `identify_file`.
         SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::Nes if tessera_nes::is_disk(&file.data) => {
+            // A disk's sides, without the header some files have.
+            if file.data.starts_with(b"FDS\x1A") {
+                hashed = file.data.get(16..).unwrap_or_default();
+            }
+            (&FAMICOM_DISK_SYSTEM, None, String::new())
+        }
         SystemKind::Nes => {
             if let Ok(h) = tessera_nes::Header::parse(&file.data) {
                 hashed = file.data.get(h.data_offset()..).unwrap_or_default();
@@ -543,6 +585,40 @@ mod tests {
             Err(LoadError::NoGameInArchive { entries }) => assert_eq!(entries, ["notes.txt"]),
             other => panic!("unexpected: {:?}", other.err()),
         }
+    }
+
+    /// A 7z archive (LZMA2) holding readme.txt and game.gb, which is 300
+    /// bytes of 7.
+    const SEVEN_ZIP: &[u8] = b"\x37\x7a\xbc\xaf\x27\x1c\x00\x04\x8a\xa7\x9d\x15\x88\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x00\x00\x00\x00\x00\x46\x11\xe0\x0c\xe0\x01\x35\x00\x13\x5d\x00\x03\xef\xfb\xb7\xc1\xb4\x29\x6c\x7a\x30\xec\xcf\x41\xc7\x2f\xe2\xd7\x06\x00\x00\x00\x00\x81\x33\x07\xae\x0f\xcf\xb5\xef\x10\x0f\xeb\xea\x9c\xbf\x36\x3d\xfe\xd4\x16\x43\x1a\x27\x40\xec\x88\xf9\x99\x27\x23\x66\xe0\x86\x28\x77\xa3\x57\x4f\x68\x68\x05\xf8\xb9\xdc\xc6\xc5\x4d\x3f\x7b\x19\xa9\xea\x42\x03\x93\xeb\x61\x5f\x35\x32\xaa\xa4\xcf\x06\x67\x96\x11\x4c\x89\xb8\x5d\xd6\xe6\x71\x1c\x68\xf3\x64\x5b\x50\x15\x17\x4d\x8a\xdc\xf9\x21\xc3\xc8\x0c\x88\x6e\xd1\x46\xeb\x1e\xa1\x35\xdf\x88\x51\xb1\x2c\xf1\x0b\x5b\x5c\x00\x17\x06\x1b\x01\x09\x6d\x00\x07\x0b\x01\x00\x01\x23\x03\x01\x01\x05\x5d\x00\x10\x00\x00\x0c\x7e\x0a\x01\xd3\x22\xbe\x59\x00\x00";
+
+    #[test]
+    fn a_7z_gives_its_game_and_skips_extras() {
+        let f = unpack("Game.7z", SEVEN_ZIP.to_vec()).unwrap();
+        assert_eq!((f.name.as_str(), f.archive.as_deref()), ("game.gb", Some("Game.7z")));
+        assert_eq!(f.data, [7; 300]);
+        assert!(is_archive("A Game (Japan).7Z") && is_archive("a.zip") && !is_archive("a.gb"));
+        // Cut short, it says so.
+        assert!(matches!(unpack("Game.7z", SEVEN_ZIP[..150].to_vec()), Err(LoadError::SevenZip(_))));
+    }
+
+    #[test]
+    fn a_disk_is_a_disk_system_game() {
+        // Two sides, each starting as a disk's header does.
+        let mut disk = vec![0u8; 2 * 65_500];
+        for side in disk.chunks_mut(65_500) {
+            side[..15].copy_from_slice(b"\x01*NINTENDO-HVC*");
+        }
+        let id = identify("Game (Japan).fds", disk.clone()).unwrap();
+        assert_eq!((id.kind, id.system.id), (SystemKind::Nes, "fds"));
+        // With the header some files have, it's the same disk.
+        let mut headed = b"FDS\x1A\x02".to_vec();
+        headed.resize(16, 0);
+        headed.extend_from_slice(&disk);
+        assert_eq!(identify("Game (Japan).fds", headed).unwrap().crc32, id.crc32);
+        let l = load("Game (Japan).fds", disk).unwrap();
+        assert_eq!(l.system.discs(), ["Side A", "Side B"]);
+        assert!(l.system.missing_firmware().is_some());
+        assert_eq!(GameSystem::by_folder("fds").map(|s| s.name), Some("Famicom Disk System"));
     }
 
     #[test]
