@@ -32,6 +32,7 @@ export default defineConfig({
 				{
 					label: 'Systems',
 					items: [
+						{ label: 'Roadmap', slug: 'roadmap' },
 						{
 							label: 'Game Boy',
 							items: [
@@ -57,7 +58,6 @@ export default defineConfig({
 					label: 'Project',
 					items: [
 						'changelog',
-						{ label: 'Roadmap', link: `${github}/blob/main/docs/ROADMAP.md` },
 						{ label: 'Report a problem', link: `${github}/issues` },
 					],
 				},

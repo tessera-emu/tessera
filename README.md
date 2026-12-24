@@ -44,7 +44,7 @@ is included.</sub>
 | [PlayStation](docs/guide/playstation.md) | Playable: 3D at up to 9× the resolution | [70 games checked](docs/systems/psx/compatibility.md) |
 
 The aim is the consoles from the 8-bit era up to the PS3 and Xbox 360: see
-the [roadmap](docs/ROADMAP.md).
+[which systems are next](docs/guide/roadmap.md).
 
 ## Help
 
