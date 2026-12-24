@@ -34,6 +34,7 @@ checks the parts of it a script can, and CI runs it.
 | [Game Boy](systems/gb/README.md) | The core's status, options, firmware, design and known gaps |
 | [PlayStation](systems/psx/README.md) | The PS1 core's status, options, firmware, design and known gaps |
 | [PlayStation plan](systems/psx/plan.md) | How the PS1 core was built, with its measurements, and what's left |
+| [Game Boy Advance plan](systems/gba/plan.md) | How the GBA core will be built: what proves it, its features, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**
