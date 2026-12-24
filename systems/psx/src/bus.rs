@@ -475,7 +475,7 @@ impl Bus {
         self.cdrom.tick(cycles);
         self.cdrom_irq();
         if !self.cdrom.audio.is_empty() {
-            self.spu.cd.extend(self.cdrom.audio.drain(..));
+            self.spu.cd.append(&mut self.cdrom.audio);
         }
         if self.sio.tick(cycles) {
             self.i_stat |= irq::CONTROLLER;
