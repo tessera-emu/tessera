@@ -36,11 +36,19 @@ public class TesseraActivity extends NativeActivity {
     private static final String TAG = "tessera";
     private static final int PICK_FOLDER = 1;
     private static final int PICK_SAVE_FOLDER = 2;
+    private static final int PICK_BIOS_FOLDER = 3;
+    /** The preference that lists the folders picked for firmware, as their
+     *  tree URIs. */
+    private static final String BIOS_FOLDERS = "bios_folders";
 
     /** Bumped whenever the game folders may have changed: a folder was
      *  picked, or the app came back to the screen (files may have been
      *  copied meanwhile). Read from Rust's threads. */
     private volatile int foldersVersion;
+
+    /** Bumped when a BIOS folder is picked or removed: they're looked
+     *  through then, and when the app starts. */
+    private volatile int biosVersion;
 
     /** The folder picked with pickSaveFolder, as "tree uri\tdocument id",
      *  until Rust takes it with takeSaveFolder. */
@@ -128,12 +136,26 @@ public class TesseraActivity extends NativeActivity {
     /** Show the system's folder picker. The answer arrives in
      *  onActivityResult. */
     public void pickFolder() {
+        pickTree(PICK_FOLDER);
+    }
+
+    /** Show the system's folder picker for a folder of firmware: listFiles
+     *  gives what's in it as firmware, whatever it's called. */
+    public void pickBiosFolder() {
+        pickTree(PICK_BIOS_FOLDER);
+    }
+
+    private void pickTree(int request) {
         runOnUiThread(() -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            Uri start = request == PICK_BIOS_FOLDER ? biosBesideGames() : null;
+            if (start != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, start);
+            }
             try {
-                startActivityForResult(intent, PICK_FOLDER);
+                startActivityForResult(intent, request);
             } catch (ActivityNotFoundException e) {
                 Log.w(TAG, "no folder picker: " + e);
             }
@@ -151,7 +173,7 @@ public class TesseraActivity extends NativeActivity {
             }
             return;
         }
-        if (requestCode != PICK_FOLDER) {
+        if (requestCode != PICK_FOLDER && requestCode != PICK_BIOS_FOLDER) {
             return;
         }
         Uri tree = data == null ? null : data.getData();
@@ -161,7 +183,9 @@ public class TesseraActivity extends NativeActivity {
         }
         try {
             getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            Log.i(TAG, "game folder added: " + tree);
+            // Picked again for the other use, it changes over.
+            setBiosFolder(tree, requestCode == PICK_BIOS_FOLDER);
+            Log.i(TAG, (requestCode == PICK_BIOS_FOLDER ? "BIOS" : "game") + " folder added: " + tree);
         } catch (SecurityException e) {
             Log.w(TAG, "cannot keep access to " + tree + ": " + e);
         }
@@ -247,6 +271,82 @@ public class TesseraActivity extends NativeActivity {
         return out;
     }
 
+    /** Where the picker for a BIOS folder starts: a BIOS folder beside the
+     *  first game folder (a card with ROMs often has one), if the game
+     *  folder isn't a volume's root. The picker starts where it likes if
+     *  there's no such folder. */
+    private Uri biosBesideGames() {
+        Set<String> picked = biosFolders();
+        for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            Uri tree = p.getUri();
+            if (!p.isReadPermission() || !DocumentsContract.isTreeUri(tree) || isBiosFolder(tree, picked)) {
+                continue;
+            }
+            String id = DocumentsContract.getTreeDocumentId(tree);
+            int colon = id.indexOf(':');
+            if (colon < 0 || colon == id.length() - 1) {
+                continue;
+            }
+            int slash = id.lastIndexOf('/');
+            String parent = slash < 0 ? id.substring(0, colon + 1) : id.substring(0, slash + 1);
+            return DocumentsContract.buildDocumentUri(tree.getAuthority(), parent + "BIOS");
+        }
+        return null;
+    }
+
+    /** The tree URIs of the folders picked for firmware. */
+    private Set<String> biosFolders() {
+        return new HashSet<>(getPreferences(MODE_PRIVATE).getStringSet(BIOS_FOLDERS, new HashSet<>()));
+    }
+
+    private void setBiosFolder(Uri tree, boolean bios) {
+        Set<String> set = biosFolders();
+        if (bios ? set.add(tree.toString()) : set.remove(tree.toString())) {
+            getPreferences(MODE_PRIVATE).edit().putStringSet(BIOS_FOLDERS, set).apply();
+        }
+        biosVersion++;
+    }
+
+    /** Whether a picked folder holds firmware: it was picked for that, or
+     *  it's called BIOS (a handheld's card has one beside ROMs). */
+    private boolean isBiosFolder(Uri tree, Set<String> picked) {
+        return picked.contains(tree.toString())
+                || folderKey(displayName(tree, DocumentsContract.getTreeDocumentId(tree))).equals("bios");
+    }
+
+    /** A character for each folder, in folderNames' order: B for one that
+     *  holds firmware, G for one with games. */
+    public String folderKinds() {
+        StringBuilder out = new StringBuilder();
+        Set<String> picked = biosFolders();
+        for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            if (p.isReadPermission() && DocumentsContract.isTreeUri(p.getUri())) {
+                out.append(isBiosFolder(p.getUri(), picked) ? 'B' : 'G');
+            }
+        }
+        return out.toString();
+    }
+
+    public int biosVersion() {
+        return biosVersion;
+    }
+
+    /** The files in the BIOS folders and `depth` levels below, as listFiles
+     *  gives them, each in the folder `bios`. */
+    public String listFirmware(int depth) {
+        StringBuilder out = new StringBuilder();
+        Set<String> seen = new HashSet<>();
+        Set<String> picked = biosFolders();
+        for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            Uri tree = p.getUri();
+            if (p.isReadPermission() && DocumentsContract.isTreeUri(tree) && isBiosFolder(tree, picked)) {
+                walk(tree, DocumentsContract.getTreeDocumentId(tree), "bios", depth, depth, seen,
+                        new HashSet<>(), new HashSet<>(), out);
+            }
+        }
+        return out.toString();
+    }
+
     public int foldersVersion() {
         return foldersVersion;
     }
@@ -281,7 +381,8 @@ public class TesseraActivity extends NativeActivity {
             if (p.isReadPermission() && DocumentsContract.isTreeUri(p.getUri())) {
                 if (n++ == index) {
                     getContentResolver().releasePersistableUriPermission(p.getUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    Log.i(TAG, "game folder removed: " + p.getUri());
+                    setBiosFolder(p.getUri(), false);
+                    Log.i(TAG, "folder removed: " + p.getUri());
                     foldersVersion++;
                     return;
                 }
@@ -299,20 +400,23 @@ public class TesseraActivity extends NativeActivity {
      *  file reached through two picked folders (one inside the other) is
      *  listed once. Folders whose name, as `folderKey` has it, is one of
      *  `skip` (newline-separated) hold another system's games: not listed.
-     *  Those in `systems` are the folders of the systems Tessera plays. */
+     *  Those in `systems` are the folders of the systems Tessera plays. A
+     *  folder picked that holds firmware is left to listFirmware. */
     public String listFiles(int depth, String skip, String systems) {
         StringBuilder out = new StringBuilder();
         Set<String> seen = new HashSet<>();
         Set<String> skipped = new HashSet<>(Arrays.asList(skip.split("\n")));
         Set<String> named = new HashSet<>(Arrays.asList(systems.split("\n")));
+        Set<String> picked = biosFolders();
         for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
             Uri tree = p.getUri();
             if (p.isReadPermission() && DocumentsContract.isTreeUri(tree)) {
                 String root = DocumentsContract.getTreeDocumentId(tree);
-                // A folder picked that is a BIOS folder (a handheld's card
-                // has one beside ROMs): what's in it is firmware.
-                String folder = folderKey(displayName(tree, root)).equals("bios") ? "bios" : "";
-                walk(tree, root, folder, depth, depth, seen, skipped, named, out);
+                // A BIOS folder's files are listFirmware's.
+                if (isBiosFolder(tree, picked)) {
+                    continue;
+                }
+                walk(tree, root, "", depth, depth, seen, skipped, named, out);
             }
         }
         return out.toString();

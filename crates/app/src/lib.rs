@@ -431,6 +431,8 @@ struct State {
     cli_dirs: Option<Vec<PathBuf>>,
     /// The platform's game folders, by name, for the Folders page.
     folder_names: Vec<String>,
+    /// Which of `folder_names` hold firmware ([`GameFolders::firmware`]).
+    folder_firmware: Vec<bool>,
     /// Everyone's paths with the game data in Tessera's own storage, where
     /// it is unless the config moves it.
     device_paths: Paths,
@@ -744,6 +746,9 @@ pub fn run(mut platform: Platform) -> Result<()> {
         }
         Folders::Platform(f) => Arc::from(f),
     };
+    // Firmware in folders only the platform's own reader reaches.
+    let firmware_list = platform.paths.library_cache.with_file_name("firmware.tsv");
+    platform.paths.firmware = Some(Arc::new(library::FirmwareIndex::new(folders.clone(), firmware_list)));
     // Saves, states and screenshots: where the config says, if not the
     // usual folder.
     let device_paths = platform.paths.clone();
@@ -822,6 +827,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
         folder_names: folders.names(),
+        folder_firmware: folders.firmware(),
         folders,
         cli_dirs,
         device_paths,
@@ -2684,6 +2690,7 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         if st.folders.changed() {
             st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
             st.folder_names = st.folders.names();
+            st.folder_firmware = st.folders.firmware();
             use_saves_beside(st, ui);
             if on_folders {
                 show_settings(st, ui);
@@ -2837,7 +2844,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 4] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 5] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -2857,6 +2864,12 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 4] = [
         "nes",
         include_bytes!("../systems/consoles/nes.svg"),
         include_bytes!("../systems/controllers/nes.svg"),
+    ),
+    (
+        "fds",
+        include_bytes!("../systems/consoles/fds.svg"),
+        // It's played with the Famicom's.
+        include_bytes!("../systems/controllers/fds.svg"),
     ),
 ];
 
@@ -5064,17 +5077,22 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
             }
         }
         None => {
-            rows.extend(
-                (0..st.folder_names.len()).map(|i| FolderRow::Games(GameFolder::Platform(i))),
-            );
+            let platform = |firmware: bool| {
+                (0..st.folder_names.len())
+                    .filter(move |i| platform_firmware(st, *i) == firmware)
+                    .map(|i| FolderRow::Games(GameFolder::Platform(i)))
+            };
+            rows.extend(platform(false));
             if st.folders.can_add() {
                 rows.push(FolderRow::AddGames);
             }
+            // The platform's BIOS folders go with the others below.
+            rows.extend(platform(true));
         }
     }
     rows.extend((0..st.config.paths.bios.len()).map(FolderRow::Bios));
     rows.push(FolderRow::OwnBios);
-    if st.pick_folder.is_some() {
+    if st.pick_folder.is_some() || st.folders.can_add_firmware() {
         rows.push(FolderRow::AddBios);
     }
     for kind in SystemKind::ALL {
@@ -5253,6 +5271,11 @@ fn short_path(path: &Path, max: usize) -> String {
     }
 }
 
+/// Whether the platform's folder `i` holds firmware, not games.
+fn platform_firmware(st: &State, i: usize) -> bool {
+    st.folder_firmware.get(i).copied().unwrap_or(false)
+}
+
 /// A Folders row's label, value and help.
 fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, String, String) {
     let confirm = selected && st.confirm_delete;
@@ -5277,6 +5300,11 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                     let p = &st.config.paths.roms[i];
                     (short_path(p, 60), removable(p.display().to_string(), "the games"))
                 }
+                GameFolder::Platform(i) if platform_firmware(st, i) => {
+                    let name = st.folder_names[i].clone();
+                    let help = removable(format!("{name}. Firmware is found by name, here and two levels of folders inside"), "the files");
+                    return (name, "BIOS folder".into(), help);
+                }
                 GameFolder::Platform(i) => {
                     let name = st.folder_names[i].clone();
                     (name.clone(), removable(name, "the games"))
@@ -5287,7 +5315,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::AddGames => (
             "Add a game folder".into(),
             String::new(),
-            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios, or in a BIOS folder picked here.".into(),
+            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios.".into(),
         ),
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
@@ -5298,7 +5326,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
             )
         }
         FolderRow::OwnBios => {
-            let how = if st.window.is_some() {
+            let how = if st.window.is_some() || st.folders.can_add_firmware() {
                 "Put firmware files here, or add a folder where you keep them."
             } else {
                 "Put firmware files here with a file manager or adb."
@@ -5312,6 +5340,11 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 ),
             )
         }
+        FolderRow::AddBios if st.folders.can_add_firmware() => (
+            "Add a BIOS folder".into(),
+            String::new(),
+            "Pick the folder you keep firmware in. It's used where it is: files are found by name, in it and two levels of folders inside.".into(),
+        ),
         FolderRow::AddBios => (
             "Add a BIOS folder".into(),
             String::new(),
@@ -5320,15 +5353,14 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::Firmware(kind, i) => {
             let bios = &kind.bios_files()[i];
             let info = kind.info();
-            let roots = tessera_session::bios_roots(&st.config, &st.paths);
-            let found = tessera_session::find_bios(bios, info.id, &roots);
+            let found = tessera_session::find_firmware(bios, info.id, &st.config, &st.paths);
             let value = match (&found, bios.required) {
                 (Some(_), _) => "Found",
                 (None, true) => "Missing",
                 (None, false) => "Not found",
             };
             let help = match &found {
-                Some(p) => format!("{} Found at {}.", bios.description, p.display()),
+                Some(p) => format!("{} Found at {p}.", bios.description),
                 None => format!(
                     "{} Put {} in a BIOS folder.",
                     bios.description, bios.file_name
@@ -5578,6 +5610,10 @@ fn change_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
             log::info!("asking for a game folder");
             st.folders.add_folder();
         }
+        FolderRow::AddBios if st.folders.can_add_firmware() => {
+            log::info!("asking for a BIOS folder");
+            st.folders.add_firmware_folder();
+        }
         FolderRow::AddBios => st.want_folder = Some(FolderFor::Bios),
         FolderRow::GameData if st.pick_folder.is_some() => {
             if st.session.is_some() {
@@ -5615,6 +5651,7 @@ fn reset_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
             let name = st.folder_names.get(i).cloned().unwrap_or_default();
             st.folders.remove(i);
             st.folder_names = st.folders.names();
+            st.folder_firmware = st.folders.firmware();
             toast(st, format!("Removed {name}"));
         }
         FolderRow::Bios(i) => {
@@ -5869,6 +5906,7 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.audio_devices = st.audio.devices();
     st.skins = skin::find(&st.paths.skins);
     st.folder_names = st.folders.names();
+    st.folder_firmware = st.folders.firmware();
     st.skin_names = st.skins.iter().map(|(n, _)| n.clone()).collect();
     st.shader_names = shaders::find(&st.paths.shaders);
     st.shader_params.borrow_mut().clear();

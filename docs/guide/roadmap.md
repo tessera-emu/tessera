@@ -15,7 +15,7 @@ play well.
 | 6 | Genesis / Mega Drive |  |
 | 7 | Master System, Game Gear and SG-1000 |  |
 | 8 | Sega CD / Mega-CD and 32X |  |
-| 9 | Famicom Disk System |  |
+| 9 | Famicom Disk System | In progress, with the NES |
 | 10 | TurboGrafx-16 / PC Engine, its CD add-on, and SuperGrafx |  |
 | 11 | Neo Geo and Neo Geo CD |  |
 | 12 | Arcade: Capcom's CPS-1, CPS-2 and CPS-3 |  |

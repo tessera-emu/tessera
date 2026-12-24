@@ -1015,7 +1015,7 @@ fn set_up(system: &mut dyn System, files: &GameFiles, config: &Config, paths: &P
             None => log::warn!("[systems.{id}] unknown setting {key:?}"),
         }
     }
-    load_bios(system, id, &bios_roots(config, paths));
+    load_bios(system, id, &bios_roots(config, paths), paths);
 }
 
 /// Put a machine where its player is in the game: the state given, or else
@@ -1118,6 +1118,28 @@ pub fn find_bios(bios: &tessera_core::BiosFile, system_id: &str, roots: &[PathBu
         .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && (bios.size == 0 || m.len() == bios.size as u64)))
 }
 
+/// Where `bios` is, as people know the place: in the folders paths reach
+/// ([`bios_roots`]), or else in those that are read another way
+/// ([`FirmwareSource`]).
+pub fn find_firmware(bios: &tessera_core::BiosFile, system_id: &str, config: &Config, paths: &Paths) -> Option<String> {
+    find_bios(bios, system_id, &bios_roots(config, paths))
+        .map(|p| p.display().to_string())
+        .or_else(|| elsewhere(bios, paths).into_iter().next().map(|f| f.shown))
+}
+
+/// The files that could be `bios` in the folders no path reaches: under one
+/// of its names, and its size if that's known. Its own name comes first.
+fn elsewhere(bios: &tessera_core::BiosFile, paths: &Paths) -> Vec<storage::FirmwareFile> {
+    let Some(source) = &paths.firmware else {
+        return Vec::new();
+    };
+    std::iter::once(bios.file_name)
+        .chain(bios.alt_names.iter().copied())
+        .flat_map(|name| source.find(name))
+        .filter(|f| bios.size == 0 || f.size == 0 || f.size == bios.size as u64)
+        .collect()
+}
+
 /// The firmware folders a session searches: the config's, then Tessera's own,
 /// then for each game folder a `bios` folder in it, where ES-DE has it beside
 /// the systems', or beside it, as handhelds' cards have `ROMs` and `BIOS`
@@ -1138,8 +1160,8 @@ pub fn bios_roots(config: &Config, paths: &Paths) -> Vec<PathBuf> {
 /// Install every firmware file the system lists, from the first matching
 /// file in `roots` that the system accepts. A file under a known name with
 /// the wrong size or contents is skipped with a warning, and the search
-/// continues.
-fn load_bios(system: &mut dyn System, system_id: &str, roots: &[PathBuf]) {
+/// continues, and goes on to the folders no path reaches ([`elsewhere`]).
+fn load_bios(system: &mut dyn System, system_id: &str, roots: &[PathBuf], paths: &Paths) {
     for bios in system.bios_files() {
         let names: Vec<&str> = std::iter::once(bios.file_name).chain(bios.alt_names.iter().copied()).collect();
         let candidates = roots
@@ -1157,6 +1179,19 @@ fn load_bios(system: &mut dyn System, system_id: &str, roots: &[PathBuf]) {
                     break;
                 }
                 Err(e) => log::warn!("skipping {}: {e}", path.display()),
+            }
+        }
+        if !found {
+            for file in elsewhere(bios, paths) {
+                let Some(source) = &paths.firmware else { break };
+                match source.read(&file).map_err(|e| e.to_string()).and_then(|d| system.load_bios(bios.file_name, &d)) {
+                    Ok(()) => {
+                        log::info!("firmware: {}", file.shown);
+                        found = true;
+                        break;
+                    }
+                    Err(e) => log::warn!("skipping {}: {e}", file.shown),
+                }
             }
         }
         if !found && bios.required {

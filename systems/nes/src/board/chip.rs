@@ -196,6 +196,15 @@ pub trait Chip: Debug + Send {
     /// The game wrote `v` to the PPU's 0x2000.
     fn ppu_control(&mut self, _v: u8) {}
 
+    /// The Disk System's adapter, which has a disk to change and keep.
+    fn fds(&self) -> Option<&super::fds::Fds> {
+        None
+    }
+
+    fn fds_mut(&mut self) -> Option<&mut super::fds::Fds> {
+        None
+    }
+
     fn sync(&mut self, io: &mut Io) -> Result<(), StateError>;
 
     fn boxed(&self) -> Box<dyn Chip>;

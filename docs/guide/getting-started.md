@@ -14,7 +14,7 @@ are:
 
 | System | Files |
 |---|---|
-| [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, zipped or not |
+| [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 
 Folders for each system, named as [ES-DE](https://es-de.org) names them

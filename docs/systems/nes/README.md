@@ -32,6 +32,10 @@ experiment found about shared code is in
   Retro-Bit's and Pixel Heart's reissues (268, and 446 as an H3001), Konami's
   VRC5 with its kanji ROM, Front Fareast's copiers (6 and 17), and bootlegs'
   15, 120, 193, 224, 244 and 250.
+- The Famicom Disk System: `.fds` disks, with their timer, drive and sound
+  channel. Games write to the disk, and it's kept as a save. The side is
+  turned or the disk changed from the Disc menu. It needs [its
+  BIOS](#firmware).
 - Homebrew's Action 53 (28), NROM-368 (0 with 48 KiB of ROM, or 474), UNROM 512
   (30) and GTROM (111), which save in their own ROM, and 29, 31 and 218.
 - Every iNES mapper number that Mesen, FCEUmm, FCEUX and Nestopia all have:
@@ -85,7 +89,10 @@ experiment found about shared code is in
 - **Collections:** Kid Dracula from the Castlevania Anniversary Collection
   shows a gray screen without the save file the collection ships beside it;
   that file isn't looked for.
-- **Famicom Disk System:** not emulated.
+- **Famicom Disk System:** sides are turned by hand, when the game asks.
+  `.qd` images aren't read. A disk's save is Tessera's own
+  ([the save file](saves.md#disks)); other emulators' aren't read. The sound
+  channel has no filter after it, as the adapter does.
 
 ## Picture shape
 
@@ -107,7 +114,16 @@ In Settings › Systems › NES, for every game or for one.
 
 ## Firmware
 
-None: the NES has no BIOS.
+None for cartridges: the NES has no BIOS.
+
+The Famicom Disk System needs the BIOS in its RAM adapter, 8 KiB, which starts
+every disk. It's looked for in the [BIOS folders](../../guide/files.md) under
+these names:
+
+| File | What |
+|---|---|
+| `disksys.rom`, `fdsbios.nes`, `fdsbios.bin`, `FDS_disksys.rom` | The RAM adapter's BIOS |
+| `FDS_disksys-twinfc.rom`, `disksys-twinfc.rom` | The Twin Famicom's, which starts disks the same |
 
 ## How it's built
 
@@ -124,6 +140,10 @@ None: the NES has no BIOS.
   byte. A board that asks for interrupts by the PPU's reads (MMC3, MMC5) says so
   too. A cartridge with sound of its own says how long its level holds
   (`sound_steady`), and the APU mixes that many cycles at once.
+- **Disks:** the Disk System is a board (`board/fds.rs`) with the BIOS as its
+  ROM and 32 KiB of RAM. A side is kept as the head finds it, with the gaps,
+  start marks and checksums a `.fds` file leaves out, and goes by a byte every
+  149 cycles. Save states hold only what differs from the file.
 - **Picture:** the PPU draws a 256×240 frame in the 2C02's palette
   (`palette.rs`); cropping copies out the part that shows. It does a tile's
   eight dots in one go where it has them all to do (`Ppu::run`), a line's
@@ -148,7 +168,7 @@ None: the NES has no BIOS.
 - [NESdev Wiki](https://www.nesdev.org/wiki/): the CPU, PPU, APU and
   boards.
 - [Mesen](https://github.com/SourMesen/Mesen2) (GPL-3.0): the larger boards,
-  their sound, and PAL's figures.
+  their sound, and PAL's figures; the Disk System's drive and sound channel.
 - [FCEUmm](https://github.com/libretro/libretro-fceumm) and
   [FCEUX](https://github.com/TASVideos/fceux) (GPL-2.0 or later): boards 446, 268
   and J.Y. Company's, and VRC5's kanji table.
