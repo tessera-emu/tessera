@@ -89,8 +89,8 @@ request or a few.
   them), the BIOS file and its size, 59.7275 frames a second
 - [x] `tools/fetch-gba-test-roms.sh`, pinned by SHA-256 like the others.
   Nothing is downloaded until asked. Four sets, fetched once to pin them
-  (2026-12-24); the CPU's single steps, about 900 MB, only with
-  `--cpu-steps`, and not pinned yet. mGBA's suite comes only as source, so it isn't
+  (2026-12-24); the CPU's single steps, 900 MB unpacked, only with
+  `--cpu-steps`, pinned the same way (2026-12-24). mGBA's suite comes only as source, so it isn't
   in the script. The AGS aging cartridge is Nintendo's
   own and isn't fetched; it's used only if it's already in a library
 
@@ -99,10 +99,17 @@ starting one says they can't be played yet.
 
 ### 1. The processor
 
-- [ ] The interpreter: every ARM and Thumb instruction, the pipeline and
+- [x] The interpreter: every ARM and Thumb instruction, the pipeline and
   its prefetch, mode changes, exceptions, and the cycle kinds each one takes
-- [ ] The single-step tests, ARMWrestler and FuzzARM, run by a test like
-  the Game Boy's
+  (`crates/cpu/src/arm7tdmi.rs`, 2026-12-24)
+- [x] jsmolka's `arm.gba` and `thumb.gba` and the five FuzzARM ROMs pass, run
+  without a picture by `systems/gba/tests/cpu_roms.rs` (2026-12-24)
+- [x] The single-step tests: all 2,250,000 pass, in 45 files, with every bus
+  access checked for kind, size, address and whether it's sequential
+  (`crates/cpu/tests/arm7tdmi.rs`, 2026-12-24). They come from
+  NanoBoyAdvance, not a console, so where the manual calls a case
+  unpredictable they say what that emulator does
+- [ ] ARMWrestler, which needs the picture and the buttons of step 2
 
 **Done when:** all three pass.
 

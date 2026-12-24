@@ -5632,6 +5632,7 @@ name = "tessera-gba"
 version = "0.1.0"
 dependencies = [
  "tessera-core",
+ "tessera-cpu",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@
 #
 #   tools/fetch-gba-test-roms.sh                 # into test-roms/gba
 #   tools/fetch-gba-test-roms.sh <folder>        # somewhere else (TESSERA_GBA_TEST_ROMS)
-#   tools/fetch-gba-test-roms.sh --cpu-steps     # the CPU's single steps too: about 900 MB
+#   tools/fetch-gba-test-roms.sh --cpu-steps     # the CPU's single steps too: a 400 MB download, 900 MB unpacked
 #
 # Each archive is pinned by commit and SHA-256; a changed file stops the
 # script. Needs curl, unzip and sha256sum (or shasum on macOS).
@@ -39,7 +39,7 @@ files=(
 )
 if [ -n "$steps" ]; then
   # SingleStepTests' ARM7TDMI (MIT): every instruction, a step at a time.
-  files+=("arm7tdmi-steps|https://github.com/SingleStepTests/ARM7TDMI/archive/e3097d88d428752736b949d94c094d5da50f0db6.zip|")
+  files+=("arm7tdmi-steps|https://github.com/SingleStepTests/ARM7TDMI/archive/e3097d88d428752736b949d94c094d5da50f0db6.zip|11d7b0223615781d95c47c724e5a7baf6253e9279e079d29b2dcb57d21a572ac")
 fi
 
 sha256() {
