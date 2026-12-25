@@ -6,6 +6,37 @@ betas before 0.1.0 are on the
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+Game Boy Advance games.
+
+### Added
+
+- **Game Boy Advance:** games play, with every kind of save, save states,
+  rewind and cheats (GameShark, Action Replay and CodeBreaker).
+- **Game Boy Advance:** no BIOS is needed. With the handheld's own
+  (`gba_bios.bin`) a game starts with its startup animation, and two
+  Japanese games that use its sound driver play.
+- **Game Boy Advance:** cartridges with something extra: the clock, the
+  sunlight sensor, rumble, and tilt and turning on a stick.
+- **Game Boy Advance:** two to four players on one screen by link cable or
+  Wireless Adapter, and a player with no cartridge can join a game that
+  shares itself. This hasn't been played by hand yet: expect problems.
+- **Game Boy Advance:** settings for the screen's own colors and for frame
+  blending.
+- **Saves:** Game Boy Advance saves move to and from RetroArch's mGBA,
+  VBA-M, gpSP and VBA Next cores.
+
+### Fixed
+
+- **Game Boy:** the processor and sprite memory behave as the console's do
+  while sprite memory is being copied, a Game Boy Color's unused registers
+  read as they should, and memory starts uncleared as a console's does.
+
+## [0.2.0] - 2026-12-24
+
+NES and Famicom games, and the Famicom Disk System.
+
 ### Added
 
 - **NES:** NES and Famicom games play, NTSC and PAL, with up to four
@@ -23,6 +54,13 @@ betas before 0.1.0 are on the
   `Hacks`, `Translations` or `Homebrew`.
 - **Library:** a system's games can be filtered to originals, hacks,
   translations or homebrew, and a search lists originals first.
+- **Famicom Disk System:** disks play, `.fds` and `.qd`, with the Disk
+  System's BIOS. They save as they did, and the side a game asks for goes in
+  by itself.
+- **Library:** games in `.7z` archives open, as `.zip` ones do.
+- **Android:** a BIOS folder can be picked, and its files are used where they
+  are.
+- **Installing:** Homebrew on macOS and Linux, and Scoop on Windows.
 
 ### Changed
 
@@ -78,5 +116,7 @@ Windows, macOS, Linux and Android.
   [Installing](docs/guide/install.md) says what to do.
 - With PGXP, a thin gap can show now and then in a few PlayStation games.
 
+[0.3.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.3.0
+[0.2.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.2.0
 [0.1.1]: https://github.com/tessera-emu/tessera/releases/tag/v0.1.1
 [0.1.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.1.0
