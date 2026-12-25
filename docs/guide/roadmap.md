@@ -10,7 +10,7 @@ play well.
 | 1 | [Game Boy and Game Boy Color](game-boy.md) | ✅ Playable |
 | 2 | [PlayStation](playstation.md) | ✅ Playable |
 | 3 | [NES and Famicom](nes.md) | ✅ Playable |
-| 4 | Game Boy Advance |  |
+| 4 | [Game Boy Advance](game-boy-advance.md) | ✅ Playable |
 | 5 | Super Nintendo |  |
 | 6 | Genesis / Mega Drive |  |
 | 7 | Master System, Game Gear and SG-1000 |  |

@@ -22,7 +22,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -34,19 +34,41 @@ pub enum SystemKind {
     GameBoy,
     PlayStation,
     Nes,
+    Gba,
 }
 
 impl SystemKind {
+    /// Whether its games can be played on machines with no cartridge,
+    /// sent down the cable from the one that has it ([`NO_CARTRIDGE`]).
+    pub fn shares_a_cartridge(self) -> bool {
+        self == SystemKind::Gba
+    }
+
+    /// Whether its games can link with no cable ([`load_wireless`]).
+    pub fn has_wireless(self) -> bool {
+        self == SystemKind::Gba
+    }
+
+    /// How many of it one link cable joins.
+    pub fn most_linked(self) -> usize {
+        match self {
+            SystemKind::Gba => tessera_gba::link::MOST,
+            kind if kind.links() => 2,
+            _ => 1,
+        }
+    }
+
     /// Whether two of it can be joined by a link cable ([`load_linked`]).
     pub fn links(self) -> bool {
         match self {
             SystemKind::GameBoy => true,
             SystemKind::PlayStation => false,
             SystemKind::Nes => false,
+            SystemKind::Gba => true,
         }
     }
 
-    pub const ALL: [SystemKind; 3] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes];
+    pub const ALL: [SystemKind; 4] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -54,6 +76,7 @@ impl SystemKind {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).info(),
             SystemKind::PlayStation => tessera_psx::INFO,
             SystemKind::Nes => tessera_nes::Nes::without_game().info(),
+            SystemKind::Gba => tessera_gba::INFO,
         }
     }
 
@@ -73,6 +96,7 @@ impl SystemKind {
             SystemKind::GameBoy => "Game Boy",
             SystemKind::PlayStation => "PlayStation",
             SystemKind::Nes => "NES",
+            SystemKind::Gba => "Game Boy Advance",
         }
     }
 
@@ -82,6 +106,7 @@ impl SystemKind {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).bios_files(),
             SystemKind::PlayStation => tessera_psx::BIOS,
             SystemKind::Nes => tessera_nes::Nes::without_game().bios_files(),
+            SystemKind::Gba => tessera_gba::BIOS,
         }
     }
 
@@ -91,6 +116,7 @@ impl SystemKind {
             SystemKind::GameBoy => tessera_gb::GameBoy::new(None).settings(),
             SystemKind::PlayStation => tessera_psx::system::SETTINGS,
             SystemKind::Nes => tessera_nes::Nes::without_game().settings(),
+            SystemKind::Gba => tessera_gba::SETTINGS,
         }
     }
 
@@ -103,6 +129,8 @@ impl SystemKind {
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
             // .fds and .qd = a Famicom Disk System disk.
             SystemKind::Nes => &["nes", "fds", "qd"],
+            // .mb = a game sent over the link cable, which starts in RAM.
+            SystemKind::Gba => &["gba", "agb", "mb"],
         }
     }
 
@@ -348,6 +376,10 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             // iNES headers have no title.
             (&NES, None, String::new())
         }
+        SystemKind::Gba => {
+            let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
+            (&GAME_BOY_ADVANCE, None, title)
+        }
     };
     Ok(Identity {
         kind,
@@ -425,31 +457,61 @@ pub fn crc32(data: &[u8]) -> u32 {
     crc32fast::hash(data)
 }
 
-/// Two games on machines joined by a link cable: one system, and each
-/// game's file.
+/// Games on machines joined by a link cable: one system, and each game's
+/// file, the first machine's first.
 pub struct LoadedPair {
     pub system: Box<dyn System>,
     pub kind: SystemKind,
-    pub files: [GameFile; 2],
+    pub files: Vec<GameFile>,
 }
 
-/// [`load`] two games and join their machines with a link cable.
-pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError> {
+/// The file name of no game at all, with no data: a machine past the
+/// first with no cartridge in it, which plays from the first's
+/// ([`SystemKind::shares_a_cartridge`]).
+pub const NO_CARTRIDGE: &str = "No cartridge.gba";
+
+/// [`load`] two games or more ([`SystemKind::most_linked`] at most) and
+/// join their machines with a link cable.
+pub fn load_linked(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError> {
+    load_joined(games, false)
+}
+
+/// As [`load_linked`], with no cable: each machine has a Wireless
+/// Adapter, for a system that has one ([`SystemKind::has_wireless`]).
+pub fn load_wireless(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError> {
+    load_joined(games, true)
+}
+
+fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair, LoadError> {
+    if games.first().is_some_and(|g| g.1.is_empty()) {
+        return Err(LoadError::UnknownFormat { name: games[0].0.to_string() });
+    }
     let mut files = Vec::new();
     let mut machines = Vec::new();
+    let mut advances = Vec::new();
     for (name, data) in games {
         let file = unpack(name, data)?;
         match SystemKind::from_file_name(&file.name) {
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
+            Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
             Some(kind @ SystemKind::Nes) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
     }
-    let (second, first) = (machines.pop(), machines.pop());
-    let system = Box::new(tessera_gb::Linked::new(first.expect("two games"), second.expect("two games")));
-    let Ok(files) = files.try_into() else { unreachable!("two games") };
+    if machines.is_empty() && (2..=tessera_gba::link::MOST).contains(&advances.len()) {
+        let joined = if wireless { tessera_gba::Linked::wireless(advances) } else { tessera_gba::Linked::new(advances) };
+        return Ok(LoadedPair { system: Box::new(joined), kind: SystemKind::Gba, files });
+    }
+    // The two cables don't fit each other's machines, and a Game Boy's
+    // joins two.
+    if !advances.is_empty() || machines.len() != 2 {
+        let system = if advances.is_empty() || machines.is_empty() { "That many" } else { "A Game Boy and a Game Boy Advance" };
+        return Err(LoadError::NoLinkCable { system });
+    }
+    let (Some(second), Some(first)) = (machines.pop(), machines.pop()) else { unreachable!("two games") };
+    let system = Box::new(tessera_gb::Linked::new(first, second));
     Ok(LoadedPair { system, kind: SystemKind::GameBoy, files })
 }
 
@@ -501,6 +563,10 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             // iNES headers have no title.
             (Box::new(tessera_nes::Nes::new(cart)), String::new())
         }
+        SystemKind::Gba => {
+            let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
+            (Box::new(tessera_gba::Gba::new(file.data.clone())), title)
+        }
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
     Ok(Loaded { system, kind, title, file })
@@ -530,6 +596,27 @@ pub fn hardware_renderer(system: &str, device: &tessera_gpu::wgpu::Device, queue
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cable_joins_as_many_as_the_system_allows() {
+        let advance = |n: usize| (0..n).map(|_| ("Race.gba", vec![0u8; 0x200])).collect::<Vec<_>>();
+        for n in 2..=4 {
+            let linked = load_linked(advance(n)).unwrap();
+            assert_eq!((linked.kind, linked.files.len()), (SystemKind::Gba, n));
+            assert!(linked.system.machine(n - 1).is_some() && linked.system.machine(n).is_none());
+        }
+        assert!(matches!(load_linked(advance(5)), Err(LoadError::NoLinkCable { .. })));
+        // One cartridge between them: the first has it.
+        let shared = load_linked(vec![("Race.gba", vec![0u8; 0x200]), (NO_CARTRIDGE, Vec::new())]).unwrap();
+        assert_eq!(shared.files[1].name, NO_CARTRIDGE);
+        assert!(load_linked(vec![(NO_CARTRIDGE, Vec::new()), ("Race.gba", vec![0u8; 0x200])]).is_err());
+        assert!(SystemKind::Gba.shares_a_cartridge() && !SystemKind::GameBoy.shares_a_cartridge());
+        assert!(matches!(load_linked(advance(1)), Err(LoadError::NoLinkCable { .. })));
+        // With no cable: as many, for the system that has an adapter.
+        assert_eq!(load_wireless(advance(4)).unwrap().files.len(), 4);
+        assert!(SystemKind::Gba.has_wireless() && !SystemKind::GameBoy.has_wireless());
+        assert_eq!((SystemKind::Gba.most_linked(), SystemKind::GameBoy.most_linked(), SystemKind::Nes.most_linked()), (4, 2, 1));
+    }
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 
@@ -599,6 +686,23 @@ mod tests {
         assert!(is_archive("A Game (Japan).7Z") && is_archive("a.zip") && !is_archive("a.gb"));
         // Cut short, it says so.
         assert!(matches!(unpack("Game.7z", SEVEN_ZIP[..150].to_vec()), Err(LoadError::SevenZip(_))));
+    }
+
+    /// Game Boy Advance games are known by their header, and start.
+    #[test]
+    fn a_gba_game_is_known_and_starts() {
+        let mut rom = vec![0u8; 0x200];
+        rom[0xA0..0xAC].copy_from_slice(b"POKEMON EMER");
+        rom[0xAC..0xB0].copy_from_slice(b"BPEE");
+        let id = identify("Pokemon - Emerald Version (USA, Europe).gba", rom.clone()).unwrap();
+        assert_eq!((id.kind, id.system.id, id.header_title.as_str()), (SystemKind::Gba, "gba", "POKEMON EMER"));
+        assert_eq!(id.crc32, Some(crc32fast::hash(&rom)));
+        assert_eq!(GameSystem::by_folder("Game Boy Advance").map(|s| s.id), Some("gba"));
+        assert_eq!(SystemKind::from_file_name("game.AGB"), Some(SystemKind::Gba));
+        let loaded = load("game.gba", rom).unwrap();
+        assert_eq!((loaded.kind, loaded.title.as_str()), (SystemKind::Gba, "POKEMON EMER"));
+        // It answers the BIOS's calls itself: no file is needed.
+        assert!(loaded.system.missing_firmware().is_none());
     }
 
     #[test]

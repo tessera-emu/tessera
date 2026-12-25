@@ -3,6 +3,12 @@
 //!
 //!     cargo run --release -p tessera-loader --example link -- <left> <right> <frames>
 //!         [--press <1|2><button>@<frame>]... [--png <frame>=out.png]...
+//!         [--also <third>] [--also <fourth>] [--bios <file>]
+//!         [--wireless on]
+//!
+//! `none` for a game past the first is a machine with no cartridge, to be
+//! sent the first's (a Game Boy Advance's). `--bios` gives every machine
+//! that BIOS in place of our own.
 //!
 //! `--press 2start@300` holds the right one's Start for 6 frames. Buttons:
 //! up down left right a b start select. `--png` saves the pair's picture.
@@ -28,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [left, right, frames, rest @ ..] = &args[..] else {
         return Err("usage: link <left> <right> <frames> [--press ..] [--png ..]".into());
     };
-    let (mut presses, mut pictures) = (Vec::new(), Vec::new());
+    let (mut presses, mut pictures, mut more, mut bios, mut wireless) = (Vec::new(), Vec::new(), Vec::new(), None, false);
     for pair in rest.chunks(2) {
         let [flag, value] = pair else {
             return Err("each option takes a value".into());
@@ -36,9 +42,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match flag.as_str() {
             "--press" => {
                 let (what, at) = value.split_once('@').ok_or("<1|2><button>@<frame>")?;
-                let who = what.starts_with('2') as usize;
+                let who = what[..1].parse::<usize>().map_err(|_| "<1|2><button>@<frame>")?.clamp(1, 4) - 1;
                 presses.push((who, button(&what[1..]), at.parse::<u32>()?));
             }
+            "--also" => more.push(value.as_str()),
+            "--bios" => bios = Some(std::fs::read(value)?),
+            "--wireless" => wireless = value == "on",
             "--png" => {
                 let (at, path) = value.split_once('=').ok_or("<frame>=<file>")?;
                 pictures.push((at.parse::<u32>()?, path));
@@ -46,13 +55,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown option {flag}").into()),
         }
     }
-    let (a, b) = (std::fs::read(left)?, std::fs::read(right)?);
-    let mut system = tessera_loader::load_linked([(left, a), (right, b)])?.system;
+    let mut games = vec![(left.as_str(), std::fs::read(left)?)];
+    for file in std::iter::once(right.as_str()).chain(more) {
+        // A machine with no cartridge, to be sent the first's game.
+        if file == "none" {
+            games.push((tessera_loader::NO_CARTRIDGE, Vec::new()));
+        } else {
+            games.push((file, std::fs::read(file)?));
+        }
+    }
+    let joined = if wireless { tessera_loader::load_wireless(games) } else { tessera_loader::load_linked(games) };
+    let mut system = joined?.system;
+    for i in 0..4 {
+        if let (Some(data), Some(machine)) = (&bios, system.machine_mut(i)) {
+            machine.load_bios("bios", data)?;
+        }
+    }
+    if let Some(what) = system.missing_firmware() {
+        return Err(format!("this needs {what}: --bios <file>").into());
+    }
     let start = std::time::Instant::now();
     let frames: u32 = frames.parse()?;
     let mut sound = Vec::new();
     for f in 0..frames {
-        let mut inputs = [InputState::default(); 2];
+        let mut inputs = [InputState::default(); 4];
         for (who, b, at) in &presses {
             if (*at..at + 6).contains(&f) {
                 inputs[*who].set(*b, true);

@@ -5628,6 +5628,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-gba"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "png",
+ "tessera-core",
+ "tessera-cpu",
+]
+
+[[package]]
 name = "tessera-gpu"
 version = "0.1.0"
 dependencies = [
@@ -5667,6 +5677,7 @@ dependencies = [
  "sevenz-rust2",
  "tessera-core",
  "tessera-gb",
+ "tessera-gba",
  "tessera-gpu",
  "tessera-nes",
  "tessera-psx",

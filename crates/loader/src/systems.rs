@@ -80,9 +80,18 @@ pub static FAMICOM_DISK_SYSTEM: GameSystem = GameSystem {
     folders: &["fds", "famicomdisksystem", "nintendofamicomdisksystem", "nintendofamilycomputerdisksystem"],
 };
 
+pub static GAME_BOY_ADVANCE: GameSystem = GameSystem {
+    id: "gba",
+    name: "Game Boy Advance",
+    code: "GBA",
+    maker: "Nintendo",
+    kind: SystemKind::Gba,
+    folders: &["gba", "gameboyadvance", "nintendogameboyadvance"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 5] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM];
+pub static SYSTEMS: [&GameSystem; 6] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {

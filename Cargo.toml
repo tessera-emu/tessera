@@ -11,6 +11,7 @@ members = [
     "systems/gb",
     "systems/psx",
     "systems/nes",
+    "systems/gba",
     "crates/app",
     "frontends/desktop",
     "frontends/android",
@@ -39,6 +40,7 @@ tessera-gpu = { path = "crates/gpu" }
 tessera-gb = { path = "systems/gb" }
 tessera-psx = { path = "systems/psx" }
 tessera-nes = { path = "systems/nes" }
+tessera-gba = { path = "systems/gba" }
 tessera-loader = { path = "crates/loader" }
 tessera-session = { path = "crates/session" }
 tessera-app = { path = "crates/app" }

@@ -3,6 +3,7 @@
 
 use tessera_core::CoreSave;
 use tessera_gb::retroarch as gb;
+use tessera_gba::retroarch as gba;
 use tessera_psx::retroarch as psx;
 use tessera_nes::retroarch as nes;
 
@@ -15,6 +16,7 @@ pub enum Core {
     GameBoy(gb::Core),
     PlayStation(psx::Core),
     Nes(nes::Core),
+    Gba(gba::Core),
 }
 
 impl Core {
@@ -24,6 +26,7 @@ impl Core {
             Core::GameBoy(c) => c.name(),
             Core::PlayStation(c) => c.name(),
             Core::Nes(c) => c.name(),
+            Core::Gba(c) => c.name(),
         }
     }
 
@@ -50,6 +53,7 @@ impl Core {
             Core::GameBoy(c) => gb::export(rom, sav, c, now),
             Core::PlayStation(_) => psx::export(sav),
             Core::Nes(_) => Ok((nes::export(sav), Vec::new())),
+            Core::Gba(c) => Ok((gba::export(sav, c), Vec::new())),
         }
     }
 
@@ -60,6 +64,7 @@ impl Core {
             Core::GameBoy(c) => gb::import(rom, save, c, now),
             Core::PlayStation(_) => psx::import(save),
             Core::Nes(_) => Ok((nes::import(save), Vec::new())),
+            Core::Gba(_) => gba::import(&rom, save),
         }
     }
 }
@@ -72,6 +77,7 @@ impl SystemKind {
             SystemKind::GameBoy => gb::Core::ALL.into_iter().map(Core::GameBoy).collect(),
             SystemKind::PlayStation => psx::Core::ALL.into_iter().map(Core::PlayStation).collect(),
             SystemKind::Nes => nes::Core::ALL.into_iter().map(Core::Nes).collect(),
+            SystemKind::Gba => gba::Core::ALL.into_iter().map(Core::Gba).collect(),
         }
     }
 
@@ -87,6 +93,7 @@ impl SystemKind {
             SystemKind::PlayStation => Vec::new(),
             // No NES cartridge has a clock.
             SystemKind::Nes => Vec::new(),
+            SystemKind::Gba => Vec::new(),
         }
     }
 }

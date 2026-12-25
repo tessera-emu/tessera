@@ -16,10 +16,11 @@ are:
 |---|---|
 | [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, in a `.zip` or `.7z` or not |
 | [NES, Famicom](nes.md) | `.nes`, and Famicom Disk System disks as `.fds` or `.qd`, in a `.zip` or `.7z` or not |
+| [Game Boy Advance](game-boy-advance.md) | `.gba`, `.agb`, `.mb`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 
 Folders for each system, named as [ES-DE](https://es-de.org) names them
-(`gb`, `gbc`, `nes`, `fds`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
+(`gb`, `gbc`, `gba`, `nes`, `fds`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
 beside it only shows from a `psx` folder.
 
 No BIOS is needed, except for Famicom Disk System disks, which need

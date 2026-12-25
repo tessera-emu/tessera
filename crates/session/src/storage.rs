@@ -113,7 +113,14 @@ impl Paths {
     /// The paths of whoever joins a linked game without a profile, in
     /// `players/guest`: they have a game to carry on with too.
     pub fn for_guest(&self) -> Self {
-        let own = Path::new("players/guest");
+        self.for_guest_at(0)
+    }
+
+    /// The paths of the guest `n` places after the first of them, when
+    /// more than one plays: `players/guest 2` and on.
+    pub fn for_guest_at(&self, n: usize) -> Self {
+        let own = if n == 0 { "players/guest".to_string() } else { format!("players/guest {}", n + 1) };
+        let own = Path::new(&own);
         let mut paths = self.clone();
         paths.use_game_data_folder(&self.game_data_folder().join(own));
         paths.played = self.played.with_file_name(own).join("played.tsv");

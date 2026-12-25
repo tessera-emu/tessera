@@ -291,7 +291,8 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
     match at {
         Some(i) if link::is_linked(st) => {
-            st.menu.splice(i..=i, [MenuItem::Player(2), MenuItem::Unplug]);
+            let players = (2..=link::places(st) as u8 + 1).map(MenuItem::Player);
+            st.menu.splice(i..=i, players.chain([MenuItem::Unplug]));
         }
         Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
         _ => {}
@@ -2844,7 +2845,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 5] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 6] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -2870,6 +2871,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 5] = [
         include_bytes!("../systems/consoles/fds.svg"),
         // It's played with the Famicom's.
         include_bytes!("../systems/controllers/fds.svg"),
+    ),
+    (
+        "gba",
+        include_bytes!("../systems/consoles/gba.svg"),
+        include_bytes!("../systems/controllers/gba.svg"),
     ),
 ];
 
@@ -6001,7 +6007,7 @@ fn settings_rows_len(st: &State) -> usize {
         return recordings::rows_len(st);
     }
     if current_page(st) == SettingsPage::Link {
-        return link::ROWS;
+        return link::rows_len(st);
     }
     if current_page(st) == SettingsPage::LinkGames {
         return link::games_len(st);

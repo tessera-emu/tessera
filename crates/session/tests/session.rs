@@ -458,14 +458,14 @@ fn a_setting_that_changes_the_machine_ends_a_recording() {
 /// each player of a pair.
 fn pair(dir: &std::path::Path, states: [Option<Vec<u8>>; 2]) -> Session {
     let games = [("Red.gb", button_rom()), ("Blue.gb", button_rom())];
-    let pair = tessera_loader::load_linked(games).unwrap();
+    let pair = tessera_loader::load_linked(games.into()).unwrap();
     let [a, b] = states;
     let seat = |n: &str, state| tessera_session::Seat {
         paths: Paths::new(&dir.join(n), &dir.join(n)),
         config: Config::default(),
         state,
     };
-    Session::linked(pair, [seat("sam", a), seat("robin", b)])
+    Session::linked(pair, vec![seat("sam", a), seat("robin", b)])
 }
 
 fn alone(dir: &std::path::Path, player: &str, game: &str) -> Session {
@@ -531,4 +531,21 @@ fn a_partners_resume_state_that_cant_be_loaded_is_kept() {
     both.shutdown();
     assert_eq!(std::fs::read(states.join("Blue.auto.state.unreadable")).unwrap(), b"where robin left off");
     assert!(states.join("Blue.auto.state").exists(), "where the pair got to");
+}
+
+#[test]
+fn a_machine_with_no_cartridge_leaves_nothing_to_resume() {
+    use tessera_session::storage::{GameFiles, Slot};
+    let dir = tempfile::tempdir().unwrap();
+    // A game that does nothing, and a machine to send it to.
+    let game: Vec<u8> = 0xEAFF_FFFEu32.to_le_bytes().into_iter().chain([0; 0x1FC]).collect();
+    let none = tessera_loader::NO_CARTRIDGE;
+    let pair = tessera_loader::load_linked(vec![("Race.gba", game), (none, Vec::new())]).unwrap();
+    let paths = |n: &str| Paths::new(&dir.path().join(n), &dir.path().join(n));
+    let seat = |n: &str| tessera_session::Seat { paths: paths(n), config: Config::default(), state: None };
+    let mut both = Session::linked(pair, vec![seat("sam"), seat("robin")]);
+    run_frames(&mut both, &mut NullAudio::default(), 3);
+    both.shutdown();
+    assert!(GameFiles::new("Race.gba").state(&paths("sam"), Slot::Auto).exists());
+    assert!(!GameFiles::new(none).state(&paths("robin"), Slot::Auto).exists());
 }
