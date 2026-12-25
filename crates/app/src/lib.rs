@@ -291,7 +291,8 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     let at = st.menu.iter().position(|&m| m == MenuItem::Recordings);
     match at {
         Some(i) if link::is_linked(st) => {
-            st.menu.splice(i..=i, [MenuItem::Player(2), MenuItem::Unplug]);
+            let players = (2..=link::places(st) as u8 + 1).map(MenuItem::Player);
+            st.menu.splice(i..=i, players.chain([MenuItem::Unplug]));
         }
         Some(i) if link::can_link(st) => st.menu.insert(i + 1, MenuItem::Link),
         _ => {}
@@ -6006,7 +6007,7 @@ fn settings_rows_len(st: &State) -> usize {
         return recordings::rows_len(st);
     }
     if current_page(st) == SettingsPage::Link {
-        return link::ROWS;
+        return link::rows_len(st);
     }
     if current_page(st) == SettingsPage::LinkGames {
         return link::games_len(st);

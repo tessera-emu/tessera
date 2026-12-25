@@ -69,7 +69,8 @@ pub struct Seat {
     pub state: Option<Vec<u8>>,
 }
 
-/// The second machine of a linked pair: its game, and its player's files.
+/// A machine past the first of those linked: its game, and its player's
+/// files.
 struct Partner {
     files: GameFiles,
     paths: Paths,
@@ -87,7 +88,8 @@ pub struct Session {
     shared_files: GameFiles,
     paths: Paths,
     config: Config,
-    partner: Option<Partner>,
+    /// The machines past the first, when games are linked.
+    partners: Vec<Partner>,
     /// The other players' buttons for the next frame, from the second on:
     /// the linked partner's, or those at the system's other controllers.
     /// `None`: no one there.
@@ -154,35 +156,38 @@ impl Session {
         session
     }
 
-    /// Start two games joined by a link cable, each on from its player's
-    /// save (or where they left it, or the state given).
+    /// Start games joined by a link cable, a seat for each, each game on
+    /// from its player's save (or where they left it, or the state given).
     ///
-    /// Ending it leaves each game where the pair got to, for its player to
+    /// Ending it leaves each game where they all got to, for its player to
     /// carry on alone: a trade stays made. See [`Session::shutdown`].
-    pub fn linked(pair: LoadedPair, seats: [Seat; 2]) -> Self {
-        let LoadedPair { mut system, files: [first, second], .. } = pair;
-        let [mine, theirs] = seats;
-        let (files, their_files) = (GameFiles::new(&first.name), GameFiles::new(&second.name));
+    ///
+    /// # Panics
+    /// With fewer than two games, or not a seat for each.
+    pub fn linked(pair: LoadedPair, seats: Vec<Seat>) -> Self {
+        let LoadedPair { mut system, files: games, .. } = pair;
+        assert!(games.len() >= 2 && games.len() == seats.len(), "a seat for each of two games or more");
+        let all: Vec<GameFiles> = games.iter().map(|g| GameFiles::new(&g.name)).collect();
         let mut warnings = Vec::new();
-        let sides = [(&files, &mine), (&their_files, &theirs)];
-        for (i, (files, seat)) in sides.into_iter().enumerate() {
+        for (i, (files, seat)) in all.iter().zip(&seats).enumerate() {
             let Some(machine) = system.machine_mut(i) else { continue };
             set_up(machine, files, &seat.config, &seat.paths);
             if let Err(e) = carry_on(machine, files, seat) {
                 warnings.push(format!("{}: {e}", files.stem));
             }
         }
-        let shared = GameFiles { stem: format!("{} + {}", files.stem, their_files.stem) };
-        let game_crc = tessera_loader::crc32(&first.data);
+        let stems: Vec<&str> = all.iter().map(|f| f.stem.as_str()).collect();
+        let shared = GameFiles { stem: stems.join(" + ") };
+        let game_crc = tessera_loader::crc32(&games[0].data);
+        let mut sides = all.into_iter().zip(seats);
+        let (files, mine) = sides.next().expect("two games or more");
         let mut session = Self::with(system, files.stem.clone(), files, game_crc, mine.paths, mine.config);
         session.shared_files = shared;
         session.last_battery = session.machine(0).battery_save();
-        session.partner = Some(Partner {
-            files: their_files,
-            paths: theirs.paths,
-            auto_resume: theirs.config.general.auto_resume,
-            last_battery: session.machine(1).battery_save(),
-        });
+        for (i, (files, seat)) in sides.enumerate() {
+            let last_battery = session.machine(i + 1).battery_save();
+            session.partners.push(Partner { files, paths: seat.paths, auto_resume: seat.config.general.auto_resume, last_battery });
+        }
         session.load_cheats();
         warnings.into_iter().for_each(|w| session.notify(w));
         session
@@ -212,7 +217,7 @@ impl Session {
             shared_files: files.clone(),
             files,
             paths,
-            partner: None,
+            partners: Vec::new(),
             others: Vec::new(),
             paused: false,
             frame_advance: false,
@@ -265,7 +270,7 @@ impl Session {
 
     /// Whether two games are joined by a link cable.
     pub fn is_linked(&self) -> bool {
-        self.partner.is_some()
+        !self.partners.is_empty()
     }
 
     /// The other players' buttons, from the second on, for the frames to
@@ -676,8 +681,9 @@ impl Session {
         if let Some(data) = self.machine(0).battery_save() {
             result = write_battery(data, &self.files.battery(&self.paths), &mut self.last_battery);
         }
-        let theirs = self.partner.is_some().then(|| self.machine(1).battery_save()).flatten();
-        if let (Some(data), Some(p)) = (theirs, &mut self.partner) {
+        for i in 0..self.partners.len() {
+            let Some(data) = self.machine(i + 1).battery_save() else { continue };
+            let p = &mut self.partners[i];
             let wrote = write_battery(data, &p.files.battery(&p.paths), &mut p.last_battery);
             result = result.and_then(|mine| Ok(mine | wrote?));
         }
@@ -990,8 +996,8 @@ impl Session {
         if self.config.general.auto_resume {
             result = save_machine(self.machine(0), &self.files, &self.paths, Slot::Auto);
         }
-        if let Some(p) = self.partner.as_ref().filter(|p| p.auto_resume) {
-            result = result.and(save_machine(self.machine(1), &p.files, &p.paths, Slot::Auto));
+        for (i, p) in self.partners.iter().enumerate().filter(|(_, p)| p.auto_resume) {
+            result = result.and(save_machine(self.machine(i + 1), &p.files, &p.paths, Slot::Auto));
         }
         if let Err(e) = result {
             log::error!("auto-save failed: {e}");

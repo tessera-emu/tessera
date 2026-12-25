@@ -340,13 +340,17 @@ was started by its file.
   - A save state made before this isn't read (states are at version 6)
 - [ ] A race played to its end, a Pokémon trade with both saves keeping
   it, and a game of each kind in [Features](#features)
-- [ ] Three and four machines in the app. The core joins them; the loader
-  and the app's Link cable page still take two games
+- [x] Three and four machines in the app (2026-12-24): the Link cable
+  page has a Players row (two to four) where the system's cable joins
+  more than two, and a player and a game for each. Each plays with their
+  own save; those without a profile each get a guest's folder of their
+  own (`players/guest`, `players/guest 2`, ...). Four copies of *Mario
+  Kart: Super Circuit* reach the four-player character select. On a
+  Snapdragon 865, emulation alone, two machines run at 178 frames a
+  second, three at 118 and four at 87
 - [ ] Single-cartridge play through the BIOS's multiboot
-- [ ] In the app: the pause menu's Link cable page now takes a second
-  Game Boy Advance game, as it does a Game Boy one (the loader joins the
-  two). Not tried there yet; picking three or four games and players is
-  still to make
+- [ ] The Link cable page tried by hand with Game Boy Advance games, and
+  with three and four controllers
 
 **Done when:** the link games in [Features](#features) play with every
 number of players they allow, and a Pokémon trade completes and both saves

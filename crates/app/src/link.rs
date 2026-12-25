@@ -92,19 +92,63 @@ pub struct Other {
     pub input: InputState,
 }
 
+/// The most players past the first a cable joins.
+const MOST_OTHERS: usize = 3;
+
 #[derive(Default)]
 pub struct Link {
-    /// The page's choices: the second player (`None`: no profile), and their
-    /// game, if it isn't the same as the first's.
-    player: Option<u32>,
-    game: Option<Game>,
-    /// What was looked for on the list of games.
+    /// The page's choices: how many machines to join (two, if it says
+    /// fewer), and for each player past the first who they are (`None`: no
+    /// profile) and their game, if it isn't the same as the first's.
+    count: usize,
+    players: [Option<u32>; MOST_OTHERS],
+    games: [Option<Game>; MOST_OTHERS],
+    /// Which of them the list of games is for, and what was looked for on it.
+    picking: usize,
     query: String,
     /// The players past the first, the second first: linked, the partner;
     /// on a system with more controllers, those who hold one.
     pub others: Vec<Other>,
     /// Whose play time to count too, and their game's name.
-    partner: Option<(Option<u32>, String)>,
+    /// One for each machine past the first.
+    partners: Vec<(Option<u32>, String)>,
+}
+
+/// A row of the Link cable page.
+#[derive(Clone, Copy, PartialEq)]
+enum Row {
+    Count,
+    Who(usize),
+    Game(usize),
+    Connect,
+}
+
+/// The most machines the game being played can be one of.
+fn most(st: &State) -> usize {
+    linkable(st).map_or(2, SystemKind::most_linked)
+}
+
+/// How many machines the page is set to join.
+fn count(st: &State) -> usize {
+    st.link.count.clamp(2, most(st))
+}
+
+/// The page's rows: how many play, where there's a choice; each other
+/// player and their game; and Connect.
+fn page(st: &State) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if most(st) > 2 {
+        rows.push(Row::Count);
+    }
+    for k in 0..count(st) - 1 {
+        rows.extend([Row::Who(k), Row::Game(k)]);
+    }
+    rows.push(Row::Connect);
+    rows
+}
+
+pub fn rows_len(st: &State) -> usize {
+    page(st).len()
 }
 
 /// What plays the game being played, if two of it can be linked.
@@ -134,7 +178,7 @@ pub fn has_second_port(st: &State) -> bool {
 /// the system's other controllers.
 pub fn places(st: &State) -> usize {
     if is_linked(st) {
-        1
+        st.link.partners.len()
     } else if has_second_port(st) {
         st.session.as_ref().map_or(1, |s| s.info().players as usize) - 1
     } else {
@@ -179,26 +223,27 @@ fn other(st: &mut State, who: usize) -> &mut Other {
     &mut st.link.others[who]
 }
 
-/// Whether player `id` is one of the two playing.
+/// Whether player `id` is one of those playing a linked game.
 pub fn plays(st: &State, id: u32) -> bool {
-    is_linked(st)
-        && st
-            .link
-            .partner
-            .as_ref()
-            .is_some_and(|(p, _)| *p == Some(id))
+    is_linked(st) && st.link.partners.iter().any(|(p, _)| *p == Some(id))
 }
 
-/// Count the second player's time too.
+/// Count the other players' time too.
 pub fn add_time(st: &State, seconds: u64) {
-    if let Some((id, stem)) = &st.link.partner {
-        Played::load(&paths(st, *id).played).add_time(stem, seconds);
+    for (k, (_, stem)) in st.link.partners.iter().enumerate() {
+        let ids: Vec<Option<u32>> = st.link.partners.iter().map(|(id, _)| *id).collect();
+        Played::load(&paths(st, &ids, k).played).add_time(stem, seconds);
     }
 }
 
-/// Where the second player's files are.
-fn paths(st: &State, id: Option<u32>) -> Paths {
-    id.map_or_else(|| st.shared.for_guest(), |id| st.shared.for_player(id))
+/// Where the files of the player `k` places past the first are, `ids`
+/// being who each of them is. Those without a profile each get a guest's
+/// folder of their own.
+fn paths(st: &State, ids: &[Option<u32>], k: usize) -> Paths {
+    match ids.get(k).copied().flatten() {
+        Some(id) => st.shared.for_player(id),
+        None => st.shared.for_guest_at(ids.iter().take(k).filter(|id| id.is_none()).count()),
+    }
 }
 
 /// Their settings; without a profile, the first player's.
@@ -209,67 +254,60 @@ fn config(st: &State, id: Option<u32>) -> Config {
     )
 }
 
-/// Who else could play: someone without a profile, or the other players.
-fn others(st: &State) -> Vec<Option<u32>> {
-    let all = st
-        .players
-        .players
-        .iter()
-        .map(|p| p.id)
-        .filter(|id| *id != st.players.current);
+/// Who else could be the player `k` places past the first: someone
+/// without a profile, or a player no one else on the page is.
+fn others(st: &State, k: usize) -> Vec<Option<u32>> {
+    let taken = |id: &u32| st.link.players.iter().take(count(st) - 1).enumerate().any(|(i, p)| i != k && *p == Some(*id));
+    let all = st.players.players.iter().map(|p| p.id).filter(|id| *id != st.players.current && !taken(id));
     [None].into_iter().chain(all.map(Some)).collect()
 }
 
-fn name(st: &State, id: Option<u32>) -> String {
-    id.and_then(|id| st.players.get(id))
-        .map_or_else(|| "Player 2".into(), |p| p.name.clone())
+/// What to call the player `k` places past the first.
+fn name(st: &State, id: Option<u32>, k: usize) -> String {
+    id.and_then(|id| st.players.get(id)).map_or_else(|| format!("Player {}", k + 2), |p| p.name.clone())
 }
 
 /// Open the page, ready to connect: it needs no choices.
 pub fn open(st: &mut State, ui: &ComponentInstance) {
-    if !others(st).contains(&st.link.player) {
-        st.link.player = None;
+    for k in 0..MOST_OTHERS {
+        if !others(st, k).contains(&st.link.players[k]) {
+            st.link.players[k] = None;
+        }
     }
     st.link.query.clear();
     open_settings(st, ui, Screen::Paused);
     st.settings_sub.push((SettingsPage::Link, 0));
-    st.settings_item = ROWS - 1;
+    st.settings_item = rows_len(st) - 1;
     show_settings(st, ui);
 }
 
-/// The page's rows: the player, their game, and Connect.
+/// The page's rows, and the help for the one chosen.
 pub fn rows(st: &State) -> (Vec<Value>, String) {
-    let who = st
-        .link
-        .player
-        .map_or_else(|| "No profile".into(), |id| name(st, Some(id)));
-    let game = st
-        .link
-        .game
-        .as_ref()
-        .map_or("The same game", |g| g.title.as_str());
-    let rows = vec![
-        skin::with_kind(
-            skin::setting_row("Second player", &who, true),
-            "step",
-            &[],
-            Vec::new(),
-        ),
-        skin::setting_row("Their game", game, false),
-        skin::setting_row("Connect", "", false),
-    ];
-    let help = match st.settings_item {
-        0 if st.link.player.is_none() => {
+    const PLACES: [&str; MOST_OTHERS] = ["Second", "Third", "Fourth"];
+    let page = page(st);
+    let who = |k: usize| st.link.players[k].map_or_else(|| "No profile".into(), |id| name(st, Some(id), k));
+    let step = |label: &str, value: &str| skin::with_kind(skin::setting_row(label, value, true), "step", &[], Vec::new());
+    let rows = page
+        .iter()
+        .map(|row| match *row {
+            Row::Count => step("Players", &count(st).to_string()),
+            Row::Who(k) => step(&format!("{} player", PLACES[k]), &who(k)),
+            Row::Game(k) => skin::setting_row("Their game", st.link.games[k].as_ref().map_or("The same game", |g| g.title.as_str()), false),
+            Row::Connect => skin::setting_row("Connect", "", false),
+        })
+        .collect();
+    let help = match page.get(st.settings_item).copied().unwrap_or(Row::Connect) {
+        Row::Count => "How many machines the cable joins, each with its own game and player.".into(),
+        Row::Who(k) if st.link.players[k].is_none() => {
             "Anyone can join. Their save is kept for the next one without a profile. For their own, pick a player, or add one in Settings › Players.".into()
         }
-        0 => format!("{who} plays with their own save, from where they left off."),
-        1 => "The same game, or another that links with it.".into(),
-        _ => "Puts both games side by side, joined by a link cable. Yours goes on from here.".into(),
+        Row::Who(k) => format!("{} plays with their own save, from where they left off.", who(k)),
+        Row::Game(_) => "The same game, or another that links with it.".into(),
+        Row::Connect if count(st) == 2 => "Puts both games side by side, joined by a link cable. Yours goes on from here.".into(),
+        Row::Connect => "Puts the games on one screen, joined by a link cable. Yours goes on from here.".into(),
     };
     (rows, help)
 }
-
-pub const ROWS: usize = 3;
 
 /// The games to pick from: those looked for, or else the same game, the
 /// ones the second player played last, and those named like it.
@@ -298,7 +336,7 @@ fn games(st: &State) -> Vec<Entry> {
         return found.take(LISTED).cloned().collect();
     }
     let mut list: Vec<Entry> = Vec::new();
-    let played = Played::load(&paths(st, st.link.player).played);
+    let played = Played::load(&paths(st, &st.link.players, st.link.picking).played);
     let mut recent: Vec<_> = all()
         .filter_map(|e| Some((played.last_played(&e.files_stem())?, e)))
         .collect();
@@ -340,7 +378,7 @@ pub fn game_rows(st: &State) -> (Vec<Value>, String) {
     );
     let help = match st.settings_item {
         0 => "Looks in the whole library. The games listed are the ones they played last, and those named like yours.".into(),
-        1 => format!("Both play {}.", st.game_title),
+        1 => format!("They play {} too.", st.game_title),
         i => found.get(i - 2).map_or_else(String::new, |e| e.name.clone()),
     };
     (rows, help)
@@ -355,25 +393,35 @@ pub fn pick(st: &mut State, ui: &ComponentInstance, i: usize, forward: bool) {
                 let typing = Typing::game(&st.link.query);
                 return start_typing(st, ui, typing);
             }
-            1 => st.link.game = None,
-            _ => st.link.game = games(st).get(i - 2).map(Game::entry),
+            1 => st.link.games[st.link.picking] = None,
+            _ => st.link.games[st.link.picking] = games(st).get(i - 2).map(Game::entry),
         }
         st.settings_sub.pop();
-        st.settings_item = 2;
+        st.settings_item = page(st).iter().position(|r| *r == Row::Game(st.link.picking)).unwrap_or(0);
         return;
     }
-    match i {
-        0 => {
-            let who = others(st);
-            let at = who.iter().position(|w| *w == st.link.player).unwrap_or(0);
-            let step = if forward { 1 } else { who.len() - 1 };
-            st.link.player = who[(at + step) % who.len()];
+    match page(st).get(i).copied().unwrap_or(Row::Connect) {
+        Row::Count => {
+            let (now, most) = (count(st), most(st));
+            st.link.count = if forward { if now == most { 2 } else { now + 1 } } else if now == 2 { most } else { now - 1 };
+            // Whoever's place went away is no one now.
+            for k in count(st) - 1..MOST_OTHERS {
+                st.link.players[k] = None;
+            }
         }
-        1 => {
+        Row::Who(k) => {
+            let who = others(st, k);
+            let at = who.iter().position(|w| *w == st.link.players[k]).unwrap_or(0);
+            let step = if forward { 1 } else { who.len() - 1 };
+            st.link.players[k] = who[(at + step) % who.len()];
+        }
+        Row::Game(k) => {
+            st.link.picking = k;
+            st.link.query.clear();
             st.settings_sub.push((SettingsPage::LinkGames, 1));
             st.settings_item = 1;
         }
-        _ => {
+        Row::Connect => {
             if let Err(e) = connect(st, ui) {
                 log::error!("linking: {e:#}");
                 toast(st, format!("Could not link them: {e}"));
@@ -393,44 +441,47 @@ pub fn query_typed(st: &mut State, ui: &ComponentInstance, query: Option<String>
     show_settings(st, ui);
 }
 
-/// Join the two games. The first goes on from where it is.
+/// Join the games. The first goes on from where it is.
 fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
     let game = st.game.clone().context("no game is running")?;
-    let other = st.link.game.clone().unwrap_or_else(|| game.clone());
-    let data = [game.from.read(st)?, other.from.read(st)?];
-    let [a, b] = data;
-    let pair = tessera_loader::load_linked([(&game.name, a), (&other.name, b)])?;
+    let their = count(st) - 1;
+    let mut all = vec![game.clone()];
+    all.extend((0..their).map(|k| st.link.games[k].clone().unwrap_or_else(|| game.clone())));
+    let mut data = Vec::new();
+    for g in &all {
+        data.push((g.name.as_str(), g.from.read(st)?));
+    }
+    let pair = tessera_loader::load_linked(data)?;
 
-    let who = st.link.player;
-    let (their_paths, theirs) = (paths(st, who), config(st, who));
-    let their_stem = tessera_session::storage::GameFiles::new(&pair.files[1].name).stem;
+    let ids: Vec<Option<u32>> = st.link.players[..their].to_vec();
     players::count_time(st, false);
     let Some(mut session) = st.session.take() else {
         return Ok(());
     };
     session.shutdown();
-    let seats = [
-        Seat {
-            paths: st.paths.clone(),
-            config: st.config.clone(),
-            state: Some(session.own_state()),
-        },
-        Seat {
-            paths: their_paths.clone(),
-            config: theirs,
-            state: None,
-        },
-    ];
+    let mut seats = vec![Seat { paths: st.paths.clone(), config: st.config.clone(), state: Some(session.own_state()) }];
+    let mut partners = Vec::new();
+    for k in 0..their {
+        let (paths, stem) = (paths(st, &ids, k), tessera_session::storage::GameFiles::new(&pair.files[k + 1].name).stem);
+        Played::load(&paths.played).started(&stem);
+        seats.push(Seat { paths, config: config(st, ids[k]), state: None });
+        partners.push((ids[k], stem));
+    }
     st.session = Some(Session::linked(pair, seats));
-    Played::load(&their_paths.played).started(&their_stem);
-    st.link.partner = Some((who, their_stem));
+    st.link.partners = partners;
     forget_others(st);
     hand_out(st);
     rebuild_mapper(st);
-    let (left, right) = (name(st, Some(st.players.current)), name(st, st.link.player));
-    toast(st, format!("Left: {left}, right: {right}"));
-    if !others_hold(st) {
-        toast(st, format!("Connect a controller for {right}"));
+    let mut names = vec![name(st, Some(st.players.current), 0)];
+    names.extend((0..their).map(|k| name(st, ids[k], k)));
+    let where_each = match their {
+        1 => format!("Left: {}, right: {}", names[0], names[1]),
+        _ => format!("Top: {}. Bottom: {}", names[..2].join(", "), names[2..].join(", ")),
+    };
+    toast(st, where_each);
+    let waiting: Vec<String> = (0..their).filter(|&k| st.link.others.get(k).is_none_or(|o| o.held.is_none())).map(|k| names[k + 1].clone()).collect();
+    if !waiting.is_empty() {
+        toast(st, format!("Connect a controller for {}", waiting.join(" and ")));
     }
     st.settings_sub.clear();
     resume_game(st, ui);
@@ -446,8 +497,9 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
     players::count_time(st, false);
     pair.shutdown();
     let state = pair.own_state();
-    let who = name(st, st.link.partner.as_ref().and_then(|(id, _)| *id));
-    st.link.partner = None;
+    let who: Vec<String> = st.link.partners.iter().enumerate().map(|(k, (id, _))| format!("{}'s", name(st, *id, k))).collect();
+    let (who, kept) = (who.join(" and "), if who.len() == 1 { "game is" } else { "games are" });
+    st.link.partners.clear();
     forget_others(st);
     start_game(st, ui, game);
     if let Some(s) = st.session.as_mut() {
@@ -456,7 +508,7 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
             log::error!("after the link: {e}");
         }
         s.take_notices();
-        toast(st, format!("Unplugged: {who}'s game is kept for them"));
+        toast(st, format!("Unplugged: {who} {kept} kept for them"));
     } else {
         quit_to_library(st);
         refresh_library(st, ui, None);
@@ -482,18 +534,20 @@ fn free_for(st: &State, who: usize) -> Vec<Held> {
     choices(st).into_iter().filter(|c| !taken.contains(c)).collect()
 }
 
-/// Give the linked partner something to hold, if they have nothing: not
-/// what the first used last.
+/// Give each linked partner something to hold, if they have nothing: not
+/// what the first used last, nor what another of them has.
 fn hand_out(st: &mut State) {
     let firsts = if st.keyboard_last {
         Some(Held::Keyboard)
     } else {
         st.last_pad.map(Held::Pad)
     };
-    if other(st, 0).held.is_none_or(|h| !choices(st).contains(&h)) {
-        let free = choices(st).into_iter().find(|c| Some(*c) != firsts);
-        other(st, 0).held = free;
-        map(st, 0);
+    for who in 0..st.link.partners.len() {
+        if other(st, who).held.is_none_or(|h| !choices(st).contains(&h)) {
+            let free = free_for(st, who).into_iter().find(|c| Some(*c) != firsts);
+            other(st, who).held = free;
+            map(st, who);
+        }
     }
 }
 
@@ -506,7 +560,7 @@ fn map(st: &mut State, who: usize) {
         other(st, who).mapper = None;
         return;
     };
-    let profile = if is_linked(st) { st.link.partner.as_ref().and_then(|(id, _)| *id) } else { None };
+    let profile = if is_linked(st) { st.link.partners.get(who).and_then(|(id, _)| *id) } else { None };
     let config = config(st, profile);
     let pad: Vec<String> = st
         .pads

@@ -3,6 +3,7 @@
 //!
 //!     cargo run --release -p tessera-loader --example link -- <left> <right> <frames>
 //!         [--press <1|2><button>@<frame>]... [--png <frame>=out.png]...
+//!         [--also <third>] [--also <fourth>]
 //!
 //! `--press 2start@300` holds the right one's Start for 6 frames. Buttons:
 //! up down left right a b start select. `--png` saves the pair's picture.
@@ -28,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [left, right, frames, rest @ ..] = &args[..] else {
         return Err("usage: link <left> <right> <frames> [--press ..] [--png ..]".into());
     };
-    let (mut presses, mut pictures) = (Vec::new(), Vec::new());
+    let (mut presses, mut pictures, mut more) = (Vec::new(), Vec::new(), Vec::new());
     for pair in rest.chunks(2) {
         let [flag, value] = pair else {
             return Err("each option takes a value".into());
@@ -36,9 +37,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match flag.as_str() {
             "--press" => {
                 let (what, at) = value.split_once('@').ok_or("<1|2><button>@<frame>")?;
-                let who = what.starts_with('2') as usize;
+                let who = what[..1].parse::<usize>().map_err(|_| "<1|2><button>@<frame>")?.clamp(1, 4) - 1;
                 presses.push((who, button(&what[1..]), at.parse::<u32>()?));
             }
+            "--also" => more.push(value.as_str()),
             "--png" => {
                 let (at, path) = value.split_once('=').ok_or("<frame>=<file>")?;
                 pictures.push((at.parse::<u32>()?, path));
@@ -47,12 +49,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let (a, b) = (std::fs::read(left)?, std::fs::read(right)?);
-    let mut system = tessera_loader::load_linked([(left, a), (right, b)])?.system;
+    let mut games = vec![(left.as_str(), a), (right.as_str(), b)];
+    for file in more {
+        games.push((file, std::fs::read(file)?));
+    }
+    let mut system = tessera_loader::load_linked(games)?.system;
     let start = std::time::Instant::now();
     let frames: u32 = frames.parse()?;
     let mut sound = Vec::new();
     for f in 0..frames {
-        let mut inputs = [InputState::default(); 2];
+        let mut inputs = [InputState::default(); 4];
         for (who, b, at) in &presses {
             if (*at..at + 6).contains(&f) {
                 inputs[*who].set(*b, true);

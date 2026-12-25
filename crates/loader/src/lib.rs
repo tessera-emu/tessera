@@ -38,6 +38,15 @@ pub enum SystemKind {
 }
 
 impl SystemKind {
+    /// How many of it one link cable joins.
+    pub fn most_linked(self) -> usize {
+        match self {
+            SystemKind::Gba => tessera_gba::link::MOST,
+            kind if kind.links() => 2,
+            _ => 1,
+        }
+    }
+
     /// Whether two of it can be joined by a link cable ([`load_linked`]).
     pub fn links(self) -> bool {
         match self {
@@ -437,16 +446,17 @@ pub fn crc32(data: &[u8]) -> u32 {
     crc32fast::hash(data)
 }
 
-/// Two games on machines joined by a link cable: one system, and each
-/// game's file.
+/// Games on machines joined by a link cable: one system, and each game's
+/// file, the first machine's first.
 pub struct LoadedPair {
     pub system: Box<dyn System>,
     pub kind: SystemKind,
-    pub files: [GameFile; 2],
+    pub files: Vec<GameFile>,
 }
 
-/// [`load`] two games and join their machines with a link cable.
-pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError> {
+/// [`load`] two games or more ([`SystemKind::most_linked`] at most) and
+/// join their machines with a link cable.
+pub fn load_linked(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError> {
     let mut files = Vec::new();
     let mut machines = Vec::new();
     let mut advances = Vec::new();
@@ -461,15 +471,17 @@ pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError>
         }
         files.push(file);
     }
-    let Ok(files) = files.try_into() else { unreachable!("two games") };
-    if advances.len() == 2 {
+    if machines.is_empty() && (2..=tessera_gba::link::MOST).contains(&advances.len()) {
         let system = Box::new(tessera_gba::Linked::new(advances));
         return Ok(LoadedPair { system, kind: SystemKind::Gba, files });
     }
-    // The two cables don't fit each other's machines.
-    let (Some(second), Some(first)) = (machines.pop(), machines.pop()) else {
-        return Err(LoadError::NoLinkCable { system: "A Game Boy and a Game Boy Advance" });
-    };
+    // The two cables don't fit each other's machines, and a Game Boy's
+    // joins two.
+    if !advances.is_empty() || machines.len() != 2 {
+        let system = if advances.is_empty() || machines.is_empty() { "That many" } else { "A Game Boy and a Game Boy Advance" };
+        return Err(LoadError::NoLinkCable { system });
+    }
+    let (Some(second), Some(first)) = (machines.pop(), machines.pop()) else { unreachable!("two games") };
     let system = Box::new(tessera_gb::Linked::new(first, second));
     Ok(LoadedPair { system, kind: SystemKind::GameBoy, files })
 }
@@ -555,6 +567,19 @@ pub fn hardware_renderer(system: &str, device: &tessera_gpu::wgpu::Device, queue
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cable_joins_as_many_as_the_system_allows() {
+        let advance = |n: usize| (0..n).map(|_| ("Race.gba", vec![0u8; 0x200])).collect::<Vec<_>>();
+        for n in 2..=4 {
+            let linked = load_linked(advance(n)).unwrap();
+            assert_eq!((linked.kind, linked.files.len()), (SystemKind::Gba, n));
+            assert!(linked.system.machine(n - 1).is_some() && linked.system.machine(n).is_none());
+        }
+        assert!(matches!(load_linked(advance(5)), Err(LoadError::NoLinkCable { .. })));
+        assert!(matches!(load_linked(advance(1)), Err(LoadError::NoLinkCable { .. })));
+        assert_eq!((SystemKind::Gba.most_linked(), SystemKind::GameBoy.most_linked(), SystemKind::Nes.most_linked()), (4, 2, 1));
+    }
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 

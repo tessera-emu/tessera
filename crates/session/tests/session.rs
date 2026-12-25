@@ -458,14 +458,14 @@ fn a_setting_that_changes_the_machine_ends_a_recording() {
 /// each player of a pair.
 fn pair(dir: &std::path::Path, states: [Option<Vec<u8>>; 2]) -> Session {
     let games = [("Red.gb", button_rom()), ("Blue.gb", button_rom())];
-    let pair = tessera_loader::load_linked(games).unwrap();
+    let pair = tessera_loader::load_linked(games.into()).unwrap();
     let [a, b] = states;
     let seat = |n: &str, state| tessera_session::Seat {
         paths: Paths::new(&dir.join(n), &dir.join(n)),
         config: Config::default(),
         state,
     };
-    Session::linked(pair, [seat("sam", a), seat("robin", b)])
+    Session::linked(pair, vec![seat("sam", a), seat("robin", b)])
 }
 
 fn alone(dir: &std::path::Path, player: &str, game: &str) -> Session {
