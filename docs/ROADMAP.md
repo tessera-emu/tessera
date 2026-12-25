@@ -543,3 +543,15 @@ and the Retroid.
 ## After Phase 6
 
 - [ ] TV home: a "Favorites" row and a "Recently added" row below "Continue playing", with the same cards, the hero following focus (decided 2026-12-13, in place of a shelf per system)
+
+**Speedrun timers** (idea, 2026-12-25; looked up, nothing built or tried)
+
+In this order, each usable without the next. Leaderboards set their own
+rules, and many take runs only from emulators they've approved
+([PS1 rules](https://www.speedrun.com/posts/t0aao), for one), so until
+they approve Tessera this is for practice and personal bests.
+
+- [ ] Control LiveSplit from Tessera, on desktop first: buttons for start, split and reset, and game time counted from emulated frames, so a stutter doesn't cost the runner time. [LiveSplit](https://github.com/LiveSplit/LiveSplit) takes text commands over a named pipe, TCP or a WebSocket. [LiveSplit One](https://github.com/LiveSplit/LiveSplitOne), the web version, connects out to a WebSocket server instead, so Tessera would have to be one
+- [ ] A run mode: rewind, save states, cheats and fast-forward off, with the version and the settings that matter on screen, for a leaderboard's moderators to check
+- [ ] A timer in Tessera itself, for handhelds, where a second app is awkward: splits over or beside the picture, with [livesplit-core](https://github.com/LiveSplit/livesplit-core) (Rust, Apache-2.0 or MIT) for the timing and the split files
+- [ ] Automatic splits: a small file per game saying which memory values start, split and reset, read with `System::read_memory`. It watches memory as RetroAchievements will (Phase 5's "Later"), so build the two on the same part. Someone has to write the rules for each game
