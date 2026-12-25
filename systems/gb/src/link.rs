@@ -333,6 +333,10 @@ mod tests {
         assert_eq!(got(&pair, 0), 0x00);
         // Both waiting for a clock: neither gets anything.
         let mut pair = Linked::new(game(0x80), game(0x80));
+        // The count of bytes received, which nothing has cleared yet.
+        for m in &mut pair.machines {
+            m.mem.write8(0xC002, 0);
+        }
         pair.run_frame(&InputState::default());
         assert_eq!([0, 1].map(|i| pair.machines[i].mem.peek8(0xC002)), [0, 0]);
     }

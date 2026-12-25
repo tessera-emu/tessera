@@ -196,6 +196,22 @@ pub fn hand_off(cart: Option<&Cartridge>) -> (u16, u8, u32) {
     (0xD844 + late as u16, 153, 139 + late)
 }
 
+/// The six packets of the header as the boot ROM builds them at 0xC000,
+/// where they stay: a command byte, the sum of the 14 bytes that follow, and
+/// those bytes of the header from 0x104 on (zeros past 0x14F).
+pub fn header_packets(cart: Option<&Cartridge>) -> [u8; 0x60] {
+    let mut out = [0; 0x60];
+    for (p, packet) in out.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+        packet[0] = 0xF1 + p as u8 * 2;
+        for i in 0..14 {
+            let a = 0x104 + (p * 14 + i) as u16;
+            packet[2 + i] = if a < 0x150 { cart.map_or(0xFF, |c| c.read(a)) } else { 0 };
+            packet[1] = packet[1].wrapping_add(packet[2 + i]);
+        }
+    }
+    out
+}
+
 /// The number of set bits (modulo 8) with which the boot ROM ends earliest.
 const HAND_OFF_ONES: u32 = 4;
 

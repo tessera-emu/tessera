@@ -426,6 +426,10 @@ impl Cpu {
     /// cancel it, and the CPU jumps to 0x0000 instead (Mooneye's `ie_push`).
     fn dispatch(&mut self, bus: &mut impl Bus) {
         self.ime = false;
+        // An EI that ran with interrupts already on changed nothing: it must
+        // not turn them back on inside the handler (a game that runs EI
+        // twice in a row, as Batman does, would be interrupted there).
+        self.ei_pending = false;
         self.cycle(bus);
         bus.idu(self.regs.sp);
         self.cycle(bus);
@@ -906,6 +910,22 @@ mod tests {
         assert!(!cpu.ime);
         assert_eq!(mem.0[REG_IF as usize] & irq::TIMER, 0);
         assert_eq!(cpu.pop(&mut mem), 0x102);
+    }
+
+    /// EI twice, with two interrupts waiting: the second EI must not turn
+    /// interrupts back on inside the first handler.
+    #[test]
+    fn a_second_ei_does_not_reach_into_the_handler() {
+        let mut mem = Mem::with_program(0x100, &[0xFB, 0xFB, 0x00]);
+        mem.0[REG_IE as usize] = irq::VBLANK | irq::TIMER;
+        mem.0[REG_IF as usize] = irq::VBLANK | irq::TIMER;
+        let mut cpu = Cpu::new();
+        run(&mut cpu, &mut mem, 3); // EI, EI, dispatch
+        assert_eq!(cpu.regs.pc, 0x0040);
+        // The handler's first instructions run; the timer waits.
+        run(&mut cpu, &mut mem, 2);
+        assert_eq!(cpu.regs.pc, 0x0042);
+        assert!(!cpu.ime);
     }
 
     #[test]
