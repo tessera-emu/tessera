@@ -44,8 +44,7 @@ impl SystemKind {
             SystemKind::GameBoy => true,
             SystemKind::PlayStation => false,
             SystemKind::Nes => false,
-            // It has one, which the core doesn't yet.
-            SystemKind::Gba => false,
+            SystemKind::Gba => true,
         }
     }
 
@@ -450,21 +449,28 @@ pub struct LoadedPair {
 pub fn load_linked(games: [(&str, Vec<u8>); 2]) -> Result<LoadedPair, LoadError> {
     let mut files = Vec::new();
     let mut machines = Vec::new();
+    let mut advances = Vec::new();
     for (name, data) in games {
         let file = unpack(name, data)?;
         match SystemKind::from_file_name(&file.name) {
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
+            Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
             Some(kind @ SystemKind::Nes) => return Err(LoadError::NoLinkCable { system: kind.label() }),
-            // It has a link cable, which the core doesn't yet.
-            Some(kind @ SystemKind::Gba) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
     }
-    let (second, first) = (machines.pop(), machines.pop());
-    let system = Box::new(tessera_gb::Linked::new(first.expect("two games"), second.expect("two games")));
     let Ok(files) = files.try_into() else { unreachable!("two games") };
+    if advances.len() == 2 {
+        let system = Box::new(tessera_gba::Linked::new(advances));
+        return Ok(LoadedPair { system, kind: SystemKind::Gba, files });
+    }
+    // The two cables don't fit each other's machines.
+    let (Some(second), Some(first)) = (machines.pop(), machines.pop()) else {
+        return Err(LoadError::NoLinkCable { system: "A Game Boy and a Game Boy Advance" });
+    };
+    let system = Box::new(tessera_gb::Linked::new(first, second));
     Ok(LoadedPair { system, kind: SystemKind::GameBoy, files })
 }
 

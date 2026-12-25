@@ -324,13 +324,29 @@ was started by its file.
 
 ### 7. Link cable
 
-- [ ] Multi-Player and Normal modes between two machines, taking turns so
-  neither runs ahead of the other by more than the cable allows, as the Game
-  Boy's pair does
-- [ ] Three and four machines, tiled, each with its own player and save
+- [x] The serial port's Multi-Player and Normal modes (2026-12-24,
+  `systems/gba/src/serial.rs`, its registers and timing from mGBA's), and
+  two to four machines joined (`systems/gba/src/link.rs`): they take
+  turns an instruction at a time, the one furthest behind first, as the
+  Game Boy's pair does. Two pictures go side by side, three or four in a
+  grid. Two copies of *Mario Kart: Super Circuit* find each other over
+  Multi-Pak Link and reach the two-player character select, one as
+  player 1 and one as player 2
+  - A machine with no cable now finishes the transfers it starts, hearing
+    itself and a high line, where before the port only kept what was
+    written. Eight games compared before and after are the same
+  - Normal mode sends one way down the cable, as the real cable does and
+    as mGBA has it. No game has been tried in it
+  - A save state made before this isn't read (states are at version 6)
+- [ ] A race played to its end, a Pokémon trade with both saves keeping
+  it, and a game of each kind in [Features](#features)
+- [ ] Three and four machines in the app. The core joins them; the loader
+  and the app's Link cable page still take two games
 - [ ] Single-cartridge play through the BIOS's multiboot
-- [ ] In the app: picking the games and players, which today is for two
-  machines only
+- [ ] In the app: the pause menu's Link cable page now takes a second
+  Game Boy Advance game, as it does a Game Boy one (the loader joins the
+  two). Not tried there yet; picking three or four games and players is
+  still to make
 
 **Done when:** the link games in [Features](#features) play with every
 number of players they allow, and a Pokémon trade completes and both saves

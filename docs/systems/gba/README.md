@@ -39,6 +39,9 @@ with or without the handheld's BIOS; the core follows
 - Cartridge hardware: the clock (it tells this computer's time), the
   light sensor with a setting for how sunny it is, rumble, and the tilt
   sensor and gyroscope on a stick.
+- The link cable: two games on one device, their pictures side by side,
+  from the pause menu's Link cable page, as the Game Boy's. The core
+  joins up to four.
 - With no BIOS file, the BIOS's calls are answered by the core
   (`systems/gba/src/bios.rs`): written from what GBATEK says each call
   gives, with none of Nintendo's code. A few games need the real one:
@@ -46,7 +49,8 @@ with or without the handheld's BIOS; the core follows
 
 ## Gaps
 
-The link cable, and the video cartridges' mapper.
+More than two machines on the link cable in the app, single-cartridge
+play, the Wireless Adapter, and the video cartridges' mapper.
 [The plan](plan.md) has them in order, with the games that don't start
 and what the tests still fail.
 

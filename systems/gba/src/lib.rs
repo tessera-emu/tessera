@@ -16,16 +16,20 @@ mod bios;
 pub mod cheats;
 pub mod hardware;
 mod header;
+pub mod link;
 pub mod ppu;
 pub mod retroarch;
 pub mod save;
 pub use bus::Bus;
+pub use link::Linked;
 pub use header::Header;
 pub use save::Save;
 
 /// The handheld's clock, 2^24 Hz, over the 280,896 cycles of a frame: 228
 /// lines of 1,232.
 pub const FRAME_RATE: f64 = 16_777_216.0 / 280_896.0;
+/// Clocks in a frame.
+pub const CYCLES_PER_FRAME: u64 = 280_896;
 
 const BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
@@ -147,6 +151,8 @@ pub struct Gba {
     sun: u8,
     time: Option<i64>,
     rumble: f32,
+    /// When the last picture ended.
+    drawn_at: u64,
 }
 
 /// The memory a cheat's steps see: the RAMs, video memory, the cartridge
@@ -194,7 +200,7 @@ impl cheats::Memory for CheatMemory<'_> {
 }
 
 const STATE_TAG: [u8; 4] = *b"GBA ";
-const STATE_VERSION: u16 = 5;
+const STATE_VERSION: u16 = 6;
 
 const SWI_VECTOR: u32 = 0x08;
 
@@ -294,6 +300,7 @@ impl Gba {
             sun: 5,
             time: None,
             rumble: 0.0,
+            drawn_at: 0,
         };
         gba.bus.save = save;
         gba.power_on();
@@ -316,11 +323,15 @@ impl Gba {
         let bios = self.bus.bios.clone();
         // The save outlasts the power switch.
         let save = std::mem::replace(&mut self.bus.save, Save::new(save::Kind::None));
+        // And the cable stays in.
+        let serial = self.bus.serial;
         self.bus = Bus::new(rom);
+        (self.bus.serial.id, self.bus.serial.machines, self.bus.serial.changed) = (serial.id, serial.machines, true);
         self.bus.bios = bios;
         self.bus.save = save;
         self.cpu = Cpu::new();
         self.frames = 0;
+        self.drawn_at = 0;
         self.previous.clear();
         if self.has_bios && self.intro {
             self.cpu.reset(&mut self.bus);
@@ -441,7 +452,43 @@ impl Gba {
         self.cpu.load(r)?;
         self.frames = r.u64()?;
         self.previous.clear();
-        self.bus.load(r)
+        self.bus.load(r)?;
+        self.drawn_at = self.bus.now;
+        Ok(())
+    }
+}
+
+impl Gba {
+    /// A frame starts: what the player holds, and what the cartridge's
+    /// own hardware is given.
+    pub(crate) fn begin_frame(&mut self, input: &InputState) {
+        self.bus.set_keys(Self::keys(input));
+        // A cartridge's sensors follow the right stick, or the left one
+        // while the right is centered, as the Game Boy's do.
+        let hardware = &mut self.bus.hardware;
+        hardware.lean = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
+        hardware.sun = self.sun;
+        hardware.time = self.time;
+        self.bus.frame_done = false;
+        if self.frames == 0 {
+            // The first picture starts wherever the startup left off.
+            self.drawn_at = self.bus.now;
+        }
+    }
+
+    /// The picture's last line is drawn: what happens between pictures.
+    pub(crate) fn end_frame(&mut self) {
+        self.bus.frame_done = false;
+        self.frames += 1;
+        // The first picture after the power comes on is a short one.
+        let length = self.bus.now.saturating_sub(self.drawn_at).clamp(1, CYCLES_PER_FRAME);
+        self.drawn_at = self.bus.now;
+        self.rumble = self.bus.hardware.rumble(self.bus.now, length);
+        // Frames end as the blank starts, when a cheat device writes.
+        for cheat in &self.cheats {
+            cheat.run(&mut CheatMemory(&mut self.bus));
+        }
+        self.present();
     }
 }
 
@@ -452,25 +499,11 @@ impl System for Gba {
 
     /// Runs until the picture's last line is drawn.
     fn run_frame(&mut self, input: &InputState) {
-        self.bus.set_keys(Self::keys(input));
-        // A cartridge's sensors follow the right stick, or the left one
-        // while the right is centered, as the Game Boy's do.
-        let hardware = &mut self.bus.hardware;
-        hardware.lean = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
-        hardware.sun = self.sun;
-        hardware.time = self.time;
-        self.bus.frame_done = false;
-        let start = self.bus.now;
+        self.begin_frame(input);
         while !self.bus.frame_done {
             self.step();
         }
-        self.frames += 1;
-        self.rumble = self.bus.hardware.rumble(self.bus.now, (self.bus.now - start).max(1));
-        // Frames end as the blank starts, when a cheat device writes.
-        for cheat in &self.cheats {
-            cheat.run(&mut CheatMemory(&mut self.bus));
-        }
-        self.present();
+        self.end_frame();
     }
 
     fn cheat_formats(&self) -> &'static [CheatFormat] {

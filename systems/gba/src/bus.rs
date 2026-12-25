@@ -22,6 +22,10 @@ use tessera_cpu::arm7tdmi::{Access, ArmBus};
 
 use crate::apu::Apu;
 use crate::hardware::{self, Hardware};
+
+#[path = "serial.rs"]
+pub mod serial;
+use serial::Serial;
 use crate::ppu::{HEIGHT, Memory, Ppu};
 use crate::save::{Kind, Save};
 
@@ -61,6 +65,8 @@ enum Event {
     TimerControl(u8, u16),
     TimerReload(u8, u16),
     DmaStart(u8),
+    /// A serial transfer ends.
+    Serial,
 }
 
 impl Event {
@@ -78,6 +84,7 @@ impl Event {
             Event::TimerControl(i, v) => (9, i, v),
             Event::TimerReload(i, v) => (10, i, v),
             Event::DmaStart(i) => (11, i, 0),
+            Event::Serial => (12, 0, 0),
         }
     }
 
@@ -94,6 +101,7 @@ impl Event {
             8 => Event::IrqLine(a != 0),
             9 => Event::TimerControl(a & 3, b),
             10 => Event::TimerReload(a & 3, b),
+            12 => Event::Serial,
             _ => Event::DmaStart(a & 3),
         }
     }
@@ -158,6 +166,7 @@ pub struct Bus {
     pub rom: Vec<u8>,
     pub save: Save,
     pub hardware: Hardware,
+    pub serial: Serial,
     /// The registers as last written, a byte each.
     io: Box<[u8; 0x400]>,
 
@@ -228,6 +237,7 @@ impl Bus {
             ewram: Box::new([0; 0x40000]),
             iwram: Box::new([0; 0x8000]),
             hardware: Hardware::new(hardware::detect(&rom)),
+            serial: Serial::new(),
             rom,
             save: Save::new(Kind::None),
             io: Box::new([0; 0x400]),
@@ -448,6 +458,7 @@ impl Bus {
             Event::IrqLine(on) => self.cpu_line = on,
             Event::TimerControl(i, value) => self.timer_control(i as usize, value, at),
             Event::TimerReload(i, value) => self.timers[i as usize].reload = value,
+            Event::Serial => self.serial_done(at),
             Event::DmaStart(i) => {
                 let d = &mut self.dma[i as usize];
                 d.waiting = d.control & 0x8000 != 0;
@@ -1029,7 +1040,9 @@ impl Bus {
             0x052 => self.ppu.bldalpha,
             // Sound: `byte` asks it. Above its last register nothing answers.
             0x060..=0x08A | 0x090..=0x09E => 0,
-            // The serial port: what was written, until it exists.
+            // The serial port: its two control registers, and the rest
+            // as written or received.
+            0x128 | 0x134 => self.serial_read(reg),
             0x120..=0x12E | 0x134..=0x15A => self.stored(reg),
             0x0B8 | 0x0C4 | 0x0D0 | 0x0DC => 0,
             0x0BA | 0x0C6 | 0x0D2 | 0x0DE => self.dma[(reg as usize - 0xBA) / 12].control,
@@ -1050,6 +1063,9 @@ impl Bus {
     /// A write to a register: `value` holds the bytes `mask` covers.
     fn io_write(&mut self, reg: u32, value: u16, mask: u16) {
         let whole = self.stored(reg) & !mask | value & mask;
+        if matches!(reg, 0x128 | 0x134) {
+            return self.serial_write(reg, whole);
+        }
         self.io[reg as usize..reg as usize + 2].copy_from_slice(&whole.to_le_bytes());
         // What's drawn so far was drawn with the old value.
         if reg < 0x56 {
@@ -1228,6 +1244,7 @@ impl Bus {
             w.u32(v);
         }
         self.hardware.save(w);
+        self.save_serial(w);
     }
 
     pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -1298,7 +1315,7 @@ impl Bus {
         }
         self.hardware.load(r, self.now)?;
         self.hardware.show(&mut self.rom);
-        Ok(())
+        self.load_serial(r)
     }
 }
 
