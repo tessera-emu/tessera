@@ -110,6 +110,8 @@ pub struct Link {
     /// fewer), and for each player past the first who they are (`None`: no
     /// profile) and their game, if it isn't the same as the first's.
     count: usize,
+    /// No cable: a Wireless Adapter on each machine.
+    wireless: bool,
     players: [Option<u32>; MOST_OTHERS],
     games: [Option<Game>; MOST_OTHERS],
     /// Which of them the list of games is for, and what was looked for on it.
@@ -126,6 +128,7 @@ pub struct Link {
 /// A row of the Link cable page.
 #[derive(Clone, Copy, PartialEq)]
 enum Row {
+    By,
     Count,
     Who(usize),
     Game(usize),
@@ -137,6 +140,16 @@ fn most(st: &State) -> usize {
     linkable(st).map_or(2, SystemKind::most_linked)
 }
 
+/// Whether the game's system has a Wireless Adapter to link with.
+fn has_wireless(st: &State) -> bool {
+    linkable(st).is_some_and(SystemKind::has_wireless)
+}
+
+/// Whether the page is set to link with it.
+fn wireless(st: &State) -> bool {
+    st.link.wireless && has_wireless(st)
+}
+
 /// How many machines the page is set to join.
 fn count(st: &State) -> usize {
     st.link.count.clamp(2, most(st))
@@ -146,6 +159,9 @@ fn count(st: &State) -> usize {
 /// player and their game; and Connect.
 fn page(st: &State) -> Vec<Row> {
     let mut rows = Vec::new();
+    if has_wireless(st) {
+        rows.push(Row::By);
+    }
     if most(st) > 2 {
         rows.push(Row::Count);
     }
@@ -299,6 +315,7 @@ pub fn rows(st: &State) -> (Vec<Value>, String) {
     let rows = page
         .iter()
         .map(|row| match *row {
+            Row::By => step("Linked by", if wireless(st) { "Wireless Adapter" } else { "Link cable" }),
             Row::Count => step("Players", &count(st).to_string()),
             Row::Who(k) => step(&format!("{} player", PLACES[k]), &who(k)),
             Row::Game(k) => skin::setting_row("Their game", st.link.games[k].as_ref().map_or("The same game", |g| g.title.as_str()), false),
@@ -306,14 +323,18 @@ pub fn rows(st: &State) -> (Vec<Value>, String) {
         })
         .collect();
     let help = match page.get(st.settings_item).copied().unwrap_or(Row::Connect) {
-        Row::Count => "How many machines the cable joins, each with its own game and player.".into(),
+        Row::By if wireless(st) => "For games that link with the Wireless Adapter. Each machine has one, and needs its own cartridge.".into(),
+        Row::By => "The cable most games link with. A few link with the Wireless Adapter instead, or with either.".into(),
+        Row::Count => "How many machines are joined, each with its own game and player.".into(),
         Row::Who(k) if st.link.players[k].is_none() => {
             "Anyone can join. Their save is kept for the next one without a profile. For their own, pick a player, or add one in Settings › Players.".into()
         }
         Row::Who(k) => format!("{} plays with their own save, from where they left off.", who(k)),
         Row::Game(_) => "The same game, or another that links with it.".into(),
-        Row::Connect if count(st) == 2 => "Puts both games side by side, joined by a link cable. Yours goes on from here.".into(),
-        Row::Connect => "Puts the games on one screen, joined by a link cable. Yours goes on from here.".into(),
+        Row::Connect => {
+            let (which, by) = (if count(st) == 2 { "both games side by side" } else { "the games on one screen" }, if wireless(st) { "with a Wireless Adapter each" } else { "joined by a link cable" });
+            format!("Puts {which}, {by}. Yours goes on from here.")
+        }
     };
     (rows, help)
 }
@@ -372,7 +393,9 @@ fn games(st: &State) -> Vec<Entry> {
 /// Whether the game's system can send it down the cable to machines with
 /// no cartridge.
 fn shares(st: &State) -> bool {
-    linkable(st).is_some_and(SystemKind::shares_a_cartridge)
+    // Not without a cable: what an adapter sends a machine with no
+    // cartridge is a program of the adapter's own.
+    linkable(st).is_some_and(SystemKind::shares_a_cartridge) && !wireless(st)
 }
 
 /// How many rows come before the games listed.
@@ -427,6 +450,15 @@ pub fn pick(st: &mut State, ui: &ComponentInstance, i: usize, forward: bool) {
         return;
     }
     match page(st).get(i).copied().unwrap_or(Row::Connect) {
+        Row::By => {
+            st.link.wireless = !st.link.wireless;
+            // Each machine needs a cartridge of its own for it.
+            for game in &mut st.link.games {
+                if game.as_ref().is_some_and(|g| matches!(g.from, GameFrom::Nothing)) {
+                    *game = None;
+                }
+            }
+        }
         Row::Count => {
             let (now, most) = (count(st), most(st));
             st.link.count = if forward { if now == most { 2 } else { now + 1 } } else if now == 2 { most } else { now - 1 };
@@ -477,7 +509,7 @@ fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
     for g in &all {
         data.push((g.name.as_str(), g.from.read(st)?));
     }
-    let pair = tessera_loader::load_linked(data)?;
+    let pair = if wireless(st) { tessera_loader::load_wireless(data)? } else { tessera_loader::load_linked(data)? };
 
     let ids: Vec<Option<u32>> = st.link.players[..their].to_vec();
     players::count_time(st, false);

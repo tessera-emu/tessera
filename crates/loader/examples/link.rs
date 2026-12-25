@@ -4,6 +4,7 @@
 //!     cargo run --release -p tessera-loader --example link -- <left> <right> <frames>
 //!         [--press <1|2><button>@<frame>]... [--png <frame>=out.png]...
 //!         [--also <third>] [--also <fourth>] [--bios <file>]
+//!         [--wireless on]
 //!
 //! `none` for a game past the first is a machine with no cartridge, to be
 //! sent the first's (a Game Boy Advance's). `--bios` gives every machine
@@ -33,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [left, right, frames, rest @ ..] = &args[..] else {
         return Err("usage: link <left> <right> <frames> [--press ..] [--png ..]".into());
     };
-    let (mut presses, mut pictures, mut more, mut bios) = (Vec::new(), Vec::new(), Vec::new(), None);
+    let (mut presses, mut pictures, mut more, mut bios, mut wireless) = (Vec::new(), Vec::new(), Vec::new(), None, false);
     for pair in rest.chunks(2) {
         let [flag, value] = pair else {
             return Err("each option takes a value".into());
@@ -46,6 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--also" => more.push(value.as_str()),
             "--bios" => bios = Some(std::fs::read(value)?),
+            "--wireless" => wireless = value == "on",
             "--png" => {
                 let (at, path) = value.split_once('=').ok_or("<frame>=<file>")?;
                 pictures.push((at.parse::<u32>()?, path));
@@ -62,7 +64,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             games.push((file, std::fs::read(file)?));
         }
     }
-    let mut system = tessera_loader::load_linked(games)?.system;
+    let joined = if wireless { tessera_loader::load_wireless(games) } else { tessera_loader::load_linked(games) };
+    let mut system = joined?.system;
     for i in 0..4 {
         if let (Some(data), Some(machine)) = (&bios, system.machine_mut(i)) {
             machine.load_bios("bios", data)?;

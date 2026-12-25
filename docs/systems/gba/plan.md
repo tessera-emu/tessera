@@ -380,7 +380,31 @@ keep it.
 
 ### 8. Wireless Adapter
 
-- [ ] The adapter's protocol, between the same tiled machines
+- [x] The adapter's protocol, between the same tiled machines
+  (2026-12-24; `systems/gba/src/wireless.rs`, and the air between
+  adapters in `link.rs`). The Link cable page has a "Linked by" row:
+  Link cable or Wireless Adapter, two to four machines either way.
+  Written from the Wireless Adapter notes in *gba-link-connection* and
+  GBATEK's pages, with no code of either. What's there: the login, the
+  commands games send (rooms hosted, found, joined and left; data to and
+  from a room; the waits where the adapter has the clock, and their
+  timeout), and all of it in save states
+  - A save state made before this isn't read (states are at version 8)
+- [x] *Digimon Racing*'s Wireless Multiplayer, start to finish: one
+  machine hosts a race, the others find it by name and join, each picks
+  a racer (one taken shows as taken on the others), and two machines and
+  three race on the same track with the same clock
+- [ ] FireRed with LeafGreen: a trade, and the Union Room. Both need a
+  save that has the Pokédex, and there was none to try with. The games
+  find the adapter as they start
+- [ ] What it leaves out: a machine with no cartridge can't download a
+  game over the air (what the adapter sends it first is a program of the
+  adapter's own, which is Nintendo's); everyone hears everyone perfectly,
+  so nothing is ever lost or out of range; and the commands no account
+  explains (0x31 to 0x35, 0x38, 0x39) are acknowledged and do nothing
+- [ ] *bit Generations: Boundish* goes back to its title when Start is
+  pressed, with or without an adapter: something in the core, found
+  while looking for games to try
 
 **Done when:** FireRed and LeafGreen trade without a cable and meet in the
 Union Room.

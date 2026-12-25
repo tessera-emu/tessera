@@ -44,6 +44,11 @@ impl SystemKind {
         self == SystemKind::Gba
     }
 
+    /// Whether its games can link with no cable ([`load_wireless`]).
+    pub fn has_wireless(self) -> bool {
+        self == SystemKind::Gba
+    }
+
     /// How many of it one link cable joins.
     pub fn most_linked(self) -> usize {
         match self {
@@ -468,6 +473,16 @@ pub const NO_CARTRIDGE: &str = "No cartridge.gba";
 /// [`load`] two games or more ([`SystemKind::most_linked`] at most) and
 /// join their machines with a link cable.
 pub fn load_linked(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError> {
+    load_joined(games, false)
+}
+
+/// As [`load_linked`], with no cable: each machine has a Wireless
+/// Adapter, for a system that has one ([`SystemKind::has_wireless`]).
+pub fn load_wireless(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError> {
+    load_joined(games, true)
+}
+
+fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair, LoadError> {
     if games.first().is_some_and(|g| g.1.is_empty()) {
         return Err(LoadError::UnknownFormat { name: games[0].0.to_string() });
     }
@@ -486,8 +501,8 @@ pub fn load_linked(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError>
         files.push(file);
     }
     if machines.is_empty() && (2..=tessera_gba::link::MOST).contains(&advances.len()) {
-        let system = Box::new(tessera_gba::Linked::new(advances));
-        return Ok(LoadedPair { system, kind: SystemKind::Gba, files });
+        let joined = if wireless { tessera_gba::Linked::wireless(advances) } else { tessera_gba::Linked::new(advances) };
+        return Ok(LoadedPair { system: Box::new(joined), kind: SystemKind::Gba, files });
     }
     // The two cables don't fit each other's machines, and a Game Boy's
     // joins two.
@@ -597,6 +612,9 @@ mod tests {
         assert!(load_linked(vec![(NO_CARTRIDGE, Vec::new()), ("Race.gba", vec![0u8; 0x200])]).is_err());
         assert!(SystemKind::Gba.shares_a_cartridge() && !SystemKind::GameBoy.shares_a_cartridge());
         assert!(matches!(load_linked(advance(1)), Err(LoadError::NoLinkCable { .. })));
+        // With no cable: as many, for the system that has an adapter.
+        assert_eq!(load_wireless(advance(4)).unwrap().files.len(), 4);
+        assert!(SystemKind::Gba.has_wireless() && !SystemKind::GameBoy.has_wireless());
         assert_eq!((SystemKind::Gba.most_linked(), SystemKind::GameBoy.most_linked(), SystemKind::Nes.most_linked()), (4, 2, 1));
     }
     use std::io::Write;

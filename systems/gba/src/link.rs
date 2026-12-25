@@ -18,6 +18,7 @@ use tessera_core::{
 };
 
 use crate::bus::serial::Mode;
+use crate::bus::wireless::{Adapter, Room};
 use crate::{CYCLES_PER_FRAME, Gba, ppu};
 
 const STATE_TAG: [u8; 4] = *b"GALK";
@@ -31,6 +32,9 @@ const HEIGHT: usize = ppu::HEIGHT;
 
 pub struct Linked {
     machines: Vec<Gba>,
+    /// No cable: each has a Wireless Adapter, and this is the air
+    /// between them.
+    wireless: bool,
     /// Clocks each ran past the end of the last frame.
     over: Vec<u64>,
     frame: Framebuffer,
@@ -49,12 +53,94 @@ impl Linked {
         let (across, down) = if count == 2 { (2, 1) } else { (2, 2) };
         let mut frame = Framebuffer::new((WIDTH * across) as u32, (HEIGHT * down) as u32);
         frame.pixels.as_chunks_mut::<4>().0.fill([0, 0, 0, 0xFF]);
-        let mut linked = Self { over: vec![0; count], machines, frame, unheard: Vec::new() };
+        let mut linked = Self { over: vec![0; count], machines, wireless: false, frame, unheard: Vec::new() };
         linked.plug_in();
         for i in 0..count {
             linked.draw(i);
         }
         linked
+    }
+
+    /// Two to four machines with a Wireless Adapter each and no cable,
+    /// in reach of each other.
+    pub fn wireless(machines: Vec<Gba>) -> Self {
+        let mut linked = Self::new(machines);
+        linked.wireless = true;
+        linked.plug_in();
+        linked
+    }
+
+    /// What one adapter gives the air goes to the others: the rooms being
+    /// hosted to those looking, a place in a room to one that asks, and
+    /// what's sent to those it's for.
+    fn air(&mut self) {
+        let mut adapters: Vec<&mut Adapter> = self.machines.iter_mut().filter_map(|m| m.bus.adapter.as_mut()).collect();
+        let mut wake = vec![false; adapters.len()];
+        let rooms: Vec<Room> = adapters.iter().filter(|a| a.open()).map(|a| Room { id: a.id, slot: a.next_place(), says: a.says }).collect();
+        for i in 0..adapters.len() {
+            adapters[i].dirty = false;
+            if adapters[i].searching() {
+                let own = adapters[i].id;
+                adapters[i].rooms = rooms.iter().copied().filter(|r| r.id != own).collect();
+            }
+            // Into a room, at its next place.
+            if adapters[i].connecting() {
+                let (wants, id) = (adapters[i].wants, adapters[i].id);
+                let host = (0..adapters.len()).find(|&h| h != i && adapters[h].open() && adapters[h].id == wants && adapters[h].next_place() != 0xFF);
+                if let Some(h) = host {
+                    let place = adapters[h].next_place();
+                    adapters[h].clients[place as usize] = id;
+                    let a = &mut adapters[i];
+                    (a.host, a.slot, a.joined) = (wants, place, true);
+                }
+            }
+        }
+        for h in 0..adapters.len() {
+            if !adapters[h].hosting() {
+                continue;
+            }
+            // Whoever left a room isn't in it.
+            let (room, clients) = (adapters[h].id, adapters[h].clients);
+            for (place, id) in clients.into_iter().enumerate().filter(|(_, id)| *id != 0) {
+                let there = adapters.iter().any(|a| a.joined && a.id == id && a.host == room && a.slot as usize == place);
+                if !there {
+                    adapters[h].clients[place] = 0;
+                    adapters[h].from[place].clear();
+                }
+            }
+            // The host's packet goes to each, and each one's comes back.
+            if adapters[h].sent {
+                let packet = adapters[h].sending.clone();
+                for c in 0..adapters.len() {
+                    let a = &mut adapters[c];
+                    if c == h || !a.joined || a.host != room {
+                        continue;
+                    }
+                    a.from_host = packet.clone();
+                    a.came();
+                    let (place, back) = (a.slot as usize, std::mem::take(&mut a.sending));
+                    if !back.is_empty() {
+                        adapters[h].from[place] = back;
+                    }
+                    wake[c] = true;
+                }
+                adapters[h].went();
+                wake[h] = true;
+            }
+        }
+        // And whoever's room is gone is in none.
+        for c in 0..adapters.len() {
+            if adapters[c].joined {
+                let (room, place, id) = (adapters[c].host, adapters[c].slot as usize, adapters[c].id);
+                if !adapters.iter().any(|a| a.hosting() && a.id == room && a.clients[place] == id) {
+                    adapters[c].dropped();
+                    wake[c] = true;
+                }
+            }
+        }
+        for (m, _) in self.machines.iter_mut().zip(wake).filter(|(_, w)| *w) {
+            m.bus.adapter_wake();
+        }
     }
 
     pub fn machines(&self) -> usize {
@@ -65,8 +151,20 @@ impl Linked {
     fn plug_in(&mut self) {
         let count = self.machines.len() as u8;
         for (i, m) in self.machines.iter_mut().enumerate() {
+            if self.wireless {
+                // No cable: each is by itself on its port, with an adapter.
+                (m.bus.serial.id, m.bus.serial.machines, m.bus.serial.started) = (0, 1, None);
+                if m.bus.adapter.is_none() {
+                    m.bus.adapter = Some(Adapter::new(i as u16 + 1));
+                }
+                continue;
+            }
+            m.bus.adapter = None;
             m.bus.serial.id = i as u8;
             m.bus.serial.machines = count;
+        }
+        if self.wireless {
+            return self.air();
         }
         self.look();
     }
@@ -191,6 +289,12 @@ impl System for Linked {
             if m.bus.frame_done {
                 m.end_frame();
                 self.draw(i);
+            }
+            if self.wireless {
+                if self.machines[i].bus.adapter.as_ref().is_some_and(|a| a.dirty) {
+                    self.air();
+                }
+                continue;
             }
             if let Some(since) = self.machines[i].bus.serial.started.take() {
                 self.carry(i, since, &end);
@@ -633,5 +737,243 @@ mod tests {
         // The cable survives a reset.
         l.reset();
         assert_eq!(l.machines[2].bus.serial.id, 2);
+    }
+
+    // ---- With no cable ----
+
+    const NOTHING: u32 = 0x8000_0000;
+
+    /// Idle machines with a Wireless Adapter each.
+    fn wireless(count: usize) -> Linked {
+        let rom: Vec<u8> = 0xEAFF_FFFEu32.to_le_bytes().into_iter().chain([0; 0x1FC]).collect();
+        let mut l = Linked::wireless((0..count).map(|_| Gba::new(rom.clone())).collect());
+        for i in 0..count {
+            write(&mut l, i, RCNT, 0);
+            write(&mut l, i, SIOCNT, 0x5003);
+        }
+        l
+    }
+
+    /// Start a transfer of `word` on machine `i`, and what comes back if
+    /// it ends within `patience` clocks.
+    fn transfer(l: &mut Linked, i: usize, word: u32, control: u16, patience: u64) -> Option<u32> {
+        let bus = &mut l.machines[i].bus;
+        bus.write16(MULTI, word as u16, Access::N);
+        bus.write16(MULTI + 2, (word >> 16) as u16, Access::N);
+        bus.write16(SIOCNT, control, Access::N);
+        let until = l.machines[i].bus.now + patience;
+        loop {
+            if l.machines.iter().any(|m| m.bus.adapter.as_ref().is_some_and(|a| a.dirty)) {
+                l.air();
+            }
+            if read(l, i, SIOCNT) & 0x80 == 0 {
+                break;
+            }
+            if l.machines[i].bus.now > until {
+                return None;
+            }
+            l.machines[i].step();
+        }
+        Some(read(l, i, MULTI) as u32 | (read(l, i, MULTI + 2) as u32) << 16)
+    }
+
+    /// A word sent with the game's clock.
+    fn word(l: &mut Linked, i: usize, word: u32) -> u32 {
+        transfer(l, i, word, 0x5083, 10_000).unwrap()
+    }
+
+    /// The game's side of the login: "NINTENDO" a piece at a time, each
+    /// with the other end's last piece inverted.
+    fn login(l: &mut Linked, i: usize) -> u32 {
+        const KEY: [u16; 5] = [0x494E, 0x544E, 0x4E45, 0x4F44, 0x8001];
+        write(l, i, RCNT, 0x80A2);
+        write(l, i, RCNT, 0x80A0);
+        write(l, i, RCNT, 0);
+        write(l, i, SIOCNT, 0x5003);
+        let (mut at, mut theirs) = (0, 0u16);
+        for _ in 0..20 {
+            let back = word(l, i, KEY[at] as u32 | (!theirs as u32) << 16);
+            theirs = (back >> 16) as u16;
+            if theirs == KEY[at] && back as u16 == !KEY[at] {
+                if at == KEY.len() - 1 {
+                    return back >> 16;
+                }
+                at += 1;
+            }
+        }
+        panic!("the adapter never finished the login");
+    }
+
+    /// A command, and the words of its answer.
+    fn command(l: &mut Linked, i: usize, command: u8, words: &[u32]) -> Vec<u32> {
+        word(l, i, 0x9966_0000 | (words.len() as u32) << 8 | command as u32);
+        for w in words {
+            assert_eq!(word(l, i, *w), NOTHING);
+        }
+        let ack = word(l, i, NOTHING);
+        assert_eq!(ack & 0xFFFF_00FF, 0x9966_0080 + command as u32, "command {command:02X} was answered {ack:08X}");
+        (0..ack >> 8 & 0xFF).map(|_| word(l, i, NOTHING)).collect()
+    }
+
+    /// With the adapter's clock: what it tells the game within `patience`
+    /// clocks, acknowledged.
+    fn told(l: &mut Linked, i: usize, patience: u64) -> Option<Vec<u32>> {
+        let head = transfer(l, i, NOTHING, 0x5082, patience)?;
+        let mut all = vec![head];
+        for _ in 0..head >> 8 & 0xFF {
+            all.push(transfer(l, i, NOTHING, 0x5082, 10_000)?);
+        }
+        transfer(l, i, 0x9966_0080 + (head & 0xFF), 0x5082, 10_000)?;
+        write(l, i, SIOCNT, 0x5003);
+        Some(all)
+    }
+
+    /// Machine 0 hosts a room that the others join, in order.
+    fn room(count: usize) -> Linked {
+        let mut l = wireless(count);
+        for i in 0..count {
+            assert_eq!(login(&mut l, i), 0x8001);
+            command(&mut l, i, 0x10, &[]);
+            command(&mut l, i, 0x17, &[0x003C_0402]);
+        }
+        command(&mut l, 0, 0x16, &[0x0C02_0002, 0x0000_5A4B, 0, 0, 0x4142_0000, 0x0043]);
+        command(&mut l, 0, 0x19, &[]);
+        for i in 1..count {
+            command(&mut l, i, 0x1C, &[]);
+            let rooms = command(&mut l, i, 0x1E, &[]);
+            command(&mut l, i, 0x1F, &[rooms[0] & 0xFFFF]);
+            let place = command(&mut l, i, 0x20, &[])[0];
+            assert_eq!(place >> 16, i as u32 - 1, "the place in the room");
+            assert_eq!(command(&mut l, i, 0x21, &[]), [place]);
+        }
+        l
+    }
+
+    #[test]
+    fn a_game_logs_in_to_its_adapter() {
+        let mut l = wireless(2);
+        // Until it has, nothing is a command.
+        assert_ne!(word(&mut l, 0, 0x9966_0012) >> 16, 0x9966);
+        assert_eq!(login(&mut l, 0), 0x8001);
+        assert_eq!(command(&mut l, 0, 0x12, &[]), [0x0083_0117]);
+        // Idle, in no room.
+        assert_eq!(command(&mut l, 0, 0x13, &[]), [0]);
+        // What isn't a command is refused.
+        word(&mut l, 0, 0x9966_0001);
+        assert_eq!(word(&mut l, 0, NOTHING), 0x9966_01EE);
+        assert_eq!(word(&mut l, 0, NOTHING), 2);
+        // The reset line takes it back to before the login.
+        write(&mut l, 0, RCNT, 0x80A2);
+        write(&mut l, 0, RCNT, 0);
+        write(&mut l, 0, SIOCNT, 0x5003);
+        assert_ne!(word(&mut l, 0, 0x9966_0012) >> 16, 0x9966);
+    }
+
+    #[test]
+    fn one_hosts_a_room_that_another_finds_and_joins() {
+        let mut l = wireless(2);
+        for i in 0..2 {
+            login(&mut l, i);
+            command(&mut l, i, 0x10, &[]);
+        }
+        let says = [0x0C02_0002, 0x0000_5A4B, 0, 0, 0x4142_0000, 0x0043];
+        // No room to find yet.
+        command(&mut l, 1, 0x1C, &[]);
+        assert_eq!(command(&mut l, 1, 0x1D, &[]), []);
+        command(&mut l, 0, 0x16, &says);
+        command(&mut l, 0, 0x19, &[]);
+        let own = command(&mut l, 0, 0x13, &[])[0];
+        assert_eq!(own >> 24, 2, "hosting, with the room open");
+        // Now there is: its number, its next place, and what it says.
+        let found = command(&mut l, 1, 0x1D, &[]);
+        assert_eq!(found[0], own & 0xFFFF, "the first place is free");
+        assert_eq!(found[1..], says);
+        command(&mut l, 1, 0x1E, &[]);
+        // Joining takes a moment the game asks after.
+        command(&mut l, 1, 0x1F, &[found[0]]);
+        let place = command(&mut l, 1, 0x20, &[])[0];
+        assert_eq!(place >> 16, 0);
+        assert_eq!(command(&mut l, 1, 0x21, &[]), [place]);
+        assert_eq!(command(&mut l, 1, 0x13, &[])[0], 5 << 24 | 1 << 16 | place & 0xFFFF);
+        assert_eq!(command(&mut l, 0, 0x1A, &[]), [place & 0xFFFF]);
+        // Each hears the other.
+        assert_eq!(command(&mut l, 0, 0x11, &[]), [0xFF]);
+        assert_eq!(command(&mut l, 1, 0x11, &[]), [0xFF]);
+        // A room that isn't there can't be joined.
+        let mut l = wireless(2);
+        login(&mut l, 1);
+        command(&mut l, 1, 0x1F, &[0x1234]);
+        assert_eq!(command(&mut l, 1, 0x21, &[]), [0x0100_0000]);
+    }
+
+    #[test]
+    fn what_a_host_sends_goes_round_its_room_and_brings_back_the_answers() {
+        let mut l = room(3);
+        // What the others have to say waits for the host.
+        command(&mut l, 1, 0x24, &[3 << 8, 0x00CC_BBAA]);
+        command(&mut l, 2, 0x24, &[2 << 13, 0x2211]);
+        assert_eq!(command(&mut l, 0, 0x26, &[]), [0]);
+        // The host sends and waits: it's told once the packet has been
+        // round, and each of the others has the host's.
+        command(&mut l, 0, 0x25, &[5, 0x4433_2211, 0x55]);
+        assert_eq!(told(&mut l, 0, 10_000), Some(vec![0x9966_0028]));
+        for i in 1..3 {
+            assert_eq!(command(&mut l, i, 0x26, &[]), [5, 0x4433_2211, 0x55]);
+            // Read once.
+            assert_eq!(command(&mut l, i, 0x26, &[]), [0]);
+        }
+        // Theirs come back together, each's length in its own place.
+        assert_eq!(command(&mut l, 0, 0x26, &[]), [3 << 8 | 2 << 13, 0x11CC_BBAA, 0x22]);
+        // One that waits is told when the host next sends.
+        command(&mut l, 1, 0x27, &[]);
+        assert_eq!(told(&mut l, 1, 20_000), None);
+        command(&mut l, 0, 0x24, &[1, 0x77]);
+        assert_eq!(told(&mut l, 1, 10_000), Some(vec![0x9966_0028]));
+        assert_eq!(command(&mut l, 1, 0x26, &[]), [1, 0x77]);
+    }
+
+    #[test]
+    fn a_wait_gives_up_after_the_time_set() {
+        let mut l = room(2);
+        // Two frames.
+        command(&mut l, 1, 0x27, &[]);
+        assert_eq!(told(&mut l, 1, CYCLES_PER_FRAME), None);
+        assert_eq!(told(&mut l, 1, CYCLES_PER_FRAME + 10_000), Some(vec![0x9966_0027]));
+        // And the clock is the game's again.
+        assert_eq!(command(&mut l, 1, 0x12, &[]), [0x0083_0117]);
+    }
+
+    #[test]
+    fn a_room_that_closes_puts_out_those_in_it() {
+        let mut l = room(3);
+        command(&mut l, 2, 0x27, &[]);
+        // The host puts the first out: the room has one fewer.
+        command(&mut l, 0, 0x30, &[1]);
+        assert_eq!(command(&mut l, 0, 0x1B, &[]).len(), 1);
+        assert_eq!(command(&mut l, 1, 0x13, &[])[0] >> 24, 0);
+        // Then goes away: one that waits is told its room is lost.
+        command(&mut l, 0, 0x3D, &[]);
+        assert_eq!(told(&mut l, 2, 10_000), Some(vec![0x9966_0129, 0x100 | 1 << 1]));
+        assert_eq!(command(&mut l, 2, 0x13, &[])[0] >> 24, 0);
+    }
+
+    #[test]
+    fn a_room_is_kept_in_a_save_state() {
+        let mut l = room(2);
+        command(&mut l, 1, 0x24, &[2 << 8, 0xBEEF]);
+        let mut w = StateWriter::new();
+        l.save_state(&mut w);
+        let state = w.into_bytes();
+        // Everyone leaves.
+        command(&mut l, 0, 0x3D, &[]);
+        command(&mut l, 1, 0x3D, &[]);
+        l.load_state(&mut StateReader::new(&state)).unwrap();
+        assert_eq!(command(&mut l, 0, 0x1A, &[]).len(), 1);
+        command(&mut l, 0, 0x24, &[1, 0x42]);
+        assert_eq!(command(&mut l, 1, 0x26, &[]), [1, 0x42]);
+        assert_eq!(command(&mut l, 0, 0x26, &[]), [2 << 8, 0xBEEF]);
+        // A reset leaves the adapters on, and no one in a room.
+        l.reset();
+        assert!(l.machines.iter().all(|m| m.bus.adapter.as_ref().is_some_and(|a| !a.hosting() && !a.joined)));
     }
 }

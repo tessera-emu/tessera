@@ -26,6 +26,8 @@ use crate::hardware::{self, Hardware};
 #[path = "serial.rs"]
 pub mod serial;
 use serial::Serial;
+#[path = "wireless.rs"]
+pub mod wireless;
 use crate::ppu::{HEIGHT, Memory, Ppu};
 use crate::save::{Kind, Save};
 
@@ -67,6 +69,8 @@ enum Event {
     DmaStart(u8),
     /// A serial transfer ends.
     Serial,
+    /// A Wireless Adapter's turn with the clock.
+    Adapter,
 }
 
 impl Event {
@@ -85,6 +89,7 @@ impl Event {
             Event::TimerReload(i, v) => (10, i, v),
             Event::DmaStart(i) => (11, i, 0),
             Event::Serial => (12, 0, 0),
+            Event::Adapter => (13, 0, 0),
         }
     }
 
@@ -102,6 +107,7 @@ impl Event {
             9 => Event::TimerControl(a & 3, b),
             10 => Event::TimerReload(a & 3, b),
             12 => Event::Serial,
+            13 => Event::Adapter,
             _ => Event::DmaStart(a & 3),
         }
     }
@@ -167,6 +173,8 @@ pub struct Bus {
     pub save: Save,
     pub hardware: Hardware,
     pub serial: Serial,
+    /// A Wireless Adapter on the serial port, in place of a cable.
+    pub adapter: Option<wireless::Adapter>,
     /// The registers as last written, a byte each.
     io: Box<[u8; 0x400]>,
 
@@ -238,6 +246,7 @@ impl Bus {
             iwram: Box::new([0; 0x8000]),
             hardware: Hardware::new(hardware::detect(&rom)),
             serial: Serial::new(),
+            adapter: None,
             rom,
             save: Save::new(Kind::None),
             io: Box::new([0; 0x400]),
@@ -465,6 +474,7 @@ impl Bus {
             Event::TimerControl(i, value) => self.timer_control(i as usize, value, at),
             Event::TimerReload(i, value) => self.timers[i as usize].reload = value,
             Event::Serial => self.serial_done(at),
+            Event::Adapter => self.adapter_clock(),
             Event::DmaStart(i) => {
                 let d = &mut self.dma[i as usize];
                 d.waiting = d.control & 0x8000 != 0;
@@ -1251,6 +1261,10 @@ impl Bus {
         }
         self.hardware.save(w);
         self.save_serial(w);
+        w.bool(self.adapter.is_some());
+        if let Some(a) = &self.adapter {
+            a.save(w);
+        }
     }
 
     pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -1321,7 +1335,9 @@ impl Bus {
         }
         self.hardware.load(r, self.now)?;
         self.hardware.show(&mut self.rom);
-        self.load_serial(r)
+        self.load_serial(r)?;
+        self.adapter = if r.bool()? { Some(wireless::Adapter::load(r)?) } else { None };
+        Ok(())
     }
 }
 

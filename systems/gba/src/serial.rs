@@ -115,7 +115,10 @@ impl Bus {
         let child = s.id != 0 || s.machines < 2;
         match (reg, mode) {
             (SIOCNT, Mode::Multi) => cnt & !(CHILD | READY) | if child { CHILD } else { 0 } | if s.ready { READY } else { 0 },
-            (SIOCNT, Mode::Normal8 | Mode::Normal32) => cnt & !SI | if s.si { SI } else { 0 },
+            (SIOCNT, Mode::Normal8 | Mode::Normal32) => {
+                let si = self.adapter.as_ref().map_or(s.si, |a| a.si);
+                cnt & !SI | if si { SI } else { 0 }
+            }
             (SIOCNT, _) => cnt,
             // The pins: the clock is low while a transfer runs, the data
             // line says all are ready, and the first machine's input is low.
@@ -138,6 +141,7 @@ impl Bus {
             let pins = Self::mode_of(whole, self.serial_reg(SIOCNT)) == Mode::Pins;
             let new = if pins { whole & 0xC1FF } else { old & 0xF | whole & 0xC1F0 };
             self.set_serial_reg(RCNT, new);
+            self.adapter_pins(new);
             self.serial.changed |= self.serial_mode() != before;
             return;
         }
@@ -154,6 +158,15 @@ impl Bus {
             _ => whole,
         };
         let starts = new & BUSY != 0 && old & BUSY == 0;
+        // A Wireless Adapter is all there is on the port.
+        if self.adapter.is_some() && mode == Mode::Normal32 {
+            self.set_serial_reg(SIOCNT, new);
+            // The start bit starts one whenever it's written and none is
+            // under way: the login sets it before it takes the clock.
+            let starts = new & BUSY != 0 && !self.serial.active;
+            self.adapter_wrote(new, new & SO != 0 && old & SO == 0, starts);
+            return;
+        }
         let alone = self.serial.machines < 2;
         let new = match mode {
             // Only the first machine starts one.
@@ -210,6 +223,11 @@ impl Bus {
     pub fn serial_waits(&self) -> bool {
         let cnt = self.serial_reg(SIOCNT);
         matches!(self.serial_mode(), Mode::Normal8 | Mode::Normal32) && cnt & (BUSY | INTERNAL) == BUSY && !self.serial.active
+    }
+
+    /// A transfer is on its way in.
+    pub(super) fn serial_under_way(&self) -> bool {
+        self.serial.active
     }
 
     /// This machine's data line in Normal mode, for the next one's `SI`.

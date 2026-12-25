@@ -204,7 +204,7 @@ impl cheats::Memory for CheatMemory<'_> {
 }
 
 const STATE_TAG: [u8; 4] = *b"GBA ";
-const STATE_VERSION: u16 = 7;
+const STATE_VERSION: u16 = 8;
 
 const SWI_VECTOR: u32 = 0x08;
 
@@ -330,7 +330,10 @@ impl Gba {
         let save = std::mem::replace(&mut self.bus.save, Save::new(save::Kind::None));
         // And the cable stays in.
         let serial = self.bus.serial;
+        // So does a Wireless Adapter, which starts over as the machine does.
+        let adapter = self.bus.adapter.as_ref().map(|a| bus::wireless::Adapter::new(a.seed));
         self.bus = Bus::new(rom);
+        self.bus.adapter = adapter;
         (self.bus.serial.id, self.bus.serial.machines, self.bus.serial.changed) = (serial.id, serial.machines, true);
         self.bus.bios = bios;
         self.bus.save = save;

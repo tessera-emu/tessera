@@ -43,6 +43,9 @@ with or without the handheld's BIOS; the core follows
   menu's Link cable page. Two pictures go side by side, three or four in
   a grid, and each player has their own game, save and controller.
   A player can also have no cartridge, in a game that plays from one.
+- The Wireless Adapter, for the games that link with it: the same page's
+  "Linked by" row puts one on each machine in place of the cable
+  (`systems/gba/src/wireless.rs`).
 - With no BIOS file, the BIOS's calls are answered by the core
   (`systems/gba/src/bios.rs`): written from what GBATEK says each call
   gives, with none of Nintendo's code. A few games need the real one:
@@ -50,7 +53,8 @@ with or without the handheld's BIOS; the core follows
 
 ## Gaps
 
-The Wireless Adapter and the video cartridges' mapper.
+The video cartridges' mapper, and downloading a game over the Wireless
+Adapter to a machine with no cartridge.
 [The plan](plan.md) has them in order, with the games that don't start
 and what the tests still fail.
 
