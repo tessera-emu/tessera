@@ -88,13 +88,30 @@ pub(crate) struct Memory {
     boot_mapped: bool,
 }
 
+/// Work RAM as it is when the power comes on: not cleared, so never all
+/// zeros (BullyGB checks). What's there differs from one console to the
+/// next and a little from one start to the next; here it's the same
+/// made-up bytes every time, so two machines started alike stay alike.
+fn power_on_ram() -> Box<[u8; 0x8000]> {
+    let mut ram = Box::new([0; 0x8000]);
+    // xorshift32, from a fixed seed.
+    let mut x = 0x7E55_E2A1u32;
+    for b in ram.iter_mut() {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        *b = (x >> 24) as u8;
+    }
+    ram
+}
+
 impl Memory {
     pub fn new(cart: Option<Cartridge>) -> Self {
         Self {
             cart,
             ppu: Ppu::new(),
             apu: Apu::post_boot(),
-            wram: Box::new([0; 0x8000]),
+            wram: power_on_ram(),
             wram_bank: 1,
             cgb: false,
             color_hw: false,
@@ -455,6 +472,26 @@ impl Memory {
         }
     }
 
+    /// The byte OAM DMA has on the bus this M-cycle, if the CPU's access to
+    /// `a` is on the same bus: the CPU reads that byte and not its own, and
+    /// its write is lost (BullyGB's DMA bus conflict test). The cartridge
+    /// and work RAM share one bus on a Game Boy; a Color has work RAM on its
+    /// own. Video RAM is apart on both, and 0xFE00 up isn't on a bus the
+    /// transfer uses, which is why games wait it out in high RAM.
+    fn dma_on_bus(&self, a: u16) -> Option<u8> {
+        let dma = &self.oam_dma;
+        if !dma.active || a >= 0xFE00 {
+            return None;
+        }
+        let bus = |a: u16| match a {
+            0x8000..=0x9FFF => 1,
+            0xC000..=0xFFFF if self.color_hw => 2,
+            _ => 0,
+        };
+        let from = dma.source.wrapping_add(dma.index as u16);
+        (bus(a) == bus(from)).then(|| self.peek8(from as u64))
+    }
+
     fn read_joyp(&self) -> u8 {
         // A Super Game Boy reads back which joypad is next with neither row
         // selected, and only the first has anyone on it.
@@ -591,7 +628,8 @@ impl Memory {
 
 /// OAM DMA (FF46): 160 bytes into OAM, one per M-cycle, starting two
 /// M-cycles after the write (Mooneye's `oam_dma_start`). While it runs, the CPU reads 0xFF from OAM and
-/// its writes there are lost. Writing FF46 again restarts it; the old
+/// its writes there are lost, and it shares the transfer's bus
+/// (`Memory::dma_on_bus`). Writing FF46 again restarts it; the old
 /// transfer goes on until the new one starts.
 #[derive(Debug, Clone, Copy, Default)]
 struct OamDma {
@@ -618,6 +656,11 @@ impl Bus for Memory {
         }
         if addr & 0xFF00 == 0xFE00 {
             self.oam_bug |= OAM_BUG_READ;
+        }
+        if self.oam_dma.active
+            && let Some(byte) = self.dma_on_bus(addr as u16)
+        {
+            return byte;
         }
         self.peek8(addr)
     }
@@ -662,6 +705,9 @@ impl Bus for Memory {
             // KEY0: written by the boot ROM, then locked.
             0xFF4C => 0xFF,
             0xFF4D => 0x7E | (self.double_speed as u8) << 7 | self.speed_armed as u8,
+            // Nothing there on a Color either, and the boot ROM's switch reads
+            // nothing back (BullyGB).
+            0xFF4E | 0xFF50 | 0xFF57..=0xFF67 | 0xFF6D..=0xFF6F | 0xFF71 | 0xFF78..=0xFF7F => 0xFF,
             0xFF4F | 0xFF68..=0xFF6C => self.ppu.read(a),
             0xFF51..=0xFF54 => 0xFF,
             0xFF55 => (!self.hdma_active as u8) << 7 | self.hdma_left,
@@ -681,6 +727,9 @@ impl Bus for Memory {
         let a = addr as u16;
         if a & 0xFF00 == 0xFE00 {
             self.oam_bug |= OAM_BUG_WRITE;
+        }
+        if self.oam_dma.active && self.dma_on_bus(a).is_some() {
+            return;
         }
         match a {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => {
@@ -953,5 +1002,68 @@ mod tests {
         m.tick(4);
         assert_eq!(m.read8(0xFE00), 0);
         assert_eq!(m.read8(0xFE9F), 0x9F);
+    }
+
+    /// While OAM DMA copies from work RAM, a Game Boy's CPU reads the byte
+    /// being copied from anywhere on that bus, and can't write there; high
+    /// RAM and video RAM are as ever. A Color has work RAM on a bus of its
+    /// own.
+    #[test]
+    fn oam_dma_shares_its_bus_with_the_cpu() {
+        for color in [false, true] {
+            let mut rom = vec![0x11u8; 0x8000];
+            rom[0x147] = 0;
+            let mut m = Memory::new(Some(Cartridge::from_bytes(rom).unwrap()));
+            if color {
+                m.set_cgb(true);
+            }
+            m.write8(0xFF40, 0);
+            for i in 0..0xA0 {
+                m.write8(0xC100 + i, 0xA0u8.wrapping_add(i as u8));
+            }
+            m.write8(0xD000, 0x77);
+            m.write8(0x8000, 0x66);
+            m.write8(0xFF80, 0x55);
+            m.write8(0xFF46, 0xC1);
+            m.tick(8);
+            // The first byte is on the bus.
+            let (cart, ram) = if color { (0x11, 0x77) } else { (0xA0, 0xA0) };
+            assert_eq!(m.read8(0x0150), cart, "the cartridge, color {color}");
+            assert_eq!(m.read8(0xD000), if color { 0xA0 } else { ram }, "work RAM, color {color}");
+            assert_eq!(m.read8(0x8000), 0x66, "video RAM");
+            assert_eq!(m.read8(0xFF80), 0x55, "high RAM");
+            m.write8(0xD000, 0x99);
+            m.write8(0xFF80, 0x44);
+            m.tick(4);
+            // And then the second.
+            assert_eq!(m.read8(0xD001), 0xA1);
+            m.tick(4 * 160);
+            assert_eq!(m.read8(0xD000), 0x77, "the write was lost");
+            assert_eq!(m.read8(0xFF80), 0x44);
+            assert_eq!(m.read8(0x0150), 0x11);
+        }
+    }
+
+    /// Nothing answers at the gaps between a Color's registers, whatever
+    /// was written there.
+    #[test]
+    fn a_colors_unused_registers_read_ff() {
+        let mut m = Memory::new(None);
+        m.set_cgb(true);
+        for a in [0xFF4E, 0xFF50, 0xFF57, 0xFF67, 0xFF6D, 0xFF71, 0xFF78, 0xFF7F] {
+            m.write8(a, 0);
+            assert_eq!(m.read8(a), 0xFF, "{a:04X}");
+        }
+        // These are real.
+        m.write8(0xFF72, 0x12);
+        assert_eq!(m.read8(0xFF72), 0x12);
+    }
+
+    #[test]
+    fn work_ram_starts_uncleared_and_the_same_each_time() {
+        let (a, b) = (Memory::new(None), Memory::new(None));
+        assert_eq!(a.wram, b.wram);
+        let zeros = a.wram.iter().filter(|&&b| b == 0).count();
+        assert!(zeros < 0x8000 / 64, "{zeros} zeros");
     }
 }

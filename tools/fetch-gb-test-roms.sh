@@ -25,6 +25,8 @@ files=(
   "dmg-acid2.png|https://raw.githubusercontent.com/mattcurrie/dmg-acid2/dc2295408f881637ff69f784d8d93f3d2db30181/img/reference-dmg.png|ca966d50895c7efef05838590d148c2cbfd7fba57dab986f25b35b4da71abb57"
   "cgb-acid2.gbc|https://github.com/mattcurrie/cgb-acid2/releases/download/v1.1/cgb-acid2.gbc|197fb0bcec544f0400527fc707e0a94f55435974986e6986b424ace5de81720e"
   "cgb-acid2.png|https://raw.githubusercontent.com/mattcurrie/cgb-acid2/fa5b7f86d6fb599f79e55169494d981a7af75a31/img/reference.png|9ea9c262c5383353e77d715d021a0f7c5ccbe438f88082cb225756e50c4fdf01"
+  # BullyGB (MIT): starting state, unused registers, OAM DMA bus conflicts.
+  "bully.gb|https://github.com/Ashiepaws/BullyGB/releases/download/v1.2/bully.gb|05fb33ea49aaefe6a42f7619dbab85ec309a6e49ca961c649e8525a52a79a3e1"
   # Mealybug Tearoom's PPU tests (MIT): registers changed in the middle of mode 3.
   "mealybug.zip|https://raw.githubusercontent.com/mattcurrie/mealybug-tearoom-tests/70e88fb90b59d19dfbb9c3ac36c64105202bb1f4/mealybug-tearoom-tests.zip|e2fa6ca96ad48bd64d7297fda042db04c15117a730da3bbd590f139e89b150bd"
 )
@@ -142,14 +144,15 @@ echo "fetched Mealybug Tearoom's ${#mealybug_expected[@]} reference screenshots"
 
 mkdir -p "$dest"
 dest=$(cd "$dest" && pwd)
-rm -rf "$dest/blargg" "$dest/mooneye" "$dest/acid2" "$dest/mealybug"
-mkdir -p "$dest/blargg" "$dest/mooneye" "$dest/acid2" "$dest/mealybug"
+rm -rf "$dest/blargg" "$dest/mooneye" "$dest/acid2" "$dest/mealybug" "$dest/bully"
+mkdir -p "$dest/blargg" "$dest/mooneye" "$dest/acid2" "$dest/mealybug" "$dest/bully"
 # Each archive has one top folder; drop it.
 unzip -q "$tmp/blargg.zip" -d "$tmp/blargg"
 cp -R "$tmp"/blargg/*/. "$dest/blargg/"
 unzip -q "$tmp/mooneye.zip" -d "$tmp/mooneye"
 cp -R "$tmp"/mooneye/*/. "$dest/mooneye/"
 cp "$tmp"/dmg-acid2.gb "$tmp"/dmg-acid2.png "$tmp"/cgb-acid2.gbc "$tmp"/cgb-acid2.png "$dest/acid2/"
+cp "$tmp"/bully.gb "$dest/bully/"
 # Mealybug Tearoom: the ROMs, with expected/<model>/<test>.png beside them.
 unzip -q "$tmp/mealybug.zip" -d "$dest/mealybug"
 cp -R "$tmp/mealybug-ref/expected" "$dest/mealybug/"
