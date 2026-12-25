@@ -674,8 +674,10 @@ impl Ppu {
             } else {
                 s.outside = (x | y) & -dots != 0;
             }
+            // Outside a map that doesn't repeat, the read still happens,
+            // wherever the numbers come round to.
             let (x, y) = (x as u32, y as u32);
-            let map = (cnt as u32 >> 8 & 31) * 0x800 + ((y >> 3) << (4 + size)) + (x >> 3);
+            let map = ((cnt as u32 >> 8 & 31) * 0x800).wrapping_add((y >> 3) << (4 + size)).wrapping_add(x >> 3);
             let entry = self.bg_read8(map & 0xFFFF, t) as u32;
             s.addr = (cnt as u32 >> 2 & 3) * 0x4000 + entry * 64 + (y & 7) * 8 + (x & 7);
         } else {
@@ -699,14 +701,14 @@ impl Ppu {
         s.x += self.affine[0][0] as i32;
         s.y += self.affine[0][2] as i32;
         self.rotated[0] = s;
-        let page = if self.dispcnt & 0x10 != 0 { 0xA000 } else { 0 };
+        let page: u32 = if self.dispcnt & 0x10 != 0 { 0xA000 } else { 0 };
         let (width, height) = if mode == 5 { (160, 128) } else { (240, 160) };
         let inside = (0..width).contains(&x) && (0..height).contains(&y);
         let at = (y.wrapping_mul(width).wrapping_add(x)) as u32;
         let dot = match mode {
             3 => DIRECT | self.bg_read(at.wrapping_mul(2), t) as u32 & 0x7FFF,
-            4 => self.bg_read8(page + at, t) as u32,
-            _ => DIRECT | self.bg_read(page + at.wrapping_mul(2), t) as u32 & 0x7FFF,
+            4 => self.bg_read8(page.wrapping_add(at), t) as u32,
+            _ => DIRECT | self.bg_read(page.wrapping_add(at.wrapping_mul(2)), t) as u32 & 0x7FFF,
         };
         let out = ((cycle - 32) >> 2) as usize;
         if out < WIDTH {
@@ -907,6 +909,11 @@ impl Ppu {
         } else {
             for i in 0..2 {
                 let x = d.tx + i;
+                // One all the way off the left edge has skipped past
+                // its own width: it takes its turn and has no dots.
+                if x >= d.width {
+                    continue;
+                }
                 let x = if d.hflip { d.width - 1 - x } else { x };
                 let color = self.sprite_dot(&d, x, d.ty, t);
                 self.plot(&d, d.x + i, color);
@@ -1392,6 +1399,25 @@ mod tests {
         ppu.dispcnt = 0x80;
         ppu.begin_line(5 * LINE as u64, 5);
         assert_eq!(dot(&ppu, 0, 4), [255, 255, 255]);
+    }
+
+    /// A sprite all the way off the left edge still takes its turn, and
+    /// draws nothing: it has no dots that far along.
+    #[test]
+    fn a_sprite_wholly_off_the_left_edge_draws_nothing() {
+        for flipped in [0, 0x1000] {
+            let (mut ppu, start) = started(0x1040);
+            ppu.vram[0x1_0000..0x1_8000].fill(0x11);
+            ppu.palette[0x202] = 0x1F;
+            ppu.oam.as_chunks_mut::<8>().0.iter_mut().for_each(|s| s[1] = 2);
+            // 8 by 8, twenty dots off the edge; then one that shows.
+            set_sprite(&mut ppu, 0, 512 - 20, 11, 0, flipped);
+            set_sprite(&mut ppu, 1, 100, 11, 0, flipped);
+            ppu.begin_line(start + LINE as u64, 11);
+            ppu.begin_line(start + 2 * LINE as u64, 12);
+            assert_eq!([dot(&ppu, 0, 11), dot(&ppu, 1, 11)], [[0, 0, 0]; 2], "flipped {flipped:#x}");
+            assert_eq!(dot(&ppu, 100, 11), [255, 0, 0]);
+        }
     }
 
     #[test]

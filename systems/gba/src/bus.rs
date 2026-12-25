@@ -664,7 +664,9 @@ impl Bus {
                 self.read(from, 4, a)
             } else {
                 let a = access(from);
-                self.read(from, 2, a) * 0x1_0001
+                // A halfword shows on both halves of the bus. (A save
+                // chip's byte already fills all of what was read.)
+                (self.read(from, 2, a) & 0xFFFF) * 0x1_0001
             };
             self.dma[i].latch = value;
             let a = access(to);
