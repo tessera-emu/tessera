@@ -108,7 +108,10 @@ starting one says they can't be played yet.
   fetched, and the instructions the 6502 didn't have step outside the
   stack's page until they end. The tests start emulation mode with the
   stack anywhere; the runner puts it in page one first, where the chip
-  keeps it
+  keeps it. In 264 cases the tests and the console differ, and the
+  console is followed: `(dp,X)` in emulation mode reads its pointer's
+  second byte from the same page as the first, which gilyon's test ROM
+  checks on hardware; the runner sets those cases aside and counts them
 - [x] The SPC700, against its single-step tests: all 256,000 pass, in 256
   files, with every cycle checked the same way (`crates/cpu/src/spc700.rs`,
   `crates/cpu/tests/spc700.rs`, 2026-12-25)
@@ -121,17 +124,43 @@ starting one says they can't be played yet.
 
 ### 2. Memory, timing and the first picture
 
-- [ ] The bus, its speeds, the mappers with no chip, WRAM, open bus
-- [ ] NMI, the H/V timer, DMA, HDMA, the multiplier and divider, the pad
-- [ ] The picture, to the dot
-- [ ] The timing and picture test ROMs
+- [x] The bus, its speeds, the mappers with no chip, WRAM, open bus
+  (`systems/snes/src/bus.rs`, `cart.rs`, 2026-12-25). A cycle is 6, 8 or
+  12 ticks by its address; the clock steps two ticks at a time where
+  something is due and in one go where nothing is
+- [x] NMI, the H/V timer, DMA, HDMA, the multiplier and divider, the pad
+  (2026-12-25), in the order and with the delays bsnes measured. Not yet
+  checked against a test ROM of their own: that's the last item here
+- [x] The picture (`systems/snes/src/ppu.rs`, 2026-12-25): all eight
+  modes, mode 7, offset per tile, sprites with their two limits, both
+  windows, color math, mosaic, the 512-pixel modes, interlace and
+  overscan. It's drawn up to the processor's dot whenever a register is
+  about to change, so a change in the middle of a line lands on its dot.
+  What that doesn't model is the chip's own pipeline: a register that
+  takes a few dots to show is as immediate here as the rest
+- [x] gilyon's processor test ROMs on the whole machine: the 65C816's
+  basic (1,107 tests) and full (1,610) and the SPC700's all end in
+  "Success", the last through the sound unit's boot ROM and ports
+  (`systems/snes/tests/cpu_roms.rs`, 2026-12-25), with a state taken
+  midway going on to the same picture
+- [x] Nine games with no chip reach their title or first screen, drawn
+  right by eye (2026-12-25): *Super Mario World*, *A Link to the Past*,
+  *F-Zero*, *Super Metroid*, *Chrono Trigger*, *Donkey Kong Country*,
+  *Final Fantasy III*, *Contra III* and *Super Castlevania IV*. Eight to
+  ten times real speed on a desktop, without sound
+- [ ] The timing and picture test ROMs: undisbeliever's and PeterLemon's,
+  each passed or explained
+- [ ] Speed on a handheld
 
 **Done when:** the test ROMs pass or are explained, and a game with no chip
 shows its title screen (silent, or hung where it waits for sound).
 
 ### 3. Sound
 
-- [ ] The SPC700's side: ports, timers, the boot ROM
+- [x] The SPC700's side: ports, timers, the boot ROM
+  (`systems/snes/src/apu.rs`, 2026-12-25), brought forward so games get
+  past their wait for it. It's brought up to the main processor's clock
+  at each access to a port
 - [ ] The S-DSP, by the sample
 - [ ] The sound test ROMs, and `.spc` files played as a check by ear
 

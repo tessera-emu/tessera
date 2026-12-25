@@ -586,7 +586,15 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(tessera_gba::Gba::new(file.data.clone())), title)
         }
-        SystemKind::Snes => return Err(LoadError::NotPlayableYet { system: kind.label() }),
+        SystemKind::Snes => {
+            let cart = tessera_snes::Cart::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            // The cartridges with a chip of their own come later.
+            if cart.header.chip.is_some() {
+                return Err(LoadError::NotPlayableYet { system: "Super Nintendo special-chip" });
+            }
+            let title = cart.header.title.trim().to_string();
+            (Box::new(tessera_snes::Snes::new(cart)), title)
+        }
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
     Ok(Loaded { system, kind, title, file })
@@ -710,9 +718,10 @@ mod tests {
 
     /// Game Boy Advance games are known by their header, and start.
     /// Super Nintendo games are known by their header, hashed without a
-    /// copier's, and say plainly that they can't be played yet.
+    /// copier's; one with a chip of its own says plainly that it can't be
+    /// played yet.
     #[test]
-    fn a_snes_game_is_known_but_not_played_yet() {
+    fn a_snes_game_is_known_and_starts() {
         let mut rom = vec![0u8; 0x8000];
         rom[0x7FC0..0x7FD5].copy_from_slice(b"SUPER MARIOWORLD     ");
         rom[0x7FD5] = 0x20;
@@ -727,8 +736,13 @@ mod tests {
         assert_eq!(GameSystem::by_folder("Super Nintendo").map(|s| s.id), Some("snes"));
         assert_eq!(GameSystem::by_folder("sfc").map(|s| s.id), Some("snes"));
         assert_eq!(SystemKind::from_file_name("game.SWC"), Some(SystemKind::Snes));
-        let Err(e) = load("game.sfc", rom) else { panic!("it has no core yet") };
-        assert_eq!(e.to_string(), "Super Nintendo games can't be played yet");
+        let mut loaded = load("game.sfc", rom.clone()).unwrap();
+        loaded.system.run_frame(&Default::default());
+        assert_eq!((loaded.title.as_str(), loaded.system.framebuffer().width), ("SUPER MARIOWORLD", 256));
+        // A Super FX.
+        rom[0x7FD6] = 0x13;
+        let Err(e) = load("game.sfc", rom) else { panic!("its chip isn't there yet") };
+        assert_eq!(e.to_string(), "Super Nintendo special-chip games can't be played yet");
     }
 
     #[test]

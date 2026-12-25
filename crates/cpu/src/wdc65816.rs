@@ -376,7 +376,13 @@ impl Cpu {
                 bus.idle();
                 let at = self.direct(offset.wrapping_add(self.x));
                 let lo = bus.read(at.at(0));
-                Place::Long(self.data(u16::from_le_bytes([lo, bus.read(at.at(1))])))
+                // In emulation mode the pointer's second byte comes from
+                // the same page as its first, wherever the direct page
+                // starts: only this mode does it. The console does this
+                // (gilyon's test ROM checks it); the single-step tests,
+                // which weren't made on one, don't.
+                let second = if self.e { at.at(0) & 0xFF00 | at.at(0).wrapping_add(1) & 0xFF } else { at.at(1) };
+                Place::Long(self.data(u16::from_le_bytes([lo, bus.read(second)])))
             }
             Mode::IndLong | Mode::IndLongY => {
                 let offset = self.fetch(bus) as u16;
