@@ -40,6 +40,8 @@ checks the parts of it a script can, and CI runs it.
 | [Game Boy Advance test ROMs](systems/gba/test-roms.md) | The suites it's checked against, the results, and the known failures |
 | [Game Boy Advance compatibility](systems/gba/compatibility.md) | A library of 1,543 games started, and the known issues |
 | [Game Boy Advance saves](systems/gba/saves.md) | Its save file, and what each RetroArch core does differently |
+| [Super Nintendo](systems/snes/README.md) | The SNES core: where it stands |
+| [Super Nintendo plan](systems/snes/plan.md) | How the SNES core will be built: what proves it, its features, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**

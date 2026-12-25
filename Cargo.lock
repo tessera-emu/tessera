@@ -5681,6 +5681,7 @@ dependencies = [
  "tessera-gpu",
  "tessera-nes",
  "tessera-psx",
+ "tessera-snes",
  "zip",
 ]
 
@@ -5724,6 +5725,13 @@ dependencies = [
  "tessera-loader",
  "tessera-platform",
  "toml",
+]
+
+[[package]]
+name = "tessera-snes"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
 ]
 
 [[package]]

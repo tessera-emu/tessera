@@ -22,7 +22,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SUPER_NINTENDO, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -35,6 +35,8 @@ pub enum SystemKind {
     PlayStation,
     Nes,
     Gba,
+    /// The Super Nintendo: its games are known, and can't be played yet.
+    Snes,
 }
 
 impl SystemKind {
@@ -65,10 +67,11 @@ impl SystemKind {
             SystemKind::PlayStation => false,
             SystemKind::Nes => false,
             SystemKind::Gba => true,
+            SystemKind::Snes => false,
         }
     }
 
-    pub const ALL: [SystemKind; 4] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba];
+    pub const ALL: [SystemKind; 5] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -77,6 +80,7 @@ impl SystemKind {
             SystemKind::PlayStation => tessera_psx::INFO,
             SystemKind::Nes => tessera_nes::Nes::without_game().info(),
             SystemKind::Gba => tessera_gba::INFO,
+            SystemKind::Snes => tessera_snes::INFO,
         }
     }
 
@@ -97,6 +101,7 @@ impl SystemKind {
             SystemKind::PlayStation => "PlayStation",
             SystemKind::Nes => "NES",
             SystemKind::Gba => "Game Boy Advance",
+            SystemKind::Snes => "Super Nintendo",
         }
     }
 
@@ -107,6 +112,7 @@ impl SystemKind {
             SystemKind::PlayStation => tessera_psx::BIOS,
             SystemKind::Nes => tessera_nes::Nes::without_game().bios_files(),
             SystemKind::Gba => tessera_gba::BIOS,
+            SystemKind::Snes => tessera_snes::BIOS,
         }
     }
 
@@ -117,6 +123,7 @@ impl SystemKind {
             SystemKind::PlayStation => tessera_psx::system::SETTINGS,
             SystemKind::Nes => tessera_nes::Nes::without_game().settings(),
             SystemKind::Gba => tessera_gba::SETTINGS,
+            SystemKind::Snes => tessera_snes::SETTINGS,
         }
     }
 
@@ -131,6 +138,8 @@ impl SystemKind {
             SystemKind::Nes => &["nes", "fds", "qd"],
             // .mb = a game sent over the link cable, which starts in RAM.
             SystemKind::Gba => &["gba", "agb", "mb"],
+            // .smc, .swc and .fig = as the copiers of the 1990s wrote them.
+            SystemKind::Snes => &["sfc", "smc", "swc", "fig"],
         }
     }
 
@@ -352,7 +361,8 @@ pub struct Identity {
 pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     let file = unpack(name, data)?;
     let kind = SystemKind::from_file_name(&file.name).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
-    // What DAT files hash: for the NES, the game without its iNES header.
+    // What DAT files hash: for the NES, the game without its iNES header;
+    // for the Super Nintendo, without a copier's.
     let mut hashed: &[u8] = &file.data;
     let (system, also, header_title) = match kind {
         SystemKind::GameBoy => match tessera_gb::Header::parse(&file.data) {
@@ -379,6 +389,15 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         SystemKind::Gba => {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (&GAME_BOY_ADVANCE, None, title)
+        }
+        SystemKind::Snes => {
+            let header = tessera_snes::Header::parse(&file.data);
+            // A copier's header is there or not by the file's length,
+            // whether or not the game's own is found.
+            if file.data.len() % 0x400 == tessera_snes::COPIER_HEADER {
+                hashed = &file.data[tessera_snes::COPIER_HEADER..];
+            }
+            (&SUPER_NINTENDO, None, header.map_or_else(String::new, |h| h.title))
         }
     };
     Ok(Identity {
@@ -495,7 +514,7 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ SystemKind::Nes) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -567,6 +586,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(tessera_gba::Gba::new(file.data.clone())), title)
         }
+        SystemKind::Snes => return Err(LoadError::NotPlayableYet { system: kind.label() }),
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
     Ok(Loaded { system, kind, title, file })
@@ -689,6 +709,28 @@ mod tests {
     }
 
     /// Game Boy Advance games are known by their header, and start.
+    /// Super Nintendo games are known by their header, hashed without a
+    /// copier's, and say plainly that they can't be played yet.
+    #[test]
+    fn a_snes_game_is_known_but_not_played_yet() {
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x7FC0..0x7FD5].copy_from_slice(b"SUPER MARIOWORLD     ");
+        rom[0x7FD5] = 0x20;
+        rom[0x7FFC..0x7FFE].copy_from_slice(&[0x00, 0x80]);
+        rom[0] = 0x78;
+        let id = identify("Super Mario World (USA).sfc", rom.clone()).unwrap();
+        assert_eq!((id.kind, id.system.id, id.header_title.as_str()), (SystemKind::Snes, "snes", "SUPER MARIOWORLD"));
+        let mut copied = vec![0u8; 512];
+        copied.extend(&rom);
+        let with = identify("Super Mario World (USA).smc", copied).unwrap();
+        assert_eq!((with.crc32, with.header_title), (Some(crc32fast::hash(&rom)), id.header_title));
+        assert_eq!(GameSystem::by_folder("Super Nintendo").map(|s| s.id), Some("snes"));
+        assert_eq!(GameSystem::by_folder("sfc").map(|s| s.id), Some("snes"));
+        assert_eq!(SystemKind::from_file_name("game.SWC"), Some(SystemKind::Snes));
+        let Err(e) = load("game.sfc", rom) else { panic!("it has no core yet") };
+        assert_eq!(e.to_string(), "Super Nintendo games can't be played yet");
+    }
+
     #[test]
     fn a_gba_game_is_known_and_starts() {
         let mut rom = vec![0u8; 0x200];

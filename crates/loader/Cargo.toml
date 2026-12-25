@@ -16,6 +16,7 @@ chd = "0.4"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 tessera-nes.workspace = true
 tessera-gba.workspace = true
+tessera-snes.workspace = true
 zip = { workspace = true }
 crc32fast.workspace = true
 log.workspace = true

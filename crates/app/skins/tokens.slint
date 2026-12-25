@@ -127,11 +127,12 @@ export global Theme {
     // same table as SYSTEMS in library.rs); an unknown system keeps its name.
     public pure function system-code(name: string) -> string {
         name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA"
-            : name == "PlayStation" ? "PS1" : name == "NES" ? "NES" : name == "Famicom Disk System" ? "FDS" : name
+            : name == "PlayStation" ? "PS1" : name == "NES" ? "NES" : name == "Famicom Disk System" ? "FDS"
+            : name == "Super Nintendo" ? "SNES" : name
     }
     public pure function system-maker(name: string) -> string {
         name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES"
-            || name == "Famicom Disk System" ? "Nintendo"
+            || name == "Famicom Disk System" || name == "Super Nintendo" ? "Nintendo"
             : name == "PlayStation" ? "Sony" : ""
     }
 
@@ -148,6 +149,7 @@ export global Theme {
             : system == "NES" ? system-icons[3]
             : system == "FDS" || system == "Famicom Disk System" ? system-icons[4]
             : system == "GBA" || system == "Game Boy Advance" ? system-icons[5]
+            : system == "SNES" || system == "Super Nintendo" ? system-icons[6]
             : @image-url("")
     }
 
