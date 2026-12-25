@@ -414,10 +414,38 @@ built-in skin, with the compiler's messages in the log.
 
 ## Versions
 
-Within a version, names are only ever **added**, and only as optional ones,
-so a skin written for v2 keeps working on every Tessera that implements v2.
-Removing, renaming or retyping a name, or making one required, means a new
-version.
+A skin works on the Tessera it was made for and on later ones, until a
+release changes something it uses. That covers everything a skin can use: the
+contract, the structs, the shared files (`tokens.slint`, `icons.slint`,
+`design.slint`) and the built-in fonts.
+
+| Tessera | For skins |
+|---|---|
+| 0.1 | The first. Contract v3 |
+
+- **Adding** something skins can do without breaks nothing. A skin that uses
+  it needs that Tessera or later.
+- **Removing, renaming or retyping** something, adding a field to a struct
+  Tessera fills in, or requiring a name breaks skins. The contract version
+  goes up, and Tessera doesn't load skins written for an older one.
+- **Fix releases** (the third number) do neither.
+
+Colors, sizes and drawings of the shared parts can change in any release: a
+skin that needs them to stay ships its own copy of the file.
+
+`SKINS_CHANGED` and `SKINS_BROKE` in `crates/app/src/skin.rs` hold the last
+version that did each. When you change something skins use, run:
+
+```sh
+python3 tools/check-skins.py
+```
+
+It compares with the last release, lists what's different, and says which
+versions to raise. Every pull request and release runs it. It can't see a
+name that starts to mean something else, or what a newer Slint does
+differently: raise the versions by hand for those, and add a row above.
+
+### Before 0.1
 
 **v2** (Phase 3.6, the new design): `Game` gains `monogram`; `SettingRow`
 gains `kind`, `choices` and `chips`; `menu` is `[MenuEntry]` and `toasts`
