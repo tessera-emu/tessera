@@ -140,13 +140,44 @@ starting one says they can't be played yet.
   machine, `bios` from the handheld's BIOS (2026-12-24). `unsafe` fails at
   its first test, which wants save memory: step 3
 - [x] NanoBoyAdvance's hardware tests, started from the handheld's BIOS as
-  they need: 12 of the 15 that score themselves pass. The known failures,
-  listed in `systems/gba/tests/test_roms.rs`: a DMA that writes the
-  register that halts the CPU (three cycles out), the video capture
-  channel's first transfer (two cycles out), and an interrupt taken back
-  through `IE` just as the CPU takes it
-- [ ] The mGBA suite's memory, timing, timer, interrupt, DMA and video
-  tests. It has to be built from source first, with devkitARM
+  they need: 13 of the 15 that score themselves pass. The known failures,
+  listed in `systems/gba/tests/test_roms.rs`:
+  - An interrupt taken back through `IE` in the very cycle a timer asks
+    for it: the handheld takes it, and doesn't a cycle later. What wins
+    there isn't known; NanoBoyAdvance's source asks the same
+  - The video capture channel's first transfer, two cycles out. Not the
+    transfer: the test times it from a loop of seven cycles that keeps
+    its place from the BIOS's last wait, millions of cycles before, so
+    it's the count through the BIOS's ending and the game's start that
+    is two out, in sevens. (From our BIOS it's one out the other way.)
+    The mGBA suite's timing tests are the way to find where
+  - Passing since 2026-12-25: a DMA that writes the register that halts
+    the CPU. The machine stops at that write; the DMA's last cycle and
+    the rest of the instruction it came in come after what wakes it.
+    That fits the handheld's count, and isn't known from anything else
+- [ ] The mGBA suite, built from its source with devkitARM (it has no
+  ROM to download) and run a group at a time by the `mgba_suite` test,
+  which reads what failed from the cartridge's save memory. From the
+  handheld's BIOS (2026-12-25) thirteen of its fourteen groups pass
+  whole: memory, register reads, timing (all 2,020), both timer groups,
+  shifter, carry, long multiply, BIOS math, DMA, both serial groups and
+  video. What it found on the way:
+  - What the cartridge's prefetch had read ahead was kept when a read
+    of the cartridge's data stopped it, so the next instruction came
+    for a cycle where it takes a whole new access
+  - Three addresses among serial's registers keep nothing and read zero
+  - A serial transfer ends six cycles after its bits alone would: all
+    eight of the suite's serial timings were that much short
+  - Serial's registers by mode: the words that come in can't be
+    written, the 32 bits to send only in the mode that sends them, JOY
+    Bus keeps one bit, and the pins read high where nothing drives them
+  Still failing from the handheld's BIOS:
+  - Six of the edge cases' twelve: the time between two horizontal
+    blanks as a halted game sees them (three cycles over), and the
+    blank's flag timed from there
+  From our BIOS more fail, as expected of one that doesn't take a
+  call's time: the timing of the BIOS's calls, the arctangents, and 71
+  memory and 131 timer checks not looked at yet
 
 Without the handheld's BIOS a game starts as the BIOS would leave it, on a
 few instructions that pass interrupts on, and the core answers the BIOS's

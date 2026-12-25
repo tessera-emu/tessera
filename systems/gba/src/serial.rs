@@ -46,6 +46,11 @@ const SERIAL_IRQ: u32 = 7;
 const MULTI_CYCLES: [[u64; 4]; 4] =
     [[31976, 63427, 94884, 125829], [8378, 16241, 24104, 31457], [5750, 10998, 16241, 20972], [3140, 5755, 8376, 10486]];
 
+/// Cycles from the write that starts a transfer to its first bit: the
+/// mGBA suite's serial timings come out this much over the bits alone, at
+/// every speed and in every mode.
+const START: u64 = 6;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Normal8,
@@ -113,20 +118,44 @@ impl Bus {
         let cnt = self.serial_reg(SIOCNT);
         let mode = self.serial_mode();
         let child = s.id != 0 || s.machines < 2;
+        let si = self.adapter.as_ref().map_or(s.si, |a| a.si);
+        let rcnt = self.serial_reg(RCNT);
+        // Which bits each mode keeps, and how the pins read with nothing
+        // driving them, are as the mGBA suite found them on a handheld.
         match (reg, mode) {
-            (SIOCNT, Mode::Multi) => cnt & !(CHILD | READY) | if child { CHILD } else { 0 } | if s.ready { READY } else { 0 },
-            (SIOCNT, Mode::Normal8 | Mode::Normal32) => {
-                let si = self.adapter.as_ref().map_or(s.si, |a| a.si);
-                cnt & !SI | if si { SI } else { 0 }
-            }
-            (SIOCNT, _) => cnt,
+            (SIOCNT, Mode::Multi) => (cnt & !(CHILD | READY) | if child { CHILD } else { 0 } | if s.ready { READY } else { 0 }) & 0x7FFF,
+            (SIOCNT, Mode::Normal8 | Mode::Normal32) => (cnt & !SI | if si { SI } else { 0 }) & 0x7F8F,
+            // UART: nothing has come in, and there's room to send.
+            (SIOCNT, Mode::Uart) => cnt & 0x7F8F | 0x20,
+            (SIOCNT, _) => cnt & 0x7F8F,
             // The pins: the clock is low while a transfer runs, the data
-            // line says all are ready, and the first machine's input is low.
+            // line says all are ready, and the first machine's input is
+            // low: with no cable it's high, as a later machine's is.
             (_, Mode::Multi) => {
-                let pins = (cnt & BUSY == 0) as u16 | (s.ready as u16) << 1 | ((s.id != 0) as u16) << 2;
-                self.serial_reg(RCNT) & !7 | pins
+                let pins = (cnt & BUSY == 0) as u16 | (s.ready as u16) << 1 | (child as u16) << 2 | 8;
+                rcnt & !0xF | pins
             }
-            _ => self.serial_reg(RCNT),
+            // The clock rests high, and the output is as `SIOCNT` has it.
+            (_, Mode::Normal8 | Mode::Normal32) => rcnt & !0xF | 1 | (si as u16) << 2 | cnt & SO,
+            (_, Mode::Uart) => rcnt | 0xF,
+            (_, Mode::Joy) => rcnt & !0xF | 0xC,
+            _ => rcnt,
+        }
+    }
+
+    /// A write to one of the port's other registers: whether it's kept,
+    /// and what of it. The words that come in can't be written, and the
+    /// 32 bits to send only in the mode that sends them.
+    pub(super) fn serial_keeps(&self, reg: u32, whole: u16) -> Option<u16> {
+        let mode = self.serial_mode();
+        match reg {
+            0x120 | 0x122 if mode != Mode::Normal32 => None,
+            0x124 | 0x126 => None,
+            0x12A if mode == Mode::Uart => None,
+            // JOY Bus: one bit of its control, and neither of its words.
+            0x140 => Some(whole & 0x40),
+            0x150..=0x156 => None,
+            _ => Some(whole),
         }
     }
 
@@ -174,7 +203,7 @@ impl Bus {
             Mode::Multi if starts && alone => {
                 let heard = [self.stored(SEND as u32), 0xFFFF, 0xFFFF, 0xFFFF];
                 self.set_serial_reg(SIOCNT, new);
-                self.serial_receive(MULTI_CYCLES[(new & 3) as usize][0], heard);
+                self.serial_receive(START + MULTI_CYCLES[(new & 3) as usize][0], heard);
                 new
             }
             Mode::Normal8 | Mode::Normal32 if starts && new & INTERNAL != 0 && alone => {
@@ -195,7 +224,7 @@ impl Bus {
     /// Cycles a Normal transfer takes at the clock `cnt` asks for.
     fn normal_cycles(cnt: u16) -> u64 {
         let bits = if cnt & 0x1000 != 0 { 32 } else { 8 };
-        bits * if cnt & FAST != 0 { 8 } else { 64 }
+        START + bits * if cnt & FAST != 0 { 8 } else { 64 }
     }
 
     /// Cycles the transfer this machine started takes, with `others` more
@@ -203,7 +232,7 @@ impl Bus {
     pub fn serial_cycles(&self, others: usize) -> u64 {
         let cnt = self.serial_reg(SIOCNT);
         match self.serial_mode() {
-            Mode::Multi => MULTI_CYCLES[(cnt & 3) as usize][others.min(3)],
+            Mode::Multi => START + MULTI_CYCLES[(cnt & 3) as usize][others.min(3)],
             _ => Self::normal_cycles(cnt),
         }
     }

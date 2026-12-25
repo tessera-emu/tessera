@@ -146,12 +146,15 @@ fn test_roms() {
     ];
     // What's known to fail, and of how many checks it passes.
     let known = [
-        // Taking an interrupt back through `IE` just as the CPU takes it.
+        // `IE` cleared in the very cycle a timer asks for an interrupt:
+        // the handheld takes it, and a cycle later doesn't. What wins
+        // there isn't known (NanoBoyAdvance's own source asks the same).
         ("hw-test/archive/irq/cancel-irq-ie/cancel-irq-ie.gba", "7 of 8"),
-        // The video capture channel's first transfer comes two cycles late.
+        // Its first check times a transfer from a loop that has kept its
+        // place among the cycles since the BIOS last waited, millions of
+        // them back: two cycles out there, in sevens. The checks that
+        // measure the transfer against the line all pass.
         ("hw-test/archive/ppu/exact-timing/exact-timing.gba", "6 of 7"),
-        // A DMA that writes the register that halts the CPU.
-        ("hw-test/haltcnt/haltcnt.gba", "5 of 6"),
     ];
     let mut failures = Vec::new();
     let mut frames = Vec::new();
@@ -227,4 +230,80 @@ fn armwrestler() {
         }
     }
     save_sheet(&shots.join("armwrestler.png"), &frames);
+}
+
+/// The mGBA suite, a group at a time. It has no ROM to download: it's
+/// built from its source (github.com/mgba-emu/suite) with devkitARM, and
+/// looked for at `mgba-suite/suite.gba`. Each group writes what failed to
+/// the cartridge's save memory, which is what's read here.
+///
+/// `TESSERA_GBA_SUITE=folder` writes each group's whole log there.
+#[test]
+fn mgba_suite() {
+    const GROUPS: [&str; 14] = [
+        "memory",
+        "io-read",
+        "timing",
+        "timer-count-up",
+        "timer-irq",
+        "shifter",
+        "carry",
+        "multiply-long",
+        "bios-math",
+        "dma",
+        "sio-read",
+        "sio-timing",
+        "misc-edge",
+        "video",
+    ];
+    let path = roms_dir().join("mgba-suite/suite.gba");
+    if !path.exists() {
+        return;
+    }
+    let logs = std::env::var_os("TESSERA_GBA_SUITE").map(PathBuf::from);
+    if let Some(dir) = &logs {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let only = std::env::var("TESSERA_GBA_SUITE_ONLY").ok();
+    for (entry, group) in GROUPS.iter().enumerate() {
+        if only.as_deref().is_some_and(|o| o != *group) {
+            continue;
+        }
+        let mut gba = run(&path, 60);
+        let press = |gba: &mut Gba, button| {
+            let mut input = InputState::default();
+            input.set(button, true);
+            for _ in 0..4 {
+                gba.run_frame(&input);
+            }
+            for _ in 0..8 {
+                gba.run_frame(&InputState::default());
+            }
+        };
+        for _ in 0..entry {
+            press(&mut gba, Button::Down);
+        }
+        press(&mut gba, Button::East);
+        // Until the log has been still for two seconds.
+        let text = |gba: &Gba| {
+            let save = gba.battery_save().unwrap_or_default();
+            let end = save.iter().position(|&b| b == 0 || b == 0xFF).unwrap_or(save.len());
+            String::from_utf8_lossy(&save[..end]).into_owned()
+        };
+        let (mut log, mut still) = (String::new(), 0);
+        for _ in 0..6000 {
+            gba.run_frame(&InputState::default());
+            let now = text(&gba);
+            still = if now == log { still + 1 } else { 0 };
+            log = now;
+            if still == 120 {
+                break;
+            }
+        }
+        let failed = log.lines().filter(|l| l.contains("FAIL")).count();
+        println!("{group}: {failed} failed");
+        if let Some(dir) = &logs {
+            std::fs::write(dir.join(format!("{group}.txt")), &log).unwrap();
+        }
+    }
 }

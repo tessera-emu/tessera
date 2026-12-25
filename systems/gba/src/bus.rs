@@ -642,14 +642,38 @@ impl Bus {
 
     /// Run the channels that wait, the first of them first. The CPU stands
     /// still, with a cycle before and a cycle after.
-    pub fn run_dma(&mut self) {
+    /// Returns how long the DMA itself had the bus.
+    pub fn run_dma(&mut self) -> u32 {
+        let was_halted = self.halted;
+        let before = self.now;
         self.in_dma = true;
         self.step(1);
         while let Some(i) = self.dma.iter().position(|d| d.waiting) {
             self.run_channel(i);
         }
+        // A DMA that wrote the register that halts the CPU stops the
+        // machine where it is: the DMA's last cycle, and the rest of the
+        // instruction it came in the middle of, come after what wakes it.
+        // (Not past the end of a frame, which whoever runs the machine
+        // has to see.)
+        let mut slept = 0;
+        if self.halted && !was_halted {
+            let from = self.now;
+            while self.halted && !self.frame_done {
+                if self.dma.iter().any(|d| d.waiting) {
+                    let i = self.dma.iter().position(|d| d.waiting).unwrap();
+                    self.run_channel(i);
+                } else if self.wake() {
+                    self.leave_halt();
+                } else {
+                    self.skip_to_event();
+                }
+            }
+            slept = self.now - from;
+        }
         self.step(1);
         self.in_dma = false;
+        (self.now - before - slept) as u32
     }
 
     fn run_channel(&mut self, i: usize) {
@@ -749,17 +773,19 @@ impl Bus {
     }
 
     fn stop_prefetch(&mut self) {
-        if !self.prefetch.active {
-            return;
-        }
-        // Stopped as it finishes a halfword, it costs a cycle.
-        if (0x08..=0x0D).contains(&(self.code_addr >> 24)) {
-            let p = self.prefetch;
-            if p.countdown == 1 || (!p.thumb && p.countdown == (p.duty >> 1) + 1) {
-                self.step(1);
+        if self.prefetch.active {
+            // Stopped as it finishes a halfword, it costs a cycle.
+            if (0x08..=0x0D).contains(&(self.code_addr >> 24)) {
+                let p = self.prefetch;
+                if p.countdown == 1 || (!p.thumb && p.countdown == (p.duty >> 1) + 1) {
+                    self.step(1);
+                }
             }
+            self.prefetch.active = false;
         }
-        self.prefetch.active = false;
+        // What it had read ahead is lost with it, full or not, and with
+        // it the halfword that cycle finished.
+        self.prefetch.count = 0;
     }
 
     fn rom_access(&mut self, addr: u32, size: u32, access: Access) {
@@ -1067,6 +1093,8 @@ impl Bus {
             // The serial port: its two control registers, and the rest
             // as written or received.
             0x128 | 0x134 => self.serial_read(reg),
+            // Among serial's registers, three places that keep nothing.
+            0x136 | 0x142 | 0x15A => 0,
             0x120..=0x12E | 0x134..=0x15A => self.stored(reg),
             0x0B8 | 0x0C4 | 0x0D0 | 0x0DC => 0,
             0x0BA | 0x0C6 | 0x0D2 | 0x0DE => self.dma[(reg as usize - 0xBA) / 12].control,
@@ -1090,6 +1118,14 @@ impl Bus {
         if matches!(reg, 0x128 | 0x134) {
             return self.serial_write(reg, whole);
         }
+        let whole = if (0x120..0x158).contains(&reg) {
+            match self.serial_keeps(reg, whole) {
+                Some(kept) => kept,
+                None => return,
+            }
+        } else {
+            whole
+        };
         self.io[reg as usize..reg as usize + 2].copy_from_slice(&whole.to_le_bytes());
         // What's drawn so far was drawn with the old value.
         if reg < 0x56 {
@@ -1380,9 +1416,7 @@ impl ArmBus for Bus {
     /// the DMA runs.
     fn idle(&mut self) {
         if !self.in_dma && self.dma_waiting() {
-            let before = self.now;
-            self.run_dma();
-            self.free_idles = (self.now - before) as u32;
+            self.free_idles = self.run_dma();
         }
         match self.free_idles {
             0 => self.step(1),

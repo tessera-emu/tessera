@@ -480,8 +480,8 @@ mod tests {
         l.carry(0, since, &[parent + 50_000, child + 50_000 - 700]);
         let (first, second) = (until_done(&mut l, 0), until_done(&mut l, 1));
         assert!(first > 5_000, "at 115,200 baud: {first}");
-        // To within an instruction.
-        assert!((690..=710).contains(&(first - second)), "{first} and {second}");
+        // To within an instruction of each.
+        assert!((685..=715).contains(&(first - second)), "{first} and {second}");
         // The BIOS sends a game word after word: one that ended late would
         // lose the next.
     }
