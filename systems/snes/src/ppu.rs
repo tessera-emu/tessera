@@ -758,7 +758,9 @@ impl Ppu {
         }
 
         let mut main = Screen { color: [self.cgram[0]; 256], depth: [0; 256], source: [SRC_BACK; 256] };
-        let mut sub = Screen { color: [self.fixed; 256], depth: [0; 256], source: [SRC_BACK; 256] };
+        // Where the sub screen has nothing it shows the backdrop too; the
+        // fixed color stands in for it only in color math.
+        let mut sub = Screen { color: [self.cgram[0]; 256], depth: [0; 256], source: [SRC_BACK; 256] };
         let (bg_depth, obj_depth) = self.depths();
         let mut inside = [false; 256];
 
@@ -881,24 +883,28 @@ impl Ppu {
         for x in x0..x1 {
             let clip = region(self.clip, inside[x]);
             let prevent = region(self.prevent, inside[x]);
-            let blend = |top: &Screen, under: &Screen, clip: bool| {
-                let color = if clip { 0 } else { top.color[x] };
-                let source = top.source[x];
-                let enabled = !prevent && source != SRC_OBJ_LOW && self.math & 1 << source.min(5) != 0;
-                if !enabled {
-                    return color;
-                }
+            // Whether the main screen's layer here takes part in the math.
+            let source = main.source[x];
+            let enabled = !prevent && source != SRC_OBJ_LOW && self.math & 1 << source.min(5) != 0;
+            let color = if clip { 0 } else { main.color[x] };
+            let right = if enabled {
                 let (other, may_halve) = match self.add_sub {
-                    // Nothing on the other screen: the fixed color, whole.
-                    true if under.source[x] == SRC_BACK => (self.fixed, false),
-                    true => (under.color[x], true),
+                    // Nothing on the sub screen: the fixed color, whole.
+                    true if sub.source[x] == SRC_BACK => (self.fixed, false),
+                    true => (sub.color[x], true),
                     false => (self.fixed, true),
                 };
                 mix(color, other, self.subtract, self.half && may_halve && !clip)
+            } else {
+                color
             };
-            let right = blend(&main, &sub, clip);
-            // With 512 pixels, the sub screen's is the left of each pair.
-            let left = if hires { blend(&sub, &main, false) } else { right };
+            // With 512 pixels, the sub screen's is the left of each pair,
+            // mixed the other way round.
+            let left = match (hires, enabled) {
+                (false, _) => right,
+                (true, false) => sub.color[x],
+                (true, true) => mix(sub.color[x], if self.add_sub { main.color[x] } else { self.fixed }, self.subtract, self.half),
+            };
             self.lines[row + x * 2] = rgba(left);
             self.lines[row + x * 2 + 1] = rgba(right);
         }

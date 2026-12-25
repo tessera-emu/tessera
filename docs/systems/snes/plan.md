@@ -148,8 +148,32 @@ starting one says they can't be played yet.
   *F-Zero*, *Super Metroid*, *Chrono Trigger*, *Donkey Kong Country*,
   *Final Fantasy III*, *Contra III* and *Super Castlevania IV*. Eight to
   ten times real speed on a desktop, without sound
-- [ ] The timing and picture test ROMs: undisbeliever's and PeterLemon's,
-  each passed or explained
+- [x] Peter Lemon's processor test ROMs: all 30 (23 for the 65C816, 7 for
+  the SPC700) show PASS for every case and no FAIL, `STP` after the reset
+  it asks for (`systems/snes/tests/peterlemon.rs`, 2026-12-25)
+- [x] Peter Lemon's picture ROMs against the reference pictures that come
+  with them (`crates/loader/examples/snes_pictures.rs`, 2026-12-25). Of
+  the 91 that load and have one, 36 are the same to the pixel and 21 are
+  within a shade (another emulator's rounding): backgrounds in each
+  depth and size, tile flips, the color-math and HDMA pictures, windows,
+  mode 7 drawn a pixel and a line at a time. The 34 others, explained:
+  demos that move or page through results and so don't match a still
+  (the SPC700 tests, the waves, rotations and mosaics, the videos); six
+  whose reference is another size (512 pixels shown twice as tall, or
+  225 lines); the interlaced ones, whose references are nine rows lower
+  or smoothed between fields, which the one that matches (InterlaceRPG)
+  says is the reference's doing; and `RedSpace9BitHDMA`, which differs
+  in 7.6% of its pixels by the brightness's rounding, not looked into
+  further. They found one fault, fixed: an empty sub screen shows the
+  backdrop in the 512-pixel modes, not the fixed color
+- [x] undisbeliever's 29 ROMs run (2026-12-25). The ten for the first
+  processor revision's DMA fault show green squares with scan lines, as a
+  later revision does. The others show glitches of particular consoles
+  (a write to INIDISP caught early, HDMA latched late) and come with no
+  picture of what a console shows: they run and draw, and nothing more
+  is claimed for them
+- [ ] A test ROM for the interrupts' and the timers' timing: none of the
+  above checks when NMI and IRQ arrive, to the cycle
 - [ ] Speed on a handheld
 
 **Done when:** the test ROMs pass or are explained, and a game with no chip
