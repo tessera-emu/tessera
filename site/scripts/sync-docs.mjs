@@ -25,6 +25,7 @@ const PAGES = {
 	'docs/guide/files.md': 'files',
 	'docs/guide/skins.md': 'skins',
 	'docs/guide/troubleshooting.md': 'troubleshooting',
+	'docs/guide/roadmap.md': 'roadmap',
 	'docs/guide/game-boy.md': 'game-boy',
 	'docs/systems/gb/compatibility.md': 'game-boy/games',
 	'docs/systems/gb/test-roms.md': 'game-boy/tests',
@@ -33,10 +34,13 @@ const PAGES = {
 	'docs/systems/psx/compatibility.md': 'playstation/games',
 	'docs/systems/psx/test-roms.md': 'playstation/tests',
 	'docs/systems/psx/README.md': 'playstation/details',
+	'docs/guide/nes.md': 'nes',
+	'docs/systems/nes/test-roms.md': 'nes/tests',
+	'docs/systems/nes/README.md': 'nes/details',
 	'CHANGELOG.md': 'changelog',
 };
 /** Pages whose own title says too little away from its folder. */
-const TITLES = { 'game-boy/details': 'Game Boy: options and details', 'playstation/details': 'PlayStation: options and details' };
+const TITLES = { 'game-boy/details': 'Game Boy: options and details', 'playstation/details': 'PlayStation: options and details', 'nes/details': 'NES: options and details' };
 
 for (const name of readdirSync(out)) if (name !== 'index.mdx') rmSync(join(out, name), { recursive: true });
 

@@ -22,7 +22,9 @@ Systems with documents of their own: the [Game Boy](gb/README.md) and the
 [PlayStation](psx/README.md). To build one, see
 [Adding a system](adding-a-system.md).
 
-The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
+The Tessera column follows `docs/ROADMAP.md`; blank means it has no phase
+yet. [Which systems Tessera plays](../guide/roadmap.md) has the order for those
+meant to come.
 
 ## With a RetroArch core (154)
 
@@ -68,10 +70,10 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `dos` | DOS (PC) | dosbox_pure, dosbox_core, dosbox_svn, virtualxt |  |
 | `dreamcast` | Sega Dreamcast | flycast |  |
 | `easyrpg` | EasyRPG Game Engine | easyrpg |  |
-| `famicom` | Nintendo Family Computer | mesen, mesen2, nestopia, fceumm, quicknes, rustynes |  |
+| `famicom` | Nintendo Family Computer | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Playable ([the NES](nes/README.md), Phase 6, second) |
 | `fba` | FinalBurn Alpha | fbalpha2012, fbalpha2012_neogeo, fbalpha2012_cps1, fbalpha2012_cps2, fbalpha2012_cps3 |  |
 | `fbneo` | FinalBurn Neo | fbneo |  |
-| `fds` | Nintendo Famicom Disk System | mesen, mesen2, nestopia, fceumm, rustynes |  |
+| `fds` | Nintendo Famicom Disk System | mesen, mesen2, nestopia, fceumm, rustynes | Playable ([the NES](nes/README.md), Phase 6, second) |
 | `fmtowns` | Fujitsu FM Towns | mame |  |
 | `gamate` | Bit Corporation Gamate | mame |  |
 | `gameandwatch` | Nintendo Game and Watch | mame, gw |  |
@@ -118,7 +120,7 @@ The Tessera column follows `docs/ROADMAP.md`; blank means not planned yet.
 | `neogeo` | SNK Neo Geo | fbneo, geolith, mame |  |
 | `neogeocd` | SNK Neo Geo CD | neocd, fbneo, geolith |  |
 | `neogeocdjp` | SNK Neo Geo CD | neocd, fbneo, geolith |  |
-| `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Phase 6, second |
+| `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Playable ([the NES](nes/README.md), Phase 6, second) |
 | `ngp` | SNK Neo Geo Pocket | mednafen_ngp, race |  |
 | `ngpc` | SNK Neo Geo Pocket Color | mednafen_ngp, race |  |
 | `odyssey2` | Magnavox Odyssey 2 | o2em, mame |  |

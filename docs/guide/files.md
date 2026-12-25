@@ -22,11 +22,16 @@ removes them (Android: through its own folder picker), and says whether
 each system's firmware is found. On desktop it also moves saves, states
 and screenshots to another folder (say, one that syncs): everything is
 copied, and the originals go only once every copy has worked; X moves
-them back. On Android, firmware goes in
-`Android/data/io.github.tessera_emu.tessera/files/bios`, where a file
-manager or `adb push` reaches it; or add the folder you keep it in (a
-handheld's card often has `BIOS` beside `ROMs`) as a game folder, and
-Tessera copies what it needs from there.
+them back.
+
+On Android, **Add a BIOS folder** opens the folder picker at the `BIOS`
+folder beside your games, if there is one (a handheld's card often has
+`BIOS` beside `ROMs`); pick the folder you keep firmware in, whatever it's
+called. It's used where it is: Tessera finds files by name in it and two
+levels of folders inside, and looks through it again each time it starts. A
+folder called `bios` inside a game folder is used the same way. Tessera's
+own folder, `Android/data/io.github.tessera_emu.tessera/files/bios`, comes
+first; a file manager or `adb push` reaches it.
 
 **Keep saves with the games** there puts saves, states, screenshots,
 cheats, recordings and play history (favorites too) in a `Tessera` folder

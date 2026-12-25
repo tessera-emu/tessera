@@ -372,6 +372,7 @@ impl InputSource for AndroidInput {
             controllers: self.gamepads.iter().flat_map(|g| g.values().cloned()).collect(),
             touches: raw.touches.iter().map(|(&id, &(x, y))| (id as u64, x, y)).collect(),
             touch_began: std::mem::take(&mut raw.touch_began),
+            mouse: None,
         }
     }
 

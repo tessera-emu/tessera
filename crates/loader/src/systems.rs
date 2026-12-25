@@ -61,9 +61,28 @@ pub static PLAYSTATION: GameSystem = GameSystem {
     folders: &["psx", "ps1", "playstation", "sonyplaystation"],
 };
 
+pub static NES: GameSystem = GameSystem {
+    id: "nes",
+    name: "NES",
+    code: "NES",
+    maker: "Nintendo",
+    kind: SystemKind::Nes,
+    folders: &["nes", "famicom", "nintendoentertainmentsystem", "nintendonintendoentertainmentsystem"],
+};
+
+/// The Famicom's disk drive: the NES core plays its disks.
+pub static FAMICOM_DISK_SYSTEM: GameSystem = GameSystem {
+    id: "fds",
+    name: "Famicom Disk System",
+    code: "FDS",
+    maker: "Nintendo",
+    kind: SystemKind::Nes,
+    folders: &["fds", "famicomdisksystem", "nintendofamicomdisksystem", "nintendofamilycomputerdisksystem"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 3] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION];
+pub static SYSTEMS: [&GameSystem; 5] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {
@@ -103,6 +122,7 @@ mod tests {
         }
         assert_eq!(GameSystem::by_folder("Nintendo - Game Boy Color"), Some(&GAME_BOY_COLOR));
         assert_eq!(GameSystem::by_folder("Sony - PlayStation"), Some(&PLAYSTATION));
+        assert_eq!(GameSystem::by_folder("Nintendo - Family Computer Disk System"), Some(&FAMICOM_DISK_SYSTEM));
         assert_eq!(GameSystem::by_folder("Homebrew"), None);
     }
 }

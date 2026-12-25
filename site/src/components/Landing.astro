@@ -10,6 +10,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const systems = [
 	{ name: 'Game Boy', also: 'and Game Boy Color', page: 'game-boy', hue: 100, facts: ['Passes all 385 accuracy tests it runs', '80 games checked, no known issues', 'Two linked Game Boys on one screen'] },
 	{ name: 'PlayStation', also: 'the first one', page: 'playstation', hue: 215, facts: ['3D at up to 9× the resolution', '70 games checked, no known issues', 'No BIOS needed'] },
+	{ name: 'NES', also: 'Famicom and its Disk System', page: 'nes', hue: 5, facts: ['Passes all 147 of AccuracyCoin\'s tests', 'Disks turn themselves over', 'Light gun, paddle and four players'] },
 ];
 // The app's tiles: how light each one is, the same in every card.
 const tiles = [18, 40, 33, 29, 24, 20, 40, 33, 30, 25, 19, 38, 34, 28, 23, 18, 22, 39, 31, 26];
@@ -27,7 +28,7 @@ const tiles = [18, 40, 33, 29, 24, 20, 40, 33, 30, 25, 19, 38, 34, 28, 23, 18, 2
 				</a>
 			))}
 		</div>
-		<p class="after">The aim is every console from the 8-bit era to the PS3 and Xbox 360. <a href="https://github.com/tessera-emu/tessera/blob/main/docs/ROADMAP.md">See the roadmap</a></p>
+		<p class="after">The aim is every console from the 8-bit era to the PS3 and Xbox 360. <a href={`${base}roadmap/`}>See which systems are next</a></p>
 	</section>
 
 	<section class="pair">

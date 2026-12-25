@@ -14,9 +14,11 @@ tessera-gpu.workspace = true
 chd = "0.4"
 # The deflated blocks of .pbp discs.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+tessera-nes.workspace = true
 zip = { workspace = true }
 crc32fast.workspace = true
 log.workspace = true
+sevenz-rust2 = { version = "0.30", default-features = false }
 
 
 [dev-dependencies]

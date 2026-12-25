@@ -14,15 +14,18 @@ are:
 
 | System | Files |
 |---|---|
-| [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, zipped or not |
+| [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, in a `.zip` or `.7z` or not |
+| [NES, Famicom](nes.md) | `.nes`, and Famicom Disk System disks as `.fds` or `.qd`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 
 Folders for each system, named as [ES-DE](https://es-de.org) names them
-(`gb`, `gbc`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
+(`gb`, `gbc`, `nes`, `fds`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
 beside it only shows from a `psx` folder.
 
-No BIOS is needed. Some add a console's own startup screen, and a few
-PlayStation games want Sony's: see [PlayStation](playstation.md#bios) and
+No BIOS is needed, except for Famicom Disk System disks, which need
+[the Disk System's](nes.md#famicom-disk-system). Some add a console's
+own startup screen, and a few PlayStation games want Sony's: see
+[PlayStation](playstation.md#bios) and
 [the Game Boy's files](../systems/gb/README.md#firmware).
 
 ## Play
@@ -38,10 +41,17 @@ bring saves over from RetroArch.
 
 ## The library
 
-In the library, `/` (Y on a gamepad) searches, F (X) filters by system,
+In the library, `/` (Y on a gamepad) searches, F (X) filters by system
+(or, among one system's games, by originals, hacks, translations and homebrew),
 V (Select) switches between grid and list, Page Up / Page Down (the
 shoulder buttons) jump to the previous or next letter, and Space (R2)
 marks a favorite. The library opens on the game played last.
+
+Hacks, translations, homebrew, prototypes and demos have a label. Tessera
+knows them by the tags in the file's name, such as `(Hack)`, `[T+Eng]`, `(PD)`
+or `(Proto)`, or by a folder called `Hacks`, `Translations` or `Homebrew`.
+Games with the same title say what differs, such as "Japan" or "Rev 1".
+
 On desktop, O opens a game file outside the library, and a file dropped on
 the window starts at once, zipped or not.
 

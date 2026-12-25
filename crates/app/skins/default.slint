@@ -386,10 +386,84 @@ component SystemTag inherits Rectangle {
     }
 }
 
+// What a game is besides its title ("Hack", "Translation · English",
+// "Rev 1"): on a card's picture, or after the title in a list.
+component GameLabel inherits Rectangle {
+    in property <string> label;
+    in property <length> most;           // how wide it can be
+    horizontal-stretch: 0;
+    width: min(root.most, words.preferred-width + 14px);
+    height: words.preferred-height + 6px;
+    border-radius: 6px;
+    background: #14111fe0;
+    words := Text {
+        width: parent.width - 14px;
+        text: root.label;
+        color: #f1eefb;
+        font-weight: 600;
+        font-size: 12px;
+        overflow: elide;
+    }
+}
+
+// A game's title on one line. While its card is in focus, a name too long
+// for it scrolls to its end, twice: moving, it keeps the screen drawing.
+component CardTitle inherits Rectangle {
+    in property <string> title;
+    in property <bool> focused;
+    in property <color> ink;
+    in property <length> size;
+    in property <int> weight: 600;
+    // How much of the name there's no room for.
+    property <length> over: line.preferred-width - root.width;
+    property <bool> scrolled;
+    property <bool> scrolls: root.focused && root.over > 0 && !root.scrolled;
+    changed focused => { self.scrolled = false; }
+    changed title => { self.scrolled = false; }
+    min-width: 0px;
+    preferred-width: line.preferred-width;
+    min-height: line.preferred-height;
+    preferred-height: line.preferred-height;
+    horizontal-stretch: 1;
+    clip: true;
+    line := Text {
+        width: parent.width;
+        visible: !root.scrolls;
+        text: root.title;
+        color: root.ink;
+        font-weight: root.weight;
+        font-size: root.size;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    if root.scrolls : Text {
+        property <string> title: root.title;
+        property <duration> start;
+        property <duration> run: root.over / 1px * 22ms;
+        property <duration> at: mod(animation-tick() - start, run + 2.5s);
+        init => { self.start = animation-tick(); }
+        changed title => { self.start = animation-tick(); }
+        Timer {
+            interval: 2 * (run + 2.5s);
+            triggered => { root.scrolled = true; }
+        }
+        // A second to read the start, and a while at the end.
+        x: -root.over * clamp((at - 1s) / run, 0, 1);
+        width: self.preferred-width;
+        height: parent.height;
+        text: root.title;
+        color: root.ink;
+        font-weight: root.weight;
+        font-size: root.size;
+        vertical-alignment: center;
+    }
+}
+
 // A game in the grid: the picture (or a mosaic), the title and its system.
 
 component GameCard inherits Card {
     in property <Game> game;
+    in property <string> label;        // what it is, on the picture
     in property <bool> purple;         // one system's games (SystemGames.dc.html): the purple look
     in property <string> monogram;     // the initials on its mosaic
     property <string> code: Theme.system-code(game.system);
@@ -414,19 +488,18 @@ component GameCard inherits Card {
             }
             // No picture: a mosaic with the system's icon.
             if game.thumb.width == 0 : Mosaic { border-radius: 10px; index: game.title.character-count; monogram: root.monogram; icon: Theme.system-icon(root.code); }
+            if root.label != "" : GameLabel { x: 6px; y: 6px; most: parent.width - 12px; label: root.label; }
         }
         HorizontalLayout {
             padding-top: 10px;
             padding-left: 4px;
             padding-right: 4px;
             spacing: 8px;
-            Text {
-                text: game.title;
-                color: root.purple ? Theme.text : Theme.library-text;
-                font-weight: 600;
-                font-size: Theme.compact ? 14px : 16px;
-                overflow: elide;
-                vertical-alignment: center;
+            CardTitle {
+                title: game.title;
+                focused: root.selected;
+                ink: root.purple ? Theme.text : Theme.library-text;
+                size: Theme.compact ? 14px : 16px;
             }
             // 4:3 screens leave the title the room; one system's games need no tag.
             if !Theme.compact && !root.purple : VerticalLayout { alignment: center; SystemTag { system: game.system; in-color: game.color; } }
@@ -442,6 +515,7 @@ component GameCard inherits Card {
 // they're all the same) and when it was last played.
 component GameRow inherits Card {
     in property <Game> game;
+    in property <string> label;
     in property <bool> purple;
     callback clicked;
     lift: false;
@@ -472,18 +546,17 @@ component GameRow inherits Card {
         HorizontalLayout {
             horizontal-stretch: 1;
             spacing: 8px;
-            Text {
+            CardTitle {
                 horizontal-stretch: 0;
                 max-width: self.preferred-width;
-                text: game.title;
-                color: root.purple ? Theme.text : Theme.library-text;
-                font-weight: 600;
-                font-size: 16px;
-                overflow: elide;
-                vertical-alignment: center;
+                title: game.title;
+                focused: root.selected;
+                ink: root.purple ? Theme.text : Theme.library-text;
+                size: 16px;
             }
             if game.favorite : Icon { name: "star"; size: 14px; tint: Theme.orange; y: (parent.height - self.height) / 2; }
-            if game.detail != "" : Text {
+            if root.label != "" : GameLabel { most: 320px; label: root.label; y: (parent.height - self.height) / 2; }
+            if root.label == "" && game.detail != "" : Text {
                 horizontal-stretch: 0;
                 text: game.detail;
                 color: root.muted;
@@ -1069,6 +1142,7 @@ export component App inherits Window {
     // sidebar) instead of this one's.
     in-out property <bool> own-library: true;
     in property <[Game]> games;
+    in property <[string]> game-labels; // what each of `games` is besides its title: "Hack", "Rev 1"; or ""
     in property <bool> games-in-color;  // a game in `games` also plays in color: the mark's key in the hint bar
     in property <int> selected;
     in property <int> screen;              // 0 library, 1 playing, 2 paused, 3 settings
@@ -1160,6 +1234,9 @@ export component App inherits Window {
     in property <bool> touch-arranging;   // the player is arranging it, from the pause menu
     in property <bool> touch-speed-buttons; // the rewind and fast-forward buttons are on
     in property <float> touch-opacity: 0.14; // how opaque the gamepad is drawn, 0.1-0.6
+    in property <bool> crosshair-visible; // a controller's stick aims a light gun
+    in property <length> crosshair-x;     // the crosshair's middle
+    in property <length> crosshair-y;
     callback touch-arrange(string);       // "smaller", "larger", "speed" (rewind and fast-forward on or off), "reset" or "done"
     in property <int> library-view;       // 0 grid, 1 list
     callback view-clicked(int);
@@ -1378,8 +1455,9 @@ export component App inherits Window {
                                     image-rendering: pixelated;
                                 }
                                 if game.thumb.width == 0 : Mosaic { border-radius: 10px; index: game.title.character-count; monogram: game.monogram; icon: Theme.system-icon(game.system); }
+                                if game-labels[n] != "" : GameLabel { x: 6px; y: 6px; most: parent.width - 12px; label: game-labels[n]; }
                             }
-                            Text { text: game.title; color: focused ? Theme.selected-text : Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                            CardTitle { title: game.title; focused: focused; ink: focused ? Theme.selected-text : Theme.text; size: 15px; }
                             if !root.lib-compact : Text { text: game.color ? game.system + " · Color" : game.system; color: Theme.muted; font-size: 13px; overflow: elide; }
                         }
                         TouchArea { clicked => { root.tile-clicked(n); } }
@@ -1468,7 +1546,18 @@ export component App inherits Window {
         property <float> u: root.tv-u;
         property <Game> hero: tv-item < tv-games.length ? tv-games[tv-item]
             : { title: "", system: "", monogram: "", detail: "" };
+        // How much of the name's width at its full size there's room for.
+        property <float> hero-fit: 1100px * u / max(1px, one-line.preferred-width);
         background: Theme.base;
+        one-line := Text {
+            x: 0;
+            y: 0;
+            visible: false;
+            text: hero.title;
+            font-family: Theme.display-font;
+            font-weight: 700;
+            font-size: 120px * u;
+        }
         Rectangle {
             x: parent.width - self.width;
             y: 0;
@@ -1521,9 +1610,12 @@ export component App inherits Window {
                     color: Theme.text;
                     font-family: Theme.display-font;
                     font-weight: 700;
-                    font-size: 120px * u;
+                    // A long name is smaller, and a longer one on two lines.
+                    font-size: (hero-fit >= 1 ? 120px : hero-fit > 0.65 ? 118px * hero-fit : 70px) * u;
+                    wrap: word-wrap;
                     overflow: elide;
                     max-width: 1100px * u;
+                    max-height: 175px * u;
                 }
                 Text { text: tv-games.length > 0 ? hero.detail : "The games you play will show up here."; color: Theme.orange; font-size: 34px * u; font-weight: 600; }
                 HorizontalLayout {
@@ -1577,7 +1669,7 @@ export component App inherits Window {
                 property <length> pitch: 300px * u + Theme.card-gap;
                 content-width: tv-games.length * pitch - Theme.card-gap + Theme.page-x;
                 content-x: min(0px, max(self.width - self.content-width, -(tv-item - 2) * pitch));
-                for g[i] in tv-games : Card {
+                for g[i] in tv-games : card := Card {
                     x: i * row.pitch;
                     y: 14px * u;
                     width: 300px * u;
@@ -1598,14 +1690,13 @@ export component App inherits Window {
                             }
                             if g.thumb.width == 0 : Mosaic { border-radius: 16px * u; index: g.title.character-count; monogram: g.monogram; icon: Theme.system-icon(g.system); }
                         }
-                        Text {
-                            text: g.title;
-                            color: i == tv-item ? Theme.selected-text : Theme.muted;
-                            font-size: 30px * u;
-                            font-weight: i == tv-item ? 700 : 500;
-                            overflow: elide;
-                            height: 50px * u;
-                            vertical-alignment: bottom;
+                        Rectangle { height: 8px * u; }
+                        CardTitle {
+                            title: g.title;
+                            focused: card.selected;
+                            ink: i == tv-item ? Theme.selected-text : Theme.muted;
+                            size: 30px * u;
+                            weight: i == tv-item ? 700 : 500;
                         }
                     }
                     TouchArea { clicked => { root.tv-clicked(i); } }
@@ -2141,6 +2232,7 @@ export component App inherits Window {
                             width: root.width - 2 * Theme.page-x;
                             height: parent.height - 10px;
                             game: games[r];
+                            label: game-labels[r];
                             purple: library-system != "";
                             selected: r == root.selected && nav-row == 0;
                             clicked => { root.tile-clicked(r); }
@@ -2154,6 +2246,7 @@ export component App inherits Window {
                                 height: parent.height - Theme.card-gap;
                                 visible: i < games.length;
                                 game: games[i];
+                                label: game-labels[i];
                                 purple: library-system != "";
                                 monogram: games[i].monogram;
                                 selected: i == root.selected && nav-row == 0;
@@ -2586,6 +2679,20 @@ export component App inherits Window {
             height: Theme.hints-height;
             Hint { button: "A"; label: !ticking ? "Copy to " + copy-to[copy-item - copy-what.length].name : copy-what[copy-item].used ? "Untick" : "Tick"; }
             Hint { button: "B"; label: "Back"; }
+        }
+    }
+
+    // A light gun's crosshair: white on black, to show on anything.
+    if crosshair-visible && screen == 1 : Rectangle {
+        for size in [5px, 2px] : Rectangle {
+            property <brush> ink: size == 5px ? black : white;
+            for flat in [true, false] : Rectangle {
+                width: flat ? 25px + size : size;
+                height: flat ? size : 25px + size;
+                x: crosshair-x - self.width / 2;
+                y: crosshair-y - self.height / 2;
+                background: parent.ink;
+            }
         }
     }
 

@@ -127,10 +127,11 @@ export global Theme {
     // same table as SYSTEMS in library.rs); an unknown system keeps its name.
     public pure function system-code(name: string) -> string {
         name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA"
-            : name == "PlayStation" ? "PS1" : name
+            : name == "PlayStation" ? "PS1" : name == "NES" ? "NES" : name == "Famicom Disk System" ? "FDS" : name
     }
     public pure function system-maker(name: string) -> string {
-        name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" ? "Nintendo"
+        name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES"
+            || name == "Famicom Disk System" ? "Nintendo"
             : name == "PlayStation" ? "Sony" : ""
     }
 
@@ -144,6 +145,8 @@ export global Theme {
         system == "GB" || system == "Game Boy" ? system-icons[0]
             : system == "GBC" || system == "Game Boy Color" ? system-icons[1]
             : system == "PS1" || system == "PlayStation" ? system-icons[2]
+            : system == "NES" ? system-icons[3]
+            : system == "FDS" || system == "Famicom Disk System" ? system-icons[4]
             : @image-url("")
     }
 
@@ -156,7 +159,7 @@ export global Theme {
 
     // The hue of each system (HANDOFF.md), by the short code.
     public pure function system-hue(code: string) -> float {
-        code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0
+        code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0 : code == "FDS" ? 45
             : code == "SNES" ? 275 : code == "N64" ? 140 : code == "SMS" ? 210
             : code == "GEN" ? 225 : code == "SAT" ? 190 : code == "DC" ? 25
             : code == "PS1" ? 235 : code == "PS2" ? 260 : 250

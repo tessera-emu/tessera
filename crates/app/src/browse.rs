@@ -3,6 +3,7 @@
 
 use tessera_loader::GameSystem;
 
+use crate::labels::Kind;
 use crate::library::Entry;
 use crate::played::Played;
 
@@ -15,6 +16,8 @@ pub enum Filter {
     Recent,
     /// The user's favorites.
     Favorites,
+    /// One kind of game, within a system.
+    Kind(Kind),
     System(&'static GameSystem),
     /// Games whose system isn't known yet (zips, unopened).
     Other,
@@ -27,6 +30,7 @@ impl Filter {
             Filter::All => ALL,
             Filter::Recent => RECENT,
             Filter::Favorites => "Favorites",
+            Filter::Kind(k) => k.plural(),
             Filter::System(s) => s.name,
             Filter::Other => "Other",
         }
@@ -50,8 +54,8 @@ pub struct Browse {
     /// The entries shown, as indices into the library, in display order.
     pub shown: Vec<usize>,
     /// One system's games only (picked from the systems), or every game.
-    /// Within a system the filter's choices are All, Recently played and
-    /// Favorites.
+    /// Within a system the filter's choices are All, Recently played,
+    /// Favorites and the kinds of game there are, if there's more than one.
     pub system: Option<&'static GameSystem>,
 }
 
@@ -76,6 +80,11 @@ impl Browse {
             }
             if favorite {
                 filters.push(Filter::Favorites);
+            }
+            let has = |k: &Kind| entries.iter().any(|e| in_view(e) && e.kind == *k);
+            let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(has).collect();
+            if kinds.len() > 1 {
+                filters.extend(kinds.into_iter().map(Filter::Kind));
             }
         } else {
             if played.any_played() {
@@ -117,6 +126,7 @@ impl Browse {
                 Filter::All => true,
                 Filter::Recent => played.last_played(&stems[*i]).is_some(),
                 Filter::Favorites => played.is_favorite(&stems[*i]),
+                Filter::Kind(k) => e.kind == k,
                 Filter::System(s) => e.system == Some(s),
                 Filter::Other => e.system.is_none(),
             })
@@ -129,6 +139,9 @@ impl Browse {
         if filter == Filter::Recent {
             self.shown
                 .sort_by_key(|&i| std::cmp::Reverse(played.last_played(&stems[i])));
+        } else if !words.is_empty() {
+            // A game before the hacks of it.
+            self.shown.sort_by_key(|&i| entries[i].kind != Kind::Original);
         }
     }
 
@@ -197,6 +210,8 @@ mod tests {
             size: 0,
             modified: 0,
             id: None,
+            kind: Kind::default(),
+            label: String::new(),
         }
     }
 
@@ -255,6 +270,30 @@ mod tests {
         assert_eq!(b.prev_filter(), 2, "back round to the last");
         b.filter = 2;
         assert_eq!(b.prev_filter(), 1);
+    }
+
+    #[test]
+    fn kinds_of_game_within_a_system() {
+        let mut entries = [entry("A Mario Hack", "Game Boy"), entry("Mario", "Game Boy")];
+        let mut b = Browse {
+            system: GameSystem::by_name("Game Boy"),
+            ..Browse::default()
+        };
+        b.refresh(&entries, &Played::default());
+        assert_eq!(names(&b), ["All"], "one kind: nothing to choose");
+        entries[0].kind = Kind::Hack;
+        b.refresh(&entries, &Played::default());
+        assert_eq!(names(&b), ["All", "Originals", "Hacks"]);
+        assert_eq!(b.shown, [0, 1], "by title");
+        b.query = "mario".into();
+        b.refresh(&entries, &Played::default());
+        assert_eq!(b.shown, [1, 0], "a search has the original first");
+        b.filter = 2;
+        b.refresh(&entries, &Played::default());
+        assert_eq!(b.shown, [0]);
+        b.system = None;
+        b.refresh(&entries, &Played::default());
+        assert_eq!(names(&b), ["All", "Game Boy"]);
     }
 
     #[test]

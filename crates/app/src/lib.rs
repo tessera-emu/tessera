@@ -42,7 +42,9 @@ mod fonts;
 mod link;
 mod game_pass;
 pub mod gpu;
+mod gun;
 mod icons;
+mod labels;
 pub mod input;
 pub mod library;
 pub mod save_transfer;
@@ -429,6 +431,8 @@ struct State {
     cli_dirs: Option<Vec<PathBuf>>,
     /// The platform's game folders, by name, for the Folders page.
     folder_names: Vec<String>,
+    /// Which of `folder_names` hold firmware ([`GameFolders::firmware`]).
+    folder_firmware: Vec<bool>,
     /// Everyone's paths with the game data in Tessera's own storage, where
     /// it is unless the config moves it.
     device_paths: Paths,
@@ -477,13 +481,15 @@ struct State {
     touch_controls: Vec<touch::Control>,
     /// The window size and picture rectangle the controls were laid out
     /// for.
-    touch_laid_out_for: Option<[f32; 6]>,
+    touch_laid_out_for: Option<[f32; 7]>,
     /// How the controls looked when last sent to the skin.
     touch_looks: Vec<touch::Pressed>,
     /// The fingers on the gamepad, and the stick each has.
     touch_fingers: touch::Fingers,
     /// The hotkeys held on the gamepad (rewind, fast-forward).
     touch_hotkeys: Vec<Action>,
+    /// A light gun's aim, in a game that has one.
+    aiming: gun::Aiming,
     /// The screen has been touched this run: the pause menu offers to
     /// arrange the gamepad.
     touch_used: bool,
@@ -740,6 +746,9 @@ pub fn run(mut platform: Platform) -> Result<()> {
         }
         Folders::Platform(f) => Arc::from(f),
     };
+    // Firmware in folders only the platform's own reader reaches.
+    let firmware_list = platform.paths.library_cache.with_file_name("firmware.tsv");
+    platform.paths.firmware = Some(Arc::new(library::FirmwareIndex::new(folders.clone(), firmware_list)));
     // Saves, states and screenshots: where the config says, if not the
     // usual folder.
     let device_paths = platform.paths.clone();
@@ -818,6 +827,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
         folder_names: folders.names(),
+        folder_firmware: folders.firmware(),
         folders,
         cli_dirs,
         device_paths,
@@ -849,6 +859,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         touch_looks: Vec::new(),
         touch_fingers: touch::Fingers::default(),
         touch_hotkeys: Vec::new(),
+        aiming: gun::Aiming::default(),
         touch_used: false,
         arranging: false,
         drag: None,
@@ -2062,8 +2073,11 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     if touch_hotkeys(st, &touched.hotkeys) && st.screen == Screen::Playing {
         pause(st, ui, now, &frame);
     }
+    let gun = update_gun(st, ui, &frame, &pad, now);
     st.pad = if st.screen == Screen::Playing {
-        merge(pad, touched.state)
+        let mut pad = merge(pad, touched.state);
+        pad.gun = gun;
+        pad
     } else {
         InputState::default()
     };
@@ -2361,6 +2375,7 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
         picture.1,
         picture.2,
         picture.3,
+        session.info().buttons.len() as f32,
     ];
     let mut relaid = st.touch_laid_out_for != Some(key);
     if relaid {
@@ -2416,6 +2431,41 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
     touched
 }
 
+/// A light gun's aim and trigger, for a game that has one, and the
+/// crosshair a stick moves.
+fn update_gun(
+    st: &mut State,
+    ui: &ComponentInstance,
+    frame: &InputFrame,
+    pad: &InputState,
+    now: Instant,
+) -> tessera_core::Gun {
+    let playing = st.screen == Screen::Playing
+        && !st.hold_until_release
+        && st.session.as_ref().is_some_and(|s| s.system().light_gun());
+    let sf = ui.window().scale_factor();
+    let num = |name| skin::get_number(ui, name) as f32;
+    let picture = (num("frame-x"), num("frame-y"), num("frame-width"), num("frame-height"));
+    let fingers: Vec<_> = frame.touches.iter().map(|&(id, x, y)| (id, x / sf, y / sf)).collect();
+    let aim = gun::Aim {
+        picture,
+        mouse: frame.mouse.map(|(x, y, down)| (x / sf, y / sf, down)),
+        fingers: &fingers,
+        stick: pad.right_stick,
+        button: pad.is_pressed(tessera_core::Button::R1),
+    };
+    let controls = &st.touch_controls;
+    let shown = st.touch_visible;
+    let gun = st.aiming.update(&aim, playing, |x, y| shown && touch::hit(controls, x, y).is_some(), now);
+    let crosshair = st.aiming.crosshair();
+    skin::set_if_changed(ui, "crosshair-visible", Value::Bool(crosshair.is_some()));
+    if let Some((x, y)) = crosshair {
+        skin::set_number_if_changed(ui, "crosshair-x", (picture.0 + x * picture.2) as f64);
+        skin::set_number_if_changed(ui, "crosshair-y", (picture.1 + y * picture.3) as f64);
+    }
+    gun
+}
+
 /// Rewind and fast-forward held on the gamepad: tell the session when
 /// they start and stop, as the triggers do. True when the menu button was
 /// just pressed, to open the pause menu.
@@ -2451,7 +2501,9 @@ fn touch_key(session: &Session, screen: (f32, f32)) -> String {
     } else {
         "portrait"
     };
-    format!("{}-{shape}", session.info().id)
+    // A mat's games have more on the screen.
+    let mat = if touch::has_mat(session.info().buttons) { "-mat" } else { "" };
+    format!("{}{mat}-{shape}", session.info().id)
 }
 
 /// While arranging: a finger put on a control carries it, and where it's
@@ -2638,6 +2690,7 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         if st.folders.changed() {
             st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
             st.folder_names = st.folders.names();
+            st.folder_firmware = st.folders.firmware();
             use_saves_beside(st, ui);
             if on_folders {
                 show_settings(st, ui);
@@ -2667,6 +2720,7 @@ fn filter_counts(st: &State) -> Vec<usize> {
                 .iter()
                 .filter(|e| st.played.is_favorite(&e.files_stem()))
                 .count(),
+            Filter::Kind(k) => in_view.iter().filter(|e| e.kind == k).count(),
             Filter::System(s) => in_view.iter().filter(|e| e.system == Some(s)).count(),
             Filter::Other => in_view.iter().filter(|e| e.system.is_none()).count(),
         })
@@ -2790,7 +2844,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 5] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -2805,6 +2859,17 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 3] = [
         "psx",
         include_bytes!("../systems/consoles/psx.svg"),
         include_bytes!("../systems/controllers/psx.svg"),
+    ),
+    (
+        "nes",
+        include_bytes!("../systems/consoles/nes.svg"),
+        include_bytes!("../systems/controllers/nes.svg"),
+    ),
+    (
+        "fds",
+        include_bytes!("../systems/consoles/fds.svg"),
+        // It's played with the Famicom's.
+        include_bytes!("../systems/controllers/fds.svg"),
     ),
 ];
 
@@ -3448,7 +3513,10 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
             let saved = tessera_session::storage::GameFiles { stem: stem.clone() }
                 .last_slot(&st.paths)
                 .map(|(n, t)| (n, millis(t)));
-            let detail = tv_meta(when, saved, now);
+            let mut detail = tv_meta(when, saved, now);
+            if !e.label.is_empty() {
+                detail = format!("{} · {detail}", e.label);
+            }
             skin::game(
                 &e.title,
                 e.system_name(),
@@ -4346,13 +4414,21 @@ fn window_presets(
     out
 }
 
+/// How many times as wide as tall the game's pixels are shown, by Settings ›
+/// Video › Aspect ratio.
+fn shown_aspect(st: &State, s: &Session) -> f32 {
+    let fb = s.framebuffer();
+    let (original, now) = (s.info().pixel_aspect, s.system().pixel_aspect());
+    st.config.video.aspect.of(original, now, (fb.width, fb.height))
+}
+
 /// The window sizes on offer for the game playing, if any.
 fn window_sizes(st: &State, ui: &ComponentInstance) -> Vec<(u32, u32)> {
     let Some(s) = st.session.as_ref() else {
         return Vec::new();
     };
     let fb = s.framebuffer();
-    let width = (fb.width as f32 * s.system().pixel_aspect()).round() as u32;
+    let width = (fb.width as f32 * shown_aspect(st, s)).round() as u32;
     let monitor = st.window.as_ref().and_then(|w| w.monitor_size(ui.window()));
     window_presets((width, fb.height), monitor, st.config.window.borderless)
 }
@@ -4926,6 +5002,8 @@ fn system_setting_changed(st: &mut State, page: &SystemPage, def: &tessera_core:
         if let Err(e) = s.apply_setting(def.key, &value) {
             log::warn!("{}: {e}", def.key);
         }
+        // It may have plugged in something with other buttons.
+        rebuild_mapper(st);
     }
 }
 
@@ -4999,17 +5077,22 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
             }
         }
         None => {
-            rows.extend(
-                (0..st.folder_names.len()).map(|i| FolderRow::Games(GameFolder::Platform(i))),
-            );
+            let platform = |firmware: bool| {
+                (0..st.folder_names.len())
+                    .filter(move |i| platform_firmware(st, *i) == firmware)
+                    .map(|i| FolderRow::Games(GameFolder::Platform(i)))
+            };
+            rows.extend(platform(false));
             if st.folders.can_add() {
                 rows.push(FolderRow::AddGames);
             }
+            // The platform's BIOS folders go with the others below.
+            rows.extend(platform(true));
         }
     }
     rows.extend((0..st.config.paths.bios.len()).map(FolderRow::Bios));
     rows.push(FolderRow::OwnBios);
-    if st.pick_folder.is_some() {
+    if st.pick_folder.is_some() || st.folders.can_add_firmware() {
         rows.push(FolderRow::AddBios);
     }
     for kind in SystemKind::ALL {
@@ -5188,6 +5271,11 @@ fn short_path(path: &Path, max: usize) -> String {
     }
 }
 
+/// Whether the platform's folder `i` holds firmware, not games.
+fn platform_firmware(st: &State, i: usize) -> bool {
+    st.folder_firmware.get(i).copied().unwrap_or(false)
+}
+
 /// A Folders row's label, value and help.
 fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, String, String) {
     let confirm = selected && st.confirm_delete;
@@ -5212,6 +5300,11 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                     let p = &st.config.paths.roms[i];
                     (short_path(p, 60), removable(p.display().to_string(), "the games"))
                 }
+                GameFolder::Platform(i) if platform_firmware(st, i) => {
+                    let name = st.folder_names[i].clone();
+                    let help = removable(format!("{name}. Firmware is found by name, here and two levels of folders inside"), "the files");
+                    return (name, "BIOS folder".into(), help);
+                }
                 GameFolder::Platform(i) => {
                     let name = st.folder_names[i].clone();
                     (name.clone(), removable(name, "the games"))
@@ -5222,7 +5315,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::AddGames => (
             "Add a game folder".into(),
             String::new(),
-            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios, or in a BIOS folder picked here.".into(),
+            "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios.".into(),
         ),
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
@@ -5233,7 +5326,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
             )
         }
         FolderRow::OwnBios => {
-            let how = if st.window.is_some() {
+            let how = if st.window.is_some() || st.folders.can_add_firmware() {
                 "Put firmware files here, or add a folder where you keep them."
             } else {
                 "Put firmware files here with a file manager or adb."
@@ -5247,6 +5340,11 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 ),
             )
         }
+        FolderRow::AddBios if st.folders.can_add_firmware() => (
+            "Add a BIOS folder".into(),
+            String::new(),
+            "Pick the folder you keep firmware in. It's used where it is: files are found by name, in it and two levels of folders inside.".into(),
+        ),
         FolderRow::AddBios => (
             "Add a BIOS folder".into(),
             String::new(),
@@ -5255,15 +5353,14 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::Firmware(kind, i) => {
             let bios = &kind.bios_files()[i];
             let info = kind.info();
-            let roots = tessera_session::bios_roots(&st.config, &st.paths);
-            let found = tessera_session::find_bios(bios, info.id, &roots);
+            let found = tessera_session::find_firmware(bios, info.id, &st.config, &st.paths);
             let value = match (&found, bios.required) {
                 (Some(_), _) => "Found",
                 (None, true) => "Missing",
                 (None, false) => "Not found",
             };
             let help = match &found {
-                Some(p) => format!("{} Found at {}.", bios.description, p.display()),
+                Some(p) => format!("{} Found at {p}.", bios.description),
                 None => format!(
                     "{} Put {} in a BIOS folder.",
                     bios.description, bios.file_name
@@ -5513,6 +5610,10 @@ fn change_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
             log::info!("asking for a game folder");
             st.folders.add_folder();
         }
+        FolderRow::AddBios if st.folders.can_add_firmware() => {
+            log::info!("asking for a BIOS folder");
+            st.folders.add_firmware_folder();
+        }
         FolderRow::AddBios => st.want_folder = Some(FolderFor::Bios),
         FolderRow::GameData if st.pick_folder.is_some() => {
             if st.session.is_some() {
@@ -5550,6 +5651,7 @@ fn reset_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
             let name = st.folder_names.get(i).cloned().unwrap_or_default();
             st.folders.remove(i);
             st.folder_names = st.folders.names();
+            st.folder_firmware = st.folders.firmware();
             toast(st, format!("Removed {name}"));
         }
         FolderRow::Bios(i) => {
@@ -5804,6 +5906,7 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.audio_devices = st.audio.devices();
     st.skins = skin::find(&st.paths.skins);
     st.folder_names = st.folders.names();
+    st.folder_firmware = st.folders.firmware();
     st.skin_names = st.skins.iter().map(|(n, _)| n.clone()).collect();
     st.shader_names = shaders::find(&st.paths.shaders);
     st.shader_params.borrow_mut().clear();
@@ -5837,7 +5940,7 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
             if profile.is_some() {
                 rows.push(BindRow::Device);
             }
-            rows.extend(bindings::control_rows(&info).into_iter().map(BindRow::Bind));
+            rows.extend(bindings::control_rows(kind.all_buttons()).into_iter().map(BindRow::Bind));
             rows.push(BindRow::NewProfile);
             if profile.is_some() {
                 rows.push(BindRow::DeleteProfile);
@@ -7300,6 +7403,8 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         "games",
         Value::Model(ModelRc::new(VecModel::from(games))),
     );
+    let labels: Vec<String> = st.browse.shown.iter().map(|&i| st.entries[i].label.clone()).collect();
+    skin::set(ui, "game-labels", skin::strings(&labels));
     // For the color mark's key in the hint bar.
     let in_color = st
         .browse
@@ -7353,7 +7458,7 @@ fn show_entries(st: &mut State, ui: &ComponentInstance, entries: Vec<Entry>) {
         && entries
             .iter()
             .zip(&st.entries)
-            .all(|(a, b)| a.location == b.location && a.system == b.system && a.title == b.title);
+            .all(|(a, b)| a.location == b.location && a.system == b.system && a.title == b.title && a.label == b.label);
     if !same {
         let keep = selected_location(st);
         st.entries = entries;
@@ -7500,20 +7605,15 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     // A system drawing on the GPU (its setting) leaves its picture there.
     let id = session.info().id;
     let hw = pass.hardware(id, session.hardware_video());
+    let session = st.session.as_ref().unwrap();
+    let aspect = shown_aspect(st, session);
     if let Some(p) = pass.draw(
         session.framebuffer(),
         hw.as_ref(),
         (size.width, size.height),
         st.crt,
         st.config.video.scaling,
-        // Without aspect correction, only the console's own pixel shape
-        // goes: a picture whose shape is set by its size (the
-        // PlayStation's 4:3) keeps it.
-        if st.config.video.aspect_correction {
-            session.system().pixel_aspect()
-        } else {
-            session.system().pixel_aspect() / session.info().pixel_aspect
-        },
+        aspect,
     ) {
         st.stats.picture(p.w, p.h);
         if let Some(img) = p.new_image {

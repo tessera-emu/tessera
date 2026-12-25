@@ -20,7 +20,9 @@ use tessera_loader::{SystemKind, load};
 /// the performance notes.
 /// The PlayStation measured 16 (OpenBIOS's animation, debug build, an
 /// M-series Mac, 2026-12-18, once its devices were ticked in batches).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0)];
+/// The NES measured 1.3 (its background drawn while the CPU spins, debug
+/// build, a Windows desktop, 2026-12-22).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -80,6 +82,17 @@ fn game(kind: SystemKind) -> Box<dyn System> {
             load("speed.gb", rom).unwrap().system
         }
         SystemKind::PlayStation => Box::new(tessera_psx::PlayStation::new(Box::new(Blank))),
+        SystemKind::Nes => {
+            // The background and sprites on, and a loop: the PPU draws every
+            // line while the CPU spins.
+            let mut rom = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            rom.resize(16 + 0x4000 + 0x2000, 0);
+            // LDA #$1E; STA $2001; loop: JMP loop
+            rom[16..24].copy_from_slice(&[0xA9, 0x1E, 0x8D, 0x01, 0x20, 0x4C, 0x05, 0x80]);
+            // Reset at 0x8000.
+            rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0x80]);
+            load("speed.nes", rom).unwrap().system
+        }
     }
 }
 

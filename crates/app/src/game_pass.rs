@@ -18,7 +18,8 @@ use tessera_core::Framebuffer;
 use tessera_session::Scaling;
 
 const SHADER: &str = r#"
-struct U { src: vec2<f32>, scale: f32, crt: f32 };
+// zoom: output pixels per source pixel. sharp: t is the core's own picture.
+struct U { zoom: vec2<f32>, sharp: f32, crt: f32 };
 @group(0) @binding(0) var t: texture_2d<f32>;
 @group(0) @binding(1) var s: sampler;
 @group(0) @binding(2) var<uniform> u: U;
@@ -34,12 +35,22 @@ struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 }
 
 @fragment fn fs(in: VOut) -> @location(0) vec4<f32> {
-    let c = textureSample(t, s, in.uv).rgb;
+    var uv = in.uv;
+    if (u.sharp > 0.5) {
+        // Pixels as sharp as nearest, but an output pixel across the seam
+        // of two gets some of each, so all come out the same width at a
+        // scale that isn't whole. At a whole one no output pixel is.
+        let size = vec2<f32>(textureDimensions(t));
+        let p = uv * size;
+        let seam = floor(p + 0.5);
+        uv = (seam + clamp((p - seam) * u.zoom, vec2(-0.5), vec2(0.5))) / size;
+    }
+    let c = textureSample(t, s, uv).rgb;
     if (u.crt < 0.5) {
         return vec4(c, 1.0);
     }
     // Scanlines: darken the edges of each source row.
-    let row = fract(in.pos.y / u.scale);
+    let row = fract(in.pos.y / u.zoom.y);
     let scan = mix(0.55, 1.0, smoothstep(0.0, 0.3, row) * (1.0 - smoothstep(0.7, 1.0, row)));
     // Aperture-grille mask across output columns.
     let m = u32(in.pos.x) % 3u;
@@ -96,7 +107,8 @@ pub struct GamePass {
     hw: Option<Hw>,
     /// The bind group reading the hardware renderer's picture.
     hw_bind_group: Option<(wgpu::Texture, wgpu::BindGroup)>,
-    /// Smooth sampling, for a picture drawn above the system's resolution.
+    /// Smooth sampling, for a picture drawn above the system's resolution
+    /// and for the seams between pixels.
     linear: wgpu::Sampler,
 }
 
@@ -376,8 +388,6 @@ impl GamePass {
             return None;
         }
         let out_size = picture_size(src_size, window, scaling, aspect);
-        // Output pixels per source row, for the scanlines.
-        let scale = out_size.1 as f32 / src_size.1 as f32;
 
         if hw.is_none() && self.src.as_ref().map(|s| s.1) != Some(src_size) {
             let t = self.texture(
@@ -490,15 +500,16 @@ impl GamePass {
         }
 
         let u: [f32; 4] = [
-            src_size.0 as f32,
-            src_size.1 as f32,
-            scale,
+            // A window too small for the picture shrinks it: plain linear.
+            (out_size.0 as f32 / src_size.0 as f32).max(1.0),
+            (out_size.1 as f32 / src_size.1 as f32).max(1.0),
+            if hw.is_none() && !from_mid { 1.0 } else { 0.0 },
             if crt && !from_mid { 1.0 } else { 0.0 },
         ];
         let bytes: Vec<u8> = u.iter().flat_map(|f| f.to_ne_bytes()).collect();
         self.queue.write_buffer(&self.uniforms, 0, &bytes);
         if hw.is_none() && self.bind_group.is_none() {
-            self.bind_group = Some(self.bind(&self.src.as_ref().unwrap().0));
+            self.bind_group = Some(self.bind_with(&self.src.as_ref().unwrap().0, &self.linear));
         }
         let bind_group = if from_mid {
             self.mid_bind_group.as_ref()

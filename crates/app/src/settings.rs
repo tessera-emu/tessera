@@ -6,7 +6,7 @@
 
 use tessera_core::SettingKind;
 use tessera_session::{
-    Config, FpsCounter, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice,
+    Aspect, Config, FpsCounter, LibraryView, Scaling, SearchKeyboard, SystemIcons, ThemeChoice,
 };
 
 /// A page of the settings screen.
@@ -215,15 +215,29 @@ const VIDEO: &[Entry] = &[
         },
     },
     Entry {
-        key: "aspect_correction",
-        label: "Aspect correction",
-        help: "Show pixels at the shape the original display had, rather than square.",
-        kind: ON_OFF,
+        key: "aspect",
+        label: "Aspect ratio",
+        help: "For systems whose pixels weren't square, such as the NES. Original is the shape a TV gave them (PAL's are wider), 4:3 makes the whole picture that shape, and Square leaves them narrow.",
+        kind: SettingKind::Choice(&[
+            ("original", "Original"),
+            ("4:3", "4:3"),
+            ("square", "Square"),
+        ]),
         desktop_only: false,
         step: 1,
         unit: "",
-        get: |c| c.video.aspect_correction.to_string(),
-        set: |c, v| c.video.aspect_correction = flag(v),
+        get: |c| match c.video.aspect {
+            Aspect::Original => "original".into(),
+            Aspect::FourThree => "4:3".into(),
+            Aspect::Square => "square".into(),
+        },
+        set: |c, v| {
+            c.video.aspect = match v {
+                "4:3" => Aspect::FourThree,
+                "square" => Aspect::Square,
+                _ => Aspect::Original,
+            }
+        },
     },
     Entry {
         key: "fps_counter",
@@ -451,10 +465,12 @@ mod tests {
         step(fps, &mut c, false, &DESKTOP);
         assert_eq!(shown(fps, &c, &DESKTOP), "Advanced", "wraps round");
 
-        let aspect = find(Page::Video, "aspect_correction");
-        let was = c.video.aspect_correction;
-        step(aspect, &mut c, false, &DESKTOP);
-        assert_ne!(c.video.aspect_correction, was);
+        let aspect = find(Page::Video, "aspect");
+        assert_eq!(shown(aspect, &c, &DESKTOP), "Original");
+        step(aspect, &mut c, true, &DESKTOP);
+        assert_eq!(c.video.aspect, Aspect::FourThree);
+        step(aspect, &mut c, true, &DESKTOP);
+        assert_eq!(c.video.aspect, Aspect::Square);
     }
 
     #[test]

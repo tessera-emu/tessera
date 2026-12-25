@@ -54,6 +54,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`), `7` typing a cheat or a player's name (`text-title`, `text-help`, and the search's field and keyboard), `8` who's playing (`players`), `9` adding or changing a player (`edit-player`). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
+| `game-labels` | `[string]` | no | What each of `games` is besides its title, in the same order: "Hack", "Translation · English", "Homebrew", "Prototype" or "Demo", then what tells it from another game of the same title ("USA · Rev 1"); empty for most. |
 | `games-in-color` | `bool` | no | A game in `games` has `color` set: show a key to the color mark (the built-in skin puts "Also in color" in the hint bar). |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
 | `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has sized it for the user's Scaling setting (a whole-pixel scale unless they chose Fit or Stretch), and any other size scales it twice. |
@@ -71,11 +72,13 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `touch-arranging` | `bool` | no | The player is arranging the gamepad (Touch controls, in the pause menu): show it over the paused game with Smaller, Larger, Fainter, Bolder, rewind and fast-forward on or off, Reset and Done buttons instead of the menu. Dragging a control moves it. |
 | `touch-speed-buttons` | `bool` | no | Whether the gamepad has its rewind and fast-forward buttons, for showing that while it's arranged (`touch-controls` already leaves them out when they're off). |
 | `touch-opacity` | `float` | no | How opaque the player wants the gamepad drawn, 0.1 to 0.6 (0.14 at first), set with Fainter and Bolder while arranging it. |
+| `crosshair-visible` | `bool` | no | A controller's stick is aiming a light gun: draw a crosshair over the game. With a mouse or a finger there's none. |
+| `crosshair-x`, `crosshair-y` | `length` | no | The middle of the crosshair, in the window's coordinates. |
 | `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
 | `can-add-folders` | `bool` | no | Tessera can ask the user for a game folder (Android's folder picker, the desktop's open dialog). Show a way to do it: A and Start do it while the library is empty, and Start does it from the library on Android. |
 | `can-open-files` | `bool` | no | The platform can ask the user for a game file to open (desktop). Show a way to do it: O does it from the library. |
 | `library-view` | `int` | no | How to show the library: `0` grid, `1` list. The user switches with Select (V on a keyboard), and Tessera remembers it. In list view, set `columns` to 1. |
-| `systems` | `[string]` | no | The filter's choices: "All" first, then "Recently played" (last played first) and "Favorites" when they'd show anything, each system in the library, and "Other" for games whose system isn't known yet. |
+| `systems` | `[string]` | no | The filter's choices: "All" first, then "Recently played" (last played first) and "Favorites" when they'd show anything, each system in the library, and "Other" for games whose system isn't known yet. With one system's games (`library-system`), its kinds of game instead of the systems, if it has more than one: "Originals", "Hacks", "Translations" and "Homebrew". |
 | `system-filter` | `int` | no | Index of the chosen filter in `systems`; `games` holds only what it lets through. X (F on a keyboard) moves to the next. |
 | `search` | `string` | no | The search text; `games` holds only titles containing all its words. |
 | `searching` | `bool` | no | The user is typing a search (Y, or / on a keyboard). Give your text field the keyboard focus while it's true and take it away when it turns false. A or Enter ends the search and keeps it; B or Escape clears it. |
@@ -203,7 +206,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `library-system-detail` | `string` | no | Beside it: "Nintendo · 1038 games". |
 | `theme` | `string` | no | General › Theme: `"dark"`, `"light"` or `"system"` (the OS's choice). The built-in skin sets `Theme.light` from it, using Slint's `Palette.color-scheme` for `"system"`. |
 | `system-counts` | `[int]` | no | How many games each of `systems` holds (ignoring the search), for a sidebar's counts. |
-| `tv-games` | `[Game]` | no | The TV home's row (`screen` 6): the games played last, the last first, each with `detail` "Played 2 days ago". Tessera opens on it in the TV layout (the one Automatic picks everywhere but on a small 4:3 screen); B on the systems or every game comes back to it, and B in a system's games goes to the systems. |
+| `tv-games` | `[Game]` | no | The TV home's row (`screen` 6): the games played last, the last first, each with `detail` "Played 2 days ago", after its label if it has one ("Hack · Played 2 days ago"). Tessera opens on it in the TV layout (the one Automatic picks everywhere but on a small 4:3 screen); B on the systems or every game comes back to it, and B in a system's games goes to the systems. |
 | `tv-item` | `int` | no | The one in focus: Left and Right move, A plays it, Up goes to the bar, Y searches, Start (or S on a keyboard) opens the settings. |
 | `tv-clicked(int)` | callback | no | The TV home: a game of the row was tapped (`-1` for its Systems tab still works, from before `tv-tab-clicked`). |
 | `tv-tab-clicked(int)` | callback | no | A tab of the TV layout's bar was tapped: `0` Home, `1` Systems, `2` All games. The bar is on all three screens; a system's games are under Systems. |

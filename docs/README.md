@@ -16,8 +16,10 @@ checks the parts of it a script can, and CI runs it.
 | [Installing](guide/install.md) | Which file to download, and the first start |
 | [Getting started](guide/getting-started.md) | Adding games, the library, the window, cheats |
 | [Controls](guide/controls.md) | Keys, controllers and touch controls |
+| [Which systems](guide/roadmap.md) | What Tessera plays, what's coming, and in what order |
 | [Game Boy](guide/game-boy.md) | What it does with Game Boy games, and how accurate it is |
 | [PlayStation](guide/playstation.md) | The same for the PlayStation, and setting it up |
+| [NES and Famicom](guide/nes.md) | The same for the NES, and the Famicom Disk System's BIOS |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
@@ -32,6 +34,8 @@ checks the parts of it a script can, and CI runs it.
 | [Game Boy](systems/gb/README.md) | The core's status, options, firmware, design and known gaps |
 | [PlayStation](systems/psx/README.md) | The PS1 core's status, options, firmware, design and known gaps |
 | [PlayStation plan](systems/psx/plan.md) | How the PS1 core was built, with its measurements, and what's left |
+| [Game Boy Advance plan](systems/gba/plan.md) | How the GBA core will be built: what proves it, its features, and the steps |
+| [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**
 
@@ -59,6 +63,7 @@ checks the parts of it a script can, and CI runs it.
 | [Heavy systems](research/heavy-systems.md) | What the Xbox 360 and its peers need from Tessera first |
 | [Linux handhelds](research/linux-handhelds.md) | What running on Anbernic's and similar devices takes |
 | [Box art](research/box-art.md) | Where pictures and videos of games can come from |
+| [The NES experiment](research/nes-experiment.md) | What adding a second system showed about shared code |
 
 ## Where a new document goes
 

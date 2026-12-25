@@ -32,6 +32,7 @@ export default defineConfig({
 				{
 					label: 'Systems',
 					items: [
+						{ label: 'Roadmap', slug: 'roadmap' },
 						{
 							label: 'Game Boy',
 							items: [
@@ -50,6 +51,14 @@ export default defineConfig({
 								{ label: 'Options and details', slug: 'playstation/details' },
 							],
 						},
+						{
+							label: 'NES and Famicom',
+							items: [
+								{ label: 'Overview', slug: 'nes' },
+								{ label: 'Accuracy tests', slug: 'nes/tests' },
+								{ label: 'Options and details', slug: 'nes/details' },
+							],
+						},
 					],
 				},
 				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'files', 'skins', 'troubleshooting'] },
@@ -57,7 +66,6 @@ export default defineConfig({
 					label: 'Project',
 					items: [
 						'changelog',
-						{ label: 'Roadmap', link: `${github}/blob/main/docs/ROADMAP.md` },
 						{ label: 'Report a problem', link: `${github}/issues` },
 					],
 				},
