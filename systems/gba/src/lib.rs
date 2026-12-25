@@ -465,7 +465,8 @@ impl Gba {
         for (at, word) in STAND_IN.into_iter().filter(|_| !self.has_bios) {
             self.bus.bios[at..at + 4].copy_from_slice(&word.to_le_bytes());
         }
-        for (at, code) in [(WAIT_AT, &WAIT[..]), (HALT_AT, &HALT[..]), (BURN_AT, &BURN[..])].into_iter().filter(|_| !self.has_bios) {
+        // `SWI 0x01`: [`bios::RESET_AT`].
+        for (at, code) in [(WAIT_AT, &WAIT[..]), (HALT_AT, &HALT[..]), (BURN_AT, &BURN[..]), (bios::RESET_AT, &[0xEF01_0000, NOP, NOP][..])].into_iter().filter(|_| !self.has_bios) {
             for (i, word) in code.iter().enumerate() {
                 let at = at as usize + i * 4;
                 self.bus.bios[at..at + 4].copy_from_slice(&word.to_le_bytes());
@@ -1111,8 +1112,17 @@ mod tests {
     /// handheld's BIOS or ours: how long it took, in cycles, and what it
     /// left in R0, R1 and R3.
     fn call_takes(bios: Option<&[u8]>, thumb: bool, number: u32, regs: [u32; 4], memory: &[(u32, u32)]) -> (u64, [u32; 5]) {
-        const CODE: u32 = 0x0300_0000;
-        let mut gba = Gba::new(vec![0; 0x200]);
+        call_from(0x0300_0000, bios, thumb, number, regs, memory)
+    }
+
+    /// The same, with the calling code where `code` says.
+    fn call_from(code: u32, bios: Option<&[u8]>, thumb: bool, number: u32, regs: [u32; 4], memory: &[(u32, u32)]) -> (u64, [u32; 5]) {
+        // Memory given in the cartridge's range is the cartridge.
+        let mut rom = vec![0; 0x1000];
+        for &(at, word) in memory.iter().filter(|m| m.0 >> 24 == 8) {
+            rom[at as usize & 0xFFC..][..4].copy_from_slice(&word.to_le_bytes());
+        }
+        let mut gba = Gba::new(rom);
         // Both start as the startup leaves a game, at the same moment.
         gba.intro = false;
         if let Some(bios) = bios {
@@ -1122,29 +1132,32 @@ mod tests {
             gba.cpu.set_cpsr(mode);
             gba.cpu.r[13] = stack;
         }
-        for &(at, word) in memory {
+        for &(at, word) in memory.iter().filter(|m| m.0 >> 24 != 8) {
             gba.bus.write32(at, word, Access::N);
         }
         // The call, then a mark in R7 that it's over: a halt comes back
         // before its interrupt is taken.
         if thumb {
-            gba.bus.write16(CODE, 0xDF00 | number as u16, Access::N);
-            gba.bus.write16(CODE + 2, 0x2701, Access::N);
-            gba.bus.write16(CODE + 4, 0xE7FE, Access::N);
+            gba.bus.write16(code, 0xDF00 | number as u16, Access::N);
+            gba.bus.write16(code + 2, 0x2701, Access::N);
+            gba.bus.write16(code + 4, 0xE7FE, Access::N);
             gba.cpu.set_cpsr(MODE_SYS | FLAG_T);
         } else {
-            gba.bus.write32(CODE, 0xEF00_0000 | number << 16, Access::N);
-            gba.bus.write32(CODE + 4, 0xE3A0_7001, Access::N);
-            gba.bus.write32(CODE + 8, 0xEAFF_FFFE, Access::N);
+            gba.bus.write32(code, 0xEF00_0000 | number << 16, Access::N);
+            gba.bus.write32(code + 4, 0xE3A0_7001, Access::N);
+            gba.bus.write32(code + 8, 0xEAFF_FFFE, Access::N);
         }
         gba.cpu.r[7] = 0;
         gba.cpu.r[..4].copy_from_slice(&regs);
-        gba.cpu.jump(&mut gba.bus, CODE);
+        gba.cpu.jump(&mut gba.bus, code);
         let from = gba.bus.now;
         // When it first went to sleep, if it did.
         let mut slept = 0;
-        for _ in 0..2_000_000 {
-            if gba.cpu.r[7] == 1 {
+        // The BIOS uses R7 for its own ends on the way: the mark counts
+        // once the game's code is running again.
+        let back = |gba: &Gba| gba.cpu.r[7] == 1 && gba.cpu.cpsr & 0x1F == MODE_SYS && (code..code + 0x20).contains(&gba.cpu.r[15]);
+        for _ in 0..4_000_000 {
+            if back(&gba) {
                 break;
             }
             gba.step();
@@ -1152,7 +1165,10 @@ mod tests {
                 slept = (gba.bus.now - from) as u32;
             }
         }
-        assert_eq!(gba.cpu.r[7], 1, "call {number:#x} came back");
+        // One that never comes back says so, in place of a time.
+        if !back(&gba) {
+            return (u64::MAX, [0; 5]);
+        }
         // And a sum of the memory a call might have written.
         let sum = [&gba.bus.ewram[0x1000..0x1200], &gba.bus.iwram[0x1000..0x1200]].iter().flat_map(|m| m.iter()).fold(0u32, |sum, &b| sum.wrapping_mul(31).wrapping_add(b as u32));
         (gba.bus.now - from, [gba.cpu.r[0], gba.cpu.r[1], gba.cpu.r[3], sum, slept])
@@ -1256,5 +1272,161 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+    }
+    /// Words of memory from bytes, at an address.
+    fn words(at: u32, bytes: &[u8]) -> Vec<(u32, u32)> {
+        bytes.chunks(4).enumerate().map(|(i, c)| { let mut w = [0u8; 4]; w[..c.len()].copy_from_slice(c); (at + i as u32 * 4, u32::from_le_bytes(w)) }).collect()
+    }
+
+    /// Made-up calls of the kinds that unpack and turn, for the test
+    /// below: a number, R0 to R3, memory, and a name.
+    type MadeUp = (String, u32, [u32; 4], Vec<(u32, u32)>);
+
+    fn made_up_calls() -> Vec<MadeUp> {
+        let mut seed = 0x1234_5678u32;
+        let mut rnd = move |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % n
+        };
+        let mut cases = Vec::new();
+        for round in 0..60 {
+            let src = [0x0200_0000, 0x0300_0800, 0x0800_0400][round % 3];
+            let dst = if round % 2 == 1 { 0x0300_1000 } else { 0x0200_1000 };
+            // LZ77: bytes, and runs that reach back as far as there is.
+            let len = rnd(48);
+            let mut d = (0x10 | len << 8).to_le_bytes().to_vec();
+            let mut made = 0;
+            while made < len {
+                let flags = rnd(256) as u8;
+                d.push(flags);
+                for bit in (0..8).rev() {
+                    if made >= len {
+                        break;
+                    }
+                    if flags >> bit & 1 == 0 || made == 0 {
+                        d.push(rnd(256) as u8);
+                        made += 1;
+                        if flags >> bit & 1 != 0 {
+                            // A run with nothing behind it: reach one back anyway.
+                            d.pop();
+                            d.extend_from_slice(&[0x00, 0x00]);
+                            made += 2;
+                        }
+                    } else {
+                        let (count, back) = (rnd(6), rnd(made.min(8)));
+                        d.extend_from_slice(&[(count << 4) as u8 | (back >> 8) as u8, back as u8]);
+                        made += count + 3;
+                    }
+                }
+            }
+            for number in [0x11, 0x12] {
+                cases.push((format!("LZ77 {round}"), number, [src, dst, 0, 0], words(src, &d)));
+            }
+            // Runs.
+            let len = rnd(40);
+            let mut d = (0x30 | len << 8).to_le_bytes().to_vec();
+            let mut made = 0;
+            while made < len {
+                let n = rnd(5);
+                if rnd(2) == 0 {
+                    d.extend_from_slice(&[0x80 | n as u8, rnd(256) as u8]);
+                    made += n + 3;
+                } else {
+                    d.push(n as u8);
+                    d.extend((0..=n).map(|_| rnd(256) as u8));
+                    made += n + 1;
+                }
+            }
+            for number in [0x14, 0x15] {
+                cases.push((format!("runs {round}"), number, [src, dst, 0, 0], words(src, &d)));
+            }
+            // Differences.
+            let len = rnd(40);
+            for (number, unit) in [(0x16, 1), (0x17, 1), (0x18, 2)] {
+                let mut d = (0x80 | unit | len << 8).to_le_bytes().to_vec();
+                d.extend((0..len + 2).map(|_| rnd(256) as u8));
+                cases.push((format!("differences {round}"), number, [src, dst, 0, 0], words(src, &d)));
+            }
+            // Huffman: two trees, one a level deep and one two, in 8 bits and 4.
+            let len = rnd(40);
+            let tree: &[u8] = if round % 2 == 0 { &[1, 0xC0, 0x41, 0x42] } else { &[3, 0x00, 0xC0, 0xC1, 0x11, 0x22, 0x33, 0x44] };
+            let mut d = (0x20 | if round % 4 < 2 { 8 } else { 4 } | len << 8).to_le_bytes().to_vec();
+            d.extend_from_slice(tree);
+            for _ in 0..24 {
+                d.extend_from_slice(&(rnd(0x1_0000) << 16 | rnd(0x1_0000)).to_le_bytes());
+            }
+            cases.push((format!("Huffman {round}"), 0x13, [src, dst, 0, 0], words(src, &d)));
+            // BitUnPack, with widths the BIOS isn't meant to be given too.
+            let (len, from, to) = (rnd(10), [1, 2, 4, 8, 3][rnd(5) as usize], [1, 2, 4, 8, 16, 32, 5][rnd(7) as usize]);
+            let mut m = words(src, &(0..12).map(|_| rnd(256) as u8).collect::<Vec<_>>());
+            let info = [0x0300_0900, 0x0200_0100, 0x0800_0500, 0x0200_0100][round % 4];
+            m.push((info, len | from << 16 | to << 24));
+            m.push((info + 4, rnd(4) << 30 | rnd(16)));
+            cases.push((format!("BitUnPack {round} {len} of {from} to {to} info {:02X}", info >> 24), 0x10, [src, dst, info, 0], m));
+            // The two affine sets.
+            let count = rnd(4);
+            let mut bg = Vec::new();
+            let mut obj = Vec::new();
+            for _ in 0..count {
+                let small = |r: u32| if r.is_multiple_of(3) { r % 512 } else { r } as u16;
+                let (x, y, sx, sy, angle) = (small(rnd(0x1_0000)), small(rnd(0x1_0000)), small(rnd(0x1_0000)), small(rnd(0x1_0000)), rnd(0x1_0000) as u16);
+                bg.extend_from_slice(&(rnd(0x1_0000) << 12).to_le_bytes());
+                bg.extend_from_slice(&(rnd(0x1_0000) << 4).to_le_bytes());
+                for v in [x, y, sx, sy, angle, 0] {
+                    bg.extend_from_slice(&v.to_le_bytes());
+                }
+                for v in [sx, sy, angle, 0] {
+                    obj.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            cases.push((format!("BgAffineSet {round}"), 0x0E, [src, dst, count, 0], words(src, &bg)));
+            cases.push((format!("ObjAffineSet {round}"), 0x0F, [src, dst, count, [2, 8][round % 2]], words(src, &obj)));
+        }
+        // Resets that leave the calling code alone.
+        for what in [0u32, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x84, 0xA0, 0xC0, 0x0C, 0x90, 0xFC] {
+            cases.push(("RegisterRamReset".to_string(), 0x01, [what, 0, 0, 0], vec![]));
+        }
+        cases
+    }
+
+    /// The calls that unpack, turn and clear, against the handheld's BIOS:
+    /// what they write, the registers they leave and the cycles they
+    /// take, from and to work RAM and the cartridge. Needs the BIOS file,
+    /// as the test above.
+    #[test]
+    fn our_bios_unpacks_as_the_handhelds_does() {
+        let Some(bios) = std::env::var_os("TESSERA_GBA_BIOS").and_then(|p| std::fs::read(p).ok()) else { return };
+        let mut wrong = Vec::new();
+        let mut check = |name: &str, code: u32, thumb: bool, number: u32, regs: [u32; 4], memory: &[(u32, u32)]| {
+            let real = call_from(code, Some(&bios), thumb, number, regs, memory);
+            let ours = call_from(code, None, thumb, number, regs, memory);
+            if real != ours {
+                wrong.push(format!("{number:02X} {name} {regs:08X?}: handheld {} {:08X?}, ours {} {:08X?}", real.0, real.1, ours.0, ours.1));
+            }
+        };
+        for (name, number, regs, memory) in made_up_calls() {
+            for thumb in [false, true] {
+                check(&name, 0x0300_0000, thumb, number, regs, &memory);
+            }
+        }
+        // Clearing a work RAM, called from the other one.
+        for what in [0x01, 0x81, 0xFD] {
+            check("RegisterRamReset", 0x0300_0000, false, 0x01, [what, 0, 0, 0], &[]);
+        }
+        for what in [0x02, 0x82, 0xFE] {
+            check("RegisterRamReset", 0x0203_0000, false, 0x01, [what, 0, 0, 0], &[]);
+        }
+        // Asked to unpack from where there's nothing to read.
+        for number in [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18] {
+            for from in [0xFFFF_FFFF, 0x0000_1000, 0x01FF_FFFC, 0x1000_0000] {
+                // These the handheld's BIOS takes for memory, and is a
+                // long time coming back from.
+                if from == 0x01FF_FFFC && !matches!(number, 0x10 | 0x13) || from == 0xFFFF_FFFF && number == 0x13 {
+                    continue;
+                }
+                check("from nowhere", 0x0300_0000, false, number, [from, 0x0200_1000, 0x0200_0100, 0], &[(0x0200_0100, 0x0401_0004)]);
+            }
+        }
+        assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong[..wrong.len().min(12)].join("\n"));
     }
 }

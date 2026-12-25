@@ -6,18 +6,19 @@
 //! taken, and goes back to the game. With the file, none of this runs.
 //!
 //! It answers what a call is documented to give (GBATEK's "BIOS
-//! Functions"). The arithmetic, the two memory copies and the checksum
-//! also take the cycles the handheld's BIOS takes over them, and leave
-//! its registers: both are held to that BIOS by a test in `lib.rs`. The
-//! call is answered at once and its time spent after, in code in the
-//! BIOS's memory that an interrupt can come into (`BURN` there). The
-//! other calls read and write memory a bus cycle at a time and take no
-//! time beyond that. `Halt` and the two waits for an interrupt run as
-//! code in the BIOS's memory (`HALT` and `WAIT` in `lib.rs`), because a
-//! game's interrupt handler can see where it interrupted. The sine table
-//! is worked out, not copied, and may be one step out from the
-//! handheld's in places. The sound driver's calls do nothing: games carry
-//! their own copy of it. Multiboot waits for the link cable.
+//! Functions"), and what the handheld's BIOS is seen to give where that
+//! says nothing. The calls also take the cycles the handheld's BIOS
+//! takes over them, and leave its registers: both are held to that BIOS
+//! by two tests in `lib.rs`. A call reads and writes memory in the
+//! BIOS's order and sizes, which is part of its time; the rest is
+//! counted. The call is answered at once and its time spent after, in
+//! code in the BIOS's memory that an interrupt can come into (`BURN`
+//! there). `Halt` and the two waits for an interrupt run as code in the
+//! BIOS's memory (`HALT` and `WAIT` in `lib.rs`), because a game's
+//! interrupt handler can see where it interrupted. The sine table is
+//! worked out, not copied. The sound driver's calls do nothing: nearly
+//! every game carries its own copy of it. Multiboot waits for the link
+//! cable.
 //!
 //! The arctangent's steps and constants, and the shape of the square
 //! root's loops, are as mGBA's has them (MPL-2.0).
@@ -55,29 +56,10 @@ fn r32(bus: &mut Bus, addr: u32) -> u32 {
     bus.read32(addr, Access::N)
 }
 
-/// The header of packed data: how long it is unpacked, in bytes.
-fn unpacked_len(bus: &mut Bus, src: u32) -> usize {
-    (r32(bus, src) >> 8) as usize
-}
-
-/// Put unpacked data where the game asked, in units of `unit` bytes.
-fn put(bus: &mut Bus, dst: u32, data: &[u8], unit: usize) {
-    for (i, chunk) in data.chunks(unit).enumerate() {
-        let mut bytes = [0u8; 4];
-        bytes[..chunk.len()].copy_from_slice(chunk);
-        let at = dst.wrapping_add((i * unit) as u32);
-        let access = if i == 0 { Access::N } else { Access::S };
-        match unit {
-            1 => bus.write8(at, bytes[0], access),
-            2 => bus.write16(at, u16::from_le_bytes([bytes[0], bytes[1]]), access),
-            _ => bus.write32(at, u32::from_le_bytes(bytes), access),
-        }
-    }
-}
-
 /// The sine of an angle in 256ths of a turn, in 2.14 fixed point.
 fn sine(angle: u32) -> i32 {
-    (((angle & 0xFF) as f64 * std::f64::consts::TAU / 256.0).sin() * 16384.0).round() as i32
+    // Cut short, not rounded, as the handheld's table is.
+    (((angle & 0xFF) as f64 * std::f64::consts::TAU / 256.0).sin() * 16384.0) as i32
 }
 
 fn cosine(angle: u32) -> i32 {
@@ -85,8 +67,9 @@ fn cosine(angle: u32) -> i32 {
 }
 
 // How long each call takes is the handheld's BIOS's own time for it,
-// measured by running that BIOS in this machine beside ours (the test
-// `our_bios_answers_as_the_handhelds_does`) and matched cycle for cycle:
+// measured by running that BIOS in this machine beside ours (the tests
+// `our_bios_answers_as_the_handhelds_does` and
+// `our_bios_unpacks_as_the_handhelds_does`) and matched cycle for cycle:
 // a call's fixed cost, and what its loops add. The loops' shapes for the
 // square root and the arctangent are as mGBA has them (MPL-2.0).
 
@@ -310,90 +293,208 @@ fn cpu_fast_set(cpu: &mut Cpu, bus: &mut Bus) -> u32 {
     94 + blocks * 7
 }
 
-fn lz77(bus: &mut Bus, src: u32) -> Vec<u8> {
-    let len = unpacked_len(bus, src);
-    let mut at = src.wrapping_add(4);
-    let mut next = |bus: &mut Bus| {
-        let byte = r8(bus, at);
-        at = at.wrapping_add(1);
+/// Where the `SWI` sits in the BIOS's memory that [`reset_memory`] comes
+/// back through.
+pub const RESET_AT: u32 = 0x3A0;
+
+/// Unpacked bytes on their way to memory: a byte at a time, or for video
+/// memory two at a time, the first kept until the second comes.
+struct Out {
+    at: u32,
+    count: u32,
+    pairs: bool,
+    kept: u8,
+}
+
+impl Out {
+    fn new(at: u32, pairs: bool) -> Self {
+        Self { at, count: 0, pairs, kept: 0 }
+    }
+
+    fn put(&mut self, bus: &mut Bus, byte: u8) {
+        let at = self.at.wrapping_add(self.count);
+        if !self.pairs {
+            bus.write8(at, byte, Access::N);
+        } else if self.count & 1 == 0 {
+            self.kept = byte;
+        } else {
+            bus.write16(at.wrapping_sub(1), u16::from_le_bytes([self.kept, byte]), Access::N);
+        }
+        self.count += 1;
+    }
+
+    /// Where the next write would go: an odd byte left over isn't written.
+    fn end(&self) -> u32 {
+        self.at.wrapping_add(if self.pairs { self.count & !1 } else { self.count })
+    }
+}
+
+/// `LZ77UnComp`: bytes as they are, or a run of bytes that came before.
+/// A run is read back from memory, so for video memory, where a byte
+/// waits for its pair, one that reaches the byte before it reads what
+/// was there. A run goes on past the length the header gives.
+fn lz77(cpu: &mut Cpu, bus: &mut Bus, pairs: bool) -> u32 {
+    let (mut src, dst) = (cpu.r[0], cpu.r[1]);
+    let mut left = (r32(bus, src) >> 8) as i32;
+    src = src.wrapping_add(4);
+    fn take(bus: &mut Bus, src: &mut u32) -> u8 {
+        let byte = r8(bus, *src);
+        *src = src.wrapping_add(1);
         byte
-    };
-    let mut out = Vec::with_capacity(len);
-    while out.len() < len {
-        let flags = next(bus);
+    }
+    let mut out = Out::new(dst, pairs);
+    let (byte_takes, run_takes, each_takes) = if pairs { (20, 25, 21) } else { (16, 22, 7) };
+    let mut cycles = if pairs { 89 } else { 79 } + (left > 0) as u32;
+    while left > 0 {
+        let flags = take(bus, &mut src);
+        cycles += 9;
         for bit in (0..8).rev() {
-            if out.len() >= len {
+            if left <= 0 {
                 break;
             }
             if flags >> bit & 1 == 0 {
-                out.push(next(bus));
+                let byte = take(bus, &mut src);
+                out.put(bus, byte);
+                cycles += byte_takes;
+                left -= 1;
                 continue;
             }
-            // Bytes that came before: how many, and how far back.
-            let (a, b) = (next(bus) as usize, next(bus) as usize);
+            // The first byte of a run is read twice: once for how many,
+            // once for how far back.
+            let a = r8(bus, src) as u32;
+            let (a, b) = (a | take(bus, &mut src) as u32, take(bus, &mut src) as u32);
             let back = ((a & 0xF) << 8 | b) + 1;
+            cycles += run_takes;
             for _ in 0..(a >> 4) + 3 {
-                if out.len() >= len {
-                    break;
-                }
-                out.push(if back <= out.len() { out[out.len() - back] } else { 0 });
+                let byte = r8(bus, dst.wrapping_add(out.count).wrapping_sub(back));
+                out.put(bus, byte);
+                cycles += each_takes;
+                left -= 1;
             }
         }
     }
-    out
+    (cpu.r[0], cpu.r[1]) = (src, out.end());
+    cpu.r[3] = if pairs && out.count & 1 != 0 { out.kept as u32 } else { 0 };
+    cycles
 }
 
-fn run_length(bus: &mut Bus, src: u32) -> Vec<u8> {
-    let len = unpacked_len(bus, src);
-    let mut at = src.wrapping_add(4);
-    let mut out = Vec::with_capacity(len);
-    while out.len() < len {
-        let flag = r8(bus, at);
-        at = at.wrapping_add(1);
+/// `RLUnComp`: runs of one byte, and stretches of bytes as they are.
+fn run_length(cpu: &mut Cpu, bus: &mut Bus, pairs: bool) -> u32 {
+    let (mut src, dst) = (cpu.r[0], cpu.r[1]);
+    let mut left = (r32(bus, src) >> 8) as i32;
+    src = src.wrapping_add(4);
+    let mut out = Out::new(dst, pairs);
+    let (run_takes, run_each, raw_takes, raw_each) = if pairs { (27, 15, 20, 15) } else { (17, 6, 12, 9) };
+    let mut cycles = match (pairs, left > 0) {
+        (false, false) => 89,
+        (false, true) => 93,
+        (true, false) => 92,
+        (true, true) => 97,
+    };
+    while left > 0 {
+        let flag = r8(bus, src);
+        src = src.wrapping_add(1);
         if flag & 0x80 != 0 {
-            let byte = r8(bus, at);
-            at = at.wrapping_add(1);
-            out.extend(std::iter::repeat_n(byte, (flag as usize & 0x7F) + 3));
+            let byte = r8(bus, src);
+            src = src.wrapping_add(1);
+            cycles += run_takes;
+            for _ in 0..(flag as u32 & 0x7F) + 3 {
+                out.put(bus, byte);
+                cycles += run_each;
+                left -= 1;
+            }
         } else {
-            for _ in 0..(flag & 0x7F) + 1 {
-                out.push(r8(bus, at));
-                at = at.wrapping_add(1);
+            cycles += raw_takes;
+            for _ in 0..(flag as u32 & 0x7F) + 1 {
+                let byte = r8(bus, src);
+                src = src.wrapping_add(1);
+                out.put(bus, byte);
+                cycles += raw_each;
+                left -= 1;
             }
         }
     }
-    out.truncate(len);
-    out
-}
-
-/// Each unit is the one before plus a difference.
-fn differences(bus: &mut Bus, src: u32, unit: usize) -> Vec<u8> {
-    let len = unpacked_len(bus, src);
-    let mut out = Vec::with_capacity(len);
-    let mut sum = 0u16;
-    for i in 0..(len / unit) as u32 {
-        let at = src.wrapping_add(4 + i * unit as u32);
-        sum = sum.wrapping_add(if unit == 1 { r8(bus, at) as u16 } else { r16(bus, at) });
-        out.extend_from_slice(&sum.to_le_bytes()[..unit]);
+    // A pair written takes a cycle more than the write.
+    if pairs {
+        cycles += out.count / 2;
     }
-    out
+    (cpu.r[0], cpu.r[1], cpu.r[3]) = (src, out.end(), 0x170);
+    cycles
 }
 
-/// Huffman-coded data: a tree of two-way nodes, then the bits that walk it,
-/// 32 at a time from the top one.
-fn huffman(bus: &mut Bus, src: u32) -> Vec<u8> {
+/// `Diff8bitUnFilter`, to work RAM or to video memory, and
+/// `Diff16bitUnFilter`: each unit is the one before plus a difference.
+fn differences(cpu: &mut Cpu, bus: &mut Bus, number: u8) -> u32 {
+    let (src, dst) = (cpu.r[0], cpu.r[1]);
+    let len = r32(bus, src) >> 8;
+    let from = src.wrapping_add(4);
+    cpu.r[3] = 0x170;
+    match number {
+        0x16 => {
+            let mut sum = 0u8;
+            for i in 0..len {
+                sum = sum.wrapping_add(r8(bus, from.wrapping_add(i)));
+                bus.write8(dst.wrapping_add(i), sum, Access::N);
+            }
+            (cpu.r[0], cpu.r[1]) = (from.wrapping_add(len), dst.wrapping_add(len));
+            if len == 0 { 82 } else { 80 + 11 * len }
+        }
+        // Two bytes to a write: an odd one at the end is read and dropped.
+        0x17 => {
+            let mut sum = 0u8;
+            let mut pair = [0u8; 2];
+            for i in 0..len {
+                sum = sum.wrapping_add(r8(bus, from.wrapping_add(i)));
+                pair[i as usize & 1] = sum;
+                if i & 1 != 0 {
+                    bus.write16(dst.wrapping_add(i - 1), u16::from_le_bytes(pair), Access::N);
+                }
+            }
+            (cpu.r[0], cpu.r[1]) = (from.wrapping_add(len), dst.wrapping_add(len & !1));
+            if len == 0 { 89 } else { 82 + 36 * (len / 2) + 16 * (len & 1) }
+        }
+        _ => {
+            let units = len.div_ceil(2);
+            let (mut sum, mut last) = (0u16, 0xBA4);
+            for i in 0..units {
+                let diff = r16(bus, from.wrapping_add(i * 2));
+                if i > 0 {
+                    last = diff as u32;
+                }
+                sum = sum.wrapping_add(diff);
+                bus.write16(dst.wrapping_add(i * 2), sum, Access::N);
+            }
+            (cpu.r[0], cpu.r[1], cpu.r[3]) = (from.wrapping_add(units * 2), dst.wrapping_add(units * 2), last);
+            if len == 0 { 82 } else { 80 + 11 * units }
+        }
+    }
+}
+
+/// `HuffUnComp`: a tree of two-way nodes, then the bits that walk it, 32
+/// at a time from the top one. What the leaves hold fills words from the
+/// bottom.
+fn huffman(cpu: &mut Cpu, bus: &mut Bus) -> u32 {
+    let (src, dst) = (cpu.r[0], cpu.r[1]);
     let header = r32(bus, src);
-    let (width, len) = (header & 0xF, (header >> 8) as usize);
-    let width = if width == 0 { 8 } else { width };
+    let (width, len) = (header & 0xF, header >> 8);
     let tree = src.wrapping_add(5);
     let mut bits_at = src.wrapping_add(4 + (r8(bus, src.wrapping_add(4)) as u32 + 1) * 2);
-    let mut out = Vec::with_capacity(len + 4);
-    let (mut word, mut filled) = (0u32, 0);
+    let (mut word, mut filled, mut written) = (0u32, 0, 0);
     let mut node = tree;
-    'unpack: while out.len() < len {
+    let mut cycles = if len == 0 { 114 } else { 108 };
+    cpu.r[3] = 0;
+    if len != 0 {
+        r8(bus, tree);
+    }
+    'unpack: while written < len {
         let mut bits = r32(bus, bits_at);
         bits_at = bits_at.wrapping_add(4);
+        cycles += 9;
         for _ in 0..32 {
+            // A node is read where it's stepped to, and again to step on.
+            r8(bus, node);
             let here = r8(bus, node);
+            cycles += 25;
             let right = bits >> 31 != 0;
             bits <<= 1;
             let child = (node & !1).wrapping_add((here as u32 & 0x3F) * 2 + 2 + right as u32);
@@ -402,59 +503,85 @@ fn huffman(bus: &mut Bus, src: u32) -> Vec<u8> {
                 node = child;
                 continue;
             }
-            word |= (r8(bus, child) as u32) << filled;
+            cycles += 14;
+            word = word.checked_shr(width).unwrap_or(0) | (r8(bus, child) as u32).checked_shl(32 - width).unwrap_or(0);
             filled += width;
             node = tree;
             if filled >= 32 {
-                out.extend_from_slice(&word.to_le_bytes());
+                bus.write32(dst.wrapping_add(written), word, Access::N);
+                written += 4;
+                cpu.r[3] = word;
                 (word, filled) = (0, 0);
-                if out.len() >= len {
+                if written >= len {
                     break 'unpack;
                 }
             }
         }
     }
-    out
+    (cpu.r[0], cpu.r[1]) = (bits_at, dst.wrapping_add(written));
+    cycles
 }
 
-/// Spread packed units out to wider ones, as a 1-bit font to 4-bit tiles.
-fn bit_unpack(bus: &mut Bus, src: u32, dst: u32, info: u32) {
+/// `BitUnPack`: spread packed units out to wider ones, as a 1-bit font to
+/// 4-bit tiles. Words are written as they fill: what's left in a word
+/// that didn't fill is not.
+fn bit_unpack(cpu: &mut Cpu, bus: &mut Bus) -> u32 {
+    let [src, dst, info] = [cpu.r[0], cpu.r[1], cpu.r[2]];
     let len = r16(bus, info) as u32;
+    // From where a game has no memory, or running on into it: nothing.
+    if src & 0x0E00_0000 == 0 || src.wrapping_add(len) & 0x0E00_0000 == 0 {
+        return 92;
+    }
+    if len == 0 {
+        return 90;
+    }
     let (from, to) = (r8(bus, info.wrapping_add(2)) as u32, r8(bus, info.wrapping_add(3)) as u32);
+    // Two words are read of what the game asks, where one would do.
+    r32(bus, info);
     let offset = r32(bus, info.wrapping_add(4));
     let (offset, zeros_too) = (offset & 0x7FFF_FFFF, offset >> 31 != 0);
-    if !matches!(from, 1 | 2 | 4 | 8) || !matches!(to, 1 | 2 | 4 | 8 | 16 | 32) {
-        return;
+    // A width of nothing: the handheld's BIOS would never come back.
+    if from == 0 {
+        return 110;
     }
-    let mut out = Vec::new();
-    let (mut word, mut filled) = (0u32, 0);
+    let mut cycles = 110;
+    let (mut word, mut filled, mut words) = (0u32, 0, 0);
     for i in 0..len {
         let byte = r8(bus, src.wrapping_add(i)) as u32;
+        cycles += 12;
         for shift in (0..8).step_by(from as usize) {
-            let mut unit = byte >> shift & ((1 << from) - 1);
+            let mut unit = byte >> shift & 1u32.checked_shl(from).map_or(!0, |m| m - 1);
+            cycles += 22;
             if unit != 0 || zeros_too {
                 unit = unit.wrapping_add(offset);
+                cycles += 2;
             }
-            word |= unit.checked_shl(filled).unwrap_or(0);
+            word |= unit << filled;
             filled += to;
             if filled >= 32 {
-                out.extend_from_slice(&word.to_le_bytes());
+                bus.write32(dst.wrapping_add(words * 4), word, Access::N);
+                words += 1;
+                cycles += 1;
                 (word, filled) = (0, 0);
             }
         }
     }
-    if filled > 0 {
-        out.extend_from_slice(&word.to_le_bytes());
-    }
-    put(bus, dst, &out, 4);
+    (cpu.r[0], cpu.r[1], cpu.r[3]) = (src.wrapping_add(len), dst.wrapping_add(words * 4), filled);
+    cycles
 }
 
-/// The numbers a rotated and scaled background wants, from where its
-/// center is and how it's turned.
-fn bg_affine(bus: &mut Bus, mut src: u32, mut dst: u32, count: u32) {
+/// `BgAffineSet`: the numbers a rotated and scaled background wants, from
+/// where its center is and how it's turned.
+fn bg_affine(cpu: &mut Cpu, bus: &mut Bus) -> u32 {
+    let [mut src, mut dst, count] = [cpu.r[0], cpu.r[1], cpu.r[2]];
+    let mut cycles = 74;
+    cpu.r[3] = 0;
     for _ in 0..count {
-        let (center_x, center_y) = (r32(bus, src) as i32, r32(bus, src.wrapping_add(4)) as i32);
-        let (screen_x, screen_y) = (r16(bus, src.wrapping_add(8)) as i16 as i32, r16(bus, src.wrapping_add(10)) as i16 as i32);
+        // Three words in one load: the center, and both of where on the
+        // screen it goes.
+        let (center_x, center_y) = (r32(bus, src) as i32, bus.read32(src.wrapping_add(4), Access::S) as i32);
+        let screen = bus.read32(src.wrapping_add(8), Access::S);
+        let (screen_x, screen_y) = (screen as i16 as i32, (screen >> 16) as i16 as i32);
         let (scale_x, scale_y) = (r16(bus, src.wrapping_add(12)) as i16 as i32, r16(bus, src.wrapping_add(14)) as i16 as i32);
         let angle = r16(bus, src.wrapping_add(16)) as u32 >> 8;
         let (sin, cos) = (sine(angle), cosine(angle));
@@ -467,13 +594,22 @@ fn bg_affine(bus: &mut Bus, mut src: u32, mut dst: u32, count: u32) {
         let y = center_y.wrapping_sub(c.wrapping_mul(screen_x)).wrapping_sub(d.wrapping_mul(screen_y));
         bus.write32(dst.wrapping_add(8), x as u32, Access::N);
         bus.write32(dst.wrapping_add(12), y as u32, Access::N);
+        // Eight multiplications: four by a scale, and four by where on
+        // the screen, which it takes away as it goes.
+        cycles += 56 + 2 * (mul_wait(scale_x) + mul_wait(scale_y) + mul_wait(-screen_x)) + mul_wait(-screen_y) + mul_wait(screen_y);
+        cpu.r[3] = a as i16 as u32;
         src = src.wrapping_add(20);
         dst = dst.wrapping_add(16);
     }
+    (cpu.r[0], cpu.r[1]) = (src, dst);
+    cycles
 }
 
-/// The same for sprites: four numbers each, `step` bytes apart.
-fn obj_affine(bus: &mut Bus, mut src: u32, mut dst: u32, count: u32, step: u32) {
+/// `ObjAffineSet`: the same for sprites, four numbers each, `step` bytes
+/// apart.
+fn obj_affine(cpu: &mut Cpu, bus: &mut Bus) -> u32 {
+    let [mut src, mut dst, count, step] = [cpu.r[0], cpu.r[1], cpu.r[2], cpu.r[3]];
+    let mut cycles = 66;
     for _ in 0..count {
         let (scale_x, scale_y) = (r16(bus, src) as i16 as i32, r16(bus, src.wrapping_add(2)) as i16 as i32);
         let angle = r16(bus, src.wrapping_add(4)) as u32 >> 8;
@@ -483,60 +619,106 @@ fn obj_affine(bus: &mut Bus, mut src: u32, mut dst: u32, count: u32, step: u32) 
             bus.write16(dst, v as u16, Access::N);
             dst = dst.wrapping_add(step);
         }
+        cycles += 37 + 2 * (mul_wait(scale_x) + mul_wait(scale_y));
         src = src.wrapping_add(8);
     }
+    (cpu.r[0], cpu.r[1]) = (src, dst);
+    cycles
 }
 
-/// `RegisterRamReset`: clear the memory and registers `what` names.
-fn reset_memory(bus: &mut Bus, what: u32) {
+/// `RegisterRamReset`: clear the memory and registers R0 names.
+///
+/// It's most of half a million cycles when both work RAMs are asked for,
+/// with interrupts on, and a game's interrupt handler is often in the
+/// memory being cleared: so the parts are cleared a call at a time, in
+/// the BIOS's order, each followed by its own time. Until the last part
+/// the call comes back to a `SWI` of the BIOS's own (at [`RESET_AT`]),
+/// with what's left to do in R0 and what was first asked above it; where
+/// the game goes on, and its flags, wait on the stack.
+fn reset_memory(cpu: &mut Cpu, bus: &mut Bus) -> u32 {
+    let going_on = cpu.r[14] == RESET_AT + 4;
+    let (asked, what) = if going_on { (cpu.r[0] >> 8 & 0xFF, cpu.r[0] & 0xFF) } else { (cpu.r[0] & 0xFF, cpu.r[0] & 0xFF) };
     let zeros = |bus: &mut Bus, from: u32, to: u32| {
         for reg in (from..to).step_by(2) {
             bus.write16(0x0400_0000 + reg, 0, Access::N);
         }
     };
-    // The screen goes blank first, whatever is asked.
-    bus.write16(0x0400_0000, 0x0080, Access::N);
-    if what & 0x01 != 0 {
-        bus.ewram.fill(0);
+    let mut cycles = 0;
+    if !going_on {
+        // The screen goes blank first, whatever is asked.
+        bus.write16(0x0400_0000, 0x0080, Access::N);
+        cycles = 185;
     }
-    if what & 0x02 != 0 {
-        // All but the top, where the stacks and the BIOS's own notes are.
-        bus.iwram[..0x7E00].fill(0);
+    // What each part takes of the handheld's BIOS, less the writes made
+    // here.
+    let part = what.trailing_zeros();
+    if part < 8 {
+        cycles += [434_240, 13_168, 736, 64_576, 480, 141, 170, 321][part as usize];
     }
     bus.ppu.sync(bus.now);
-    if what & 0x04 != 0 {
-        bus.ppu.palette.fill(0);
-    }
-    if what & 0x08 != 0 {
-        bus.ppu.vram.fill(0);
-    }
-    if what & 0x10 != 0 {
-        bus.ppu.oam.fill(0);
-    }
-    if what & 0x20 != 0 {
-        zeros(bus, 0x120, 0x12C);
-        bus.write16(0x0400_0134, 0x8000, Access::N);
-        zeros(bus, 0x140, 0x142);
-        zeros(bus, 0x150, 0x15A);
-    }
-    if what & 0x40 != 0 {
-        zeros(bus, 0x60, 0x88);
-        bus.write16(0x0400_0088, 0x0200, Access::N);
-        zeros(bus, 0x90, 0xA8);
-    }
-    if what & 0x80 != 0 {
-        zeros(bus, 0x04, 0x60);
-        zeros(bus, 0xB0, 0xE0);
-        zeros(bus, 0x100, 0x110);
-        zeros(bus, 0x130, 0x134);
-        zeros(bus, 0x200, 0x202);
-        bus.write16(0x0400_0202, 0xFFFF, Access::N);
-        zeros(bus, 0x204, 0x20A);
-        // A rotated background starts unturned and unscaled.
-        for reg in [0x20, 0x26, 0x30, 0x36] {
-            bus.write16(0x0400_0000 + reg, 0x0100, Access::N);
+    match part {
+        0 => bus.ewram.fill(0),
+        // All but the top, where the stacks and the BIOS's own notes are.
+        1 => bus.iwram[..0x7E00].fill(0),
+        2 => bus.ppu.palette.fill(0),
+        3 => bus.ppu.vram.fill(0),
+        4 => bus.ppu.oam.fill(0),
+        5 => {
+            zeros(bus, 0x120, 0x12C);
+            bus.write16(0x0400_0134, 0x8000, Access::N);
+            zeros(bus, 0x140, 0x142);
+            zeros(bus, 0x150, 0x15A);
         }
+        6 => {
+            zeros(bus, 0x60, 0x88);
+            bus.write16(0x0400_0088, 0x0200, Access::N);
+            zeros(bus, 0x90, 0xA8);
+        }
+        7 => {
+            zeros(bus, 0x04, 0x60);
+            zeros(bus, 0xB0, 0xE0);
+            zeros(bus, 0x100, 0x110);
+            zeros(bus, 0x130, 0x134);
+            zeros(bus, 0x200, 0x202);
+            bus.write16(0x0400_0202, 0xFFFF, Access::N);
+            zeros(bus, 0x204, 0x20A);
+            // A rotated background starts unturned and unscaled.
+            for reg in [0x20, 0x26, 0x30, 0x36] {
+                bus.write16(0x0400_0000 + reg, 0x0100, Access::N);
+            }
+        }
+        _ => {}
     }
+    let left = what & what.wrapping_sub(1);
+    if left != 0 {
+        if !going_on {
+            cpu.r[13] = cpu.r[13].wrapping_sub(8);
+            bus.write32(cpu.r[13], cpu.r[14], Access::N);
+            bus.write32(cpu.r[13].wrapping_add(4), cpu.spsr(), Access::N);
+            // The BIOS's `SWI` runs in supervisor mode, with interrupts
+            // as the game had them.
+            cpu.set_spsr(cpu.spsr() & 0x80 | MODE_SVC);
+            // The four cycles the stack takes, here and at the end.
+            cycles -= 4;
+        }
+        cpu.r[14] = RESET_AT;
+        cpu.r[0] = asked << 8 | left;
+        return cycles;
+    }
+    if going_on {
+        cpu.r[14] = bus.read32(cpu.r[13], Access::N);
+        let flags = bus.read32(cpu.r[13].wrapping_add(4), Access::N);
+        cpu.set_spsr(flags);
+        cpu.r[13] = cpu.r[13].wrapping_add(8);
+    }
+    cpu.r[0] = match asked {
+        0 => 0,
+        0x80 => 0x100,
+        _ => 0x0300_7EE0,
+    };
+    cpu.r[1] = if asked & 0x02 != 0 { 0x0300_7E00 } else { 0x0300_0000 };
+    cpu.r[3] = 0x170;
+    cycles
 }
 
 /// `SoftReset`: the stacks and the top of memory as the BIOS leaves them,
@@ -555,20 +737,32 @@ fn soft_reset(cpu: &mut Cpu, bus: &mut Bus) {
 
 /// Answer call `number`, with the registers as the game left them.
 pub fn call(cpu: &mut Cpu, bus: &mut Bus, number: u8) -> Outcome {
-    let [a, b, c, d] = [cpu.r[0], cpu.r[1], cpu.r[2], cpu.r[3]];
-    // Asked to unpack from where there's no memory, the handheld's BIOS
-    // reads a header and writes nothing (measured by running it here with
-    // a source of 0xFFFFFFFF, which two games pass it).
-    if (0x10..=0x18).contains(&number) && !(0x0200_0000..0x1000_0000).contains(&a) {
-        cpu.r[0] = a.wrapping_add(4);
-        return Outcome::Return;
+    let [a, b, c] = [cpu.r[0], cpu.r[1], cpu.r[2]];
+    // Asked to unpack from where a game has no memory, the handheld's
+    // BIOS writes nothing (two games pass it 0xFFFFFFFF). Most of the
+    // calls have read the header by then, and look at where that left
+    // them.
+    let nowhere = |at: u32| at & 0x0E00_0000 == 0;
+    match number {
+        0x13 if nowhere(a) => return Outcome::Takes(90),
+        0x11 | 0x12 | 0x14..=0x18 if nowhere(a.wrapping_add(4)) => {
+            r32(bus, a);
+            cpu.r[0] = a.wrapping_add(4);
+            cpu.r[3] = match number {
+                0x11 | 0x12 => cpu.r[3],
+                0x18 => 0xBA4,
+                _ => 0x170,
+            };
+            return Outcome::Takes([81, 91, 0, 91, 94, 84, 91, 84][number as usize - 0x11]);
+        }
+        _ => {}
     }
     match number {
         0x00 | 0x26 => {
             soft_reset(cpu, bus);
             return Outcome::Jumped;
         }
-        0x01 => reset_memory(bus, a),
+        0x01 => return Outcome::Takes(reset_memory(cpu, bus)),
         0x02 => {
             bus.stall(14);
             return Outcome::Halt;
@@ -622,29 +816,13 @@ pub fn call(cpu: &mut Cpu, bus: &mut Bus, number: u8) -> Outcome {
             (cpu.r[0], cpu.r[1], cpu.r[3]) = (0xBAAE_187F, 1, 0x4000);
             return Outcome::Takes(41_011);
         }
-        0x0E => bg_affine(bus, a, b, c),
-        0x0F => obj_affine(bus, a, b, c, d),
-        0x10 => bit_unpack(bus, a, b, c),
-        0x11 | 0x12 => {
-            let data = lz77(bus, a);
-            put(bus, b, &data, if number == 0x11 { 1 } else { 2 });
-        }
-        0x13 => {
-            let data = huffman(bus, a);
-            put(bus, b, &data, 4);
-        }
-        0x14 | 0x15 => {
-            let data = run_length(bus, a);
-            put(bus, b, &data, if number == 0x14 { 1 } else { 2 });
-        }
-        0x16 | 0x17 => {
-            let data = differences(bus, a, 1);
-            put(bus, b, &data, if number == 0x16 { 1 } else { 2 });
-        }
-        0x18 => {
-            let data = differences(bus, a, 2);
-            put(bus, b, &data, 2);
-        }
+        0x0E => return Outcome::Takes(bg_affine(cpu, bus)),
+        0x0F => return Outcome::Takes(obj_affine(cpu, bus)),
+        0x10 => return Outcome::Takes(bit_unpack(cpu, bus)),
+        0x11 | 0x12 => return Outcome::Takes(lz77(cpu, bus, number == 0x12)),
+        0x13 => return Outcome::Takes(huffman(cpu, bus)),
+        0x14 | 0x15 => return Outcome::Takes(run_length(cpu, bus, number == 0x15)),
+        0x16..=0x18 => return Outcome::Takes(differences(cpu, bus, number)),
         0x19 => bus.write16(0x0400_0088, if a != 0 { 0x0200 } else { 0 }, Access::N),
         0x1F => {
             // A sample's rate, moved by a number of semitones.

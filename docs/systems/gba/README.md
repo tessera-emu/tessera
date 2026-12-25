@@ -6,7 +6,7 @@ with or without the handheld's BIOS; the core follows
 
 | | |
 |---|---|
-| **Status** | Games start, with sound. Of the 1,543 games in one library, 1,541 reach a picture on the handheld's BIOS and 1,539 without it (2026-12-24) |
+| **Status** | Playable. Of the 1,543 games in one library, all start on the handheld's BIOS and all but three without it (2026-12-25): [compatibility](compatibility.md), [test ROMs](test-roms.md) |
 | **Code** | `systems/gba`; the CPU is `crates/cpu/src/arm7tdmi.rs` |
 | **Machines** | Game Boy Advance. Game Boy and Game Boy Color games stay with [the Game Boy core](../gb/README.md) |
 | **Games** | `.gba`, `.agb` and `.mb` in the ES-DE folder `gba`; in a `.zip` or `.7z` or not |
@@ -48,13 +48,15 @@ with or without the handheld's BIOS; the core follows
   (`systems/gba/src/wireless.rs`).
 - With no BIOS file, the BIOS's calls are answered by the core
   (`systems/gba/src/bios.rs`): written from what GBATEK says each call
-  gives, with none of Nintendo's code. A few games need the real one:
-  the plan lists them.
+  gives, with none of Nintendo's code, and held to the handheld's BIOS
+  call by call: the same answers, registers and cycles. Two games need
+  the real one: [compatibility](compatibility.md#known-issues).
 
 ## Gaps
 
-The video cartridges' mapper, and downloading a game over the Wireless
-Adapter to a machine with no cartridge.
+The mapper in the two video cartridges past 32 MB, the BIOS's sound
+driver in our own BIOS, linking across devices, and downloading a game
+over the Wireless Adapter to a machine with no cartridge.
 [The plan](plan.md) has them in order, with the games that don't start
 and what the tests still fail.
 

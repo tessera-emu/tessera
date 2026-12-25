@@ -271,11 +271,40 @@ test programs and free homebrew draw correctly without the app.
     frame. The call's work is still done the moment it's made, so an
     interrupt's handler sees a copy finished that the handheld would
     have part done
-- [ ] What it doesn't do: count the time of the calls not in that list
-  (the five ways of unpacking, the numbers for rotated backgrounds and
-  sprites, the resets); the BIOS's sound driver (two games in the
-  library use it and don't start: *Cyberdrive Zoids* and *Saibara Rieko
-  no Dendou Mahjong*); the startup animation
+- [x] The rest of the calls held to the handheld's BIOS the same way
+  (2026-12-25): the test `our_bios_unpacks_as_the_handhelds_does` makes
+  some 1,400 made-up calls, in ARM and Thumb, from and to both work RAMs
+  and from the cartridge, and wants the same cycles, registers and
+  memory from both. In it are the five ways of unpacking (both LZ77s,
+  Huffman, both run-lengths, the three difference filters, `BitUnPack`),
+  the numbers for rotated backgrounds and sprites, and
+  `RegisterRamReset`. Each reads and writes memory in the BIOS's own
+  order and sizes, so a call takes its time whatever memory it's given.
+  What it found:
+  - None of them took any time beyond their reads and writes. Unpacking
+    a screen is tens of thousands of cycles on the handheld, and
+    clearing work RAM most of half a million
+  - The sine table was rounded where the handheld's is cut short: 176
+    of its 256 angles were one out
+  - Unpacking to video memory writes two bytes at a time and drops an
+    odd one at the end; a run in LZ77 is read back from memory, so
+    there it can read a byte that hasn't been written yet; a run goes
+    on past the length the header gives
+  - `BitUnPack` takes any widths, writes a word only when it fills, and
+    drops what's left in one that didn't
+  - Huffman data narrower than a byte had its symbols' top bits left in
+  - What each call does with a source that isn't memory: which address
+    it looks at, and what it has read by then
+- [ ] What it doesn't do:
+  - The BIOS's sound driver. Two games in the library use it and don't
+    start without the handheld's BIOS: *Cyberdrive Zoids* and *Saibara
+    Rieko no Dendou Mahjong*. They don't only call it: they ask the BIOS
+    for a table of its routines (call 0x2A) and jump into them, so
+    answering calls isn't enough. It wants the whole of Nintendo's music
+    player written again as code in the BIOS's memory. Not planned;
+    those two say so in the games list
+  - The startup animation: a game starts where the animation would
+    have left it
 - [x] The two waits for an interrupt run as code in the BIOS's memory,
   written by hand in ARM (`WAIT` in `systems/gba/src/lib.rs`), where the
   other calls are answered from outside the machine. A game's interrupt
@@ -339,8 +368,9 @@ test programs and free homebrew draw correctly without the app.
 - [ ] The rest of the starting list hasn't been listened to on either
 - [ ] The low bits the output drops at its faster rates, and whatever
   the handheld's amplifier does after the mixer, aren't modeled
-- [ ] The mGBA suite's sound tests, and levels checked against recordings
-  of a handheld where they can be found
+- [ ] Levels checked against recordings of a handheld where they can be
+  found. (The mGBA suite has no sound tests: its fourteen groups are
+  all in step 2.)
 
 **Done when:** the starting list sounds right, heard by ear on desktop and
 a handheld.
@@ -425,8 +455,11 @@ was started by its file.
 - [x] The NES Classics start as they are: *The Legend of Zelda* reaches
   its file select and *Super Mario Bros.* plays its demo. Saving in them
   isn't tried
-- [ ] The video cartridges' mapper. No video cartridge is in the library
-  to try one with
+- [ ] The mapper in the two 64 MB video cartridges. No video cartridge
+  is in the library to try one with, and mGBA's code for it, the only
+  account there is, maps the first 8 KB and says of the rest that it
+  doesn't know. Moved to [Not yet](#not-yet). The other video
+  cartridges are 32 MB and plain
 
 **Done when:** each one's game in [Features](#features) plays.
 
@@ -521,9 +554,20 @@ Union Room.
 
 ### 9. Compatibility
 
-- [ ] The whole library again, with sound, on desktop and a handheld
-- [ ] A list of games played, and the player's page
-- [ ] Whatever the sweeps turned up
+- [x] The whole library again, with sound, on desktop (2026-12-25), on
+  both BIOSes, after our BIOS's calls were given their time: every save
+  state replays; all 1,543 show a picture on the handheld's BIOS and
+  1,540 on ours ([compatibility](compatibility.md))
+- [ ] The same on a handheld: one game has been run there on this build
+- [x] A list of games, and [the player's page](../../guide/game-boy-advance.md);
+  [the tests' results](test-roms.md) have their own page too
+- [x] What the sweep turned up: *Robot Wars: Advanced Destruction*
+  crashed once clearing memory took its real time. It asks for both
+  work RAMs cleared, its interrupt handler is in one of them, and an
+  interrupt came after the memory was gone but before the call was
+  over. On the handheld the memory goes part by part through the
+  call, so `RegisterRamReset` now clears a part, spends that part's
+  time, and comes back for the next
 
 **Done when:** the roadmap's check mark.
 
@@ -532,6 +576,9 @@ Union Room.
 - Linking across devices: with the roadmap's netplay.
 - The GameCube cable: with the GameCube.
 - The e-Reader and its cards.
+- The mapper in the two 64 MB video cartridges, until there's one to try.
+- The BIOS's sound driver in our own BIOS: two games want it, and play
+  with the handheld's BIOS.
 - Game Boy and Game Boy Color games: they play in Tessera's Game Boy core,
   not through this one.
 

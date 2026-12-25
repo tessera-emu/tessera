@@ -509,7 +509,7 @@ impl Cpu {
         }
     }
 
-    fn set_spsr(&mut self, value: u32) {
+    pub fn set_spsr(&mut self, value: u32) {
         let b = bank(self.cpsr);
         if b != BANK_USR {
             self.spsr[b] = value;
