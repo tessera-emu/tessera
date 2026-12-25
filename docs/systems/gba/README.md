@@ -42,6 +42,7 @@ with or without the handheld's BIOS; the core follows
 - The link cable: two to four games on one device, from the pause
   menu's Link cable page. Two pictures go side by side, three or four in
   a grid, and each player has their own game, save and controller.
+  A player can also have no cartridge, in a game that plays from one.
 - With no BIOS file, the BIOS's calls are answered by the core
   (`systems/gba/src/bios.rs`): written from what GBATEK says each call
   gives, with none of Nintendo's code. A few games need the real one:
@@ -49,7 +50,7 @@ with or without the handheld's BIOS; the core follows
 
 ## Gaps
 
-Single-cartridge play on the link cable, the Wireless Adapter, and the video cartridges' mapper.
+The Wireless Adapter and the video cartridges' mapper.
 [The plan](plan.md) has them in order, with the games that don't start
 and what the tests still fail.
 

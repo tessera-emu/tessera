@@ -17,6 +17,7 @@ pub mod cheats;
 pub mod hardware;
 mod header;
 pub mod link;
+mod multiboot;
 pub mod ppu;
 pub mod retroarch;
 pub mod save;
@@ -153,6 +154,9 @@ pub struct Gba {
     rumble: f32,
     /// When the last picture ended.
     drawn_at: u64,
+    /// Our own BIOS sending a game down the link cable, or waiting for
+    /// one with no cartridge: it runs in the CPU's place.
+    multiboot: Option<multiboot::Multiboot>,
 }
 
 /// The memory a cheat's steps see: the RAMs, video memory, the cartridge
@@ -200,7 +204,7 @@ impl cheats::Memory for CheatMemory<'_> {
 }
 
 const STATE_TAG: [u8; 4] = *b"GBA ";
-const STATE_VERSION: u16 = 6;
+const STATE_VERSION: u16 = 7;
 
 const SWI_VECTOR: u32 = 0x08;
 
@@ -301,6 +305,7 @@ impl Gba {
             time: None,
             rumble: 0.0,
             drawn_at: 0,
+            multiboot: None,
         };
         gba.bus.save = save;
         gba.power_on();
@@ -332,8 +337,11 @@ impl Gba {
         self.cpu = Cpu::new();
         self.frames = 0;
         self.drawn_at = 0;
+        self.multiboot = None;
         self.previous.clear();
-        if self.has_bios && self.intro {
+        // With no cartridge there's only the startup: it waits for a game
+        // to come down the link cable.
+        if self.has_bios && (self.intro || self.bus.rom.is_empty()) {
             self.cpu.reset(&mut self.bus);
             return;
         }
@@ -357,6 +365,10 @@ impl Gba {
         self.cpu.r[14] = 0x0800_0000;
         self.cpu.jump(&mut self.bus, 0x0800_0000);
         debug_assert_eq!(self.bus.now, 126 * 1232 + 841);
+        // No cartridge: our BIOS waits for a game on the link cable.
+        if self.bus.rom.is_empty() {
+            self.multiboot = Some(multiboot::Multiboot::take(&mut self.bus));
+        }
     }
 
     /// The picture as the settings have it: the screen's colors, and
@@ -390,7 +402,11 @@ impl Gba {
 
     /// One instruction, one DMA, or the wait of a halted CPU.
     pub fn step(&mut self) {
-        if self.bus.halted {
+        if let Some(mut sending) = self.multiboot {
+            let done = sending.step(&mut self.bus);
+            self.multiboot = Some(sending);
+            self.multiboot_done(done);
+        } else if self.bus.halted {
             if self.bus.dma_waiting() {
                 self.bus.run_dma();
             } else if self.bus.wake() {
@@ -406,6 +422,30 @@ impl Gba {
         }
     }
 
+    /// Our BIOS's Multiboot got somewhere: the call goes back to its game
+    /// with whether the others have it, or the game taken starts.
+    fn multiboot_done(&mut self, done: multiboot::Done) {
+        let Some(state) = self.multiboot.filter(|_| done != multiboot::Done::Not) else { return };
+        self.multiboot = None;
+        match done {
+            multiboot::Done::Sent(all) => {
+                self.cpu.r[0] = !all as u32;
+                self.bus.bios_latch = AFTER_CALL;
+                self.cpu.set_cpsr(state.was);
+                self.cpu.jump(&mut self.bus, state.after);
+            }
+            multiboot::Done::Taken(id) => {
+                // How it came (3: the Multi-Player cable) and which
+                // machine this is, where the game looks for them.
+                self.bus.write8(multiboot::RAM + 0xC4, 3, Access::N);
+                self.bus.write8(multiboot::RAM + 0xC5, id, Access::N);
+                self.cpu.r[14] = multiboot::RAM;
+                self.cpu.jump(&mut self.bus, multiboot::RAM + multiboot::ENTRY);
+            }
+            multiboot::Done::Not => {}
+        }
+    }
+
     /// With no BIOS file, a `SWI` has just been taken: answer it
     /// ([`bios`]) and go back to the game.
     fn bios_call(&mut self) {
@@ -416,6 +456,13 @@ impl Gba {
         } else {
             (self.bus.read32(after.wrapping_sub(4), Access::N) >> 16) as u8
         };
+        // Multiboot takes a while, and the cable: it's ours to run.
+        if number == 0x25 {
+            self.multiboot = multiboot::Multiboot::send(&mut self.bus, self.cpu.r[0], self.cpu.r[1], was, after);
+            if self.multiboot.is_some() {
+                return;
+            }
+        }
         match bios::call(&mut self.cpu, &mut self.bus, number) {
             bios::Outcome::Jumped => {}
             // Still in supervisor mode, as the `SWI` left it.
@@ -453,6 +500,7 @@ impl Gba {
         self.frames = r.u64()?;
         self.previous.clear();
         self.bus.load(r)?;
+        self.multiboot = if r.bool()? { Some(multiboot::Multiboot::load(r)?) } else { None };
         self.drawn_at = self.bus.now;
         Ok(())
     }
@@ -648,6 +696,10 @@ impl System for Gba {
         self.cpu.save(w);
         w.u64(self.frames);
         self.bus.save(w);
+        w.bool(self.multiboot.is_some());
+        if let Some(m) = &self.multiboot {
+            m.save(w);
+        }
     }
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {

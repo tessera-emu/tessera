@@ -375,6 +375,12 @@ impl Bus {
     }
 
     /// With the CPU halted: on to whatever happens next.
+    /// On to the next thing due, or to `at` if that's sooner.
+    pub fn skip_toward(&mut self, at: u64) {
+        let wait = self.next_event.min(at).saturating_sub(self.now).clamp(1, LINE);
+        self.step(wait as u32);
+    }
+
     pub fn skip_to_event(&mut self) {
         let wait = self.next_event.saturating_sub(self.now).clamp(1, LINE);
         self.step(wait as u32);

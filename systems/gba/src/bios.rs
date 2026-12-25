@@ -463,7 +463,7 @@ pub fn call(cpu: &mut Cpu, bus: &mut Bus, number: u8) -> Outcome {
             let semitones = (180.0 - (b & 0xFF) as f64 - (c & 0xFF) as f64 / 256.0) / 12.0;
             cpu.r[0] = (rate / 2f64.powf(semitones)) as u32;
         }
-        // No link cable yet: nothing was sent.
+        // Multiboot with nothing to send ([`crate::multiboot`] sends).
         0x25 => cpu.r[0] = 1,
         0x27 => bus.write8(0x0400_0301, c as u8, Access::N),
         // The sound driver, which games bring their own copy of, and

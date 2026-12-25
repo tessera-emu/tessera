@@ -38,6 +38,12 @@ pub enum SystemKind {
 }
 
 impl SystemKind {
+    /// Whether its games can be played on machines with no cartridge,
+    /// sent down the cable from the one that has it ([`NO_CARTRIDGE`]).
+    pub fn shares_a_cartridge(self) -> bool {
+        self == SystemKind::Gba
+    }
+
     /// How many of it one link cable joins.
     pub fn most_linked(self) -> usize {
         match self {
@@ -454,9 +460,17 @@ pub struct LoadedPair {
     pub files: Vec<GameFile>,
 }
 
+/// The file name of no game at all, with no data: a machine past the
+/// first with no cartridge in it, which plays from the first's
+/// ([`SystemKind::shares_a_cartridge`]).
+pub const NO_CARTRIDGE: &str = "No cartridge.gba";
+
 /// [`load`] two games or more ([`SystemKind::most_linked`] at most) and
 /// join their machines with a link cable.
 pub fn load_linked(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError> {
+    if games.first().is_some_and(|g| g.1.is_empty()) {
+        return Err(LoadError::UnknownFormat { name: games[0].0.to_string() });
+    }
     let mut files = Vec::new();
     let mut machines = Vec::new();
     let mut advances = Vec::new();
@@ -577,6 +591,11 @@ mod tests {
             assert!(linked.system.machine(n - 1).is_some() && linked.system.machine(n).is_none());
         }
         assert!(matches!(load_linked(advance(5)), Err(LoadError::NoLinkCable { .. })));
+        // One cartridge between them: the first has it.
+        let shared = load_linked(vec![("Race.gba", vec![0u8; 0x200]), (NO_CARTRIDGE, Vec::new())]).unwrap();
+        assert_eq!(shared.files[1].name, NO_CARTRIDGE);
+        assert!(load_linked(vec![(NO_CARTRIDGE, Vec::new()), ("Race.gba", vec![0u8; 0x200])]).is_err());
+        assert!(SystemKind::Gba.shares_a_cartridge() && !SystemKind::GameBoy.shares_a_cartridge());
         assert!(matches!(load_linked(advance(1)), Err(LoadError::NoLinkCable { .. })));
         assert_eq!((SystemKind::Gba.most_linked(), SystemKind::GameBoy.most_linked(), SystemKind::Nes.most_linked()), (4, 2, 1));
     }

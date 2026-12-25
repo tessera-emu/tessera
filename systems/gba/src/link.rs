@@ -86,10 +86,22 @@ impl Linked {
     }
 
     /// Carry the transfer machine `i` started at `since`.
-    fn carry(&mut self, i: usize, since: u64) {
+    ///
+    /// `ends` is when each machine's frame ends by its own clock, which is
+    /// how far along each is: the transfer ends at one moment for them
+    /// all, so one that has run a little ahead of `i` waits that much less.
+    fn carry(&mut self, i: usize, since: u64, ends: &[u64]) {
         let mode = self.machines[i].bus.serial_mode();
         let cycles = self.machines[i].bus.serial_cycles(self.machines.len() - 1);
         let gone = self.machines[i].bus.now.saturating_sub(since);
+        let left = |m: &Gba, k: usize| ends[k] as i64 - m.bus.now as i64;
+        let mine = left(&self.machines[i], i);
+        let ends_at: Vec<u64> = self
+            .machines
+            .iter()
+            .enumerate()
+            .map(|(k, m)| (cycles as i64 - gone as i64 - (mine - left(m, k))).max(1) as u64)
+            .collect();
         let sends: Vec<[u16; 2]> = self.machines.iter().map(|m| m.bus.serial_sends()).collect();
         let modes: Vec<Mode> = self.machines.iter().map(|m| m.bus.serial_mode()).collect();
         if mode == Mode::Multi {
@@ -103,7 +115,7 @@ impl Linked {
             }
             for (k, m) in self.machines.iter_mut().enumerate() {
                 if modes[k] == Mode::Multi {
-                    m.bus.serial_receive(if k == i { cycles.saturating_sub(gone) } else { cycles }, heard);
+                    m.bus.serial_receive(ends_at[k], heard);
                 }
             }
             return;
@@ -116,8 +128,7 @@ impl Linked {
                 continue;
             }
             let from = k.checked_sub(1).filter(|&p| modes[p] == mode).map_or([0xFFFF; 2], |p| sends[p]);
-            let delay = if k == i { cycles.saturating_sub(gone) } else { cycles };
-            self.machines[k].bus.serial_receive(delay, [from[0], from[1], 0xFFFF, 0xFFFF]);
+            self.machines[k].bus.serial_receive(ends_at[k], [from[0], from[1], 0xFFFF, 0xFFFF]);
         }
     }
 
@@ -182,7 +193,7 @@ impl System for Linked {
                 self.draw(i);
             }
             if let Some(since) = self.machines[i].bus.serial.started.take() {
-                self.carry(i, since);
+                self.carry(i, since, &end);
             }
             if self.machines[i].bus.serial.changed {
                 self.look();
@@ -325,7 +336,9 @@ mod tests {
     fn write(l: &mut Linked, i: usize, addr: u32, value: u16) {
         l.machines[i].bus.write16(addr, value, Access::N);
         if let Some(since) = l.machines[i].bus.serial.started.take() {
-            l.carry(i, since);
+            // All at the same point of their frames.
+            let ends: Vec<u64> = l.machines.iter().map(|m| m.bus.now).collect();
+            l.carry(i, since, &ends);
         }
         l.look();
     }
@@ -340,6 +353,159 @@ mod tests {
             write(l, i, SIOCNT, 0x6003);
             write(l, i, SEND, 0x1110 * (i as u16 + 1));
         }
+    }
+
+    /// How long until machine `i` is no longer busy.
+    fn until_done(l: &mut Linked, i: usize) -> u64 {
+        let from = l.machines[i].bus.now;
+        while read(l, i, SIOCNT) & 0x80 != 0 {
+            l.machines[i].step();
+        }
+        l.machines[i].bus.now - from
+    }
+
+    #[test]
+    fn a_transfer_ends_at_one_moment_for_a_machine_that_ran_ahead() {
+        let mut l = machines(2);
+        multi(&mut l);
+        // The child has run 700 clocks further into the frame than the
+        // parent, as one that was halted does.
+        let (parent, child) = (l.machines[0].bus.now, l.machines[1].bus.now);
+        l.machines[0].bus.write16(SIOCNT, 0x6083, Access::N);
+        let since = l.machines[0].bus.serial.started.take().unwrap();
+        l.carry(0, since, &[parent + 50_000, child + 50_000 - 700]);
+        let (first, second) = (until_done(&mut l, 0), until_done(&mut l, 1));
+        assert!(first > 5_000, "at 115,200 baud: {first}");
+        // To within an instruction.
+        assert!((690..=710).contains(&(first - second)), "{first} and {second}");
+        // The BIOS sends a game word after word: one that ended late would
+        // lose the next.
+    }
+
+    #[test]
+    fn a_machine_with_no_cartridge_waits_in_its_bios() {
+        let game: Vec<u8> = 0xEAFF_FFFEu32.to_le_bytes().into_iter().chain([0; 0x1FC]).collect();
+        let with = |rom: &[u8]| {
+            let mut m = Gba::new(rom.to_vec());
+            m.apply_setting("boot_rom", "false").unwrap();
+            m.set_bios(&[0; 0x4000]).unwrap();
+            m
+        };
+        // The handheld's starts from the top, whatever the setting:
+        // there's no game to skip to.
+        assert!(with(&[]).cpu.r[15] < 0x4000 && with(&[]).multiboot.is_none());
+        assert!(with(&game).cpu.r[15] >= 0x0800_0000);
+        // Ours listens in Multi-Player mode.
+        let mut ours = Gba::new(Vec::new());
+        assert!(ours.multiboot.is_some() && Gba::new(game).multiboot.is_none());
+        assert_eq!(ours.bus.serial_mode(), Mode::Multi);
+        ours.reset();
+        assert!(ours.multiboot.is_some());
+    }
+
+    /// The first machine sends a halfword as a game would, and this is
+    /// what the second answered.
+    fn sent(l: &mut Linked, word: u16) -> u16 {
+        write(l, 0, SEND, word);
+        write(l, 0, SIOCNT, 0x2083);
+        l.run_frame(&InputState::default());
+        read(l, 0, MULTI + 2)
+    }
+
+    /// A game's part of sending itself: find the other machine, send it
+    /// the header, and agree on the keys. Then the BIOS's call, with
+    /// `hand` mixed into the checksum last on the taking end.
+    fn share(l: &mut Linked, game: &[u8], spoil: u16) {
+        const PARAM: u32 = 0x0200_0000;
+        const SRC: u32 = 0x0200_1000;
+        write(l, 0, RCNT, 0);
+        write(l, 0, SIOCNT, 0x2003);
+        assert_eq!(sent(l, 0x6200), 0, "it's there");
+        assert_eq!(sent(l, 0x6200), 0x7202, "and it's the second machine");
+        assert_eq!(sent(l, 0x6102), 0x7202);
+        for i in 0..0x60u16 {
+            assert_eq!(sent(l, 0x1000 + i), (0x60 - i) << 8 | 2, "header word {i}");
+        }
+        assert_eq!(sent(l, 0x6200), 2);
+        assert_eq!(sent(l, 0x6202), 0x7202);
+        assert_eq!(sent(l, 0x63D1), 0x7202);
+        let data = sent(l, 0x63D1);
+        assert_eq!(data >> 8, 0x73);
+        let hand = (0x11 + (data & 0xFF) + 0xFF + 0xFF) & 0xFF;
+        assert_eq!(sent(l, 0x6400 | (hand ^ spoil)) >> 8, 0x73);
+
+        let m = &mut l.machines[0];
+        for (i, byte) in game.iter().enumerate() {
+            m.bus.write8(SRC + i as u32, *byte, Access::N);
+        }
+        for (at, byte) in [(0x19, data as u8), (0x1A, 0xFF), (0x1B, 0xFF), (0x1C, 0xD1), (0x1E, 2)] {
+            m.bus.write8(PARAM + at, byte, Access::N);
+        }
+        m.bus.write32(PARAM + 0x20, SRC, Access::N);
+        m.bus.write32(PARAM + 0x24, SRC + game.len() as u32, Access::N);
+        // `SWI 0x25` in Multi-Player mode, from the game's first instruction.
+        let was = m.cpu.cpsr;
+        m.multiboot = crate::multiboot::Multiboot::send(&mut m.bus, PARAM, 1, was, 0x0800_0000);
+        assert!(m.multiboot.is_some());
+    }
+
+    /// A game to send: it stays where it starts.
+    fn small_game() -> Vec<u8> {
+        let mut game: Vec<u8> = (0..0x200u32).map(|i| (i * 7 + 3) as u8).collect();
+        game[..4].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes());
+        game
+    }
+
+    fn sharing() -> Linked {
+        let rom: Vec<u8> = 0xEAFF_FFFEu32.to_le_bytes().into_iter().chain([0; 0x1FC]).collect();
+        Linked::new(vec![Gba::new(rom), Gba::new(Vec::new())])
+    }
+
+    #[test]
+    fn our_bios_sends_a_game_to_a_machine_with_no_cartridge() {
+        let (mut l, game) = (sharing(), small_game());
+        share(&mut l, &game, 0);
+        // Partway through, a save state: both ends go on from it.
+        for _ in 0..5 {
+            l.run_frame(&InputState::default());
+        }
+        assert!(l.machines.iter().all(|m| m.multiboot.is_some()), "still at it");
+        let mut state = StateWriter::new();
+        l.save_state(&mut state);
+        let state = state.into_bytes();
+        for again in [false, true] {
+            if again {
+                l.load_state(&mut StateReader::new(&state)).unwrap();
+                assert!(l.machines.iter().all(|m| m.multiboot.is_some()));
+            }
+            for _ in 0..20 {
+                l.run_frame(&InputState::default());
+            }
+            assert!(l.machines.iter().all(|m| m.multiboot.is_none()), "done");
+            assert_eq!(l.machines[0].cpu.r[0], 0, "and the call says so");
+            let taken = &mut l.machines[1];
+            let got: Vec<u8> = (0..game.len() as u32).map(|i| taken.bus.read8(0x0200_00C0 + i, Access::N)).collect();
+            // How it came and which machine this is, written over the game.
+            assert_eq!(got[4..6], [3, 1]);
+            assert_eq!((&got[..4], &got[6..]), (&game[..4], &game[6..]));
+            assert_eq!(taken.bus.read16(0x0200_0002, Access::N), 0x1001, "the header");
+            assert!((0x0200_00C0..0x0200_00D0).contains(&taken.cpu.r[15]), "running it: {:08X}", taken.cpu.r[15]);
+        }
+    }
+
+    #[test]
+    fn a_game_that_arrives_wrong_is_not_started() {
+        let mut l = sharing();
+        share(&mut l, &small_game(), 1);
+        for _ in 0..25 {
+            l.run_frame(&InputState::default());
+        }
+        assert!(l.machines[0].multiboot.is_none() && l.machines[1].multiboot.is_some(), "it waits for another");
+        assert_eq!(l.machines[0].cpu.r[0], 1);
+        // And a call with nothing on the cable, or no game, fails.
+        let mut alone = machines(2);
+        let m = &mut alone.machines[0];
+        assert!(crate::multiboot::Multiboot::send(&mut m.bus, 0x0200_0000, 1, 0, 0).is_none(), "no game described");
     }
 
     #[test]

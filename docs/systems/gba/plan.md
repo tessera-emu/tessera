@@ -176,7 +176,7 @@ test programs and free homebrew draw correctly without the app.
 - [ ] What it doesn't do: count the time a call takes on the handheld;
   the BIOS's sound driver (two games in the library use it and don't
   start: *Cyberdrive Zoids* and *Saibara Rieko no Dendou Mahjong*);
-  Multiboot, which waits for the link cable; the startup animation
+  the startup animation
 - [x] The two waits for an interrupt run as code in the BIOS's memory,
   written by hand in ARM (`WAIT` in `systems/gba/src/lib.rs`), where the
   other calls are answered from outside the machine. A game's interrupt
@@ -348,7 +348,29 @@ was started by its file.
   Kart: Super Circuit* reach the four-player character select. On a
   Snapdragon 865, emulation alone, two machines run at 178 frames a
   second, three at 118 and four at 87
-- [ ] Single-cartridge play through the BIOS's multiboot
+- [x] Single-cartridge play, with the handheld's BIOS (2026-12-24): a
+  player's game on the Link cable page can be No cartridge. That machine
+  starts in the BIOS, which waits for a game on the cable, and the
+  game's own menu sends it (the BIOS's Multiboot call on the sending
+  end). One copy of *Mario Kart: Super Circuit* races on two machines
+  and on four. Nothing is kept for a machine with no cartridge: no save,
+  no resume state, no time played
+- [x] A transfer ends at one moment for every machine. It was timed from
+  each machine's own clock, so one that had run a little ahead (a halted
+  one skips to its next event) ended late, and lost a word when the next
+  came at once, as the BIOS sends a game
+- [x] Single-cartridge play on our own BIOS (2026-12-24;
+  `systems/gba/src/multiboot.rs`): its Multiboot call sends the game,
+  and with no cartridge it waits for one, takes it and starts it.
+  Written from GBATEK's account of the protocol, and checked against the
+  handheld's BIOS on the other end of the cable, each way round: that
+  BIOS starts a game ours sent, and ours starts one it sent. *Mario
+  Kart: Super Circuit* races on four machines with no BIOS file at all
+- [ ] What that leaves: a game is taken in Multi-Player mode only (the
+  call can send in Normal mode, but this cable carries Normal mode one
+  way, as the handheld's own does, so nothing answers); the taking end
+  doesn't check the header's logo; and while it waits or takes, the
+  screen is blank where the handheld shows its logo
 - [ ] The Link cable page tried by hand with Game Boy Advance games, and
   with three and four controllers
 

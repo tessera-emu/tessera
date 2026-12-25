@@ -172,10 +172,15 @@ impl Session {
         for (i, (files, seat)) in all.iter().zip(&seats).enumerate() {
             let Some(machine) = system.machine_mut(i) else { continue };
             set_up(machine, files, &seat.config, &seat.paths);
+            // No cartridge: nothing of its player's to go on from.
+            if games[i].data.is_empty() {
+                continue;
+            }
             if let Err(e) = carry_on(machine, files, seat) {
                 warnings.push(format!("{}: {e}", files.stem));
             }
         }
+        let empty: Vec<bool> = games.iter().map(|g| g.data.is_empty()).collect();
         let stems: Vec<&str> = all.iter().map(|f| f.stem.as_str()).collect();
         let shared = GameFiles { stem: stems.join(" + ") };
         let game_crc = tessera_loader::crc32(&games[0].data);
@@ -186,7 +191,10 @@ impl Session {
         session.last_battery = session.machine(0).battery_save();
         for (i, (files, seat)) in sides.enumerate() {
             let last_battery = session.machine(i + 1).battery_save();
-            session.partners.push(Partner { files, paths: seat.paths, auto_resume: seat.config.general.auto_resume, last_battery });
+            // Nor is where a game sent down the cable got to kept: it
+            // couldn't go on without the one that sent it.
+            let auto_resume = seat.config.general.auto_resume && !empty[i + 1];
+            session.partners.push(Partner { files, paths: seat.paths, auto_resume, last_battery });
         }
         session.load_cheats();
         warnings.into_iter().for_each(|w| session.notify(w));

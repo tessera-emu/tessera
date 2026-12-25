@@ -21,6 +21,8 @@ const RECENT: usize = 8;
 pub enum GameFrom {
     Library(String),
     File(PathBuf),
+    /// No game: a linked machine with no cartridge.
+    Nothing,
 }
 
 impl GameFrom {
@@ -28,6 +30,7 @@ impl GameFrom {
         match self {
             GameFrom::Library(location) => st.folders.read(location),
             GameFrom::File(path) => std::fs::read(path),
+            GameFrom::Nothing => Ok(Vec::new()),
         }
         .context("reading the file")
     }
@@ -48,6 +51,7 @@ impl GameFrom {
                 let mut beside = |other: &str| open(&dir.join(other));
                 tessera_loader::load_disc(name, open(path).context("opening the disc")?, &mut beside)
             }
+            GameFrom::Nothing => anyhow::bail!("no game"),
         };
         Ok(loaded?)
     }
@@ -64,6 +68,11 @@ pub struct Game {
 }
 
 impl Game {
+    /// No game: they play from the first player's cartridge.
+    fn none() -> Self {
+        Game { name: tessera_loader::NO_CARTRIDGE.into(), title: "No cartridge".into(), system: String::new(), from: GameFrom::Nothing }
+    }
+
     pub fn entry(e: &Entry) -> Self {
         Game {
             name: e.name.clone(),
@@ -230,7 +239,7 @@ pub fn plays(st: &State, id: u32) -> bool {
 
 /// Count the other players' time too.
 pub fn add_time(st: &State, seconds: u64) {
-    for (k, (_, stem)) in st.link.partners.iter().enumerate() {
+    for (k, (_, stem)) in st.link.partners.iter().enumerate().filter(|(_, (_, stem))| !stem.is_empty()) {
         let ids: Vec<Option<u32>> = st.link.partners.iter().map(|(id, _)| *id).collect();
         Played::load(&paths(st, &ids, k).played).add_time(stem, seconds);
     }
@@ -360,17 +369,32 @@ fn games(st: &State) -> Vec<Entry> {
     list
 }
 
-pub fn games_len(st: &State) -> usize {
-    games(st).len() + 2
+/// Whether the game's system can send it down the cable to machines with
+/// no cartridge.
+fn shares(st: &State) -> bool {
+    linkable(st).is_some_and(SystemKind::shares_a_cartridge)
 }
 
-/// The list's rows: Find a game, the same game, then the others.
+/// How many rows come before the games listed.
+fn before(st: &State) -> usize {
+    2 + shares(st) as usize
+}
+
+pub fn games_len(st: &State) -> usize {
+    games(st).len() + before(st)
+}
+
+/// The list's rows: Find a game, the same game, no cartridge where that
+/// can be, then the others.
 pub fn game_rows(st: &State) -> (Vec<Value>, String) {
     let found = games(st);
     let mut rows = vec![
         skin::setting_row("Find a game", &st.link.query, false),
         skin::setting_row("The same game", "", false),
     ];
+    if shares(st) {
+        rows.push(skin::setting_row("No cartridge", "", false));
+    }
     rows.extend(
         found
             .iter()
@@ -379,7 +403,8 @@ pub fn game_rows(st: &State) -> (Vec<Value>, String) {
     let help = match st.settings_item {
         0 => "Looks in the whole library. The games listed are the ones they played last, and those named like yours.".into(),
         1 => format!("They play {} too.", st.game_title),
-        i => found.get(i - 2).map_or_else(String::new, |e| e.name.clone()),
+        2 if shares(st) => "They play from your cartridge, in a game that has single-cartridge play: pick it in the game's own menu.".into(),
+        i => found.get(i - before(st)).map_or_else(String::new, |e| e.name.clone()),
     };
     (rows, help)
 }
@@ -394,7 +419,8 @@ pub fn pick(st: &mut State, ui: &ComponentInstance, i: usize, forward: bool) {
                 return start_typing(st, ui, typing);
             }
             1 => st.link.games[st.link.picking] = None,
-            _ => st.link.games[st.link.picking] = games(st).get(i - 2).map(Game::entry),
+            2 if shares(st) => st.link.games[st.link.picking] = Some(Game::none()),
+            _ => st.link.games[st.link.picking] = games(st).get(i - before(st)).map(Game::entry),
         }
         st.settings_sub.pop();
         st.settings_item = page(st).iter().position(|r| *r == Row::Game(st.link.picking)).unwrap_or(0);
@@ -434,7 +460,7 @@ pub fn pick(st: &mut State, ui: &ComponentInstance, i: usize, forward: bool) {
 pub fn query_typed(st: &mut State, ui: &ComponentInstance, query: Option<String>) {
     if let Some(q) = query {
         st.link.query = q.trim().into();
-        st.settings_item = if st.link.query.is_empty() { 0 } else { 2 };
+        st.settings_item = if st.link.query.is_empty() { 0 } else { before(st) };
     }
     st.screen = Screen::Settings;
     st.settings_item = st.settings_item.min(games_len(st) - 1);
@@ -459,15 +485,26 @@ fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
         return Ok(());
     };
     session.shutdown();
+    let none: Vec<bool> = all.iter().map(|g| matches!(g.from, GameFrom::Nothing)).collect();
     let mut seats = vec![Seat { paths: st.paths.clone(), config: st.config.clone(), state: Some(session.own_state()) }];
     let mut partners = Vec::new();
     for k in 0..their {
         let (paths, stem) = (paths(st, &ids, k), tessera_session::storage::GameFiles::new(&pair.files[k + 1].name).stem);
-        Played::load(&paths.played).started(&stem);
+        // No game of their own: no time played, under no name.
+        let stem = if none[k + 1] { String::new() } else { stem };
         seats.push(Seat { paths, config: config(st, ids[k]), state: None });
         partners.push((ids[k], stem));
     }
-    st.session = Some(Session::linked(pair, seats));
+    let linked = Session::linked(pair, seats);
+    if let Some(what) = linked.missing_firmware() {
+        // The game goes on alone, as it was.
+        st.session = Some(session);
+        anyhow::bail!("playing without a cartridge needs {what} (see Folders in Settings)");
+    }
+    for (k, (_, stem)) in partners.iter().enumerate().filter(|(_, (_, stem))| !stem.is_empty()) {
+        Played::load(&paths(st, &ids, k).played).started(stem);
+    }
+    st.session = Some(linked);
     st.link.partners = partners;
     forget_others(st);
     hand_out(st);
@@ -497,8 +534,14 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
     players::count_time(st, false);
     pair.shutdown();
     let state = pair.own_state();
-    let who: Vec<String> = st.link.partners.iter().enumerate().map(|(k, (id, _))| format!("{}'s", name(st, *id, k))).collect();
-    let (who, kept) = (who.join(" and "), if who.len() == 1 { "game is" } else { "games are" });
+    // Those with a game of their own; one sent down the cable is gone.
+    let who: Vec<String> =
+        st.link.partners.iter().enumerate().filter(|(_, (_, stem))| !stem.is_empty()).map(|(k, (id, _))| format!("{}'s", name(st, *id, k))).collect();
+    let said = match who.len() {
+        0 => "Unplugged".to_string(),
+        1 => format!("Unplugged: {} game is kept for them", who[0]),
+        _ => format!("Unplugged: {} games are kept for them", who.join(" and ")),
+    };
     st.link.partners.clear();
     forget_others(st);
     start_game(st, ui, game);
@@ -508,7 +551,7 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
             log::error!("after the link: {e}");
         }
         s.take_notices();
-        toast(st, format!("Unplugged: {who} {kept} kept for them"));
+        toast(st, said);
     } else {
         quit_to_library(st);
         refresh_library(st, ui, None);

@@ -532,3 +532,20 @@ fn a_partners_resume_state_that_cant_be_loaded_is_kept() {
     assert_eq!(std::fs::read(states.join("Blue.auto.state.unreadable")).unwrap(), b"where robin left off");
     assert!(states.join("Blue.auto.state").exists(), "where the pair got to");
 }
+
+#[test]
+fn a_machine_with_no_cartridge_leaves_nothing_to_resume() {
+    use tessera_session::storage::{GameFiles, Slot};
+    let dir = tempfile::tempdir().unwrap();
+    // A game that does nothing, and a machine to send it to.
+    let game: Vec<u8> = 0xEAFF_FFFEu32.to_le_bytes().into_iter().chain([0; 0x1FC]).collect();
+    let none = tessera_loader::NO_CARTRIDGE;
+    let pair = tessera_loader::load_linked(vec![("Race.gba", game), (none, Vec::new())]).unwrap();
+    let paths = |n: &str| Paths::new(&dir.path().join(n), &dir.path().join(n));
+    let seat = |n: &str| tessera_session::Seat { paths: paths(n), config: Config::default(), state: None };
+    let mut both = Session::linked(pair, vec![seat("sam"), seat("robin")]);
+    run_frames(&mut both, &mut NullAudio::default(), 3);
+    both.shutdown();
+    assert!(GameFiles::new("Race.gba").state(&paths("sam"), Slot::Auto).exists());
+    assert!(!GameFiles::new(none).state(&paths("robin"), Slot::Auto).exists());
+}
