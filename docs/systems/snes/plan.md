@@ -98,8 +98,24 @@ starting one says they can't be played yet.
 
 ### 1. The processors
 
-- [ ] The 65C816, against its single-step tests
-- [ ] The SPC700, against its single-step tests
+- [x] The 65C816, against its single-step tests: all 5,080,400 pass, in 512
+  files (each instruction in native and in emulation mode), with every
+  cycle checked: a read or a write by its address and value, and a cycle
+  with no access by its place (`crates/cpu/src/wdc65816.rs`,
+  `crates/cpu/tests/wdc65816.rs`, 2026-12-25). Three things the tests
+  settle that the data sheet leaves loose: emulation mode writes nothing
+  in the spare cycle of a shift in memory, the second byte of `WDM` isn't
+  fetched, and the instructions the 6502 didn't have step outside the
+  stack's page until they end. The tests start emulation mode with the
+  stack anywhere; the runner puts it in page one first, where the chip
+  keeps it
+- [x] The SPC700, against its single-step tests: all 256,000 pass, in 256
+  files, with every cycle checked the same way (`crates/cpu/src/spc700.rs`,
+  `crates/cpu/tests/spc700.rs`, 2026-12-25)
+- [x] What the single steps don't reach, by unit tests written from the
+  data sheet: reset, NMI and IRQ in both modes and when each is seen,
+  and `WAI` ending on an interrupt that isn't taken. These are the first
+  things the test ROMs of step 2 run on the whole machine
 
 **Done when:** every case of both passes, bus accesses included.
 

@@ -5596,6 +5596,7 @@ version = "0.1.0"
 name = "tessera-cpu"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tessera-core",
 ]
 
