@@ -32,7 +32,7 @@ with or without the handheld's BIOS; the core follows
 - Save states.
 - Settings: color correction, frame blending and skipping the BIOS's
   startup.
-- Saves go to and from RetroArch's mGBA, VBA-M and gpSP: [saves](saves.md).
+- Saves go to and from RetroArch's mGBA, VBA-M, gpSP and VBA Next: [saves](saves.md).
 - Cheats: GameShark, Action Replay v3 and CodeBreaker codes, encrypted or
   not, and plain memory cheats. A few kinds of code aren't read: the plan
   lists them.

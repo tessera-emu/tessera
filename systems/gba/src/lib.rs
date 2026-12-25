@@ -204,7 +204,7 @@ impl cheats::Memory for CheatMemory<'_> {
 }
 
 const STATE_TAG: [u8; 4] = *b"GBA ";
-const STATE_VERSION: u16 = 9;
+const STATE_VERSION: u16 = 10;
 
 const SWI_VECTOR: u32 = 0x08;
 
@@ -334,6 +334,7 @@ const CALL_FREE: u32 = 6;
 const BURN_AT: u32 = 0x340;
 const BURN_COUNT: usize = 15;
 const BURN_FIXED: u32 = 31;
+const BURN_WORD: usize = BURN_AT as usize + BURN_COUNT * 4;
 
 /// The time a call takes, as code of the BIOS's own: a count down in
 /// system mode, with interrupts as the game had them. The call is
@@ -586,8 +587,7 @@ impl Gba {
             // the BIOS's code, where an interrupt can be taken.
             bios::Outcome::Takes(cycles) if cycles >= BURN_FIXED + 4 => {
                 let spare = cycles - BURN_FIXED;
-                let at = BURN_AT as usize + BURN_COUNT * 4;
-                self.bus.bios[at..at + 4].copy_from_slice(&(spare / 4).to_le_bytes());
+                self.bus.bios[BURN_WORD..BURN_WORD + 4].copy_from_slice(&(spare / 4).to_le_bytes());
                 self.bus.stall(spare % 4);
                 self.cpu.jump(&mut self.bus, BURN_AT);
             }
@@ -625,6 +625,10 @@ impl Gba {
         }
         self.cpu.load(r)?;
         self.frames = r.u64()?;
+        let count = r.u32()?;
+        if !self.has_bios {
+            self.bus.bios[BURN_WORD..BURN_WORD + 4].copy_from_slice(&count.to_le_bytes());
+        }
         self.previous.clear();
         self.bus.load(r)?;
         self.multiboot = if r.bool()? { Some(multiboot::Multiboot::load(r)?) } else { None };
@@ -822,6 +826,9 @@ impl System for Gba {
         w.section(STATE_TAG, STATE_VERSION);
         self.cpu.save(w);
         w.u64(self.frames);
+        // The one word of our BIOS that changes: how long the call
+        // being made has left, until its count down has read it.
+        w.u32(if self.has_bios { 0 } else { u32::from_le_bytes(self.bus.bios[BURN_WORD..BURN_WORD + 4].try_into().unwrap()) });
         self.bus.save(w);
         w.bool(self.multiboot.is_some());
         if let Some(m) = &self.multiboot {
@@ -1033,6 +1040,18 @@ mod tests {
         let mut w = StateWriter::new();
         gba.save_state(&mut w);
         w.into_bytes()
+    }
+
+    #[test]
+    fn a_state_keeps_the_time_a_call_has_left() {
+        let mut gba = Gba::new(counting_rom());
+        gba.bus.bios[BURN_WORD..BURN_WORD + 4].copy_from_slice(&1234u32.to_le_bytes());
+        let saved = state(&gba);
+        // Another call since, with a time of its own.
+        gba.bus.bios[BURN_WORD..BURN_WORD + 4].copy_from_slice(&7u32.to_le_bytes());
+        gba.load_state(&mut StateReader::new(&saved)).unwrap();
+        assert_eq!(gba.bus.bios[BURN_WORD..BURN_WORD + 4], 1234u32.to_le_bytes());
+        assert_eq!(state(&gba), saved);
     }
 
     #[test]

@@ -381,9 +381,10 @@ a handheld.
   model of the screen), frame blending, and the BIOS's startup, which can
   be skipped with the handheld's BIOS installed. Checked in one game by
   picture. The solar level waits for the sensor (step 6)
-- [x] Saves to and from RetroArch's mGBA, VBA-M and gpSP
-  ([saves](saves.md)), tested against files made to each core's layout.
-  Not yet against a save a core wrote, and VBA Next isn't covered
+- [x] Saves to and from RetroArch's mGBA, VBA-M, gpSP and VBA Next
+  ([saves](saves.md)), tested against files made to each core's layout,
+  and checked against saves the four cores wrote under RetroArch
+  (2026-12-25): a game with each chip, in each core
 - [x] A save file's length no longer decides which EEPROM a game has: a
   file written before the game's first transfer was 8 KiB, and loading
   it back would have made a 512-byte game's chip the large one
@@ -558,7 +559,14 @@ Union Room.
   both BIOSes, after our BIOS's calls were given their time: every save
   state replays; all 1,543 show a picture on the handheld's BIOS and
   1,540 on ours ([compatibility](compatibility.md))
-- [ ] The same on a handheld: one game has been run there on this build
+- [x] A long call's time is in save states (2026-12-25). Our BIOS
+  keeps the time a call has left in a word of its own memory for the
+  three instructions before its count down reads it, and that word
+  wasn't saved: a state made just there came back with another
+  call's time. A save state made before this isn't read (states are
+  at version 10)
+- [x] The same on a handheld: games played there, and a save state
+  made and loaded (2026-12-25)
 - [x] A list of games, and [the player's page](../../guide/game-boy-advance.md);
   [the tests' results](test-roms.md) have their own page too
 - [x] What the sweep turned up: *Robot Wars: Advanced Destruction*
