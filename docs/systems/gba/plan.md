@@ -567,6 +567,10 @@ Union Room.
   at version 10)
 - [x] The same on a handheld: games played there, and a save state
   made and loaded (2026-12-25)
+- [ ] Link play is untested by hand (2026-12-25): the cable, the
+  Wireless Adapter and single-cartridge play have only been run by
+  tests and the `link` example. The by-hand items of steps 7 and 8
+  stay open
 - [x] A list of games, and [the player's page](../../guide/game-boy-advance.md);
   [the tests' results](test-roms.md) have their own page too
 - [x] What the sweep turned up: *Robot Wars: Advanced Destruction*

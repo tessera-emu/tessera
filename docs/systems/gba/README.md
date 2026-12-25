@@ -57,6 +57,8 @@ with or without the handheld's BIOS; the core follows
 The mapper in the two video cartridges past 32 MB, the BIOS's sound
 driver in our own BIOS, linking across devices, and downloading a game
 over the Wireless Adapter to a machine with no cartridge.
+Link play, by cable and by Wireless Adapter, is tested by programs only:
+no game has been played linked by hand yet.
 [The plan](plan.md) has them in order, with the games that don't start
 and what the tests still fail.
 

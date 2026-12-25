@@ -84,6 +84,8 @@ In Settings › Systems › Game Boy Advance, for every game or for one:
 
 ## Not there yet
 
+- Link play hasn't been played by hand yet, by cable or Wireless Adapter:
+  it's tested by programs only, so expect problems and please report them.
 - Linking across devices: players share one screen for now.
 - The e-Reader and its cards, and the cable to a GameCube.
 - Downloading a game over the Wireless Adapter to a player with no
