@@ -724,13 +724,18 @@ impl Session {
         if cheat.codes().next().is_none() {
             return Err("There's no code".into());
         }
-        cheat.codes().try_for_each(|c| match RamPatch::parse(c) {
-            Some(patch) => {
-                let patch = patch?;
-                patch.place(self.system()).map(|_| ()).ok_or_else(|| format!("{:X} isn't in this game's memory", patch.addr))
+        // Memory cheats one by one; the system's own lines together.
+        let mut lines = Vec::new();
+        for c in cheat.codes() {
+            match RamPatch::parse(c) {
+                Some(patch) => {
+                    let patch = patch?;
+                    patch.place(self.system()).ok_or_else(|| format!("{:X} isn't in this game's memory", patch.addr))?;
+                }
+                None => lines.push(c),
             }
-            None => self.system.check_cheat(c),
-        })
+        }
+        if lines.is_empty() { Ok(()) } else { self.system.check_cheat_lines(&lines) }
     }
 
     /// Add a cheat, turned on.
@@ -780,12 +785,20 @@ impl Session {
         self.apply_codes(&self.codes_on());
     }
 
-    /// The codes of the cheats that are on and that this system can use.
+    /// The codes of the cheats that are on and that this system can use:
+    /// each memory cheat, and each cheat's other lines joined with `+`,
+    /// so the lines that belong together stay together.
     fn codes_on(&self) -> Vec<String> {
         let mut codes = Vec::new();
         for cheat in self.cheats.iter().filter(|c| c.on) {
             match self.check_cheat(&cheat.code) {
-                Ok(()) => codes.extend(cheat.codes().map(str::to_string)),
+                Ok(()) => {
+                    let (memory, lines): (Vec<_>, Vec<_>) = cheat.codes().partition(|c| RamPatch::parse(c).is_some());
+                    codes.extend(memory.into_iter().map(str::to_string));
+                    if !lines.is_empty() {
+                        codes.push(lines.join("+"));
+                    }
+                }
                 Err(e) => log::warn!("cheat {:?}: {e}", cheat.name),
             }
         }
@@ -794,15 +807,15 @@ impl Session {
 
     /// Put these codes in effect, and no others.
     fn apply_codes(&mut self, all: &[String]) {
-        let (mut patches, mut codes) = (Vec::new(), Vec::new());
+        let (mut patches, mut groups) = (Vec::new(), Vec::new());
         for code in all {
             match RamPatch::parse(code) {
                 Some(Ok(p)) => patches.extend(p.place(self.system()).map(|(region, at)| (region, at, p.bytes))),
-                _ => codes.push(code.to_string()),
+                _ => groups.push(code.split('+').map(str::to_string).collect::<Vec<_>>()),
             }
         }
         self.ram_patches = patches;
-        if let Err(e) = self.system.set_cheats(&codes) {
+        if let Err(e) = self.system.set_cheat_groups(&groups) {
             log::warn!("cheats: {e}");
         }
     }

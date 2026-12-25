@@ -252,11 +252,23 @@ a handheld.
 - [x] Memory for cheats and achievements: both work RAMs, video memory,
   sprites, palettes and the save chip, so a plain memory cheat
   (`02000000=05`) works
-- [ ] GameShark, Action Replay and CodeBreaker codes. A cheat in these
-  is several lines that belong together, each cheat with its own
-  encryption, and the app hands a core one line at a time: the shared
-  cheat interface has to pass whole cheats first. mGBA's decoding has
-  been read and is the model
+- [x] GameShark (v1 and v2), Action Replay v3 and CodeBreaker codes
+  (2026-12-24), encrypted or not, and `address:value` lines
+  (`systems/gba/src/cheats.rs`, written from mGBA's decoding). A cheat in
+  these is several lines that belong together, each cheat with its own
+  encryption, so the app now hands a core a cheat's lines together; the
+  other systems are as they were. A code's halves may be split, as
+  RetroArch's cheat files have them. Checked with a published cheat for
+  *Pokémon Emerald*: its master code decrypts to the game's own code,
+  and its item code puts the item in the game's memory
+- [ ] Not read, as in mGBA: GameShark's types 4, 5, 7, 9 and A to C,
+  Action Replay's slowdown and the conditions that turn codes off,
+  CodeBreaker's list of values. A master code is read and does nothing:
+  cheats are written at the end of every frame, not where the game is
+  hooked, which a cheat that depends on the moment may show. Codes that
+  wait for the cheat device's own button never fire
+- [ ] Cheats not tried in the app yet: entered from the pause menu, or
+  read from a RetroArch cheat file
 - [x] The on-screen gamepad: laid out from the buttons, L and R included
 - [x] Speed on a handheld (2026-12-24): four games take 1.8 to 4.3 ms a
   frame on a Snapdragon 865, emulation alone, inside the 5 ms budget

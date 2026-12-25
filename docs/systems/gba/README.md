@@ -33,8 +33,9 @@ with or without the handheld's BIOS; the core follows
 - Settings: color correction, frame blending and skipping the BIOS's
   startup.
 - Saves go to and from RetroArch's mGBA, VBA-M and gpSP: [saves](saves.md).
-- Plain memory cheats, through the memory the core names for cheats and
-  achievements.
+- Cheats: GameShark, Action Replay v3 and CodeBreaker codes, encrypted or
+  not, and plain memory cheats. A few kinds of code aren't read: the plan
+  lists them.
 - With no BIOS file, the BIOS's calls are answered by the core
   (`systems/gba/src/bios.rs`): written from what GBATEK says each call
   gives, with none of Nintendo's code. A few games need the real one:
@@ -42,7 +43,7 @@ with or without the handheld's BIOS; the core follows
 
 ## Gaps
 
-GameShark, Action Replay and CodeBreaker codes, the link cable, and cartridge hardware (the clock, rumble, tilt).
+The link cable, and cartridge hardware (the clock, rumble, tilt).
 [The plan](plan.md) has them in order, with the games that don't start
 and what the tests still fail.
 

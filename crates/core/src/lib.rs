@@ -194,6 +194,20 @@ pub trait System {
         codes.iter().try_for_each(|c| self.check_cheat(c))
     }
 
+    /// Whether one cheat's lines are usable together. Where a line stands
+    /// by itself, as on most systems, that is whether each is; a system
+    /// whose lines lean on each other (a value on the line after, a
+    /// condition over the next few, a cheat's own encryption) says so
+    /// here.
+    fn check_cheat_lines(&self, lines: &[&str]) -> Result<(), String> {
+        lines.iter().try_for_each(|l| self.check_cheat(l))
+    }
+
+    /// [`System::set_cheats`], with each cheat's lines kept together.
+    fn set_cheat_groups(&mut self, cheats: &[Vec<String>]) -> Result<(), String> {
+        self.set_cheats(&cheats.concat())
+    }
+
     // ----- per-system settings ----------------------------------------------
 
     /// Options this system offers. GUIs render settings pages from this.

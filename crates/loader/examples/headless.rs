@@ -3,7 +3,7 @@
 //!
 //!     cargo run --release -p tessera-loader --example headless -- <file> [frames]
 //!         [--png out.png] [--wav out.wav] [--bios file]... [--setting key=value]...
-//!         [--press <button>@<frame>]...
+//!         [--press <button>@<frame>]... [--cheat <line>+<line>]...
 //!
 //! Reports emulation speed, and what the system says about the machine (the
 //! Game Boy: its cartridge, serial output, and whether the CPU locked up).
@@ -11,6 +11,7 @@
 //! frames starting at frame 300 (buttons: up down left right a b start select).
 //! `--bios` loads a firmware file, matched to the system's by name or size
 //! (`dmg_boot.bin`, `cgb_boot.bin`). `--setting palette=color` applies a setting.
+//! `--cheat` puts a cheat in effect, its lines joined with `+`.
 
 use std::time::Instant;
 
@@ -69,6 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut wav_out = None;
     let mut bios: Vec<String> = Vec::new();
     let mut settings: Vec<(String, String)> = Vec::new();
+    let mut cheats: Vec<String> = Vec::new();
     let mut presses: Vec<(Button, u32)> = Vec::new();
 
     let mut args = std::env::args().skip(1);
@@ -77,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--png" => png_out = Some(args.next().ok_or("--png needs a path")?),
             "--wav" => wav_out = Some(args.next().ok_or("--wav needs a path")?),
             "--bios" => bios.push(args.next().ok_or("--bios needs a path")?),
+            "--cheat" => cheats.push(args.next().ok_or("--cheat needs a cheat's lines, joined with +")?),
             "--setting" => {
                 let spec = args.next().ok_or("--setting needs key=value")?;
                 let (k, v) = spec.split_once('=').ok_or("expected key=value")?;
@@ -113,6 +116,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (k, v) in &settings {
         system.apply_setting(k, v)?;
     }
+    let groups: Vec<Vec<String>> = cheats.iter().map(|c| c.split('+').map(|l| l.trim().to_string()).collect()).collect();
+    system.set_cheat_groups(&groups)?;
     for path in &bios {
         let data = std::fs::read(path)?;
         let file = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();

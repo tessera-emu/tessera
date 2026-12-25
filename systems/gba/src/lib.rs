@@ -6,13 +6,14 @@
 //! `docs/systems/gba/plan.md`.
 
 use tessera_core::{
-    BiosFile, Button, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System, SystemInfo,
+    BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System, SystemInfo,
 };
 use tessera_cpu::arm7tdmi::{Access, ArmBus, Cpu, FLAG_T, MODE_IRQ, MODE_SVC, MODE_SYS};
 
 mod apu;
 mod bus;
 mod bios;
+pub mod cheats;
 mod header;
 pub mod ppu;
 pub mod retroarch;
@@ -127,6 +128,54 @@ pub struct Gba {
     colors: Vec<[u8; 3]>,
     previous: Vec<u8>,
     shown: Framebuffer,
+    /// The cheats in effect, and the cartridge's bytes their patches
+    /// replaced. They outlast a reset and aren't in save states.
+    cheats: Vec<cheats::Cheat>,
+    patched: Vec<(usize, u8)>,
+}
+
+/// The memory a cheat's steps see: the RAMs, video memory, the cartridge
+/// to read, and of the registers only the buttons.
+struct CheatMemory<'a>(&'a mut Bus);
+
+impl CheatMemory<'_> {
+    fn byte(&mut self, address: u32) -> Option<&mut u8> {
+        let a = address as usize;
+        let bus = &mut *self.0;
+        match address >> 24 {
+            0x02 => Some(&mut bus.ewram[a & 0x3_FFFF]),
+            0x03 => Some(&mut bus.iwram[a & 0x7FFF]),
+            0x05 => Some(&mut bus.ppu.palette[a & 0x3FF]),
+            0x06 => {
+                let at = a & 0x1_FFFF;
+                Some(&mut bus.ppu.vram[if at >= 0x1_8000 { at - 0x8000 } else { at }])
+            }
+            0x07 => Some(&mut bus.ppu.oam[a & 0x3FF]),
+            _ => None,
+        }
+    }
+}
+
+impl cheats::Memory for CheatMemory<'_> {
+    fn read(&mut self, address: u32, width: u8) -> u32 {
+        (0..width as u32).fold(0, |v, i| {
+            let at = address.wrapping_add(i);
+            let byte = match at >> 24 {
+                0x04 if at & 0x00FF_FFFE == 0x130 => ((!self.0.keys & 0x3FF) >> ((at & 1) * 8)) as u8,
+                0x08..=0x0D => self.0.rom.get(at as usize & 0x1FF_FFFF).copied().unwrap_or(0),
+                _ => self.byte(at).map_or(0, |b| *b),
+            };
+            v | (byte as u32) << (i * 8)
+        })
+    }
+
+    fn write(&mut self, address: u32, width: u8, value: u32) {
+        for i in 0..width as u32 {
+            if let Some(byte) = self.byte(address.wrapping_add(i)) {
+                *byte = (value >> (i * 8)) as u8;
+            }
+        }
+    }
 }
 
 const STATE_TAG: [u8; 4] = *b"GBA ";
@@ -225,6 +274,8 @@ impl Gba {
             colors: Vec::new(),
             previous: Vec::new(),
             shown: Framebuffer::new(ppu::WIDTH as u32, ppu::HEIGHT as u32),
+            cheats: Vec::new(),
+            patched: Vec::new(),
         };
         gba.bus.save = save;
         gba.power_on();
@@ -381,7 +432,50 @@ impl System for Gba {
             self.step();
         }
         self.frames += 1;
+        // Frames end as the blank starts, when a cheat device writes.
+        for cheat in &self.cheats {
+            cheat.run(&mut CheatMemory(&mut self.bus));
+        }
         self.present();
+    }
+
+    fn cheat_formats(&self) -> &'static [CheatFormat] {
+        &[
+            CheatFormat { name: "GameShark or Action Replay", example: "XXXXXXXX YYYYYYYY" },
+            CheatFormat { name: "CodeBreaker", example: "XXXXXXXX YYYY" },
+        ]
+    }
+
+    fn check_cheat(&self, code: &str) -> Result<(), String> {
+        cheats::parse(&[code]).map(|_| ())
+    }
+
+    fn check_cheat_lines(&self, lines: &[&str]) -> Result<(), String> {
+        cheats::parse(lines).map(|_| ())
+    }
+
+    fn set_cheats(&mut self, codes: &[String]) -> Result<(), String> {
+        self.set_cheat_groups(&[codes.to_vec()])
+    }
+
+    fn set_cheat_groups(&mut self, groups: &[Vec<String>]) -> Result<(), String> {
+        let cheats = groups.iter().map(|lines| cheats::parse(lines)).collect::<Result<Vec<_>, _>>()?;
+        // The cartridge as it was, then as these cheats have it.
+        let rom = &mut self.bus.rom;
+        for (at, byte) in self.patched.drain(..).rev() {
+            rom[at] = byte;
+        }
+        for patch in cheats.iter().flat_map(|c| &c.patches) {
+            for i in 0..patch.width as usize {
+                let at = (patch.address as usize & 0x1FF_FFFF) + i;
+                if let Some(byte) = rom.get_mut(at) {
+                    self.patched.push((at, *byte));
+                    *byte = (patch.value >> (i * 8)) as u8;
+                }
+            }
+        }
+        self.cheats = cheats;
+        Ok(())
     }
 
     fn framebuffer(&self) -> &Framebuffer {
@@ -556,6 +650,36 @@ mod tests {
             0xEAFF_FFFC, // B    back to the ADD
         ];
         code.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn cheats_write_every_frame_and_patch_the_cartridge() {
+        let mut gba = Gba::new(counting_rom());
+        let ram = |gba: &Gba, at: usize| gba.bus.ewram[at];
+        let before = gba.bus.rom.clone();
+        // A CodeBreaker halfword, then a cheat of two lines: a plain
+        // patch to the cartridge and an Action Replay fill.
+        let groups = [vec!["82000100 03E7".to_string()], vec!["08000018:AABBCCDD".to_string(), "00200200 00000309".to_string()]];
+        gba.set_cheat_groups(&groups).unwrap();
+        assert_eq!(gba.bus.rom[0x18..0x1C], [0xDD, 0xCC, 0xBB, 0xAA]);
+        gba.run_frame(&InputState::default());
+        assert_eq!([ram(&gba, 0x100), ram(&gba, 0x101), ram(&gba, 0x200), ram(&gba, 0x203)], [0xE7, 0x03, 9, 9]);
+        // They outlast a reset, and are written again each frame.
+        gba.reset();
+        gba.bus.ewram[0x100] = 0;
+        gba.run_frame(&InputState::default());
+        assert_eq!(ram(&gba, 0x100), 0xE7);
+        assert_eq!(gba.bus.rom[0x18..0x1C], [0xDD, 0xCC, 0xBB, 0xAA]);
+        // A bad cheat changes nothing; none puts the cartridge back.
+        assert!(gba.set_cheat_groups(&[vec!["nonsense".to_string()]]).is_err());
+        assert_eq!(gba.bus.rom[0x18], 0xDD);
+        gba.set_cheat_groups(&[]).unwrap();
+        assert_eq!(gba.bus.rom, before);
+        gba.bus.ewram[0x100] = 0;
+        gba.run_frame(&InputState::default());
+        assert_eq!(ram(&gba, 0x100), 0);
+        // One line by itself is checked the same way.
+        assert!(gba.check_cheat("82000100 03E7").is_ok() && gba.check_cheat("8200010 03E7").is_err());
     }
 
     fn state(gba: &Gba) -> Vec<u8> {
