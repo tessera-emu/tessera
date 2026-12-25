@@ -1,10 +1,9 @@
 //! The sound unit: an SPC700 with 64 KiB of its own memory, three timers,
 //! and four ports to the main processor. It runs a program the game sends
 //! it at the start, through the 64-byte boot ROM.
-//!
-//! The sound chip itself (the S-DSP) is step 3 of the plan: for now its
-//! registers only keep what's written to them, and there's no sound.
+//! The sound chip ([`Dsp`]) makes a sample every 32 of its cycles.
 
+use crate::dsp::Dsp;
 use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::spc700;
 
@@ -40,7 +39,10 @@ struct Inside {
     to_cpu: [u8; 4],
     timers: [Timer; 3],
     dsp_addr: u8,
-    dsp: [u8; 128],
+    dsp: Dsp,
+    /// Cycles toward the next sample, and the samples not yet taken.
+    sample_clock: u8,
+    audio: Vec<f32>,
     /// Cycles run that haven't been asked for yet.
     ahead: i64,
 }
@@ -48,6 +50,12 @@ struct Inside {
 impl Inside {
     fn tick(&mut self) {
         self.ahead += 1;
+        self.sample_clock += 1;
+        if self.sample_clock == 32 {
+            self.sample_clock = 0;
+            let (left, right) = self.dsp.sample(&mut self.ram);
+            self.audio.extend([left as f32 / 32768.0, right as f32 / 32768.0]);
+        }
         for (i, timer) in self.timers.iter_mut().enumerate() {
             timer.divider += 1;
             if timer.divider < if i == 2 { 16 } else { 128 } {
@@ -71,7 +79,7 @@ impl spc700::Bus for Inside {
         self.tick();
         match addr {
             0x00F2 => self.dsp_addr,
-            0x00F3 => self.dsp[self.dsp_addr as usize & 0x7F],
+            0x00F3 => self.dsp.read(self.dsp_addr),
             0x00F4..=0x00F7 => self.from_cpu[addr as usize - 0xF4],
             0x00F0 | 0x00F1 | 0x00FA..=0x00FC => 0,
             0x00FD..=0x00FF => std::mem::take(&mut self.timers[addr as usize - 0xFD].out),
@@ -106,7 +114,7 @@ impl spc700::Bus for Inside {
                 self.boot_rom = value & 0x80 != 0;
             }
             0x00F2 => self.dsp_addr = value,
-            0x00F3 if self.dsp_addr < 0x80 => self.dsp[self.dsp_addr as usize] = value,
+            0x00F3 => self.dsp.write(self.dsp_addr, value),
             0x00F4..=0x00F7 => self.to_cpu[addr as usize - 0xF4] = value,
             0x00FA..=0x00FC => self.timers[addr as usize - 0xFA].target = value,
             _ => {}
@@ -132,7 +140,7 @@ impl Apu {
     pub fn new(clock: u64) -> Self {
         let mut apu = Self {
             cpu: spc700::Cpu::new(),
-            inside: Inside { ram: vec![0; 0x1_0000], boot_rom: true, from_cpu: [0; 4], to_cpu: [0; 4], timers: [Timer::default(); 3], dsp_addr: 0, dsp: [0; 128], ahead: 0 },
+            inside: Inside { ram: vec![0; 0x1_0000], boot_rom: true, from_cpu: [0; 4], to_cpu: [0; 4], timers: [Timer::default(); 3], dsp_addr: 0, dsp: Dsp::new(), sample_clock: 0, audio: Vec::new(), ahead: 0 },
             clock,
             fraction: 0,
         };
@@ -146,6 +154,7 @@ impl Apu {
         self.inside.to_cpu = [0; 4];
         self.inside.timers = [Timer::default(); 3];
         self.inside.ahead = 0;
+        self.inside.dsp.reset();
         self.cpu = spc700::Cpu::new();
         self.cpu.reset(&mut self.inside);
         self.inside.ahead = 0;
@@ -160,6 +169,11 @@ impl Apu {
         while self.inside.ahead < 0 {
             self.cpu.step(&mut self.inside);
         }
+    }
+
+    /// Move the sound made since the last call into `out`.
+    pub fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        out.append(&mut self.inside.audio);
     }
 
     /// The main processor reads port `n`.
@@ -184,7 +198,8 @@ impl Apu {
             w.bytes(&[t.count, t.target, t.out]);
         }
         w.u8(i.dsp_addr);
-        w.bytes(&i.dsp);
+        i.dsp.save_state(w);
+        w.u8(i.sample_clock);
         w.u64(i.ahead as u64);
         w.u64(self.fraction);
     }
@@ -205,7 +220,8 @@ impl Apu {
             t.out &= 0x0F;
         }
         i.dsp_addr = r.u8()?;
-        r.bytes_into(&mut i.dsp)?;
+        i.dsp.load_state(r)?;
+        i.sample_clock = r.u8()? & 31;
         i.ahead = (r.u64()? as i64).clamp(-64, 64);
         self.fraction = r.u64()? % self.clock;
         Ok(())

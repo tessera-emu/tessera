@@ -11,6 +11,7 @@ use tessera_cpu::wdc65816::Cpu;
 mod apu;
 mod bus;
 mod cart;
+mod dsp;
 mod header;
 mod ppu;
 pub use bus::Bus;
@@ -99,7 +100,7 @@ const fn chip(file_name: &'static str, description: &'static str, size: usize) -
 
 pub const SETTINGS: &[SettingDef] = &[];
 
-const STATE_VERSION: u16 = 1;
+const STATE_VERSION: u16 = 2;
 
 /// The pad's buttons, in the order the console reads them: the first is
 /// the top bit.
@@ -174,7 +175,9 @@ impl System for Snes {
         INFO.pixel_aspect * 256.0 / self.frame.width as f32 * (self.frame.height / 240 + 1) as f32
     }
 
-    fn drain_audio(&mut self, _out: &mut Vec<f32>) {}
+    fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        self.bus.apu.drain_audio(out);
+    }
 
     fn save_state(&self, w: &mut StateWriter) {
         w.section(*b"SNES", STATE_VERSION);

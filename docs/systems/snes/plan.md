@@ -185,7 +185,15 @@ shows its title screen (silent, or hung where it waits for sound).
   (`systems/snes/src/apu.rs`, 2026-12-25), brought forward so games get
   past their wait for it. It's brought up to the main processor's clock
   at each access to a port
-- [ ] The S-DSP, by the sample
+- [x] The S-DSP, by the sample (`systems/snes/src/dsp.rs`, 2026-12-25):
+  the eight voices, the BRR decoder and its filters, both kinds of
+  envelope, pitch modulation, noise, the echo and its eight taps, the
+  Gaussian interpolation; the arithmetic is blargg's, as bsnes carries
+  it. A whole sample is made at once, where the chip spreads the work
+  over 32 cycles: a register written between two samples is heard from
+  the next. The nine games of step 2 and five of Peter Lemon's sound
+  demos all make sound, at 6.7 to 9 times real speed on a desktop; none
+  of it has yet been set against a test ROM or another emulator's output
 - [ ] The sound test ROMs, and `.spc` files played as a check by ear
 
 **Done when:** the sound tests pass or are explained, and a starting list
