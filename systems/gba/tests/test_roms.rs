@@ -146,14 +146,20 @@ fn test_roms() {
     ];
     // What's known to fail, and of how many checks it passes.
     let known = [
-        // `IE` cleared in the very cycle a timer asks for an interrupt:
-        // the handheld takes it, and a cycle later doesn't. What wins
-        // there isn't known (NanoBoyAdvance's own source asks the same).
+        // Both are in the collection's archive: "replaced or deemed unfit
+        // for purpose".
+        //
+        // `IE` cleared three cycles after a timer is started: the
+        // handheld's handler runs, at four it doesn't, from five it
+        // does. Here it's from five, when the interrupt is taken before
+        // the write. Nothing that goes by time alone gives the
+        // handheld's three (NanoBoyAdvance's own source asks the same).
         ("hw-test/archive/irq/cancel-irq-ie/cancel-irq-ie.gba", "7 of 8"),
-        // Its first check times a transfer from a loop that has kept its
-        // place among the cycles since the BIOS last waited, millions of
-        // them back: two cycles out there, in sevens. The checks that
-        // measure the transfer against the line all pass.
+        // Its first check times a transfer from a loop of seven cycles
+        // that has kept its place since the BIOS last waited, 2.6 million
+        // cycles back: two out there, in sevens, the same from either
+        // BIOS. The checks that measure the transfer against the line
+        // all pass.
         ("hw-test/archive/ppu/exact-timing/exact-timing.gba", "6 of 7"),
     ];
     let mut failures = Vec::new();

@@ -570,8 +570,18 @@ impl Bus {
         t.control = value & 0xC7;
         // Its divider is the machine's clock: it counts on that beat, from
         // a cycle on.
+        let on_beat = at & ((1u64 << t.shift()) - 1) == 0;
         let beat = at + 1 - (at & ((1u64 << t.shift()) - 1));
-        if t.running() && !was.running() {
+        let cascades = i > 0 && t.control & 4 != 0;
+        if t.running() && !was.running() && !cascades && count == 0xFFFF && on_beat {
+            // A timer started takes a cycle to load what it counts from,
+            // and can count in that cycle from where it was stopped: at
+            // 0xFFFF it overflows, with all that an overflow does, and
+            // loads then. (Found by Alyosha; as NanoBoyAdvance has it,
+            // and its `tick-before-reload` test wants it.)
+            t.counter = count;
+            t.since = at;
+        } else if t.running() && !was.running() {
             t.counter = t.reload;
             t.since = beat;
         } else if t.running() && t.shift() != was.shift() {

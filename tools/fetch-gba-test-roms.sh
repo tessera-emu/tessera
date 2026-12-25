@@ -42,6 +42,13 @@ if [ -n "$steps" ]; then
   files+=("arm7tdmi-steps|https://github.com/SingleStepTests/ARM7TDMI/archive/e3097d88d428752736b949d94c094d5da50f0db6.zip|11d7b0223615781d95c47c724e5a7baf6253e9279e079d29b2dcb57d21a572ac")
 fi
 
+# path under the folder | URL | SHA-256: single ROMs, fetched after the archives.
+singles=(
+  # NanoBoyAdvance's hardware tests have moved to Codeberg, and gained this
+  # one there: a timer that counts in the cycle before it loads.
+  "hw-test/timer/tick-before-reload/tick-before-reload.gba|https://codeberg.org/nba-emu/hw-test/raw/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/timer/tick-before-reload/tick-before-reload.gba|d4b872ff07839e898c123a69b871f3a98f60af322be18dedc03f352e5f627499"
+)
+
 sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
@@ -76,5 +83,17 @@ for entry in "${files[@]}"; do
   # names differ only in case, which Windows and macOS take for the same.
   unzip -qo "$tmp/$name.zip" -d "$tmp/unzipped"
   cp -R "$tmp"/unzipped/*/. "$dest/$name/"
+done
+for entry in "${singles[@]}"; do
+  IFS='|' read -r path url want <<<"$entry"
+  echo "fetching $path"
+  curl -fsSL -o "$tmp/single" "$url"
+  got=$(sha256 "$tmp/single")
+  if [ "$got" != "$want" ]; then
+    echo "$path: SHA-256 is $got, expected $want; not using it" >&2
+    exit 1
+  fi
+  mkdir -p "$dest/$(dirname "$path")"
+  mv "$tmp/single" "$dest/$path"
 done
 echo "test ROMs in $dest"

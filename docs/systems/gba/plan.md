@@ -140,23 +140,46 @@ starting one says they can't be played yet.
   machine, `bios` from the handheld's BIOS (2026-12-24). `unsafe` fails at
   its first test, which wants save memory: step 3
 - [x] NanoBoyAdvance's hardware tests, started from the handheld's BIOS as
-  they need: 13 of the 15 that score themselves pass. The known failures,
-  listed in `systems/gba/tests/test_roms.rs`:
-  - An interrupt taken back through `IE` in the very cycle a timer asks
-    for it: the handheld takes it, and doesn't a cycle later. What wins
-    there isn't known; NanoBoyAdvance's source asks the same
-  - The video capture channel's first transfer, two cycles out. Not the
-    transfer: the test times it from a loop of seven cycles that keeps
-    its place from the BIOS's last wait, millions of cycles before, so
-    it's the count through the BIOS's ending and the game's start that
-    is two out, in sevens. (From our BIOS it's one out the other way.)
-    The mGBA suite's timing tests are the way to find where
+  they need: 14 of the 16 that score themselves pass. The sixteenth is
+  `tick-before-reload`, added where the collection lives now, on
+  Codeberg: a timer started takes a cycle to load what it counts from,
+  and if it was stopped at 0xFFFF it counts in that cycle and
+  overflows, interrupt and all. It failed here; passing since
+  2026-12-25, with NanoBoyAdvance's rule for it. The two known
+  failures, listed in `systems/gba/tests/test_roms.rs`, are both in
+  tests their author has put away in the collection's `archive`
+  ("replaced or deemed unfit for purpose"); every test still in the
+  collection passes. Looked at again 2026-12-25:
+  - `cancel-irq-ie` clears `IE` zero to seven cycles after starting a
+    timer that asks for an interrupt, and says whether the game's
+    handler ran. The handler runs when the interrupt is taken before
+    the write, since after it the dispatcher finds `IE` empty. Here
+    that's from five cycles on. The handheld's handler ran at three,
+    didn't at four, and ran from five. No rule that goes by when the
+    write comes can give ran, didn't, ran for writes a cycle apart
+    each: the same instructions sit at those cycles each time.
+    NanoBoyAdvance's interrupt code, which ours agrees with cycle for
+    cycle, has a note that this isn't worked out
+  - `exact-timing` wants the video capture channel's first transfer at
+    a timer count of 0x52D3 and gets 0x52D5. Not the transfer: its
+    other six checks time transfers against the line and pass. This
+    one times it from a loop of seven cycles, and a line is 176 sevens,
+    so the count says how many cycles, in sevens, there were between
+    the BIOS's last wait for an interrupt and the test. That stretch is
+    2.6 million cycles, of the BIOS finishing and the game's start, and
+    it comes out the same three ways: the handheld's BIOS run from
+    power on, the same with its startup skipped, and our BIOS. Counted
+    by kind, every access in it is one the timing tests cover, with no
+    DMA, no interrupt and no wait for video memory. Finding two cycles
+    in it wants another machine's count to set against ours, cycle by
+    cycle, and there's none to hand
   - Passing since 2026-12-25: a DMA that writes the register that halts
     the CPU. The machine stops at that write; the DMA's last cycle and
     the rest of the instruction it came in come after what wakes it.
     That fits the handheld's count, and isn't known from anything else
-- [ ] The mGBA suite, built from its source with devkitARM (it has no
-  ROM to download) and run a group at a time by the `mgba_suite` test,
+- [ ] The mGBA suite, built from its source with devkitARM or as mGBA
+  publishes it (`suite-latest.zip`: both give the same results), and
+  run a group at a time by the `mgba_suite` test,
   which reads what failed from the cartridge's save memory. From the
   handheld's BIOS (2026-12-25) thirteen of its fourteen groups pass
   whole: memory, register reads, timing (all 2,020), both timer groups,
@@ -171,10 +194,27 @@ starting one says they can't be played yet.
   - Serial's registers by mode: the words that come in can't be
     written, the 32 bits to send only in the mode that sends them, JOY
     Bus keeps one bit, and the pins read high where nothing drives them
-  Still failing from the handheld's BIOS:
-  - Six of the edge cases' twelve: the time between two horizontal
-    blanks as a halted game sees them (three cycles over), and the
-    blank's flag timed from there
+  Still failing, from either BIOS:
+  - Six of the edge cases' twelve, all in "H-blank bit start". They
+    aren't held against the core, because the numbers the suite wants
+    can't come from the suite as it's built today, on a handheld or
+    anywhere. The test times its own compiled C with a timer, so what
+    it reads depends on the instructions the compiler chose, and its
+    numbers were last changed "with modern gcc values" (2026-06-01).
+    In today's build (the test's code is the same, byte for byte, in
+    ours and in mGBA's of 2026-07-09):
+    - The time between two halts ended by the horizontal blank's
+      interrupt is wanted as 1,232 cycles, a line. The code reads the
+      timer three instructions later after the second halt than after
+      the first, so a line apart reads 1,235, which is what comes out
+    - Each of the six times that follow is from one timer read to the
+      next through a loop of eight cycles in work RAM, with interrupts
+      off: whatever the picture does, it can only be a fixed number
+      for that loop plus eights. Four of the six wanted are not their
+      loop's number plus eights
+    The moments themselves are as NanoBoyAdvance has them from the
+    handheld: the flag up 1,007 cycles into a line, the interrupt a
+    cycle after, the flag down at the line's end
   From our BIOS the same thirteen groups pass whole, and the same six
   checks fail (2026-12-25)
 
@@ -513,7 +553,7 @@ Union Room.
 - **Tests:** [jsmolka's gba-tests](https://github.com/jsmolka/gba-tests),
   the [mGBA suite](https://github.com/mgba-emu/suite),
   [the ARM7TDMI single-step tests](https://github.com/SingleStepTests/ARM7TDMI),
-  [NanoBoyAdvance's hardware tests](https://github.com/nba-emu/hw-test),
+  [NanoBoyAdvance's hardware tests](https://codeberg.org/nba-emu/hw-test),
   ARMWrestler and FuzzARM
 - **Code we can port from, with credit:**
   [mGBA](https://github.com/mgba-emu/mgba) (MPL-2.0);

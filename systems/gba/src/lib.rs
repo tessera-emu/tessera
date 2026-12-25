@@ -1075,6 +1075,32 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_stopped_at_its_top_overflows_as_its_started() {
+        const TIMER0: u32 = 0x0400_0100;
+        let started = |stopped_at: u32| {
+            let mut gba = Gba::new(counting_rom());
+            let bus = &mut gba.bus;
+            // Left stopped at a count: one that reloads to it sits there.
+            bus.write32(TIMER0, 0x0080_0000 | stopped_at, Access::N);
+            bus.idle();
+            bus.write32(TIMER0, 0, Access::N);
+            // The next timer counts its overflows.
+            bus.write16(TIMER0 + 6, 0x84, Access::N);
+            bus.write16(0x0400_0202, 0xFFFF, Access::N);
+            // Started again from nothing, asking for an interrupt.
+            bus.write32(TIMER0, 0x00C0_0000, Access::N);
+            bus.idle();
+            bus.write32(TIMER0, 0, Access::N);
+            for _ in 0..4 {
+                bus.idle();
+            }
+            (bus.read16(TIMER0 + 4, Access::N), bus.read16(0x0400_0202, Access::N) & 8)
+        };
+        assert_eq!(started(0xFFFF), (1, 8), "it counted once before it loaded");
+        assert_eq!(started(0xFFF0), (0, 0));
+    }
+
+    #[test]
     fn the_bios_must_be_the_right_size() {
         let mut gba = Gba::new(counting_rom());
         assert!(gba.set_bios(&[0; 100]).is_err());
