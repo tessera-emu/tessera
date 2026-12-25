@@ -90,7 +90,16 @@ struct Eeprom {
     /// Bits of an answer still to read, and the 8 bytes being read.
     left: u8,
     answer: u64,
+    /// When the 8 bytes last written are in: until then the chip says
+    /// it's busy.
+    busy_until: u64,
 }
+
+/// How long an EEPROM takes over a write, in the machine's clocks: just
+/// under 7 ms, the figure mGBA uses (`EEPROM_SETTLE_CYCLES`). A game's
+/// save library asks until the chip says it's done, so this is how long a
+/// save takes, and where in the frame the game is afterwards.
+const EEPROM_WRITE: u64 = 115_000;
 
 pub struct Save {
     pub kind: Kind,
@@ -235,7 +244,7 @@ impl Save {
     /// A bit written to the EEPROM. A request is two bits saying read or
     /// write, the address of 8 bytes, the 8 bytes if it's a write, and a
     /// 0 to end.
-    pub fn eeprom_write(&mut self, bit: bool) {
+    pub fn eeprom_write(&mut self, bit: bool, now: u64) {
         let unknown = if self.small_file { 6 } else { 14 };
         let e = &mut self.eeprom;
         e.request = e.request << 1 | bit as u128;
@@ -262,16 +271,18 @@ impl Save {
         } else {
             self.data[at * 8..at * 8 + 8].copy_from_slice(&(body as u64).to_be_bytes());
             self.written = true;
+            e.busy_until = now + EEPROM_WRITE;
         }
         (e.request, e.count) = (0, 0);
     }
 
     /// A bit read from the EEPROM: four of nothing and then the 64 asked
-    /// for, the first highest; with nothing asked for, a 1 for "ready".
-    pub fn eeprom_read(&mut self) -> bool {
+    /// for, the first highest; with nothing asked for, a 1 for "ready"
+    /// once the last write is in.
+    pub fn eeprom_read(&mut self, now: u64) -> bool {
         let e = &mut self.eeprom;
         if e.left == 0 {
-            return true;
+            return now >= e.busy_until;
         }
         e.left -= 1;
         e.left < 64 && e.answer >> e.left & 1 != 0
@@ -293,6 +304,7 @@ impl Save {
         w.u64((e.request >> 64) as u64);
         w.u64(e.request as u64);
         w.u64(e.answer);
+        w.u64(e.busy_until);
     }
 
     pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -314,6 +326,7 @@ impl Save {
         e.left = r.u8()?.min(68);
         e.request = (r.u64()? as u128) << 64 | r.u64()? as u128;
         e.answer = r.u64()?;
+        e.busy_until = r.u64()?;
         Ok(())
     }
 }
@@ -395,7 +408,7 @@ mod tests {
         save.eeprom_transfer(81);
         let send = |save: &mut Save, bits: u128, count: u32| {
             for i in (0..count).rev() {
-                save.eeprom_write(bits >> i & 1 != 0);
+                save.eeprom_write(bits >> i & 1 != 0, 1_000);
             }
         };
         // Write, to address 5, then the 0 that ends it.
@@ -403,13 +416,15 @@ mod tests {
         send(&mut save, 5, 14);
         send(&mut save, 0x0123_4567_89AB_CDEF, 64);
         send(&mut save, 0, 1);
-        assert!(save.eeprom_read(), "ready");
+        // The write takes the chip a while, and it says so.
+        assert!(!save.eeprom_read(1_000 + EEPROM_WRITE - 1), "busy");
+        assert!(save.eeprom_read(1_000 + EEPROM_WRITE), "ready");
         send(&mut save, 0b11, 2);
         send(&mut save, 5, 14);
         send(&mut save, 0, 1);
         let mut answer = 0u128;
         for _ in 0..68 {
-            answer = answer << 1 | save.eeprom_read() as u128;
+            answer = answer << 1 | save.eeprom_read(1_000_000) as u128;
         }
         assert_eq!(answer, 0x0123_4567_89AB_CDEF);
         let file = save.file().unwrap();

@@ -198,16 +198,25 @@ test programs and free homebrew draw correctly without the app.
   checked for not being blank
 - [x] *Dragon Ball Z: The Legacy of Goku II* and *Buu's Fury* waited for
   an interrupt from sound's DMA, and start now that sound is in (step 4)
-- [ ] Two games don't start:
-  *Hello Kitty Collection: Miracle Fashion Maker* goes round a list in
-  memory without end; *BattleBots: Beyond the BattleBox* runs off into
-  video memory. Neither is understood yet
+- [x] The two games that didn't start, do (2026-12-24), on both BIOSes:
+  - *BattleBots: Beyond the BattleBox* formats its save as it starts,
+    and its vertical-blank routine uses something set up only
+    afterwards. An EEPROM's write was done at once here; it takes just
+    under 7 ms (mGBA's figure), and the chip says it's busy meanwhile.
+    With that, the game is where it is on a handheld when the blank comes
+  - *Hello Kitty Collection: Miracle Fashion Maker* goes round a list
+    through memory that isn't there, until it reads a zero. What's read
+    from nothing is the instruction fetched last, except right after a
+    DMA, which leaves the last thing it moved: one of sound's leaves
+    the zero. This is the bug mGBA's author wrote up as the "infinite
+    loop holy grail"
+  - A save state made before this isn't read (states are at version 9)
 - [ ] No game has been played to a save and back by hand: the sweep
   shows save files being written (727 of the 1,180 games with a save
   chip wrote one in their first 35 seconds) and states replaying, not a
   player saving and loading
-- [ ] The cartridge's clock: Pokémon Emerald starts, and says its clock
-  events won't happen (step 7)
+- [x] The cartridge's clock: Pokémon Emerald started, and said its clock
+  events wouldn't happen. The clock came with step 6
 
 **Done when:** a starting list of 20 games reaches play, saves and loads.
 
@@ -402,9 +411,11 @@ keep it.
   adapter's own, which is Nintendo's); everyone hears everyone perfectly,
   so nothing is ever lost or out of range; and the commands no account
   explains (0x31 to 0x35, 0x38, 0x39) are acknowledged and do nothing
-- [ ] *bit Generations: Boundish* goes back to its title when Start is
-  pressed, with or without an adapter: something in the core, found
-  while looking for games to try
+- [x] *bit Generations: Boundish* seemed to go back to its title when
+  Start was pressed. It's the game: its first title screen, at Start or
+  after a minute, leads to the logo and a second title, and Start there
+  opens the menu (VS CPU, VS 2P, Download). The same on both BIOSes; not
+  compared with a handheld
 
 **Done when:** FireRed and LeafGreen trade without a cable and meet in the
 Union Room.

@@ -204,7 +204,7 @@ impl cheats::Memory for CheatMemory<'_> {
 }
 
 const STATE_TAG: [u8; 4] = *b"GBA ";
-const STATE_VERSION: u16 = 8;
+const STATE_VERSION: u16 = 9;
 
 const SWI_VECTOR: u32 = 0x08;
 
@@ -785,6 +785,29 @@ mod tests {
         rom.resize(0x200, 0);
         rom[0xAC..0xB0].copy_from_slice(code);
         Gba::new(rom)
+    }
+
+    #[test]
+    fn a_read_of_nothing_after_a_dma_gets_what_the_dma_moved() {
+        const NOTHING: u32 = 0x1000_0000;
+        let fetch = Access { seq: false, code: true };
+        let mut gba = cartridge(b"AAAE");
+        // Where nothing answers, a read gets the instruction fetched last.
+        let code = gba.bus.read32(0x0800_0000, fetch);
+        assert_eq!(gba.bus.read32(NOTHING, Access::N), code);
+        // A DMA of two words, at once: its last is left on the bus.
+        gba.bus.write32(0x0200_0000, 0x1111_2222, Access::N);
+        gba.bus.write32(0x0200_0004, 0x3333_4444, Access::N);
+        gba.bus.write32(0x0400_00D4, 0x0200_0000, Access::N);
+        gba.bus.write32(0x0400_00D8, 0x0200_0100, Access::N);
+        gba.bus.write16(0x0400_00DC, 2, Access::N);
+        gba.bus.write16(0x0400_00DE, 0x8400, Access::N);
+        while gba.bus.read16(0x0400_00DE, Access::N) & 0x8000 != 0 {}
+        assert_eq!(gba.bus.read32(0x0200_0104, Access::N), 0x3333_4444, "moved");
+        assert_eq!(gba.bus.read32(NOTHING, Access::N), 0x3333_4444);
+        // Until the next instruction is fetched.
+        let code = gba.bus.read32(0x0800_0004, fetch);
+        assert_eq!(gba.bus.read32(NOTHING, Access::N), code);
     }
 
     #[test]

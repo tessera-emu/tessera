@@ -696,6 +696,14 @@ impl Bus {
                 (self.read(from, 2, a) & 0xFFFF) * 0x1_0001
             };
             self.dma[i].latch = value;
+            // And it's what the bus holds when the DMA is over: a read of
+            // nothing by the instruction it came in the middle of gets
+            // this, where it would have got the instruction fetched
+            // after it. (*Hello Kitty Collection: Miracle Fashion Maker*
+            // goes round a list through memory that isn't there until
+            // one of sound's DMAs leaves it a zero: mGBA's "infinite loop
+            // holy grail".)
+            self.open = value;
             let a = access(to);
             if wide {
                 self.write(to, 4, value, a);
@@ -933,7 +941,7 @@ impl Bus {
             // The save chip has 8 data lines: its byte shows on all of them.
             self.byte(addr) as u32 * 0x0101_0101
         } else if addr >> 24 == 0x0D && self.eeprom_at(addr) {
-            self.save.eeprom_read() as u32
+            self.save.eeprom_read(self.now) as u32
         } else {
             // Work RAM and the cartridge, whole; the rest a byte at a
             // time, each with its own rules.
@@ -1031,7 +1039,7 @@ impl Bus {
                 }
                 self.hardware.show(&mut self.rom);
             }
-            0x0D if self.eeprom_at(addr) => self.save.eeprom_write(value & 1 != 0),
+            0x0D if self.eeprom_at(addr) => self.save.eeprom_write(value & 1 != 0, self.now),
             _ => {}
         }
     }
