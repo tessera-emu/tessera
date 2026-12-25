@@ -14,6 +14,7 @@ mod apu;
 mod bus;
 mod bios;
 pub mod cheats;
+pub mod hardware;
 mod header;
 pub mod ppu;
 pub mod retroarch;
@@ -90,6 +91,14 @@ pub const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Toggle,
         default: "true",
     },
+    // Only a cartridge with a light sensor has this one: it's last.
+    SettingDef {
+        key: "sunlight",
+        label: "Sunlight",
+        description: "How much sun the cartridge's light sensor sees, from none to the brightest day. The game's own gauge shows it.",
+        kind: SettingKind::Range { min: 0, max: hardware::SUN_STEPS as i64 },
+        default: "5",
+    },
 ];
 
 /// The handheld's screen for each 15-bit color: darker, and with some of
@@ -132,6 +141,12 @@ pub struct Gba {
     /// replaced. They outlast a reset and aren't in save states.
     cheats: Vec<cheats::Cheat>,
     patched: Vec<(usize, u8)>,
+    /// For a cartridge's own hardware: how much sun its light sensor
+    /// sees, a time for its clock to tell in place of the real one, and
+    /// how long its motor ran in the last frame.
+    sun: u8,
+    time: Option<i64>,
+    rumble: f32,
 }
 
 /// The memory a cheat's steps see: the RAMs, video memory, the cartridge
@@ -179,7 +194,7 @@ impl cheats::Memory for CheatMemory<'_> {
 }
 
 const STATE_TAG: [u8; 4] = *b"GBA ";
-const STATE_VERSION: u16 = 4;
+const STATE_VERSION: u16 = 5;
 
 const SWI_VECTOR: u32 = 0x08;
 
@@ -276,6 +291,9 @@ impl Gba {
             shown: Framebuffer::new(ppu::WIDTH as u32, ppu::HEIGHT as u32),
             cheats: Vec::new(),
             patched: Vec::new(),
+            sun: 5,
+            time: None,
+            rumble: 0.0,
         };
         gba.bus.save = save;
         gba.power_on();
@@ -399,6 +417,14 @@ impl Gba {
         }
     }
 
+    /// Have the cartridge's clock tell this time (seconds since 1970, as
+    /// local time) in place of the real one, or the real one again: for
+    /// tests, which want the same game every run.
+    pub fn set_time(&mut self, time: Option<i64>) {
+        self.time = time;
+        self.bus.hardware.time = time;
+    }
+
     fn keys(input: &InputState) -> u16 {
         // In `KEYINPUT`'s order.
         [Button::East, Button::South, Button::Select, Button::Start, Button::Right, Button::Left, Button::Up, Button::Down, Button::R1, Button::L1]
@@ -427,11 +453,19 @@ impl System for Gba {
     /// Runs until the picture's last line is drawn.
     fn run_frame(&mut self, input: &InputState) {
         self.bus.set_keys(Self::keys(input));
+        // A cartridge's sensors follow the right stick, or the left one
+        // while the right is centered, as the Game Boy's do.
+        let hardware = &mut self.bus.hardware;
+        hardware.lean = if input.right_stick != (0.0, 0.0) { input.right_stick } else { input.left_stick };
+        hardware.sun = self.sun;
+        hardware.time = self.time;
         self.bus.frame_done = false;
+        let start = self.bus.now;
         while !self.bus.frame_done {
             self.step();
         }
         self.frames += 1;
+        self.rumble = self.bus.hardware.rumble(self.bus.now, (self.bus.now - start).max(1));
         // Frames end as the blank starts, when a cheat device writes.
         for cheat in &self.cheats {
             cheat.run(&mut CheatMemory(&mut self.bus));
@@ -483,7 +517,11 @@ impl System for Gba {
     }
 
     fn settings(&self) -> &'static [SettingDef] {
-        SETTINGS
+        if self.bus.hardware.has & hardware::LIGHT != 0 { SETTINGS } else { &SETTINGS[..SETTINGS.len() - 1] }
+    }
+
+    fn rumble(&self) -> f32 {
+        self.rumble
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -491,6 +529,7 @@ impl System for Gba {
         def.validate(value)?;
         let on = value == "true";
         match key {
+            "sunlight" => self.sun = value.parse().unwrap_or(0),
             "color_correction" => self.color_correction = on,
             "frame_blending" => {
                 self.blending = on;
@@ -650,6 +689,78 @@ mod tests {
             0xEAFF_FFFC, // B    back to the ADD
         ];
         code.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// The counting game, as a cartridge with this code would have it.
+    fn cartridge(code: &[u8; 4]) -> Gba {
+        let mut rom = counting_rom();
+        rom.resize(0x200, 0);
+        rom[0xAC..0xB0].copy_from_slice(code);
+        Gba::new(rom)
+    }
+
+    #[test]
+    fn a_cartridge_with_a_port_shows_it_where_the_game_reads() {
+        const PORT: u32 = 0x0800_00C4;
+        let mut gba = cartridge(b"V49E");
+        gba.bus.write16(PORT + 2, 0xF, Access::N);
+        gba.bus.write16(PORT, 0x8, Access::N);
+        assert_eq!(gba.bus.read16(PORT, Access::N), 0, "not readable until asked");
+        gba.bus.write16(PORT + 4, 1, Access::N);
+        assert_eq!([0, 2, 4].map(|at| gba.bus.read16(PORT + at, Access::N)), [8, 0xF, 1]);
+        // The motor's pin is high from here on: it runs the whole frame.
+        gba.run_frame(&InputState::default());
+        assert_eq!(gba.rumble(), 1.0);
+        // A save state has the port, and a reset puts it away.
+        let saved = state(&gba);
+        gba.bus.write32(PORT, 0, Access::N);
+        assert_eq!(gba.bus.read32(PORT, Access::N), 0x0000_0000);
+        gba.run_frame(&InputState::default());
+        assert!(gba.rumble() < 1.0);
+        gba.load_state(&mut StateReader::new(&saved)).unwrap();
+        assert_eq!(gba.bus.read32(PORT, Access::N), 0x000F_0008);
+        gba.run_frame(&InputState::default());
+        assert_eq!(gba.rumble(), 1.0);
+        gba.reset();
+        assert_eq!(gba.bus.read32(PORT, Access::N), 0);
+        gba.run_frame(&InputState::default());
+        assert_eq!(gba.rumble(), 0.0);
+
+        // A cartridge with nothing keeps what it has there.
+        let mut plain = cartridge(b"ZZZE");
+        plain.bus.rom[0xC4] = 0x5A;
+        plain.bus.write16(PORT + 4, 1, Access::N);
+        plain.bus.write16(PORT, 0xF, Access::N);
+        assert_eq!(plain.bus.read16(PORT, Access::N), 0x5A);
+        assert_eq!(plain.rumble(), 0.0);
+    }
+
+    #[test]
+    fn a_tilt_sensor_follows_a_stick_and_a_light_sensor_has_its_setting() {
+        const SENSOR: u32 = 0x0E00_8000;
+        let mut gba = cartridge(b"KYGE");
+        let mut input = InputState::default();
+        input.left_stick = (-1.0, 0.0);
+        gba.run_frame(&input);
+        gba.bus.write8(SENSOR, 0x55, Access::N);
+        gba.bus.write8(SENSOR + 0x100, 0xAA, Access::N);
+        let x = |gba: &mut Gba| gba.bus.read8(SENSOR + 0x200, Access::N) as u32 | (gba.bus.read8(SENSOR + 0x300, Access::N) as u32 & 0xF) << 8;
+        assert_eq!(x(&mut gba), 0x3A0 + 234);
+        // The right stick has it when it's off center.
+        input.right_stick = (1.0, 0.0);
+        gba.run_frame(&input);
+        gba.bus.write8(SENSOR, 0x55, Access::N);
+        gba.bus.write8(SENSOR + 0x100, 0xAA, Access::N);
+        assert_eq!(x(&mut gba), 0x3A0 - 234);
+        assert!(gba.settings().iter().all(|s| s.key != "sunlight"));
+
+        let mut sunny = cartridge(b"U3IE");
+        assert_eq!(sunny.settings().last().unwrap().key, "sunlight");
+        sunny.apply_setting("sunlight", "10").unwrap();
+        assert!(sunny.apply_setting("sunlight", "11").is_err());
+        sunny.reset();
+        sunny.run_frame(&InputState::default());
+        assert_eq!(sunny.bus.hardware.sun, 10, "a setting outlasts a reset");
     }
 
     #[test]

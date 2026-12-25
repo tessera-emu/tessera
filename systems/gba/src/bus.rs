@@ -21,6 +21,7 @@ use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::arm7tdmi::{Access, ArmBus};
 
 use crate::apu::Apu;
+use crate::hardware::{self, Hardware};
 use crate::ppu::{HEIGHT, Memory, Ppu};
 use crate::save::{Kind, Save};
 
@@ -156,6 +157,7 @@ pub struct Bus {
     pub iwram: Box<[u8; 0x8000]>,
     pub rom: Vec<u8>,
     pub save: Save,
+    pub hardware: Hardware,
     /// The registers as last written, a byte each.
     io: Box<[u8; 0x400]>,
 
@@ -225,6 +227,7 @@ impl Bus {
             bios: Box::new([0; 0x4000]),
             ewram: Box::new([0; 0x40000]),
             iwram: Box::new([0; 0x8000]),
+            hardware: Hardware::new(hardware::detect(&rom)),
             rom,
             save: Save::new(Kind::None),
             io: Box::new([0; 0x400]),
@@ -264,6 +267,7 @@ impl Bus {
             open: 0,
             bios_latch: 0,
         };
+        bus.hardware.show(&mut bus.rom);
         bus.schedule();
         bus
     }
@@ -881,6 +885,7 @@ impl Bus {
                     None => ((at >> 1) as u16 >> ((at & 1) * 8)) as u8,
                 }
             }
+            0x0E | 0x0F if self.hardware.tilts() => self.hardware.tilt_read(addr),
             0x0E | 0x0F => self.save.read(addr),
             _ => (self.open >> ((addr & 3) * 8)) as u8,
         }
@@ -988,7 +993,15 @@ impl Bus {
                 let at = a & 0x3FF;
                 self.ppu.oam[at..at + bytes.len()].copy_from_slice(bytes);
             }
+            0x0E | 0x0F if self.hardware.tilts() => self.hardware.tilt_write(addr, (value >> ((addr & (size - 1)) * 8)) as u8),
             0x0E | 0x0F => self.save.write(addr, (value >> ((addr & (size - 1)) * 8)) as u8),
+            0x08 if self.hardware.port() && hardware::PORT.contains(&(a & 0x1FF_FFFF)) => {
+                // The port's registers are a halfword each; a word holds two.
+                for (i, half) in bytes.chunks(2).enumerate() {
+                    self.hardware.write((a & 0xFE) + i * 2, half[0] as u16, self.now);
+                }
+                self.hardware.show(&mut self.rom);
+            }
             0x0D if self.eeprom_at(addr) => self.save.eeprom_write(value & 1 != 0),
             _ => {}
         }
@@ -1212,6 +1225,7 @@ impl Bus {
         for v in [self.code_addr, self.open, self.bios_latch] {
             w.u32(v);
         }
+        self.hardware.save(w);
     }
 
     pub fn load(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -1280,6 +1294,8 @@ impl Bus {
         for v in [&mut self.code_addr, &mut self.open, &mut self.bios_latch] {
             *v = r.u32()?;
         }
+        self.hardware.load(r, self.now)?;
+        self.hardware.show(&mut self.rom);
         Ok(())
     }
 }

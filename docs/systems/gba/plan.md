@@ -294,8 +294,31 @@ was started by its file.
 
 ### 6. Cartridge hardware
 
-- [ ] The clock, solar sensor, tilt, gyro and rumble
-- [ ] The video cartridges' mapper, and the NES Classics
+- [x] The clock, solar sensor, tilt, gyro and rumble (2026-12-24,
+  `systems/gba/src/hardware.rs`, written from mGBA's). A cartridge
+  doesn't say what it has: the games that have something are known by
+  their codes, and a game not listed has a clock if the clock library's
+  name is in it. Each one's game was run and seen to use its part:
+  *Pokémon Ruby* and *Emerald* read the time, *Boktai* shows this
+  computer's date and time on its clock screen and reads the light
+  sensor, *Drill Dozer* runs its motor, *WarioWare: Twisted!* reads the
+  gyroscope and *Yoshi Topsy-Turvy* the tilt sensor
+  - The clock tells this computer's time and can't be set, as in mGBA:
+    a game that sets it reads the real time back
+  - Sunlight is a setting, shown only for a cartridge with the sensor.
+    Buttons to raise and lower it while playing aren't there yet
+  - Tilt and the gyroscope follow the right stick, or the left while the
+    right is centered, as the Game Boy's tilt cartridges do. How far a
+    full push tilts was taken from mGBA and not yet judged by playing; a
+    device's own sensors aren't read yet
+  - A save state made before this isn't read (states are at version 5)
+- [ ] Played by hand: sunlight filling *Boktai*'s gauge, *Twisted!* and
+  *Topsy-Turvy* with a stick, rumble felt on a controller
+- [x] The NES Classics start as they are: *The Legend of Zelda* reaches
+  its file select and *Super Mario Bros.* plays its demo. Saving in them
+  isn't tried
+- [ ] The video cartridges' mapper. No video cartridge is in the library
+  to try one with
 
 **Done when:** each one's game in [Features](#features) plays.
 

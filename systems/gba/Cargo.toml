@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 tessera-core.workspace = true
 tessera-cpu.workspace = true
+# The local time of day, for a cartridge's clock.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 png.workspace = true

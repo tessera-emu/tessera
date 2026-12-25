@@ -36,6 +36,9 @@ with or without the handheld's BIOS; the core follows
 - Cheats: GameShark, Action Replay v3 and CodeBreaker codes, encrypted or
   not, and plain memory cheats. A few kinds of code aren't read: the plan
   lists them.
+- Cartridge hardware: the clock (it tells this computer's time), the
+  light sensor with a setting for how sunny it is, rumble, and the tilt
+  sensor and gyroscope on a stick.
 - With no BIOS file, the BIOS's calls are answered by the core
   (`systems/gba/src/bios.rs`): written from what GBATEK says each call
   gives, with none of Nintendo's code. A few games need the real one:
@@ -43,7 +46,7 @@ with or without the handheld's BIOS; the core follows
 
 ## Gaps
 
-The link cable, and cartridge hardware (the clock, rumble, tilt).
+The link cable, and the video cartridges' mapper.
 [The plan](plan.md) has them in order, with the games that don't start
 and what the tests still fail.
 

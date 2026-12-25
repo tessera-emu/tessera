@@ -40,6 +40,9 @@ fn input(frame: u32) -> InputState {
 fn run(rom: Vec<u8>, bios: Option<&[u8]>, frames: u32, png: Option<&std::path::Path>) -> String {
     let title = tessera_gba::Header::parse(&rom).map_or_else(String::new, |h| h.title);
     let mut gba = Gba::new(rom);
+    // A cartridge's clock tells the same time every run, so a game with
+    // one is the same game: noon on the first day of 2026.
+    gba.set_time(Some(1_767_268_800));
     if let Some(Err(e)) = bios.map(|b| gba.set_bios(b)) {
         return e;
     }
