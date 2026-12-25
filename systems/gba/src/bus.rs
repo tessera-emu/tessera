@@ -323,24 +323,34 @@ impl Bus {
         self.next_event = next;
     }
 
-    /// Run the machine for `cycles`.
+    /// Run the machine for `cycles`. This is on the way of every access,
+    /// so what's seldom needed is kept out of it.
+    #[inline]
     fn step(&mut self, cycles: u32) {
         self.now += cycles as u64;
         if self.prefetch.active {
             self.prefetch.countdown -= cycles as i32;
-            while self.prefetch.countdown <= 0 {
-                self.prefetch.count += 1;
-                if self.waitcnt & 0x4000 != 0 && self.prefetch.count < self.prefetch.capacity {
-                    self.prefetch.last = self.prefetch.last.wrapping_add(self.prefetch.width);
-                    self.prefetch.countdown += self.prefetch.duty;
-                } else {
-                    self.prefetch.active = false;
-                    break;
-                }
+            if self.prefetch.countdown <= 0 {
+                self.prefetch_fills();
             }
         }
         if self.now >= self.next_event {
             self.run_events();
+        }
+    }
+
+    /// The prefetch finished a read, or several.
+    #[inline]
+    fn prefetch_fills(&mut self) {
+        while self.prefetch.countdown <= 0 {
+            self.prefetch.count += 1;
+            if self.waitcnt & 0x4000 != 0 && self.prefetch.count < self.prefetch.capacity {
+                self.prefetch.last = self.prefetch.last.wrapping_add(self.prefetch.width);
+                self.prefetch.countdown += self.prefetch.duty;
+            } else {
+                self.prefetch.active = false;
+                break;
+            }
         }
     }
 
@@ -356,6 +366,8 @@ impl Bus {
         self.step(wait as u32);
     }
 
+    #[cold]
+    #[inline(never)]
     fn run_events(&mut self) {
         loop {
             // The earliest thing due; of two at one time, the one asked
@@ -725,8 +737,6 @@ impl Bus {
         }
         self.rom_shift = self.cart_addr.wrapping_sub(aligned);
         self.cart_addr = self.cart_addr.wrapping_add(unit);
-        let again = self.rom_wait(addr, true);
-        let cycles = self.rom_wait(addr, seq) + if size == 4 { again } else { 0 };
         let ahead = access.code && self.waitcnt & 0x4000 != 0;
         if ahead {
             let p = &mut self.prefetch;
@@ -744,6 +754,8 @@ impl Bus {
                 return;
             }
         }
+        let again = self.rom_wait(addr, true);
+        let cycles = self.rom_wait(addr, seq) + if size == 4 { again } else { 0 };
         self.stop_prefetch();
         self.step(cycles);
         if ahead {
@@ -874,6 +886,8 @@ impl Bus {
         }
     }
 
+    // Each caller knows the size, so each gets a copy made for it.
+    #[inline(always)]
     fn read(&mut self, addr: u32, size: u32, access: Access) -> u32 {
         let aligned = addr & !(size - 1);
         self.time(aligned, size, access);
@@ -887,7 +901,26 @@ impl Bus {
         } else if addr >> 24 == 0x0D && self.eeprom_at(addr) {
             self.save.eeprom_read() as u32
         } else {
-            (0..size).fold(0, |v, i| v | (self.byte(aligned + i) as u32) << (i * 8))
+            // Work RAM and the cartridge, whole; the rest a byte at a
+            // time, each with its own rules.
+            let a = aligned as usize;
+            let whole = |memory: &[u8], at: usize| -> Option<u32> {
+                Some(match size {
+                    1 => *memory.get(at)? as u32,
+                    2 => u16::from_le_bytes(*memory.get(at..at + 2)?.as_array()?) as u32,
+                    _ => u32::from_le_bytes(*memory.get(at..at + 4)?.as_array()?),
+                })
+            };
+            let v = match addr >> 24 {
+                0x02 => whole(&self.ewram[..], a & 0x3_FFFF),
+                0x03 => whole(&self.iwram[..], a & 0x7FFF),
+                0x08..=0x0D => whole(&self.rom, a.wrapping_add(self.rom_shift as usize) & 0x1FF_FFFF),
+                _ => None,
+            };
+            match v {
+                Some(v) => v,
+                None => (0..size).fold(0, |v, i| v | (self.byte(aligned + i) as u32) << (i * 8)),
+            }
         };
         if access.code {
             self.open = if size == 2 { v * 0x1_0001 } else { v };
@@ -895,6 +928,7 @@ impl Bus {
         v
     }
 
+    #[inline(always)]
     fn write(&mut self, addr: u32, size: u32, value: u32, access: Access) {
         let aligned = addr & !(size - 1);
         self.time(aligned, size, access);

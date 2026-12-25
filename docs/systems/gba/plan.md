@@ -135,9 +135,7 @@ starting one says they can't be played yet.
   tests score nothing, so they were judged by eye against their sources.
   The one that maps which cycles video memory makes the CPU wait
   (`ram-access-timing`) needs its menus worked and hasn't been run
-- [ ] Speed on a handheld. On a desktop the picture takes about a
-  millisecond a frame; a handheld can't be measured until the app starts
-  games (step 5)
+- [x] Speed on a handheld: measured in step 5, once games had sound
 - [x] jsmolka's `arm`, `thumb`, `memory`, `nes` and `bios` pass on the whole
   machine, `bios` from the handheld's BIOS (2026-12-24). `unsafe` fails at
   its first test, which wants save memory: step 3
@@ -260,9 +258,20 @@ a handheld.
   cheat interface has to pass whole cheats first. mGBA's decoding has
   been read and is the model
 - [x] The on-screen gamepad: laid out from the buttons, L and R included
-- [ ] Speed on a handheld: four games run at 2.7 to 6.7 times full speed
-  on a Snapdragon 865 (2026-12-24), but the slowest two take about 6 ms
-  a frame, over the 5 ms budget
+- [x] Speed on a handheld (2026-12-24): four games take 1.8 to 4.3 ms a
+  frame on a Snapdragon 865, emulation alone, inside the 5 ms budget
+  (*Golden Sun* 1.8, *Mario Kart: Super Circuit* 3.0, *Pokémon Emerald*
+  3.9, *Kirby: Nightmare in Dream Land* 4.3). The slowest two took about
+  6 ms before the bus and the picture were gone over with a profiler:
+  memory read a word at a time, the clock's seldom-run parts kept out of
+  every access, and less done per cycle and per dot of the picture.
+  Nothing a game sees changed: all 1,543 games ran the same before and
+  after on both BIOSes, by save state, sound and picture, and the test
+  ROMs gave the same results. On a desktop the library runs a third
+  faster
+- [ ] The picture is now the largest part, about two fifths of a frame.
+  Drawing with the app's own frame on top hasn't been measured on a
+  handheld, only emulation
 - [x] The speed check has a made-up game for it, with a limit
 - [ ] [Adding a system](../adding-a-system.md)'s checklist, documents
   included

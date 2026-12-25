@@ -11,8 +11,11 @@
 //! picture. A line per game goes to standard output, its fields split by
 //! tabs: the file, the header's title, the kind of save, frames a second,
 //! how many colors the last picture has, how many of the last 300 pictures
-//! differed from the one before, whether the state replayed, and whether a
-//! save file was written. `--out` saves each game's last picture there.
+//! differed from the one before, whether the state replayed, whether a
+//! save file was written, and a fingerprint of the run: its save state,
+//! every sample of its sound and its last picture. Two builds that give
+//! the same fingerprints ran the games the same. `--out` saves each game's
+//! last picture there.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -42,15 +45,19 @@ fn run(rom: Vec<u8>, bios: Option<&[u8]>, frames: u32, png: Option<&std::path::P
     }
     let kind = gba.bus.save.kind;
     let start = Instant::now();
+    let (mut sound, mut heard) = (Vec::new(), hash(&[]));
     for frame in 0..frames {
         gba.run_frame(&input(frame));
-        gba.drain_audio(&mut Vec::new());
+        sound.clear();
+        gba.drain_audio(&mut sound);
+        heard = sound.iter().fold(heard, |h, s| (h ^ s.to_bits() as u64).wrapping_mul(0x0100_0000_01B3));
     }
     let fps = frames as f64 / start.elapsed().as_secs_f64();
 
     let mut w = StateWriter::new();
     gba.save_state(&mut w);
     let state = w.into_bytes();
+    let print = hash(&state) ^ heard.rotate_left(21) ^ hash(&gba.framebuffer().pixels).rotate_left(42);
     let (mut moving, mut last) = (0, hash(&gba.framebuffer().pixels));
     let mut go = |gba: &mut Gba, moving: &mut u32| {
         for frame in frames..frames + 300 {
@@ -86,7 +93,7 @@ fn run(rom: Vec<u8>, bios: Option<&[u8]>, frames: u32, png: Option<&std::path::P
         enc.write_header().and_then(|mut w| w.write_image_data(&fb.pixels)).expect("the picture");
     }
     let saved = if gba.battery_save().is_some_and(|s| s.iter().any(|&b| b != 0xFF)) { "saved" } else { "-" };
-    format!("{title}\t{kind:?}\t{fps:.0}\t{}\t{moving}\t{replayed}\t{saved}", colors.len())
+    format!("{title}\t{kind:?}\t{fps:.0}\t{}\t{moving}\t{replayed}\t{saved}\t{print:016x}", colors.len())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

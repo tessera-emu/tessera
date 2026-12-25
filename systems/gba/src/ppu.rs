@@ -407,11 +407,24 @@ impl Ppu {
         if self.sprites.running {
             let s = &mut self.sprites;
             // With sprites off, or all of them seen, only the time passes.
-            if self.dispcnt & 0x1000 == 0 || (s.index >= 128 && !s.drawing) {
+            if self.dispcnt & 0x1000 == 0 {
                 s.cycle = (s.cycle + (to - from)).min(s.limit);
             } else {
                 for c in from..to {
-                    self.sprite_cycle(start + c as u64);
+                    let s = &mut self.sprites;
+                    if s.cycle >= s.limit {
+                        break;
+                    }
+                    if s.index >= 128 && !s.drawing {
+                        s.cycle = (s.cycle + (to - c)).min(s.limit);
+                        break;
+                    }
+                    s.cycle += 1;
+                    if s.cycle & 1 == 1 {
+                        let t = start + c as u64;
+                        self.draw_sprite(t);
+                        self.search(t);
+                    }
                 }
             }
         }
@@ -435,6 +448,9 @@ impl Ppu {
         }
         if visible {
             let first = from.max(46).next_multiple_of(2);
+            if first < to.min(1006) && !self.blanked() {
+                self.order_layers();
+            }
             for c in (first..to.min(1006)).step_by(2) {
                 let x = ((c - 46) >> 2) as usize;
                 if (c - 46) & 2 == 0 {
@@ -492,17 +508,29 @@ impl Ppu {
         let mode = self.dispcnt & 7;
         let on = |bg: usize| shown & 0x100 << bg != 0;
         if (shown & 0xF00 != 0) && mode < 6 {
+            // Whose turn each cycle is, by the mode: a tiled background's
+            // number, a rotated one's plus 4, the bitmap, or nobody's.
+            const NONE: u8 = 0xFF;
+            const BITMAP: u8 = 8;
+            let mut turns = [NONE; 4];
+            for (turn, whose) in turns.iter_mut().enumerate() {
+                *whose = match mode {
+                    0 if on(turn) => turn as u8,
+                    1 if turn < 2 && on(turn) => turn as u8,
+                    1 if turn >= 2 && on(2) => 4,
+                    2 if on(3 - turn / 2) => 4 + (1 - turn / 2) as u8,
+                    3..=5 if turn == 3 && on(2) => BITMAP,
+                    _ => NONE,
+                };
+            }
             for c in from..to {
                 // Their cycles are counted from one.
                 let cycle = c + 1;
                 let t = self.line_start + c as u64;
-                let turn = (cycle & 3) as usize;
-                match mode {
-                    0 if on(turn) => self.text(turn, cycle, t),
-                    1 if turn < 2 && on(turn) => self.text(turn, cycle, t),
-                    1 if turn >= 2 && on(2) => self.rotated(0, cycle, t),
-                    2 if on(3 - turn / 2) => self.rotated(1 - turn / 2, cycle, t),
-                    3..=5 if turn == 3 && on(2) => self.bitmap(mode, cycle, t),
+                match turns[(cycle & 3) as usize] {
+                    bg @ 0..4 => self.text(bg as usize, cycle, t),
+                    bg @ 4..6 => self.rotated(bg as usize - 4, cycle, t),
+                    BITMAP => self.bitmap(mode, cycle, t),
                     _ => {}
                 }
             }
@@ -691,20 +719,6 @@ impl Ppu {
     fn oam16(&mut self, at: usize, t: u64) -> u16 {
         self.read_at[Memory::Oam as usize] = t;
         u16::from_le_bytes([self.oam[at & 0x3FF], self.oam[(at + 1) & 0x3FF]])
-    }
-
-    /// A cycle of the sprites: every other one, a dot or two of the sprite
-    /// being drawn, then a step of the search.
-    fn sprite_cycle(&mut self, t: u64) {
-        let s = &mut self.sprites;
-        if s.cycle >= s.limit {
-            return;
-        }
-        s.cycle += 1;
-        if s.cycle & 1 == 1 && self.dispcnt & 0x1000 != 0 {
-            self.draw_sprite(t);
-            self.search(t);
-        }
     }
 
     fn search(&mut self, t: u64) {
@@ -933,6 +947,33 @@ impl Ppu {
         u16::from_le_bytes([self.palette[at], self.palette[at + 1]]) & 0x7FFF
     }
 
+    /// The backgrounds front to back, for the dots of a stretch: nothing
+    /// that decides it changes within one. Worked out again only when it
+    /// has changed.
+    fn order_layers(&mut self) {
+        let mode_has: u16 = match self.dispcnt & 7 {
+            0 => 0b1111,
+            1 => 0b0111,
+            2 => 0b1100,
+            3..=5 => 0b0100,
+            _ => 0,
+        };
+        let on = mode_has & (self.shown() >> 8);
+        let key = 0x8000_0000 | on as u32 | (0..4).fold(0, |k, bg| k | (self.bgcnt[bg] as u32 & 3) << (4 + bg * 2));
+        if key != self.order_key {
+            self.order_key = key;
+            self.order_len = 0;
+            for priority in 0..4 {
+                for bg in 0..4 {
+                    if on & 1 << bg != 0 && self.bgcnt[bg] & 3 == priority {
+                        self.order[self.order_len] = bg as u8;
+                        self.order_len += 1;
+                    }
+                }
+            }
+        }
+    }
+
     /// Which two layers are in front at dot `x`, and the front one's color.
     fn pick(&mut self, x: usize, t: u64) {
         let mut m = self.merge;
@@ -959,29 +1000,6 @@ impl Ppu {
             self.winout & 0x3F
         };
         m.effects = allowed & 0x20 != 0;
-        let mode_has: u16 = match self.dispcnt & 7 {
-            0 => 0b1111,
-            1 => 0b0111,
-            2 => 0b1100,
-            3..=5 => 0b0100,
-            _ => 0,
-        };
-        // The backgrounds front to back: worked out again only when what
-        // decides it changes.
-        let on = mode_has & (shown >> 8);
-        let key = 0x8000_0000 | on as u32 | (0..4).fold(0, |k, bg| k | (self.bgcnt[bg] as u32 & 3) << (4 + bg * 2));
-        if key != self.order_key {
-            self.order_key = key;
-            self.order_len = 0;
-            for priority in 0..4 {
-                for bg in 0..4 {
-                    if on & 1 << bg != 0 && self.bgcnt[bg] & 3 == priority {
-                        self.order[self.order_len] = bg as u8;
-                        self.order_len += 1;
-                    }
-                }
-            }
-        }
         let mut layers = [BACKDROP; 2];
         let mut colors = [0u32; 2];
         let mut priorities = [4u8; 2];

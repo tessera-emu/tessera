@@ -63,5 +63,9 @@ A library's worth of games at once, a line of results for each:
 
     cargo run --release -p tessera-loader --example gba_sweep -- <folder> [bios] [--out pictures]
 
+Each line ends with a fingerprint of the run: its save state, its sound and
+its last picture. A change meant only to make the core faster is checked by
+running the library before and after it: every fingerprint must match.
+
 `headless` (the same folder) runs one game and says where its processor
 is, which is where to start with one that doesn't.
