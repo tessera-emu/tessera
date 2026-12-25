@@ -175,9 +175,8 @@ starting one says they can't be played yet.
   - Six of the edge cases' twelve: the time between two horizontal
     blanks as a halted game sees them (three cycles over), and the
     blank's flag timed from there
-  From our BIOS more fail, as expected of one that doesn't take a
-  call's time: the timing of the BIOS's calls, the arctangents, and 71
-  memory and 131 timer checks not looked at yet
+  From our BIOS the same thirteen groups pass whole, and the same six
+  checks fail (2026-12-25)
 
 Without the handheld's BIOS a game starts as the BIOS would leave it, on a
 few instructions that pass interrupts on, and the core answers the BIOS's
@@ -204,10 +203,39 @@ test programs and free homebrew draw correctly without the app.
   starts at the point in the frame, and with the registers, that the
   handheld's BIOS leaves, measured by running that BIOS here. jsmolka's
   `bios` test passes on it
-- [ ] What it doesn't do: count the time a call takes on the handheld;
-  the BIOS's sound driver (two games in the library use it and don't
-  start: *Cyberdrive Zoids* and *Saibara Rieko no Dendou Mahjong*);
-  the startup animation
+- [x] It's checked against the handheld's BIOS call by call
+  (2026-12-25): the test `our_bios_answers_as_the_handhelds_does` makes
+  some 150 calls from work RAM on each, in ARM and in Thumb, and wants
+  the same from both: the cycles the call took, R0, R1 and R3, the
+  memory written, and when the machine went to sleep. It runs when
+  `TESSERA_GBA_BIOS` names the handheld's BIOS. In it are division, the
+  square root, both arctangents, both memory copies, the checksum,
+  `Halt` and the two waits. What it found:
+  - No call took any time. Each of those now takes the handheld's,
+    cycle for cycle: division's and the square root's by their loops,
+    the arctangent's by the size of what it multiplies, the copies' by
+    the unit
+  - The arctangent had two of its eight constants wrong, so some angles
+    came one too small
+  - The copies leave R0, R1 and R3 as the BIOS's loops do, copy
+    halfwords from an odd address as the CPU loads them, and refuse to
+    copy from the BIOS's own memory
+  - A call's number is the byte the BIOS reads, whatever follows it
+  - `Halt` is code in the BIOS's memory now, as the waits are: the
+    interrupt that ends it is taken inside the call
+  - A call's time goes by in code in the BIOS's memory too (`BURN`), a
+    count down with interrupts as the game had them, because the
+    handheld's BIOS takes interrupts while it works. With the time
+    spent where none could be taken, *CT Special Forces* never left a
+    black screen: it clears memory with one call that lasts over a
+    frame. The call's work is still done the moment it's made, so an
+    interrupt's handler sees a copy finished that the handheld would
+    have part done
+- [ ] What it doesn't do: count the time of the calls not in that list
+  (the five ways of unpacking, the numbers for rotated backgrounds and
+  sprites, the resets); the BIOS's sound driver (two games in the
+  library use it and don't start: *Cyberdrive Zoids* and *Saibara Rieko
+  no Dendou Mahjong*); the startup animation
 - [x] The two waits for an interrupt run as code in the BIOS's memory,
   written by hand in ARM (`WAIT` in `systems/gba/src/lib.rs`), where the
   other calls are answered from outside the machine. A game's interrupt

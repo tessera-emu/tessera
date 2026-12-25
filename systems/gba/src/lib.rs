@@ -8,7 +8,7 @@
 use tessera_core::{
     BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System, SystemInfo,
 };
-use tessera_cpu::arm7tdmi::{Access, ArmBus, Cpu, FLAG_T, MODE_IRQ, MODE_SVC, MODE_SYS};
+use tessera_cpu::arm7tdmi::{Access, ArmBus, Cpu, MODE_IRQ, MODE_SVC, MODE_SYS};
 
 mod apu;
 mod bus;
@@ -231,10 +231,22 @@ const STAND_IN: [(usize, u32); 13] = [
 /// What a game reading the BIOS's memory is given after a call.
 const AFTER_CALL: u32 = 0xE3A0_2004;
 
+/// A branch between two words of a piece of the BIOS's code, counted in
+/// words: `op` is the instruction with no offset.
+const fn branch(op: u32, from: i32, to: i32) -> u32 {
+    op | (to - from - 2) as u32 & 0x00FF_FFFF
+}
+const B: u32 = 0xEA00_0000;
+const BEQ: u32 = 0x0A00_0000;
+const BL: u32 = 0xEB00_0000;
+const NOP: u32 = 0xE1A0_0000; // MOV R0, R0
+
 /// Where [`WAIT`] sits in the BIOS's memory, and which of its words a
 /// call starts at.
 const WAIT_AT: u32 = 0x1C0;
-const WAIT_ENTRY: u32 = 9;
+const WAIT_ENTRY: u32 = 12;
+const WAIT_SLEEP: i32 = 23;
+const WAIT_EXIT: i32 = 41;
 
 /// `IntrWait`, as code of the BIOS's own: sleep until an interrupt in R1
 /// has come and the game's handler has noted it at 0x03007FF8. With R0
@@ -246,7 +258,11 @@ const WAIT_ENTRY: u32 = 9;
 /// don't start when the wait is anything else. As on the handheld, it
 /// waits in system mode on the game's own stack, with what the `SWI`
 /// saved on the supervisor's.
-const WAIT: [u32; 33] = [
+///
+/// The instructions that do nothing are there for the time: with them
+/// each way through takes the cycles the handheld's BIOS takes, to going
+/// to sleep and from waking.
+const WAIT: [u32; 55] = [
     // Take what's noted and asked for: R0 has it, and Z says there was none.
     0xE3A0_2000, // MOV R2, #0
     0xE5CC_2208, // STRB R2, [R12, #0x208]  interrupts off (IME)
@@ -257,6 +273,10 @@ const WAIT: [u32; 33] = [
     0xE3A0_2001, // MOV R2, #1
     0xE5CC_2208, // STRB R2, [R12, #0x208]  interrupts on
     0xE12F_FF1E, // BX LR
+    // One noted before the call counts: look before sleeping.
+    branch(BL, 9, 0),
+    branch(BEQ, 10, WAIT_SLEEP),
+    branch(B, 11, WAIT_EXIT),
     // The call starts here, in supervisor mode.
     0xE92D_5800, // STMFD SP!, {R11, R12, LR}
     0xE14F_B000, // MRS R11, SPSR
@@ -267,12 +287,32 @@ const WAIT: [u32; 33] = [
     0xE92D_4004, // STMFD SP!, {R2, LR}
     0xE3A0_C301, // MOV R12, #0x04000000
     0xE350_0000, // CMP R0, #0
-    0x0A00_0002, // BEQ look
-    0xEBFF_FFEB, // BL take                 what was noted before is thrown away
+    branch(BEQ, 21, 9),
+    branch(BL, 22, 0), //                   what was noted before is thrown away
     0xE3A0_2000, // sleep: MOV R2, #0
     0xE5CC_2301, // STRB R2, [R12, #0x301]  HALT
-    0xEBFF_FFE8, // look: BL take
-    0x0AFF_FFFB, // BEQ sleep
+    // Awake: take what's noted, as above.
+    0xE3A0_2000,
+    0xE5CC_2208,
+    0xE15C_20B8,
+    0xE011_0002,
+    0x1022_2000,
+    0x114C_20B8,
+    0xE3A0_2001,
+    0xE5CC_2208,
+    NOP,
+    NOP,
+    NOP,
+    NOP,
+    NOP,
+    NOP,
+    NOP,
+    branch(BEQ, 40, WAIT_SLEEP),
+    NOP, // exit
+    NOP,
+    NOP,
+    NOP,
+    NOP,
     0xE8BD_4004, // LDMFD SP!, {R2, LR}
     0xE3A0_C0D3, // MOV R12, #0xD3
     0xE121_F00C, // MSR CPSR_c, R12         supervisor mode, IRQs off
@@ -284,6 +324,77 @@ const WAIT: [u32; 33] = [
     // Never run: what was last fetched when the call is over.
     AFTER_CALL,
 ];
+
+/// What a call costs with no time of its own: the `SWI`, and the way
+/// back.
+const CALL_FREE: u32 = 6;
+
+/// Where [`BURN`] sits in the BIOS's memory, the word of it that holds
+/// the count, and the cycles it takes beyond four for each of the count.
+const BURN_AT: u32 = 0x340;
+const BURN_COUNT: usize = 15;
+const BURN_FIXED: u32 = 31;
+
+/// The time a call takes, as code of the BIOS's own: a count down in
+/// system mode, with interrupts as the game had them. The call is
+/// answered the moment it's made, and its time is spent here, because the
+/// handheld's BIOS takes interrupts while it works: a game that clears a
+/// screenful of memory with one call is a frame and more in it, and one
+/// in the library waits forever for the interrupts it would miss.
+const BURN: [u32; 17] = [
+    0xE92D_5800, // STMFD SP!, {R11, R12, LR}
+    0xE14F_B000, // MRS R11, SPSR
+    0xE92D_0800, // STMFD SP!, {R11}
+    0xE59F_C028, // LDR R12, count
+    0xE20B_B080, // AND R11, R11, #0x80     the caller's IRQ bit
+    0xE38B_B01F, // ORR R11, R11, #0x1F
+    0xE121_F00B, // MSR CPSR_c, R11         system mode
+    0xE25C_C001, // SUBS R12, R12, #1
+    branch(0x1A00_0000, 8, 7), // BNE
+    0xE3A0_C0D3, // MOV R12, #0xD3
+    0xE121_F00C, // MSR CPSR_c, R12         supervisor mode, IRQs off
+    0xE8BD_0800, // LDMFD SP!, {R11}
+    0xE169_F00B, // MSR SPSR_cf, R11
+    0xE8BD_5800, // LDMFD SP!, {R11, R12, LR}
+    0xE1B0_F00E, // MOVS PC, LR
+    0,           // the count
+    // Never run: what was last fetched when the call is over.
+    AFTER_CALL,
+];
+
+/// Where [`HALT`] sits in the BIOS's memory.
+const HALT_AT: u32 = 0x2C0;
+const HALT_PADS: usize = 3;
+
+/// `Halt`, as code of the BIOS's own for the same reason: the interrupt
+/// that ends it is taken inside the call, before the game is gone back to.
+const HALT: [u32; 19 + HALT_PADS] = {
+    let mut code = [NOP; 19 + HALT_PADS];
+    let before = [
+        0xE92D_5800, // STMFD SP!, {R11, R12, LR}
+        0xE14F_B000, // MRS R11, SPSR
+        0xE92D_0800, // STMFD SP!, {R11}
+        0xE20B_B080, // AND R11, R11, #0x80
+        0xE38B_B01F, // ORR R11, R11, #0x1F
+        0xE121_F00B, // MSR CPSR_c, R11
+        0xE92D_4004, // STMFD SP!, {R2, LR}
+        0xE3A0_C301, // MOV R12, #0x04000000
+        0xE3A0_2000, // MOV R2, #0
+        0xE5CC_2301, // STRB R2, [R12, #0x301]
+    ];
+    let after = [0xE8BD_4004, 0xE3A0_C0D3, 0xE121_F00C, 0xE8BD_0800, 0xE169_F00B, 0xE8BD_5800, 0xE1B0_F00E, 0, AFTER_CALL];
+    let mut i = 0;
+    while i < before.len() {
+        code[i] = before[i];
+        i += 1;
+    }
+    i = 0;
+    while i < after.len() {
+        code[before.len() + HALT_PADS + i] = after[i];
+        i += 1;
+    }
+    code
+};
 
 impl Gba {
     pub fn new(rom: Vec<u8>) -> Self {
@@ -354,9 +465,11 @@ impl Gba {
         for (at, word) in STAND_IN.into_iter().filter(|_| !self.has_bios) {
             self.bus.bios[at..at + 4].copy_from_slice(&word.to_le_bytes());
         }
-        for (i, word) in WAIT.into_iter().enumerate().filter(|_| !self.has_bios) {
-            let at = WAIT_AT as usize + i * 4;
-            self.bus.bios[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        for (at, code) in [(WAIT_AT, &WAIT[..]), (HALT_AT, &HALT[..]), (BURN_AT, &BURN[..])].into_iter().filter(|_| !self.has_bios) {
+            for (i, word) in code.iter().enumerate() {
+                let at = at as usize + i * 4;
+                self.bus.bios[at..at + 4].copy_from_slice(&word.to_le_bytes());
+            }
         }
         self.bus.skip_bios();
         self.cpu.set_cpsr(MODE_SVC);
@@ -454,11 +567,8 @@ impl Gba {
     fn bios_call(&mut self) {
         let (was, after) = (self.cpu.spsr(), self.cpu.r[14]);
         // The call's number is in the instruction itself.
-        let number = if was & FLAG_T != 0 {
-            self.bus.read16(after.wrapping_sub(2), Access::N) as u8
-        } else {
-            (self.bus.read32(after.wrapping_sub(4), Access::N) >> 16) as u8
-        };
+        // The BIOS reads it as a byte, wherever the game is.
+        let number = self.bus.read8(after.wrapping_sub(2), Access::N);
         // Multiboot takes a while, and the cable: it's ours to run.
         if number == 0x25 {
             self.multiboot = multiboot::Multiboot::send(&mut self.bus, self.cpu.r[0], self.cpu.r[1], was, after);
@@ -470,7 +580,20 @@ impl Gba {
             bios::Outcome::Jumped => {}
             // Still in supervisor mode, as the `SWI` left it.
             bios::Outcome::Wait => self.cpu.jump(&mut self.bus, WAIT_AT + WAIT_ENTRY * 4),
-            bios::Outcome::Return => {
+            bios::Outcome::Halt => self.cpu.jump(&mut self.bus, HALT_AT),
+            // Long enough to count down: the rest of its time goes by in
+            // the BIOS's code, where an interrupt can be taken.
+            bios::Outcome::Takes(cycles) if cycles >= BURN_FIXED + 4 => {
+                let spare = cycles - BURN_FIXED;
+                let at = BURN_AT as usize + BURN_COUNT * 4;
+                self.bus.bios[at..at + 4].copy_from_slice(&(spare / 4).to_le_bytes());
+                self.bus.stall(spare % 4);
+                self.cpu.jump(&mut self.bus, BURN_AT);
+            }
+            outcome => {
+                if let bios::Outcome::Takes(cycles) = outcome {
+                    self.bus.stall(cycles.saturating_sub(CALL_FREE));
+                }
                 self.bus.bios_latch = AFTER_CALL;
                 self.cpu.set_cpsr(was);
                 self.cpu.jump(&mut self.bus, after);
@@ -764,6 +887,7 @@ impl System for Gba {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tessera_cpu::arm7tdmi::FLAG_T;
 
     /// A game that turns the screen on and counts up the backdrop's color.
     fn counting_rom() -> Vec<u8> {
@@ -955,5 +1079,156 @@ mod tests {
         let mut gba = Gba::new(counting_rom());
         assert!(gba.set_bios(&[0; 100]).is_err());
         assert!(gba.set_bios(&[0; BIOS_SIZE]).is_ok());
+    }
+
+    /// One BIOS call, made from work RAM with the registers given, on the
+    /// handheld's BIOS or ours: how long it took, in cycles, and what it
+    /// left in R0, R1 and R3.
+    fn call_takes(bios: Option<&[u8]>, thumb: bool, number: u32, regs: [u32; 4], memory: &[(u32, u32)]) -> (u64, [u32; 5]) {
+        const CODE: u32 = 0x0300_0000;
+        let mut gba = Gba::new(vec![0; 0x200]);
+        // Both start as the startup leaves a game, at the same moment.
+        gba.intro = false;
+        if let Some(bios) = bios {
+            gba.set_bios(bios).unwrap();
+        }
+        for (mode, stack) in [(MODE_SVC, 0x0300_7FE0), (MODE_IRQ, 0x0300_7FA0), (MODE_SYS, 0x0300_7F00)] {
+            gba.cpu.set_cpsr(mode);
+            gba.cpu.r[13] = stack;
+        }
+        for &(at, word) in memory {
+            gba.bus.write32(at, word, Access::N);
+        }
+        // The call, then a mark in R7 that it's over: a halt comes back
+        // before its interrupt is taken.
+        if thumb {
+            gba.bus.write16(CODE, 0xDF00 | number as u16, Access::N);
+            gba.bus.write16(CODE + 2, 0x2701, Access::N);
+            gba.bus.write16(CODE + 4, 0xE7FE, Access::N);
+            gba.cpu.set_cpsr(MODE_SYS | FLAG_T);
+        } else {
+            gba.bus.write32(CODE, 0xEF00_0000 | number << 16, Access::N);
+            gba.bus.write32(CODE + 4, 0xE3A0_7001, Access::N);
+            gba.bus.write32(CODE + 8, 0xEAFF_FFFE, Access::N);
+        }
+        gba.cpu.r[7] = 0;
+        gba.cpu.r[..4].copy_from_slice(&regs);
+        gba.cpu.jump(&mut gba.bus, CODE);
+        let from = gba.bus.now;
+        // When it first went to sleep, if it did.
+        let mut slept = 0;
+        for _ in 0..2_000_000 {
+            if gba.cpu.r[7] == 1 {
+                break;
+            }
+            gba.step();
+            if gba.bus.halted && slept == 0 {
+                slept = (gba.bus.now - from) as u32;
+            }
+        }
+        assert_eq!(gba.cpu.r[7], 1, "call {number:#x} came back");
+        // And a sum of the memory a call might have written.
+        let sum = [&gba.bus.ewram[0x1000..0x1200], &gba.bus.iwram[0x1000..0x1200]].iter().flat_map(|m| m.iter()).fold(0u32, |sum, &b| sum.wrapping_mul(31).wrapping_add(b as u32));
+        (gba.bus.now - from, [gba.cpu.r[0], gba.cpu.r[1], gba.cpu.r[3], sum, slept])
+    }
+
+    /// Our BIOS against the handheld's, call by call. Needs the handheld's
+    /// BIOS, in the file `TESSERA_GBA_BIOS` names: without it, nothing.
+    #[test]
+    fn our_bios_answers_as_the_handhelds_does() {
+        let Some(bios) = std::env::var_os("TESSERA_GBA_BIOS").and_then(|p| std::fs::read(p).ok()) else { return };
+        const A: u32 = 0x0200_0000;
+        const B: u32 = 0x0200_1000;
+        let filled: Vec<(u32, u32)> = (0..64).map(|i| (A + i * 4, 0x0101_0101u32.wrapping_mul(i + 1))).collect();
+        // A call's number, R0 to R3, and words of memory to set first.
+        type Case<'a> = (u32, [u32; 4], &'a [(u32, u32)]);
+        let mut cases: Vec<Case> = Vec::new();
+        for (n, d) in [(0i32, 1i32), (1, 1), (7, 2), (-7, 2), (7, -2), (100, 3), (0x7FFF_FFFF, 1), (0x7FFF_FFFF, 0x7FFF_FFFF), (1, 100), (123_456_789, 1000), (-123_456_789, 1000), (i32::MIN, 3), (0x10000, 0x100), (5, 5)] {
+            cases.push((0x06, [n as u32, d as u32, 0, 0], &[]));
+            cases.push((0x07, [d as u32, n as u32, 0, 0], &[]));
+        }
+        for n in [0u32, 1, 2, 3, 4, 15, 16, 99, 100, 0xFFFF, 0x1_0000, 0x12_3456, 0x7FFF_FFFF, 0xFFFF_FFFF] {
+            cases.push((0x08, [n, 0, 0, 0], &[]));
+        }
+        for t in [0i32, 1, 0x100, 0x1000, 0x2000, 0x3FFF, 0x4000, -0x4000, -0x1234, 0x7FFF, 0x8000, 0xFFFF, 0x1_0000] {
+            cases.push((0x09, [t as u32, 0, 0, 0], &[]));
+        }
+        for (x, y) in [(0i32, 0i32), (100, 0), (0, 100), (-100, 0), (0, -100), (100, 100), (-100, 100), (-100, -100), (100, -100), (300, 100), (100, 300), (-300, 100), (-100, 300), (-300, -100), (-100, -300), (300, -100), (100, -300), (0x4000, 0x1234), (-0x7FFF, 1)] {
+            cases.push((0x0A, [x as u32, y as u32, 0, 0], &[]));
+        }
+        for count in [0u32, 1, 2, 7, 8, 9, 32] {
+            for flags in [0u32, 1 << 24, 1 << 26, 1 << 24 | 1 << 26] {
+                cases.push((0x0B, [A, B, count | flags, 0], &filled));
+            }
+            for flags in [0u32, 1 << 24] {
+                cases.push((0x0C, [A, B, count | flags, 0], &filled));
+            }
+        }
+        cases.push((0x0B, [A, B, 0x200 | 1 << 26, 0], &filled));
+        cases.push((0x0B, [A + 1, B + 1, 4, 0], &filled));
+        cases.push((0x0B, [A + 2, B + 3, 4 | 1 << 26, 0], &filled));
+        cases.push((0x0C, [A + 2, B + 1, 8, 0], &filled));
+        // From and to other memory: the cartridge, work RAM, the BIOS.
+        const ROM: u32 = 0x0800_0000;
+        const IWRAM: u32 = 0x0300_1000;
+        for how in [3u32, 3 | 1 << 24, 3 | 1 << 26, 3 | 1 << 24 | 1 << 26, 0] {
+            for (from, to) in [(ROM, B), (ROM + 0x10, IWRAM), (A, IWRAM), (IWRAM, B), (0, B), (0x3FF0, B), (A + 1, IWRAM + 1)] {
+                cases.push((0x0B, [from, to, how, 0], &filled));
+                cases.push((0x0C, [from, to, how & !(1 << 26) | 8, 0], &filled));
+            }
+        }
+        cases.push((0x0D, [0; 4], &[]));
+        // The waits, with a timer's interrupt 512 cycles off and a handler
+        // that notes it as the BIOS wants it noted.
+        let handler = |timer: u32| {
+            vec![
+                (0x0300_0100, 0xE280_3C02), // ADD R3, R0, #0x200
+                (0x0300_0104, 0xE1D3_10B2), // LDRH R1, [R3, #2]
+                (0x0300_0108, 0xE1C3_10B2), // STRH R1, [R3, #2]
+                (0x0300_010C, 0xE150_20B8), // LDRH R2, [R0, #-8]
+                (0x0300_0110, 0xE182_2001), // ORR R2, R2, R1
+                (0x0300_0114, 0xE140_20B8), // STRH R2, [R0, #-8]
+                (0x0300_0118, 0xE12F_FF1E), // BX LR
+                (0x0300_7FFC, 0x0300_0100),
+                (0x0400_0200, 0x0008),
+                (0x0400_0208, 1),
+                (0x0400_0100, timer),
+            ]
+        };
+        let soon = handler(0x00C0_FE00);
+        let mut already = handler(0);
+        already.push((0x0300_7FF8, 8));
+        let mut noted = soon.clone();
+        noted.push((0x0300_7FF8, 8));
+        let mut frame = handler(0);
+        frame.extend([(0x0400_0200, 0x0001), (0x0400_0004, 0x0008)]);
+        cases.push((0x02, [0; 4], &soon));
+        cases.push((0x04, [1, 8, 0, 0], &soon));
+        cases.push((0x04, [0, 8, 0, 0], &soon));
+        cases.push((0x04, [0, 8, 0, 0], &already));
+        cases.push((0x04, [1, 8, 0, 0], &noted));
+        cases.push((0x04, [0, 8, 0, 0], &noted));
+        cases.push((0x05, [0; 4], &frame));
+        cases.push((0x04, [1, 1, 0, 0], &frame));
+        let show = std::env::var_os("TESSERA_GBA_BIOS_SHOW").is_some();
+        let mut wrong = Vec::new();
+        for (number, regs, memory) in cases {
+            for thumb in [false, true] {
+                let real = call_takes(Some(&bios), thumb, number, regs, memory);
+                let ours = call_takes(None, thumb, number, regs, memory);
+                // R1 and R3 are only said to be something for some calls.
+                let same = real.0 == ours.0 && real.1 == ours.1;
+                if show || !same {
+                    let line = format!("{number:02X} {} {regs:08X?}: handheld {} {:08X?}, ours {} {:08X?}", if thumb { "T" } else { "A" }, real.0, real.1, ours.0, ours.1);
+                    if show {
+                        println!("{}{line}", if same { "  " } else { "! " });
+                    }
+                    if !same {
+                        wrong.push(line);
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
     }
 }

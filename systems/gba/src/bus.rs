@@ -377,6 +377,12 @@ impl Bus {
         }
     }
 
+    /// Time the CPU spends where it isn't followed: in a BIOS call that
+    /// is answered at once.
+    pub fn stall(&mut self, cycles: u32) {
+        self.step(cycles);
+    }
+
     /// The CPU starts again, a cycle after what woke it.
     pub fn leave_halt(&mut self) {
         self.halted = false;

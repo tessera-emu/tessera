@@ -6,16 +6,21 @@
 //! taken, and goes back to the game. With the file, none of this runs.
 //!
 //! It answers what a call is documented to give (GBATEK's "BIOS
-//! Functions"), not how long the handheld's BIOS takes over it: memory is
-//! read and written a bus cycle at a time, and the arithmetic takes no time
-//! at all. The two waits for an interrupt are the exception: they run as
-//! code in the BIOS's memory (`WAIT` in `lib.rs`), because a game's
-//! interrupt handler can see where it interrupted. The sine table is worked out, not copied, and may be one step
-//! out from the handheld's in places. The sound driver's calls do nothing:
-//! games carry their own copy of it. Multiboot waits for the link cable.
+//! Functions"). The arithmetic, the two memory copies and the checksum
+//! also take the cycles the handheld's BIOS takes over them, and leave
+//! its registers: both are held to that BIOS by a test in `lib.rs`. The
+//! call is answered at once and its time spent after, in code in the
+//! BIOS's memory that an interrupt can come into (`BURN` there). The
+//! other calls read and write memory a bus cycle at a time and take no
+//! time beyond that. `Halt` and the two waits for an interrupt run as
+//! code in the BIOS's memory (`HALT` and `WAIT` in `lib.rs`), because a
+//! game's interrupt handler can see where it interrupted. The sine table
+//! is worked out, not copied, and may be one step out from the
+//! handheld's in places. The sound driver's calls do nothing: games carry
+//! their own copy of it. Multiboot waits for the link cable.
 //!
-//! The arctangent's steps and constants are as mGBA's has them
-//! (MPL-2.0).
+//! The arctangent's steps and constants, and the shape of the square
+//! root's loops, are as mGBA's has them (MPL-2.0).
 
 use tessera_cpu::arm7tdmi::{Access, ArmBus, Cpu, MODE_IRQ, MODE_SVC, MODE_SYS};
 
@@ -29,6 +34,11 @@ pub enum Outcome {
     /// A wait for an interrupt: the registers are set for it, and it goes
     /// on in the code the machine keeps in the BIOS's memory.
     Wait,
+    /// A sleep until any interrupt, which goes on in that code too.
+    Halt,
+    /// Back to the instruction after the `SWI`, this many cycles after
+    /// the `SWI` was reached.
+    Takes(u32),
     /// The call went somewhere itself.
     Jumped,
 }
@@ -74,80 +84,230 @@ fn cosine(angle: u32) -> i32 {
     sine(angle + 64)
 }
 
-fn div(cpu: &mut Cpu, number: i32, by: i32) {
+// How long each call takes is the handheld's BIOS's own time for it,
+// measured by running that BIOS in this machine beside ours (the test
+// `our_bios_answers_as_the_handhelds_does`) and matched cycle for cycle:
+// a call's fixed cost, and what its loops add. The loops' shapes for the
+// square root and the arctangent are as mGBA has them (MPL-2.0).
+
+/// The cycles the BIOS's division loops add: it doubles the divisor up to
+/// the number, then takes it away a bit at a time.
+fn div_loops(number: i32, by: i32) -> u32 {
+    let (half, mut divisor) = (number.unsigned_abs() >> 1, by.unsigned_abs());
+    let (mut tries, mut doublings) = (0, 0);
+    loop {
+        tries += 1;
+        let lower = divisor < half;
+        if divisor <= half && divisor != 0 {
+            divisor = divisor.wrapping_shl(1);
+            doublings += 1;
+        }
+        if !lower || divisor == 0 {
+            break;
+        }
+    }
+    5 * tries + 8 * doublings
+}
+
+/// Leaves the quotient, the rest and the quotient's size, and gives the
+/// cycles it took.
+fn div(cpu: &mut Cpu, number: i32, by: i32) -> u32 {
     // By zero the handheld's BIOS never answers. This gives what its loop
     // would have left, so a game that does it by mistake goes on.
     let (quotient, rest) = if by == 0 { (if number < 0 { -1 } else { 1 }, number) } else { (number.wrapping_div(by), number.wrapping_rem(by)) };
     cpu.r[0] = quotient as u32;
     cpu.r[1] = rest as u32;
     cpu.r[3] = quotient.unsigned_abs();
+    65 + div_loops(number, by)
 }
 
-fn sqrt(n: u32) -> u32 {
-    let mut root = (n as f64).sqrt() as u32;
-    while root as u64 * root as u64 > n as u64 {
-        root -= 1;
+/// The root, what the BIOS leaves in R1 and R3, and the cycles: its
+/// guesses halve their way down from a power of two.
+fn sqrt(x: u32) -> (u32, u32, u32, u32) {
+    if x == 0 {
+        return (0, 0, 1, 99);
     }
-    while (root as u64 + 1) * (root as u64 + 1) <= n as u64 {
-        root += 1;
+    let mut cycles = 46 + 15;
+    let (mut upper, mut bound) = (x, 1u32);
+    while bound < upper {
+        upper >>= 1;
+        bound <<= 1;
+        cycles += 6;
     }
-    root
+    loop {
+        cycles += 6;
+        upper = x;
+        let (mut times, mut lower) = (0u32, bound);
+        loop {
+            cycles += 5;
+            let was = lower;
+            if lower <= upper >> 1 {
+                lower <<= 1;
+            }
+            if was >= upper >> 1 {
+                break;
+            }
+        }
+        loop {
+            cycles += 8;
+            times <<= 1;
+            if upper >= lower {
+                times += 1;
+                upper -= lower;
+            }
+            if lower == bound {
+                break;
+            }
+            lower >>= 1;
+        }
+        let next = (bound + times) >> 1;
+        if next >= bound {
+            return (bound, next, times, cycles);
+        }
+        bound = next;
+    }
 }
 
-/// The arctangent of a 1.14 fixed-point tangent, and the two numbers the
-/// BIOS leaves in R1 and R3.
-fn arctan(tan: i32) -> (i32, i32, i32) {
+/// The cycles a multiplication waits, by the size of what it's by.
+fn mul_wait(by: i32) -> u32 {
+    match by as u32 {
+        r if r & 0xFFFF_FF00 == 0 || r & 0xFFFF_FF00 == 0xFFFF_FF00 => 1,
+        r if r & 0xFFFF_0000 == 0 || r & 0xFFFF_0000 == 0xFFFF_0000 => 2,
+        r if r & 0xFF00_0000 == 0 || r & 0xFF00_0000 == 0xFF00_0000 => 3,
+        _ => 4,
+    }
+}
+
+/// The arctangent of a 1.14 fixed-point tangent, the two numbers the
+/// BIOS leaves in R1 and R3, and the cycles its multiplications wait.
+fn arctan(tan: i32) -> (i32, i32, i32, u32) {
     let a = -(tan.wrapping_mul(tan) >> 14);
     let mut b = (0xA9i32.wrapping_mul(a) >> 14) + 0x390;
-    for add in [0x91C, 0xFC0, 0x16B6, 0x2081, 0x3651, 0xA2F9] {
-        b = (b.wrapping_mul(a) >> 14) + add;
+    let mut waits = 2 * mul_wait(tan) + 1;
+    for add in [0x91C, 0xFB6, 0x16AA, 0x2081, 0x3651, 0xA2F9] {
+        waits += mul_wait(b);
+        b = (b.wrapping_mul(a) >> 14).wrapping_add(add);
     }
-    (tan.wrapping_mul(b) >> 16, a, b)
+    (tan.wrapping_mul(b) >> 16, a, b, waits)
 }
 
-/// The angle of the point (x, y): a full turn is 0x10000.
-fn arctan2(x: i32, y: i32) -> u32 {
-    let ratio = |a: i32, b: i32| arctan(((a as i64) << 14).checked_div(b as i64).unwrap_or(0) as i32).0;
-    let angle = if y == 0 {
-        if x >= 0 { 0 } else { 0x8000 }
-    } else if x == 0 {
-        if y >= 0 { 0x4000 } else { 0xC000 }
-    } else if y >= 0 {
+/// The angle of the point (x, y), a full turn being 0x10000; what's left
+/// in R1; and the cycles.
+fn arctan2(x: i32, y: i32) -> (u32, i32, u32) {
+    if y == 0 {
+        return if x >= 0 { (0, y, 74) } else { (0x8000, y, 77) };
+    }
+    if x == 0 {
+        return if y >= 0 { (0x4000, y, 79) } else { (0xC000, y, 81) };
+    }
+    // Which eighth of the turn: the tangent is of the smaller over the
+    // larger, and each has its own way through the BIOS.
+    let (flat, add, negate, path) = if y >= 0 {
         if x >= 0 {
-            if x >= y { ratio(y, x) } else { 0x4000 - ratio(x, y) }
-        } else if -(x as i64) >= y as i64 {
-            ratio(y, x) + 0x8000
+            if x >= y { (true, 0, false, 0) } else { (false, 0x4000, true, 1) }
+        } else if x.wrapping_neg() >= y {
+            (true, 0x8000, false, 2)
         } else {
-            0x4000 - ratio(x, y)
+            (false, 0x4000, true, 3)
         }
     } else if x <= 0 {
-        if -(x as i64) > -(y as i64) { ratio(y, x) + 0x8000 } else { 0xC000 - ratio(x, y) }
-    } else if x as i64 >= -(y as i64) {
-        ratio(y, x) + 0x1_0000
+        if x.wrapping_neg() > y.wrapping_neg() { (true, 0x8000, false, 4) } else { (false, 0xC000, true, 5) }
+    } else if x >= y.wrapping_neg() {
+        (true, 0x1_0000, false, 6)
     } else {
-        0xC000 - ratio(x, y)
+        (false, 0xC000, true, 7)
     };
-    angle as u32 & 0xFFFF
+    let (over, under) = if flat { (y, x) } else { (x, y) };
+    let top = over.wrapping_shl(14);
+    let (angle, a, _, waits) = arctan(top.wrapping_div(under));
+    let angle = if negate { add - angle } else { add + angle };
+    const PATHS: [u32; 8] = [163, 165, 166, 167, 168, 166, 166, 170];
+    (angle as u32 & 0xFFFF, a, PATHS[path] + div_loops(top, under) + waits)
 }
 
-/// `CpuSet` and `CpuFastSet`: copy, or fill with the first unit.
-fn copy(bus: &mut Bus, src: u32, dst: u32, count: u32, fill: bool, wide: bool) {
-    let (unit, mask) = if wide { (4, !3) } else { (2, !1) };
-    let (src, dst) = (src & mask, dst & mask);
+/// The BIOS won't copy itself out: nothing is moved when what's asked for
+/// starts or ends in its memory.
+fn from_the_bios(src: u32, len: u32) -> bool {
+    src & 0x0E00_0000 == 0 || src.wrapping_add(len) & 0x0E00_0000 == 0
+}
+
+/// `CpuSet`: copy units of 16 or 32 bits, or fill with the first. The
+/// registers are left as the BIOS's loops leave them, and the cycles
+/// given are the BIOS's own, the memory's being counted as it's used.
+fn cpu_set(cpu: &mut Cpu, bus: &mut Bus) -> u32 {
+    let [src, dst, how] = [cpu.r[0], cpu.r[1], cpu.r[2]];
+    let (count, fill, wide) = (how & 0x1F_FFFF, how & 1 << 24 != 0, how & 1 << 26 != 0);
+    cpu.r[3] = 0x170;
+    if count == 0 {
+        return 83;
+    }
+    if from_the_bios(src, count * if wide { 4 } else { 2 }) {
+        return 85;
+    }
+    if wide {
+        let mut value = 0;
+        for i in 0..count {
+            if i == 0 || !fill {
+                value = bus.read32(src.wrapping_add(i * 4), Access::N);
+            }
+            bus.write32(dst.wrapping_add(i * 4), value, Access::N);
+        }
+        cpu.r[0] = src.wrapping_add(if fill { 4 } else { count * 4 });
+        cpu.r[1] = dst.wrapping_add(count * 4);
+        return 95 + count * if fill { 6 } else { 8 };
+    }
+    // A halfword from an odd address comes turned round, as the CPU
+    // loads one: what's kept of it is its high byte.
+    let load = |bus: &mut Bus, at: u32| {
+        let value = bus.read16(at, Access::N);
+        if at & 1 != 0 { value >> 8 } else { value }
+    };
     let mut value = 0;
     for i in 0..count {
-        let access = if i == 0 { Access::N } else { Access::S };
         if i == 0 || !fill {
-            let from = src.wrapping_add(i * unit);
-            value = if wide { bus.read32(from, access) } else { bus.read16(from, access) as u32 };
+            value = load(bus, src.wrapping_add(i * 2));
         }
-        let to = dst.wrapping_add(i * unit);
-        if wide {
-            bus.write32(to, value, access);
-        } else {
-            bus.write16(to, value as u16, access);
+        bus.write16(dst.wrapping_add(i * 2), value, Access::N);
+    }
+    97 + count * if fill { 7 } else { 9 }
+}
+
+/// `CpuFastSet`: the same in blocks of eight words, a count that isn't a
+/// multiple of eight rounded up.
+fn cpu_fast_set(cpu: &mut Cpu, bus: &mut Bus) -> u32 {
+    let [src, dst, how] = [cpu.r[0], cpu.r[1], cpu.r[2]];
+    let (blocks, fill) = ((how & 0x1F_FFFF).div_ceil(8), how & 1 << 24 != 0);
+    if blocks == 0 {
+        cpu.r[3] = 0;
+        return 85;
+    }
+    if from_the_bios(src, blocks * 32) {
+        cpu.r[3] = 0;
+        return 87;
+    }
+    let seq = |i: u32| if i == 0 { Access::N } else { Access::S };
+    let mut words = [0; 8];
+    if fill {
+        words = [bus.read32(src, Access::N); 8];
+    }
+    for block in 0..blocks {
+        if !fill {
+            for (i, word) in words.iter_mut().enumerate() {
+                *word = bus.read32(src.wrapping_add(block * 32 + i as u32 * 4), seq(i as u32));
+            }
+        }
+        for (i, word) in words.iter().enumerate() {
+            bus.write32(dst.wrapping_add(block * 32 + i as u32 * 4), *word, seq(i as u32));
         }
     }
+    // The second of the eight registers the BIOS moves a block through.
+    cpu.r[3] = words[1];
+    cpu.r[1] = dst.wrapping_add(blocks * 32);
+    if fill {
+        return 103 + blocks * 5;
+    }
+    cpu.r[0] = src.wrapping_add(blocks * 32);
+    94 + blocks * 7
 }
 
 fn lz77(bus: &mut Bus, src: u32) -> Vec<u8> {
@@ -409,30 +569,59 @@ pub fn call(cpu: &mut Cpu, bus: &mut Bus, number: u8) -> Outcome {
             return Outcome::Jumped;
         }
         0x01 => reset_memory(bus, a),
-        0x02 => bus.write8(0x0400_0301, 0, Access::N),
+        0x02 => {
+            bus.stall(14);
+            return Outcome::Halt;
+        }
         0x03 => bus.write8(0x0400_0301, 0x80, Access::N),
-        0x04 => return Outcome::Wait,
+        // The time the BIOS takes to get as far as our wait's first
+        // instruction: a cycle more when there's a look to come first.
+        0x04 => {
+            bus.stall(if a == 0 { 13 } else { 12 });
+            return Outcome::Wait;
+        }
         // The end of a frame, and not one that's already gone by.
         0x05 => {
             (cpu.r[0], cpu.r[1]) = (1, 1);
+            bus.stall(14);
             return Outcome::Wait;
         }
-        0x06 => div(cpu, a as i32, b as i32),
-        0x07 => div(cpu, b as i32, a as i32),
-        0x08 => cpu.r[0] = sqrt(a),
+        0x06 => {
+            let cycles = div(cpu, a as i32, b as i32);
+            return Outcome::Takes(cycles);
+        }
+        0x07 => {
+            let cycles = div(cpu, b as i32, a as i32);
+            return Outcome::Takes(cycles + 3);
+        }
+        0x08 => {
+            let (root, r1, r3, cycles) = sqrt(a);
+            (cpu.r[0], cpu.r[1], cpu.r[3]) = (root, r1, r3);
+            return Outcome::Takes(cycles);
+        }
         0x09 => {
-            let (angle, r1, r3) = arctan(a as i32);
+            let (angle, r1, r3, waits) = arctan(a as i32);
             (cpu.r[0], cpu.r[1], cpu.r[3]) = (angle as u32, r1 as u32, r3 as u32);
+            return Outcome::Takes(84 + waits);
         }
         0x0A => {
-            cpu.r[0] = arctan2(a as i32, b as i32);
-            cpu.r[3] = 0x170;
+            let (angle, r1, cycles) = arctan2(a as i32, b as i32);
+            (cpu.r[0], cpu.r[1], cpu.r[3]) = (angle, r1 as u32, 0x170);
+            return Outcome::Takes(cycles);
         }
-        0x0B => copy(bus, a, b, c & 0x1F_FFFF, c & 1 << 24 != 0, c & 1 << 26 != 0),
-        // Eight words at a time: a count that isn't a multiple is rounded up.
-        0x0C => copy(bus, a, b, (c & 0x1F_FFFF).div_ceil(8) * 8, c & 1 << 24 != 0, true),
+        0x0B => {
+            let cycles = cpu_set(cpu, bus);
+            return Outcome::Takes(cycles);
+        }
+        0x0C => {
+            let cycles = cpu_fast_set(cpu, bus);
+            return Outcome::Takes(cycles);
+        }
         // The sum of the handheld's BIOS, which a game may check.
-        0x0D => cpu.r[0] = 0xBAAE_187F,
+        0x0D => {
+            (cpu.r[0], cpu.r[1], cpu.r[3]) = (0xBAAE_187F, 1, 0x4000);
+            return Outcome::Takes(41_011);
+        }
         0x0E => bg_affine(bus, a, b, c),
         0x0F => obj_affine(bus, a, b, c, d),
         0x10 => bit_unpack(bus, a, b, c),
@@ -480,7 +669,7 @@ mod tests {
     #[test]
     fn square_roots_round_down() {
         for (n, root) in [(0, 0), (1, 1), (3, 1), (4, 2), (99, 9), (100, 10), (0xFFFF_FFFF, 0xFFFF)] {
-            assert_eq!(sqrt(n), root, "{n}");
+            assert_eq!(sqrt(n).0, root, "{n}");
         }
     }
 
@@ -488,14 +677,14 @@ mod tests {
     fn angles_come_out_in_sixteenths_of_a_turn() {
         // A tangent of 1 is an eighth of a turn, 0x2000 of 0x10000: the
         // BIOS's sum comes one short.
-        assert_eq!(arctan(0x4000).0, 0x1FFF);
+        assert_eq!(arctan(0x4000).0, 0x2000);
         assert_eq!(arctan(0).0, 0);
-        assert_eq!(arctan2(100, 0), 0);
-        assert_eq!(arctan2(0, 100), 0x4000);
-        assert_eq!(arctan2(-100, 0), 0x8000);
-        assert_eq!(arctan2(0, -100), 0xC000);
-        assert_eq!(arctan2(100, 100), 0x1FFF);
-        assert_eq!(arctan2(-100, -100), 0xA001);
+        assert_eq!(arctan2(100, 0).0, 0);
+        assert_eq!(arctan2(0, 100).0, 0x4000);
+        assert_eq!(arctan2(-100, 0).0, 0x8000);
+        assert_eq!(arctan2(0, -100).0, 0xC000);
+        assert_eq!(arctan2(100, 100).0, 0x2000);
+        assert_eq!(arctan2(-100, -100).0, 0xA000);
         assert_eq!((sine(0), sine(64), cosine(0), sine(192)), (0, 16384, 16384, -16384));
     }
 
@@ -511,7 +700,7 @@ mod tests {
     fn division_gives_quotient_rest_and_size() {
         let (mut cpu, mut bus) = machine();
         (cpu.r[0], cpu.r[1]) = (-7i32 as u32, 2);
-        assert_eq!(call(&mut cpu, &mut bus, 0x06), Outcome::Return);
+        assert!(matches!(call(&mut cpu, &mut bus, 0x06), Outcome::Takes(_)));
         assert_eq!((cpu.r[0] as i32, cpu.r[1] as i32, cpu.r[3]), (-3, -1, 3));
         // `DivArm` takes them the other way round.
         (cpu.r[0], cpu.r[1]) = (5, 100);
