@@ -41,7 +41,8 @@ checks the parts of it a script can, and CI runs it.
 | [Game Boy Advance compatibility](systems/gba/compatibility.md) | A library of 1,543 games started, and the known issues |
 | [Game Boy Advance saves](systems/gba/saves.md) | Its save file, and what each RetroArch core does differently |
 | [Super Nintendo](systems/snes/README.md) | The SNES core: where it stands |
-| [Super Nintendo plan](systems/snes/plan.md) | How the SNES core will be built: what proves it, its features, and the steps |
+| [Super Nintendo plan](systems/snes/plan.md) | How the SNES core is being built: what proves it, its features, and the steps |
+| [Super Nintendo compatibility](systems/snes/compatibility.md) | A library of 1,596 files started, 359 of them set against bsnes, and what still differs |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**

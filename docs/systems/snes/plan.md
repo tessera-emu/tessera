@@ -1,6 +1,7 @@
 # Super Nintendo plan
 
-Agreed 2026-12-25. Step 0 is under way; no game plays yet.
+Agreed 2026-12-25. Steps 0 to 4 are done but for the items left open in
+them: games with no chip run without the app. The app is step 5.
 
 **Goal:** a Super Nintendo and Super Famicom core that is accurate first: it
 passes the test suites the best emulators are measured by, plays the whole
@@ -31,7 +32,7 @@ All ten decided as recommended, 2026-12-25.
 | 1 | The chips that need a firmware file (DSP-1 to DSP-4, ST010, ST011, ST018, CX4's data)? | Run the chip's own program from the user's file, in the [`bios` folder](../../guide/files.md), as the PlayStation's BIOS is used. A few dozen games in all, some 23 of the 1,596 files in the library read in step 0. Without the file the game says which one is missing; no stand-in written from guesses, since those are where other emulators are wrong. The chips with no firmware (Super FX, SA-1, S-DD1, SPC7110, OBC1, the clocks) need nothing |
 | 2 | Interpreter or recompiler? | Interpreter only. The processor runs at 3.58 MHz at its fastest; what costs is keeping three or four chips in step, which a recompiler doesn't help |
 | 3 | How exact is the picture? | Drawn up to the dot where a register changes, as the other cores catch up, not a line at a time. Games change scroll, windows and brightness mid-line |
-| 4 | How exact is the sound? | The SPC700 by the cycle and the DSP by the sample (32,000 a second), kept in step with the main processor at every access to the four ports between them. Games hang when this is loose |
+| 4 | How exact is the sound? | The SPC700 by the cycle and the DSP by the sample (about 32,040 a second), kept in step with the main processor at every access to the four ports between them. Games hang when this is loose |
 | 5 | High resolution and interlace? | The picture is 256×224 (or 239), and becomes 512 wide or 448 high only while a game uses those modes, as the Super Game Boy's border changes the Game Boy's size |
 | 6 | Region? | From the cartridge's header: 60 Hz or 50 Hz, with a setting to override, as the NES has |
 | 7 | Copier headers and file types? | `.sfc`, `.smc`, `.swc` and `.fig`. A 512-byte copier header is dropped, and a game is hashed without it, as No-Intro lists it. The board (LoROM, HiROM, ExHiROM and the chips) comes from the header, scored as bsnes does, with a short list of fixes for the headers that lie |
@@ -44,7 +45,7 @@ All ten decided as recommended, 2026-12-25.
 | Part | Where | Notes |
 |---|---|---|
 | 65C816 (3.58 MHz at most) | `crates/cpu/src/wdc65816.rs` | Both modes, 8- and 16-bit registers, every addressing mode's cycles, the bus accesses of each, and the interrupts' timing. The SA-1 is a second one |
-| SPC700 (1.024 MHz) | `crates/cpu/src/spc700.rs` | Sony's sound processor, with its three timers and the boot ROM (64 bytes, written out here: it's too short to protect and every emulator carries it) |
+| SPC700 (about 1.025 MHz) | `crates/cpu/src/spc700.rs` | Sony's sound processor, with its three timers and the boot ROM (64 bytes, written out here: it's too short to protect and every emulator carries it) |
 | Memory and the bus | `systems/snes` | The master clock at 21.477 MHz (NTSC), accesses of 6, 8 or 12 clocks by address, open bus, the mappers, WRAM |
 | Interrupts, DMA, HDMA | `systems/snes` | NMI and the H/V timer to the clock, DMA's start and its cycles, HDMA per line, the multiplier and divider's delay, automatic joypad reading |
 | Picture | `systems/snes` | Eight background modes, mode 7, offset-per-tile, windows, color math, mosaic, sprites with their per-line limits, 512-wide and interlaced modes, overscan |
@@ -136,8 +137,12 @@ starting one says they can't be played yet.
   windows, color math, mosaic, the 512-pixel modes, interlace and
   overscan. It's drawn up to the processor's dot whenever a register is
   about to change, so a change in the middle of a line lands on its dot.
-  What that doesn't model is the chip's own pipeline: a register that
-  takes a few dots to show is as immediate here as the rest
+  The chip's own pipeline is followed where bsnes follows it: a
+  background's tiles are fetched eight pixels at a time ahead of where
+  they show, each background at its own tick, so a scroll written in a
+  line takes hold at the next tile fetched; the next line's sprites are
+  looked for one every eight ticks along the line and their tiles fetched
+  after its last pixel; brightness rounds as bsnes's does
 - [x] gilyon's processor test ROMs on the whole machine: the 65C816's
   basic (1,107 tests) and full (1,610) and the SPC700's all end in
   "Success", the last through the sound unit's boot ROM and ports
@@ -153,18 +158,19 @@ starting one says they can't be played yet.
   it asks for (`systems/snes/tests/peterlemon.rs`, 2026-12-25)
 - [x] Peter Lemon's picture ROMs against the reference pictures that come
   with them (`crates/loader/examples/snes_pictures.rs`, 2026-12-25). Of
-  the 91 that load and have one, 36 are the same to the pixel and 21 are
+  the 91 that load and have one, 35 are the same to the pixel and 20 are
   within a shade (another emulator's rounding): backgrounds in each
   depth and size, tile flips, the color-math and HDMA pictures, windows,
-  mode 7 drawn a pixel and a line at a time. The 34 others, explained:
+  mode 7 drawn a pixel and a line at a time. The 36 others, explained:
   demos that move or page through results and so don't match a still
   (the SPC700 tests, the waves, rotations and mosaics, the videos); six
   whose reference is another size (512 pixels shown twice as tall, or
   225 lines); the interlaced ones, whose references are nine rows lower
-  or smoothed between fields, which the one that matches (InterlaceRPG)
-  says is the reference's doing; and `RedSpace9BitHDMA`, which differs
-  in 7.6% of its pixels by the brightness's rounding, not looked into
-  further. They found one fault, fixed: an empty sub screen shows the
+  or smoothed between fields, or (InterlaceRPG and InterlaceSimpsonsHDMA)
+  differ only in the first of each line's 512 pixels, which is black
+  here as in bsnes; and `RedSpace9BitHDMA`, which differs in 8.9% of its
+  pixels by the brightness's rounding, where this core's picture is
+  bsnes's to the pixel. They found one fault, fixed: an empty sub screen shows the
   backdrop in the 512-pixel modes, not the fixed color
 - [x] undisbeliever's 29 ROMs run (2026-12-25). The ten for the first
   processor revision's DMA fault show green squares with scan lines, as a
@@ -192,8 +198,8 @@ shows its title screen (silent, or hung where it waits for sound).
   it. A whole sample is made at once, where the chip spreads the work
   over 32 cycles: a register written between two samples is heard from
   the next. The nine games of step 2 and five of Peter Lemon's sound
-  demos all make sound, at 6.7 to 9 times real speed on a desktop; none
-  of it has yet been set against a test ROM or another emulator's output
+  demos all make sound, at 6.7 to 9 times real speed on a desktop. Set
+  against bsnes's sound in step 4: alike in 345 of 359 games
 - [ ] The sound test ROMs, and `.spc` files played as a check by ear
 
 **Done when:** the sound tests pass or are explained, and a starting list
@@ -201,10 +207,35 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
 
 ### 4. First games
 
-- [ ] Saves
-- [ ] A first sweep of the games with no chip, on the model of
-  [the GBA's](../gba/compatibility.md): a picture, sound, and a save state
-  that replays
+- [x] Saves (2026-12-25): battery memory kept and given back as other
+  emulators' `.srm`. Of the 405 games with a battery that ran, 276 wrote
+  to it in 25 seconds. Not yet moved to and from another emulator
+- [x] A first sweep of the games with no chip
+  (`crates/loader/examples/snes_sweep.rs`, 2026-12-25): of 1,596 files
+  1,477 ran, none stopped with an error, and every save state replayed
+  to the same picture, sound and memory.
+  [Compatibility](compatibility.md) has the numbers
+- [x] The same games in bsnes, frame for frame (2026-12-25): of 359
+  verified dumps, 338 end on bsnes's picture to the pixel after 25
+  seconds with buttons pressed, and of 130 test ROMs, 125. What the
+  comparison found and fixed:
+  - `WAI` left its wait a cycle late
+  - the sound unit was brought up to the processor only to a whole
+    instruction; now to the half cycle, a port read sampled mid-cycle
+  - the sound chip's rate: 32,040 samples a second, not 32,000
+  - the 512-pixel modes' mixing of neighbors, and mosaic's rules
+  - a pixel's place on the line, and the timing of NMI, the H/V timer,
+    DMA, HDMA, the pad's automatic reading and reset, ported from bsnes
+  - sprites looked for and fetched along the line, and backgrounds'
+    tiles fetched ahead of where they show
+  - brightness's rounding
+  - HDMA's request timing, from bsnes's change of 2026-12-02
+  - the processor's read in place of an idle cycle when an interrupt is
+    waiting
+  - a picture counted for every field a single transfer runs through,
+    and kept as it stood when its field ended
+- [ ] The games and test ROMs that still differ, listed in
+  [compatibility](compatibility.md#what-still-differs)
 
 **Done when:** the sweep's failures are fixed or listed.
 

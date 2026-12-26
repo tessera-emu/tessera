@@ -4,9 +4,15 @@
 //! The picture is drawn up to the dot the processor has reached whenever
 //! a register is about to change, and at each line's end: a write in the
 //! middle of a line takes effect at its dot, and a line nobody touches is
-//! drawn in one piece. Pixel `x` of a line is drawn at dot `22 + x`.
-//! Sprites are found for the line to come once the line before is drawn,
-//! as the chip does it.
+//! drawn in one piece. Pixel `x` of a line is drawn at dot `14 + x` (where
+//! bsnes has the registers take effect; the television shows it later).
+//! A background's tiles are fetched a column at a time ahead of where
+//! they show, with the scroll of that moment (after bsnes), so a write in
+//! the middle of a line lands on the tile the chip would land it on.
+//! Sprites are found for the line to come while the line before is drawn,
+//! one every eight ticks, and their tiles fetched once it is, as the chip
+//! does it (after bsnes): with the picture off at a sprite's moment, that
+//! sprite is missed.
 //!
 //! Written from the SNESdev wiki's PPU pages and fullsnes; mode 7's
 //! arithmetic and the offset-per-tile lookups follow bsnes (GPL-3.0).
@@ -18,8 +24,18 @@ pub const WIDTH: usize = 512;
 /// The most lines shown: 239 with overscan.
 pub const HEIGHT: usize = 239;
 
+/// The tick at which the fetch of the next line's sprites begins, and
+/// how far along it is.
+const FETCH_AT: u16 = 1080;
+const FETCH_WAITING: u8 = 0;
+const FETCH_RUNNING: u8 = 1;
+const FETCH_DONE: u8 = 2;
+
+/// Columns of tiles fetched for a line: one every 32 ticks.
+const COLUMNS: usize = 34;
+
 /// The dot at which a line's first pixel is drawn.
-const FIRST_DOT: u16 = 22;
+const FIRST_DOT: u16 = 14;
 
 const SRC_OBJ: u8 = 4;
 const SRC_BACK: u8 = 5;
@@ -89,6 +105,15 @@ pub struct Ppu {
     bg3_front: bool,
     mosaic_size: u8,
     bg: [Bg; 4],
+    /// The backgrounds as the chip saw them when it fetched each column
+    /// of tiles of the line being drawn, and how many columns it has
+    /// fetched: a tile is fetched a while before it shows, so a write
+    /// between the two comes too late for it.
+    seen: [[Bg; COLUMNS]; 4],
+    seen_count: [u8; 4],
+    /// How far into its first tile each background's line starts, as
+    /// taken when the line began.
+    fine: [u8; 4],
     bg_latch: u8,
     hofs_latch: u8,
     // $2115-$2119
@@ -153,8 +178,34 @@ pub struct Ppu {
     /// and a priority for each pixel.
     obj_color: [u8; 256],
     obj_prio: [u8; 256],
+    /// The search for the next line's sprites: where it starts (the
+    /// rotation, as the line began), how many of the 128 have been looked
+    /// at, and which were found (a 33rd is counted and not kept).
+    obj_first: u8,
+    obj_looked: u8,
+    obj_found: [u8; 32],
+    obj_count: u8,
+    /// The fetch of their tiles, from the last found to the first: not
+    /// begun, under way or done (`FETCH_*`); the sprite and the tile of
+    /// it that are next; the tick that happens at; and the tiles so far.
+    obj_stage: u8,
+    obj_item: u8,
+    obj_column: u8,
+    obj_time: u16,
+    obj_tiles: u8,
+    /// The place in the sprite memory the chip last used, which is where
+    /// a read or write goes while the picture is drawn.
+    oam_seen: u16,
     /// The lines of each field, as RGBA.
     lines: Vec<u32>,
+    /// The picture as it stood when its field ended: what's shown, for
+    /// the next field's lines may be drawn before anyone looks.
+    shown: Vec<u32>,
+    /// The main screen's pixel before the one being drawn, and how it
+    /// was mixed (`CARRY_*`): with 512 pixels, the sub screen's pixel is
+    /// mixed with these.
+    carry_color: u16,
+    carry: u8,
     /// Whether any line this frame had 512 pixels.
     hires: bool,
     hires_shown: bool,
@@ -163,6 +214,11 @@ pub struct Ppu {
 }
 
 impl Ppu {
+    /// A line for the debug overlay: how the screen is set.
+    pub fn describe(&self) -> String {
+        format!("ppu: mode {}, {}, layers {:05b} main {:05b} sub", self.mode, if self.blank { "blanked".to_string() } else { format!("brightness {}", self.brightness) }, self.main, self.sub)
+    }
+
     pub fn new(pal: bool) -> Self {
         Self {
             vram: vec![0; 0x8000],
@@ -182,6 +238,9 @@ impl Ppu {
             bg3_front: false,
             mosaic_size: 1,
             bg: [Bg::default(); 4],
+            seen: [[Bg::default(); COLUMNS]; 4],
+            seen_count: [0; 4],
+            fine: [0; 4],
             bg_latch: 0,
             hofs_latch: 0,
             vram_step: 1,
@@ -232,7 +291,20 @@ impl Ppu {
             drawn: 0,
             obj_color: [0; 256],
             obj_prio: [0; 256],
+            obj_first: 0,
+            obj_looked: 0,
+            obj_found: [0; 32],
+            obj_count: 0,
+            obj_stage: FETCH_WAITING,
+            obj_item: 0,
+            obj_column: 0,
+            obj_time: 0,
+            obj_tiles: 0,
+            oam_seen: 0,
             lines: vec![0xFF00_0000; WIDTH * HEIGHT * 2],
+            shown: vec![0xFF00_0000; WIDTH * HEIGHT * 2],
+            carry_color: 0,
+            carry: 0,
             hires: false,
             hires_shown: false,
             interlace_shown: false,
@@ -275,9 +347,9 @@ impl Ppu {
                 open
             }
             0x38 => {
-                let at = self.oam_addr;
-                self.mdr1 = if at & 0x200 != 0 { self.oam[0x200 | at as usize & 0x1F] } else { self.oam[at as usize] };
-                self.oam_addr = (at + 1) & 0x3FF;
+                let at = self.oam_place(self.oam_addr, !self.blank && v < self.vdisp());
+                self.mdr1 = self.oam[at];
+                self.oam_addr = (self.oam_addr + 1) & 0x3FF;
                 self.mdr1
             }
             0x39 | 0x3A => {
@@ -337,12 +409,24 @@ impl Ppu {
         } & 0x7FFF) as usize
     }
 
-    /// Write a register. `active` is whether the picture is being drawn:
-    /// the video memory can't be written then.
-    pub fn write(&mut self, addr: u8, value: u8, active: bool) {
-        let active = active && !self.blank;
+    /// Where in the sprite memory an address reaches: while the picture
+    /// is drawn, the place the chip itself last used.
+    fn oam_place(&self, addr: u16, active: bool) -> usize {
+        let addr = if active { self.oam_seen } else { addr } as usize;
+        if addr & 0x200 != 0 { 0x200 | addr & 0x1F } else { addr }
+    }
+
+    /// Write a register, on line `v`: the video memory can't be written
+    /// while the picture is being drawn.
+    pub fn write(&mut self, addr: u8, value: u8, v: u16) {
+        let active = v < self.vdisp() && !self.blank;
         match addr {
             0x00 => {
+                // The sprite memory's address goes back as blanking begins
+                // only with the picture on; turning it on that line does it.
+                if self.blank && v == self.vdisp() {
+                    self.oam_addr = self.oam_reload;
+                }
                 self.blank = value & 0x80 != 0;
                 self.brightness = value & 0x0F;
             }
@@ -366,10 +450,13 @@ impl Ppu {
                     self.oam_latch = value;
                 }
                 if at & 0x200 != 0 {
-                    self.oam[0x200 | at as usize & 0x1F] = value;
+                    let place = self.oam_place(at, active);
+                    self.oam[place] = value;
                 } else if at & 1 != 0 {
-                    self.oam[at as usize - 1] = self.oam_latch;
-                    self.oam[at as usize] = value;
+                    let place = self.oam_place(at - 1, active);
+                    self.oam[place] = self.oam_latch;
+                    let place = self.oam_place(at, active);
+                    self.oam[place] = value;
                 }
                 self.oam_addr = (at + 1) & 0x3FF;
             }
@@ -528,6 +615,8 @@ impl Ppu {
     pub fn start_frame(&mut self) {
         self.field = !self.field;
         self.hires = false;
+        self.time_over = false;
+        self.range_over = false;
     }
 
     /// Vertical blanking begins: the frame is whole.
@@ -535,119 +624,210 @@ impl Ppu {
         self.hires_shown = self.hires;
         self.interlace_shown = self.interlace;
         self.height_shown = self.vdisp() as usize - 1;
+        let from = if self.interlace && self.field { HEIGHT * WIDTH } else { 0 };
+        self.shown[from..from + HEIGHT * WIDTH].copy_from_slice(&self.lines[from..from + HEIGHT * WIDTH]);
         // The sprite memory's address goes back to where it was set.
         if !self.blank {
             self.oam_addr = self.oam_reload;
         }
     }
 
-    /// Draw line `v` as far as dot `hdot`, and at the end of its pixels
-    /// find the sprites of the next.
-    pub fn run_to(&mut self, v: u16, hdot: u16) {
+    /// Bring line `v` up to tick `h` of it: its pixels, the search for
+    /// the next line's sprites, and the fetch of their tiles.
+    pub fn run_to(&mut self, v: u16, h: u16) {
         if v >= self.vdisp() {
             return;
         }
-        let to = (hdot.saturating_sub(FIRST_DOT) as usize).min(256);
+        self.look_at_tiles(h);
+        self.look_for_sprites(v, h);
+        let to = ((h >> 2).saturating_sub(FIRST_DOT) as usize).min(256);
         if to > self.drawn {
             if v > 0 {
                 self.draw(v, self.drawn, to);
             }
             self.drawn = to;
-            if to == 256 {
-                self.find_sprites(v);
-            }
         }
+        self.fetch_sprites(v, h);
     }
 
     /// The line is over.
     pub fn end_line(&mut self, v: u16) {
-        self.run_to(v, 340);
+        self.run_to(v, u16::MAX);
         self.drawn = 0;
+        self.seen_count = [0; 4];
+        for i in 0..4 {
+            self.fine[i] = (self.bg[i].hofs & 7) as u8;
+        }
+        self.obj_first = if self.oam_rotate { (self.oam_addr >> 2) as u8 & 0x7F } else { 0 };
+        self.obj_looked = 0;
+        self.obj_count = 0;
+        self.obj_stage = FETCH_WAITING;
     }
 
-    /// Find the sprites on the line after `line`, and draw them into the
-    /// line's buffer: at most 32 sprites and 34 tiles, with a flag for
-    /// each limit passed.
-    fn find_sprites(&mut self, line: u16) {
-        self.obj_color = [0; 256];
-        if line == 0 {
-            self.time_over = false;
-            self.range_over = false;
+    /// Fetch the columns of tiles whose turn has come by tick `h`: one
+    /// every 32 ticks for each background, at a place among them that
+    /// goes by the mode (after bsnes).
+    fn look_at_tiles(&mut self, h: u16) {
+        for i in 0..4 {
+            let at = match (self.mode, i) {
+                (0, _) => 12 - 4 * i as u16,
+                (1, _) => 8u16.saturating_sub(4 * i as u16),
+                // Where offsets per tile are fetched, for BG3.
+                (_, 2) => 8,
+                _ => 4 - 4 * (i as u16 & 1),
+            };
+            while (self.seen_count[i] as usize) < COLUMNS && self.seen_count[i] as u16 * 32 + at < h {
+                self.seen[i][self.seen_count[i] as usize] = self.bg[i];
+                self.seen_count[i] += 1;
+            }
         }
-        if self.blank {
-            return;
-        }
-        let first = if self.oam_rotate { (self.oam_addr >> 2) as usize & 0x7F } else { 0 };
-        let mut found = [0u8; 32];
-        let mut count = 0;
-        for n in 0..128 {
-            let i = (first + n) & 0x7F;
+    }
+
+    /// Background `i` as it was when the column holding pixel `x` (of
+    /// 256) was fetched, with that column, and its scroll across as it
+    /// goes for the pixel: the whole tiles of then and the part of a tile
+    /// the line started with.
+    fn seen_at(&self, i: usize, x: u32) -> (Bg, u32, u32) {
+        let across = x + self.fine[i] as u32;
+        let column = (across >> 3) as usize;
+        let bg = self.seen[i][column.min(COLUMNS - 1)];
+        (bg, column as u32, (bg.hofs as u32 & !7) + self.fine[i] as u32)
+    }
+
+    /// Look at the sprites whose turn has come by tick `h` of line `v`,
+    /// one every eight ticks, for those on the line after: the first 32
+    /// are kept.
+    fn look_for_sprites(&mut self, v: u16, h: u16) {
+        let to = ((h as u32 + 7) >> 3).min(128) as u8;
+        while self.obj_looked < to {
+            let i = ((self.obj_first + self.obj_looked) & 0x7F) as usize;
+            self.obj_looked += 1;
+            if self.blank || self.obj_count > 32 {
+                continue;
+            }
             let (x, _, width, height) = self.sprite(i);
-            let row = (line as u8).wrapping_sub(self.oam[i * 4 + 1]) as u16;
             let height = if self.obj_interlace { height / 2 } else { height };
-            if row >= height {
+            if (v as u8).wrapping_sub(self.oam[i * 4 + 1]) as u16 >= height {
                 continue;
             }
             // Off the left edge altogether, unless it sits at 256 exactly.
             if x > 256 && x + width - 1 < 512 {
                 continue;
             }
-            if count == 32 {
-                self.range_over = true;
-                break;
+            self.oam_seen = i as u16;
+            if self.obj_count < 32 {
+                self.obj_found[self.obj_count as usize] = i as u8;
             }
-            found[count] = i as u8;
-            count += 1;
+            self.obj_count += 1;
         }
-        // Tiles are fetched from the last sprite found to the first, so the
-        // first are the ones dropped past the limit, and drawn the same way
-        // round so the first end up in front.
-        let mut tiles = 0;
-        'sprites: for &i in found[..count].iter().rev() {
-            let i = i as usize;
+    }
+
+    /// Fetch the tiles of the sprites found, as far as tick `h` of line
+    /// `v`, and draw them into the next line's buffer: eight ticks a
+    /// tile, from the last sprite found to the first, so that the first
+    /// end up in front and are the ones dropped past the limit of 34.
+    fn fetch_sprites(&mut self, v: u16, h: u16) {
+        if h < FETCH_AT || self.obj_stage == FETCH_DONE {
+            return;
+        }
+        if self.obj_stage == FETCH_WAITING {
+            self.obj_stage = FETCH_RUNNING;
+            self.obj_color = [0; 256];
+            self.obj_item = self.obj_count.min(32);
+            self.obj_column = 0;
+            self.obj_time = FETCH_AT;
+            self.obj_tiles = 0;
+        }
+        while self.obj_item > 0 {
+            if self.obj_time >= h {
+                return;
+            }
+            let i = self.obj_found[self.obj_item as usize - 1] as usize;
             let (x, attr, width, height) = self.sprite(i);
-            let mut row = (line as u8).wrapping_sub(self.oam[i * 4 + 1]) as u16;
-            if self.obj_interlace {
-                row = row << 1 | self.field as u16;
-            }
-            if attr & 0x80 != 0 {
-                row = height - 1 - row;
-            }
-            let tile = self.oam[i * 4 + 2] as u16;
-            let base = self.obj_base + if attr & 1 != 0 { self.obj_gap } else { 0 };
-            let (palette, prio) = (128 + (attr >> 1 & 7) * 16, attr >> 4 & 3);
-            for column in 0..width / 8 {
-                let left = (x + column * 8) & 511;
-                if x != 256 && left >= 256 && left + 7 < 512 {
+            if self.obj_column == 0 {
+                // With the picture off, or no line to come, a sprite's
+                // turn passes with nothing fetched.
+                if self.blank || v + 1 >= self.vdisp() {
+                    self.obj_time += 8;
+                    self.obj_item -= 1;
                     continue;
                 }
-                tiles += 1;
-                if tiles > 34 {
-                    self.time_over = true;
-                    break 'sprites;
+                self.oam_seen = 0x200 + (i as u16 >> 2);
+            }
+            let column = self.obj_column as u16;
+            self.obj_column += 1;
+            if self.obj_column as u16 >= width / 8 {
+                self.obj_column = 0;
+                self.obj_item -= 1;
+            }
+            let left = (x + column * 8) & 511;
+            if x != 256 && left >= 256 && left + 7 < 512 {
+                continue;
+            }
+            self.obj_tiles = self.obj_tiles.saturating_add(1);
+            if self.obj_tiles > 34 {
+                // Past the limit: the rest of this sprite isn't fetched.
+                if self.obj_column != 0 {
+                    self.obj_column = 0;
+                    self.obj_item -= 1;
                 }
-                let across = if attr & 0x40 != 0 { width / 8 - 1 - column } else { column };
-                // Tiles wrap within a sheet 16 across and 16 down.
-                let number = (tile + across) & 0x0F | (tile + ((row / 8) << 4)) & 0xF0;
-                let at = (base + number * 16 + (row & 7)) as usize;
-                let (low, high) = (self.vram[at & 0x7FFF], self.vram[(at + 8) & 0x7FFF]);
-                for px in 0..8u16 {
-                    let bit = if attr & 0x40 != 0 { px } else { 7 - px };
-                    let color = (low >> bit & 1) | (low >> (8 + bit) & 1) << 1 | (high >> bit & 1) << 2 | (high >> (8 + bit) & 1) << 3;
-                    let sx = (left + px) & 511;
-                    if color != 0 && sx < 256 {
-                        self.obj_color[sx as usize] = palette + color as u8;
-                        self.obj_prio[sx as usize] = prio;
-                    }
+                continue;
+            }
+            self.obj_time += 8;
+            if self.blank {
+                continue;
+            }
+            let mut row = (v as u8).wrapping_sub(self.oam[i * 4 + 1]) as u16;
+            if self.obj_interlace {
+                row <<= 1;
+            }
+            if attr & 0x80 != 0 {
+                // A sprite taller than wide is flipped in halves.
+                row = if width == height {
+                    (height - 1).wrapping_sub(row)
+                } else if row < width {
+                    width - 1 - row
+                } else {
+                    (width * 3 - 1).wrapping_sub(row)
+                };
+            }
+            if self.obj_interlace {
+                row = if attr & 0x80 == 0 { row.wrapping_add(self.field as u16) } else { row.wrapping_sub(self.field as u16) };
+            }
+            row &= 0xFF;
+            let tile = self.oam[i * 4 + 2] as u16;
+            let base = self.obj_base.wrapping_add(if attr & 1 != 0 { self.obj_gap } else { 0 });
+            let (palette, prio) = (128 + (attr >> 1 & 7) * 16, attr >> 4 & 3);
+            let across = if attr & 0x40 != 0 { width / 8 - 1 - column } else { column };
+            // Tiles wrap within a sheet 16 across and 16 down.
+            let number = (tile + across) & 0x0F | (tile + ((row / 8) << 4)) & 0xF0;
+            let at = (base.wrapping_add(number * 16) & 0xFFF0) as usize + (row & 7) as usize;
+            let (low, high) = (self.vram[at & 0x7FFF], self.vram[(at + 8) & 0x7FFF]);
+            for px in 0..8u16 {
+                let bit = if attr & 0x40 != 0 { px } else { 7 - px };
+                let color = (low >> bit & 1) | (low >> (8 + bit) & 1) << 1 | (high >> bit & 1) << 2 | (high >> (8 + bit) & 1) << 3;
+                let sx = (left + px) & 511;
+                if color != 0 && sx < 256 {
+                    self.obj_color[sx as usize] = palette + color as u8;
+                    self.obj_prio[sx as usize] = prio;
                 }
             }
         }
+        self.obj_stage = FETCH_DONE;
+        self.time_over |= self.obj_tiles > 34;
+        self.range_over |= self.obj_count > 32;
     }
 
     /// A sprite's place across (0-511), attributes, and size.
     fn sprite(&self, i: usize) -> (u16, u8, u16, u16) {
         let extra = self.oam[0x200 + i / 4] >> (i % 4 * 2);
-        let (w, h) = OBJ_SIZES[self.obj_size as usize][(extra >> 1 & 1) as usize];
+        let large = (extra >> 1 & 1) as usize;
+        let (w, mut h) = OBJ_SIZES[self.obj_size as usize][large];
+        // A quirk of the chip: the small sprites of the two odd sizes are
+        // square when sprites are interlaced.
+        if large == 0 && self.obj_interlace && self.obj_size >= 6 {
+            h = 16;
+        }
         (self.oam[i * 4] as u16 | (extra as u16 & 1) << 8, self.oam[i * 4 + 3], w as u16, h as u16)
     }
 
@@ -682,8 +862,7 @@ impl Ppu {
     }
 
     /// Look up the eight pixels of `bg`'s plane that hold (`px`, `py`).
-    fn fetch(&self, i: usize, px: u32, py: u32, key: u32) -> Tile {
-        let bg = &self.bg[i];
+    fn fetch(&self, i: usize, bg: &Bg, px: u32, py: u32, key: u32) -> Tile {
         let bits = self.bits(i) as u32;
         let tile_w = if bg.big || self.hires_mode() { 16 } else { 8 };
         let tile_h = if bg.big { 16 } else { 8 };
@@ -750,6 +929,12 @@ impl Ppu {
     fn draw(&mut self, v: u16, x0: usize, x1: usize) {
         let hires = self.pseudo_hires || self.hires_mode();
         self.hires |= hires && !self.blank;
+        if x0 == 0 {
+            // A line starts with nothing before it, which leaves the
+            // first of its 512 pixels black.
+            self.carry_color = self.cgram[0];
+            self.carry = 0;
+        }
         let field = self.interlace && self.field;
         let row = (v as usize - 1 + if field { HEIGHT } else { 0 }) * WIDTH;
         if self.blank {
@@ -813,14 +998,15 @@ impl Ppu {
             let mut x = x0;
             while x < x1 {
                 let count = if plain {
-                    let (px, py) = (x as u32 + self.bg[i].hofs as u32, v as u32 + self.bg[i].vofs as u32);
-                    tile = self.fetch(i, px, py, 0);
+                    let (bg, _, hofs) = self.seen_at(i, x as u32);
+                    let (px, py) = (x as u32 + hofs, v as u32 + bg.vofs as u32);
+                    tile = self.fetch(i, &bg, px, py, 0);
                     (8 - (px as usize & 7)).min(x1 - x)
                 } else {
                     self.pixel(i, x, v, &mut tile);
                     1
                 };
-                let first = if plain { (x + self.bg[i].hofs as usize) & 7 } else { 0 };
+                let first = if plain { (x + self.fine[i] as usize) & 7 } else { 0 };
                 let depth = bg_depth[i][tile.front as usize];
                 for n in 0..count {
                     let pixel = if plain { tile.pixels[first + n] } else { self.pixel(i, x, v, &mut tile) };
@@ -868,8 +1054,9 @@ impl Ppu {
             2 => inside,
             _ => true,
         };
-        // Each channel's level at this brightness.
-        let level: [u32; 32] = std::array::from_fn(|c| (c as u32) << 3 | c as u32 >> 2).map(|c| c * self.brightness as u32 / 15);
+        // Each channel's level at this brightness: the nearest of the
+        // console's own 32 levels (as bsnes has it), spread over 0-255.
+        let level: [u32; 32] = std::array::from_fn(|c| (c as u32 * self.brightness as u32 * 2 + 15) / 30).map(|c| c << 3 | c >> 2);
         let rgba = |color: u16| 0xFF00_0000 | level[(color >> 10 & 31) as usize] << 16 | level[(color >> 5 & 31) as usize] << 8 | level[(color & 31) as usize];
         // Nothing to mix: the main screen as it is.
         if !hires && self.clip == 0 && (self.math == 0 || self.prevent == 3) {
@@ -877,6 +1064,10 @@ impl Ppu {
                 let pixel = rgba(main.color[x]);
                 self.lines[row + x * 2] = pixel;
                 self.lines[row + x * 2 + 1] = pixel;
+            }
+            if x1 > x0 {
+                self.carry_color = main.color[x1 - 1];
+                self.carry = CARRY_SHOWN;
             }
             return;
         }
@@ -887,24 +1078,27 @@ impl Ppu {
             let source = main.source[x];
             let enabled = !prevent && source != SRC_OBJ_LOW && self.math & 1 << source.min(5) != 0;
             let color = if clip { 0 } else { main.color[x] };
-            let right = if enabled {
-                let (other, may_halve) = match self.add_sub {
-                    // Nothing on the sub screen: the fixed color, whole.
-                    true if sub.source[x] == SRC_BACK => (self.fixed, false),
-                    true => (sub.color[x], true),
-                    false => (self.fixed, true),
-                };
-                mix(color, other, self.subtract, self.half && may_halve && !clip)
+            // Nothing on the sub screen: the fixed color, whole.
+            let blend = self.add_sub && sub.source[x] != SRC_BACK;
+            let half = self.half && !clip && (blend || !self.add_sub);
+            let right = if enabled { mix(color, if blend { sub.color[x] } else { self.fixed }, self.subtract, half) } else { color };
+            // With 512 pixels, the sub screen's is the left of each pair.
+            // The hardware works its mixing out a pixel late: it is mixed
+            // the other way round, with the main screen's pixel before
+            // this one and by that pixel's rules (as bsnes does it).
+            let left = if !hires {
+                right
             } else {
-                color
+                let under = if self.carry & CARRY_SHOWN != 0 { sub.color[x] } else { 0 };
+                if self.carry & CARRY_MATH != 0 {
+                    let other = if self.carry & CARRY_BLEND != 0 { self.carry_color } else { self.fixed };
+                    mix(under, other, self.subtract, self.carry & CARRY_HALF != 0)
+                } else {
+                    under
+                }
             };
-            // With 512 pixels, the sub screen's is the left of each pair,
-            // mixed the other way round.
-            let left = match (hires, enabled) {
-                (false, _) => right,
-                (true, false) => sub.color[x],
-                (true, true) => mix(sub.color[x], if self.add_sub { main.color[x] } else { self.fixed }, self.subtract, self.half),
-            };
+            self.carry_color = main.color[x];
+            self.carry = if clip { 0 } else { CARRY_SHOWN } | if enabled { CARRY_MATH } else { 0 } | if blend { CARRY_BLEND } else { 0 } | if half { CARRY_HALF } else { 0 };
             self.lines[row + x * 2] = rgba(left);
             self.lines[row + x * 2 + 1] = rgba(right);
         }
@@ -913,27 +1107,35 @@ impl Ppu {
     /// The pixel of background `i` at screen position `x` (0-511 in the
     /// wide modes) of line `v`, with its tile left in `tile`.
     fn pixel(&self, i: usize, x: usize, v: u16, tile: &mut Tile) -> u8 {
-        let bg = &self.bg[i];
+        let mosaic = self.bg[i].mosaic;
         let wide = self.hires_mode();
         let (mut x, mut y) = (x as u32, v as u32);
-        if bg.mosaic && self.mosaic_size > 1 {
+        // With 512 pixels across, the mosaic's blocks are twice as wide
+        // in them, so even the smallest size shows: the main screen's
+        // pixel of each pair repeats the sub screen's.
+        if mosaic && (self.mosaic_size > 1 || wide) {
             let size = self.mosaic_size as u32;
             let across = if wide { size * 2 } else { size };
             x -= x % across;
             y -= (y - 1) % size;
         }
         if wide && self.interlace {
-            y = y << 1 | self.field as u32;
+            // A layer with the mosaic on shows the same lines in both
+            // fields.
+            y = y << 1 | (self.field && !mosaic) as u32;
         }
-        let hofs = if wide { (bg.hofs as u32) << 1 } else { bg.hofs as u32 };
+        let (bg, column, hofs) = self.seen_at(i, if wide { x >> 1 } else { x });
+        let bg = &bg;
+        let hofs = if wide { hofs << 1 } else { hofs };
         let (mut px, mut py) = (x + hofs, y + bg.vofs as u32);
         // Offset per tile: BG3's map says how far each column after the
         // first is moved.
         if matches!(self.mode, 2 | 4 | 6) {
             let scale = if wide { 2 } else { 1 };
-            let across = x / scale + (bg.hofs as u32 & 7);
+            let across = x / scale + self.fine[i] as u32;
             if across >= 8 {
-                let bg3 = &self.bg[2];
+                // Fetched with the column before.
+                let bg3 = &self.seen[2][(column as usize - 1).min(COLUMNS - 1)];
                 let size = if bg3.big { 16 } else { 8 };
                 let valid = 0x2000 << i;
                 let column = across - 8 + (bg3.hofs as u32 & !7);
@@ -959,7 +1161,7 @@ impl Ppu {
         }
         let key = (px >> 3) << 12 | py & 0xFFF;
         if tile.key != key {
-            *tile = self.fetch(i, px, py, key);
+            *tile = self.fetch(i, bg, px, py, key);
         }
         tile.pixels[px as usize & 7]
     }
@@ -1010,7 +1212,7 @@ impl Ppu {
         let step = WIDTH / width;
         out.resize(width * self.height_shown * fields * 4, 0);
         for (n, to) in out.chunks_exact_mut(width * 4).enumerate() {
-            let row = &self.lines[(n / fields + n % fields * HEIGHT) * WIDTH..][..WIDTH];
+            let row = &self.shown[(n / fields + n % fields * HEIGHT) * WIDTH..][..WIDTH];
             // Of each pair of a narrow line, the second: the main screen's.
             for (pixel, from) in to.as_chunks_mut::<4>().0.iter_mut().zip(row[step - 1..].iter().step_by(step)) {
                 pixel.copy_from_slice(&from.to_le_bytes());
@@ -1030,16 +1232,18 @@ impl Ppu {
         for v in [self.blank, self.oam_rotate, self.bg3_front, self.vram_on_high, self.m7_flip_h, self.m7_flip_v, self.cg_second, self.add_sub, self.direct, self.subtract, self.half, self.interlace, self.obj_interlace, self.overscan, self.pseudo_hires, self.extbg, self.latched, self.latch_h_second, self.latch_v_second, self.time_over, self.range_over, self.field, self.hires] {
             w.bool(v);
         }
-        for v in [self.brightness, self.obj_size, self.oam_latch, self.mode, self.mosaic_size, self.bg_latch, self.hofs_latch, self.vram_remap, self.m7_repeat, self.m7_latch, self.cg_addr, self.cg_latch, self.main, self.sub, self.main_window, self.sub_window, self.clip, self.prevent, self.math, self.mdr1, self.mdr2] {
+        for v in [self.brightness, self.obj_size, self.oam_latch, self.mode, self.mosaic_size, self.bg_latch, self.hofs_latch, self.vram_remap, self.m7_repeat, self.m7_latch, self.cg_addr, self.cg_latch, self.main, self.sub, self.main_window, self.sub_window, self.clip, self.prevent, self.math, self.mdr1, self.mdr2, self.carry] {
             w.u8(v);
         }
-        for v in [self.obj_base, self.obj_gap, self.oam_reload, self.oam_addr, self.vram_step, self.vram_addr, self.vram_latch, self.fixed, self.latch_h, self.latch_v, self.drawn as u16] {
+        for v in [self.obj_base, self.obj_gap, self.oam_reload, self.oam_addr, self.vram_step, self.vram_addr, self.vram_latch, self.fixed, self.latch_h, self.latch_v, self.carry_color, self.drawn as u16] {
             w.u16(v);
         }
         for v in self.m7.into_iter().chain([self.m7_x, self.m7_y, self.m7_hofs, self.m7_vofs]) {
             w.u16(v as u16);
         }
-        for bg in &self.bg {
+        w.bytes(&self.seen_count);
+        w.bytes(&self.fine);
+        for bg in self.bg.iter().chain(self.seen.iter().flatten()) {
             for v in [bg.map, bg.tiles, bg.hofs, bg.vofs] {
                 w.u16(v);
             }
@@ -1053,6 +1257,10 @@ impl Ppu {
         w.bytes(&self.window.right);
         w.bytes(&self.obj_color);
         w.bytes(&self.obj_prio);
+        w.bytes(&self.obj_found);
+        w.bytes(&[self.obj_first, self.obj_looked, self.obj_count, self.obj_stage, self.obj_item, self.obj_column, self.obj_tiles]);
+        w.u16(self.obj_time);
+        w.u16(self.oam_seen);
     }
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -1066,18 +1274,24 @@ impl Ppu {
         for v in [&mut self.blank, &mut self.oam_rotate, &mut self.bg3_front, &mut self.vram_on_high, &mut self.m7_flip_h, &mut self.m7_flip_v, &mut self.cg_second, &mut self.add_sub, &mut self.direct, &mut self.subtract, &mut self.half, &mut self.interlace, &mut self.obj_interlace, &mut self.overscan, &mut self.pseudo_hires, &mut self.extbg, &mut self.latched, &mut self.latch_h_second, &mut self.latch_v_second, &mut self.time_over, &mut self.range_over, &mut self.field, &mut self.hires] {
             *v = r.bool()?;
         }
-        for v in [&mut self.brightness, &mut self.obj_size, &mut self.oam_latch, &mut self.mode, &mut self.mosaic_size, &mut self.bg_latch, &mut self.hofs_latch, &mut self.vram_remap, &mut self.m7_repeat, &mut self.m7_latch, &mut self.cg_addr, &mut self.cg_latch, &mut self.main, &mut self.sub, &mut self.main_window, &mut self.sub_window, &mut self.clip, &mut self.prevent, &mut self.math, &mut self.mdr1, &mut self.mdr2] {
+        for v in [&mut self.brightness, &mut self.obj_size, &mut self.oam_latch, &mut self.mode, &mut self.mosaic_size, &mut self.bg_latch, &mut self.hofs_latch, &mut self.vram_remap, &mut self.m7_repeat, &mut self.m7_latch, &mut self.cg_addr, &mut self.cg_latch, &mut self.main, &mut self.sub, &mut self.main_window, &mut self.sub_window, &mut self.clip, &mut self.prevent, &mut self.math, &mut self.mdr1, &mut self.mdr2, &mut self.carry] {
             *v = r.u8()?;
         }
         let mut drawn = 0;
-        for v in [&mut self.obj_base, &mut self.obj_gap, &mut self.oam_reload, &mut self.oam_addr, &mut self.vram_step, &mut self.vram_addr, &mut self.vram_latch, &mut self.fixed, &mut self.latch_h, &mut self.latch_v, &mut drawn] {
+        for v in [&mut self.obj_base, &mut self.obj_gap, &mut self.oam_reload, &mut self.oam_addr, &mut self.vram_step, &mut self.vram_addr, &mut self.vram_latch, &mut self.fixed, &mut self.latch_h, &mut self.latch_v, &mut self.carry_color, &mut drawn] {
             *v = r.u16()?;
         }
         self.drawn = drawn as usize;
         for v in self.m7.iter_mut().chain([&mut self.m7_x, &mut self.m7_y, &mut self.m7_hofs, &mut self.m7_vofs]) {
             *v = r.u16()? as i16;
         }
-        for bg in &mut self.bg {
+        r.bytes_into(&mut self.seen_count)?;
+        r.bytes_into(&mut self.fine)?;
+        for i in 0..4 {
+            self.seen_count[i] = self.seen_count[i].min(COLUMNS as u8);
+            self.fine[i] &= 7;
+        }
+        for bg in self.bg.iter_mut().chain(self.seen.iter_mut().flatten()) {
             for v in [&mut bg.map, &mut bg.tiles, &mut bg.hofs, &mut bg.vofs] {
                 *v = r.u16()?;
             }
@@ -1091,6 +1305,19 @@ impl Ppu {
         r.bytes_into(&mut self.window.right)?;
         r.bytes_into(&mut self.obj_color)?;
         r.bytes_into(&mut self.obj_prio)?;
+        r.bytes_into(&mut self.obj_found)?;
+        let mut search = [0; 7];
+        r.bytes_into(&mut search)?;
+        [self.obj_first, self.obj_looked, self.obj_count, self.obj_stage, self.obj_item, self.obj_column, self.obj_tiles] = search;
+        self.obj_time = r.u16()?;
+        self.oam_seen = r.u16()? & 0x3FF;
+        self.obj_first &= 0x7F;
+        self.obj_looked = self.obj_looked.min(128);
+        self.obj_count = self.obj_count.min(33);
+        self.obj_stage = self.obj_stage.min(FETCH_DONE);
+        self.obj_item = self.obj_item.min(self.obj_count.min(32));
+        self.obj_column &= 7;
+        self.obj_found.iter_mut().for_each(|i| *i &= 0x7F);
         // A state is taken at a frame's end: the mosaic and sizes of the
         // frame shown come back with the next.
         self.mosaic_size = self.mosaic_size.max(1);
@@ -1103,6 +1330,15 @@ impl Ppu {
         Ok(())
     }
 }
+
+/// What `Ppu::carry` holds of the pixel before: whether the main screen
+/// showed there (the window didn't force it black), whether its layer
+/// took part in the color math, whether that was with the sub screen
+/// and not the fixed color, and whether the result was halved.
+const CARRY_SHOWN: u8 = 1;
+const CARRY_MATH: u8 = 2;
+const CARRY_BLEND: u8 = 4;
+const CARRY_HALF: u8 = 8;
 
 /// One of the two screens being put together: for each pixel a color, how
 /// near its layer is, and which layer.
@@ -1165,11 +1401,11 @@ mod tests {
     #[test]
     fn scroll_keeps_its_low_bits_a_write_late() {
         let mut ppu = Ppu::new(false);
-        ppu.write(0x0D, 0x34, false);
-        ppu.write(0x0D, 0x01, false);
+        ppu.write(0x0D, 0x34, 300);
+        ppu.write(0x0D, 0x01, 300);
         assert_eq!(ppu.bg[0].hofs & 0x3FF, 0x134);
-        ppu.write(0x0E, 0x56, false);
-        ppu.write(0x0E, 0x00, false);
+        ppu.write(0x0E, 0x56, 300);
+        ppu.write(0x0E, 0x00, 300);
         assert_eq!(ppu.bg[0].vofs & 0x3FF, 0x056);
     }
 
@@ -1178,9 +1414,9 @@ mod tests {
         let mut ppu = Ppu::new(false);
         ppu.vram[0x100] = 0x1234;
         ppu.vram[0x101] = 0x5678;
-        ppu.write(0x15, 0x80, false);
-        ppu.write(0x16, 0x00, false);
-        ppu.write(0x17, 0x01, false);
+        ppu.write(0x15, 0x80, 300);
+        ppu.write(0x16, 0x00, 300);
+        ppu.write(0x17, 0x01, 300);
         let word = |ppu: &mut Ppu| u16::from_le_bytes([ppu.read(0x39, 0, 0, 0), ppu.read(0x3A, 0, 0, 0)]);
         assert_eq!(word(&mut ppu), 0x1234);
         assert_eq!(word(&mut ppu), 0x1234, "the word at the address when it was set, twice");
@@ -1191,12 +1427,40 @@ mod tests {
     fn a_backdrop_fills_a_line() {
         let mut ppu = Ppu::new(false);
         ppu.cgram[0] = 0x001F;
-        ppu.write(0x00, 0x0F, false);
+        ppu.write(0x00, 0x0F, 300);
         ppu.end_line(0);
         ppu.end_line(1);
         ppu.end_frame();
         let mut out = Vec::new();
         assert_eq!(ppu.frame(&mut out), (256, 224));
         assert_eq!(&out[..4], &[0xFF, 0, 0, 0xFF]);
+    }
+
+    #[test]
+    fn a_scroll_written_in_a_line_misses_the_tiles_already_fetched() {
+        // A map whose second row is a white tile, over a black backdrop.
+        let mut ppu = Ppu::new(false);
+        ppu.cgram[1] = 0x7FFF;
+        ppu.bg[0].tiles = 0x1000;
+        for column in 0..32 {
+            ppu.vram[32 + column] = 1;
+        }
+        for row in 0..8 {
+            ppu.vram[0x1000 + 8 + row] = 0x00FF;
+        }
+        ppu.main = 1;
+        ppu.write(0x00, 0x0F, 300);
+        ppu.end_line(0);
+        // By tick 320 ten columns are fetched, and 66 pixels drawn. The
+        // scroll moves down a tile: the columns still to fetch get it.
+        ppu.run_to(1, 320);
+        ppu.bg[0].vofs = 8;
+        ppu.end_line(1);
+        ppu.end_frame();
+        let mut out = Vec::new();
+        ppu.frame(&mut out);
+        let pixel = |x: usize| out[x * 4];
+        assert_eq!((pixel(0), pixel(66), pixel(79)), (0, 0, 0), "fetched before the write");
+        assert_eq!((pixel(80), pixel(255)), (0xFF, 0xFF), "fetched after it");
     }
 }

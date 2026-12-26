@@ -35,7 +35,7 @@ pub enum SystemKind {
     PlayStation,
     Nes,
     Gba,
-    /// The Super Nintendo: its games are known, and can't be played yet.
+    /// The Super Nintendo: games with no chip in the cartridge play.
     Snes,
 }
 

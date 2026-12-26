@@ -7,8 +7,9 @@
 //! read. A line is 1,364 ticks and a dot is four.
 //!
 //! The order of a cycle's parts, the interrupts' hold and delay, DMA's
-//! alignment to eight ticks and the multiplier's steps follow bsnes
-//! (GPL-3.0), which measured them on the console.
+//! alignment to eight ticks, the places of the refresh and of HDMA's
+//! setup, the controllers' automatic read and the multiplier's steps
+//! follow bsnes (GPL-3.0), which measured them on the console.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::wdc65816;
@@ -21,12 +22,16 @@ use crate::ppu::Ppu;
 const LINE: u16 = 1364;
 const SHORT_LINE: u16 = 1360;
 
-/// Where on a line the memory is refreshed (the processor waits 40
-/// ticks), HDMA runs, and the controllers are read.
-const REFRESH_AT: u16 = 538;
+/// Where on a line HDMA runs. The memory's refresh (the processor waits
+/// 40 ticks) and HDMA's setup have places that go by the clock's phase:
+/// `Bus::refresh_at` and `Bus::setup_at`.
 const HDMA_AT: u16 = 1104;
-const HDMA_SETUP_AT: u16 = 12;
-const JOYPAD_AT: u16 = 130;
+/// The automatic read of the controllers: a step every 128 ticks, 34 of
+/// them, begun on the first line of vertical blank at the step that falls
+/// between these places on a multiple of 256 ticks.
+const JOYPAD_FROM: u16 = 130;
+const JOYPAD_TO: u16 = 384;
+const JOYPAD_IDLE: u8 = 33;
 
 /// Which of the B bus's addresses each byte of a transfer goes to, by the
 /// channel's mode.
@@ -78,7 +83,13 @@ pub struct Bus {
     prev_v: u16,
     /// Ticks the sound unit hasn't run yet.
     apu_behind: u64,
-    pub frame_ready: bool,
+    /// Pictures finished and not yet taken. There can be two: a long
+    /// transfer goes on inside one step of the processor, through more
+    /// than one field.
+    /// A picture is finished whenever the line counter comes to the
+    /// picture's end, as bsnes has it: a game that moves the end while
+    /// the counter is between the two places gets two in a field, or none.
+    pub frames_ready: u8,
     /// What was last on the data bus.
     mdr: u8,
     /// The length of the processor's cycle under way.
@@ -113,13 +124,20 @@ pub struct Bus {
     wram_addr: u32,
 
     /// The controllers: what's held, what the automatic read kept, and
-    /// the bits still to be read one at a time.
+    /// the bits still to be read one at a time. A controller takes what's
+    /// held when its latch falls; the latch is the program's (`strobe`)
+    /// or the automatic read's (`auto_latch`).
     pub pads: [u16; 2],
     auto_joy: bool,
-    joy_busy: bool,
     joy: [u16; 4],
     strobe: bool,
+    latched: bool,
     serial: [u16; 2],
+    /// The automatic read: its step, its latch, and the bits it took at
+    /// its last even step, to be shifted in at the odd one.
+    auto_step: u8,
+    auto_latch: bool,
+    auto_bits: [u8; 2],
 
     dma: [Channel; 8],
     dma_enable: u8,
@@ -128,16 +146,22 @@ pub struct Bus {
     /// 1: HDMA's setup is due. 2: a line's transfer is.
     hdma_pending: u8,
     dma_active: bool,
+    /// Among a transfer's bytes. Never so between instructions, so a
+    /// saved state has no need of it.
+    dma_transferring: bool,
     dma_clocks: u32,
     /// Until the clock reaches this, and from where on the line, it has
     /// to be stepped two ticks at a time: something is due, or just was.
     /// Between, nothing can happen and it moves in one go.
     slow_until: u64,
     next_h: u16,
-    /// What's been done on this line.
+    /// What's been done on this line, or of HDMA's setup on this frame.
     refreshed: bool,
     hdma_done: bool,
-    joy_done: bool,
+    setup_done: bool,
+    /// Where this line's refresh is, and this frame's setup of HDMA.
+    refresh_at: u16,
+    setup_at: u16,
 }
 
 impl Bus {
@@ -156,7 +180,7 @@ impl Bus {
             prev_line_len: LINE,
             prev_v: 0,
             apu_behind: 0,
-            frame_ready: false,
+            frames_ready: 0,
             mdr: 0,
             cycle: 8,
             nmi_enable: false,
@@ -186,23 +210,36 @@ impl Bus {
             wram_addr: 0,
             pads: [0; 2],
             auto_joy: false,
-            joy_busy: false,
             joy: [0; 4],
             strobe: false,
+            latched: false,
             serial: [0xFFFF; 2],
+            auto_step: JOYPAD_IDLE,
+            auto_latch: false,
+            auto_bits: [0; 2],
             dma: [Channel { control: 0xFF, target: 0xFF, source: 0xFFFF, source_bank: 0xFF, size: 0xFFFF, indirect_bank: 0xFF, table: 0xFFFF, line_counter: 0xFF, unknown: 0xFF, completed: false, do_transfer: false }; 8],
             dma_enable: 0,
             hdma_enable: 0,
             dma_pending: false,
             hdma_pending: 0,
             dma_active: false,
+            dma_transferring: false,
             dma_clocks: 0,
             slow_until: 0,
             next_h: 0,
             refreshed: false,
             hdma_done: false,
-            joy_done: false,
+            setup_done: false,
+            refresh_at: 538,
+            setup_at: 12,
         }
+    }
+
+    /// The time between the power coming on, or the reset button, and the
+    /// processor's own reset (as bsnes has it: the two together take 186
+    /// ticks).
+    pub fn reset_delay(&mut self) {
+        self.step(134);
     }
 
     /// The reset button: the registers it clears.
@@ -221,7 +258,7 @@ impl Bus {
         self.dma_active = false;
         self.rom_fast = false;
         self.wrio = 0xFF;
-        self.ppu.write(0x00, 0x80, false);
+        self.ppu.write(0x00, 0x80, u16::MAX);
         self.apu.reset();
     }
 
@@ -264,13 +301,17 @@ impl Bus {
         let after = |at: u16| if at > self.h { at } else { u16::MAX };
         let mut next = self.line_len;
         if !self.refreshed {
-            next = next.min(REFRESH_AT);
+            next = next.min(self.refresh_at);
         }
         if !self.hdma_done {
             next = next.min(HDMA_AT);
         }
-        if !self.joy_done {
-            next = next.min(after(if self.v == 0 { HDMA_SETUP_AT } else { JOYPAD_AT }));
+        if !self.setup_done {
+            next = next.min(after(self.setup_at));
+        }
+        if self.auto_step < JOYPAD_IDLE || (self.v == self.ppu.vdisp() && self.h <= JOYPAD_TO) {
+            // The automatic read's next step.
+            next = next.min(self.h + 128 - (self.clock & 127) as u16);
         }
         if self.irq_h {
             // The timer is looked at ten ticks after its place.
@@ -305,12 +346,20 @@ impl Bus {
                 self.next_line();
             }
             if self.h & 2 != 0 {
-                self.poll();
+                self.nmi_poll();
+                self.irq_poll();
             }
-            if !self.refreshed && self.h >= REFRESH_AT {
+            if self.clock & 127 == 0 {
+                self.joypad_edge();
+            }
+            if !self.refreshed && self.h >= self.refresh_at {
                 self.refreshed = true;
                 left += 40;
                 self.apu_behind += 40;
+                // Five cycles of eight ticks, as the multiplier sees it.
+                for _ in 0..5 {
+                    self.alu();
+                }
             }
             if !self.hdma_done {
                 self.line_events();
@@ -329,38 +378,34 @@ impl Bus {
             self.ppu.start_frame();
         }
         self.line_len = if !self.pal && !self.ppu.interlace && self.v == 240 && self.ppu.field { SHORT_LINE } else { LINE };
+        // The refresh and HDMA's setup keep step with a clock of eight
+        // ticks, which a line's length isn't a multiple of.
+        let phase = (self.clock & 7) as u16;
+        if self.v == 0 {
+            self.setup_at = 12 + phase;
+            self.setup_done = false;
+            self.auto_step = JOYPAD_IDLE;
+        }
+        self.refresh_at = 538 - phase;
         self.refreshed = false;
         self.hdma_done = false;
-        self.joy_done = false;
         if self.v == self.ppu.vdisp() {
             self.ppu.end_frame();
-            self.frame_ready = true;
+            self.frames_ready = (self.frames_ready + 1).min(3);
         }
     }
 
     /// What a line has for the clock to reach, after its start.
     fn line_events(&mut self) {
         let vdisp = self.ppu.vdisp();
-        if self.v == 0 && self.h >= HDMA_SETUP_AT && self.hdma_pending == 0 && !self.joy_done {
-            // `joy_done` stands for "set up" on line 0, where no pad is read.
-            self.joy_done = true;
+        if !self.setup_done && self.h >= self.setup_at {
+            self.setup_done = true;
             for channel in &mut self.dma {
                 channel.completed = false;
                 channel.do_transfer = false;
             }
             if self.hdma_enable != 0 {
                 self.hdma_pending = 1;
-            }
-        }
-        if self.v >= vdisp && !self.joy_done && self.h >= JOYPAD_AT {
-            self.joy_done = true;
-            if self.v == vdisp && self.auto_joy {
-                self.joy_busy = true;
-                self.joy = [self.pads[0], self.pads[1], 0, 0];
-                // The automatic read uses the bits up.
-                self.serial = [0xFFFF; 2];
-            } else if self.v == vdisp + 3 {
-                self.joy_busy = false;
             }
         }
         if self.h >= HDMA_AT {
@@ -372,7 +417,7 @@ impl Bus {
     }
 
     /// Look at the interrupt lines: every four ticks.
-    fn poll(&mut self) {
+    fn nmi_poll(&mut self) {
         if std::mem::take(&mut self.nmi_hold) && self.nmi_enable {
             self.nmi_transition = true;
         }
@@ -383,17 +428,91 @@ impl Bus {
             self.nmi_line = valid;
             self.nmi_hold = valid;
         }
+    }
 
+    fn irq_poll(&mut self) {
         self.irq_hold = false;
         let enabled = self.irq_h || self.irq_v;
         self.irq_transition = self.irq_line && enabled;
-        let (h, v) = self.ago(10);
-        let valid = enabled && (!self.irq_v || v == self.vtime) && (!self.irq_h || h == (self.htime + 1) << 2) && self.ago(6) != (0, 0);
+        // The timer has counters of its own, run by the picture's blanking
+        // signals, which differ from the picture's at a line's start: at
+        // tick 2 they still show the line before and its last dot, and
+        // dot 0 lasts for two looks. On a field's first line the line is
+        // cleared a look early, so the last line's last dot never matches.
+        let mut v = self.ago(10).1;
+        if self.v == 0 && self.h == 6 {
+            v = 0;
+        }
+        let at = (self.htime + 1) << 2;
+        let h = self.ago(if at == 4 { 6 } else { 10 }).0;
+        let valid = enabled && (!self.irq_v || v == self.vtime) && (!self.irq_h || h == at);
         if valid && !self.irq_valid {
             self.irq_line = true;
             self.irq_hold = true;
         }
         self.irq_valid = valid;
+    }
+
+    /// Raise or drop the controllers' latch. As it falls they take what's
+    /// held; while it's up they show the first button as it is.
+    fn latch(&mut self) {
+        let latched = self.auto_latch || self.strobe;
+        if latched != self.latched {
+            self.latched = latched;
+            if !latched {
+                self.serial = self.pads;
+            }
+        }
+    }
+
+    /// A controller's next bit.
+    fn pad_bit(&mut self, port: usize) -> u8 {
+        if self.latched {
+            return (self.pads[port] >> 15) as u8;
+        }
+        let bit = self.serial[port] >> 15;
+        self.serial[port] = self.serial[port] << 1 | 1;
+        bit as u8
+    }
+
+    /// A step of the automatic read, every 128 ticks: the latch goes up
+    /// for a step, then sixteen bits come in, each taken at one step and
+    /// kept at the next.
+    fn joypad_edge(&mut self) {
+        if self.v == self.ppu.vdisp() && self.clock & 255 == 0 && (JOYPAD_FROM..=JOYPAD_TO).contains(&self.h) {
+            self.auto_step = 0;
+        } else if self.auto_step >= JOYPAD_IDLE {
+            return;
+        } else {
+            self.auto_step += 1;
+        }
+        if self.auto_step == 0 {
+            self.auto_latch = self.auto_joy;
+            self.latch();
+            if self.auto_joy {
+                self.joy = [0; 4];
+            }
+        }
+        if self.auto_step == 1 {
+            self.auto_latch = false;
+            self.latch();
+        }
+        if self.auto_step != 1 && !self.auto_joy {
+            // Turned off by now: the rest is skipped.
+            self.auto_step = JOYPAD_IDLE;
+            return;
+        }
+        if self.auto_step >= 2 {
+            if self.auto_step & 1 == 0 {
+                self.auto_bits = [self.pad_bit(0), self.pad_bit(1)];
+            } else {
+                let [one, two] = self.auto_bits;
+                // A port's second line is a multitap's; nothing is on it.
+                for (joy, bit) in self.joy.iter_mut().zip([one & 1, two & 1, one >> 1, two >> 1]) {
+                    *joy = *joy << 1 | bit as u16;
+                }
+            }
+        }
     }
 
     /// The multiplier and divider work a step a cycle.
@@ -472,6 +591,11 @@ impl Bus {
                 if addr == 0x37 && self.wrio & 0x80 == 0 {
                     return self.mdr;
                 }
+                // The sprite memory and the sprites' flags go by how far
+                // the line has got.
+                if matches!(addr, 0x38 | 0x3E) {
+                    self.ppu.run_to(self.v, self.h);
+                }
                 self.ppu.read(addr, self.mdr, dot, v)
             }
             0x40..=0x7F => {
@@ -490,8 +614,8 @@ impl Bus {
     fn write_b(&mut self, addr: u8, value: u8) {
         match addr {
             0x00..=0x3F => {
-                self.ppu.run_to(self.v, self.hdot());
-                self.ppu.write(addr, value, self.v < self.ppu.vdisp());
+                self.ppu.run_to(self.v, self.h);
+                self.ppu.write(addr, value, self.v);
             }
             0x40..=0x7F => {
                 self.sync_apu();
@@ -513,13 +637,7 @@ impl Bus {
         match addr {
             0x4016 | 0x4017 => {
                 let port = (addr & 1) as usize;
-                let bit = if self.strobe {
-                    self.pads[port] >> 15
-                } else {
-                    let bit = self.serial[port] >> 15;
-                    self.serial[port] = self.serial[port] << 1 | 1;
-                    bit
-                } as u8;
+                let bit = self.pad_bit(port);
                 if port == 0 { self.mdr & 0xFC | bit } else { self.mdr & 0xE0 | 0x1C | bit }
             }
             0x4210 => {
@@ -542,7 +660,8 @@ impl Bus {
             0x4212 => {
                 let hblank = self.h <= 2 || self.h >= 1096;
                 let vblank = self.v >= self.ppu.vdisp();
-                self.mdr & 0x3E | self.joy_busy as u8 | (hblank as u8) << 6 | (vblank as u8) << 7
+                let busy = self.auto_joy && self.auto_step < JOYPAD_IDLE;
+                self.mdr & 0x3E | busy as u8 | (hblank as u8) << 6 | (vblank as u8) << 7
             }
             0x4213 => self.wrio,
             0x4214 => self.rddiv as u8,
@@ -578,18 +697,24 @@ impl Bus {
     fn write_io(&mut self, addr: u16, value: u8) {
         match addr {
             0x4016 => {
-                let strobe = value & 1 != 0;
-                if self.strobe && !strobe {
-                    self.serial = self.pads;
-                }
-                self.strobe = strobe;
+                self.strobe = value & 1 != 0;
+                self.latch();
             }
             0x4200 => {
                 self.disturb();
                 self.auto_joy = value & 0x01 != 0;
+                if self.auto_step == 0 {
+                    // The automatic read's latch is up: it follows this.
+                    self.auto_latch = self.auto_joy;
+                    self.latch();
+                } else if !self.auto_joy && self.auto_step >= 2 {
+                    self.auto_step = JOYPAD_IDLE;
+                }
                 self.irq_h = value & 0x10 != 0;
                 self.irq_v = value & 0x20 != 0;
-                if !self.irq_h && !self.irq_v {
+                if self.irq_v && !self.irq_h && self.irq_line {
+                    self.irq_transition = true;
+                } else if !self.irq_h && !self.irq_v {
                     self.irq_line = false;
                     self.irq_transition = false;
                 }
@@ -634,6 +759,8 @@ impl Bus {
                     0x4209 => self.vtime = self.vtime & 0x100 | value as u16,
                     _ => self.vtime = self.vtime & 0x0FF | (value as u16 & 1) << 8,
                 }
+                // The timer is looked at as it's set.
+                self.irq_poll();
             }
             0x420B => {
                 self.dma_enable = value;
@@ -676,30 +803,61 @@ impl Bus {
     /// asked for during the cycle before last begins here.
     fn dma_edge(&mut self) {
         if self.dma_active {
-            let align = |bus: &mut Self| bus.dma_step(8 - (bus.clock & 7) as u16);
-            let rejoin = |bus: &mut Self| bus.step(bus.cycle - (bus.dma_clocks % bus.cycle as u32) as u16);
-            let mode = std::mem::take(&mut self.hdma_pending);
-            if mode != 0 && self.hdma_enable != 0 {
-                let alone = self.dma_enable == 0 || !self.dma_pending;
-                if alone {
-                    align(self);
-                }
-                self.hdma(mode);
-                if alone {
-                    rejoin(self);
+            if self.hdma_requested() {
+                let mode = std::mem::take(&mut self.hdma_pending);
+                if self.hdma_enable != 0 {
+                    // Wait for DMA's clock, also when a transfer under
+                    // way is being held up.
+                    if self.dma_enable == 0 {
+                        self.dma_align();
+                    } else {
+                        self.step(8 - (self.clock & 7) as u16);
+                    }
+                    self.hdma(mode);
+                    if self.dma_enable == 0 {
+                        self.dma_rejoin();
+                        self.dma_active = false;
+                    }
+                } else if self.dma_enable == 0 {
+                    // Turned off since it was asked for: nothing runs.
+                    self.dma_active = false;
                 }
             }
             if std::mem::take(&mut self.dma_pending) && self.dma_enable != 0 {
-                align(self);
+                self.dma_align();
                 self.dma_run();
-                rejoin(self);
+                self.dma_rejoin();
+                self.dma_active = false;
             }
-            self.dma_active = false;
-        } else if self.dma_pending || self.hdma_pending != 0 {
-            self.dma_clocks = 0;
+        }
+        if !self.dma_active && (self.dma_pending || self.hdma_requested()) {
             self.dma_active = true;
         }
     }
+
+    /// Whether HDMA's request can be seen yet: not on the very tick it
+    /// was raised, and by a transfer under way only two of its bytes
+    /// later.
+    fn hdma_requested(&self) -> bool {
+        if self.hdma_pending == 0 {
+            return false;
+        }
+        let age = self.h.wrapping_sub(if self.hdma_pending == 1 { self.setup_at } else { HDMA_AT });
+        if self.dma_transferring { age >= 16 } else { age != 0 }
+    }
+
+    /// Wait for DMA's clock of eight ticks.
+    fn dma_align(&mut self) {
+        self.dma_clocks = 0;
+        self.dma_step(8 - (self.clock & 7) as u16);
+    }
+
+    /// Wait for the processor's own cycle to come round again.
+    fn dma_rejoin(&mut self) {
+        self.step(self.cycle - (self.dma_clocks % self.cycle as u32) as u16);
+    }
+
+
 
     /// Whether DMA can reach an address on the A bus: not the B bus, nor
     /// the processor's own registers.
@@ -711,27 +869,40 @@ impl Bus {
     fn transfer(&mut self, i: usize, addr: u32, index: u8) {
         let c = self.dma[i];
         let b = c.target.wrapping_add(PATTERNS[c.control as usize & 7][index as usize & 3]);
-        self.dma_step(8);
+        // The work memory can't be moved to itself through its own port.
+        let valid_b = b != 0x80 || (addr & 0xFE_0000 != 0x7E_0000 && addr & 0x40_E000 != 0);
+        // The byte is read half way through its eight ticks and written
+        // at their end.
+        self.dma_step(4);
         if c.to_a() {
-            let value = self.read_b(b);
+            let value = if valid_b { self.read_b(b) } else { 0 };
             self.mdr = value;
+            self.dma_step(4);
             if Self::valid_a(addr) {
                 self.store(addr, value);
             }
         } else {
             let value = if Self::valid_a(addr) { self.load(addr) } else { 0 };
             self.mdr = value;
-            self.write_b(b, value);
+            self.dma_step(4);
+            if valid_b {
+                self.write_b(b, value);
+            }
         }
     }
 
+    /// Between a transfer's bytes HDMA comes first when its time arrives
+    /// (`dma_edge`), and may stop the channels under way.
     fn dma_run(&mut self) {
         self.dma_step(8);
+        self.dma_edge();
+        self.dma_transferring = true;
         for i in 0..8 {
             if self.dma_enable & 1 << i == 0 {
                 continue;
             }
             self.dma_step(8);
+            self.dma_edge();
             let mut index = 0;
             loop {
                 let c = self.dma[i];
@@ -741,19 +912,20 @@ impl Bus {
                 if c.control & 0x08 == 0 {
                     c.source = if c.control & 0x10 != 0 { c.source.wrapping_sub(1) } else { c.source.wrapping_add(1) };
                 }
-                c.size = c.size.wrapping_sub(1);
-                // HDMA comes first when its time arrives, and may stop this
-                // channel.
-                let mode = std::mem::take(&mut self.hdma_pending);
-                if mode != 0 && self.hdma_enable != 0 {
-                    self.hdma(mode);
+                self.dma_edge();
+                // A channel HDMA stopped keeps the count it had.
+                if self.dma_enable & 1 << i == 0 {
+                    break;
                 }
-                if self.dma[i].size == 0 || self.dma_enable & 1 << i == 0 {
+                let c = &mut self.dma[i];
+                c.size = c.size.wrapping_sub(1);
+                if c.size == 0 {
                     break;
                 }
             }
             self.dma_enable &= !(1 << i);
         }
+        self.dma_transferring = false;
     }
 
     fn hdma(&mut self, mode: u8) {
@@ -807,9 +979,8 @@ impl Bus {
 
     /// Read the table's next entry when a channel's count has run out.
     fn hdma_reload(&mut self, i: usize) {
-        self.dma_step(8);
         let c = self.dma[i];
-        let value = self.load((c.source_bank as u32) << 16 | c.table as u32);
+        let value = self.dma_read((c.source_bank as u32) << 16 | c.table as u32);
         if c.line_counter & 0x7F != 0 {
             return;
         }
@@ -827,9 +998,8 @@ impl Bus {
         if !c.indirect() {
             return;
         }
-        self.dma_step(16);
         let at = next(self);
-        let high = self.load(at);
+        let high = self.dma_read(at);
         self.dma[i].size = (high as u16) << 8;
         // The last channel, at its table's end, reads only one byte.
         let last = !(i + 1..8).any(|n| self.hdma_enable & 1 << n != 0 && !self.dma[n].completed);
@@ -837,14 +1007,22 @@ impl Bus {
             return;
         }
         let at = next(self);
-        let high = self.load(at);
+        let high = self.dma_read(at);
         self.dma[i].size = (high as u16) << 8 | self.dma[i].size >> 8;
+    }
+
+    /// A byte of an HDMA table: eight ticks, read half way.
+    fn dma_read(&mut self, addr: u32) -> u8 {
+        self.dma_step(4);
+        self.mdr = if Self::valid_a(addr) { self.load(addr) } else { 0 };
+        self.dma_step(4);
+        self.mdr
     }
 
     pub fn save_state(&self, w: &mut StateWriter) {
         w.bytes(&self.wram);
         w.blob(&self.cart.ram);
-        for v in [self.h, self.v, self.line_len, self.prev_line_len, self.prev_v, self.cycle, self.htime, self.vtime, self.wrdiva, self.rddiv, self.rdmpy, self.pads[0], self.pads[1], self.joy[0], self.joy[1], self.joy[2], self.joy[3], self.serial[0], self.serial[1]] {
+        for v in [self.h, self.v, self.line_len, self.prev_line_len, self.prev_v, self.cycle, self.htime, self.vtime, self.wrdiva, self.rddiv, self.rdmpy, self.pads[0], self.pads[1], self.joy[0], self.joy[1], self.joy[2], self.joy[3], self.serial[0], self.serial[1], self.refresh_at, self.setup_at] {
             w.u16(v);
         }
         for v in [self.clock, self.apu_behind] {
@@ -853,10 +1031,10 @@ impl Bus {
         for v in [self.wram_addr, self.shift, self.dma_clocks] {
             w.u32(v);
         }
-        for v in [self.mdr, self.wrmpya, self.wrmpyb, self.wrdivb, self.mpy_steps, self.div_steps, self.wrio, self.dma_enable, self.hdma_enable, self.hdma_pending] {
+        for v in [self.mdr, self.wrmpya, self.wrmpyb, self.wrdivb, self.mpy_steps, self.div_steps, self.wrio, self.dma_enable, self.hdma_enable, self.hdma_pending, self.auto_step, self.auto_bits[0], self.auto_bits[1], self.frames_ready] {
             w.u8(v);
         }
-        for v in [self.frame_ready, self.nmi_enable, self.nmi_valid, self.nmi_line, self.nmi_hold, self.nmi_transition, self.irq_h, self.irq_v, self.irq_valid, self.irq_line, self.irq_hold, self.irq_transition, self.rom_fast, self.auto_joy, self.joy_busy, self.strobe, self.dma_pending, self.dma_active, self.refreshed, self.hdma_done, self.joy_done] {
+        for v in [self.nmi_enable, self.nmi_valid, self.nmi_line, self.nmi_hold, self.nmi_transition, self.irq_h, self.irq_v, self.irq_valid, self.irq_line, self.irq_hold, self.irq_transition, self.rom_fast, self.auto_joy, self.auto_latch, self.latched, self.strobe, self.dma_pending, self.dma_active, self.refreshed, self.hdma_done, self.setup_done] {
             w.bool(v);
         }
         for c in &self.dma {
@@ -878,7 +1056,8 @@ impl Bus {
         let [pad0, pad1] = &mut self.pads;
         let [joy0, joy1, joy2, joy3] = &mut self.joy;
         let [serial0, serial1] = &mut self.serial;
-        for v in [&mut self.h, &mut self.v, &mut self.line_len, &mut self.prev_line_len, &mut self.prev_v, &mut self.cycle, &mut self.htime, &mut self.vtime, &mut self.wrdiva, &mut self.rddiv, &mut self.rdmpy, pad0, pad1, joy0, joy1, joy2, joy3, serial0, serial1] {
+        let [bits0, bits1] = &mut self.auto_bits;
+        for v in [&mut self.h, &mut self.v, &mut self.line_len, &mut self.prev_line_len, &mut self.prev_v, &mut self.cycle, &mut self.htime, &mut self.vtime, &mut self.wrdiva, &mut self.rddiv, &mut self.rdmpy, pad0, pad1, joy0, joy1, joy2, joy3, serial0, serial1, &mut self.refresh_at, &mut self.setup_at] {
             *v = r.u16()?;
         }
         for v in [&mut self.clock, &mut self.apu_behind] {
@@ -887,10 +1066,10 @@ impl Bus {
         for v in [&mut self.wram_addr, &mut self.shift, &mut self.dma_clocks] {
             *v = r.u32()?;
         }
-        for v in [&mut self.mdr, &mut self.wrmpya, &mut self.wrmpyb, &mut self.wrdivb, &mut self.mpy_steps, &mut self.div_steps, &mut self.wrio, &mut self.dma_enable, &mut self.hdma_enable, &mut self.hdma_pending] {
+        for v in [&mut self.mdr, &mut self.wrmpya, &mut self.wrmpyb, &mut self.wrdivb, &mut self.mpy_steps, &mut self.div_steps, &mut self.wrio, &mut self.dma_enable, &mut self.hdma_enable, &mut self.hdma_pending, &mut self.auto_step, bits0, bits1, &mut self.frames_ready] {
             *v = r.u8()?;
         }
-        for v in [&mut self.frame_ready, &mut self.nmi_enable, &mut self.nmi_valid, &mut self.nmi_line, &mut self.nmi_hold, &mut self.nmi_transition, &mut self.irq_h, &mut self.irq_v, &mut self.irq_valid, &mut self.irq_line, &mut self.irq_hold, &mut self.irq_transition, &mut self.rom_fast, &mut self.auto_joy, &mut self.joy_busy, &mut self.strobe, &mut self.dma_pending, &mut self.dma_active, &mut self.refreshed, &mut self.hdma_done, &mut self.joy_done] {
+        for v in [&mut self.nmi_enable, &mut self.nmi_valid, &mut self.nmi_line, &mut self.nmi_hold, &mut self.nmi_transition, &mut self.irq_h, &mut self.irq_v, &mut self.irq_valid, &mut self.irq_line, &mut self.irq_hold, &mut self.irq_transition, &mut self.rom_fast, &mut self.auto_joy, &mut self.auto_latch, &mut self.latched, &mut self.strobe, &mut self.dma_pending, &mut self.dma_active, &mut self.refreshed, &mut self.hdma_done, &mut self.setup_done] {
             *v = r.bool()?;
         }
         for c in &mut self.dma {
@@ -913,7 +1092,11 @@ impl Bus {
         self.mpy_steps = self.mpy_steps.min(8);
         self.div_steps = self.div_steps.min(16);
         self.hdma_pending = self.hdma_pending.min(2);
+        self.auto_step = self.auto_step.min(JOYPAD_IDLE);
+        self.refresh_at = self.refresh_at.clamp(530, 538) & !1;
+        self.setup_at = self.setup_at.clamp(12, 20) & !1;
         self.apu_behind = self.apu_behind.min(1 << 20);
+        self.frames_ready = self.frames_ready.min(3);
         self.disturb();
         self.ppu.load_state(r)?;
         self.apu.load_state(r)
@@ -926,7 +1109,10 @@ impl wdc65816::Bus for Bus {
         self.dma_edge();
         self.step(self.cycle - 4);
         let value = self.load(addr);
-        self.mdr = value;
+        // The processor's own registers don't drive the bus.
+        if addr & 0x40_FC00 != 0x4000 {
+            self.mdr = value;
+        }
         self.step(4);
         self.alu();
         value

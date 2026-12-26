@@ -446,7 +446,13 @@ impl Cpu {
     /// An instruction with nothing to fetch: one cycle inside.
     fn implied(&mut self, bus: &mut impl Bus) {
         self.poll(bus);
-        bus.idle();
+        // With an interrupt about to be taken, the cycle that would be
+        // idle reads the next instruction's place (as bsnes has it).
+        if self.nmi_seen || self.irq_seen {
+            bus.read((self.pbr as u32) << 16 | self.pc as u32);
+        } else {
+            bus.idle();
+        }
     }
 
     fn alu(&mut self, op: Alu, v: u16) {
@@ -619,13 +625,18 @@ impl Cpu {
             return;
         }
         if self.waiting {
+            // Any interrupt ends the wait, whether or not it's taken; one
+            // that is taken is the one that ended it, with no instruction
+            // between (games count on that: Final Fantasy Mystic Quest
+            // waits with the accumulator's width still the handler's).
             self.poll(bus);
+            let over = self.nmi_seen || bus.irq();
             bus.idle();
-            // Any interrupt ends the wait, whether or not it's taken.
-            if !(self.nmi_seen || bus.irq()) {
+            if !over {
                 return;
             }
             self.waiting = false;
+            bus.idle();
         }
         if self.nmi_seen || self.irq_seen {
             let vector = if self.nmi_seen { VECTOR_NMI } else { VECTOR_IRQ };
@@ -1312,6 +1323,20 @@ mod tests {
         cpu.step(&mut ram);
         assert!(!cpu.waiting);
         assert_eq!(cpu.pc, 0x8002, "the flag is set: it goes on, and doesn't take it");
+    }
+
+    #[test]
+    fn the_interrupt_that_ends_a_wait_is_taken_before_anything_else() {
+        // CLI, WAI, NOP: the handler is at 0xA000.
+        let (mut cpu, mut ram) = machine(&[0x58, 0xCB, 0xEA]);
+        for _ in 0..4 {
+            cpu.step(&mut ram);
+        }
+        assert!(cpu.waiting && cpu.pc == 0x8002);
+        ram.irq = true;
+        cpu.step(&mut ram);
+        assert!(!cpu.waiting);
+        assert_eq!(cpu.pc, 0xA000, "not the NOP first");
     }
 
     #[test]

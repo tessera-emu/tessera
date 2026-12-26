@@ -1,6 +1,6 @@
 //! The S-DSP: eight voices of compressed samples (BRR), each with a
 //! pitch, an envelope and a volume for each side, mixed with an echo that
-//! lives in the sound unit's own memory, 32,000 times a second.
+//! lives in the sound unit's own memory, about 32,040 times a second.
 //!
 //! A sample at a time: every voice's step and the mix are done together
 //! where the chip spreads them over the 32 cycles between samples, so a
@@ -161,6 +161,12 @@ impl Dsp {
         for voice in &mut self.voices {
             *voice = Voice { brr_offset: 1, ..Voice::default() };
         }
+    }
+
+    /// A line for the debug overlay.
+    pub fn describe(&self) -> String {
+        let playing = (0..8).filter(|&v| self.voices[v].env > 0).count();
+        format!("dsp: flags {:02X}, volume {} and {}, {playing} voices sounding", self.regs[FLG], self.regs[MVOLL] as i8, self.regs[MVOLR] as i8)
     }
 
     pub fn read(&self, addr: u8) -> u8 {

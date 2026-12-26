@@ -1,13 +1,14 @@
 # Super Nintendo
 
-The Super Nintendo and Super Famicom, Phase 6's fourth system. It can't play
-games yet: the loader and the library know its games, and the core follows
-[the plan](plan.md).
+The Super Nintendo and Super Famicom, Phase 6's fourth system. Games with no
+chip in the cartridge start, save and have sound, run without the app; the
+app's own part and the cartridge chips are still to come, and the core
+follows [the plan](plan.md).
 
 | | |
 |---|---|
-| **Status** | Not playable. Games show in the library with their titles, and starting one says they can't be played yet (2026-12-25) |
-| **Code** | `systems/snes`; the processors will be in `crates/cpu` |
+| **Status** | The core runs the games with no chip: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-25). Not yet tried in the app, and a game with a chip says it can't be played yet |
+| **Code** | `systems/snes`; the processors are `crates/cpu/src/wdc65816.rs` and `spc700.rs` |
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |
 | **Firmware** | None for most games. A game with a DSP, Seta or CX4 chip will need the chip's file: `dsp1.rom` to `dsp4.rom`, `dsp1b.rom`, `st010.rom`, `st011.rom`, `st018.rom`, `cx4.rom` |
@@ -27,6 +28,13 @@ games yet: the loader and the library know its games, and the core follows
   under Super Nintendo.
 - The buttons, the chips' files and both frame rates are known to the app,
   so the system has its settings page.
+- The core: both processors by the cycle, memory with its speeds, NMI, the
+  H/V timer, DMA and HDMA at the clock ticks bsnes has them, the picture
+  drawn dot by dot with tiles and sprites fetched when the chip fetches
+  them, and the sound chip by the sample.
+- Saves: battery-backed memory, kept and given back as other emulators'
+  `.srm`.
+- Save states, which replay to the same picture, sound and memory.
 
 ## The library it was read against
 
@@ -49,11 +57,24 @@ step 6 of the plan.
 
 ## Gaps
 
-Everything else: the processors, memory, picture, sound, saves and the
-chips. [The plan](plan.md) has them in order.
+- The app: nothing has been played in it, and its settings, cheats and
+  speed on a handheld are step 5 of [the plan](plan.md).
+- Games with a chip in the cartridge (Super FX, SA-1, the DSPs and the
+  rest): step 6. The loader turns them away by name.
+- The multitap, the mouse and the light guns: step 7.
+- What still differs from bsnes is listed in
+  [compatibility](compatibility.md#what-still-differs).
 
 ## Tests
 
 `tools/fetch-snes-test-roms.sh` fetches the test ROMs into `test-roms/snes`,
-each archive pinned by commit or release and by SHA-256. Nothing runs them
-yet.
+each archive pinned by commit or release and by SHA-256. They are run on a
+developer's machine, not in CI:
+
+- `cargo test --release -p tessera-cpu -p tessera-snes`: the processors'
+  single-step tests, and gilyon's and Peter Lemon's processor ROMs on the
+  whole machine.
+- `cargo run --release -p tessera-loader --example snes_pictures -- test-roms/snes/peterlemon`:
+  the picture ROMs against the reference pictures that come with them.
+- `cargo run --release -p tessera-loader --example snes_sweep -- <folder>`:
+  every game in a folder, started and checked.

@@ -45,7 +45,7 @@ pub const INFO: SystemInfo = SystemInfo {
     name: "Super Nintendo",
     frame_rate: FRAME_RATE,
     // The sound chip's own rate.
-    audio_sample_rate: 32_000,
+    audio_sample_rate: 32_040,
     // 256 pixels across a 4:3 screen 224 lines high.
     pixel_aspect: 8.0 / 7.0,
     buttons: BUTTONS,
@@ -100,7 +100,7 @@ const fn chip(file_name: &'static str, description: &'static str, size: usize) -
 
 pub const SETTINGS: &[SettingDef] = &[];
 
-const STATE_VERSION: u16 = 2;
+const STATE_VERSION: u16 = 3;
 
 /// The pad's buttons, in the order the console reads them: the first is
 /// the top bit.
@@ -116,6 +116,7 @@ pub struct Snes {
 impl Snes {
     pub fn new(cart: Cart) -> Self {
         let mut snes = Self { cpu: Cpu::new(), bus: Bus::new(cart), frame: Framebuffer::new(256, 224), frames: 0 };
+        snes.bus.reset_delay();
         snes.cpu.reset(&mut snes.bus);
         snes
     }
@@ -153,12 +154,13 @@ impl System for Snes {
     /// Runs until the picture's last line is drawn.
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
         self.bus.pads = std::array::from_fn(|port| inputs.get(port).copied().flatten().map_or(0, |i| Self::pad(&i)));
-        self.bus.frame_ready = false;
         let start = self.bus.clock;
-        // A stopped processor still lets the clock run.
-        while !self.bus.frame_ready && self.bus.clock - start < 2 * 312 * 1364 {
+        // A stopped processor still lets the clock run. A picture left
+        // over from a step that ran through two fields is taken as it is.
+        while self.bus.frames_ready == 0 && self.bus.clock - start < 2 * 312 * 1364 {
             self.cpu.step(&mut self.bus);
         }
+        self.bus.frames_ready = self.bus.frames_ready.saturating_sub(1);
         self.bus.sync_apu();
         let (width, height) = self.bus.ppu.frame(&mut self.frame.pixels);
         self.frame.width = width;
@@ -205,11 +207,13 @@ impl System for Snes {
 
     fn soft_reset(&mut self) {
         self.bus.reset();
+        self.bus.reset_delay();
         self.cpu.reset(&mut self.bus);
     }
 
     fn diagnostics(&self) -> Vec<String> {
         let h = self.header();
+        let [apu, dsp] = self.bus.apu.describe();
         vec![
             format!("cartridge: {} ({}, {} KiB save{})", h.title.trim(), match h.map {
                 Map::LoRom => "LoROM",
@@ -217,6 +221,9 @@ impl System for Snes {
                 Map::ExHiRom => "ExHiROM",
             }, h.ram / 1024, if h.battery { ", battery" } else { "" }),
             format!("cpu: {:02X}:{:04X}{}", self.cpu.pbr, self.cpu.pc, if self.cpu.stopped { " (stopped)" } else { "" }),
+            self.bus.ppu.describe(),
+            apu,
+            dsp,
         ]
     }
 
@@ -260,5 +267,47 @@ impl System for Snes {
 
     fn game_frames(&self) -> Option<u64> {
         Some(self.frames)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A LoROM cartridge with 8 KiB of memory on a battery, whose program
+    /// stores `value` at `$70:0123` and then goes round in a loop.
+    fn game(value: u8) -> Snes {
+        let mut rom = vec![0u8; 0x8_0000];
+        rom[0x7FC0..0x7FC0 + 21].copy_from_slice(b"SAVE TEST            ");
+        rom[0x7FD5..0x7FDA].copy_from_slice(&[0x20, 0x02, 0x09, 0x03, 0x01]);
+        rom[0x7FDC..0x7FE0].copy_from_slice(&[0xFF, 0xFF, 0, 0]);
+        rom[0x7FFC..0x7FFE].copy_from_slice(&0x8000u16.to_le_bytes());
+        // SEI; LDA #value; STA $700123; BRA to itself.
+        rom[..9].copy_from_slice(&[0x78, 0xA9, value, 0x8F, 0x23, 0x01, 0x70, 0x80, 0xFE]);
+        Snes::new(Cart::from_bytes(&rom).unwrap())
+    }
+
+    #[test]
+    fn what_a_game_saves_is_kept_and_given_back() {
+        let mut snes = game(0x5A);
+        let fresh = snes.battery_save().expect("it has a battery");
+        assert_eq!(fresh.len(), 0x2000);
+        snes.run_frame(&InputState::default());
+        let save = snes.battery_save().unwrap();
+        assert_eq!(save[0x123], 0x5A);
+        assert_eq!(save.iter().filter(|&&b| b != fresh[0]).count(), 1, "and nothing else was touched");
+
+        // Another cartridge takes the save, and refuses one of another size.
+        let mut other = game(0x5A);
+        other.load_battery_save(&save).unwrap();
+        assert_eq!(other.battery_save().unwrap(), save);
+        assert!(other.load_battery_save(&save[..0x1000]).is_err());
+
+        // A save state carries the memory too.
+        let mut w = StateWriter::new();
+        snes.save_state(&mut w);
+        let mut third = game(0x5A);
+        third.load_state(&mut StateReader::new(&w.into_bytes())).unwrap();
+        assert_eq!(third.battery_save().unwrap(), save);
     }
 }

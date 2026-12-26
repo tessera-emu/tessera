@@ -2,6 +2,14 @@
 //! and four ports to the main processor. It runs a program the game sends
 //! it at the start, through the 64-byte boot ROM.
 //! The sound chip ([`Dsp`]) makes a sample every 32 of its cycles.
+//!
+//! The two processors are kept in step to the cycle: games pass bytes
+//! between them with no more handshake than their own timing (ActRaiser 2
+//! and Illusion of Gaia among them). The SPC700 here runs an instruction
+//! at a time, so one that would pass the moment asked for is cut short:
+//! its cycles up to that moment are done and remembered, the rest are
+//! left, and the instruction is run again from its start the next time,
+//! with the cycles already done played back and not done twice.
 
 use crate::dsp::Dsp;
 use tessera_core::{StateError, StateReader, StateWriter};
@@ -15,8 +23,13 @@ const BOOT_ROM: [u8; 64] = [
     0x5D, 0xD0, 0xDB, 0x1F, 0x00, 0x00, 0xC0, 0xFF,
 ];
 
-/// The sound unit's clock: 24.576 MHz over 24.
-const CYCLES_PER_SECOND: u64 = 1_024_000;
+/// The sound unit's clock. Its crystal is marked 24.576 MHz, which over
+/// 24 would be 1,024,000 cycles a second and 32,000 samples; consoles
+/// measure nearer 32,040 samples, and games count on it: An American Tail:
+/// Fievel Goes West turns its interrupts on when the sound unit answers,
+/// and at 32,000 that falls where the game has not yet made ready for them.
+/// The figure is the one bsnes uses.
+const CYCLES_PER_SECOND: u64 = 1_025_280;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Timer {
@@ -43,13 +56,51 @@ struct Inside {
     /// Cycles toward the next sample, and the samples not yet taken.
     sample_clock: u8,
     audio: Vec<f32>,
-    /// Cycles run that haven't been asked for yet.
+    /// Half cycles run less half cycles asked for, and whether the moment
+    /// asked for falls exactly on a half cycle.
     ahead: i64,
+    tie: bool,
+    /// An instruction cut short: how many of its cycles are done, and
+    /// what each one read.
+    done: u8,
+    seen: [u8; 16],
+    /// Where this run of the instruction is, and whether it was cut.
+    at: u8,
+    cut: bool,
+}
+
+/// What a cycle of an instruction is to do.
+enum Turn {
+    /// Done on an earlier run: this is what it read.
+    Again(u8),
+    /// Past the moment asked for: not yet.
+    Later,
+    Now,
 }
 
 impl Inside {
+    /// Take the next cycle of the instruction. What a cycle does it does
+    /// at its end, but for a read of the main processor's ports, which is
+    /// taken half way through (after bsnes); and what the main processor
+    /// does at the very same moment comes first.
+    fn turn(&mut self, port: bool) -> Turn {
+        let at = self.at as usize;
+        self.at = self.at.saturating_add(1);
+        let (owed, needs) = (-self.ahead, if port { 1 } else { 2 });
+        if at < self.done as usize {
+            Turn::Again(self.seen[at.min(15)])
+        } else if self.cut || owed < needs || (owed == needs && self.tie) {
+            self.cut = true;
+            Turn::Later
+        } else {
+            self.done += 1;
+            self.tick();
+            Turn::Now
+        }
+    }
+
     fn tick(&mut self) {
-        self.ahead += 1;
+        self.ahead += 2;
         self.sample_clock += 1;
         if self.sample_clock == 32 {
             self.sample_clock = 0;
@@ -76,7 +127,30 @@ impl Inside {
 
 impl spc700::Bus for Inside {
     fn read(&mut self, addr: u16) -> u8 {
-        self.tick();
+        match self.turn(addr & 0xFFFC == 0x00F4) {
+            Turn::Again(value) => return value,
+            // Whatever it reads, the instruction is thrown away.
+            Turn::Later => return 0,
+            Turn::Now => {}
+        }
+        let value = self.read_now(addr);
+        self.seen[(self.done as usize - 1).min(15)] = value;
+        value
+    }
+
+    fn write(&mut self, addr: u16, value: u8) {
+        if let Turn::Now = self.turn(false) {
+            self.write_now(addr, value);
+        }
+    }
+
+    fn idle(&mut self) {
+        self.turn(false);
+    }
+}
+
+impl Inside {
+    fn read_now(&mut self, addr: u16) -> u8 {
         match addr {
             0x00F2 => self.dsp_addr,
             0x00F3 => self.dsp.read(self.dsp_addr),
@@ -88,8 +162,7 @@ impl spc700::Bus for Inside {
         }
     }
 
-    fn write(&mut self, addr: u16, value: u8) {
-        self.tick();
+    fn write_now(&mut self, addr: u16, value: u8) {
         // The memory under the registers and the boot ROM takes the write
         // too.
         self.ram[addr as usize] = value;
@@ -120,10 +193,6 @@ impl spc700::Bus for Inside {
             _ => {}
         }
     }
-
-    fn idle(&mut self) {
-        self.tick();
-    }
 }
 
 #[derive(Clone)]
@@ -140,7 +209,7 @@ impl Apu {
     pub fn new(clock: u64) -> Self {
         let mut apu = Self {
             cpu: spc700::Cpu::new(),
-            inside: Inside { ram: vec![0; 0x1_0000], boot_rom: true, from_cpu: [0; 4], to_cpu: [0; 4], timers: [Timer::default(); 3], dsp_addr: 0, dsp: Dsp::new(), sample_clock: 0, audio: Vec::new(), ahead: 0 },
+            inside: Inside { ram: vec![0; 0x1_0000], boot_rom: true, from_cpu: [0; 4], to_cpu: [0; 4], timers: [Timer::default(); 3], dsp_addr: 0, dsp: Dsp::new(), sample_clock: 0, audio: Vec::new(), ahead: 0, done: 0, seen: [0; 16], at: 0, cut: false, tie: false },
             clock,
             fraction: 0,
         };
@@ -153,22 +222,49 @@ impl Apu {
         self.inside.from_cpu = [0; 4];
         self.inside.to_cpu = [0; 4];
         self.inside.timers = [Timer::default(); 3];
-        self.inside.ahead = 0;
         self.inside.dsp.reset();
         self.cpu = spc700::Cpu::new();
+        // The reset's own cycles aren't counted against the clock.
+        self.inside.ahead = -64;
+        (self.inside.done, self.inside.at, self.inside.cut, self.inside.tie) = (0, 0, false, false);
         self.cpu.reset(&mut self.inside);
-        self.inside.ahead = 0;
+        (self.inside.ahead, self.inside.done) = (0, 0);
     }
 
     /// Run for `clocks` of the master clock.
     pub fn run(&mut self, clocks: u64) {
-        self.fraction += clocks * CYCLES_PER_SECOND;
-        let cycles = self.fraction / self.clock;
+        self.fraction += clocks * CYCLES_PER_SECOND * 2;
+        let halves = self.fraction / self.clock;
         self.fraction %= self.clock;
-        self.inside.ahead -= cycles as i64;
-        while self.inside.ahead < 0 {
-            self.cpu.step(&mut self.inside);
+        self.inside.ahead -= halves as i64;
+        self.inside.tie = self.fraction == 0;
+        // As far as it can go: the next cycle may have to wait.
+        loop {
+            let before = self.inside.ahead;
+            self.step();
+            if self.inside.ahead == before {
+                break;
+            }
         }
+    }
+
+    /// Run an instruction, or as much of one as there is time for.
+    fn step(&mut self) {
+        let before = self.cpu.clone();
+        (self.inside.at, self.inside.cut) = (0, false);
+        self.cpu.step(&mut self.inside);
+        if self.inside.cut {
+            self.cpu = before;
+        } else {
+            self.inside.done = 0;
+        }
+    }
+
+    /// Lines for the debug overlay: where the sound processor is, what
+    /// is on the ports, and how the sound chip is set.
+    pub fn describe(&self) -> [String; 2] {
+        let i = &self.inside;
+        [format!("apu: {:04X}{}, ports in {:02X?} out {:02X?}", self.cpu.pc, if self.cpu.stopped { " (stopped)" } else { "" }, i.from_cpu, i.to_cpu), i.dsp.describe()]
     }
 
     /// Move the sound made since the last call into `out`.
@@ -201,6 +297,8 @@ impl Apu {
         i.dsp.save_state(w);
         w.u8(i.sample_clock);
         w.u64(i.ahead as u64);
+        w.u8(i.done);
+        w.bytes(&i.seen);
         w.u64(self.fraction);
     }
 
@@ -222,7 +320,9 @@ impl Apu {
         i.dsp_addr = r.u8()?;
         i.dsp.load_state(r)?;
         i.sample_clock = r.u8()? & 31;
-        i.ahead = (r.u64()? as i64).clamp(-64, 64);
+        i.ahead = (r.u64()? as i64).clamp(-64, 1);
+        i.done = r.u8()?.min(16);
+        r.bytes_into(&mut i.seen)?;
         self.fraction = r.u64()? % self.clock;
         Ok(())
     }
@@ -238,6 +338,27 @@ mod tests {
         // Clearing the stack's page takes about a thousand cycles.
         apu.run(21_477_273 / 100);
         assert_eq!((apu.read(0), apu.read(1)), (0xAA, 0xBB));
+    }
+
+    #[test]
+    fn it_runs_the_same_however_its_time_is_cut_up() {
+        // One run of a fiftieth of a second, and the same time five
+        // clocks at a go: every instruction is cut short somewhere.
+        let (mut whole, mut pieces) = (Apu::new(21_477_273), Apu::new(21_477_273));
+        let clocks = 21_477_273 / 50;
+        whole.run(clocks);
+        for _ in 0..clocks / 5 {
+            pieces.run(5);
+        }
+        pieces.run(clocks % 5);
+        let state = |apu: &Apu| {
+            let mut w = StateWriter::new();
+            apu.save_state(&mut w);
+            w.into_bytes()
+        };
+        assert_eq!((pieces.read(0), pieces.read(1)), (0xAA, 0xBB));
+        assert!(state(&whole) == state(&pieces), "the two differ");
+        assert_eq!(whole.inside.audio, pieces.inside.audio);
     }
 
     #[test]
