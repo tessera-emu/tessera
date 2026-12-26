@@ -9,6 +9,8 @@ pub struct Cart {
     pub header: Header,
     rom: Vec<u8>,
     pub ram: Vec<u8>,
+    /// Cheats' changes to the ROM: where, and the byte that was there.
+    patched: Vec<(usize, u8)>,
 }
 
 /// Why a file can't be played.
@@ -30,7 +32,7 @@ impl Cart {
         let rom = file[header.copier..].to_vec();
         // Save memory starts as a new battery leaves it.
         let ram = vec![0xFF; header.ram];
-        Ok(Self { header, rom, ram })
+        Ok(Self { header, rom, ram, patched: Vec::new() })
     }
 
     /// Where an address past the ROM's end lands: each smaller piece of a
@@ -55,7 +57,7 @@ impl Cart {
     }
 
     /// Where in the ROM or the save memory an address is, if anywhere.
-    fn place(&self, bank: u8, addr: u16) -> Option<(bool, usize)> {
+    pub(crate) fn place(&self, bank: u8, addr: u16) -> Option<(bool, usize)> {
         let rom = |at: usize| Some((false, Self::mirror(at, self.rom.len())));
         let low = bank & 0x7F;
         match self.header.map {
@@ -81,6 +83,18 @@ impl Cart {
                 let far = if self.header.map == Map::ExHiRom && bank < 0x80 { 0x40_0000 } else { 0 };
                 rom(far | (low as usize & 0x3F) << 16 | addr as usize)
             }
+        }
+    }
+
+    /// Have the ROM read as these bytes at these places, and as itself
+    /// everywhere else.
+    pub(crate) fn set_rom_patches(&mut self, patches: &[(usize, u8)]) {
+        for (at, old) in self.patched.drain(..).rev() {
+            self.rom[at] = old;
+        }
+        for &(at, value) in patches {
+            self.patched.push((at, self.rom[at]));
+            self.rom[at] = value;
         }
     }
 

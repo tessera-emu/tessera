@@ -2,18 +2,20 @@
 //!
 //! The main processor ([`tessera_cpu::wdc65816`]) runs an instruction at a
 //! time against the [`bus`], which keeps the clock and brings the picture
-//! and the sound unit up to it. No sound yet, and none of the cartridges'
-//! own chips: the plan is `docs/systems/snes/plan.md`.
+//! and the sound unit up to it. None of the cartridges' own chips yet: the
+//! plan is `docs/systems/snes/plan.md`.
 
-use tessera_core::{BiosFile, Button, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader, StateWriter, System, SystemInfo};
+use tessera_core::{BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System, SystemInfo};
 use tessera_cpu::wdc65816::Cpu;
 
 mod apu;
 mod bus;
 mod cart;
+pub mod cheats;
 mod dsp;
 mod header;
 mod ppu;
+pub mod retroarch;
 pub use bus::Bus;
 pub use cart::{Cart, NotAGame};
 pub use header::{COPIER_HEADER, Chip, Header, Map, checksum};
@@ -98,7 +100,22 @@ const fn chip(file_name: &'static str, description: &'static str, size: usize) -
     }
 }
 
-pub const SETTINGS: &[SettingDef] = &[];
+pub const SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "The console the game runs on. Auto goes by the game's header. NTSC runs at 60 frames a second, PAL at 50: a game made for one runs at the wrong speed on the other, and some refuse to start.",
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("ntsc", "NTSC (America, Japan)"), ("pal", "PAL (Europe, Australia)")]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "crop_overscan",
+        label: "Crop overscan",
+        description: "A few games draw 239 lines where most draw 224. This hides the extra lines, at the top and bottom, which TVs cut off, so the picture keeps one size.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+];
 
 const STATE_VERSION: u16 = 3;
 
@@ -111,11 +128,24 @@ pub struct Snes {
     pub bus: Bus,
     frame: Framebuffer,
     frames: u64,
+    /// The region setting: a console chosen over the header's.
+    region: Option<bool>,
+    crop_overscan: bool,
+    /// Cheats that keep a byte in memory: whether it's the cartridge's
+    /// (or the console's), where, and the byte.
+    ram_cheats: Vec<(bool, usize, u8)>,
+}
+
+/// Where a cheat's byte goes.
+enum Target {
+    Rom(usize),
+    CartRam(usize),
+    Wram(usize),
 }
 
 impl Snes {
     pub fn new(cart: Cart) -> Self {
-        let mut snes = Self { cpu: Cpu::new(), bus: Bus::new(cart), frame: Framebuffer::new(256, 224), frames: 0 };
+        let mut snes = Self { cpu: Cpu::new(), bus: Bus::new(cart), frame: Framebuffer::new(256, 224), frames: 0, region: None, crop_overscan: false, ram_cheats: Vec::new() };
         snes.bus.reset_delay();
         snes.cpu.reset(&mut snes.bus);
         snes
@@ -123,6 +153,36 @@ impl Snes {
 
     pub fn header(&self) -> &Header {
         &self.bus.cart.header
+    }
+
+    /// What a cheat's address is, on this cartridge.
+    fn target(&self, cheat: &cheats::Cheat) -> Result<Target, String> {
+        let (bank, addr) = ((cheat.addr >> 16) as u8, cheat.addr as u16);
+        let target = match bank {
+            0x7E | 0x7F => Some(Target::Wram((bank as usize & 1) << 16 | addr as usize)),
+            _ if bank & 0x40 == 0 && addr < 0x2000 => Some(Target::Wram(addr as usize)),
+            _ => self.bus.cart.place(bank, addr).map(|(ram, at)| if ram { Target::CartRam(at) } else { Target::Rom(at) }),
+        };
+        match target {
+            Some(Target::Rom(at)) => Ok(Target::Rom(at)),
+            Some(_) if cheat.rom_only => Err(format!("This Game Genie code changes ${:06X}, which isn't in the game's ROM", cheat.addr)),
+            Some(t) => Ok(t),
+            None => Err(format!("This code changes ${:06X}, which is neither the game's ROM nor memory", cheat.addr)),
+        }
+    }
+
+    fn write_ram_cheats(&mut self) {
+        for &(cart, at, value) in &self.ram_cheats {
+            let memory = if cart { &mut self.bus.cart.ram } else { &mut self.bus.wram };
+            if let Some(byte) = memory.get_mut(at) {
+                *byte = value;
+            }
+        }
+    }
+
+    fn set_region(&mut self, region: Option<bool>) {
+        self.region = region;
+        self.bus.set_pal(region.unwrap_or(self.header().is_pal()));
     }
 
     pub fn cpu(&self) -> &Cpu {
@@ -144,7 +204,7 @@ impl Snes {
 
 impl System for Snes {
     fn info(&self) -> SystemInfo {
-        SystemInfo { frame_rate: if self.header().is_pal() { FRAME_RATE_PAL } else { FRAME_RATE }, ..INFO }
+        SystemInfo { frame_rate: if self.bus.is_pal() { FRAME_RATE_PAL } else { FRAME_RATE }, ..INFO }
     }
 
     fn run_frame(&mut self, input: &InputState) {
@@ -154,6 +214,7 @@ impl System for Snes {
     /// Runs until the picture's last line is drawn.
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
         self.bus.pads = std::array::from_fn(|port| inputs.get(port).copied().flatten().map_or(0, |i| Self::pad(&i)));
+        self.write_ram_cheats();
         let start = self.bus.clock;
         // A stopped processor still lets the clock run. A picture left
         // over from a step that ran through two fields is taken as it is.
@@ -162,7 +223,15 @@ impl System for Snes {
         }
         self.bus.frames_ready = self.bus.frames_ready.saturating_sub(1);
         self.bus.sync_apu();
-        let (width, height) = self.bus.ppu.frame(&mut self.frame.pixels);
+        let (width, mut height) = self.bus.ppu.frame(&mut self.frame.pixels);
+        // The 239 lines are the 224 with seven more above and eight
+        // below; twice that when the picture is interlaced.
+        if self.crop_overscan && height % 239 == 0 {
+            let (fields, row) = (height as usize / 239, width as usize * 4);
+            self.frame.pixels.truncate(231 * fields * row);
+            self.frame.pixels.drain(..7 * fields * row);
+            height = 224 * fields as u32;
+        }
         self.frame.width = width;
         self.frame.height = height;
         self.frames += 1;
@@ -200,9 +269,13 @@ impl System for Snes {
 
     fn reset(&mut self) {
         let cart = self.bus.cart.clone();
-        let pads = self.bus.pads;
+        let (pads, region, crop) = (self.bus.pads, self.region, self.crop_overscan);
+        let ram_cheats = std::mem::take(&mut self.ram_cheats);
         *self = Self::new(cart);
+        self.ram_cheats = ram_cheats;
         self.bus.pads = pads;
+        self.crop_overscan = crop;
+        self.set_region(region);
     }
 
     fn soft_reset(&mut self) {
@@ -265,6 +338,46 @@ impl System for Snes {
         }
     }
 
+    fn settings(&self) -> &'static [SettingDef] {
+        SETTINGS
+    }
+
+    fn cheat_formats(&self) -> &'static [CheatFormat] {
+        &[CheatFormat { name: "Game Genie", example: "DD62-6DAD" }, CheatFormat { name: "Pro Action Replay", example: "7E0DBE63" }]
+    }
+
+    fn check_cheat(&self, code: &str) -> Result<(), String> {
+        self.target(&cheats::parse(code)?).map(|_| ())
+    }
+
+    fn set_cheats(&mut self, codes: &[String]) -> Result<(), String> {
+        let (mut rom, mut ram) = (Vec::new(), Vec::new());
+        for code in codes {
+            let cheat = cheats::parse(code)?;
+            match self.target(&cheat)? {
+                Target::Rom(at) => rom.push((at, cheat.value)),
+                Target::CartRam(at) => ram.push((true, at, cheat.value)),
+                Target::Wram(at) => ram.push((false, at, cheat.value)),
+            }
+        }
+        self.bus.cart.set_rom_patches(&rom);
+        self.ram_cheats = ram;
+        Ok(())
+    }
+
+    fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        match (key, value) {
+            ("region", "auto") => self.set_region(None),
+            ("region", "ntsc") => self.set_region(Some(false)),
+            ("region", "pal") => self.set_region(Some(true)),
+            ("region", _) => return Err(format!("no region {value:?}")),
+            ("crop_overscan", "true" | "false") => self.crop_overscan = value == "true",
+            ("crop_overscan", _) => return Err(format!("crop_overscan is true or false, not {value:?}")),
+            _ => return Err(format!("unknown setting {key:?}")),
+        }
+        Ok(())
+    }
+
     fn game_frames(&self) -> Option<u64> {
         Some(self.frames)
     }
@@ -309,5 +422,56 @@ mod tests {
         let mut third = game(0x5A);
         third.load_state(&mut StateReader::new(&w.into_bytes())).unwrap();
         assert_eq!(third.battery_save().unwrap(), save);
+    }
+
+    #[test]
+    fn cheats_change_the_rom_and_hold_memory() {
+        let mut snes = game(0x5A);
+        // The value the program loads is the ROM's third byte, at $00:8002
+        // and in its mirror at $80:8002.
+        snes.set_cheats(&["80800233".into(), "7E001042".into(), "70012277".into()]).unwrap();
+        snes.run_frame(&InputState::default());
+        let save = snes.battery_save().unwrap();
+        assert_eq!((save[0x123], save[0x122]), (0x33, 0x77));
+        let mut byte = [0];
+        assert!(snes.read_memory("wram", 0x10, &mut byte));
+        assert_eq!(byte, [0x42]);
+
+        // They outlast a reset, and go when they're taken away.
+        snes.reset();
+        snes.run_frame(&InputState::default());
+        assert_eq!(snes.battery_save().unwrap()[0x123], 0x33);
+        snes.set_cheats(&[]).unwrap();
+        snes.reset();
+        snes.run_frame(&InputState::default());
+        assert_eq!(snes.battery_save().unwrap()[0x123], 0x5A);
+
+        // A register is neither ROM nor memory, and a Game Genie code
+        // can't change memory. With a bad code nothing changes.
+        assert!(snes.check_cheat("00210055").is_err());
+        assert!(snes.check_cheat("DDDD-DDDD").is_err(), "$00:0000 is memory");
+        assert!(snes.set_cheats(&["80800244".into(), "00210055".into()]).is_err());
+        snes.reset();
+        snes.run_frame(&InputState::default());
+        assert_eq!(snes.battery_save().unwrap()[0x123], 0x5A);
+    }
+
+    #[test]
+    fn the_region_can_be_chosen_over_the_header() {
+        let mut snes = game(0);
+        assert_eq!(snes.info().frame_rate, FRAME_RATE);
+        snes.apply_setting("region", "pal").unwrap();
+        assert_eq!(snes.info().frame_rate, FRAME_RATE_PAL);
+        snes.run_frame(&InputState::default());
+        let start = snes.bus.clock;
+        snes.run_frame(&InputState::default());
+        // 312 lines, give or take the instruction the frame ends in.
+        assert!((snes.bus.clock - start).abs_diff(312 * 1364) < 64);
+        // It outlasts a reset, and goes back to the header's.
+        snes.reset();
+        assert_eq!(snes.info().frame_rate, FRAME_RATE_PAL);
+        snes.apply_setting("region", "auto").unwrap();
+        assert_eq!(snes.info().frame_rate, FRAME_RATE);
+        assert!(snes.apply_setting("region", "mars").is_err());
     }
 }

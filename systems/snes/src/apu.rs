@@ -231,6 +231,12 @@ impl Apu {
         (self.inside.ahead, self.inside.done) = (0, 0);
     }
 
+    /// Go by a console whose master clock is `clock` hertz from here on.
+    pub fn set_clock(&mut self, clock: u64) {
+        self.fraction = (self.fraction as u128 * clock as u128 / self.clock as u128) as u64;
+        self.clock = clock;
+    }
+
     /// Run for `clocks` of the master clock.
     pub fn run(&mut self, clocks: u64) {
         self.fraction += clocks * CYCLES_PER_SECOND * 2;

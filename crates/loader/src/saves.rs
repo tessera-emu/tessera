@@ -6,6 +6,7 @@ use tessera_gb::retroarch as gb;
 use tessera_gba::retroarch as gba;
 use tessera_psx::retroarch as psx;
 use tessera_nes::retroarch as nes;
+use tessera_snes::retroarch as snes;
 
 use crate::SystemKind;
 
@@ -17,6 +18,7 @@ pub enum Core {
     PlayStation(psx::Core),
     Nes(nes::Core),
     Gba(gba::Core),
+    Snes(snes::Core),
 }
 
 impl Core {
@@ -27,6 +29,7 @@ impl Core {
             Core::PlayStation(c) => c.name(),
             Core::Nes(c) => c.name(),
             Core::Gba(c) => c.name(),
+            Core::Snes(c) => c.name(),
         }
     }
 
@@ -54,6 +57,7 @@ impl Core {
             Core::PlayStation(_) => psx::export(sav),
             Core::Nes(_) => Ok((nes::export(sav), Vec::new())),
             Core::Gba(c) => Ok((gba::export(sav, c), Vec::new())),
+            Core::Snes(_) => Ok((snes::export(sav), Vec::new())),
         }
     }
 
@@ -65,6 +69,7 @@ impl Core {
             Core::PlayStation(_) => psx::import(save),
             Core::Nes(_) => Ok((nes::import(save), Vec::new())),
             Core::Gba(_) => gba::import(&rom, save),
+            Core::Snes(_) => Ok((snes::import(save), Vec::new())),
         }
     }
 }
@@ -78,8 +83,7 @@ impl SystemKind {
             SystemKind::PlayStation => psx::Core::ALL.into_iter().map(Core::PlayStation).collect(),
             SystemKind::Nes => nes::Core::ALL.into_iter().map(Core::Nes).collect(),
             SystemKind::Gba => gba::Core::ALL.into_iter().map(Core::Gba).collect(),
-            // With the core.
-            SystemKind::Snes => Vec::new(),
+            SystemKind::Snes => snes::Core::ALL.into_iter().map(Core::Snes).collect(),
         }
     }
 

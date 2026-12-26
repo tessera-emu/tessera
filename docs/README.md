@@ -43,6 +43,7 @@ checks the parts of it a script can, and CI runs it.
 | [Super Nintendo](systems/snes/README.md) | The SNES core: where it stands |
 | [Super Nintendo plan](systems/snes/plan.md) | How the SNES core is being built: what proves it, its features, and the steps |
 | [Super Nintendo compatibility](systems/snes/compatibility.md) | A library of 1,596 files started, 359 of them set against bsnes, and what still differs |
+| [Super Nintendo saves](systems/snes/saves.md) | Its save file, and RetroArch's cores |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**

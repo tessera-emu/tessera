@@ -165,11 +165,28 @@ pub struct Bus {
 }
 
 impl Bus {
+    /// Whether it's a 50 Hz console.
+    pub fn is_pal(&self) -> bool {
+        self.pal
+    }
+
+    /// Make it a 50 Hz console or a 60 Hz one, whatever the cartridge.
+    pub fn set_pal(&mut self, pal: bool) {
+        self.pal = pal;
+        self.ppu.pal = pal;
+        self.apu.set_clock(Self::master_clock(pal));
+    }
+
+    /// The master clock, in hertz.
+    fn master_clock(pal: bool) -> u64 {
+        if pal { 21_281_370 } else { 21_477_273 }
+    }
+
     pub fn new(cart: Cart) -> Self {
         let pal = cart.header.is_pal();
         Self {
             ppu: Ppu::new(pal),
-            apu: Apu::new(if pal { 21_281_370 } else { 21_477_273 }),
+            apu: Apu::new(Self::master_clock(pal)),
             cart,
             wram: vec![0x55; 0x2_0000],
             pal,

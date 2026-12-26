@@ -1,13 +1,12 @@
 # Super Nintendo
 
 The Super Nintendo and Super Famicom, Phase 6's fourth system. Games with no
-chip in the cartridge start, save and have sound, run without the app; the
-app's own part and the cartridge chips are still to come, and the core
-follows [the plan](plan.md).
+chip in the cartridge play in the app, save and have sound; the cartridge
+chips are still to come, and the core follows [the plan](plan.md).
 
 | | |
 |---|---|
-| **Status** | The core runs the games with no chip: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-25). Not yet tried in the app, and a game with a chip says it can't be played yet |
+| **Status** | The core runs the games with no chip: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-25). Played in the app on a handheld, at 2.4 to 3.6 ms a frame; a game with a chip says it can't be played yet |
 | **Code** | `systems/snes`; the processors are `crates/cpu/src/wdc65816.rs` and `spc700.rs` |
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |
@@ -33,7 +32,11 @@ follows [the plan](plan.md).
   drawn dot by dot with tiles and sprites fetched when the chip fetches
   them, and the sound chip by the sample.
 - Saves: battery-backed memory, kept and given back as other emulators'
-  `.srm`.
+  `.srm`: [saves](saves.md).
+- Settings: the region (by the game's header, or NTSC or PAL chosen), and
+  cropping the 15 extra lines of the few games that draw 239.
+- Cheats: Game Genie codes (`DD62-6DAD`) and Pro Action Replay codes
+  (`7E0DBE63`), beside the memory cheats every system has.
 - Save states, which replay to the same picture, sound and memory.
 
 ## The library it was read against
@@ -57,8 +60,8 @@ step 6 of the plan.
 
 ## Gaps
 
-- The app: nothing has been played in it, and its settings, cheats and
-  speed on a handheld are step 5 of [the plan](plan.md).
+- The app has had one game played in it, on a handheld; nothing on a
+  desktop yet.
 - Games with a chip in the cartridge (Super FX, SA-1, the DSPs and the
   rest): step 6. The loader turns them away by name.
 - The multitap, the mouse and the light guns: step 7.

@@ -3,7 +3,7 @@
 Games checked against the Super Nintendo core, on 2026-12-25: the 1,596
 files of one library, each started without the app, and 359 of them set
 against bsnes frame for frame. Games with a chip in the cartridge aren't
-played yet, and nothing here has been played in the app.
+played yet, and one game has been played in the app.
 
 **How they were checked.** Each file ran for 1,500 frames (25 seconds)
 without the app, with Start, A and B pressed in turn, then 300 more twice
@@ -42,8 +42,8 @@ The test ROMs were compared the same way: of 130 that draw a picture,
 below.
 
 **What that doesn't show:** a problem later in a game, or one only a
-player would notice. No game has been played through, or played in the
-app at all. A picture the same as bsnes's is right only where bsnes is.
+player would notice. No game has been played through, and only one
+has been played in the app, briefly, on a handheld. A picture the same as bsnes's is right only where bsnes is.
 If you find a problem, please open an issue with the game and where it
 happens.
 

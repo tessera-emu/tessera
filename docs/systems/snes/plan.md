@@ -1,7 +1,7 @@
 # Super Nintendo plan
 
-Agreed 2026-12-25. Steps 0 to 4 are done but for the items left open in
-them: games with no chip run without the app. The app is step 5.
+Agreed 2026-12-25. Steps 0 to 5 are done but for the items left open in
+them: games with no chip play in the app. The cartridges' chips are step 6.
 
 **Goal:** a Super Nintendo and Super Famicom core that is accurate first: it
 passes the test suites the best emulators are measured by, plays the whole
@@ -241,10 +241,25 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
 
 ### 5. In the app
 
-- [ ] Settings: region, the multitap, overscan
-- [ ] Cheats
-- [ ] Saves to and from RetroArch's cores
-- [ ] Speed measured on desktop and a handheld
+- [x] Settings (2026-12-25): the region, by the header or chosen, and
+  cropping the 239-line picture to 224. The multitap is with the other
+  controllers, in step 7
+- [x] Cheats (`systems/snes/src/cheats.rs`, 2026-12-25): Game Genie and
+  Pro Action Replay codes, decoded as Snes9x and bsnes do and checked
+  against six codes published in both forms. A code for ROM changes the
+  ROM's byte, so every mirror reads it; one for memory is rewritten each
+  frame
+- [x] Saves to and from RetroArch's cores (2026-12-25): the same bytes,
+  checked against bsnes both ways with five games
+  ([saves](saves.md)). Not tried against Snes9x
+- [x] Speed (2026-12-25): eight games played for a minute each take 2.4
+  to 3.6 ms a frame on a handheld with a Snapdragon 865 and 2.1 to 2.9 ms
+  on a desktop, emulation alone, inside the 5 ms budget (*Super Metroid*
+  and *Donkey Kong Country* fastest, *Super Mario World* slowest)
+- [x] Played in the app on a handheld (2026-12-25): a game started from
+  the library at full speed with sound, its settings page showed, and it
+  was quit and resumed where it was left
+- [ ] Played in the app on a desktop, and a battery save made in the app
 
 **Done when:** a game is played, saved and resumed in the app on both.
 
