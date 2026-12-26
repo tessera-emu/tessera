@@ -23,8 +23,10 @@ use tessera_loader::{SystemKind, load};
 /// The NES measured 1.3 (its background drawn while the CPU spins, debug
 /// build, a Windows desktop, 2026-12-22). The Game Boy Advance measured 5.9
 /// (every dot drawn while the CPU spins, the same build and desktop,
-/// 2026-12-24).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0)];
+/// 2026-12-24). The Super Nintendo measured 4.5 (every line drawn and
+/// the sound unit run while the processor spins, the same build and
+/// desktop, 2026-12-25).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -109,6 +111,20 @@ fn game(kind: SystemKind) -> Box<dyn System> {
                 rom[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
             }
             load("speed.gba", rom).unwrap().system
+        }
+        SystemKind::Snes => {
+            // Mode 1 with its three backgrounds and the sprites on, and a
+            // loop: every line is drawn while the processor spins and the
+            // sound unit waits in its boot ROM.
+            let mut rom = vec![0u8; 0x8_0000];
+            rom[0x7FC0..0x7FC0 + 21].copy_from_slice(b"SPEED                ");
+            rom[0x7FD5..0x7FDA].copy_from_slice(&[0x20, 0x00, 0x09, 0x00, 0x01]);
+            rom[0x7FDC..0x7FE0].copy_from_slice(&[0xFF, 0xFF, 0, 0]);
+            rom[0x7FFC..0x7FFE].copy_from_slice(&0x8000u16.to_le_bytes());
+            // SEI; LDA #$0F; STA $2100; LDA #$01; STA $2105; LDA #$1F;
+            // STA $212C; loop: BRA loop
+            rom[..18].copy_from_slice(&[0x78, 0xA9, 0x0F, 0x8D, 0x00, 0x21, 0xA9, 0x01, 0x8D, 0x05, 0x21, 0xA9, 0x1F, 0x8D, 0x2C, 0x21, 0x80, 0xFE]);
+            load("speed.sfc", rom).unwrap().system
         }
     }
 }

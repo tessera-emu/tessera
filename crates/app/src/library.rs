@@ -1353,7 +1353,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "pv1000", "samcoupe", "satellaview", "saturn", "scummvm",
-    "scv", "sega32x", "segacd", "sfc", "sg1000", "snes", "solarus", "spectravideo", "stv",
+    "scv", "sega32x", "segacd", "sg1000", "solarus", "spectravideo", "stv",
     "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
     "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",
     "wii", "wiiu", "wonderswan", "wonderswancolor", "x1", "x68000", "xbox", "xbox360",
@@ -1518,7 +1518,7 @@ mod tests {
                 "sgb/d.zip",
                 "Homebrew/whose.zip",
                 "Nintendo - Game Boy Color/b.zip",
-                "snes/not mine.zip",
+                "genesis/not mine.zip",
                 "arcade/neogeo.zip",
             ],
         );
@@ -1549,7 +1549,7 @@ mod tests {
         let dir = temp_dir("thread");
         make(
             &dir,
-            &["roms/gb/game.gb", "roms/gb/other.zip", "roms/snes/no.zip"],
+            &["roms/gb/game.gb", "roms/gb/other.zip", "roms/genesis/no.zip"],
         );
         let cache = Paths::new(&dir.join("config"), &dir.join("data"));
         assert!(cached(&cache).is_none());
@@ -1785,7 +1785,7 @@ mod tests {
 
     #[test]
     fn other_systems_folders_are_skipped() {
-        for name in ["snes", "ZX Spectrum", "Sega 32X", "sg-1000", "PS2"] {
+        for name in ["genesis", "ZX Spectrum", "Sega 32X", "sg-1000", "PS2"] {
             assert!(skipped_folder(name), "{name}");
         }
         for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "nes", "famicom", "Nintendo", "Homebrew", "roms"] {
@@ -1798,7 +1798,7 @@ mod tests {
         let dir = temp_dir("skip");
         make(
             &dir,
-            &["roms/gb/a.gb", "roms/snes/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
+            &["roms/gb/a.gb", "roms/genesis/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
         );
         let folders = DirFolders::new(vec![dir.join("roms")]);
         let mut names: Vec<String> = folders

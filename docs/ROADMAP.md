@@ -531,7 +531,7 @@ The groundwork, needed whichever system comes first (2026-12-16):
    - [x] The Famicom Disk System: `.fds` and `.qd` disks, sides that turn themselves, the sound channel with its filter; all 198 disks in the library start (2026-12-23), and it plays and sounds right in the app on Windows and a handheld (2026-12-24). Not compared with a console's sound
    - [ ] A sweep of the library, on desktop and the Retroid (2026-12-23: all 1,391 games run 1,500 frames without the app, with save states replaying and sound measured, and a sample plays in the app on both; sound still to be heard by ear)
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas: [the plan](systems/gba/plan.md), [the player's page](guide/game-boy-advance.md). Playable (2026-12-25), with the handheld's BIOS or without
-4. **SNES**, then **Genesis** (65C816, 68000 + Z80)
+4. **SNES**, then **Genesis** (65C816, 68000 + Z80): [the SNES plan](systems/snes/plan.md) (2026-12-25)
 5. The rest of the systems RetroArch plays, listed in [Which systems Tessera plays](guide/roadmap.md), in that page's order (goal set 2026-12-23), and onward toward Gen 6 and Gen 7. The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
 
 The **DS** and **3DS** wait for the multiple screens (above).

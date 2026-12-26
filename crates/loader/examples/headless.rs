@@ -12,6 +12,8 @@
 //! `--bios` loads a firmware file, matched to the system's by name or size
 //! (`dmg_boot.bin`, `cgb_boot.bin`). `--setting palette=color` applies a setting.
 //! `--cheat` puts a cheat in effect, its lines joined with `+`.
+//! `--save-in` gives the game a battery save to start with and `--save-out`
+//! writes the one it ends with.
 
 use std::time::Instant;
 
@@ -71,6 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut bios: Vec<String> = Vec::new();
     let mut settings: Vec<(String, String)> = Vec::new();
     let mut cheats: Vec<String> = Vec::new();
+    let (mut save_in, mut save_out) = (None::<String>, None::<String>);
     let mut presses: Vec<(Button, u32)> = Vec::new();
 
     let mut args = std::env::args().skip(1);
@@ -78,6 +81,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match a.as_str() {
             "--png" => png_out = Some(args.next().ok_or("--png needs a path")?),
             "--wav" => wav_out = Some(args.next().ok_or("--wav needs a path")?),
+            "--save-in" => save_in = Some(args.next().ok_or("--save-in needs a path")?),
+            "--save-out" => save_out = Some(args.next().ok_or("--save-out needs a path")?),
             "--bios" => bios.push(args.next().ok_or("--bios needs a path")?),
             "--cheat" => cheats.push(args.next().ok_or("--cheat needs a cheat's lines, joined with +")?),
             "--setting" => {
@@ -115,6 +120,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (k, v) in &settings {
         system.apply_setting(k, v)?;
+    }
+    if let Some(path) = &save_in {
+        system.load_battery_save(&std::fs::read(path)?)?;
     }
     let groups: Vec<Vec<String>> = cheats.iter().map(|c| c.split('+').map(|l| l.trim().to_string()).collect()).collect();
     system.set_cheat_groups(&groups)?;
@@ -158,6 +166,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(out) = png_out {
         save_png(system.framebuffer(), &out)?;
+        println!("saved {out}");
+    }
+    if let Some(out) = save_out {
+        std::fs::write(&out, system.battery_save().ok_or("the game has no battery save")?)?;
         println!("saved {out}");
     }
     Ok(())
