@@ -7,6 +7,8 @@ under Assets. `<version>` below is the release's number, such as `0.1.0`.
 
 Tessera is free, and comes with no games. Desktop computers need a graphics
 driver with Vulkan, which current ones have; Macs use Metal.
+[What Tessera needs](requirements.md) has the oldest version of each
+operating system and the hardware each console asks for.
 
 ## Windows
 

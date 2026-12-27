@@ -61,7 +61,7 @@ export default defineConfig({
 						},
 					],
 				},
-				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'files', 'skins', 'troubleshooting'] },
+				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'files', 'skins', 'requirements', 'troubleshooting'] },
 				{
 					label: 'Project',
 					items: [

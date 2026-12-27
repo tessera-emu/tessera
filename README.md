@@ -51,6 +51,8 @@ The aim is the consoles from the 8-bit era up to the PS3 and Xbox 360: see
 
 - [Controls](docs/guide/controls.md), [saves](docs/guide/saves.md) and
   [troubleshooting](docs/guide/troubleshooting.md)
+- [What Tessera needs](docs/guide/requirements.md): operating systems and
+  hardware
 - [Report a problem](https://github.com/tessera-emu/tessera/issues)
 
 ## Working on Tessera

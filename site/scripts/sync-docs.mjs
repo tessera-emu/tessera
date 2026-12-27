@@ -25,6 +25,7 @@ const PAGES = {
 	'docs/guide/files.md': 'files',
 	'docs/guide/skins.md': 'skins',
 	'docs/guide/troubleshooting.md': 'troubleshooting',
+	'docs/guide/requirements.md': 'requirements',
 	'docs/guide/roadmap.md': 'roadmap',
 	'docs/guide/game-boy.md': 'game-boy',
 	'docs/systems/gb/compatibility.md': 'game-boy/games',
