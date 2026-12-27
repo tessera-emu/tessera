@@ -181,7 +181,7 @@ starting one says they can't be played yet.
   is claimed for them
 - [ ] A test ROM for the interrupts' and the timers' timing: none of the
   above checks when NMI and IRQ arrive, to the cycle
-- [ ] Speed on a handheld
+- [x] Speed on a handheld: measured in step 5
 
 **Done when:** the test ROMs pass or are explained, and a game with no chip
 shows its title screen (silent, or hung where it waits for sound).
@@ -354,7 +354,8 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   turned that game's title by a different angle. The games with an
   S-DD1, an S-RTC and a DSP-3 match too. The two with an ST011 and an
   ST018 reach bsnes's screens and aren't the same on every frame
-- [ ] The sweep again, over the games with a chip
+- [x] The sweep again, over the games with a chip: step 8's, with the
+  chips' files in place (2026-12-27)
 
 **Done when:** every game in the library with a chip starts, given its file.
 
@@ -385,6 +386,27 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   says playable
 
 **Done when:** the pages are written and the roadmap says playable.
+
+## Left for later
+
+What was seen on the way and not followed, beside the open items in the
+steps above.
+
+- [ ] Three of Peter Lemon's Super FX ROMs (`PlotPixel` at 256×192, in 2,
+  4 and 8 bits) differ from their reference pictures in 0.9% of the
+  picture ([test ROMs](test-roms.md#known-failures))
+- [ ] *Super 11-in-1*, an unlicensed collection, shows nothing
+- [ ] The ST011 and ST018 games aren't bsnes's on every frame: *Hayazashi
+  Nidan Morita Shougi* is a frame ahead from its first fade, and its
+  sequel's demonstration differs where the ARM thinks out a move
+  ([compatibility](compatibility.md#the-chips-that-library-lacked))
+- [ ] *Yoshi's Safari* differs from bsnes on 6 of 2,400 frames with the
+  Super Scope held still
+- [ ] Saves to and from RetroArch's Snes9x core, tried with a game: only
+  bsnes has been ([saves](saves.md))
+- [ ] The SA-1's games timed again on a handheld. A wait with no timer
+  stop ahead went round an instruction at a time in release builds until
+  2026-12-27, so the numbers in step 6 may be a little high
 
 ## Not yet
 
