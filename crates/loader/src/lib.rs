@@ -743,6 +743,12 @@ mod tests {
         // An SA-1 starts too; an S-DD1 not yet.
         rom[0x7FD6] = 0x35;
         assert!(load("game.sfc", rom.clone()).is_ok());
+        // A DSP starts once it has its chip's file, and says which.
+        rom[0x7FD6] = 0x03;
+        let mut dsp = load("game.sfc", rom.clone()).unwrap().system;
+        assert!(dsp.missing_firmware().is_some_and(|m| m.contains("dsp1b.rom")));
+        dsp.load_bios("dsp1b.rom", &[0; 0x2000]).unwrap();
+        assert_eq!(dsp.missing_firmware(), None);
         rom[0x7FD6] = 0x45;
         let Err(e) = load("game.sfc", rom) else { panic!("its chip isn't there yet") };
         assert_eq!(e.to_string(), "Super Nintendo special-chip games can't be played yet");

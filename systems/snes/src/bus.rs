@@ -617,6 +617,13 @@ impl Bus {
         {
             return value;
         }
+        if self.cart.dsp.is_some()
+            && let Some(port) = self.cart.dsp_port(addr)
+        {
+            // The chip is asked at this moment of its own time.
+            self.sync_chip();
+            return self.cart.dsp_read(port);
+        }
         match bank {
             0x7E | 0x7F => self.wram[addr as usize & 0x1_FFFF],
             _ if bank & 0x40 == 0 => match a {
@@ -635,6 +642,12 @@ impl Bus {
         let (bank, a) = ((addr >> 16) as u8, addr as u16);
         if self.cart.sa1.is_some() && self.cart.sa1_write(addr, value) {
             return;
+        }
+        if self.cart.dsp.is_some()
+            && let Some(port) = self.cart.dsp_port(addr)
+        {
+            self.sync_chip();
+            return self.cart.dsp_write(port, value);
         }
         match bank {
             0x7E | 0x7F => self.wram[addr as usize & 0x1_FFFF] = value,

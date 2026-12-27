@@ -1,10 +1,12 @@
 //! The cartridge: its ROM, its save memory, and where the board's wiring
 //! puts each in the processor's 24 bits of address. The boards with no
-//! chip of their own, the Super FX's, and the SA-1's.
+//! chip of their own, the Super FX's, the SA-1's, and those with one of
+//! NEC's signal processors.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
 use crate::header::{Chip, Header, Map};
+use crate::necdsp::{Kind, NecDsp};
 use crate::sa1::{Pak, Sa1};
 use crate::superfx::{Memory, SuperFx};
 
@@ -18,6 +20,34 @@ pub struct Cart {
     /// The Super FX, in a cartridge that has one.
     pub fx: Option<Box<SuperFx>>,
     pub sa1: Option<Box<Sa1>>,
+    /// A DSP or one of Seta's chips, and how the board wires it.
+    pub dsp: Option<Box<NecDsp>>,
+    dsp_board: DspBoard,
+}
+
+/// The boards a NEC chip came on, which differ in where the console finds
+/// the chip.
+#[derive(Clone, Copy, PartialEq)]
+enum DspBoard {
+    /// LoROM with no save memory: `$30-$3F:8000-FFFF`.
+    Lo,
+    /// LoROM with save memory and more than 1 MiB of ROM: `$60-$6F:0000-7FFF`.
+    LoRam,
+    /// LoROM with save memory and less ROM: `$20-$3F:8000-FFFF`.
+    LoRamSmall,
+    /// HiROM: `$00-$1F:6000-7FFF`.
+    Hi,
+    /// Seta's: `$60-$67:0000-3FFF`, and the chip's memory at `$68-$6F`.
+    Seta,
+}
+
+/// What of a NEC chip an address reaches.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum DspPort {
+    Data,
+    Status,
+    /// A byte of the chip's memory.
+    Ram(u32),
 }
 
 /// Why a file can't be played.
@@ -36,17 +66,124 @@ impl Cart {
     /// From a game's file, with or without a copier's header.
     pub fn from_bytes(file: &[u8]) -> Result<Self, NotAGame> {
         let header = Header::parse(file).ok_or(NotAGame)?;
-        let rom = file[header.copier..].to_vec();
-        // Save memory starts as a new battery leaves it.
-        let ram = vec![0xFF; header.ram];
+        let mut rom = file[header.copier..].to_vec();
+        // Which NEC chip isn't in the header: the few games that don't
+        // have a DSP-1B are known by name, as bsnes knows them.
+        let kind = match (header.chip, header.title.trim()) {
+            (Some(Chip::Dsp), "PILOTWINGS") => Some(Kind::Dsp1),
+            (Some(Chip::Dsp), "DUNGEON MASTER") => Some(Kind::Dsp2),
+            (Some(Chip::Dsp), "SDｶﾞﾝﾀﾞﾑGX") => Some(Kind::Dsp3),
+            (Some(Chip::Dsp), "PLANETS CHAMP TG3000" | "TOP GEAR 3000") => Some(Kind::Dsp4),
+            (Some(Chip::Dsp), _) => Some(Kind::Dsp1b),
+            (Some(Chip::Seta), "2DAN MORITA SHOUGI") => Some(Kind::St011),
+            (Some(Chip::Seta), _) => Some(Kind::St010),
+            _ => None,
+        };
+        let mut dsp = kind.map(|kind| Box::new(NecDsp::new(kind, crate::bus::Bus::chip_clock(header.is_pal()))));
+        // Some files have the chip's program after the game's.
+        if let (Some(kind), Some(dsp)) = (kind, &mut dsp) {
+            let size = kind.file_size();
+            if rom.len() > size && rom.len() % if kind.large() { 0x1_0000 } else { 0x8000 } == size {
+                let program = rom.split_off(rom.len() - size);
+                dsp.set_program(kind, &program).expect("it is the size asked for");
+            }
+        }
+        let dsp_board = match (kind, header.map) {
+            (Some(kind), _) if kind.large() => DspBoard::Seta,
+            (_, Map::LoRom) if header.ram == 0 => DspBoard::Lo,
+            (_, Map::LoRom) if rom.len() <= 0x10_0000 => DspBoard::LoRamSmall,
+            (_, Map::LoRom) => DspBoard::LoRam,
+            _ => DspBoard::Hi,
+        };
+        // Save memory starts as a new battery leaves it. Seta's chips
+        // keep the save in their own memory.
+        let ram = vec![0xFF; if dsp_board == DspBoard::Seta { 0 } else { header.ram }];
         let fx = (header.chip == Some(Chip::SuperFx)).then(|| Box::new(SuperFx::new(crate::bus::Bus::chip_clock(header.is_pal()), !header.mario_chip())));
         let sa1 = (header.chip == Some(Chip::Sa1)).then(|| Box::new(Sa1::new(header.is_pal())));
-        Ok(Self { header, rom, ram, patched: Vec::new(), fx, sa1 })
+        Ok(Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board })
     }
 
     /// Whether the cartridge's chip, if it has one, is one this core has.
     pub fn playable(&self) -> bool {
-        matches!(self.header.chip, None | Some(Chip::SuperFx | Chip::Sa1))
+        matches!(self.header.chip, None | Some(Chip::SuperFx | Chip::Sa1 | Chip::Dsp | Chip::Seta))
+    }
+
+    /// The chip's program, if the cartridge has a chip that needs one and
+    /// doesn't have it yet: what to ask the player for.
+    pub fn missing_program(&self) -> Option<&'static str> {
+        self.dsp.as_ref().filter(|dsp| !dsp.loaded()).map(|dsp| dsp.kind().wanted())
+    }
+
+    /// Offer the cartridge a chip's file by its name among the core's
+    /// firmware files: whether it took it. A DSP-1 takes the other
+    /// revision's program until its own comes.
+    pub fn set_chip_file(&mut self, file_name: &str, data: &[u8]) -> Result<bool, String> {
+        let (Some(dsp), Some(kind)) = (&mut self.dsp, Kind::from_file_name(file_name)) else { return Ok(false) };
+        let want = dsp.kind();
+        let stand_in = matches!((kind, want), (Kind::Dsp1, Kind::Dsp1b) | (Kind::Dsp1b, Kind::Dsp1)) && !dsp.loaded();
+        if kind != want && !stand_in {
+            return Ok(false);
+        }
+        dsp.set_program(kind, data)?;
+        Ok(true)
+    }
+
+    /// What the battery keeps, if there is one.
+    pub fn battery_save(&self) -> Option<Vec<u8>> {
+        if !self.header.battery {
+            return None;
+        }
+        match &self.dsp {
+            Some(dsp) if self.dsp_board == DspBoard::Seta => Some(dsp.ram_bytes()),
+            _ => (!self.ram.is_empty()).then(|| self.ram.clone()),
+        }
+    }
+
+    pub fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
+        if let Some(dsp) = &mut self.dsp
+            && self.dsp_board == DspBoard::Seta
+        {
+            return dsp.set_ram_bytes(data);
+        }
+        if data.len() != self.ram.len() {
+            return Err(format!("the save is {} bytes and the cartridge keeps {}", data.len(), self.ram.len()));
+        }
+        self.ram.copy_from_slice(data);
+        Ok(())
+    }
+
+    /// What of the NEC chip the console's address reaches, if anything.
+    pub(crate) fn dsp_port(&self, addr: u32) -> Option<DspPort> {
+        let (low, a) = ((addr >> 16) as u8 & 0x7F, addr as u16);
+        let halves = |upper: bool| Some(if upper { DspPort::Status } else { DspPort::Data });
+        match self.dsp_board {
+            DspBoard::Lo if (0x30..=0x3F).contains(&low) && a >= 0x8000 => halves(a >= 0xC000),
+            DspBoard::LoRamSmall if (0x20..=0x3F).contains(&low) && a >= 0x8000 => halves(a >= 0xC000),
+            DspBoard::LoRam if (0x60..=0x6F).contains(&low) && a < 0x8000 => halves(a >= 0x4000),
+            DspBoard::Hi if low <= 0x1F && (0x6000..=0x7FFF).contains(&a) => halves(a >= 0x7000),
+            DspBoard::Seta if (0x60..=0x67).contains(&low) && a < 0x4000 => halves(a & 1 != 0),
+            DspBoard::Seta if (0x68..=0x6F).contains(&low) && a < 0x8000 => Some(DspPort::Ram(a as u32 & 0xFFF)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn dsp_read(&mut self, port: DspPort) -> u8 {
+        let dsp = self.dsp.as_mut().expect("asked only of a cartridge with the chip");
+        match port {
+            DspPort::Data => dsp.read_dr(),
+            DspPort::Status => dsp.read_sr(),
+            DspPort::Ram(at) => dsp.read_ram(at),
+        }
+    }
+
+    pub(crate) fn dsp_write(&mut self, port: DspPort, value: u8) {
+        let dsp = self.dsp.as_mut().expect("asked only of a cartridge with the chip");
+        match port {
+            DspPort::Data => dsp.write_dr(value),
+            // Nothing of the status register is the console's to write.
+            DspPort::Status => {}
+            DspPort::Ram(at) => dsp.write_ram(at, value),
+        }
     }
 
     /// The power coming on, or the reset button, as the chip sees it.
@@ -57,12 +194,15 @@ impl Cart {
         if let Some(sa1) = &mut self.sa1 {
             sa1.power();
         }
+        if let Some(dsp) = &mut self.dsp {
+            dsp.power();
+        }
     }
 
     /// Whether the cartridge has a processor of its own, which runs
     /// beside the console's.
     pub(crate) fn has_processor(&self) -> bool {
-        self.fx.is_some() || self.sa1.is_some()
+        self.fx.is_some() || self.sa1.is_some() || self.dsp.is_some()
     }
 
     /// The console's clock went on: the chip's goes on with it. `mar` is
@@ -73,6 +213,9 @@ impl Cart {
         }
         if let Some(sa1) = &mut self.sa1 {
             sa1.run(clocks, mar, &mut Pak { rom: &self.rom, ram: &mut self.ram });
+        }
+        if let Some(dsp) = &mut self.dsp {
+            dsp.run(clocks);
         }
     }
 
@@ -99,6 +242,9 @@ impl Cart {
         }
         if let Some(sa1) = &mut self.sa1 {
             sa1.set_pal(pal);
+        }
+        if let Some(dsp) = &mut self.dsp {
+            dsp.set_console_rate(crate::bus::Bus::chip_clock(pal));
         }
     }
 
@@ -141,6 +287,9 @@ impl Cart {
         if let Some(sa1) = &self.sa1 {
             sa1.save_state(w);
         }
+        if let Some(dsp) = &self.dsp {
+            dsp.save_state(w);
+        }
     }
 
     pub(crate) fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -149,6 +298,9 @@ impl Cart {
         }
         if let Some(sa1) = &mut self.sa1 {
             sa1.load_state(r)?;
+        }
+        if let Some(dsp) = &mut self.dsp {
+            dsp.load_state(r)?;
         }
         Ok(())
     }
@@ -185,6 +337,23 @@ impl Cart {
         }
         let rom = |at: usize| Some((false, Self::mirror(at, self.rom.len())));
         let low = bank & 0x7F;
+        // The LoROM boards with a NEC chip wire the ROM to the upper half
+        // of fewer banks than others do, and nothing below it.
+        if self.dsp.is_some() && self.header.map == Map::LoRom {
+            let saves = (0x70..=if bank < 0x80 { 0x7D } else { 0x7F }).contains(&low) && !self.ram.is_empty();
+            let reach = match self.dsp_board {
+                DspBoard::Seta => 0x7F,
+                DspBoard::LoRam => 0x3F,
+                _ => 0x1F,
+            };
+            return match self.dsp_board {
+                // The small board's save memory has the whole bank.
+                DspBoard::LoRamSmall if saves => Some((true, ((low as usize - 0x70) << 16 | addr as usize) % self.ram.len())),
+                _ if addr >= 0x8000 && low <= reach && bank != 0x7E && bank != 0x7F => rom((low as usize) << 15 | addr as usize & 0x7FFF),
+                DspBoard::LoRam if saves && addr < 0x8000 => Some((true, ((low as usize - 0x70) << 15 | addr as usize) % self.ram.len())),
+                _ => None,
+            };
+        }
         match self.header.map {
             Map::LoRom => {
                 if addr < 0x8000 {
@@ -255,5 +424,103 @@ mod tests {
         assert_eq!(Cart::mirror(0x30_0000, 0x30_0000), 0x20_0000);
         assert_eq!(Cart::mirror(0x40_0000, 0x30_0000), 0);
         assert_eq!(Cart::mirror(0x12_3456, 0x10_0000), 0x02_3456);
+    }
+
+    /// A game's file with this title, map, kind of cartridge and save
+    /// memory, and `sub` where the header names a chip more closely.
+    fn game(len: usize, title: &[u8], map: u8, kind: u8, ram: u8, sub: u8) -> Vec<u8> {
+        let at = if map & 1 == 0 { 0x7FC0 } else { 0xFFC0 };
+        let mut rom = vec![0u8; len];
+        rom[at..at + 21].fill(b' ');
+        rom[at..at + title.len()].copy_from_slice(title);
+        rom[at - 1] = sub;
+        rom[at + 0x15] = map;
+        rom[at + 0x16] = kind;
+        rom[at + 0x17] = 0x0A;
+        rom[at + 0x18] = ram;
+        rom[at + 0x19] = 0x01;
+        rom[at + 0x3C..at + 0x3E].copy_from_slice(&0x8000u16.to_le_bytes());
+        rom[if at == 0x7FC0 { 0 } else { 0x8000 }] = 0x78;
+        let sum = rom.iter().fold(0u16, |s, &b| s.wrapping_add(b as u16)).wrapping_add(0x1FE);
+        rom[at + 0x1C..at + 0x1E].copy_from_slice(&(!sum).to_le_bytes());
+        rom[at + 0x1E..at + 0x20].copy_from_slice(&sum.to_le_bytes());
+        rom
+    }
+
+    #[test]
+    fn which_nec_chip_goes_by_the_games_name() {
+        let kind = |title: &[u8], kind, sub| Cart::from_bytes(&game(0x8_0000, title, 0x20, kind, 0, sub)).unwrap().dsp.map(|d| d.kind());
+        assert_eq!(kind(b"SUPER MARIO KART", 0x05, 0), Some(Kind::Dsp1b));
+        assert_eq!(kind(b"PILOTWINGS", 0x03, 0), Some(Kind::Dsp1));
+        assert_eq!(kind(b"DUNGEON MASTER", 0x05, 0), Some(Kind::Dsp2));
+        assert_eq!(kind(b"SD\xB6\xDE\xDD\xC0\xDE\xD1GX", 0x05, 0), Some(Kind::Dsp3));
+        assert_eq!(kind(b"TOP GEAR 3000", 0x03, 0), Some(Kind::Dsp4));
+        assert_eq!(kind(b"F1 ROC II", 0xF6, 0x01), Some(Kind::St010));
+        assert_eq!(kind(b"2DAN MORITA SHOUGI", 0xF6, 0x01), Some(Kind::St011));
+        assert_eq!(kind(b"SUPER TEST WORLD", 0x02, 0), None);
+    }
+
+    #[test]
+    fn each_board_puts_the_nec_chip_somewhere_else() {
+        let cart = |len, map, kind, ram, sub| Cart::from_bytes(&game(len, b"A GAME", map, kind, ram, sub)).unwrap();
+        let (data, status) = (Some(DspPort::Data), Some(DspPort::Status));
+        // LoROM with no save memory.
+        let lo = cart(0x8_0000, 0x20, 0x03, 0, 0);
+        assert_eq!((lo.dsp_port(0x30_8000), lo.dsp_port(0xBF_C000), lo.dsp_port(0x20_8000), lo.dsp_port(0x30_6000)), (data, status, None, None));
+        // The ROM is wired to the first 32 banks only.
+        assert_eq!((lo.place(0x1F, 0x8000), lo.place(0x20, 0x8000), lo.place(0x40, 0x0000)), (Some((false, 0x7_8000)), None, None));
+        // With save memory, by how much ROM there is.
+        let small = cart(0x8_0000, 0x20, 0x05, 3, 0);
+        assert_eq!((small.dsp_port(0x20_8000), small.dsp_port(0x3F_FFFF), small.dsp_port(0x60_0000)), (data, status, None));
+        assert_eq!((small.place(0x70, 0x0123), small.place(0x70, 0x8123)), (Some((true, 0x0123)), Some((true, 0x0123))));
+        let large = cart(0x20_0000, 0x20, 0x05, 3, 0);
+        assert_eq!((large.dsp_port(0x60_0000), large.dsp_port(0xEF_4000), large.dsp_port(0x20_8000)), (data, status, None));
+        assert_eq!((large.place(0x70, 0x0123), large.place(0x3F, 0x8000)), (Some((true, 0x0123)), Some((false, 0x1F_8000))));
+        // HiROM.
+        let hi = cart(0x10_0000, 0x21, 0x03, 0, 0);
+        assert_eq!((hi.dsp_port(0x00_6000), hi.dsp_port(0x9F_7000), hi.dsp_port(0x20_6000)), (data, status, None));
+        // Seta's: the registers by the address's last bit, and the
+        // chip's memory beside them.
+        let seta = cart(0x10_0000, 0x30, 0xF6, 0, 0x01);
+        assert_eq!((seta.dsp_port(0x60_0000), seta.dsp_port(0xE7_0001), seta.dsp_port(0x68_1021)), (data, status, Some(DspPort::Ram(0x021))));
+        assert_eq!(seta.dsp_port(0x60_4000), None);
+    }
+
+    #[test]
+    fn a_chips_file_is_taken_by_the_game_it_is_for() {
+        let file = vec![0u8; 0x2000];
+        let mut kart = Cart::from_bytes(&game(0x8_0000, b"SUPER MARIO KART", 0x20, 0x05, 1, 0)).unwrap();
+        assert!(kart.missing_program().unwrap().contains("dsp1b.rom"));
+        assert_eq!(kart.set_chip_file("dsp2.rom", &file), Ok(false));
+        assert_eq!(kart.set_chip_file("st010.rom", &vec![0; 0xD000]), Ok(false));
+        // The other revision's will do, until its own comes.
+        assert_eq!(kart.set_chip_file("dsp1.rom", &file), Ok(true));
+        assert_eq!(kart.missing_program(), None);
+        assert_eq!(kart.set_chip_file("dsp1b.rom", &file), Ok(true));
+        assert_eq!(kart.set_chip_file("dsp1.rom", &file), Ok(false));
+        assert!(kart.set_chip_file("dsp1b.rom", &file[..0x1000]).is_err());
+        // A game with no such chip wants none of them.
+        let mut plain = Cart::from_bytes(&game(0x8_0000, b"A GAME", 0x20, 0x02, 1, 0)).unwrap();
+        assert_eq!((plain.missing_program(), plain.set_chip_file("dsp1.rom", &file)), (None, Ok(false)));
+    }
+
+    #[test]
+    fn a_program_after_the_game_is_the_chips() {
+        let mut file = game(0x8_0000, b"A GAME", 0x20, 0x03, 0, 0);
+        file.extend_from_slice(&[0x12; 0x2000]);
+        let cart = Cart::from_bytes(&file).unwrap();
+        assert_eq!((cart.rom.len(), cart.missing_program()), (0x8_0000, None));
+    }
+
+    #[test]
+    fn a_seta_game_saves_the_chips_memory() {
+        let mut cart = Cart::from_bytes(&game(0x10_0000, b"F1 ROC II", 0x30, 0xF6, 0, 0x01)).unwrap();
+        cart.dsp_write(DspPort::Ram(0x021), 0x5A);
+        let save = cart.battery_save().unwrap();
+        assert_eq!((save.len(), save[0x021]), (0x1000, 0x5A));
+        let mut other = Cart::from_bytes(&game(0x10_0000, b"F1 ROC II", 0x30, 0xF6, 0, 0x01)).unwrap();
+        other.load_battery_save(&save).unwrap();
+        assert_eq!(other.dsp_read(DspPort::Ram(0x021)), 0x5A);
+        assert!(other.load_battery_save(&save[..0x800]).is_err());
     }
 }

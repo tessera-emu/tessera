@@ -1,17 +1,18 @@
 # Super Nintendo
 
 The Super Nintendo and Super Famicom, Phase 6's fourth system. Games with no
-chip in the cartridge play in the app, save and have sound, and so do the
-Super FX's and the SA-1's games; the other cartridge chips are still to
-come, and the core follows [the plan](plan.md).
+chip in the cartridge play in the app, save and have sound. The core also
+runs the games with a Super FX, an SA-1, a DSP or one of Seta's two NEC
+chips; the other cartridge chips are still to come, and the core follows
+[the plan](plan.md).
 
 | | |
 |---|---|
-| **Status** | The core runs the games with no chip and those with a Super FX or an SA-1: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, but not yet a game with a chip; a game with any other chip says it can't be played yet |
+| **Status** | The core runs the games with no chip and those with a Super FX, an SA-1, a DSP-1 to DSP-4, an ST010 or an ST011: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, but not yet a game with a chip; a game with any other chip says it can't be played yet |
 | **Code** | `systems/snes`; the processors are `crates/cpu/src/wdc65816.rs` and `spc700.rs` |
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |
-| **Firmware** | None for most games. A game with a DSP, Seta or CX4 chip will need the chip's file: `dsp1.rom` to `dsp4.rom`, `dsp1b.rom`, `st010.rom`, `st011.rom`, `st018.rom`, `cx4.rom` |
+| **Firmware** | None for most games. A game with a DSP or one of Seta's NEC chips needs the chip's program, which the game's file doesn't hold: `dsp1.rom`, `dsp1b.rom`, `dsp2.rom`, `dsp3.rom`, `dsp4.rom`, `st010.rom` or `st011.rom` (also found as `SNES_dsp1.rom` and so on), each the chip's program and data in one file. A DSP-1 game takes either of `dsp1.rom` and `dsp1b.rom`. A file with the program after the game needs nothing more. `st018.rom` and `cx4.rom` are for chips still to come |
 | **Players** | Two; five with the multitap, in the plan |
 
 ## What works
@@ -35,6 +36,10 @@ come, and the core follows [the plan](plan.md).
 - The Super FX (both kinds, and the first on the console's clock as the
   Mario Chip was) and the SA-1, each a processor of its own beside the
   console's, kept in step with it tick for tick as bsnes keeps them.
+- The NEC signal processors: DSP-1, DSP-1B, DSP-2, DSP-3, DSP-4, ST010
+  and ST011, each running its own program from the player's file at its
+  own crystal's rate. Which of them a game has isn't in its header: the
+  few that aren't a DSP-1B are known by name, as bsnes knows them.
 - Saves: battery-backed memory, kept and given back as other emulators'
   `.srm`: [saves](saves.md).
 - Settings: the region (by the game's header, or NTSC or PAL chosen), and
@@ -58,18 +63,20 @@ example:
 | Made for 50 Hz | 128 |
 | Copier header | 98 |
 
-The header doesn't say which DSP or which Seta chip a game has, and a
-copier's program can have nonsense where the chip is named: both are for
-step 6 of the plan.
+The header doesn't say which DSP or which Seta chip a game has: the core
+goes by the game's name. A copier's program can have nonsense where the
+chip is named.
 
 ## Gaps
 
 - The app has had one game played in it, on a handheld; nothing on a
   desktop yet.
-- Games with a chip other than the Super FX and the SA-1 (the DSPs, the
-  Seta chips, CX4, S-DD1, SPC7110, OBC1 and the clocks): step 6. The
-  loader turns them away by name.
-- No Super FX or SA-1 game has been played in the app yet.
+- Games with a CX4, an S-DD1, an SPC7110, an OBC1, an ST018 or a clock:
+  step 6. The loader turns them away by name.
+- No game with a chip has been played in the app yet, and so the app
+  finding a chip's file, and saying which is missing, is untried.
+- No game with a DSP-3 or an ST011 has been run: the library checked has
+  neither.
 - The multitap, the mouse and the light guns: step 7.
 - What still differs from bsnes is listed in
   [compatibility](compatibility.md#what-still-differs).

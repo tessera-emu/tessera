@@ -16,6 +16,7 @@ mod dsp;
 mod header;
 mod ppu;
 pub mod retroarch;
+pub mod necdsp;
 pub mod sa1;
 pub mod superfx;
 pub use bus::Bus;
@@ -61,41 +62,36 @@ pub const INFO: SystemInfo = SystemInfo {
 /// its file, and no other game needs any. Each is the chip's program and
 /// data in one file, as most collections have them.
 pub const BIOS: &[BiosFile] = &[
-    chip(
-        "dsp1.rom",
+    chip("dsp1.rom", &["SNES_dsp1.rom"],
         "DSP-1 chip (Super Mario Kart, Pilotwings)",
         0x2000,
     ),
-    chip(
-        "dsp1b.rom",
+    chip("dsp1b.rom", &["SNES_dsp1b.rom"],
         "DSP-1B chip (later copies of the same games)",
         0x2000,
     ),
-    chip("dsp2.rom", "DSP-2 chip (Dungeon Master)", 0x2000),
-    chip("dsp3.rom", "DSP-3 chip (SD Gundam GX)", 0x2000),
-    chip("dsp4.rom", "DSP-4 chip (Top Gear 3000)", 0x2000),
-    chip("st010.rom", "ST010 chip (F1 ROC II)", 0xD000),
-    chip(
-        "st011.rom",
+    chip("dsp2.rom", &["SNES_dsp2.rom"], "DSP-2 chip (Dungeon Master)", 0x2000),
+    chip("dsp3.rom", &["SNES_dsp3.rom"], "DSP-3 chip (SD Gundam GX)", 0x2000),
+    chip("dsp4.rom", &["SNES_dsp4.rom"], "DSP-4 chip (Top Gear 3000)", 0x2000),
+    chip("st010.rom", &["SNES_st010.rom"], "ST010 chip (F1 ROC II)", 0xD000),
+    chip("st011.rom", &["SNES_st011.rom"],
         "ST011 chip (Hayazashi Nidan Morita Shougi)",
         0xD000,
     ),
-    chip(
-        "st018.rom",
+    chip("st018.rom", &["SNES_st018.rom"],
         "ST018 chip (Hayazashi Nidan Morita Shougi 2)",
         0x2_8000,
     ),
-    chip(
-        "cx4.rom",
+    chip("cx4.rom", &["SNES_cx4.rom"],
         "CX4 chip's table (Mega Man X2, Mega Man X3)",
         0xC00,
     ),
 ];
 
-const fn chip(file_name: &'static str, description: &'static str, size: usize) -> BiosFile {
+const fn chip(file_name: &'static str, alt_names: &'static [&'static str], description: &'static str, size: usize) -> BiosFile {
     BiosFile {
         file_name,
-        alt_names: &[],
+        alt_names,
         description,
         size,
         required: false,
@@ -308,17 +304,31 @@ impl System for Snes {
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
-        let cart = &self.bus.cart;
-        (cart.header.battery && !cart.ram.is_empty()).then(|| cart.ram.clone())
+        self.bus.cart.battery_save()
     }
 
     fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
-        let ram = &mut self.bus.cart.ram;
-        if data.len() != ram.len() {
-            return Err(format!("the save is {} bytes and the cartridge keeps {}", data.len(), ram.len()));
+        self.bus.cart.load_battery_save(data)
+    }
+
+    fn bios_files(&self) -> &'static [BiosFile] {
+        BIOS
+    }
+
+    fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
+        if BIOS.iter().all(|b| b.file_name != file_name) {
+            return Err(format!("{file_name} isn't a chip's file for the Super Nintendo"));
         }
-        ram.copy_from_slice(data);
+        // The game starts again with its chip in place. A game with
+        // another chip, or none, has no use for the file.
+        if self.bus.cart.set_chip_file(file_name, data)? {
+            self.reset();
+        }
         Ok(())
+    }
+
+    fn missing_firmware(&self) -> Option<&'static str> {
+        self.bus.cart.missing_program()
     }
 
     fn memory_regions(&self) -> Vec<MemoryRegion> {

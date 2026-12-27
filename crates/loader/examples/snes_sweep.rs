@@ -2,7 +2,7 @@
 //! for looking over a library's worth at once.
 //!
 //!     cargo run --release -p tessera-loader --example snes_sweep -- <folder>
-//!         [--out folder] [--frames 1500] [--only text]
+//!         [--out folder] [--frames 1500] [--only text] [--bios folder]
 //!
 //! Each game is opened as the app opens it, and runs `frames` frames with
 //! Start, A and B pressed in turn, then 300 more twice over from a save
@@ -15,7 +15,9 @@
 //! sample of its sound and its last picture. Two builds that give the
 //! same fingerprints ran the games the same. A game the loader turns away
 //! (one with a chip not yet written) has its reason for a line. `--out`
-//! saves each game's last picture there.
+//! saves each game's last picture there. `--bios` is a folder with the
+//! chips' files, each under its own name or one of its other names; a
+//! game whose chip has no file there says what it is missing.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,11 +40,23 @@ fn input(frame: u32) -> InputState {
     input
 }
 
-fn run(name: &str, rom: Vec<u8>, frames: u32, png: Option<&std::path::Path>) -> String {
+fn run(name: &str, rom: Vec<u8>, frames: u32, png: Option<&std::path::Path>, bios: Option<&std::path::Path>) -> String {
     let mut system: Box<dyn System> = match tessera_loader::load(name, rom) {
         Ok(loaded) => loaded.system,
         Err(e) => return format!("not loaded: {e}"),
     };
+    // The chips' files, as the app would find them.
+    if let (Some(bios), true) = (bios, system.missing_firmware().is_some()) {
+        for file in system.bios_files() {
+            let found = std::iter::once(&file.file_name).chain(file.alt_names).find_map(|n| std::fs::read(bios.join(n)).ok());
+            if let Some(data) = found {
+                let _ = system.load_bios(file.file_name, &data);
+            }
+        }
+    }
+    if let Some(missing) = system.missing_firmware() {
+        return format!("not started: it needs {missing}");
+    }
     let fresh = system.battery_save();
     let start = Instant::now();
     let (mut sound, mut heard, mut peak) = (Vec::new(), hash(&[]), 0f32);
@@ -107,16 +121,17 @@ fn run(name: &str, rom: Vec<u8>, frames: u32, png: Option<&std::path::Path>) -> 
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let (mut folder, mut out, mut frames, mut only) = (None, None, 1500, None);
+    let (mut folder, mut out, mut frames, mut only, mut bios) = (None, None, 1500, None, None);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--out" => out = args.next().map(std::path::PathBuf::from),
             "--frames" => frames = args.next().ok_or("--frames needs a number")?.parse()?,
             "--only" => only = args.next(),
+            "--bios" => bios = args.next().map(std::path::PathBuf::from),
             _ => folder = Some(arg),
         }
     }
-    let folder = folder.ok_or("usage: snes_sweep <folder> [--out folder] [--frames n] [--only text]")?;
+    let folder = folder.ok_or("usage: snes_sweep <folder> [--out folder] [--frames n] [--only text] [--bios folder]")?;
     let mut games: Vec<_> = std::fs::read_dir(folder)?
         .filter_map(|e| Some(e.ok()?.path()))
         .filter(|p| p.extension().is_some_and(|e| ["sfc", "smc", "swc", "fig"].iter().any(|x| e.eq_ignore_ascii_case(x))))
@@ -139,7 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let png = out.as_ref().map(|o| o.join(format!("{name}.png")));
                     let line = match std::fs::read(path) {
                         // A game that stops the core mustn't stop the sweep.
-                        Ok(rom) => std::panic::catch_unwind(|| run(&file, rom, frames, png.as_deref())).unwrap_or_else(|_| "PANIC".to_string()),
+                        Ok(rom) => std::panic::catch_unwind(|| run(&file, rom, frames, png.as_deref(), bios.as_deref())).unwrap_or_else(|_| "PANIC".to_string()),
                         Err(e) => format!("unreadable: {e}"),
                     };
                     let _held = print.lock();

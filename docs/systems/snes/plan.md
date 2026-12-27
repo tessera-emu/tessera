@@ -284,9 +284,19 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   the Super FX games take 4.1 to 5.9 ms a frame (*Doom* the most) and
   the SA-1 games 5.3 to 6.9 ms (*Kirby Super Star* the most), where a
   game with no chip takes 2.4. Both are over the 5 ms budget before a
-  handheld, which is slower, has been measured
+  handheld, which is slower, has been measured. A DSP-1 game takes 3.9
+  ms (*Super Mario Kart*) and the ST010's 4.8 (*F1 ROC II*)
 - [ ] A Super FX game and an SA-1 game played in the app on a handheld
-- [ ] The DSP family and the Seta chips, from their files
+- [x] The DSP family and Seta's two NEC chips, from their files
+  (2026-12-26): the µPD7725 and the µPD96050 as one processor
+  (`systems/snes/src/necdsp.rs`), on the five boards they came on. Of
+  eleven games set against bsnes on every one of 1,500 frames, once left
+  alone and once with the buttons, nine show its picture throughout;
+  *Dungeon Master* differs on one frame with the buttons, and *F1 ROC
+  II* in one column of pixels on seven lines through its demonstration
+  race, which is the console's timing and not the chip's (the picture is
+  the same at any speed of the chip). No DSP-3 or ST011 game was at hand
+- [ ] ST018, which is an ARM
 - [ ] S-DD1, SPC7110, CX4, OBC1, and the clocks
 - [ ] The sweep again, over the games with a chip
 
