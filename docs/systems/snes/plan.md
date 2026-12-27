@@ -1,7 +1,7 @@
 # Super Nintendo plan
 
 Agreed 2026-12-25. Steps 0 to 5 are done but for the items left open in
-them: games with no chip play in the app. The cartridges' chips are step 6.
+them: games play in the app, with a chip or without. The cartridges' chips are step 6.
 
 **Goal:** a Super Nintendo and Super Famicom core that is accurate first: it
 passes the test suites the best emulators are measured by, plays the whole
@@ -286,7 +286,9 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   game with no chip takes 2.4. Both are over the 5 ms budget before a
   handheld, which is slower, has been measured. A DSP-1 game takes 3.9
   ms (*Super Mario Kart*) and the ST010's 4.8 (*F1 ROC II*)
-- [ ] A Super FX game and an SA-1 game played in the app on a handheld
+- [x] A Super FX game and an SA-1 game played in the app on a handheld
+  (2026-12-27), with a game for each of the other chips: all started and
+  sounded right. How long a frame takes there is still to measure
 - [x] The DSP family and Seta's two NEC chips, from their files
   (2026-12-26): the µPD7725 and the µPD96050 as one processor
   (`systems/snes/src/necdsp.rs`), on the five boards they came on. Of

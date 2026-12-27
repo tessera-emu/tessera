@@ -4,8 +4,8 @@ Games checked against the Super Nintendo core, on 2026-12-26: the 1,596
 files of one library, each started without the app, and 359 of them set
 against bsnes, and eight games from a second library for the chips the
 first lacked. Every chip a cartridge was sold with is played; the Super
-Game Boy and the Satellaview aren't. One game has been played in the
-app, and none with a chip.
+Game Boy and the Satellaview aren't. A game with each chip has been
+played in the app, on a handheld.
 
 **How they were checked.** Each file ran for 1,500 frames (25 seconds)
 without the app, with Start, A and B pressed in turn, then 300 more twice
@@ -133,8 +133,12 @@ The test ROMs were compared the same way: of 130 that draw a picture,
 below.
 
 **What that doesn't show:** a problem later in a game, or one only a
-player would notice. No game has been played through, and only one
-has been played in the app, briefly, on a handheld. A picture the same as bsnes's is right only where bsnes is.
+player would notice. No game has been played through. In the app, on a
+handheld, one game with no chip and one with each chip have been played
+briefly: the chips' files were found in the BIOS folder, the games
+looked and sounded right to the player, the two shogi games and *SD
+Gundam GX* among them, and *Tengai Makyou Zero*'s check of its save
+memory and clock passed across two restarts. A picture the same as bsnes's is right only where bsnes is.
 If you find a problem, please open an issue with the game and where it
 happens.
 

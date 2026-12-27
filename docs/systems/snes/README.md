@@ -1,14 +1,14 @@
 # Super Nintendo
 
 The Super Nintendo and Super Famicom, Phase 6's fourth system. Games with no
-chip in the cartridge play in the app, save and have sound. The core also
-runs the games with a Super FX, an SA-1, a DSP or one of Seta's two NEC
-chips; the other cartridge chips are still to come, and the core follows
+chip in the cartridge play in the app, save and have sound, and so do
+those with any chip a cartridge was sold with, given the chip's file
+where it has one. The core follows
 [the plan](plan.md).
 
 | | |
 |---|---|
-| **Status** | The core runs the games with no chip and those with any chip a cartridge was sold with: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, but not yet a game with a chip; the Super Game Boy and the Satellaview say they can't be played yet |
+| **Status** | The core runs the games with no chip and those with any chip a cartridge was sold with: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, and a game with each chip played there on 2026-12-27; the Super Game Boy and the Satellaview say they can't be played yet |
 | **Code** | `systems/snes`; the processors are `crates/cpu/src/wdc65816.rs` and `spc700.rs` |
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |
@@ -69,14 +69,16 @@ chip is named.
 
 ## Gaps
 
-- The app has had one game played in it, on a handheld; nothing on a
+- The app has had games played in it on a handheld only; nothing on a
   desktop yet.
 - One game each has been run with an S-RTC, a DSP-3, an ST011 and an
   ST018, and three with an SPC7110:
   [compatibility](compatibility.md#the-chips-that-library-lacked). The
   ST011 and ST018 games aren't the same as bsnes on every frame.
-- No game with a chip has been played in the app yet, and so the app
-  finding a chip's file, and saying which is missing, is untried.
+- A game with each chip was played in the app on a handheld on
+  2026-12-27, briefly, and looked and sounded right to the player. Their
+  speed there wasn't measured, and the app saying which chip's file is
+  missing is untried.
 - The multitap, the mouse and the light guns: step 7.
 - What still differs from bsnes is listed in
   [compatibility](compatibility.md#what-still-differs).
