@@ -106,6 +106,15 @@ pub struct Bus {
     nmi_line: bool,
     nmi_hold: bool,
     nmi_transition: bool,
+    /// Up from a write to `$4200` until the next cycle: the processor's
+    /// look at its interrupts, which comes before a cycle, finds nothing
+    /// through it. So a 16-bit store there, whose last cycle is the write
+    /// to `$4201`, is followed by one more instruction before an NMI it
+    /// switched on (bsnes's `irqLock`). *Chou Aniki: Bakuretsu Rantou
+    /// Hen* stores its own copy of the register in that instruction, and
+    /// its NMI routine switches NMI off for good from a stale copy.
+    /// Never up between two instructions' looks, so not in a save state.
+    irq_lock: bool,
     irq_h: bool,
     irq_v: bool,
     irq_valid: bool,
@@ -224,6 +233,7 @@ impl Bus {
             nmi_line: false,
             nmi_hold: false,
             nmi_transition: false,
+            irq_lock: false,
             irq_h: false,
             irq_v: false,
             irq_valid: false,
@@ -822,6 +832,7 @@ impl Bus {
             }
             0x4200 => {
                 self.disturb();
+                self.irq_lock = true;
                 self.auto_joy = value & 0x01 != 0;
                 if self.auto_step == 0 {
                     // The automatic read's latch is up: it follows this.
@@ -1254,6 +1265,7 @@ impl wdc65816::Bus for Bus {
         self.mar = addr;
         self.step(self.cycle - 4);
         self.sync_chip();
+        self.irq_lock = false;
         let value = self.load(addr);
         // The processor's own registers don't drive the bus.
         if addr & 0x40_FC00 != 0x4000 {
@@ -1272,6 +1284,7 @@ impl wdc65816::Bus for Bus {
         self.step(self.cycle);
         self.sync_chip();
         self.mdr = value;
+        self.irq_lock = false;
         self.store(addr, value);
     }
 
@@ -1279,15 +1292,16 @@ impl wdc65816::Bus for Bus {
         self.cycle = 6;
         self.dma_edge();
         self.step(6);
+        self.irq_lock = false;
         self.alu();
     }
 
     fn nmi(&mut self) -> bool {
-        std::mem::take(&mut self.nmi_transition)
+        !self.irq_lock && std::mem::take(&mut self.nmi_transition)
     }
 
     fn irq(&mut self) -> bool {
-        self.irq_transition || self.cart.irq()
+        !self.irq_lock && (self.irq_transition || self.cart.irq())
     }
 }
 

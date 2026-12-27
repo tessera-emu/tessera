@@ -4,7 +4,8 @@
 //!     cargo run --release -p tessera-loader --example snes_sweep -- <folder>
 //!         [--out folder] [--frames 1500] [--only text] [--bios folder]
 //!
-//! Each game is opened as the app opens it, and runs `frames` frames with
+//! Games may be in `.zip` or `.7z` files. Each is opened as the app
+//! opens it, and runs `frames` frames with
 //! Start, A and B pressed in turn, then 300 more twice over from a save
 //! state: the two runs must show the same picture and make the same
 //! sound. A line per game goes to standard output, its fields split by
@@ -134,7 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = folder.ok_or("usage: snes_sweep <folder> [--out folder] [--frames n] [--only text] [--bios folder]")?;
     let mut games: Vec<_> = std::fs::read_dir(folder)?
         .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| p.extension().is_some_and(|e| ["sfc", "smc", "swc", "fig"].iter().any(|x| e.eq_ignore_ascii_case(x))))
+        .filter(|p| p.extension().is_some_and(|e| ["sfc", "smc", "swc", "fig", "zip", "7z"].iter().any(|x| e.eq_ignore_ascii_case(x))))
         .filter(|p| only.as_ref().is_none_or(|o| p.to_string_lossy().contains(o.as_str())))
         .collect();
     games.sort();

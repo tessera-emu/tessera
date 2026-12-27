@@ -32,6 +32,9 @@ pub struct Cart {
     /// A DSP or one of Seta's chips, and how the board wires it.
     pub dsp: Option<Box<NecDsp>>,
     dsp_board: DspBoard,
+    /// A LoROM board with a slot for a Satellaview memory pack, which
+    /// wires its ROM another way.
+    slotted: bool,
     pub obc1: Option<Obc1>,
     pub sdd1: Option<Box<Sdd1>>,
     pub cx4: Option<Box<Cx4>>,
@@ -149,7 +152,9 @@ impl Cart {
         let fx = (header.chip == Some(Chip::SuperFx)).then(|| Box::new(SuperFx::new(crate::bus::Bus::chip_clock(header.is_pal()), !header.mario_chip())));
         let sa1 = (header.chip == Some(Chip::Sa1)).then(|| Box::new(Sa1::new(header.is_pal())));
         let hooked = obc1.is_some() || sdd1.is_some() || cx4.is_some() || srtc.is_some() || spc7110.is_some() || st018.is_some();
-        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, obc1, sdd1, cx4, srtc, spc7110, st018, hooked, time: None };
+        // Their codes say so: `Z`, two letters, `J`.
+        let slotted = header.map == Map::LoRom && header.chip.is_none() && matches!(header.code.as_bytes(), [b'Z', _, _, b'J']);
+        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, slotted, obc1, sdd1, cx4, srtc, spc7110, st018, hooked, time: None };
         if let Some(obc1) = &mut cart.obc1 {
             obc1.power(&cart.ram);
         }
@@ -684,6 +689,18 @@ impl Cart {
                         return None;
                     }
                 }
+                if self.slotted {
+                    // A megabyte to each 32 banks: the first, the second,
+                    // the third, and the second again. The banks above
+                    // are the memory pack's, and no pack is in.
+                    let base = match bank {
+                        0x00..=0x1F => 0x00_0000,
+                        0x80..=0x9F => 0x20_0000,
+                        0x20..=0x3F | 0xA0..=0xBF => 0x10_0000,
+                        _ => return None,
+                    };
+                    return rom(base | (low as usize & 0x1F) << 15 | addr as usize & 0x7FFF);
+                }
                 rom((low as usize) << 15 | addr as usize & 0x7FFF)
             }
             Map::HiRom | Map::ExHiRom => {
@@ -765,6 +782,28 @@ mod tests {
         rom[at + 0x1C..at + 0x1E].copy_from_slice(&(!sum).to_le_bytes());
         rom[at + 0x1E..at + 0x20].copy_from_slice(&sum.to_le_bytes());
         rom
+    }
+
+    #[test]
+    fn a_cartridge_with_a_slot_has_its_third_megabyte_in_the_upper_banks() {
+        // Derby Stallion 96's header: a later one, with the code `ZDBJ`.
+        let mut file = game(0x30_0000, b"DERBY STALLION 96", 0x30, 0x02, 5, 0);
+        file[0x7FDA] = 0x33;
+        file[0x7FB2..0x7FB6].copy_from_slice(b"ZDBJ");
+        let cart = Cart::from_bytes(&file).unwrap();
+        assert!(cart.slotted);
+        let rom = |bank, addr| cart.place(bank, addr).map(|(_, at)| at);
+        assert_eq!((rom(0x00, 0x8000), rom(0x1F, 0xFFFF)), (Some(0), Some(0x0F_FFFF)));
+        assert_eq!((rom(0x20, 0x8000), rom(0xA0, 0x8000)), (Some(0x10_0000), Some(0x10_0000)));
+        assert_eq!((rom(0x80, 0x8000), rom(0x9F, 0xFFFF)), (Some(0x20_0000), Some(0x2F_FFFF)));
+        // The memory pack's banks, with no pack in; the save memory.
+        assert_eq!((rom(0xC0, 0x8000), rom(0x40, 0x8000)), (None, None));
+        assert_eq!(cart.place(0x70, 0x0000), Some((true, 0)));
+
+        // The same file with a plain code is wired the plain way.
+        file[0x7FB2..0x7FB6].copy_from_slice(b"ADBJ");
+        let cart = Cart::from_bytes(&file).unwrap();
+        assert_eq!(cart.place(0x80, 0x8000), Some((false, 0)));
     }
 
     #[test]

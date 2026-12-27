@@ -517,6 +517,27 @@ mod tests {
     }
 
     #[test]
+    fn an_nmi_switched_on_waits_out_the_cycle_after() {
+        use tessera_cpu::wdc65816::Bus as _;
+        let mut snes = game(0);
+        // Into the vertical blank with NMI off, and its flag unread.
+        snes.run_frame(&InputState::default());
+        while snes.bus.read(0x4212) & 0x80 == 0 {
+            snes.bus.idle();
+        }
+        for _ in 0..400 {
+            snes.bus.idle();
+        }
+        // Switched on, NMI is asked for at once, but the processor's
+        // look before the next cycle doesn't find it.
+        snes.bus.write(0x4200, 0x80);
+        assert!(!snes.bus.nmi());
+        snes.bus.idle();
+        assert!(snes.bus.nmi());
+        assert!(!snes.bus.nmi(), "once");
+    }
+
+    #[test]
     fn a_multitap_gives_five_players() {
         use tessera_cpu::wdc65816::Bus as _;
         let mut snes = game(0);

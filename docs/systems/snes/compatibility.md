@@ -5,7 +5,9 @@ files of one library, each started without the app, and 359 of them set
 against bsnes, and eight games from a second library for the chips the
 first lacked. Every chip a cartridge was sold with is played; the Super
 Game Boy and the Satellaview aren't. A game with each chip has been
-played in the app, on a handheld.
+played in the app, on a handheld. On 2026-12-27 a
+[larger library](#a-second-larger-library) of 2,675 files was run on a
+desktop and a handheld.
 
 **How they were checked.** Each file ran for 1,500 frames (25 seconds)
 without the app, with Start, A and B pressed in turn, then 300 more twice
@@ -141,6 +143,56 @@ Gundam GX* among them, and *Tengai Makyou Zero*'s check of its save
 memory and clock passed across two restarts. A picture the same as bsnes's is right only where bsnes is.
 If you find a problem, please open an issue with the game and where it
 happens.
+
+## A second, larger library
+
+On 2026-12-27 the same check was run over another library, on a desktop
+and on a handheld: one copy of every game sold, in `.7z` files, with
+folders of hacks, homebrew, prototypes, translations and Sufami Turbo
+games. Each file ran 1,500 frames with the buttons and its sound, then
+300 more twice over from a save state, the chips' files in place.
+
+| | Files |
+|---|--:|
+| In the library | 2,675 |
+| Turned away: the header names a chip this core doesn't know | 17 |
+| Turned away: no Super Nintendo header | 12 |
+| Ran | 2,646 |
+| Stopped with an error | 0 |
+| Save state played on to a different picture, sound or memory | 0 |
+| Ended on a blank, still picture | 53 |
+| Made no sound in that time | 331 |
+| Wrote a save, of the 1,044 with a battery | 736 |
+
+All 1,781 files in the main folder ran, every game with a chip among
+them. The 17 turned away for a chip are hacks, demos and one prototype
+with nonsense where the chip is named, as before; the 12 with no header
+are the Sufami Turbo's games, which need its cartridge.
+
+**The handheld and the desktop do the same.** Each file's save state,
+every sample of its sound and its last picture are folded into one
+number, and the handheld (ARM) and the desktop (x86) gave the same
+number for all 2,675 files.
+
+**Seven in the main folder ended blank.** *Genghis Khan II*, *Last Bible
+III* and *Street Sports: Street Hockey '95* were at a dark moment: each
+draws bsnes's picture on every one of 1,800 frames. Not looked into: the
+two competition cartridges (*Nintendo Campus Challenge 1992*,
+*PowerFest 94*), whose boards hold several games, a timer and switches;
+an unlicensed eleven-game collection; and the Super Famicom Box's own
+program, which is the hotel cabinet's and not a cartridge's.
+
+**Four games it found faults in,** each now the same as bsnes on every
+one of 1,800 frames:
+
+| Game | What was wrong |
+|---|---|
+| *Derby Stallion 96*, *Sound Novel Tsukuru* | A blank screen. Cartridges with a slot for a Satellaview memory pack wire their third megabyte of ROM to the upper banks, and these were wired as plain ones. *RPG Tsukuru 2* is such a cartridge too, and played before only because it is smaller |
+| *Chou Aniki: Bakuretsu Rantou Hen* | A blank screen. It switches NMI on in the vertical blank with a 16-bit store, and writes its own note of the register in the next instruction. NMI came between the two, and the game's NMI routine switched it off for good from the stale note. On the console, as in bsnes, the processor's look at its interrupts finds nothing in the cycle after a write to `$4200` |
+| *Desert Strike: Return to the Gulf* | 359 of 1,800 frames differed from bsnes, by the same rule |
+
+The other games that [still differ](#what-still-differs) from bsnes are
+as they were with that rule in.
 
 ## The controllers
 

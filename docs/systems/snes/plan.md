@@ -370,7 +370,13 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
 
 ### 8. Compatibility
 
-- [ ] The whole library, with sound, on desktop and a handheld
+- [x] The whole library, with sound, on desktop and a handheld
+  (2026-12-27): 2,675 files, none stopped, every save state played on
+  the same, and the handheld and the desktop alike to the last sample
+  and pixel. It found a blank screen in three games and 359 wrong frames
+  in a fourth, all four now the same as bsnes
+  ([the page](compatibility.md#a-second-larger-library))
+- [ ] The two competition cartridges' boards
 - [ ] The games list, the test ROMs' page and the player's page
 
 **Done when:** the pages are written and the roadmap says playable.
