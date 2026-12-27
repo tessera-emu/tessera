@@ -13,8 +13,9 @@ A cartridge with a clock (*Daikaijuu Monogatari II*'s S-RTC, *Tengai
 Makyou Zero*'s beside its SPC7110) has 16 bytes more after the memory:
 eight of the clock's registers, as bsnes keeps them, and the time of
 saving in seconds since 1970, low byte first. When the save is loaded
-the clock is put forward by the time since. A save without those bytes
-is taken too, and the clock left as it was.
+the clock is put forward by the time since, unless the game had stopped
+or paused it, as *Tengai Makyou Zero*'s check of its battery does. A
+save without those bytes is taken too, and the clock left as it was.
 
 ## RetroArch's cores
 
@@ -31,6 +32,6 @@ bytes by their own accounts, and haven't been tried.
 
 **What doesn't carry over:** a clock's time to and from Snes9x and
 Mesen-S, whose clock files are in forms of their own: the memory goes
-across and the game asks for the time again. No game with a clock has
-been run, here or there, so the clock's bytes are untried against
-bsnes's.
+across and the game asks for the time again. *Tengai Makyou Zero*'s
+clock has been kept and loaded here, and its own check passes; the
+bytes haven't been given to bsnes or taken from it.

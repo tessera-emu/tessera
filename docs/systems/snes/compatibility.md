@@ -2,9 +2,10 @@
 
 Games checked against the Super Nintendo core, on 2026-12-26: the 1,596
 files of one library, each started without the app, and 359 of them set
-against bsnes. Of the chips in cartridges, the Super FX, the SA-1, the
-DSPs and Seta's ST010 and ST011 are played and the others aren't yet.
-One game has been played in the app, and none with a chip.
+against bsnes, and eight games from a second library for the chips the
+first lacked. Every chip a cartridge was sold with is played; the Super
+Game Boy and the Satellaview aren't. One game has been played in the
+app, and none with a chip.
 
 **How they were checked.** Each file ran for 1,500 frames (25 seconds)
 without the app, with Start, A and B pressed in turn, then 300 more twice
@@ -25,11 +26,11 @@ with a DSP, a Seta chip or a CX4 having its chip's file.
 
 None of the 34 turned away is a game with a chip: they are copiers'
 programs, demos and hacks with nonsense where the chip is named, the
-Super Game Boy and the Satellaview's BIOS. The library has no game with
-an SPC7110, an ST018 or a clock, so those chips have run no game: five
-files whose headers name one by mistake start, and that is all. *Stunt
-Race FX* writes its save now: its header's way of saying it has a
-battery wasn't read before 2026-12-26.
+Super Game Boy and the Satellaview's BIOS. That library had no game with
+an SPC7110, an ST018, a DSP-3, an ST011 or a clock; eight from another
+were tried after, [below](#the-chips-that-library-lacked). *Stunt Race
+FX* writes its save now: its header's way of saying it has a battery
+wasn't read before 2026-12-26.
 
 The 69 that end blank are 34 public-domain demos and 35 others: copier
 and adapter BIOS files, Sufami Turbo games (which need their own
@@ -71,8 +72,7 @@ horizon; the picture is the same whatever speed the chip is given, so
 it is the console's timing and not the chip's. All 21 of the library's
 files whose header names one of these chips run, and their save states
 play on the same: those eleven, seven changed copies of *Super Mario
-Kart*, and three files that name a DSP and never use it. No game with a
-DSP-3 or an ST011 was there to try.
+Kart*, and three files that name a DSP and never use it.
 
 Four games with the newer chips were compared the same way. *Metal
 Combat: Falcon's Revenge* (OBC1) and *Mega Man X2* and *X3* (CX4, with
@@ -81,6 +81,52 @@ both ways. *Street Fighter Alpha 2* (S-DD1) shows the same screens on
 the same frames, and differs in the sparks of its opening, from 15
 seconds in left alone and 12 with the buttons: see
 [below](#what-still-differs).
+
+### The chips that library lacked
+
+Eight games from a second library were run against bsnes on 2026-12-26,
+each with its chip's file where it needs one.
+
+| Game | Chip | Against bsnes |
+|---|---|---|
+| Star Ocean | S-DD1 | The same on every one of 2,400 frames, left alone and with the buttons |
+| Daikaijuu Monogatari II | S-RTC | The same on every one of 2,400 frames, both ways |
+| SD Gundam GX | DSP-3 | The same on every one of 2,400 frames, both ways |
+| Momotarou Dentetsu Happy | SPC7110 | Its check program passes; then the same on 9,000 frames of the game with the buttons |
+| Super Power League 4 | SPC7110 | Its check program passes; then the same on 9,000 frames |
+| Tengai Makyou Zero | SPC7110 and Epson's clock | Its check program passes, both parts; then the same on 15,000 frames, through setting the clock and into the game |
+| Hayazashi Nidan Morita Shougi | ST011 | The same screens, a frame apart from 1 second in |
+| Hayazashi Nidan Morita Shougi 2 | ST018 | The same on 3,000 frames with the buttons; left alone, 44 frames of its demonstration game differ |
+
+The three SPC7110 games start, on a cartridge with nothing saved, in a
+check program of the chip's maker: it tries the registers, the save
+memory, the data port, the multiplier and divider, the unpacker and the
+clock, and asks for the power to be cut; started again, it checks that
+the memory and the clock were kept. All of it passes here, with the
+save file carried across as the app carries it. bsnes was taken through
+it with its reset button, since its libretro core won't take a save for
+this board.
+
+Two faults were found by that and mended. The check stops the clock at
+a known time and expects that time after the power was cut; the clock
+was put forward by the time away, stopped or not. bsnes's own loading
+of a clock does the same, so this is one more thing done differently
+from it on purpose. And the SPC7110's product or quotient could be read
+on the tick its wait ended, one tick before bsnes has it: *Tengai
+Makyou Zero* reads on that tick, and its title's lines turned to another
+angle.
+
+The two shogi games aren't the same as bsnes throughout. The ST011
+game is a frame ahead of bsnes from its first fade, whatever speed the
+chip is given, so that is the console's timing, as with the games
+[below](#what-still-differs); with the two a frame apart, the chip's
+own part couldn't be compared frame for frame, and its demonstration
+game shows the same boards at 17, 22 and 25 seconds. The ST018 game's
+demonstration differs on single frames and once for 23, where the
+ARM is thinking out a move, and is the same again after: this core runs
+that processor an instruction at a time, and bsnes can stop it between
+two of an instruction's steps. bsnes's own notes say the chip's timings
+are unverified, so neither is known to be right.
 
 The test ROMs were compared the same way: of 130 that draw a picture,
 125 are the same to the pixel after 300 frames. The five others are
@@ -94,7 +140,7 @@ happens.
 
 ## What still differs
 
-Three things this core does on purpose that the bsnes it was compared
+Four things this core does on purpose that the bsnes it was compared
 with doesn't. The comparisons above were made with the first two set
 bsnes's way, and the Super FX one with the third as well; the core as
 built has none of them:
@@ -107,6 +153,8 @@ built has none of them:
   console's clock, as the cartridge does. bsnes gives it a clock of its
   own, a little slower, so those three games drift from it by a frame
   now and then.
+- A clock the game has stopped or paused stays where it was while the
+  game is off. bsnes puts it forward all the same when it loads one.
 
 A fault found in the processor on the way, in the timing of one
 instruction (`XBA`) when an interrupt is waiting, is why eleven games

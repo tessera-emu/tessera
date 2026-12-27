@@ -878,7 +878,7 @@ mod tests {
         for (register, value) in [(0x4820, 6), (0x4821, 0), (0x4824, 7), (0x4825, 0)] {
             assert!(cart.wants_sync(register) && cart.chip_write(register, value));
         }
-        cart.run_chip(30, 0);
+        cart.run_chip(31, 0);
         assert_eq!((cart.chip_read(0x00_4828, 0), cart.chip_read(0x00_482F, 0)), (Some(42), Some(0x01)));
         assert_eq!(cart.battery_save().unwrap().len(), 0x2000, "no clock on this board");
         // The board with the clock, which is at $4840.

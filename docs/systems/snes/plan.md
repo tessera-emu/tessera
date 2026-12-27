@@ -295,7 +295,7 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   *Dungeon Master* differs on one frame with the buttons, and *F1 ROC
   II* in one column of pixels on seven lines through its demonstration
   race, which is the console's timing and not the chip's (the picture is
-  the same at any speed of the chip). No DSP-3 or ST011 game was at hand
+  the same at any speed of the chip)
 - [x] OBC1, S-DD1 and CX4 (2026-12-26). The OBC1 stands between the
   console and the save memory (`systems/snes/src/obc1.rs`). The S-DD1
   maps the ROM a megabyte at a time and unpacks graphics into a transfer
@@ -318,9 +318,17 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   put forward by the time away (`systems/snes/src/rtc.rs`). The ST018
   is an ARM on [the GBA's processor](../gba/plan.md), with a mailbox to
   the console (`systems/snes/src/st018.rs`)
-- [ ] A game with each of those run: none was at hand, so they have
-  their own tests only (and the ST018's real program, started and
-  spoken to)
+- [x] A game with each of those run, and with a DSP-3 and an ST011
+  (2026-12-26): see [compatibility](compatibility.md). Eight games,
+  against bsnes. The three with an SPC7110 pass the check program they
+  carry and then play as bsnes does, frame for frame; two faults were
+  found on the way and mended. A clock that the game had stopped was
+  put forward by the time away, which *Tengai Makyou Zero*'s check of
+  its battery won't have. And a product or a quotient could be read on
+  the very tick its wait ended, where bsnes has it a tick later, which
+  turned that game's title by a different angle. The games with an
+  S-DD1, an S-RTC and a DSP-3 match too. The two with an ST011 and an
+  ST018 reach bsnes's screens and aren't the same on every frame
 - [ ] The sweep again, over the games with a chip
 
 **Done when:** every game in the library with a chip starts, given its file.

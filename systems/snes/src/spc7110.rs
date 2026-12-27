@@ -152,7 +152,10 @@ impl Spc7110 {
                     return;
                 };
             }
-            if left < self.wait {
+            // The work is done as the chip goes on past its wait, not as
+            // it reaches it: asked at that very tick, it still has the
+            // answer before.
+            if left <= self.wait {
                 self.wait -= left;
                 return;
             }
@@ -879,7 +882,7 @@ mod tests {
         set(&mut c, 0x4824, 3);
         set(&mut c, 0x4825, 0);
         assert!(c.working());
-        c.run(29, &rom);
+        c.run(30, &rom);
         assert_eq!(get(&mut c, 0x482F), 0x81, "not yet");
         c.run(1, &rom);
         assert_eq!((get(&mut c, 0x482F), get(&mut c, 0x4828), get(&mut c, 0x482B)), (0x01, 0xFA, 0xFF));
@@ -891,12 +894,12 @@ mod tests {
         }
         set(&mut c, 0x4826, 7);
         set(&mut c, 0x4827, 0);
-        c.run(40, &rom);
+        c.run(41, &rom);
         let quotient = u32::from_le_bytes([0x4828, 0x4829, 0x482A, 0x482B].map(|r| get(&mut c, r)));
         assert_eq!((quotient, get(&mut c, 0x482C)), (14_285, 5));
         set(&mut c, 0x4826, 0);
         set(&mut c, 0x4827, 0);
-        c.run(40, &rom);
+        c.run(41, &rom);
         assert_eq!((get(&mut c, 0x4828), get(&mut c, 0x482C), get(&mut c, 0x482D)), (0, 0xA0, 0x86));
     }
 
@@ -912,7 +915,7 @@ mod tests {
         set(&mut c, 0x4809, 4);
         set(&mut c, 0x4806, 0);
         assert_eq!(c.read(0x50_1234, &rom, &[], 0), Some(0), "nothing until the chip is ready");
-        c.run(20, &rom);
+        c.run(21, &rom);
         assert_eq!(c.read(0x00_480C, &rom, &[], 0), Some(0x80));
         // Every bit comes as the likelier one, which is a zero.
         let tile: Vec<u8> = (0..8).map(|_| c.read(0x50_0000, &rom, &[], 0).unwrap()).collect();

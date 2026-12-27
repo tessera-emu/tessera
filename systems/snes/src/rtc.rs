@@ -817,7 +817,20 @@ impl EpsonRtc {
         self.stop = bit(7, 5);
         self.atime = bit(7, 6);
         self.test = bit(7, 7);
-        let [days, hours, minutes, seconds] = apart(now.saturating_sub(stamp(data)));
+        // The time away counts as the chip itself would have counted
+        // it: not at all while stopped or paused, and held, it owes the
+        // one second it remembers. (bsnes counts it regardless; a game's
+        // own check of the battery stops the clock, cuts the power and
+        // expects the same time after.)
+        let away = now.saturating_sub(stamp(data));
+        if self.stop || self.pause {
+            return;
+        }
+        if self.hold {
+            self.holdtick |= away > 0;
+            return;
+        }
+        let [days, hours, minutes, seconds] = apart(away);
         (0..days).for_each(|_| self.tick_day());
         (0..hours).for_each(|_| self.tick_hour());
         (0..minutes).for_each(|_| self.tick_minute());
@@ -969,6 +982,34 @@ mod tests {
         assert_eq!(heard(&mut rtc, 0, 13), [0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0]);
         assert_eq!(rtc.read(0, 0), 1);
         assert_eq!(rtc.read(3, 0x55), 0x55);
+    }
+
+    /// What Tengai Makyou Zero's own check of the battery does: stop
+    /// the clock at a known time, cut the power, and read it back.
+    #[test]
+    fn a_stopped_epson_clock_stays_where_it_was() {
+        let mut rtc = EpsonRtc::new(RATE);
+        start(&mut rtc, 0x03, 0);
+        for d in [0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0] {
+            say(&mut rtc, d);
+        }
+        // Held, and stopped.
+        start(&mut rtc, 0x03, 13);
+        for d in [1, 15, 6] {
+            say(&mut rtc, d);
+        }
+        let kept = rtc.saved(500);
+        let mut later = EpsonRtc::new(RATE);
+        later.restore(&kept, 500 + 86_400 + 106);
+        assert_eq!(heard(&mut later, 0, 16), [0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 15, 6]);
+
+        // Held but running, it owes the one second a hold remembers.
+        start(&mut rtc, 0x03, 15);
+        say(&mut rtc, 0);
+        let mut later = EpsonRtc::new(RATE);
+        later.restore(&rtc.saved(500), 500 + 106);
+        assert!(later.holdtick);
+        assert_eq!(heard(&mut later, 0, 2), [0, 0]);
     }
 
     #[test]

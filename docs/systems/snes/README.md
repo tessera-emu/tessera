@@ -8,7 +8,7 @@ chips; the other cartridge chips are still to come, and the core follows
 
 | | |
 |---|---|
-| **Status** | The core runs the games with no chip and those with a Super FX, an SA-1, a DSP-1 to DSP-4, an ST010 or an ST011: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, but not yet a game with a chip; a game with any other chip says it can't be played yet |
+| **Status** | The core runs the games with no chip and those with any chip a cartridge was sold with: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, but not yet a game with a chip; the Super Game Boy and the Satellaview say they can't be played yet |
 | **Code** | `systems/snes`; the processors are `crates/cpu/src/wdc65816.rs` and `spc700.rs` |
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |
@@ -71,14 +71,12 @@ chip is named.
 
 - The app has had one game played in it, on a handheld; nothing on a
   desktop yet.
-- No game with an SPC7110, an ST018 or either clock has been run: the
-  library checked has none. Each chip has only its own tests, and the
-  ST018 its real program started and spoken to.
-- No Star Ocean was there to try, so the S-DD1 has run one game only.
+- One game each has been run with an S-RTC, a DSP-3, an ST011 and an
+  ST018, and three with an SPC7110:
+  [compatibility](compatibility.md#the-chips-that-library-lacked). The
+  ST011 and ST018 games aren't the same as bsnes on every frame.
 - No game with a chip has been played in the app yet, and so the app
   finding a chip's file, and saying which is missing, is untried.
-- No game with a DSP-3 or an ST011 has been run: the library checked has
-  neither.
 - The multitap, the mouse and the light guns: step 7.
 - What still differs from bsnes is listed in
   [compatibility](compatibility.md#what-still-differs).
