@@ -22,6 +22,7 @@ checks the parts of it a script can, and CI runs it.
 | [PlayStation](guide/playstation.md) | The same for the PlayStation, and setting it up |
 | [NES and Famicom](guide/nes.md) | The same for the NES, and the Famicom Disk System's BIOS |
 | [Game Boy Advance](guide/game-boy-advance.md) | The same for the Game Boy Advance, with or without its BIOS |
+| [Super Nintendo](guide/super-nintendo.md) | The same for the Super Nintendo, and the games that need a chip's file |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
@@ -42,8 +43,9 @@ checks the parts of it a script can, and CI runs it.
 | [Game Boy Advance compatibility](systems/gba/compatibility.md) | A library of 1,543 games started, and the known issues |
 | [Game Boy Advance saves](systems/gba/saves.md) | Its save file, and what each RetroArch core does differently |
 | [Super Nintendo](systems/snes/README.md) | The SNES core: where it stands |
-| [Super Nintendo plan](systems/snes/plan.md) | How the SNES core is being built: what proves it, its features, and the steps |
-| [Super Nintendo compatibility](systems/snes/compatibility.md) | A library of 1,596 files started, 359 of them set against bsnes, and what still differs |
+| [Super Nintendo plan](systems/snes/plan.md) | How the SNES core was built: what proves it, its features, and the steps |
+| [Super Nintendo test ROMs](systems/snes/test-roms.md) | The suites it's checked against, the results, and the known failures |
+| [Super Nintendo compatibility](systems/snes/compatibility.md) | Two libraries started, 359 games set against bsnes, the known issues, and what still differs |
 | [Super Nintendo saves](systems/snes/saves.md) | Its save file, and RetroArch's cores |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 

@@ -4,11 +4,12 @@ The Super Nintendo and Super Famicom, Phase 6's fourth system. Games with no
 chip in the cartridge play in the app, save and have sound, and so do
 those with any chip a cartridge was sold with, given the chip's file
 where it has one. The core follows
-[the plan](plan.md).
+[the plan](plan.md), and players have
+[a page of their own](../../guide/super-nintendo.md).
 
 | | |
 |---|---|
-| **Status** | The core runs the games with no chip and those with any chip a cartridge was sold with: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, and a game with each chip played there on 2026-12-27; the Super Game Boy and the Satellaview say they can't be played yet |
+| **Status** | Playable (2026-12-27). The core runs the games with no chip and those with any chip a cartridge was sold with: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, and a game with each chip played there on 2026-12-27; the Super Game Boy and the Satellaview say they can't be played yet |
 | **Code** | `systems/snes`; the processors are `crates/cpu/src/wdc65816.rs` and `spc700.rs` |
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |
@@ -143,6 +144,8 @@ developer's machine, not in CI:
   the picture ROMs against the reference pictures that come with them.
 - `cargo run --release -p tessera-loader --example snes_sweep -- <folder>`:
   every game in a folder, started and checked.
+
+[Test ROMs](test-roms.md) has the results and what fails.
 
 ## Sources
 

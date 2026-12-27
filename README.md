@@ -3,8 +3,9 @@
 # Tessera
 
 One app for the games of many consoles. Tessera plays **Game Boy**, **Game
-Boy Color** and **PlayStation** games on Windows, macOS, Linux and Android,
-with more systems to come.
+Boy Color**, **Game Boy Advance**, **NES**, **Super Nintendo** and
+**PlayStation** games on Windows, macOS, Linux and Android, with more
+systems to come.
 
 **[Download](https://github.com/tessera-emu/tessera/releases/latest)** ·
 **[Install](docs/guide/install.md)** ·
@@ -43,6 +44,8 @@ is included.</sub>
 | [Game Boy, Game Boy Color](docs/guide/game-boy.md) | Playable: passes every accuracy test it runs | [80 games checked](docs/systems/gb/compatibility.md) |
 | [PlayStation](docs/guide/playstation.md) | Playable: 3D at up to 9× the resolution | [70 games checked](docs/systems/psx/compatibility.md) |
 | [NES, Famicom, Famicom Disk System](docs/guide/nes.md) | Playable: passes all of AccuracyCoin's tests | [1,391 games start](docs/systems/nes/test-roms.md#games) |
+| [Game Boy Advance](docs/guide/game-boy-advance.md) | Playable: with the handheld's BIOS or without | [1,543 games start](docs/systems/gba/compatibility.md) |
+| [Super Nintendo, Super Famicom](docs/guide/super-nintendo.md) | Playable: with every chip a cartridge was sold with | [All but 4 of 1,781 games start](docs/systems/snes/compatibility.md) |
 
 The aim is the consoles from the 8-bit era up to the PS3 and Xbox 360: see
 [which systems are next](docs/guide/roadmap.md).

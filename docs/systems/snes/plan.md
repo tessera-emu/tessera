@@ -1,7 +1,8 @@
 # Super Nintendo plan
 
-Agreed 2026-12-25. Steps 0 to 5 are done but for the items left open in
-them: games play in the app, with a chip or without. The cartridges' chips are step 6.
+Agreed 2026-12-25. Every step is done but for the items left open in it,
+and the Super Nintendo is playable (2026-12-27): games play in the app,
+with a chip or without.
 
 **Goal:** a Super Nintendo and Super Famicom core that is accurate first: it
 passes the test suites the best emulators are measured by, plays the whole
@@ -377,7 +378,11 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   in a fourth, all four now the same as bsnes
   ([the page](compatibility.md#a-second-larger-library))
 - [ ] The two competition cartridges' boards
-- [ ] The games list, the test ROMs' page and the player's page
+- [x] The games list, the test ROMs' page and the player's page
+  (2026-12-27): [known issues and games played](compatibility.md#known-issues),
+  [test ROMs](test-roms.md) and
+  [the player's page](../../guide/super-nintendo.md), and the roadmap
+  says playable
 
 **Done when:** the pages are written and the roadmap says playable.
 

@@ -194,6 +194,39 @@ one of 1,800 frames:
 The other games that [still differ](#what-still-differs) from bsnes are
 as they were with that rule in.
 
+## Known issues
+
+Games that don't play, or play with a fault a player could see. The games
+that only differ from bsnes by a frame or a few pixels are under
+[what still differs](#what-still-differs).
+
+| Game | What happens |
+|---|---|
+| *Nintendo Campus Challenge 1992*, *PowerFest 94* | A blank screen. The competition cartridges' boards hold several games, a timer and switches, and aren't emulated |
+| *Super 11-in-1* (unlicensed) | A blank screen. Not looked into |
+| *Super Famicom Box*'s own program | A blank screen. It's the hotel cabinet's program, not a cartridge's |
+| Sufami Turbo games | Not started: they need the Sufami Turbo's own cartridge, [not yet](plan.md#not-yet) |
+| The Super Game Boy, and the Satellaview's BIOS and downloads | Not started: [not yet](plan.md#not-yet). Game Boy games play in their own core |
+| *Lethal Enforcers* | Shots land about 50 dots to the right of the aim until the game's own Adjust Aim is used |
+| A game with a DSP, a CX4 or one of Seta's chips, without the chip's file | Not started, and says which file it needs ([the files](README.md)) |
+
+## Games played in the app
+
+Briefly, each on a handheld (2026-12-25 and 2026-12-27): a game with no
+chip, and one with each chip a cartridge was sold with, the Super FX, the
+SA-1, the four DSPs, the CX4, the OBC1, the S-DD1, the SPC7110, both
+clocks and Seta's three chips. All started, at full speed, and looked and
+sounded right to the player. Among them:
+
+- Tengai Makyou Zero, through its check of the save memory and clock and
+  across two restarts
+- SD Gundam GX
+- Hayazashi Nidan Morita Shougi
+- Hayazashi Nidan Morita Shougi 2
+
+Nothing has been played in the app on a desktop yet, and no game has been
+played through.
+
 ## The controllers
 
 Run on 2026-12-27 with the same presses in both, and the same movement
@@ -289,5 +322,6 @@ From bsnes, in the test ROMs:
 | undisbeliever's `inidisp_forgot_to_force_blank` | The whole picture is darker here. Not looked into |
 | Peter Lemon's `XBandKeyboard` | A few characters (0.08%): it reads a keyboard that isn't there |
 
-Not modeled: the delay bsnes calls `irqLock` after a transfer, which
-nothing seen so far needs.
+The delay bsnes calls `irqLock` is in after a write to `$4200`, where
+[two games](#a-second-larger-library) need it. After a transfer bsnes sets
+and clears it in the same cycle, so there is nothing there to model.

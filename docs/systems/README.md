@@ -152,7 +152,7 @@ meant to come.
 | `sfc` | Nintendo SFC (Super Famicom) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 |  |
 | `sg-1000` | Sega SG-1000 | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, blastem, bluemsx |  |
 | `sgb` | Nintendo Super Game Boy | mesen-s, mesen2, sameboy, mgba |  |
-| `snes` | Nintendo SNES (Super Nintendo) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 | Phase 6, fourth |
+| `snes` | Nintendo SNES (Super Nintendo) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 | Phase 6, fourth: playable, with every chip a cartridge was sold with ([its README](snes/README.md)) |
 | `snesna` | Nintendo SNES (Super Nintendo) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 |  |
 | `spectravideo` | Spectravideo | bluemsx |  |
 | `stv` | Sega Titan Video Game System | kronos, mame |  |
