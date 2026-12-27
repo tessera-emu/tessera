@@ -151,7 +151,8 @@ impl Header {
             chip,
             kind,
             ram,
-            battery: matches!(kind & 0x0F, 2 | 5 | 6),
+            // 9 and 10 are a battery with a clock or more beside it.
+            battery: matches!(kind & 0x0F, 2 | 5 | 6 | 9 | 10),
             country: h[0x19],
             version: h[0x1B],
             valid: u16::from_le_bytes([h[0x1E], h[0x1F]]) == checksum(rom),

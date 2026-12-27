@@ -14,28 +14,31 @@ with a DSP, a Seta chip or a CX4 having its chip's file.
 | | Files |
 |---|---|
 | In the library | 1,596 |
-| Turned away: the header names a chip not yet written | 39 |
+| Turned away: the header names a chip this core doesn't know | 34 |
 | Turned away: no Super Nintendo header (BIOS files and add-on cartridges on their own) | 28 |
-| Ran, 50 of them with a chip | 1,529 |
+| Ran, 55 of them with a chip named in the header | 1,534 |
 | Stopped with an error | 0 |
 | Save state played on to a different picture, sound or memory | 0 |
-| Ended on a blank, still picture | 66 |
-| Made no sound in that time | 324 |
-| Wrote a save, of the 428 with a battery | 297 |
+| Ended on a blank, still picture | 69 |
+| Made no sound in that time | 326 |
+| Wrote a save, of the 430 with a battery | 298 |
 
-None of the 39 turned away is a game with one of those chips: they are
-copiers' programs, demos and hacks with nonsense where the chip is
-named, the Super Game Boy and the Satellaview's BIOS. The library has no
-game with an SPC7110, an ST018 or a clock.
+None of the 34 turned away is a game with a chip: they are copiers'
+programs, demos and hacks with nonsense where the chip is named, the
+Super Game Boy and the Satellaview's BIOS. The library has no game with
+an SPC7110, an ST018 or a clock, so those chips have run no game: five
+files whose headers name one by mistake start, and that is all. *Stunt
+Race FX* writes its save now: its header's way of saying it has a
+battery wasn't read before 2026-12-26.
 
-The 66 that end blank are 34 public-domain demos and 32 others: copier
+The 69 that end blank are 34 public-domain demos and 35 others: copier
 and adapter BIOS files, Sufami Turbo games (which need their own
 cartridge slot, [not yet](plan.md)), four versions of one hack, two
 games caught at a dark moment with their music playing, one copy of an
 unfinished *Star Fox 2*, and an unlicensed collection of games whose
 header names a DSP. bsnes ends on the same blank picture for 29 of
-them; the other three, that collection and two BIOS files whose headers
-name a chip, weren't tried in it. Most of the 324 silent ones are
+them; the other six, that collection, four BIOS files and a hack whose
+headers name a chip, weren't tried in it. Most of the 326 silent ones are
 demos, copier
 programs and games still on a silent title screen; of the 319 without a
 chip, bsnes is silent on 318.

@@ -1,7 +1,10 @@
 //! The cartridge: its ROM, its save memory, and where the board's wiring
 //! puts each in the processor's 24 bits of address. The boards with no
 //! chip of their own, the Super FX's, the SA-1's, those with one of
-//! NEC's signal processors, and the OBC1's, the S-DD1's and the CX4's.
+//! NEC's signal processors, the OBC1's, the S-DD1's and the CX4's, the
+//! SPC7110's, the ST018's, and those with a clock.
+
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
@@ -9,8 +12,11 @@ use crate::cx4::{self, Cx4};
 use crate::header::{Chip, Header, Map};
 use crate::necdsp::{Kind, NecDsp};
 use crate::obc1::Obc1;
+use crate::rtc::{self, EpsonRtc, Srtc};
 use crate::sa1::{Pak, Sa1};
 use crate::sdd1::Sdd1;
+use crate::spc7110::Spc7110;
+use crate::st018::{self, St018};
 use crate::superfx::{Memory, SuperFx};
 
 #[derive(Clone)]
@@ -29,9 +35,15 @@ pub struct Cart {
     pub obc1: Option<Obc1>,
     pub sdd1: Option<Box<Sdd1>>,
     pub cx4: Option<Box<Cx4>>,
-    /// Whether one of those three is there, for the console's bus to ask
+    pub srtc: Option<Srtc>,
+    pub spc7110: Option<Box<Spc7110>>,
+    pub st018: Option<Box<St018>>,
+    /// Whether one of those six is there, for the console's bus to ask
     /// about each address.
     pub(crate) hooked: bool,
+    /// The time a clock in the cartridge is saved and loaded at, in
+    /// place of the real one (seconds since 1970): for tests.
+    pub time: Option<u64>,
 }
 
 /// The boards a NEC chip came on, which differ in where the console finds
@@ -118,11 +130,26 @@ impl Cart {
         }
         // The OBC1's sprite table is in the memory, whatever the header
         // says of it.
+        let rate = crate::bus::Bus::chip_clock(header.is_pal());
+        let srtc = (header.chip == Some(Chip::Srtc)).then(|| Srtc::new(rate));
+        // The SPC7110's board has Epson's clock too when the header's
+        // byte ends in 9.
+        let spc7110 = (header.chip == Some(Chip::Spc7110)).then(|| Box::new(Spc7110::new(rom.len(), (header.kind & 0x0F == 9).then(|| EpsonRtc::new(rate)))));
+        let mut st018 = (header.chip == Some(Chip::St018)).then(|| Box::new(St018::new(rate)));
+        // The ST018's program and data, too, may come after the game.
+        let st018_file = st018::PROGRAM_BYTES + st018::DATA_BYTES;
+        if let Some(st018) = &mut st018
+            && rom.len() > st018_file
+            && rom.len() & 0x3_FFFF == st018_file
+        {
+            let file = rom.split_off(rom.len() - st018_file);
+            st018.set_program(&file).expect("it is the size asked for");
+        }
         let ram = vec![0xFF; if dsp_board == DspBoard::Seta { 0 } else if obc1.is_some() { header.ram.max(0x2000) } else { header.ram }];
         let fx = (header.chip == Some(Chip::SuperFx)).then(|| Box::new(SuperFx::new(crate::bus::Bus::chip_clock(header.is_pal()), !header.mario_chip())));
         let sa1 = (header.chip == Some(Chip::Sa1)).then(|| Box::new(Sa1::new(header.is_pal())));
-        let hooked = obc1.is_some() || sdd1.is_some() || cx4.is_some();
-        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, obc1, sdd1, cx4, hooked };
+        let hooked = obc1.is_some() || sdd1.is_some() || cx4.is_some() || srtc.is_some() || spc7110.is_some() || st018.is_some();
+        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, obc1, sdd1, cx4, srtc, spc7110, st018, hooked, time: None };
         if let Some(obc1) = &mut cart.obc1 {
             obc1.power(&cart.ram);
         }
@@ -131,7 +158,7 @@ impl Cart {
 
     /// Whether the cartridge's chip, if it has one, is one this core has.
     pub fn playable(&self) -> bool {
-        matches!(self.header.chip, None | Some(Chip::SuperFx | Chip::Sa1 | Chip::Dsp | Chip::Seta | Chip::Obc1 | Chip::Sdd1 | Chip::Cx4))
+        self.header.chip != Some(Chip::Other)
     }
 
     /// The chip's program, if the cartridge has a chip that needs one and
@@ -139,6 +166,9 @@ impl Cart {
     pub fn missing_program(&self) -> Option<&'static str> {
         if self.cx4.as_ref().is_some_and(|cx4| !cx4.loaded()) {
             return Some("cx4.rom");
+        }
+        if self.st018.as_ref().is_some_and(|st018| !st018.loaded()) {
+            return Some("st018.rom");
         }
         self.dsp.as_ref().filter(|dsp| !dsp.loaded()).map(|dsp| dsp.kind().wanted())
     }
@@ -151,6 +181,12 @@ impl Cart {
             && file_name == "cx4.rom"
         {
             cx4.set_table(data)?;
+            return Ok(true);
+        }
+        if let Some(st018) = &mut self.st018
+            && file_name == "st018.rom"
+        {
+            st018.set_program(data)?;
             return Ok(true);
         }
         let (Some(dsp), Some(kind)) = (&mut self.dsp, Kind::from_file_name(file_name)) else { return Ok(false) };
@@ -168,10 +204,24 @@ impl Cart {
         if !self.header.battery {
             return None;
         }
-        match &self.dsp {
-            Some(dsp) if self.dsp_board == DspBoard::Seta => Some(dsp.ram_bytes()),
-            _ => (!self.ram.is_empty()).then(|| self.ram.clone()),
+        let mut save = match &self.dsp {
+            Some(dsp) if self.dsp_board == DspBoard::Seta => dsp.ram_bytes(),
+            _ if !self.ram.is_empty() => self.ram.clone(),
+            _ => return None,
+        };
+        // A clock's time comes after the memory, with the time of saving.
+        let now = self.now();
+        if let Some(srtc) = &self.srtc {
+            save.extend(srtc.saved(now));
         }
+        if let Some(rtc) = self.spc7110.as_ref().and_then(|chip| chip.rtc.as_ref()) {
+            save.extend(rtc.saved(now));
+        }
+        Some(save)
+    }
+
+    fn now(&self) -> u64 {
+        self.time.unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
     }
 
     pub fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
@@ -180,6 +230,22 @@ impl Cart {
         {
             return dsp.set_ram_bytes(data);
         }
+        // A save from before the clock was kept, or from an emulator
+        // that keeps it elsewhere, leaves the clock as it is.
+        let now = self.now();
+        let clocked = self.srtc.is_some() || self.spc7110.as_ref().is_some_and(|chip| chip.rtc.is_some());
+        let data = match data.split_last_chunk::<{ rtc::SAVED }>() {
+            Some((memory, clock)) if clocked && memory.len() == self.ram.len() => {
+                if let Some(srtc) = &mut self.srtc {
+                    srtc.restore(clock, now);
+                }
+                if let Some(rtc) = self.spc7110.as_mut().and_then(|chip| chip.rtc.as_mut()) {
+                    rtc.restore(clock, now);
+                }
+                memory
+            }
+            _ => data,
+        };
         if data.len() != self.ram.len() {
             return Err(format!("the save is {} bytes and the cartridge keeps {}", data.len(), self.ram.len()));
         }
@@ -245,12 +311,29 @@ impl Cart {
         if let Some(cx4) = &mut self.cx4 {
             cx4.power();
         }
+        if let Some(srtc) = &mut self.srtc {
+            srtc.power();
+        }
+        if let Some(spc7110) = &mut self.spc7110 {
+            spc7110.power();
+        }
+        if let Some(st018) = &mut self.st018 {
+            st018.power();
+        }
     }
 
     /// Whether the chip must be brought up to the console's time before
     /// this address is read or written: the CX4's own addresses, and the
     /// ROM while it runs, which it can take from the console.
     pub(crate) fn wants_sync(&self, addr: u32) -> bool {
+        let near = addr & 0x40_0000 == 0;
+        if self.spc7110.is_some() {
+            // Its registers, and the clock's beside them.
+            return near && addr & 0xFF80 == 0x4800 || addr >> 16 & 0xF7 == 0x50;
+        }
+        if self.st018.is_some() {
+            return near && addr & 0xFF00 == 0x3800;
+        }
         self.cx4.as_ref().is_some_and(|cx4| addr & 0x40_0000 == 0 && (addr & 0xE000 == 0x6000 || addr & 0x8000 != 0 && cx4.running()))
     }
 
@@ -260,6 +343,15 @@ impl Cart {
     pub(crate) fn chip_read(&mut self, addr: u32, mdr: u8) -> Option<u8> {
         let (bank, a) = ((addr >> 16) as u8, addr as u16);
         let near = bank & 0x40 == 0;
+        if let Some(srtc) = &mut self.srtc {
+            return (near && a & 0xFFFE == 0x2800).then(|| srtc.read(a, mdr));
+        }
+        if let Some(spc7110) = &mut self.spc7110 {
+            return spc7110.read(addr, &self.rom, &self.ram, mdr);
+        }
+        if let Some(st018) = &mut self.st018 {
+            return (near && a & 0xFF00 == 0x3800).then(|| st018.read(a));
+        }
         if let Some(obc1) = &self.obc1 {
             return Self::obc1_has(bank, a).then(|| obc1.read(a, &self.ram));
         }
@@ -284,7 +376,19 @@ impl Cart {
     pub(crate) fn chip_write(&mut self, addr: u32, value: u8) -> bool {
         let (bank, a) = ((addr >> 16) as u8, addr as u16);
         let near = bank & 0x40 == 0;
-        if let Some(obc1) = &mut self.obc1 {
+        if let Some(srtc) = &mut self.srtc {
+            if near && a & 0xFFFE == 0x2800 {
+                srtc.write(a, value);
+                return true;
+            }
+        } else if let Some(spc7110) = &mut self.spc7110 {
+            return spc7110.write(addr, value, &self.rom, &mut self.ram);
+        } else if let Some(st018) = &mut self.st018 {
+            if near && a & 0xFF00 == 0x3800 {
+                st018.write(a, value);
+                return true;
+            }
+        } else if let Some(obc1) = &mut self.obc1 {
             if Self::obc1_has(bank, a) {
                 obc1.write(a, value, &mut self.ram);
                 return true;
@@ -319,7 +423,7 @@ impl Cart {
     /// Whether the cartridge has a processor of its own, which runs
     /// beside the console's.
     pub(crate) fn has_processor(&self) -> bool {
-        self.fx.is_some() || self.sa1.is_some() || self.dsp.is_some() || self.cx4.is_some()
+        self.fx.is_some() || self.sa1.is_some() || self.dsp.is_some() || self.cx4.is_some() || self.srtc.is_some() || self.spc7110.is_some() || self.st018.is_some()
     }
 
     /// The console's clock went on: the chip's goes on with it. `mar` is
@@ -336,6 +440,15 @@ impl Cart {
         }
         if let Some(cx4) = &mut self.cx4 {
             cx4.run(clocks, &mut cx4::Mem { rom: &self.rom, ram: &mut self.ram });
+        }
+        if let Some(srtc) = &mut self.srtc {
+            srtc.run(clocks);
+        }
+        if let Some(spc7110) = &mut self.spc7110 {
+            spc7110.run(clocks, &self.rom);
+        }
+        if let Some(st018) = &mut self.st018 {
+            st018.run(clocks);
         }
     }
 
@@ -368,6 +481,15 @@ impl Cart {
         }
         if let Some(cx4) = &mut self.cx4 {
             cx4.set_console_rate(crate::bus::Bus::chip_clock(pal));
+        }
+        if let Some(srtc) = &mut self.srtc {
+            srtc.set_console_rate(crate::bus::Bus::chip_clock(pal));
+        }
+        if let Some(rtc) = self.spc7110.as_mut().and_then(|chip| chip.rtc.as_mut()) {
+            rtc.set_console_rate(crate::bus::Bus::chip_clock(pal));
+        }
+        if let Some(st018) = &mut self.st018 {
+            st018.set_console_rate(crate::bus::Bus::chip_clock(pal));
         }
     }
 
@@ -422,6 +544,15 @@ impl Cart {
         if let Some(cx4) = &self.cx4 {
             cx4.save_state(w);
         }
+        if let Some(srtc) = &self.srtc {
+            srtc.save_state(w);
+        }
+        if let Some(spc7110) = &self.spc7110 {
+            spc7110.save_state(w);
+        }
+        if let Some(st018) = &self.st018 {
+            st018.save_state(w);
+        }
     }
 
     pub(crate) fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -442,6 +573,15 @@ impl Cart {
         }
         if let Some(cx4) = &mut self.cx4 {
             cx4.load_state(r)?;
+        }
+        if let Some(srtc) = &mut self.srtc {
+            srtc.load_state(r)?;
+        }
+        if let Some(spc7110) = &mut self.spc7110 {
+            spc7110.load_state(r)?;
+        }
+        if let Some(st018) = &mut self.st018 {
+            st018.load_state(r)?;
         }
         Ok(())
     }
@@ -492,6 +632,21 @@ impl Cart {
             return match (bank, addr) {
                 (0x00..=0x3F | 0x80..=0xBF, 0x6000..=0x7FFF) => kept((low as usize) << 13 | addr as usize & 0x1FFF),
                 (0x70..=0x73, _) => kept((bank as usize - 0x70) << 15 | addr as usize & 0x7FFF),
+                _ => None,
+            };
+        }
+        // The SPC7110 answers for all of its board itself.
+        if self.spc7110.is_some() {
+            return None;
+        }
+        // The ST018's board: the ROM in the upper half of every bank and
+        // again below it from bank `$40`, the save memory from `$70`.
+        if self.st018.is_some() {
+            return match (low, addr) {
+                (0x70..=0x7D, _) => kept((low as usize - 0x70) << 16 | addr as usize),
+                (0x7E..=0x7F, _) if bank < 0x80 => None,
+                (_, 0x8000..=0xFFFF) => lower(addr as usize),
+                (0x40..=0x6F, _) => lower(addr as usize),
                 _ => None,
             };
         }
@@ -680,6 +835,94 @@ mod tests {
         let mut with = file.clone();
         with.extend([0u8; 0xC00]);
         assert_eq!(Cart::from_bytes(&with).unwrap().missing_program(), None);
+    }
+
+    #[test]
+    fn a_clock_is_kept_after_the_save_memory() {
+        let mut cart = Cart::from_bytes(&game(0x10_0000, b"DAIKAIJYUMONOGATARI2", 0x31, 0x55, 3, 0)).unwrap();
+        assert!(cart.playable() && cart.hooked && cart.has_processor());
+        cart.time = Some(1_000);
+        // Start setting the time, and give the seconds: 30.
+        for value in [0x0E, 0x04, 0x0D, 0x0E, 0x00, 0, 3] {
+            assert!(cart.chip_write(0x00_2801, value));
+        }
+        assert!(!cart.chip_write(0x00_2802, 0) && cart.chip_read(0x40_2800, 0).is_none());
+        let save = cart.battery_save().unwrap();
+        assert_eq!((save.len(), save[0x2000], save[0x2008]), (0x2000 + rtc::SAVED, 0x30, 0xE8));
+        // Loaded 95 seconds later, the clock has gone on by as much.
+        cart.time = Some(1_095);
+        cart.load_battery_save(&save).unwrap();
+        cart.time = Some(2_000);
+        let later = cart.battery_save().unwrap();
+        assert_eq!((later[0x2000], later[0x2001]), (0x05, 0x02), "2 minutes and 5 seconds");
+        // A save with the memory alone is taken too, and the clock left.
+        cart.load_battery_save(&save[..0x2000]).unwrap();
+        assert_eq!(cart.battery_save().unwrap()[0x2000..0x2002], [0x05, 0x02]);
+        assert!(cart.load_battery_save(&save[..0x1000]).is_err());
+        // The chip counts the console's seconds.
+        cart.run_chip(3 * crate::bus::Bus::chip_clock(false) as u64, 0);
+        assert_eq!(cart.battery_save().unwrap()[0x2000], 0x08);
+    }
+
+    #[test]
+    fn an_spc7110_answers_for_its_whole_board() {
+        let mut file = game(0x20_0000, b"MOMOTETSU HAPPY", 0x3A, 0xF5, 3, 0);
+        file[0x10_0000] = 0x77;
+        let mut cart = Cart::from_bytes(&file).unwrap();
+        assert!(cart.playable() && cart.hooked && cart.has_processor());
+        assert!(cart.spc7110.as_ref().unwrap().rtc.is_none());
+        // The ROM is the chip's to give: the program, then the data.
+        assert_eq!((cart.place(0xC0, 0), cart.place(0x00, 0x8000)), (None, None));
+        assert_eq!((cart.chip_read(0xC0_7FD5, 0), cart.chip_read(0xD0_0000, 0), cart.chip_read(0x7E_0000, 0)), (Some(0x3A), Some(0x77), None));
+        // A multiplication, through the console's side: 6 times 7.
+        for (register, value) in [(0x4820, 6), (0x4821, 0), (0x4824, 7), (0x4825, 0)] {
+            assert!(cart.wants_sync(register) && cart.chip_write(register, value));
+        }
+        cart.run_chip(30, 0);
+        assert_eq!((cart.chip_read(0x00_4828, 0), cart.chip_read(0x00_482F, 0)), (Some(42), Some(0x01)));
+        assert_eq!(cart.battery_save().unwrap().len(), 0x2000, "no clock on this board");
+        // The board with the clock, which is at $4840.
+        file[0x7FD6] = 0xF9;
+        let mut cart = Cart::from_bytes(&file).unwrap();
+        cart.time = Some(77);
+        assert!(cart.chip_write(0x00_4840, 1));
+        assert_eq!((cart.chip_read(0x00_4840, 0), cart.chip_read(0x00_4842, 0)), (Some(1), Some(0x80)));
+        let save = cart.battery_save().unwrap();
+        assert_eq!((save.len(), save[0x2000], save[0x2008]), (0x2000 + rtc::SAVED, 0x80, 77), "a flat battery's clock");
+        cart.load_battery_save(&save).unwrap();
+        // A state brings the chip and its clock back.
+        let mut w = StateWriter::new();
+        cart.save_state(&mut w);
+        let bytes = w.into_bytes();
+        let mut other = Cart::from_bytes(&file).unwrap();
+        other.load_state(&mut StateReader::new(&bytes)).unwrap();
+        assert!(other.spc7110 == cart.spc7110);
+    }
+
+    #[test]
+    fn an_st018_asks_for_its_file() {
+        let file = game(0x10_0000, b"2DAN MORITA SHOUGI2", 0x30, 0xF5, 3, 0x02);
+        let mut cart = Cart::from_bytes(&file).unwrap();
+        assert!(cart.playable() && cart.hooked && cart.has_processor());
+        assert_eq!(cart.missing_program(), Some("st018.rom"));
+        assert!(cart.set_chip_file("st018.rom", &[0; 0x2_0000]).is_err());
+        assert_eq!(cart.set_chip_file("cx4.rom", &[0; 0xC00]), Ok(false));
+        assert_eq!(cart.set_chip_file("st018.rom", &[0; 0x2_8000]), Ok(true));
+        assert_eq!(cart.missing_program(), None);
+        // The chip is at $3800 below the ROM, and comes out of reset.
+        assert!(cart.wants_sync(0x80_3804) && !cart.wants_sync(0x40_3804));
+        assert_eq!((cart.chip_read(0x00_3804, 0xFF), cart.chip_read(0x00_3900, 0xFF)), (Some(0), None));
+        cart.run_chip(70_000, 0);
+        assert_eq!(cart.chip_read(0x80_3804, 0), Some(0x80));
+        // The ROM in every bank's upper half and under it from $40, and
+        // the save memory in whole banks.
+        assert_eq!((cart.place(0x01, 0x8000), cart.place(0x41, 0x0000), cart.place(0x01, 0x0000)), (Some((false, 0x8000)), Some((false, 0x8000)), None));
+        assert_eq!((cart.place(0x70, 0x2001), cart.place(0xF0, 0x8001)), (Some((true, 1)), Some((true, 1))));
+        // A file with the chip's after the game needs nothing more.
+        let mut with = file.clone();
+        with.extend([0u8; 0x2_8000]);
+        let with = Cart::from_bytes(&with).unwrap();
+        assert_eq!((with.missing_program(), with.rom.len()), (None, 0x10_0000));
     }
 
     #[test]

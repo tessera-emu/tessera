@@ -57,7 +57,7 @@ impl Core {
             Core::PlayStation(_) => psx::export(sav),
             Core::Nes(_) => Ok((nes::export(sav), Vec::new())),
             Core::Gba(c) => Ok((gba::export(sav, c), Vec::new())),
-            Core::Snes(_) => Ok((snes::export(sav), Vec::new())),
+            Core::Snes(c) => Ok((snes::export(c, sav), Vec::new())),
         }
     }
 
@@ -69,7 +69,7 @@ impl Core {
             Core::PlayStation(_) => psx::import(save),
             Core::Nes(_) => Ok((nes::import(save), Vec::new())),
             Core::Gba(_) => gba::import(&rom, save),
-            Core::Snes(_) => Ok((snes::import(save), Vec::new())),
+            Core::Snes(c) => Ok((snes::import(c, save), Vec::new())),
         }
     }
 }

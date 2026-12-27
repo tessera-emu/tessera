@@ -309,8 +309,18 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   [what still differs](compatibility.md#what-still-differs)
 - [ ] The CX4's table worked out by the core, so that its games need no
   file
-- [ ] ST018, which is an ARM
-- [ ] SPC7110 and the clocks
+- [x] SPC7110, the two clocks and the ST018 (2026-12-26), each after
+  bsnes's. The SPC7110 unpacks graphics, reads its data ROM through a
+  stepping pointer, multiplies and divides, and gives the console the
+  ROM itself (`systems/snes/src/spc7110.rs`). Sharp's S-RTC and Epson's
+  RTC-4513 keep the time the game set, count on while it runs, and are
+  kept after the save memory with the time of saving, so that they are
+  put forward by the time away (`systems/snes/src/rtc.rs`). The ST018
+  is an ARM on [the GBA's processor](../gba/plan.md), with a mailbox to
+  the console (`systems/snes/src/st018.rs`)
+- [ ] A game with each of those run: none was at hand, so they have
+  their own tests only (and the ST018's real program, started and
+  spoken to)
 - [ ] The sweep again, over the games with a chip
 
 **Done when:** every game in the library with a chip starts, given its file.
