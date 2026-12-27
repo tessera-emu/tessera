@@ -1,9 +1,10 @@
 # Super Nintendo compatibility
 
-Games checked against the Super Nintendo core, on 2026-12-25: the 1,596
+Games checked against the Super Nintendo core, on 2026-12-26: the 1,596
 files of one library, each started without the app, and 359 of them set
-against bsnes frame for frame. Games with a chip in the cartridge aren't
-played yet, and one game has been played in the app.
+against bsnes. Of the chips in cartridges, the Super FX and the SA-1 are
+played and the others aren't yet. One game has been played in the app,
+and none with a chip.
 
 **How they were checked.** Each file ran for 1,500 frames (25 seconds)
 without the app, with Start, A and B pressed in turn, then 300 more twice
@@ -12,30 +13,40 @@ over from a save state (`crates/loader/examples/snes_sweep.rs`).
 | | Files |
 |---|---|
 | In the library | 1,596 |
-| Turned away: a chip in the cartridge, not yet written | 91 |
+| Turned away: a chip in the cartridge, not yet written | 66 |
 | Turned away: no Super Nintendo header (BIOS files and add-on cartridges on their own) | 28 |
-| Ran | 1,477 |
+| Ran, 25 of them with a Super FX or an SA-1 | 1,502 |
 | Stopped with an error | 0 |
 | Save state played on to a different picture, sound or memory | 0 |
-| Ended on a blank, still picture | 62 |
-| Made no sound in that time | 319 |
-| Wrote a save, of the 405 with a battery | 276 |
+| Ended on a blank, still picture | 64 |
+| Made no sound in that time | 321 |
+| Wrote a save, of the 415 with a battery | 285 |
 
-The 62 that end blank are 34 public-domain demos and 28 others: copier
+The 64 that end blank are 34 public-domain demos and 30 others: copier
 and adapter BIOS files, Sufami Turbo games (which need their own
-cartridge slot, [not yet](plan.md)), four versions of one hack, and two
-games caught at a dark moment with their music playing. bsnes ends on the
-same blank picture for all 28. Most of the 319 silent ones are demos,
-copier programs and games still on a silent title screen; bsnes is silent
-on 318 of them.
+cartridge slot, [not yet](plan.md)), four versions of one hack, two
+games caught at a dark moment with their music playing, and one copy of
+an unfinished *Star Fox 2*. bsnes ends on the same blank picture for 29
+of the 30; the other, a copier's BIOS whose header names a Super FX,
+wasn't tried in it. Most of the 321 silent ones are demos, copier
+programs and games still on a silent title screen; of the 319 without a
+chip, bsnes is silent on 318.
 
 **Against bsnes.** The 359 files marked as verified good dumps ran the
 same 1,500 frames, with the same buttons on the same frames, here and in
 bsnes (its libretro core, the exact picture and sound settings, no
 random start-up state), and the last picture and all the sound were
-compared. 338 end on the same picture to the pixel. The sound is alike
-(a correlation of 0.99 or better) in 345, and the first sound of eight
-games looked at starts within 0.1 ms of bsnes's.
+compared. 349 end on the same picture to the pixel. The sound is alike
+(a correlation of 0.99 or better) in 351, and the first sound of eight
+games looked at starts within 0.1 ms of bsnes's. For this comparison the
+core was built with two of bsnes's rules in place of its own, which are
+listed under [what still differs](#what-still-differs).
+
+**The chip games, against bsnes.** The eight Super FX games and the seven
+SA-1 games in the library were compared on every one of those 1,500
+frames, not only the last, once left alone and once with the buttons.
+All fifteen draw bsnes's picture on every frame, the Super FX games with
+a third rule of bsnes's in place: its clock for the first Super FX chip.
 
 The test ROMs were compared the same way: of 130 that draw a picture,
 125 are the same to the pixel after 300 frames. The five others are
@@ -49,21 +60,38 @@ happens.
 
 ## What still differs
 
-From bsnes, in the 21 games that don't end on its picture:
+Three things this core does on purpose that the bsnes it was compared
+with doesn't. The comparisons above were made with the first two set
+bsnes's way, and the Super FX one with the third as well; the core as
+built has none of them:
+
+- HDMA is asked for by the rule bsnes gained on 2026-12-02. The libretro
+  core compared against is older.
+- When a single transfer runs through the end of a field, the buttons
+  for the next frame are read a frame later here.
+- The first Super FX chip (*Star Fox* and two others) runs from the
+  console's clock, as the cartridge does. bsnes gives it a clock of its
+  own, a little slower, so those three games drift from it by a frame
+  now and then.
+
+A fault found in the processor on the way, in the timing of one
+instruction (`XBA`) when an interrupt is waiting, is why eleven games
+that differed on 2026-12-25 are now the same.
+
+From bsnes, in the ten games that don't end on its picture:
 
 | Game | What differs |
 |---|---|
-| King Arthur's World, Super Tennis, Taz-Mania, Jimmy Connors Pro Tennis Tour | A row or a few pixels (under 0.2% of the picture). Super Tennis's is one row of its court, where the game rewrites a table while HDMA reads it |
-| Daffy Duck: The Marvin Missions, Kirby's Avalanche, Mortal Kombat 3, Batman Returns, NHL Stanley Cup, Sunset Riders, Ultima: Runes of Virtue II | Under 1% of the picture at the end, the same as bsnes at most moments before it |
-| Mario Paint | About 1% of the picture from seven seconds in. Not looked into |
-| Arcade's Greatest Hits, WWF WrestleMania: The Arcade Game, Super Alfred Chicken, Izzy's Quest for the Olympic Rings | 2 to 3% at the end. Super Alfred Chicken is a step of a fade apart five seconds in, before any button |
-| Shanghai II: Dragon's Eye, The Simpsons: Bart's Nightmare, Where in Time Is Carmen Sandiego?, Biker Mice from Mars, NFL Quarterback Club '96 | A different screen at the end: the game is a frame or more apart from bsnes by then. All five match bsnes for the first six seconds |
+| F-ZERO, Wings 2: Aces High | A few pixels at the end (under 0.01% of the picture). They first differ 22 and 6 seconds in |
+| Mario Paint, Mortal Kombat 3, Batman Returns | Under 1% of the picture at the end. Mario Paint first differs 6 seconds in, Batman Returns 3 seconds in, Mortal Kombat 3 at 23 |
+| Battletoads in Battlemaniacs, Natsume Championship Wrestling | 1.5 to 2% at the end, the same as bsnes for the first 17 and 20 seconds |
+| Ranma ½: Hard Battle, Where in Time Is Carmen Sandiego? | A different screen at the end: the game is a frame or more apart from bsnes by then. They match bsnes for the first 20 and 24 seconds |
+| The Peace Keepers | Draws 239 lines by the end, which the comparison doesn't line up with bsnes's 224. Lined up by hand, the picture is the same |
 
 None of these has been found to be a fault a player would see: each
 plays, and the pictures are both the game's own, some frames apart. They
-are listed because the cause isn't known. One known cause: when a single
-transfer runs through the end of a field, the buttons for the next frame
-are read a frame later here than in bsnes.
+are listed because the cause isn't known, and six of them matched on
+2026-12-25, so the cause may be new.
 
 From bsnes, in the test ROMs:
 

@@ -57,6 +57,20 @@ pub trait Bus {
     fn irq(&mut self) -> bool {
         false
     }
+
+    /// Where an NMI (or an IRQ) goes, when the wiring says and not the
+    /// ROM: the SA-1 keeps its vectors in registers, and spends no cycles
+    /// reading them.
+    fn vector(&mut self, _nmi: bool) -> Option<u16> {
+        None
+    }
+
+    /// Whether a halted processor looks at its interrupts before each idle
+    /// cycle, and `WAI` ends only on one it will take: the SA-1's, as
+    /// bsnes has it. The console's own is woken by the line itself.
+    fn halts_polled(&self) -> bool {
+        false
+    }
 }
 
 /// Where an operand is, and so where its second and third bytes are.
@@ -258,7 +272,7 @@ impl Cpu {
     /// Look at the interrupt lines: before an instruction's last cycle.
     fn poll(&mut self, bus: &mut impl Bus) {
         self.nmi_seen |= bus.nmi();
-        self.irq_seen = bus.irq() && !self.flag(FLAG_I);
+        self.irq_seen = !self.flag(FLAG_I) && bus.irq();
     }
 
     fn fetch(&mut self, bus: &mut impl Bus) -> u8 {
@@ -603,6 +617,15 @@ impl Cpu {
     /// Take an interrupt, or `BRK` or `COP`: the return address and flags
     /// pushed, and the program at the vector.
     fn interrupt(&mut self, bus: &mut impl Bus, vector: [u16; 2], flags: u8) {
+        self.enter(bus, flags);
+        let at = vector[self.e as usize] as u32;
+        let lo = bus.read(at);
+        self.poll(bus);
+        self.pc = u16::from_le_bytes([lo, bus.read(at + 1)]);
+    }
+
+    /// What every interrupt pushes and sets, before it goes to its vector.
+    fn enter(&mut self, bus: &mut impl Bus, flags: u8) {
         if !self.e {
             self.push(bus, self.pbr);
         }
@@ -612,14 +635,28 @@ impl Cpu {
         self.set_flag(FLAG_I, true);
         self.set_flag(FLAG_D, false);
         self.pbr = 0;
-        let at = vector[self.e as usize] as u32;
-        let lo = bus.read(at);
+    }
+
+    /// Whether the next step takes an interrupt and runs no instruction.
+    pub fn interrupt_due(&self) -> bool {
+        !self.stopped && !self.waiting && (self.nmi_seen || self.irq_seen)
+    }
+
+    /// A cycle of `STP` or `WAI`, for [`Bus::halts_polled`].
+    fn halted(&mut self, bus: &mut impl Bus) {
         self.poll(bus);
-        self.pc = u16::from_le_bytes([lo, bus.read(at + 1)]);
+        bus.idle();
+        if self.waiting && (self.nmi_seen || self.irq_seen) {
+            self.waiting = false;
+            bus.idle();
+        }
     }
 
     /// Run one instruction, or take an interrupt in place of it.
     pub fn step(&mut self, bus: &mut impl Bus) {
+        if (self.stopped || self.waiting) && bus.halts_polled() {
+            return self.halted(bus);
+        }
         if self.stopped {
             bus.idle();
             return;
@@ -639,7 +676,8 @@ impl Cpu {
             bus.idle();
         }
         if self.nmi_seen || self.irq_seen {
-            let vector = if self.nmi_seen { VECTOR_NMI } else { VECTOR_IRQ };
+            let nmi = self.nmi_seen;
+            let vector = if nmi { VECTOR_NMI } else { VECTOR_IRQ };
             self.nmi_seen = false;
             self.irq_seen = false;
             // Two cycles looking at the instruction it won't run.
@@ -647,7 +685,13 @@ impl Cpu {
             bus.idle();
             // In emulation mode the break flag is pushed clear.
             let flags = if self.e { self.p & !FLAG_X } else { self.p };
-            self.interrupt(bus, vector, flags);
+            match bus.vector(nmi) {
+                Some(to) => {
+                    self.enter(bus, flags);
+                    self.pc = to;
+                }
+                None => self.interrupt(bus, vector, flags),
+            }
             return;
         }
         self.execute(bus);
@@ -1127,10 +1171,12 @@ impl Cpu {
                 }
                 self.set_zn(v, true);
             }
-            // XBA: the accumulator's halves change places.
+            // XBA: the accumulator's halves change places. Both cycles
+            // are idle ones, also with an interrupt about to be taken.
             0xEB => {
                 bus.idle();
-                self.implied(bus);
+                self.poll(bus);
+                bus.idle();
                 self.a = self.a.swap_bytes();
                 self.set_zn(self.a, false);
             }
@@ -1154,6 +1200,14 @@ impl Cpu {
                 self.pc = self.pc.wrapping_add(1);
             }
             // STP, WAI
+            0xDB | 0xCB if bus.halts_polled() => {
+                if opcode == 0xDB {
+                    self.stopped = true;
+                } else {
+                    self.waiting = true;
+                }
+                self.halted(bus);
+            }
             0xDB | 0xCB => {
                 bus.idle();
                 self.poll(bus);
@@ -1228,6 +1282,7 @@ mod tests {
     struct Ram {
         bytes: Vec<u8>,
         cycles: u32,
+        idles: u32,
         nmi: bool,
         irq: bool,
     }
@@ -1245,6 +1300,7 @@ mod tests {
 
         fn idle(&mut self) {
             self.cycles += 1;
+            self.idles += 1;
         }
 
         fn nmi(&mut self) -> bool {
@@ -1259,7 +1315,7 @@ mod tests {
     /// A machine reset onto `program` at 0x8000, with an NMI handler at
     /// 0x9000 and an IRQ handler at 0xA000 in both modes.
     fn machine(program: &[u8]) -> (Cpu, Ram) {
-        let mut ram = Ram { bytes: vec![0xEA; 0x1_0000], cycles: 0, nmi: false, irq: false };
+        let mut ram = Ram { bytes: vec![0xEA; 0x1_0000], cycles: 0, idles: 0, nmi: false, irq: false };
         ram.bytes[0x8000..0x8000 + program.len()].copy_from_slice(program);
         for (vector, to) in [(VECTOR_RESET, 0x8000u16), (VECTOR_NMI[0], 0x9000), (VECTOR_NMI[1], 0x9000), (VECTOR_IRQ[0], 0xA000), (VECTOR_IRQ[1], 0xA000)] {
             ram.bytes[vector as usize..vector as usize + 2].copy_from_slice(&to.to_le_bytes());
@@ -1323,6 +1379,24 @@ mod tests {
         cpu.step(&mut ram);
         assert!(!cpu.waiting);
         assert_eq!(cpu.pc, 0x8002, "the flag is set: it goes on, and doesn't take it");
+    }
+
+    #[test]
+    fn an_interrupt_coming_makes_a_read_of_one_idle_cycle_but_not_of_xba() {
+        // CLI, then NOP or XBA with the interrupt line low.
+        let idles = |opcode: u8| {
+            let (mut cpu, mut ram) = machine(&[0x58, opcode]);
+            cpu.step(&mut ram);
+            ram.irq = true;
+            let before = ram.idles;
+            cpu.step(&mut ram);
+            cpu.step(&mut ram);
+            assert_eq!(cpu.pc, 0xA000, "and the interrupt is taken after it");
+            ram.idles - before
+        };
+        // The interrupt's own sequence has one idle cycle.
+        assert_eq!(idles(0xEA), 1, "the NOP's idle cycle reads the next place");
+        assert_eq!(idles(0xEB), 3, "both of XBA's stay idle, as bsnes has them");
     }
 
     #[test]

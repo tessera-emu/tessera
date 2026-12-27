@@ -265,7 +265,27 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
 
 ### 6. Cartridge chips
 
-- [ ] Super FX and SA-1, the two that are processors
+- [x] Super FX (2026-12-26): the GSU, ported from bsnes
+  (`systems/snes/src/superfx.rs`). It runs beside the console and catches
+  up where bsnes has it catch up, stopping part way through an
+  instruction when that is where the console overtakes it. Eight games
+  (*Star Fox*, *Starwing*, *Star Fox 2*, *Yoshi's Island*, *Stunt Race
+  FX*, *Doom*, *Vortex*, *Dirt Trax FX*) show bsnes's picture on every
+  one of 1,500 frames, with buttons pressed and without
+- [x] SA-1 (2026-12-26): a second 65C816 on the console's processor code
+  (`systems/snes/src/sa1.rs`), with bsnes's timing: two ticks a step,
+  and more steps where both processors are at the same memory. Its
+  timers, arithmetic, bit reader, transfers and character conversion.
+  The library's seven games (*Super Mario RPG*, *Kirby Super Star*,
+  *Kirby's Dream Land 3*, *PGA Tour 96*, *PGA European Tour*, *Power
+  Rangers Zeo: Battle Racers*, *Dragon Ball Z: Hyper Dimension*) show
+  bsnes's picture on every one of 1,500 frames, both ways
+- [ ] Speed with a chip. On a desktop, emulation alone, a minute of each:
+  the Super FX games take 4.1 to 5.9 ms a frame (*Doom* the most) and
+  the SA-1 games 5.3 to 6.9 ms (*Kirby Super Star* the most), where a
+  game with no chip takes 2.4. Both are over the 5 ms budget before a
+  handheld, which is slower, has been measured
+- [ ] A Super FX game and an SA-1 game played in the app on a handheld
 - [ ] The DSP family and the Seta chips, from their files
 - [ ] S-DD1, SPC7110, CX4, OBC1, and the clocks
 - [ ] The sweep again, over the games with a chip

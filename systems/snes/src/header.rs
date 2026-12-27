@@ -72,6 +72,9 @@ pub struct Header {
     /// Whether the game asks for the faster of the ROM's two speeds.
     pub fast: bool,
     pub chip: Option<Chip>,
+    /// The header's byte for what is in the cartridge, which `chip` was
+    /// read from.
+    pub kind: u8,
     /// Save memory in bytes, and whether a battery keeps it.
     pub ram: usize,
     pub battery: bool,
@@ -130,9 +133,9 @@ impl Header {
         };
         // A Super FX keeps its RAM's size in the extended header.
         let ram = match (chip, h[0x18], before[0x0D]) {
-            (Some(Chip::SuperFx), _, n @ 1..=9) if extended => 0x400 << n,
+            (Some(Chip::SuperFx), _, n) if extended && n & 15 != 0 => 0x400 << (n & 15).min(8),
             // Before the extended header, every Super FX had 32 KiB.
-            (Some(Chip::SuperFx), _, _) if !extended => 0x8000,
+            (Some(Chip::SuperFx), _, _) => 0x8000,
             (_, n @ 1..=9, _) => 0x400 << n,
             _ => 0,
         };
@@ -146,6 +149,7 @@ impl Header {
             map,
             fast: h[0x15] & 0x10 != 0,
             chip,
+            kind,
             ram,
             battery: matches!(kind & 0x0F, 2 | 5 | 6),
             country: h[0x19],
@@ -153,6 +157,12 @@ impl Header {
             valid: u16::from_le_bytes([h[0x1E], h[0x1F]]) == checksum(rom),
             copier,
         })
+    }
+
+    /// Whether its Super FX is the first one, the Mario Chip of Star Fox,
+    /// which has no crystal and runs off the console's clock.
+    pub fn mario_chip(&self) -> bool {
+        self.chip == Some(Chip::SuperFx) && self.kind == 0x13
     }
 
     /// Whether it was made for 50 Hz televisions.
@@ -359,6 +369,14 @@ mod tests {
         assert_eq!(chip(0x20, 0xF3, 0x10), Some(Chip::Cx4));
         assert_eq!(chip(0x20, 0xF6, 0x01), Some(Chip::Seta));
         assert_eq!(chip(0x20, 0x02, 0), None);
+    }
+
+    #[test]
+    fn only_the_first_super_fx_is_a_mario_chip() {
+        let mario = |kind| Header::parse(&rom(0x8_0000, 0x7FC0, 0x20, kind)).unwrap().mario_chip();
+        assert!(mario(0x13));
+        assert!(!mario(0x15) && !mario(0x1A), "the later ones have a crystal");
+        assert!(!mario(0x03), "nor is another chip one");
     }
 
     #[test]

@@ -83,6 +83,8 @@ pub struct Bus {
     prev_v: u16,
     /// Ticks the sound unit hasn't run yet.
     apu_behind: u64,
+    /// Ticks the cartridge's chip has still to catch up on.
+    chip_behind: u64,
     /// Pictures finished and not yet taken. There can be two: a long
     /// transfer goes on inside one step of the processor, through more
     /// than one field.
@@ -92,6 +94,9 @@ pub struct Bus {
     pub frames_ready: u8,
     /// What was last on the data bus.
     mdr: u8,
+    /// The address the bus last carried: an SA-1 is slower at memory the
+    /// console is at too.
+    mar: u32,
     /// The length of the processor's cycle under way.
     cycle: u16,
 
@@ -175,11 +180,20 @@ impl Bus {
         self.pal = pal;
         self.ppu.pal = pal;
         self.apu.set_clock(Self::master_clock(pal));
+        self.cart.set_region(pal);
     }
 
     /// The master clock, in hertz.
-    fn master_clock(pal: bool) -> u64 {
+    pub(crate) fn master_clock(pal: bool) -> u64 {
         if pal { 21_281_370 } else { 21_477_273 }
+    }
+
+    /// The master clock as a cartridge's chip counts against it: in whole
+    /// hertz, the fraction dropped, as bsnes has it. A chip with its own
+    /// crystal drifts against the console by what the two are apart, and
+    /// one hertz more would move it a tick every second.
+    pub(crate) fn chip_clock(pal: bool) -> u32 {
+        if pal { 21_281_370 } else { 21_477_272 }
     }
 
     pub fn new(cart: Cart) -> Self {
@@ -188,7 +202,7 @@ impl Bus {
             ppu: Ppu::new(pal),
             apu: Apu::new(Self::master_clock(pal)),
             cart,
-            wram: vec![0x55; 0x2_0000],
+            wram: vec![0; 0x2_0000],
             pal,
             h: 0,
             v: 0,
@@ -197,8 +211,10 @@ impl Bus {
             prev_line_len: LINE,
             prev_v: 0,
             apu_behind: 0,
+            chip_behind: 0,
             frames_ready: 0,
             mdr: 0,
+            mar: 0,
             cycle: 8,
             nmi_enable: false,
             nmi_valid: false,
@@ -338,6 +354,31 @@ impl Bus {
     }
 
     fn step(&mut self, clocks: u16) {
+        if !self.cart.has_processor() {
+            return self.step_console(clocks);
+        }
+        // A chip with a clock of its own runs beside the console. It
+        // catches up where bsnes has it catch up: before the processor
+        // reads or writes, with each byte DMA moves, and as a line starts,
+        // but not in the last four ticks of a read nor in a cycle that
+        // uses no memory. So an interrupt the chip raises in those is
+        // seen one look later.
+        let (before, line) = (self.clock, self.v);
+        self.step_console(clocks);
+        self.chip_behind += self.clock - before;
+        if self.v != line {
+            self.sync_chip();
+        }
+    }
+
+    /// Let the cartridge's chip catch up with the console.
+    fn sync_chip(&mut self) {
+        if self.chip_behind > 0 {
+            self.cart.run_chip(std::mem::take(&mut self.chip_behind), self.mar);
+        }
+    }
+
+    fn step_console(&mut self, clocks: u16) {
         self.apu_behind += clocks as u64;
         let due = self.h + clocks >= self.next_h;
         if !due && self.clock >= self.slow_until {
@@ -571,12 +612,18 @@ impl Bus {
 
     fn load(&mut self, addr: u32) -> u8 {
         let (bank, a) = ((addr >> 16) as u8, addr as u16);
+        if self.cart.sa1.is_some()
+            && let Some(value) = self.cart.sa1_read(addr, self.mdr)
+        {
+            return value;
+        }
         match bank {
             0x7E | 0x7F => self.wram[addr as usize & 0x1_FFFF],
             _ if bank & 0x40 == 0 => match a {
                 0x0000..=0x1FFF => self.wram[a as usize],
                 0x2100..=0x21FF => self.read_b(a as u8),
                 0x4000..=0x43FF => self.read_io(a),
+                0x3000..=0x34FF if self.cart.fx.is_some() => self.cart.fx.as_mut().map_or(0, |fx| fx.read_io(a)),
                 0x2000..=0x5FFF => self.mdr,
                 _ => self.cart.read(bank, a).unwrap_or(self.mdr),
             },
@@ -586,12 +633,20 @@ impl Bus {
 
     fn store(&mut self, addr: u32, value: u8) {
         let (bank, a) = ((addr >> 16) as u8, addr as u16);
+        if self.cart.sa1.is_some() && self.cart.sa1_write(addr, value) {
+            return;
+        }
         match bank {
             0x7E | 0x7F => self.wram[addr as usize & 0x1_FFFF] = value,
             _ if bank & 0x40 == 0 => match a {
                 0x0000..=0x1FFF => self.wram[a as usize] = value,
                 0x2100..=0x21FF => self.write_b(a as u8, value),
                 0x4000..=0x43FF => self.write_io(a, value),
+                0x3000..=0x34FF if self.cart.fx.is_some() => {
+                    if let Some(fx) = &mut self.cart.fx {
+                        fx.write_io(a, value);
+                    }
+                }
                 0x2000..=0x5FFF => {}
                 _ => self.cart.write(bank, a, value),
             },
@@ -814,6 +869,10 @@ impl Bus {
     fn dma_step(&mut self, clocks: u16) {
         self.dma_clocks += clocks as u32;
         self.step(clocks);
+        // Each half of a byte's eight ticks.
+        if clocks == 4 {
+            self.sync_chip();
+        }
     }
 
     /// At the start of each of the processor's cycles: a transfer that was
@@ -867,14 +926,14 @@ impl Bus {
     fn dma_align(&mut self) {
         self.dma_clocks = 0;
         self.dma_step(8 - (self.clock & 7) as u16);
+        self.sync_chip();
     }
 
     /// Wait for the processor's own cycle to come round again.
     fn dma_rejoin(&mut self) {
         self.step(self.cycle - (self.dma_clocks % self.cycle as u32) as u16);
+        self.sync_chip();
     }
-
-
 
     /// Whether DMA can reach an address on the A bus: not the B bus, nor
     /// the processor's own registers.
@@ -886,6 +945,7 @@ impl Bus {
     fn transfer(&mut self, i: usize, addr: u32, index: u8) {
         let c = self.dma[i];
         let b = c.target.wrapping_add(PATTERNS[c.control as usize & 7][index as usize & 3]);
+        self.mar = addr;
         // The work memory can't be moved to itself through its own port.
         let valid_b = b != 0x80 || (addr & 0xFE_0000 != 0x7E_0000 && addr & 0x40_E000 != 0);
         // The byte is read half way through its eight ticks and written
@@ -1030,6 +1090,7 @@ impl Bus {
 
     /// A byte of an HDMA table: eight ticks, read half way.
     fn dma_read(&mut self, addr: u32) -> u8 {
+        self.mar = addr;
         self.dma_step(4);
         self.mdr = if Self::valid_a(addr) { self.load(addr) } else { 0 };
         self.dma_step(4);
@@ -1062,6 +1123,11 @@ impl Bus {
         }
         self.ppu.save_state(w);
         self.apu.save_state(w);
+        if self.cart.has_processor() {
+            w.u64(self.chip_behind);
+            w.u32(self.mar);
+        }
+        self.cart.save_state(w);
     }
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -1116,7 +1182,13 @@ impl Bus {
         self.frames_ready = self.frames_ready.min(3);
         self.disturb();
         self.ppu.load_state(r)?;
-        self.apu.load_state(r)
+        self.apu.load_state(r)?;
+        if self.cart.has_processor() {
+            // Never more than a few cycles' worth.
+            self.chip_behind = r.u64()?.min(4096);
+            self.mar = r.u32()? & 0xFF_FFFF;
+        }
+        self.cart.load_state(r)
     }
 }
 
@@ -1124,7 +1196,9 @@ impl wdc65816::Bus for Bus {
     fn read(&mut self, addr: u32) -> u8 {
         self.cycle = self.speed(addr);
         self.dma_edge();
+        self.mar = addr;
         self.step(self.cycle - 4);
+        self.sync_chip();
         let value = self.load(addr);
         // The processor's own registers don't drive the bus.
         if addr & 0x40_FC00 != 0x4000 {
@@ -1139,7 +1213,9 @@ impl wdc65816::Bus for Bus {
         self.alu();
         self.cycle = self.speed(addr);
         self.dma_edge();
+        self.mar = addr;
         self.step(self.cycle);
+        self.sync_chip();
         self.mdr = value;
         self.store(addr, value);
     }
@@ -1156,6 +1232,7 @@ impl wdc65816::Bus for Bus {
     }
 
     fn irq(&mut self) -> bool {
-        self.irq_transition
+        self.irq_transition || self.cart.irq()
     }
 }
+

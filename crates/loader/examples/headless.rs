@@ -13,7 +13,11 @@
 //! (`dmg_boot.bin`, `cgb_boot.bin`). `--setting palette=color` applies a setting.
 //! `--cheat` puts a cheat in effect, its lines joined with `+`.
 //! `--save-in` gives the game a battery save to start with and `--save-out`
-//! writes the one it ends with.
+//! writes the one it ends with. `--sums` writes a line for each frame, a sum
+//! of its picture taken at 256 columns and five bits a color and a sum of
+//! the system's first memory region, to set beside another emulator's and
+//! find the frame where the two part; `--ram-out` writes that memory as it
+//! is at the end.
 
 use std::time::Instant;
 
@@ -65,7 +69,34 @@ fn save_wav(samples: &[f32], rate: u32, path: &str) -> std::io::Result<()> {
     std::fs::write(path, out)
 }
 
+/// A sum of a picture that another emulator's same picture also has,
+/// whatever its width and however it widens five bits of color to eight.
+fn picture_sum(fb: &Framebuffer) -> u64 {
+    let (w, h) = (fb.width as usize, fb.height as usize);
+    let step = (w / 256).max(1);
+    let mut sum = 0xCBF2_9CE4_8422_2325u64;
+    for y in 2..h.saturating_sub(2) {
+        for x in (0..w).step_by(step) {
+            for c in 0..3 {
+                sum = (sum ^ (fb.pixels[(y * w + x) * 4 + c] >> 3) as u64).wrapping_mul(0x0100_0000_01B3);
+            }
+        }
+    }
+    sum
+}
+
+/// The system's first memory region: its working memory.
+fn first_region(system: &dyn tessera_core::System) -> Vec<u8> {
+    let Some(region) = system.memory_regions().into_iter().next() else { return Vec::new() };
+    let mut bytes = vec![0; region.size];
+    system.read_memory(region.id, 0, &mut bytes);
+    bytes
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sums_out = None::<String>;
+    let mut ram_out = None::<String>;
+    let mut sums = String::new();
     let mut path = None;
     let mut frames: u32 = 600;
     let mut png_out = None;
@@ -83,6 +114,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--wav" => wav_out = Some(args.next().ok_or("--wav needs a path")?),
             "--save-in" => save_in = Some(args.next().ok_or("--save-in needs a path")?),
             "--save-out" => save_out = Some(args.next().ok_or("--save-out needs a path")?),
+            "--sums" => sums_out = Some(args.next().ok_or("--sums needs a path")?),
+            "--ram-out" => ram_out = Some(args.next().ok_or("--ram-out needs a path")?),
             "--bios" => bios.push(args.next().ok_or("--bios needs a path")?),
             "--cheat" => cheats.push(args.next().ok_or("--cheat needs a cheat's lines, joined with +")?),
             "--setting" => {
@@ -145,6 +178,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         system.run_frame(&input);
+        if sums_out.is_some() {
+            let ram = first_region(system.as_ref()).iter().fold(0xCBF2_9CE4_8422_2325u64, |sum, &b| (sum ^ b as u64).wrapping_mul(0x0100_0000_01B3));
+            sums.push_str(&format!("{frame} {:016x} {ram:016x}\n", picture_sum(system.framebuffer())));
+        }
         if wav_out.is_some() {
             system.drain_audio(&mut audio);
         } else {
@@ -163,6 +200,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         save_wav(&audio, info.audio_sample_rate, &out)?;
         let peak = audio.iter().fold(0f32, |m, v| m.max(v.abs()));
         println!("saved {out} ({:.1} s, peak {peak:.2})", audio.len() as f64 / 2.0 / info.audio_sample_rate as f64);
+    }
+    if let Some(out) = sums_out {
+        std::fs::write(&out, sums)?;
+    }
+    if let Some(out) = ram_out {
+        std::fs::write(&out, first_region(system.as_ref()))?;
     }
     if let Some(out) = png_out {
         save_png(system.framebuffer(), &out)?;

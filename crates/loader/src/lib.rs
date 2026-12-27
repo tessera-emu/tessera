@@ -35,7 +35,8 @@ pub enum SystemKind {
     PlayStation,
     Nes,
     Gba,
-    /// The Super Nintendo: games with no chip in the cartridge play.
+    /// The Super Nintendo: games with no chip in the cartridge play, and
+    /// those with a Super FX.
     Snes,
 }
 
@@ -588,8 +589,8 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         }
         SystemKind::Snes => {
             let cart = tessera_snes::Cart::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
-            // The cartridges with a chip of their own come later.
-            if cart.header.chip.is_some() {
+            // Most of the cartridges with a chip of their own come later.
+            if !cart.playable() {
                 return Err(LoadError::NotPlayableYet { system: "Super Nintendo special-chip" });
             }
             let title = cart.header.title.trim().to_string();
@@ -739,8 +740,10 @@ mod tests {
         let mut loaded = load("game.sfc", rom.clone()).unwrap();
         loaded.system.run_frame(&Default::default());
         assert_eq!((loaded.title.as_str(), loaded.system.framebuffer().width), ("SUPER MARIOWORLD", 256));
-        // A Super FX.
-        rom[0x7FD6] = 0x13;
+        // An SA-1 starts too; an S-DD1 not yet.
+        rom[0x7FD6] = 0x35;
+        assert!(load("game.sfc", rom.clone()).is_ok());
+        rom[0x7FD6] = 0x45;
         let Err(e) = load("game.sfc", rom) else { panic!("its chip isn't there yet") };
         assert_eq!(e.to_string(), "Super Nintendo special-chip games can't be played yet");
     }

@@ -2,8 +2,8 @@
 //!
 //! The main processor ([`tessera_cpu::wdc65816`]) runs an instruction at a
 //! time against the [`bus`], which keeps the clock and brings the picture
-//! and the sound unit up to it. None of the cartridges' own chips yet: the
-//! plan is `docs/systems/snes/plan.md`.
+//! and the sound unit up to it. Of the cartridges' own chips, the Super FX
+//! ([`superfx`]): the plan is `docs/systems/snes/plan.md`.
 
 use tessera_core::{BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, SettingKind, StateError, StateReader, StateWriter, System, SystemInfo};
 use tessera_cpu::wdc65816::Cpu;
@@ -16,6 +16,8 @@ mod dsp;
 mod header;
 mod ppu;
 pub mod retroarch;
+pub mod sa1;
+pub mod superfx;
 pub use bus::Bus;
 pub use cart::{Cart, NotAGame};
 pub use header::{COPIER_HEADER, Chip, Header, Map, checksum};
@@ -223,6 +225,9 @@ impl System for Snes {
         }
         self.bus.frames_ready = self.bus.frames_ready.saturating_sub(1);
         self.bus.sync_apu();
+        // What the chip owes the save memory is written before anything
+        // outside the frame reads it.
+        self.bus.cart.settle();
         let (width, mut height) = self.bus.ppu.frame(&mut self.frame.pixels);
         // The 239 lines are the 224 with seven more above and eight
         // below; twice that when the picture is interlaced.
@@ -268,7 +273,8 @@ impl System for Snes {
     }
 
     fn reset(&mut self) {
-        let cart = self.bus.cart.clone();
+        let mut cart = self.bus.cart.clone();
+        cart.power();
         let (pads, region, crop) = (self.bus.pads, self.region, self.crop_overscan);
         let ram_cheats = std::mem::take(&mut self.ram_cheats);
         *self = Self::new(cart);
@@ -279,6 +285,7 @@ impl System for Snes {
     }
 
     fn soft_reset(&mut self) {
+        self.bus.cart.power();
         self.bus.reset();
         self.bus.reset_delay();
         self.cpu.reset(&mut self.bus);
