@@ -22,7 +22,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SUPER_NINTENDO, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SATELLAVIEW, SUPER_NINTENDO, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -139,8 +139,9 @@ impl SystemKind {
             SystemKind::Nes => &["nes", "fds", "qd"],
             // .mb = a game sent over the link cable, which starts in RAM.
             SystemKind::Gba => &["gba", "agb", "mb"],
-            // .smc, .swc and .fig = as the copiers of the 1990s wrote them.
-            SystemKind::Snes => &["sfc", "smc", "swc", "fig"],
+            // .smc, .swc and .fig = as the copiers of the 1990s wrote them;
+            // .bs = a Satellaview download, as its memory pack held it.
+            SystemKind::Snes => &["sfc", "smc", "swc", "fig", "bs"],
         }
     }
 
@@ -358,6 +359,11 @@ pub struct Identity {
     pub region: &'static str,
 }
 
+/// Whether a file is a Satellaview download, by its name: `.bs`.
+fn is_pack(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("bs"))
+}
+
 /// Unpack and identify a game file, reading its header and hashing it.
 pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     let file = unpack(name, data)?;
@@ -390,6 +396,10 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         SystemKind::Gba => {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (&GAME_BOY_ADVANCE, None, title)
+        }
+        // A download has a header of its own, and no copier wrote one.
+        SystemKind::Snes if is_pack(&file.name) => {
+            (&SATELLAVIEW, None, tessera_snes::PackHeader::parse(&file.data).map_or_else(String::new, |h| h.title))
         }
         SystemKind::Snes => {
             let header = tessera_snes::Header::parse(&file.data);
@@ -587,6 +597,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(tessera_gba::Gba::new(file.data.clone())), title)
         }
+        SystemKind::Snes if is_pack(&file.name) => return Err(LoadError::NotPlayableYet { system: "Satellaview" }),
         SystemKind::Snes => {
             let cart = tessera_snes::Cart::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             // Most of the cartridges with a chip of their own come later.
@@ -721,6 +732,22 @@ mod tests {
     /// Super Nintendo games are known by their header, hashed without a
     /// copier's; one with a chip of its own says plainly that it can't be
     /// played yet.
+    #[test]
+    fn a_satellaview_download_is_its_own_system() {
+        let mut pack = vec![0u8; 0x10_0000];
+        pack[0x7FC0..0x7FC7].copy_from_slice(b"BS TEST");
+        pack[0x7FD6..0x7FDB].copy_from_slice(&[0x90, 0x60, 0x20, 0x30, 0x33]);
+        let sum = tessera_snes::pack::checksum(&pack, 0x7FB0, 0);
+        pack[0x7FDC..0x7FDE].copy_from_slice(&(sum ^ 0xFFFF).to_le_bytes());
+        pack[0x7FDE..0x7FE0].copy_from_slice(&sum.to_le_bytes());
+        let id = identify("Test (Japan).bs", pack.clone()).unwrap();
+        assert_eq!((id.kind, id.system.id, id.header_title.as_str()), (SystemKind::Snes, "satellaview", "BS TEST"));
+        assert_eq!(GameSystem::by_folder("satellaview").map(|s| s.name), Some("Satellaview"));
+        // The same bytes named as a cartridge are the Super Nintendo's.
+        assert_eq!(identify("Test (Japan).sfc", pack.clone()).unwrap().system.id, "snes");
+        assert!(matches!(load("Test (Japan).bs", pack), Err(LoadError::NotPlayableYet { system: "Satellaview" })));
+    }
+
     #[test]
     fn a_snes_game_is_known_and_starts() {
         let mut rom = vec![0u8; 0x8000];

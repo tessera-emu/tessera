@@ -9,11 +9,13 @@ use tessera_core::{BiosFile, Button, CheatFormat, Framebuffer, InputState, Memor
 use tessera_cpu::wdc65816::Cpu;
 
 mod apu;
+pub mod bsmemory;
 mod bus;
 mod cart;
 pub mod cheats;
 mod dsp;
 mod header;
+pub mod pack;
 pub mod ports;
 mod ppu;
 pub mod retroarch;
@@ -29,6 +31,7 @@ pub mod superfx;
 pub use bus::Bus;
 pub use cart::{Cart, NotAGame};
 pub use header::{COPIER_HEADER, Chip, Header, Map, checksum};
+pub use pack::PackHeader;
 use ports::{Held, Plugged};
 
 /// The master clock of a 60 Hz console, over a frame's: 262 lines of 1,364
@@ -93,6 +96,10 @@ pub const BIOS: &[BiosFile] = &[
     chip("cx4.rom", &["SNES_cx4.rom"],
         "CX4 chip's table (Mega Man X2, Mega Man X3)",
         0xC00,
+    ),
+    chip("BS-X.bin", &["Satellaview_BS-X.sfc", "BS-X BIOS.sfc"],
+        "BS-X cartridge (the Satellaview's town)",
+        0x10_0000,
     ),
 ];
 

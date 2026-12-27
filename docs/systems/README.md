@@ -140,7 +140,7 @@ meant to come.
 | `psx` | Sony PlayStation | mednafen_psx, mednafen_psx_hw, pcsx_rearmed, swanstation | Playable (Phase 6, first) |
 | `pv1000` | Casio PV-1000 | mame |  |
 | `quake` | Quake | tyrquake, vitaquake2, vitaquake2-rogue, vitaquake2-xatrix, vitaquake2-zaero, vitaquake3 |  |
-| `satellaview` | Nintendo Satellaview | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mesen-s, mesen2 |  |
+| `satellaview` | Nintendo Satellaview | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mesen-s, mesen2 | With the Super Nintendo: downloads show in the library and don't play yet ([the plan](snes/satellaview.md)) |
 | `saturn` | Sega Saturn | mednafen_saturn, kronos, yabasanshiro, yabause |  |
 | `saturnjp` | Sega Saturn | mednafen_saturn, kronos, yabasanshiro, yabause |  |
 | `scummvm` | ScummVM Game Engine | scummvm |  |

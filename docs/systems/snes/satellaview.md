@@ -1,0 +1,161 @@
+# Satellaview plan
+
+Agreed 2026-12-27. Steps 0 and 1 are done: downloads show in the library,
+starting one says it can't be played yet, and the memory pack's chip is
+written and waits for a cartridge to put it in.
+
+**Goal:** the Satellaview's downloads play in the
+[Super Nintendo core](README.md): a game kept on a memory pack starts from
+the library, the BS-X cartridge's town can be walked, and a cartridge with
+a slot sees the pack put in it.
+
+**What it was.** An add-on for the Super Famicom, sold in Japan from 1995:
+a unit under the console that took data from a satellite, the BS-X
+cartridge that showed it as a town to walk about, and memory packs of
+flash memory that downloads were kept on. A handful of ordinary cartridges
+had a slot for a pack too. The broadcasts ended in 2000; what is left is
+what players had on their packs.
+
+## What proves it
+
+| Question | Passes when |
+|---|---|
+| Is the pack right? | The flash chip answers each of its commands as bsnes's does, by unit tests written from its source, and a pack written to and erased by the BS-X cartridge reads back the same |
+| Is the BS-X cartridge right? | It starts into its town and is the same as bsnes on every frame, with a pack in its slot and without |
+| Do the downloads play? | Every file in a library of 300 starts without the app, and a list of what each does is kept. Each that starts from the town in bsnes shows the same picture here when started straight |
+| Do the slotted cartridges see a pack? | Each cartridge with a slot is run with a data pack made for it, against bsnes |
+| Is it deterministic? | Save states replay to the same picture, sound and memory, as the rest of the core's do |
+
+## Decisions
+
+Decided 2026-12-27.
+
+| # | Question | Decided |
+|---|---|---|
+| 1 | How does a download start? | Straight in: the machine is set as the BS-X cartridge leaves it when it starts a pack, and the game runs. The town is its own entry in the library when the BS-X file is in the [`bios` folder](../../guide/files.md). The straight start is held to the real one: the same game started from the town, here and in bsnes |
+| 2 | The satellite's data? | A silent satellite, as bsnes has: the base unit's registers answer, its clock tells the time, and nothing is broadcast. The data files other emulators feed the town are in Not yet |
+| 3 | A pack in a cartridge's slot? | A **Memory pack** setting for each game with a slot, listing the packs in the `satellaview` folder. Empty by default |
+| 4 | Where in the library? | A system of its own, Satellaview, from ES-DE's `satellaview` folder, played by the Super Nintendo core, as the Famicom Disk System is by the NES's |
+| 5 | What a game writes to its pack? | Kept as a save beside the others, the pack's file never changed: a pack is 1 MB of flash, so the save is the whole pack once anything is written |
+| 6 | Which BS-X file? | The Japanese cartridge's own, `BS-X.bin` (also found as `Satellaview_BS-X.sfc` and `BS-X BIOS.sfc`), a megabyte. Which copy it is, the cartridge's own or a translation, is told by its hash when step 2 uses it |
+
+## Parts
+
+| Part | Where | Notes |
+|---|---|---|
+| The pack's header | `systems/snes/src/header.rs` | A pack's header is its own: the title, which of its blocks are used, how many starts are left, the date, the wiring, and whether it is a SoundLink game. Read in step 0 |
+| Memory pack | `systems/snes/src/bsmemory.rs` | Sharp's LH28F800SUT: 16 blocks of 64 KiB, its commands, status and identity, the page buffer, a block's erase taking its time. Mask-ROM packs, which only read. After bsnes's |
+| BS-X cartridge | `systems/snes/src/mcc.rs` | The MCC, which wires the cartridge's ROM, its 512 KiB of PSRAM and the pack to the console by switches a program sets and then commits together; and the cartridge's save memory |
+| Base unit | `systems/snes/src/satellaview.rs` | The registers at `$2188` to `$219F`, and the clock among them. No data comes from the satellite |
+| Slotted cartridges | `systems/snes/src/cart.rs` | Three kinds of board: LoROM and HiROM with a slot, and the SA-1 with one. The LoROM one's ROM wiring is in already |
+
+## Steps
+
+Each step ends with something that can be checked.
+
+### 0. Groundwork
+
+- [x] `.bs` files and the `satellaview` folder in the loader, as a system
+  of its own on the Super Nintendo core, with its icon and its place in
+  the skins (2026-12-27)
+- [x] A pack's header read (`systems/snes/src/pack.rs`, 2026-12-27), and
+  a library of 300 files read against it with the `bs_library` example:
+  [what it holds](#the-library-it-was-read-against)
+- [x] The BS-X file known to the app by name and size (2026-12-27)
+- [x] Starting a download says it can't be played yet (2026-12-27)
+
+**Done when:** Satellaview downloads show in the library with their
+titles.
+
+### 1. The memory pack
+
+- [x] The flash chip and the mask-ROM pack (`systems/snes/src/bsmemory.rs`,
+  2026-12-27), after bsnes's: every command it answers, the three status
+  registers, the two page buffers, locks, and a block's erase taking 300
+  ms from the chip's next look. A file shorter than a megabyte (32 of the
+  library's 300) is taken as the front of a pack and filled out with
+  erased memory; bsnes takes only whole ones
+- [x] What's written kept as a save, and given back: the pack's memory,
+  then each block's count of erasures and its lock. In a save state the
+  memory is kept only once it differs from the file's. Giving the save
+  to the app is for step 2, when a cartridge holds the pack
+- [ ] Which packs were plain ROM: nothing in a file says, and bsnes knows
+  them from a list
+
+**Done when:** the unit tests pass. They do: sixteen, each a behavior
+read from bsnes's source.
+
+### 2. The BS-X cartridge
+
+- [ ] The MCC, the PSRAM and the save memory
+- [ ] The base unit's registers and clock
+- [ ] The town, against bsnes frame for frame, with a pack and without
+- [ ] A download started from the town's menu by hand
+
+**Done when:** the town is bsnes's on every frame, and a pack starts from
+it.
+
+### 3. Straight in
+
+- [ ] The machine as the BS-X cartridge leaves it: the MCC's switches, the
+  PSRAM, the processor's registers, read from a run of the cartridge
+  itself starting a pack
+- [ ] Each kind of pack started straight shows what it shows started from
+  the town
+- [ ] The whole library swept
+
+**Done when:** every download starts, or is listed with its reason.
+
+### 4. Cartridges with a slot
+
+- [ ] The HiROM and SA-1 boards with a slot
+- [ ] The Memory pack setting
+- [ ] Each slotted cartridge with a data pack made for it, against bsnes
+
+**Done when:** each data pack in the library is seen by its game.
+
+### 5. In the app, and the pages
+
+- [ ] Played in the app on a desktop and a handheld
+- [ ] The games list, and the player's page
+
+**Done when:** the pages are written and the roadmap says playable.
+
+## The library it was read against
+
+300 files, each a memory pack as it was dumped, 2026-12-27:
+
+| | |
+|---|---|
+| Header found, checksum right | All 300 |
+| Size | 268 of 1 MB, 27 of 512 KiB, 3 of 256 KiB and 2 of 128 KiB |
+| Downloads in a pack | 265 packs hold one, 31 two, and four hold three, four or seven: 344 in all |
+| Wiring, of the first in each pack | 204 LoROM, 96 HiROM |
+| Runs from | 213 from the pack, 87 copied to the BS-X cartridge's memory first |
+| SoundLink | 158 |
+| Starts | 134 unlimited, 63 with some left, 103 used up |
+| A script for the BS-X cartridge, not a program | 13 |
+| Title in Shift-JIS, so the file's name is shown | 186 |
+
+What that taught: a pack holds as many downloads as fit, each with a
+header in its own first block and a checksum over its own blocks, which
+needn't be next to each other. Read as one file, 52 of the 300 seemed to
+have a wrong checksum. And a third of the files are of downloads whose
+starts are used up, which the BS-X cartridge would refuse: step 3 has to
+start them all the same.
+
+## Not yet
+
+- The satellite's data: the town's shops, news and downloads, from the
+  data files other emulators read (`BSX0120-0.bin` and the like).
+- SoundLink's voices and music, which came by radio beside the data and
+  were never kept. Those games run without them where they run at all.
+- The prototype packs of 2 and 4 MB, which were never sold.
+
+## References
+
+- **Hardware:** [fullsnes](https://problemkaputt.de/fullsnes.htm), and
+  the [SNESdev wiki](https://snes.nesdev.org/wiki/)
+- **Code that may be ported, credited:**
+  [bsnes](https://github.com/bsnes-emu/bsnes) (GPL-3.0): its memory pack,
+  MCC and base unit are what this follows

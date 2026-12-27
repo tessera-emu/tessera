@@ -411,7 +411,8 @@ steps above.
 ## Not yet
 
 - The Super Game Boy as a cartridge, with the Game Boy running inside it.
-- Satellaview (BS-X) and its downloads, and Sufami Turbo.
+- Satellaview (BS-X) and its downloads: [its own plan](satellaview.md),
+  begun 2026-12-27. And Sufami Turbo.
 - MSU-1, the add-on made by emulator authors for CD sound and video.
 - Linking two consoles, and netplay: with the roadmap's netplay.
 - A sharper mode 7, widescreen and other things the console didn't do.
