@@ -1,13 +1,16 @@
 //! The cartridge: its ROM, its save memory, and where the board's wiring
 //! puts each in the processor's 24 bits of address. The boards with no
-//! chip of their own, the Super FX's, the SA-1's, and those with one of
-//! NEC's signal processors.
+//! chip of their own, the Super FX's, the SA-1's, those with one of
+//! NEC's signal processors, and the OBC1's, the S-DD1's and the CX4's.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
+use crate::cx4::{self, Cx4};
 use crate::header::{Chip, Header, Map};
 use crate::necdsp::{Kind, NecDsp};
+use crate::obc1::Obc1;
 use crate::sa1::{Pak, Sa1};
+use crate::sdd1::Sdd1;
 use crate::superfx::{Memory, SuperFx};
 
 #[derive(Clone)]
@@ -23,6 +26,12 @@ pub struct Cart {
     /// A DSP or one of Seta's chips, and how the board wires it.
     pub dsp: Option<Box<NecDsp>>,
     dsp_board: DspBoard,
+    pub obc1: Option<Obc1>,
+    pub sdd1: Option<Box<Sdd1>>,
+    pub cx4: Option<Box<Cx4>>,
+    /// Whether one of those three is there, for the console's bus to ask
+    /// about each address.
+    pub(crate) hooked: bool,
 }
 
 /// The boards a NEC chip came on, which differ in where the console finds
@@ -97,20 +106,40 @@ impl Cart {
         };
         // Save memory starts as a new battery leaves it. Seta's chips
         // keep the save in their own memory.
-        let ram = vec![0xFF; if dsp_board == DspBoard::Seta { 0 } else { header.ram }];
+        let obc1 = (header.chip == Some(Chip::Obc1)).then(Obc1::default);
+        let sdd1 = (header.chip == Some(Chip::Sdd1)).then(Box::<Sdd1>::default);
+        let mut cx4 = (header.chip == Some(Chip::Cx4)).then(|| Box::new(Cx4::new(crate::bus::Bus::chip_clock(header.is_pal()))));
+        // The CX4's table, too, may come after the game.
+        if let Some(cx4) = &mut cx4
+            && rom.len() & 0x7FFF == cx4::TABLE_BYTES
+        {
+            let table = rom.split_off(rom.len() - cx4::TABLE_BYTES);
+            cx4.set_table(&table).expect("it is the size asked for");
+        }
+        // The OBC1's sprite table is in the memory, whatever the header
+        // says of it.
+        let ram = vec![0xFF; if dsp_board == DspBoard::Seta { 0 } else if obc1.is_some() { header.ram.max(0x2000) } else { header.ram }];
         let fx = (header.chip == Some(Chip::SuperFx)).then(|| Box::new(SuperFx::new(crate::bus::Bus::chip_clock(header.is_pal()), !header.mario_chip())));
         let sa1 = (header.chip == Some(Chip::Sa1)).then(|| Box::new(Sa1::new(header.is_pal())));
-        Ok(Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board })
+        let hooked = obc1.is_some() || sdd1.is_some() || cx4.is_some();
+        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, obc1, sdd1, cx4, hooked };
+        if let Some(obc1) = &mut cart.obc1 {
+            obc1.power(&cart.ram);
+        }
+        Ok(cart)
     }
 
     /// Whether the cartridge's chip, if it has one, is one this core has.
     pub fn playable(&self) -> bool {
-        matches!(self.header.chip, None | Some(Chip::SuperFx | Chip::Sa1 | Chip::Dsp | Chip::Seta))
+        matches!(self.header.chip, None | Some(Chip::SuperFx | Chip::Sa1 | Chip::Dsp | Chip::Seta | Chip::Obc1 | Chip::Sdd1 | Chip::Cx4))
     }
 
     /// The chip's program, if the cartridge has a chip that needs one and
     /// doesn't have it yet: what to ask the player for.
     pub fn missing_program(&self) -> Option<&'static str> {
+        if self.cx4.as_ref().is_some_and(|cx4| !cx4.loaded()) {
+            return Some("cx4.rom");
+        }
         self.dsp.as_ref().filter(|dsp| !dsp.loaded()).map(|dsp| dsp.kind().wanted())
     }
 
@@ -118,6 +147,12 @@ impl Cart {
     /// firmware files: whether it took it. A DSP-1 takes the other
     /// revision's program until its own comes.
     pub fn set_chip_file(&mut self, file_name: &str, data: &[u8]) -> Result<bool, String> {
+        if let Some(cx4) = &mut self.cx4
+            && file_name == "cx4.rom"
+        {
+            cx4.set_table(data)?;
+            return Ok(true);
+        }
         let (Some(dsp), Some(kind)) = (&mut self.dsp, Kind::from_file_name(file_name)) else { return Ok(false) };
         let want = dsp.kind();
         let stand_in = matches!((kind, want), (Kind::Dsp1, Kind::Dsp1b) | (Kind::Dsp1b, Kind::Dsp1)) && !dsp.loaded();
@@ -149,6 +184,10 @@ impl Cart {
             return Err(format!("the save is {} bytes and the cartridge keeps {}", data.len(), self.ram.len()));
         }
         self.ram.copy_from_slice(data);
+        // The OBC1 keeps its settings there.
+        if let Some(obc1) = &mut self.obc1 {
+            obc1.power(&self.ram);
+        }
         Ok(())
     }
 
@@ -197,12 +236,90 @@ impl Cart {
         if let Some(dsp) = &mut self.dsp {
             dsp.power();
         }
+        if let Some(obc1) = &mut self.obc1 {
+            obc1.power(&self.ram);
+        }
+        if let Some(sdd1) = &mut self.sdd1 {
+            sdd1.power();
+        }
+        if let Some(cx4) = &mut self.cx4 {
+            cx4.power();
+        }
+    }
+
+    /// Whether the chip must be brought up to the console's time before
+    /// this address is read or written: the CX4's own addresses, and the
+    /// ROM while it runs, which it can take from the console.
+    pub(crate) fn wants_sync(&self, addr: u32) -> bool {
+        self.cx4.as_ref().is_some_and(|cx4| addr & 0x40_0000 == 0 && (addr & 0xE000 == 0x6000 || addr & 0x8000 != 0 && cx4.running()))
+    }
+
+    /// The console's read on a board with an OBC1, an S-DD1 or a CX4, if
+    /// the chip answers at the address: `mdr` is what the bus last
+    /// carried.
+    pub(crate) fn chip_read(&mut self, addr: u32, mdr: u8) -> Option<u8> {
+        let (bank, a) = ((addr >> 16) as u8, addr as u16);
+        let near = bank & 0x40 == 0;
+        if let Some(obc1) = &self.obc1 {
+            return Self::obc1_has(bank, a).then(|| obc1.read(a, &self.ram));
+        }
+        if let Some(sdd1) = &mut self.sdd1 {
+            if bank >= 0xC0 {
+                return Some(sdd1.read_far(addr, &self.rom));
+            }
+            // Between the registers, the board gives a byte of the ROM.
+            return (near && (0x4800..=0x480F).contains(&a)).then(|| sdd1.read_io(a).unwrap_or(self.rom[Self::mirror(a as usize, self.rom.len())]));
+        }
+        let cx4 = self.cx4.as_ref().filter(|_| near)?;
+        match a {
+            0x6000..=0x7FFF => Some(if a & 0xC00 != 0xC00 { cx4.read_data(a) } else { cx4.read_io(a) }),
+            // While the chip has the ROM, the console finds only the
+            // chip's own vectors there.
+            0x8000..=0xFFFF if cx4.busy() => Some(if bank & 0x7F == 0 && a >= 0xFFC0 { cx4.read_io(0x7F40 | a & 0x3F) } else { mdr }),
+            _ => None,
+        }
+    }
+
+    /// The console's write on such a board: whether the chip took it.
+    pub(crate) fn chip_write(&mut self, addr: u32, value: u8) -> bool {
+        let (bank, a) = ((addr >> 16) as u8, addr as u16);
+        let near = bank & 0x40 == 0;
+        if let Some(obc1) = &mut self.obc1 {
+            if Self::obc1_has(bank, a) {
+                obc1.write(a, value, &mut self.ram);
+                return true;
+            }
+        } else if let Some(sdd1) = &mut self.sdd1 {
+            match a {
+                // The chip listens as the console sets up a transfer.
+                0x4300..=0x437F if near => sdd1.dma_write(a, value),
+                0x4800..=0x480F if near => {
+                    sdd1.write_io(a, value);
+                    return true;
+                }
+                _ => {}
+            }
+        } else if let Some(cx4) = &mut self.cx4
+            && near
+            && (0x6000..=0x7FFF).contains(&a)
+        {
+            if a & 0xC00 != 0xC00 { cx4.write_data(a, value) } else { cx4.write_io(a, value) }
+            return true;
+        }
+        false
+    }
+
+    /// Whether an address is the OBC1's: `$6000` to `$7FFF` below the
+    /// ROM, and that and the top of banks `$70` and `$71`.
+    fn obc1_has(bank: u8, a: u16) -> bool {
+        let window = (0x6000..=0x7FFF).contains(&a);
+        bank & 0x40 == 0 && window || bank & 0x7E == 0x70 && (window || a >= 0xE000)
     }
 
     /// Whether the cartridge has a processor of its own, which runs
     /// beside the console's.
     pub(crate) fn has_processor(&self) -> bool {
-        self.fx.is_some() || self.sa1.is_some() || self.dsp.is_some()
+        self.fx.is_some() || self.sa1.is_some() || self.dsp.is_some() || self.cx4.is_some()
     }
 
     /// The console's clock went on: the chip's goes on with it. `mar` is
@@ -217,6 +334,9 @@ impl Cart {
         if let Some(dsp) = &mut self.dsp {
             dsp.run(clocks);
         }
+        if let Some(cx4) = &mut self.cx4 {
+            cx4.run(clocks, &mut cx4::Mem { rom: &self.rom, ram: &mut self.ram });
+        }
     }
 
     /// Whether the chip is asking the console for an interrupt.
@@ -224,7 +344,7 @@ impl Cart {
         if let Some(sa1) = &mut self.sa1 {
             return sa1.irq(&mut Pak { rom: &self.rom, ram: &mut self.ram });
         }
-        self.fx.as_ref().is_some_and(|fx| fx.irq())
+        self.fx.as_ref().is_some_and(|fx| fx.irq()) || self.cx4.as_ref().is_some_and(|cx4| cx4.irq())
     }
 
     /// Have the chip done with all the console's time so far: before
@@ -245,6 +365,9 @@ impl Cart {
         }
         if let Some(dsp) = &mut self.dsp {
             dsp.set_console_rate(crate::bus::Bus::chip_clock(pal));
+        }
+        if let Some(cx4) = &mut self.cx4 {
+            cx4.set_console_rate(crate::bus::Bus::chip_clock(pal));
         }
     }
 
@@ -290,6 +413,15 @@ impl Cart {
         if let Some(dsp) = &self.dsp {
             dsp.save_state(w);
         }
+        if let Some(obc1) = &self.obc1 {
+            obc1.save_state(w);
+        }
+        if let Some(sdd1) = &self.sdd1 {
+            sdd1.save_state(w);
+        }
+        if let Some(cx4) = &self.cx4 {
+            cx4.save_state(w);
+        }
     }
 
     pub(crate) fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -301,6 +433,15 @@ impl Cart {
         }
         if let Some(dsp) = &mut self.dsp {
             dsp.load_state(r)?;
+        }
+        if let Some(obc1) = &mut self.obc1 {
+            obc1.load_state(r)?;
+        }
+        if let Some(sdd1) = &mut self.sdd1 {
+            sdd1.load_state(r)?;
+        }
+        if let Some(cx4) = &mut self.cx4 {
+            cx4.load_state(r)?;
         }
         Ok(())
     }
@@ -337,6 +478,30 @@ impl Cart {
         }
         let rom = |at: usize| Some((false, Self::mirror(at, self.rom.len())));
         let low = bank & 0x7F;
+        let lower = |at: usize| rom((low as usize) << 15 | at & 0x7FFF);
+        let kept = |at: usize| (!self.ram.is_empty()).then(|| (true, at % self.ram.len()));
+        // The OBC1 stands before the memory, and the ROM is only under
+        // the lower banks.
+        if self.obc1.is_some() {
+            return if low < 0x40 && addr >= 0x8000 { lower(addr as usize) } else { None };
+        }
+        if let Some(sdd1) = &self.sdd1 {
+            if let Some(at) = sdd1.place(bank, addr) {
+                return rom(at);
+            }
+            return match (bank, addr) {
+                (0x00..=0x3F | 0x80..=0xBF, 0x6000..=0x7FFF) => kept((low as usize) << 13 | addr as usize & 0x1FFF),
+                (0x70..=0x73, _) => kept((bank as usize - 0x70) << 15 | addr as usize & 0x7FFF),
+                _ => None,
+            };
+        }
+        if self.cx4.is_some() {
+            return match (bank, addr) {
+                (0x00..=0x3F | 0x80..=0xBF, 0x8000..=0xFFFF) => lower(addr as usize),
+                (0x70..=0x77, 0x0000..=0x7FFF) => kept((bank as usize - 0x70) << 15 | addr as usize),
+                _ => None,
+            };
+        }
         // The LoROM boards with a NEC chip wire the ROM to the upper half
         // of fewer banks than others do, and nothing below it.
         if self.dsp.is_some() && self.header.map == Map::LoRom {
@@ -445,6 +610,76 @@ mod tests {
         rom[at + 0x1C..at + 0x1E].copy_from_slice(&(!sum).to_le_bytes());
         rom[at + 0x1E..at + 0x20].copy_from_slice(&sum.to_le_bytes());
         rom
+    }
+
+    #[test]
+    fn an_obc1_stands_before_the_memory() {
+        let mut cart = Cart::from_bytes(&game(0x10_0000, b"METAL COMBAT", 0x30, 0x25, 3, 0)).unwrap();
+        assert!(cart.playable() && cart.hooked && !cart.has_processor());
+        // The ROM is under the lower banks only, and the memory is
+        // reached through the chip alone.
+        assert_eq!((cart.place(0x80, 0x8000), cart.place(0x40, 0x8000), cart.place(0x70, 0x0000)), (Some((false, 0)), None, None));
+        assert_eq!(cart.chip_read(0x00_8000, 0), None);
+        // Sprite 2 of the table at $1C00, from two of the chip's places.
+        assert!(cart.chip_write(0x00_7FF5, 0) && cart.chip_write(0x00_7FF6, 2));
+        assert!(cart.chip_write(0x71_FFF1, 0x5A));
+        assert_eq!((cart.ram[0x1C09], cart.chip_read(0x80_7C09, 0), cart.chip_read(0x70_7FF1, 0)), (0x5A, Some(0x5A), Some(0x5A)));
+        // A save brings the chip's settings back with it.
+        let mut save = cart.battery_save().unwrap();
+        (save[0x1FF6], save[0x1C0D]) = (3, 0xA5);
+        cart.load_battery_save(&save).unwrap();
+        assert_eq!(cart.ram[0x1C0D], 0xA5);
+        assert_eq!(cart.chip_read(0x00_7FF1, 0), Some(cart.ram[0x1C0D]));
+    }
+
+    #[test]
+    fn an_s_dd1_shows_the_rom_a_megabyte_at_a_time() {
+        let mut file = game(0x40_0000, b"STREET FIGHTER ALPHA2", 0x30, 0x45, 0, 0);
+        (file[0x10_0000], file[0x30_0123], file[0x4802]) = (0x11, 0x33, 0x77);
+        let mut cart = Cart::from_bytes(&file).unwrap();
+        assert!(cart.playable() && cart.hooked);
+        // Each quarter of the upper banks starts on its own megabyte.
+        assert_eq!((cart.chip_read(0xD0_0000, 0), cart.chip_read(0xF0_0123, 0)), (Some(0x11), Some(0x33)));
+        assert!(cart.chip_write(0x00_4804, 3));
+        assert_eq!((cart.chip_read(0xC0_0123, 0), cart.chip_read(0x00_4804, 0)), (Some(0x33), Some(3)));
+        // Between the registers, the ROM's own byte at that number.
+        assert_eq!(cart.chip_read(0x00_4802, 0), Some(0x77));
+        // The lower banks' second megabyte, and the first in its place.
+        assert_eq!(cart.read(0x20, 0x8000), Some(0x11));
+        assert!(cart.chip_write(0x00_4805, 0x81));
+        assert_eq!(cart.read(0x20, 0x8000), Some(file[0]));
+        // A transfer the chip is armed for reads unpacked bytes, as many
+        // as the console said, and then the chip stands down.
+        for (addr, value) in [(0x4302, 0x00), (0x4303, 0x00), (0x4304, 0xE0), (0x4305, 4), (0x4306, 0)] {
+            assert!(!cart.chip_write(addr, value), "the console's own register too");
+        }
+        cart.chip_write(0x00_4800, 1);
+        cart.chip_write(0x00_4801, 1);
+        for _ in 0..4 {
+            cart.chip_read(0xE0_0000, 0);
+        }
+        assert_eq!(cart.chip_read(0x00_4801, 0), Some(0));
+        assert_eq!(cart.chip_read(0xE0_0000, 0), Some(file[0x20_0000]));
+    }
+
+    #[test]
+    fn a_cx4_asks_for_its_table() {
+        let file = game(0x10_0000, b"MEGAMAN X2", 0x20, 0xF3, 0, 0x10);
+        let mut cart = Cart::from_bytes(&file).unwrap();
+        assert!(cart.playable() && cart.has_processor());
+        assert_eq!(cart.missing_program(), Some("cx4.rom"));
+        assert!(cart.set_chip_file("cx4.rom", &[0; 0x400]).is_err());
+        assert_eq!(cart.set_chip_file("dsp1.rom", &[0; 0x2000]), Ok(false));
+        assert_eq!(cart.set_chip_file("cx4.rom", &[0; 0xC00]), Ok(true));
+        assert_eq!(cart.missing_program(), None);
+        // Its memory and its registers are below the ROM.
+        assert!(cart.chip_write(0x00_6123, 0x42) && cart.chip_write(0x80_7F49, 0x99));
+        assert_eq!((cart.chip_read(0x80_7123, 0), cart.chip_read(0x00_6F49, 0)), (Some(0x42), Some(0x99)));
+        assert_eq!(cart.chip_read(0x00_8000, 0), None, "the ROM is the console's while the chip is idle");
+        // A file with the table after the game needs nothing more.
+        let mut with = file.clone();
+        with.extend([0u8; 0xC00]);
+        assert_eq!(Cart::from_bytes(&with).unwrap().missing_program(), None);
     }
 
     #[test]

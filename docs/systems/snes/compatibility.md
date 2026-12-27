@@ -9,28 +9,33 @@ One game has been played in the app, and none with a chip.
 **How they were checked.** Each file ran for 1,500 frames (25 seconds)
 without the app, with Start, A and B pressed in turn, then 300 more twice
 over from a save state (`crates/loader/examples/snes_sweep.rs`), a game
-with a DSP or a Seta chip having its chip's file.
+with a DSP, a Seta chip or a CX4 having its chip's file.
 
 | | Files |
 |---|---|
 | In the library | 1,596 |
-| Turned away: a chip in the cartridge, not yet written | 45 |
+| Turned away: the header names a chip not yet written | 39 |
 | Turned away: no Super Nintendo header (BIOS files and add-on cartridges on their own) | 28 |
-| Ran, 46 of them with a chip | 1,523 |
+| Ran, 50 of them with a chip | 1,529 |
 | Stopped with an error | 0 |
 | Save state played on to a different picture, sound or memory | 0 |
-| Ended on a blank, still picture | 65 |
-| Made no sound in that time | 323 |
-| Wrote a save, of the 427 with a battery | 296 |
+| Ended on a blank, still picture | 66 |
+| Made no sound in that time | 324 |
+| Wrote a save, of the 428 with a battery | 297 |
 
-The 65 that end blank are 34 public-domain demos and 31 others: copier
+None of the 39 turned away is a game with one of those chips: they are
+copiers' programs, demos and hacks with nonsense where the chip is
+named, the Super Game Boy and the Satellaview's BIOS. The library has no
+game with an SPC7110, an ST018 or a clock.
+
+The 66 that end blank are 34 public-domain demos and 32 others: copier
 and adapter BIOS files, Sufami Turbo games (which need their own
 cartridge slot, [not yet](plan.md)), four versions of one hack, two
 games caught at a dark moment with their music playing, one copy of an
 unfinished *Star Fox 2*, and an unlicensed collection of games whose
 header names a DSP. bsnes ends on the same blank picture for 29 of
-them; the other two, that collection and a copier's BIOS whose header
-names a Super FX, weren't tried in it. Most of the 323 silent ones are
+them; the other three, that collection and two BIOS files whose headers
+name a chip, weren't tried in it. Most of the 324 silent ones are
 demos, copier
 programs and games still on a silent title screen; of the 319 without a
 chip, bsnes is silent on 318.
@@ -65,6 +70,14 @@ files whose header names one of these chips run, and their save states
 play on the same: those eleven, seven changed copies of *Super Mario
 Kart*, and three files that name a DSP and never use it. No game with a
 DSP-3 or an ST011 was there to try.
+
+Four games with the newer chips were compared the same way. *Metal
+Combat: Falcon's Revenge* (OBC1) and *Mega Man X2* and *X3* (CX4, with
+the chip's file in both emulators) draw bsnes's picture on every frame
+both ways. *Street Fighter Alpha 2* (S-DD1) shows the same screens on
+the same frames, and differs in the sparks of its opening, from 15
+seconds in left alone and 12 with the buttons: see
+[below](#what-still-differs).
 
 The test ROMs were compared the same way: of 130 that draw a picture,
 125 are the same to the pixel after 300 frames. The five others are
@@ -105,6 +118,15 @@ From bsnes, in the ten games that don't end on its picture:
 | Battletoads in Battlemaniacs, Natsume Championship Wrestling | 1.5 to 2% at the end, the same as bsnes for the first 17 and 20 seconds |
 | Ranma ½: Hard Battle, Where in Time Is Carmen Sandiego? | A different screen at the end: the game is a frame or more apart from bsnes by then. They match bsnes for the first 20 and 24 seconds |
 | The Peace Keepers | Draws 239 lines by the end, which the comparison doesn't line up with bsnes's 224. Lined up by hand, the picture is the same |
+
+*Street Fighter Alpha 2* belongs with these. It places its opening's
+sparks by a random number made from where the picture's beam is at one
+moment, 8 seconds in, and by then this core is two lines of the picture
+away from bsnes. The S-DD1 isn't the cause: the game's first unpacked
+transfer starts and ends on the same dot in both. The two first part 6
+seconds in, by one to three dots at the start of a vertical-blank
+interrupt, in a frame where the game is talking to the sound processor;
+that is as far as it was followed.
 
 None of these has been found to be a fault a player would see: each
 plays, and the pictures are both the game's own, some frames apart. They

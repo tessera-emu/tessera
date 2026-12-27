@@ -624,6 +624,14 @@ impl Bus {
             self.sync_chip();
             return self.cart.dsp_read(port);
         }
+        if self.cart.hooked {
+            if self.cart.wants_sync(addr) {
+                self.sync_chip();
+            }
+            if let Some(value) = self.cart.chip_read(addr, self.mdr) {
+                return value;
+            }
+        }
         match bank {
             0x7E | 0x7F => self.wram[addr as usize & 0x1_FFFF],
             _ if bank & 0x40 == 0 => match a {
@@ -648,6 +656,14 @@ impl Bus {
         {
             self.sync_chip();
             return self.cart.dsp_write(port, value);
+        }
+        if self.cart.hooked {
+            if self.cart.wants_sync(addr) {
+                self.sync_chip();
+            }
+            if self.cart.chip_write(addr, value) {
+                return;
+            }
         }
         match bank {
             0x7E | 0x7F => self.wram[addr as usize & 0x1_FFFF] = value,

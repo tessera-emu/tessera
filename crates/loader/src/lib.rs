@@ -740,8 +740,10 @@ mod tests {
         let mut loaded = load("game.sfc", rom.clone()).unwrap();
         loaded.system.run_frame(&Default::default());
         assert_eq!((loaded.title.as_str(), loaded.system.framebuffer().width), ("SUPER MARIOWORLD", 256));
-        // An SA-1 starts too; an S-DD1 not yet.
+        // An SA-1 starts too, and an S-DD1; a clock chip not yet.
         rom[0x7FD6] = 0x35;
+        assert!(load("game.sfc", rom.clone()).is_ok());
+        rom[0x7FD6] = 0x45;
         assert!(load("game.sfc", rom.clone()).is_ok());
         // A DSP starts once it has its chip's file, and says which.
         rom[0x7FD6] = 0x03;
@@ -749,7 +751,7 @@ mod tests {
         assert!(dsp.missing_firmware().is_some_and(|m| m.contains("dsp1b.rom")));
         dsp.load_bios("dsp1b.rom", &[0; 0x2000]).unwrap();
         assert_eq!(dsp.missing_firmware(), None);
-        rom[0x7FD6] = 0x45;
+        rom[0x7FD6] = 0x55;
         let Err(e) = load("game.sfc", rom) else { panic!("its chip isn't there yet") };
         assert_eq!(e.to_string(), "Super Nintendo special-chip games can't be played yet");
     }

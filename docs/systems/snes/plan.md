@@ -296,8 +296,21 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   II* in one column of pixels on seven lines through its demonstration
   race, which is the console's timing and not the chip's (the picture is
   the same at any speed of the chip). No DSP-3 or ST011 game was at hand
+- [x] OBC1, S-DD1 and CX4 (2026-12-26). The OBC1 stands between the
+  console and the save memory (`systems/snes/src/obc1.rs`). The S-DD1
+  maps the ROM a megabyte at a time and unpacks graphics into a transfer
+  as the console reads them (`systems/snes/src/sdd1.rs`). The CX4 is a
+  Hitachi HG51B169 running the program in the game's ROM, with a table
+  from the chip's file, at bsnes's timing (`systems/snes/src/cx4.rs`).
+  *Metal Combat*, *Mega Man X2* and *Mega Man X3* show bsnes's picture
+  on every one of 1,500 frames, with buttons pressed and without.
+  *Street Fighter Alpha 2* shows the same screens at the same times, and
+  its opening's random sparks land elsewhere: see
+  [what still differs](compatibility.md#what-still-differs)
+- [ ] The CX4's table worked out by the core, so that its games need no
+  file
 - [ ] ST018, which is an ARM
-- [ ] S-DD1, SPC7110, CX4, OBC1, and the clocks
+- [ ] SPC7110 and the clocks
 - [ ] The sweep again, over the games with a chip
 
 **Done when:** every game in the library with a chip starts, given its file.

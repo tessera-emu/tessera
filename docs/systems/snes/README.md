@@ -12,7 +12,7 @@ chips; the other cartridge chips are still to come, and the core follows
 | **Code** | `systems/snes`; the processors are `crates/cpu/src/wdc65816.rs` and `spc700.rs` |
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |
-| **Firmware** | None for most games. A game with a DSP or one of Seta's NEC chips needs the chip's program, which the game's file doesn't hold: `dsp1.rom`, `dsp1b.rom`, `dsp2.rom`, `dsp3.rom`, `dsp4.rom`, `st010.rom` or `st011.rom` (also found as `SNES_dsp1.rom` and so on), each the chip's program and data in one file. A DSP-1 game takes either of `dsp1.rom` and `dsp1b.rom`. A file with the program after the game needs nothing more. `st018.rom` and `cx4.rom` are for chips still to come |
+| **Firmware** | None for most games. A game with a DSP, one of Seta's NEC chips or a CX4 needs the chip's file, which the game's file doesn't hold: `dsp1.rom`, `dsp1b.rom`, `dsp2.rom`, `dsp3.rom`, `dsp4.rom`, `st010.rom` or `st011.rom` (also found as `SNES_dsp1.rom` and so on), each the chip's program and data in one file, and `cx4.rom` (`SNES_cx4.rom`), the CX4's table of 3,072 bytes. A DSP-1 game takes either of `dsp1.rom` and `dsp1b.rom`. A file with the chip's file after the game needs nothing more. `st018.rom` is for a chip still to come |
 | **Players** | Two; five with the multitap, in the plan |
 
 ## What works
@@ -71,8 +71,9 @@ chip is named.
 
 - The app has had one game played in it, on a handheld; nothing on a
   desktop yet.
-- Games with a CX4, an S-DD1, an SPC7110, an OBC1, an ST018 or a clock:
-  step 6. The loader turns them away by name.
+- Games with an SPC7110, an ST018 or a clock: step 6. The loader turns
+  them away by name.
+- No Star Ocean was there to try, so the S-DD1 has run one game only.
 - No game with a chip has been played in the app yet, and so the app
   finding a chip's file, and saying which is missing, is untried.
 - No game with a DSP-3 or an ST011 has been run: the library checked has
