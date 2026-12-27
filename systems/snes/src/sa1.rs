@@ -563,8 +563,9 @@ impl Sa1 {
             return;
         }
         // The timer's next stop may interrupt the loop: so far and no
-        // further by the clock alone.
-        let room = self.until_stop().map_or(i64::MAX, |steps| steps as i64 - 1);
+        // further by the clock alone. (With no stop ahead, room that can
+        // still be doubled.)
+        let room = self.until_stop().map_or(i64::MAX / 4, |steps| steps as i64 - 1);
         let (mut at, mut steps, mut stopped) = (self.spin.at, 0i64, false);
         while self.behind() {
             // With the console at one memory for long enough, so many
