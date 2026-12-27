@@ -13,7 +13,7 @@ where it has one. The core follows
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |
 | **Firmware** | None for most games. A game with a DSP, one of Seta's chips or a CX4 needs the chip's file, which the game's file doesn't hold: `dsp1.rom`, `dsp1b.rom`, `dsp2.rom`, `dsp3.rom`, `dsp4.rom`, `st010.rom`, `st011.rom` or `st018.rom` (also found as `SNES_dsp1.rom` and so on), each the chip's program and data in one file, and `cx4.rom` (`SNES_cx4.rom`), the CX4's table of 3,072 bytes. A DSP-1 game takes either of `dsp1.rom` and `dsp1b.rom`. A file with the chip's file after the game needs nothing more. |
-| **Players** | Two; five with the multitap, in the plan |
+| **Players** | Two; five with the multitap |
 
 ## What works
 
@@ -44,6 +44,13 @@ where it has one. The core follows
   `.srm`: [saves](saves.md).
 - Settings: the region (by the game's header, or NTSC or PAL chosen), and
   cropping the 15 extra lines of the few games that draw 239.
+- Controllers, as a setting: two pads; the multitap in the second port,
+  for five players; the mouse in the first port, which moves as far as
+  whatever points at the picture does (a mouse, a finger, the right
+  stick); and the Super Scope or one Justifier in the second port, aimed
+  the same way. B or a click is the mouse's left button and A its right.
+  A click, a tap or R fires a gun; L is the Super Scope's Cursor, Select
+  its Turbo switch, and Start its Pause or the Justifier's Start.
 - Cheats: Game Genie codes (`DD62-6DAD`) and Pro Action Replay codes
   (`7E0DBE63`), beside the memory cheats every system has.
 - Save states, which replay to the same picture, sound and memory.
@@ -79,7 +86,12 @@ chip is named.
   2026-12-27, briefly, and looked and sounded right to the player. Their
   speed there wasn't measured, and the app saying which chip's file is
   missing is untried.
-- The multitap, the mouse and the light guns: step 7.
+- The multitap, the mouse and the light guns have been run against
+  bsnes and with no window, but not yet played in the app. Only one
+  Justifier can be plugged in, not the second that chains to it. A gun
+  gives the counters the dot and line it points at, as bsnes does, and a
+  game makes of that what it will: *Lethal Enforcers* puts its shots
+  about 50 dots to the right until its own Adjust Aim is used.
 - What still differs from bsnes is listed in
   [compatibility](compatibility.md#what-still-differs).
 
@@ -102,7 +114,8 @@ developer's machine, not in CI:
 - [bsnes](https://github.com/bsnes-emu/bsnes) (GPL-3.0 or later), by Near
   and its other authors: the Super FX and the SA-1 are ported from it,
   and its timing of the processor, DMA, HDMA and interrupts is what this
-  core was checked against, source and running.
+  core was checked against, source and running. The multitap, the
+  mouse and the light guns follow its controllers.
 - [nocash's fullsnes](https://problemkaputt.de/fullsnes.htm) and the
   [SNESdev Wiki](https://snes.nesdev.org/wiki/): the registers and the
   cartridge header.

@@ -3,12 +3,17 @@
 //!
 //!     cargo run --release -p tessera-loader --example headless -- <file> [frames]
 //!         [--png out.png] [--wav out.wav] [--bios file]... [--setting key=value]...
-//!         [--press <button>@<frame>]... [--cheat <line>+<line>]...
+//!         [--press [<player>:]<button>@<frame>]... [--cheat <line>+<line>]...
+//!         [--point <across>,<down>@<frame>]... [--fire <frame>]...
 //!
 //! Reports emulation speed, and what the system says about the machine (the
 //! Game Boy: its cartridge, serial output, and whether the CPU locked up).
 //! `--png` saves the last frame. `--wav` records the audio (16-bit stereo). `--press start@300` holds a button for 6
-//! frames starting at frame 300 (buttons: up down left right a b start select).
+//! frames starting at frame 300 (buttons: up down left right a b x y l r start select),
+//! and `--press 2:start@300` is the second player's. `--point 0.5,0.25@300`
+//! aims the first player's light gun, or whatever else points at the picture,
+//! from that frame on, at shares of the picture from its top left (`off@300`:
+//! away from it), and `--fire 320` pulls its trigger for 6 frames.
 //! `--bios` loads a firmware file, matched to the system's by name or size
 //! (`dmg_boot.bin`, `cgb_boot.bin`). `--setting palette=color` applies a setting.
 //! `--cheat` puts a cheat in effect, its lines joined with `+`.
@@ -32,6 +37,10 @@ fn parse_button(s: &str) -> Option<Button> {
         "right" => Button::Right,
         "a" => Button::East,
         "b" => Button::South,
+        "x" => Button::North,
+        "y" => Button::West,
+        "l" => Button::L1,
+        "r" => Button::R1,
         "start" => Button::Start,
         "select" => Button::Select,
         _ => return None,
@@ -105,7 +114,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut settings: Vec<(String, String)> = Vec::new();
     let mut cheats: Vec<String> = Vec::new();
     let (mut save_in, mut save_out) = (None::<String>, None::<String>);
-    let mut presses: Vec<(Button, u32)> = Vec::new();
+    let mut presses: Vec<(usize, Button, u32)> = Vec::new();
+    let mut points: Vec<(Option<(f32, f32)>, u32)> = Vec::new();
+    let mut fires: Vec<u32> = Vec::new();
 
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -126,8 +137,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--press" => {
                 let spec = args.next().ok_or("--press needs button@frame")?;
                 let (b, f) = spec.split_once('@').ok_or("expected button@frame")?;
-                presses.push((parse_button(b).ok_or("unknown button")?, f.parse()?));
+                let (player, b) = match b.split_once(':') {
+                    Some((player, b)) => (player.parse::<usize>()?.checked_sub(1).ok_or("players count from 1")?, b),
+                    None => (0, b),
+                };
+                presses.push((player, parse_button(b).ok_or("unknown button")?, f.parse()?));
             }
+            "--point" => {
+                let spec = args.next().ok_or("--point needs across,down@frame")?;
+                let (at, f) = spec.split_once('@').ok_or("expected across,down@frame")?;
+                let at = match at.split_once(',') {
+                    Some((across, down)) => Some((across.parse()?, down.parse()?)),
+                    None if at == "off" => None,
+                    None => return Err("expected across,down or off".into()),
+                };
+                points.push((at, f.parse()?));
+            }
+            "--fire" => fires.push(args.next().ok_or("--fire needs a frame")?.parse()?),
             _ if path.is_none() => path = Some(a),
             _ => frames = a.parse()?,
         }
@@ -171,13 +197,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut audio = Vec::new();
     let start = Instant::now();
     for frame in 0..frames {
-        let mut input = InputState::default();
-        for &(b, at) in &presses {
+        let players = presses.iter().map(|p| p.0 + 1).max().unwrap_or(1);
+        let mut inputs = vec![Some(InputState::default()); players];
+        for &(player, b, at) in &presses {
             if (at..at + 6).contains(&frame) {
-                input.set(b, true);
+                inputs[player].as_mut().unwrap().set(b, true);
             }
         }
-        system.run_frame(&input);
+        let first = inputs[0].as_mut().unwrap();
+        first.gun.at = points.iter().filter(|p| p.1 <= frame).max_by_key(|p| p.1).and_then(|p| p.0);
+        first.gun.trigger = fires.iter().any(|&at| (at..at + 6).contains(&frame));
+        system.run_frame_with(&inputs);
         if sums_out.is_some() {
             let ram = first_region(system.as_ref()).iter().fold(0xCBF2_9CE4_8422_2325u64, |sum, &b| (sum ^ b as u64).wrapping_mul(0x0100_0000_01B3));
             sums.push_str(&format!("{frame} {:016x} {ram:016x}\n", picture_sum(system.framebuffer())));

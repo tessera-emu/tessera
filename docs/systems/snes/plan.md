@@ -337,7 +337,12 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
 
 ### 7. Controllers
 
-- [ ] The multitap, the mouse, the Super Scope and the Justifier
+- [x] The multitap, the mouse, the Super Scope and the Justifier, as a
+  Controllers setting (2026-12-27). Against bsnes: *Super Bomberman 2*'s
+  battle with four players, *Vegas Stakes* and *Pieces* by mouse, and
+  *Super Scope 6* and *Lethal Enforcers* with a gun held still
+- [ ] Each played in the app
+- [ ] A second Justifier
 
 **Done when:** each is played with a game that needs it.
 

@@ -142,6 +142,46 @@ memory and clock passed across two restarts. A picture the same as bsnes's is ri
 If you find a problem, please open an issue with the game and where it
 happens.
 
+## The controllers
+
+Run on 2026-12-27 with the same presses in both, and the same movement
+of the mouse:
+
+| What's plugged in | Game | Frames that differ |
+|---|---|---|
+| Multitap | *Super Bomberman 2*, a battle with four players | 0 of 3,000 |
+| Multitap | *Super Bomberman* | 2 of the first 1,340, then a frame apart |
+| Mouse | *Vegas Stakes*, moved and clicked through its menus | 1 of 3,000, the one that differs with pads |
+| Mouse | *Pieces*, clicked through to a match | 1 of the first 2,700 |
+| Super Scope, held still | *Super Scope 6* | 0 of 2,400 |
+| Super Scope, held still | *Yoshi's Safari* | 6 of 2,400, not looked into |
+| Super Scope, held still | *T2: The Arcade Game* | 152 of 1,400 |
+| Justifier, held still | *Lethal Enforcers* | 0 of 2,400 |
+
+bsnes as built for libretro takes no aim or trigger for a gun, so one
+could only be compared pointing at the middle of the picture with
+nothing pressed, and the crosshair bsnes paints was left out of the
+comparison. Fired here, *Super Scope 6* goes through its menus into a
+game and *Lethal Enforcers* marks its shots, about 50 dots to the right
+of the aim until its Adjust Aim is used.
+
+Where frames differ it isn't what's plugged in. Each of these games
+matches bsnes with two pads, and with the device its pictures are the
+same ones a frame apart: the device gives the game a little more to do
+each frame, and a game near the end of its frame's time then drops a
+frame in one emulator and not the other. *T2*'s opening, with pads, goes
+the way bsnes's does with the scope when 420 clocks a frame are taken
+from the processor here, and with the scope when 12 are. So this core
+and bsnes are a few clocks apart somewhere in those games, which is the
+difference still to find under the plain games below. In *Pieces* the
+dropped frame leaves the mouse at another of its three speeds, since
+the game changes the speed eight times a frame, and the pointer then
+goes a different distance.
+
+*Mario Paint* differs from bsnes with pads too, from frame 340: Mario
+walks about its title another way. The mouse moves its pointer dot for
+dot.
+
 ## What still differs
 
 Four things this core does on purpose that the bsnes it was compared

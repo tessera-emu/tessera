@@ -16,6 +16,7 @@ use tessera_cpu::wdc65816;
 
 use crate::apu::Apu;
 use crate::cart::Cart;
+use crate::ports::Ports;
 use crate::ppu::Ppu;
 
 /// Ticks in a line, and in the one short line of every other frame.
@@ -131,8 +132,10 @@ pub struct Bus {
     /// The controllers: what's held, what the automatic read kept, and
     /// the bits still to be read one at a time. A controller takes what's
     /// held when its latch falls; the latch is the program's (`strobe`)
-    /// or the automatic read's (`auto_latch`).
+    /// or the automatic read's (`auto_latch`). `ports` is whatever else
+    /// is plugged in, which answers in a pad's place.
     pub pads: [u16; 2],
+    pub ports: Ports,
     auto_joy: bool,
     joy: [u16; 4],
     strobe: bool,
@@ -242,6 +245,7 @@ impl Bus {
             wrio: 0xFF,
             wram_addr: 0,
             pads: [0; 2],
+            ports: Ports::default(),
             auto_joy: false,
             joy: [0; 4],
             strobe: false,
@@ -448,6 +452,13 @@ impl Bus {
         self.refreshed = false;
         self.hdma_done = false;
         if self.v == self.ppu.vdisp() {
+            // A light gun saw the beam pass where it points, and pulled
+            // its pin down: that latches the counters, if the program
+            // isn't holding the pin down itself. As bsnes has it, the
+            // counters are given the place once the picture is done.
+            if let Some((x, y)) = self.ports.sees(self.v).filter(|_| self.wrio & 0x80 != 0) {
+                self.ppu.latch_counters(x, y);
+            }
             self.ppu.end_frame();
             self.frames_ready = (self.frames_ready + 1).min(3);
         }
@@ -517,14 +528,19 @@ impl Bus {
         let latched = self.auto_latch || self.strobe;
         if latched != self.latched {
             self.latched = latched;
+            self.ports.latch(latched);
             if !latched {
                 self.serial = self.pads;
             }
         }
     }
 
-    /// A controller's next bit.
+    /// The next bit of a port's two lines: a pad has only the first.
     fn pad_bit(&mut self, port: usize) -> u8 {
+        let io = self.wrio & [0x40, 0x80][port] != 0;
+        if let Some(bits) = self.ports.data(port, self.latched, io, self.ppu.vdisp()) {
+            return bits;
+        }
         if self.latched {
             return (self.pads[port] >> 15) as u8;
         }
@@ -565,7 +581,7 @@ impl Bus {
                 self.auto_bits = [self.pad_bit(0), self.pad_bit(1)];
             } else {
                 let [one, two] = self.auto_bits;
-                // A port's second line is a multitap's; nothing is on it.
+                // A port's second line is a multitap's.
                 for (joy, bit) in self.joy.iter_mut().zip([one & 1, two & 1, one >> 1, two >> 1]) {
                     *joy = *joy << 1 | bit as u16;
                 }
@@ -696,6 +712,9 @@ impl Bus {
                 // the line has got.
                 if matches!(addr, 0x38 | 0x3E) {
                     self.ppu.run_to(self.v, self.h);
+                }
+                if addr == 0x3F && self.wrio & 0x80 == 0 {
+                    return self.ppu.read_status_held();
                 }
                 self.ppu.read(addr, self.mdr, dot, v)
             }
@@ -1157,9 +1176,12 @@ impl Bus {
             w.u32(self.mar);
         }
         self.cart.save_state(w);
+        self.ports.save_state(w);
     }
 
-    pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+    /// `ports`: whether the state has the controller ports' part, which
+    /// older ones lack.
+    pub fn load_state(&mut self, r: &mut StateReader, ports: bool) -> Result<(), StateError> {
         r.bytes_into(&mut self.wram)?;
         let ram = r.blob()?;
         if ram.len() == self.cart.ram.len() {
@@ -1217,7 +1239,11 @@ impl Bus {
             self.chip_behind = r.u64()?.min(4096);
             self.mar = r.u32()? & 0xFF_FFFF;
         }
-        self.cart.load_state(r)
+        self.cart.load_state(r)?;
+        if ports {
+            self.ports.load_state(r)?;
+        }
+        Ok(())
     }
 }
 

@@ -330,6 +330,15 @@ impl Ppu {
         self.latched = true;
     }
 
+    /// STAT78 read while the program holds the latch's pin down: the
+    /// counters read as latched, and the flag stays as it is.
+    pub fn read_status_held(&mut self) -> u8 {
+        let latched = std::mem::replace(&mut self.latched, true);
+        let value = self.read(0x3F, 0, 0, 0);
+        self.latched = latched;
+        value
+    }
+
     /// Read a register. `open` is what the bus had on it, for the
     /// registers that can't be read.
     pub fn read(&mut self, addr: u8, open: u8, hdot: u16, v: u16) -> u8 {

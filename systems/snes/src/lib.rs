@@ -14,6 +14,7 @@ mod cart;
 pub mod cheats;
 mod dsp;
 mod header;
+pub mod ports;
 mod ppu;
 pub mod retroarch;
 pub mod cx4;
@@ -28,6 +29,7 @@ pub mod superfx;
 pub use bus::Bus;
 pub use cart::{Cart, NotAGame};
 pub use header::{COPIER_HEADER, Chip, Header, Map, checksum};
+use ports::{Held, Plugged};
 
 /// The master clock of a 60 Hz console, over a frame's: 262 lines of 1,364
 /// clocks, less the four of the one short line every other frame.
@@ -119,9 +121,17 @@ pub const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Toggle,
         default: "false",
     },
+    SettingDef {
+        key: "controllers",
+        label: "Controllers",
+        description: "What's plugged in. The multitap goes in the second port with four pads, for five players. The mouse goes in the first port and moves as far as whatever points at the picture does: a mouse, a finger, or the right stick; B is its left button, as a click or a tap is, and A its right. The Super Scope and the Justifier are light guns in the second port, aimed the same way: a click, a tap or R fires, L is the Super Scope's Cursor, Select its Turbo switch, and Start its Pause or the Justifier's Start.",
+        kind: SettingKind::Choice(&[("pads", "Two pads"), ("multitap", "Multitap, five players"), ("mouse", "Mouse"), ("super_scope", "Super Scope"), ("justifier", "Justifier")]),
+        default: "pads",
+    },
 ];
 
-const STATE_VERSION: u16 = 3;
+/// 4 added the controller ports.
+const STATE_VERSION: u16 = 4;
 
 /// The pad's buttons, in the order the console reads them: the first is
 /// the top bit.
@@ -138,6 +148,9 @@ pub struct Snes {
     /// Cheats that keep a byte in memory: whether it's the cartridge's
     /// (or the console's), where, and the byte.
     ram_cheats: Vec<(bool, usize, u8)>,
+    /// Where the mouse's player last pointed, in the picture's dots: the
+    /// mouse goes as far as that has since.
+    pointed: Option<(u16, u16)>,
 }
 
 /// Where a cheat's byte goes.
@@ -149,7 +162,7 @@ enum Target {
 
 impl Snes {
     pub fn new(cart: Cart) -> Self {
-        let mut snes = Self { cpu: Cpu::new(), bus: Bus::new(cart), frame: Framebuffer::new(256, 224), frames: 0, region: None, crop_overscan: false, ram_cheats: Vec::new() };
+        let mut snes = Self { cpu: Cpu::new(), bus: Bus::new(cart), frame: Framebuffer::new(256, 224), frames: 0, region: None, crop_overscan: false, ram_cheats: Vec::new(), pointed: None };
         snes.bus.reset_delay();
         snes.cpu.reset(&mut snes.bus);
         snes
@@ -193,6 +206,45 @@ impl Snes {
         &self.cpu
     }
 
+    /// The dot and line a player points at, from shares of the picture
+    /// shown.
+    fn aim(&self, (across, down): (f32, f32)) -> Option<(u16, u16)> {
+        let inside = (0.0..1.0).contains(&across) && (0.0..1.0).contains(&down);
+        let lines = self.bus.ppu.vdisp() - 1;
+        let (top, shown) = if self.crop_overscan && lines == 239 { (7, 224) } else { (0, lines) };
+        inside.then(|| ((across * 256.0) as u16, top + (down * shown as f32) as u16))
+    }
+
+    /// Hands the ports what the players hold, before a frame.
+    fn plug(&mut self, inputs: &[Option<InputState>]) {
+        let pad = |n: usize| inputs.get(n).copied().flatten().map_or(0, |i| Self::pad(&i));
+        let first = inputs.first().copied().flatten().unwrap_or_default();
+        let at = first.gun.at.and_then(|at| self.aim(at));
+        self.bus.pads = [pad(0), pad(1)];
+        let mut held = Held::default();
+        match self.bus.ports.plugged {
+            Plugged::Pads => {}
+            Plugged::Multitap => held.taps = std::array::from_fn(|n| pad(n + 1)),
+            Plugged::Mouse => {
+                if let (Some(now), Some(before)) = (at, self.pointed) {
+                    self.bus.ports.moved.0 += now.0 as i32 - before.0 as i32;
+                    self.bus.ports.moved.1 += now.1 as i32 - before.1 as i32;
+                }
+                self.pointed = at.or(self.pointed);
+                held.trigger = first.gun.trigger || first.is_pressed(Button::South);
+                held.cursor = first.is_pressed(Button::East);
+            }
+            Plugged::SuperScope | Plugged::Justifier => {
+                held.aim = at;
+                held.trigger = first.gun.trigger;
+                held.cursor = first.is_pressed(Button::L1);
+                held.turbo = first.is_pressed(Button::Select);
+                held.pause = first.is_pressed(Button::Start);
+            }
+        }
+        self.bus.ports.held = held;
+    }
+
     fn pad(input: &InputState) -> u16 {
         let mut bits = PAD.iter().enumerate().fold(0, |bits, (i, &b)| bits | (input.is_pressed(b) as u16) << (15 - i));
         // A pad can't be pushed two opposite ways at once.
@@ -208,7 +260,7 @@ impl Snes {
 
 impl System for Snes {
     fn info(&self) -> SystemInfo {
-        SystemInfo { frame_rate: if self.bus.is_pal() { FRAME_RATE_PAL } else { FRAME_RATE }, ..INFO }
+        SystemInfo { frame_rate: if self.bus.is_pal() { FRAME_RATE_PAL } else { FRAME_RATE }, players: self.bus.ports.plugged.players(), ..INFO }
     }
 
     fn run_frame(&mut self, input: &InputState) {
@@ -217,7 +269,7 @@ impl System for Snes {
 
     /// Runs until the picture's last line is drawn.
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
-        self.bus.pads = std::array::from_fn(|port| inputs.get(port).copied().flatten().map_or(0, |i| Self::pad(&i)));
+        self.plug(inputs);
         self.write_ram_cheats();
         let start = self.bus.clock;
         // A stopped processor still lets the clock run. A picture left
@@ -257,6 +309,10 @@ impl System for Snes {
         self.bus.apu.drain_audio(out);
     }
 
+    fn light_gun(&self) -> bool {
+        self.bus.ports.plugged.points()
+    }
+
     fn save_state(&self, w: &mut StateWriter) {
         w.section(*b"SNES", STATE_VERSION);
         self.cpu.save_state(w);
@@ -265,10 +321,10 @@ impl System for Snes {
     }
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
-        r.section(*b"SNES")?;
+        let version = r.section(*b"SNES")?;
         let cpu = Cpu::load_state(r)?;
         let frames = r.u64()?;
-        self.bus.load_state(r)?;
+        self.bus.load_state(r, version >= 4)?;
         self.cpu = cpu;
         self.frames = frames;
         Ok(())
@@ -278,10 +334,12 @@ impl System for Snes {
         let mut cart = self.bus.cart.clone();
         cart.power();
         let (pads, region, crop) = (self.bus.pads, self.region, self.crop_overscan);
+        let plugged = self.bus.ports.plugged;
         let ram_cheats = std::mem::take(&mut self.ram_cheats);
         *self = Self::new(cart);
         self.ram_cheats = ram_cheats;
         self.bus.pads = pads;
+        self.bus.ports.plugged = plugged;
         self.crop_overscan = crop;
         self.set_region(region);
     }
@@ -396,6 +454,21 @@ impl System for Snes {
             ("region", _) => return Err(format!("no region {value:?}")),
             ("crop_overscan", "true" | "false") => self.crop_overscan = value == "true",
             ("crop_overscan", _) => return Err(format!("crop_overscan is true or false, not {value:?}")),
+            ("controllers", _) => {
+                let plugged = match value {
+                    "pads" => Plugged::Pads,
+                    "multitap" => Plugged::Multitap,
+                    "mouse" => Plugged::Mouse,
+                    "super_scope" => Plugged::SuperScope,
+                    "justifier" => Plugged::Justifier,
+                    _ => return Err(format!("no controllers {value:?}")),
+                };
+                // Plugged in afresh, it starts as it would.
+                if plugged != self.bus.ports.plugged {
+                    self.bus.ports = ports::Ports::new(plugged);
+                    self.pointed = None;
+                }
+            }
             _ => return Err(format!("unknown setting {key:?}")),
         }
         Ok(())
@@ -421,6 +494,126 @@ mod tests {
         // SEI; LDA #value; STA $700123; BRA to itself.
         rom[..9].copy_from_slice(&[0x78, 0xA9, value, 0x8F, 0x23, 0x01, 0x70, 0x80, 0xFE]);
         Snes::new(Cart::from_bytes(&rom).unwrap())
+    }
+
+    fn press(button: Button) -> Option<InputState> {
+        let mut input = InputState::default();
+        input.set(button, true);
+        Some(input)
+    }
+
+    /// Sixteen bits of a port, read by hand: its two lines.
+    fn sixteen(snes: &mut Snes, port: u32) -> (u16, u16) {
+        use tessera_cpu::wdc65816::Bus as _;
+        (0..16).fold((0, 0), |(one, two), _| {
+            let bits = snes.bus.read(0x4016 + port) as u16;
+            (one << 1 | bits & 1, two << 1 | bits >> 1 & 1)
+        })
+    }
+
+    fn joy(snes: &mut Snes, n: u32) -> u16 {
+        use tessera_cpu::wdc65816::Bus as _;
+        u16::from_le_bytes([snes.bus.read(0x4218 + n * 2), snes.bus.read(0x4219 + n * 2)])
+    }
+
+    #[test]
+    fn a_multitap_gives_five_players() {
+        use tessera_cpu::wdc65816::Bus as _;
+        let mut snes = game(0);
+        assert_eq!(snes.info().players, 2);
+        snes.apply_setting("controllers", "multitap").unwrap();
+        assert_eq!((snes.info().players, snes.light_gun()), (5, false));
+        // The console reads the ports by itself each frame.
+        snes.bus.write(0x4200, 0x01);
+        let players = [Button::South, Button::West, Button::Select, Button::Start, Button::Up].map(press);
+        snes.run_frame_with(&players);
+        snes.run_frame_with(&players);
+        // The first player's pad, then the second and third on the second
+        // port's two lines.
+        assert_eq!([joy(&mut snes, 0), joy(&mut snes, 1), joy(&mut snes, 3)], [0x8000, 0x4000, 0x2000]);
+        assert_eq!(joy(&mut snes, 2), 0, "nothing is on the first port's second line");
+        // With the port's pin down, the fourth and fifth.
+        snes.bus.write(0x4201, 0x7F);
+        assert_eq!(sixteen(&mut snes, 1), (0x1000, 0x0800));
+        assert_eq!(snes.bus.read(0x4017) & 3, 3);
+
+        // Unplugged, the second port is the second player's pad again.
+        snes.apply_setting("controllers", "pads").unwrap();
+        snes.bus.write(0x4201, 0xFF);
+        snes.run_frame_with(&players);
+        snes.run_frame_with(&players);
+        assert_eq!([joy(&mut snes, 1), joy(&mut snes, 3)], [0x4000, 0]);
+        assert!(snes.apply_setting("controllers", "a keyboard").is_err());
+    }
+
+    #[test]
+    fn a_mouse_goes_as_far_as_the_player_points() {
+        use tessera_cpu::wdc65816::Bus as _;
+        let mut snes = game(0);
+        snes.apply_setting("controllers", "mouse").unwrap();
+        assert_eq!((snes.info().players, snes.light_gun()), (2, true));
+        snes.bus.write(0x4200, 0x01);
+        let mut input = InputState::default();
+        input.gun.at = Some((0.5, 0.5));
+        snes.run_frame(&input);
+        // Ten dots right and five lines up, with the right button down.
+        input.gun.at = Some((0.5 + 10.0 / 256.0, 0.5 - 5.0 / 224.0));
+        input.set(Button::East, true);
+        snes.run_frame(&input);
+        input.set(Button::East, false);
+        assert_eq!(joy(&mut snes, 0), 0x0081, "the right button, and what says it's a mouse");
+        assert_eq!(sixteen(&mut snes, 0).0, 0x850A);
+        // Pointing away from the picture moves nothing; back on it, the
+        // mouse has gone from where it last was.
+        for at in [None, Some((0.5, 0.5))] {
+            input.gun.at = at;
+            snes.run_frame(&input);
+        }
+        assert_eq!((joy(&mut snes, 0), sixteen(&mut snes, 0).0), (0x0001, 0x058A));
+    }
+
+    #[test]
+    fn a_light_gun_latches_the_counters_where_it_points() {
+        use tessera_cpu::wdc65816::Bus as _;
+        let mut snes = game(0);
+        assert!(!snes.light_gun());
+        snes.apply_setting("controllers", "super_scope").unwrap();
+        assert_eq!((snes.info().players, snes.light_gun()), (1, true));
+        snes.bus.write(0x4200, 0x01);
+        let mut input = InputState::default();
+        input.gun = tessera_core::Gun { at: Some((0.25, 0.5)), trigger: true };
+        snes.run_frame(&input);
+        snes.run_frame(&input);
+        // The flag, then the dot and the line.
+        assert_eq!(snes.bus.read(0x213F) & 0x40, 0x40);
+        assert_eq!((snes.bus.read(0x213C), snes.bus.read(0x213D)), (64, 112));
+        assert_eq!(snes.bus.read(0x213F) & 0x40, 0, "the flag is read once");
+        // The trigger, and after it eight bits that say it's a Super Scope.
+        assert_eq!(joy(&mut snes, 1), 0x80FF);
+
+        // Pointed away from the screen, it sees nothing and says so.
+        input.gun.at = None;
+        snes.run_frame(&input);
+        snes.run_frame(&input);
+        assert_eq!(snes.bus.read(0x213F) & 0x40, 0);
+        assert_eq!(joy(&mut snes, 1), 0x02FF);
+
+        // While the program holds the port's pin down the gun can't pull
+        // it: the counters keep what the program's own pull latched, and
+        // the flag reads as set until the pin is let go.
+        input.gun.at = Some((0.25, 0.5));
+        snes.bus.write(0x4201, 0x7F);
+        snes.run_frame(&input);
+        assert_eq!(snes.bus.read(0x213F) & 0x40, 0x40);
+        assert_eq!(snes.bus.read(0x213F) & 0x40, 0x40);
+        assert_eq!(snes.bus.read(0x213D), 225);
+        snes.bus.write(0x4201, 0xFF);
+        assert_eq!(snes.bus.read(0x213F) & 0x40, 0x40);
+        assert_eq!(snes.bus.read(0x213F) & 0x40, 0);
+
+        // A reset leaves it plugged in.
+        snes.reset();
+        assert!(snes.light_gun());
     }
 
     #[test]
