@@ -2845,7 +2845,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 6] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 7] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -2876,6 +2876,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 6] = [
         "gba",
         include_bytes!("../systems/consoles/gba.svg"),
         include_bytes!("../systems/controllers/gba.svg"),
+    ),
+    (
+        "snes",
+        include_bytes!("../systems/consoles/snes.svg"),
+        include_bytes!("../systems/controllers/snes.svg"),
     ),
 ];
 
