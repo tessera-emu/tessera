@@ -638,6 +638,12 @@ impl Cpu {
     }
 
     /// Whether the next step takes an interrupt and runs no instruction.
+    /// Whether an interrupt has been seen and not yet taken, halted or
+    /// not.
+    pub fn interrupt_seen(&self) -> bool {
+        self.nmi_seen || self.irq_seen
+    }
+
     pub fn interrupt_due(&self) -> bool {
         !self.stopped && !self.waiting && (self.nmi_seen || self.irq_seen)
     }

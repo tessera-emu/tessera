@@ -168,6 +168,28 @@ fn in_rom(addr: u32) -> bool {
     addr & 0x40_8000 == 0x00_8000 || addr & 0xC0_0000 == 0xC0_0000
 }
 
+/// Which of the memories the chip shares the console is at: all that its
+/// address is asked for. One of [`AT_ROM`], [`AT_BW`] and [`AT_IRAM`], or
+/// nothing.
+fn shared(addr: u32) -> u8 {
+    (in_rom(addr) as u8 * AT_ROM) | (in_bw(addr) as u8 * AT_BW) | ((addr & 0x40_F800 == 0x00_3000) as u8 * AT_IRAM)
+}
+
+const AT_ROM: u8 = 1;
+const AT_BW: u8 = 2;
+const AT_IRAM: u8 = 4;
+
+/// How many steps a cycle takes: one, and more where the console is at
+/// the same memory.
+fn steps(area: Area, class: u8) -> u16 {
+    match area {
+        Area::Rom | Area::Jump => 1 + (class & AT_ROM != 0) as u16,
+        Area::Bw => 2 + 2 * (class & AT_BW != 0) as u16,
+        Area::Iram => 1 + 2 * (class & AT_IRAM != 0) as u16,
+        Area::Io | Area::None => 1,
+    }
+}
+
 /// `$00-$3F,$80-$BF:6000-7FFF` and `$40-$4F`: BW-RAM, for the console.
 fn in_bw(addr: u32) -> bool {
     addr & 0x40_E000 == 0x00_6000 || addr & 0xF0_0000 == 0x40_0000
@@ -233,9 +255,15 @@ pub struct Sa1 {
     clock: i64,
     /// The console's time the chip hasn't been given yet: each stretch's
     /// ticks, and the address the console's bus carried through it.
-    queue: VecDeque<(u32, u32)>,
-    /// That address, for the stretch the chip is in.
+    queue: VecDeque<(u32, u32, u8)>,
+    /// How much time that is.
+    queued: u32,
+    /// The loop the chip is going round, if it's seen to be in one.
+    spin: Spin,
+    /// That address, for the stretch the chip is in, and which of the
+    /// shared memories it's at: [`shared`].
     mar: u32,
+    class: u8,
     /// What the chip's own bus last carried.
     mdr: u8,
     /// Where the interrupt it has seen goes.
@@ -273,7 +301,10 @@ impl Sa1 {
             iram: Box::new([0; 0x800]),
             clock: 0,
             queue: VecDeque::new(),
+            queued: 0,
+            spin: Spin::default(),
             mar: 0,
+            class: 0,
             mdr: 0,
             vector: 0xFFFC,
             hcounter: 0,
@@ -306,7 +337,7 @@ impl Sa1 {
     /// catching up.
     pub fn irq(&mut self, m: &mut Pak) -> bool {
         if !self.irq_line {
-            self.catch_up(m);
+            self.advance(m, false);
         }
         self.irq_line
     }
@@ -314,10 +345,18 @@ impl Sa1 {
     /// The console's clock went on by `clocks`, and its bus last carried
     /// the address `mar`.
     pub fn run(&mut self, clocks: u64, mar: u32, m: &mut Pak) {
-        self.queue.push_back((clocks as u32, mar));
+        let clocks = clocks as u32;
+        self.queued += clocks;
+        // All the chip asks of the console's address is which of its
+        // memories it's at, so time at the same one is one stretch.
+        let class = shared(mar);
+        match self.queue.back_mut() {
+            Some(last) if last.2 == class => last.0 += clocks,
+            _ => self.queue.push_back((clocks, mar, class)),
+        }
         // A long transfer by the console looks at nothing of the chip's.
-        if self.queue.len() >= 64 {
-            self.catch_up(m);
+        if self.queued >= 512 || self.queue.len() >= 64 {
+            self.advance(m, false);
         }
     }
 
@@ -333,45 +372,302 @@ impl Sa1 {
     #[inline(always)]
     fn behind(&mut self) -> bool {
         while self.clock >= 0 {
-            let Some((clocks, mar)) = self.queue.pop_front() else { return false };
+            let Some((clocks, mar, class)) = self.queue.pop_front() else { return false };
+            self.queued -= clocks;
             self.clock -= clocks as i64;
             self.mar = mar;
+            self.class = class;
         }
         true
     }
 
     /// Run until the chip is ahead of all the console's time.
     pub fn catch_up(&mut self, m: &mut Pak) {
-        while self.behind() {
-            let halted = self.cpu.stopped || self.cpu.waiting;
-            if !self.mid && !halted {
-                if self.io.sa1_rdyb || self.io.sa1_resb {
-                    // Held by the console: only its timer runs.
-                    self.clock += 2;
-                    self.timer();
-                    continue;
+        self.advance(m, true);
+    }
+
+    /// Run through the console's time. A chip found going round a loop
+    /// goes round it by the clock alone; with `whole` unset it's left
+    /// between two instructions of the loop, short of the console's time
+    /// by less than the next one takes, which nothing can tell until the
+    /// console writes something the loop reads.
+    fn advance(&mut self, m: &mut Pak, whole: bool) {
+        // Round a loop, a little time can wait for more.
+        if !whole && self.spin.found && self.queued < 192 && self.queue.len() < 48 {
+            return;
+        }
+        loop {
+            if !self.mid {
+                self.look();
+                if self.spin.found {
+                    self.go_round(m);
                 }
-                if self.clock >= -2 && self.queue.is_empty() {
-                    // One step left, and an instruction or an interrupt
-                    // starts with one: that step, and no more of it.
-                    self.clock += 2;
-                    self.timer();
-                    self.log.clear();
-                    self.phase = 1;
-                    self.mid = true;
-                    return;
+                if self.spin.found {
+                    if !whole {
+                        return;
+                    }
+                    // The rest of the time is run for real, to the tick.
+                    self.spin.clear();
                 }
             }
-            if !self.mid {
+            if !(self.behind() && self.turn(m)) {
+                return;
+            }
+        }
+    }
+
+    /// The next thing the chip does while it's behind: whether there's
+    /// more to do after it.
+    #[inline(always)]
+    fn turn(&mut self, m: &mut Pak) -> bool {
+        let halted = self.cpu.stopped || self.cpu.waiting;
+        if !self.mid && halted && self.sleeps() {
+            // `WAI` or `STP` with nothing to wake it: a step at a time
+            // of looking and finding nothing, so through this stretch at
+            // once, or as far as the timer's next stop.
+            let room = self.until_stop().map_or(i64::MAX, |steps| steps as i64 - 1);
+            let steps = ((1 - self.clock) / 2).min(room);
+            if steps > 0 {
+                self.clock += 2 * steps;
+                self.count(steps as u32);
+                return true;
+            }
+        }
+        if !self.mid && !halted {
+            if self.io.sa1_rdyb || self.io.sa1_resb {
+                // Held by the console: only its timer runs, a step at a
+                // time, or through all of this stretch at once when it's
+                // set to stop nowhere.
+                if self.io.hen || self.io.ven {
+                    self.clock += 2;
+                    self.timer();
+                } else {
+                    let steps = (1 - self.clock) / 2;
+                    self.clock += 2 * steps;
+                    self.count(steps as u32);
+                }
+                return true;
+            }
+            if self.clock >= -2 && self.queue.is_empty() {
+                // One step left, and an instruction or an interrupt
+                // starts with one: that step, and no more of it.
+                self.clock += 2;
+                self.timer();
                 self.log.clear();
+                self.phase = 1;
+                self.mid = true;
+                return false;
             }
-            self.at = 0;
-            self.ahead = false;
-            let mut cpu = self.cpu.clone();
-            Run { s: self, m: &mut *m, nmi_now: false, calls: 0, opcode: 0 }.unit(&mut cpu);
-            self.mid = self.ahead;
-            if !self.mid {
-                self.cpu = cpu;
+        }
+        if !self.mid {
+            self.log.clear();
+        }
+        self.at = 0;
+        self.ahead = false;
+        let mut cpu = self.cpu.clone();
+        Run { s: self, m: &mut *m, nmi_now: false, calls: 0, opcode: 0 }.unit(&mut cpu);
+        self.mid = self.ahead;
+        if !self.mid {
+            self.cpu = cpu;
+            self.spin.looked = false;
+        }
+        true
+    }
+
+    /// Whether a halted processor's looks at its interrupts find none, as
+    /// things stand: what [`Run::nmi`] and [`Run::irq`] would say.
+    fn sleeps(&self) -> bool {
+        let io = &self.io;
+        let nmi = io.sa1_nmi && !io.sa1_nmicl;
+        let irq = io.timer_irqen && !io.timer_irqcl || io.dma_irqen && !io.dma_irqcl || io.sa1_irq && !io.sa1_irqcl;
+        // IRQ is asked after only with interrupts let through.
+        !nmi && !(irq && self.cpu.p & 0x04 == 0) && !self.cpu.interrupt_seen()
+    }
+
+    /// Between two instructions: note where the processor is, and see
+    /// whether it has been exactly here before with nothing written
+    /// since. If it has, it's going round a loop, waiting for the console
+    /// to write something or to interrupt it, and every time round will
+    /// be the last one over again.
+    fn look(&mut self) {
+        let spin = &mut self.spin;
+        if spin.looked || spin.off {
+            return;
+        }
+        if spin.rest > 0 {
+            spin.rest -= 1;
+            return;
+        }
+        // Only what was done while noting counts against it.
+        if spin.spoiled && !spin.on {
+            spin.spoiled = false;
+        }
+        if spin.spoiled && spin.fail() {
+            return;
+        }
+        let cpu = &self.cpu;
+        if cpu.stopped || cpu.waiting || cpu.interrupt_due() || self.io.sa1_rdyb || self.io.sa1_resb {
+            if spin.on {
+                spin.clear();
+            }
+            return;
+        }
+        spin.looked = true;
+        let key = cpu.pc as u64 | (cpu.pbr as u64) << 16 | (cpu.p as u64) << 24 | (cpu.a as u64) << 32 | (cpu.x as u64) << 48;
+        let first = (0..spin.keys.len()).find(|&i| spin.keys[i] == key && spin.insts[i].0 == *cpu && spin.insts[i].1 == self.mdr);
+        if let Some(first) = first {
+            // The loop is what ran from there to here.
+            let base = spin.insts[first].2;
+            spin.insts.drain(..first);
+            spin.keys.drain(..first);
+            spin.areas.drain(..base as usize);
+            for inst in &mut spin.insts {
+                inst.2 -= base;
+            }
+            spin.steps.clear();
+            spin.round = [0; 5];
+            for i in 0..spin.insts.len() {
+                let cycles = &spin.areas[spin.insts[i].2 as usize..spin.end(i)];
+                let each = [0, AT_ROM, AT_BW, 0, AT_IRAM].map(|class| cycles.iter().map(|&area| steps(area, class)).sum::<u16>());
+                for (round, steps) in spin.round.iter_mut().zip(each) {
+                    *round += steps as u32;
+                }
+                // The most it can take: at its own memory with it all the way.
+                let most = cycles.iter().map(|&area| steps(area, AT_ROM | AT_BW | AT_IRAM)).sum();
+                spin.steps.push((each, most));
+            }
+            spin.found = true;
+            spin.at = 0;
+            spin.fails = 0;
+            return;
+        }
+        if spin.insts.len() >= 16 && spin.fail() {
+            return;
+        }
+        spin.looked = true;
+        spin.on = true;
+        spin.keys.push(key);
+        spin.insts.push((cpu.clone(), self.mdr, spin.areas.len() as u16));
+    }
+
+    /// Go round the loop the chip is in for as much of the console's time
+    /// as whole instructions fit in: their cycles' steps, which depend on
+    /// where the console is, and nothing else of them.
+    fn go_round(&mut self, m: &Pak) {
+        // What the loop reads is as it was, whoever might have changed it.
+        let same = self.spin.reads.iter().all(|&(at, value)| {
+            value == if at & Spin::BW != 0 { self.bw_chip(m.ram, at & 0xFF_FFFF) } else { self.iram[at as usize & 0x7FF] }
+        });
+        if !same {
+            self.spin.clear();
+            return;
+        }
+        // The timer's next stop may interrupt the loop: so far and no
+        // further by the clock alone.
+        let room = self.until_stop().map_or(i64::MAX, |steps| steps as i64 - 1);
+        let (mut at, mut steps, mut stopped) = (self.spin.at, 0i64, false);
+        while self.behind() {
+            // With the console at one memory for long enough, so many
+            // times round, or an instruction, is so many steps.
+            let (left, class) = (-self.clock - 2, self.class as usize);
+            let round = self.spin.round[class] as i64 * 2;
+            if left >= round && (room - steps) * 2 >= round {
+                let all = left.min((room - steps) * 2) / round * round;
+                self.clock += all;
+                steps += all / 2;
+                continue;
+            }
+            let (each, most) = self.spin.steps[at];
+            let next = if at + 1 < self.spin.insts.len() { at + 1 } else { 0 };
+            if room - steps < most as i64 {
+                stopped = true;
+                break;
+            }
+            if left >= each[class] as i64 * 2 {
+                self.clock += each[class] as i64 * 2;
+                steps += each[class] as i64;
+                at = next;
+                continue;
+            }
+            // Otherwise step by step, with time for all of it.
+            if self.queued as i64 - self.clock < most as i64 * 2 + 2 {
+                break;
+            }
+            for i in self.spin.insts[at].2 as usize..self.spin.end(at) {
+                let area = self.spin.areas[i];
+                let mut phase = 0;
+                loop {
+                    let step = match (area, phase) {
+                        (_, 0) | (Area::Bw, 1) => true,
+                        (Area::Rom | Area::Jump, 1) => self.class & AT_ROM != 0,
+                        (Area::Bw, 2 | 3) => self.class & AT_BW != 0,
+                        (Area::Iram, 1 | 2) => self.class & AT_IRAM != 0,
+                        _ => break,
+                    };
+                    phase += 1;
+                    if step {
+                        self.clock += 2;
+                        steps += 1;
+                        self.behind();
+                    }
+                }
+            }
+            at = next;
+        }
+        self.count(steps as u32);
+        self.cpu.clone_from(&self.spin.insts[at].0);
+        self.mdr = self.spin.insts[at].1;
+        self.spin.at = at;
+        if stopped {
+            // Through the timer's stop, the loop is run for real.
+            self.spin.clear();
+        }
+    }
+
+    /// How many steps from now the timer stops, if it's set to: the step
+    /// that sets its flag, which may be an interrupt. Nought for a timer
+    /// this can't say it of.
+    fn until_stop(&self) -> Option<u32> {
+        let io = &self.io;
+        if !io.hen && !io.ven {
+            return None;
+        }
+        let (line, lines) = (1364, self.scanlines as u32);
+        let (h, v, at) = (self.hcounter as u32, self.vcounter as u32, (io.hcnt as u32) << 2);
+        if io.hvselb || h >= line || h & 1 != 0 || v >= lines {
+            return Some(0);
+        }
+        // Places it never comes to.
+        if io.hen && (at >= line || at & 1 != 0) || io.ven && io.vcnt as u32 >= lines {
+            return None;
+        }
+        let (stop, round) = match (io.hen, io.ven) {
+            (true, false) => (at, line),
+            (_, true) => (io.vcnt as u32 * line + if io.hen { at } else { 0 }, line * lines),
+            (false, false) => unreachable!(),
+        };
+        let now = if io.ven { v * line + h } else { h };
+        let ticks = match (stop + round - now) % round {
+            0 => round,
+            ticks => ticks,
+        };
+        Some(ticks / 2)
+    }
+
+    /// The timer's counters through `steps` steps, with nothing set to
+    /// stop at.
+    fn count(&mut self, steps: u32) {
+        let total = self.hcounter as u32 + 2 * steps;
+        if self.io.hvselb {
+            self.vcounter = ((self.vcounter as u32 + (total >> 11)) & 0x1FF) as u16;
+            self.hcounter = (total & 0x7FF) as u16;
+        } else if self.hcounter < 1364 && self.hcounter & 1 == 0 && self.vcounter < self.scanlines {
+            self.vcounter = ((self.vcounter as u32 + total / 1364) % self.scanlines as u32) as u16;
+            self.hcounter = (total % 1364) as u16;
+        } else {
+            // Counters no console could have: step by step.
+            for _ in 0..steps {
+                self.timer();
             }
         }
     }
@@ -469,6 +765,26 @@ impl Sa1 {
 
     /// Where one of the console's addresses is in BW-RAM: the window at
     /// `$6000` shows the block its register names.
+    /// Which byte of the memory an address in BW-RAM comes to.
+    fn bw_place(len: usize, at: u32) -> u32 {
+        if len == 0 { u32::MAX } else { (at as usize % len) as u32 }
+    }
+
+    /// Which byte of the memory one of the chip's own addresses in
+    /// BW-RAM is, or `u32::MAX` for one that's a piece of a byte: the
+    /// same choices as [`Self::bw_chip`].
+    fn bw_chip_place(&self, len: usize, addr: u32) -> u32 {
+        if addr & 0x60_0000 == 0x60_0000 {
+            u32::MAX
+        } else if addr & 0x40_0000 != 0 {
+            Self::bw_place(len, addr)
+        } else if !self.io.sw46 {
+            Self::bw_place(len, (self.io.cbm as u32 & 0x1F) * 0x2000 + (addr & 0x1FFF))
+        } else {
+            u32::MAX
+        }
+    }
+
     fn bw_console(&self, at: u32) -> u32 {
         if at < 0x2000 {
             self.io.sbm as u32 * 0x2000 + at
@@ -925,7 +1241,9 @@ impl Sa1 {
             _ => true,
         };
         if !plain {
-            self.catch_up(m);
+            // Nothing the console reads is changed by a chip that's
+            // going round a loop.
+            self.advance(m, false);
         }
         Some(match addr >> 16 {
             0x00..=0x3F | 0x80..=0xBF => match a {
@@ -962,7 +1280,22 @@ impl Sa1 {
             _ => false,
         };
         if chips {
-            self.catch_up(m);
+            // A loop the chip is going round goes on round unless this
+            // is something it reads, or one of the registers.
+            let unread = match a {
+                0x3000..=0x37FF if addr & 0x40_0000 == 0 => !self.spin.reads.iter().any(|r| r.0 == a & 0x7FF),
+                0x2200..=0x23FF if addr & 0x40_0000 == 0 => false,
+                _ => {
+                    let at = self.bw_console(if addr & 0x40_0000 == 0 { a & 0x1FFF } else { addr });
+                    let place = Self::bw_place(m.ram.len(), at);
+                    !self.spin.bw.iter().any(|&read| read == u32::MAX || read == place)
+                }
+            };
+            let whole = !(self.spin.found && unread);
+            self.advance(m, whole);
+            if whole {
+                self.spin.clear();
+            }
         }
         match addr >> 16 {
             0x00..=0x3F | 0x80..=0xBF => match a {
@@ -996,7 +1329,7 @@ impl Sa1 {
         w.bytes(&self.iram[..]);
         w.u64(self.clock as u64);
         w.u32(self.queue.len() as u32);
-        for &(clocks, mar) in &self.queue {
+        for &(clocks, mar, _) in &self.queue {
             w.u32(clocks);
             w.u32(mar);
         }
@@ -1024,9 +1357,13 @@ impl Sa1 {
         self.clock = (r.u64()? as i64).clamp(-(1 << 24), 1 << 24);
         self.queue.clear();
         for _ in 0..r.u32()?.min(64) {
-            self.queue.push_back((r.u32()?.min(1 << 16), r.u32()? & 0xFF_FFFF));
+            let (clocks, mar) = (r.u32()?.min(1 << 16), r.u32()? & 0xFF_FFFF);
+            self.queue.push_back((clocks, mar, shared(mar)));
         }
+        self.queued = self.queue.iter().map(|q| q.0).sum();
+        self.spin.clear();
         self.mar = r.u32()? & 0xFF_FFFF;
+        self.class = shared(self.mar);
         self.mdr = r.u8()?;
         self.vector = r.u16()?;
         self.hcounter = r.u16()? % 2048;
@@ -1048,6 +1385,120 @@ impl Sa1 {
         self.io.vb = self.io.vb.clamp(1, 16);
         self.io.sd &= 3;
         Ok(())
+    }
+}
+
+/// The instructions the chip has lately run with nothing written, and the
+/// loop they make if the processor came back to where it had been.
+///
+/// A program that waits for the console goes round a few instructions
+/// reading a byte the console will write. Each time round is the same, so
+/// only its time has to pass: the steps of each cycle, which are longer
+/// while the console is at the same memory.
+#[derive(Clone, Default)]
+struct Spin {
+    /// Before each instruction: the processor, the last byte on the
+    /// chip's bus, and where in `areas` its cycles begin.
+    insts: Vec<(Cpu, u8, u16)>,
+    /// A part of each processor, to look through quickly.
+    keys: Vec<u64>,
+    /// What each cycle was at.
+    areas: Vec<Area>,
+    /// What was read of the memory the console can write, and the byte
+    /// there: the chip's own memory by its place in it, and BW-RAM by its
+    /// address with [`Self::BW`].
+    reads: Vec<(u32, u8)>,
+    /// Which bytes of BW-RAM were among them, or `u32::MAX` for any.
+    bw: Vec<u32>,
+    /// How many steps each instruction takes with the console at none of
+    /// the shared memories or at one, by [`shared`]; and the most it can
+    /// take.
+    steps: Vec<([u16; 5], u16)>,
+    /// The same for once round the loop.
+    round: [u32; 5],
+    /// Whether `insts` is a loop, and which of them is next.
+    found: bool,
+    at: usize,
+    /// Whether the instruction about to run has been noted.
+    looked: bool,
+    /// Whether something was done that a loop gone round by the clock
+    /// alone wouldn't do: a write, a register read, an interrupt.
+    spoiled: bool,
+    /// Whether instructions are being noted at all.
+    on: bool,
+    /// How many times running nothing was found, and how many
+    /// instructions to let go by before looking again: a chip that's
+    /// busy isn't asked at every one whether it's waiting.
+    fails: u8,
+    rest: u16,
+    /// Never to look for a loop: what the tests compare the rest with.
+    off: bool,
+}
+
+impl Spin {
+    const BW: u32 = 1 << 31;
+
+    fn clear(&mut self) {
+        self.insts.clear();
+        self.keys.clear();
+        self.areas.clear();
+        self.reads.clear();
+        self.bw.clear();
+        self.found = false;
+        self.looked = false;
+        self.spoiled = false;
+        self.on = false;
+    }
+
+    /// What was noted came to nothing: whether to leave off looking for
+    /// a while.
+    fn fail(&mut self) -> bool {
+        self.clear();
+        self.fails = (self.fails + 1).min(8);
+        if self.fails > 3 {
+            self.rest = 1 << self.fails;
+        }
+        self.rest > 0
+    }
+
+    /// Where in `areas` an instruction's cycles end.
+    fn end(&self, i: usize) -> usize {
+        self.insts.get(i + 1).map_or(self.areas.len(), |next| next.2 as usize)
+    }
+
+    /// A cycle the processor went through.
+    #[inline(always)]
+    fn cycle(&mut self, area: Area) {
+        if !self.on {
+            return;
+        }
+        if self.areas.len() < 256 {
+            self.areas.push(area);
+        } else {
+            self.spoiled = true;
+        }
+    }
+
+    /// A byte read from memory the console can write.
+    #[inline(always)]
+    fn read(&mut self, at: u32, value: u8) {
+        if !self.on || self.reads.iter().any(|r| r.0 == at) {
+            return;
+        }
+        if self.reads.len() < 16 {
+            self.reads.push((at, value));
+        } else {
+            self.spoiled = true;
+        }
+    }
+
+    /// A byte read from BW-RAM, at one of the chip's addresses, and
+    /// which byte of the memory that is.
+    fn read_bw(&mut self, addr: u32, value: u8, place: u32) {
+        self.read(addr & 0xFF_FFFF | Self::BW, value);
+        if !self.bw.contains(&place) {
+            self.bw.push(place);
+        }
     }
 }
 
@@ -1117,9 +1568,9 @@ impl Run<'_, '_> {
         loop {
             let step = match (area, phase) {
                 (_, 0) | (Area::Bw, 1) => true,
-                (Area::Rom | Area::Jump, 1) => in_rom(s.mar),
-                (Area::Bw, 2 | 3) => in_bw(s.mar),
-                (Area::Iram, 1 | 2) => s.mar & 0x40_F800 == 0x00_3000,
+                (Area::Rom | Area::Jump, 1) => s.class & AT_ROM != 0,
+                (Area::Bw, 2 | 3) => s.class & AT_BW != 0,
+                (Area::Iram, 1 | 2) => s.class & AT_IRAM != 0,
                 _ => break,
             };
             phase += 1;
@@ -1136,6 +1587,7 @@ impl Run<'_, '_> {
         let v = f(self);
         self.s.log.push(v);
         self.s.at += 1;
+        self.s.spin.cycle(area);
         v
     }
 
@@ -1269,11 +1721,28 @@ impl wdc65816::Bus for Run<'_, '_> {
         let v = self.cycle(area, |r| {
             let (s, m) = (&mut *r.s, &*r.m);
             s.mdr = match area {
-                Area::Io => s.read_chip(addr, m),
+                Area::Io => {
+                    s.spin.spoiled = true;
+                    s.read_chip(addr, m)
+                }
                 Area::Rom => rom_chip(&s.io, m.rom, addr),
-                Area::Bw => s.bw_chip(m.ram, addr),
-                Area::Iram => s.iram[addr as usize & 0x7FF],
-                Area::None | Area::Jump => s.mdr,
+                Area::Bw => {
+                    let value = s.bw_chip(m.ram, addr);
+                    if s.spin.on {
+                        let place = s.bw_chip_place(m.ram.len(), addr);
+                        s.spin.read_bw(addr, value, place);
+                    }
+                    value
+                }
+                Area::Iram => {
+                    let value = s.iram[addr as usize & 0x7FF];
+                    s.spin.read(addr & 0x7FF, value);
+                    value
+                }
+                Area::None | Area::Jump => {
+                    s.spin.spoiled = true;
+                    s.mdr
+                }
             };
             s.mdr
         });
@@ -1291,14 +1760,37 @@ impl wdc65816::Bus for Run<'_, '_> {
             let (s, m) = (&mut *r.s, &mut *r.m);
             s.mdr = value;
             match area {
-                Area::Io => return s.write_chip(addr, value) as u8,
-                Area::Bw => s.bw_chip_put(m.ram, addr, value),
-                Area::Iram => {
-                    if s.io.ciwp & 1 << (addr >> 8 & 7) != 0 {
-                        s.iram[addr as usize & 0x7FF] = value;
+                Area::Io => {
+                    s.spin.spoiled = true;
+                    return s.write_chip(addr, value) as u8;
+                }
+                // A byte written over itself, as a call made every time
+                // round a loop writes where it returns to, changes
+                // nothing: it's as good as read.
+                Area::Bw if s.spin.on => {
+                    let was = s.bw_chip(m.ram, addr);
+                    s.bw_chip_put(m.ram, addr, value);
+                    if s.bw_chip(m.ram, addr) == was {
+                        let place = s.bw_chip_place(m.ram.len(), addr);
+                        s.spin.read_bw(addr, was, place);
+                    } else {
+                        s.spin.spoiled = true;
                     }
                 }
-                Area::Rom | Area::None | Area::Jump => {}
+                Area::Bw => s.bw_chip_put(m.ram, addr, value),
+                Area::Iram => {
+                    let at = addr as usize & 0x7FF;
+                    let was = s.iram[at];
+                    if s.io.ciwp & 1 << (addr >> 8 & 7) != 0 {
+                        s.iram[at] = value;
+                    }
+                    if s.iram[at] == was {
+                        s.spin.read(at as u32, was);
+                    } else {
+                        s.spin.spoiled = true;
+                    }
+                }
+                Area::Rom | Area::None | Area::Jump => s.spin.spoiled = true,
             }
             0
         });
@@ -1320,6 +1812,7 @@ impl wdc65816::Bus for Run<'_, '_> {
                 io.sa1_nmifl = true;
                 io.sa1_nmicl = true;
                 r.s.vector = io.cnv;
+                r.s.spin.spoiled = true;
             }
             seen as u8
         }) != 0;
@@ -1343,6 +1836,7 @@ impl wdc65816::Bus for Run<'_, '_> {
                 return 0;
             }
             r.s.vector = io.civ;
+            r.s.spin.spoiled = true;
             1
         }) != 0
     }
@@ -1437,6 +1931,126 @@ mod tests {
         assert_eq!(ram2, ram);
     }
 
+    /// `LDA $3000; BEQ` back to it; then `STA $3001` and `STP`: a wait
+    /// for the console to write something. With `call`, the loop begins
+    /// with a `JSR` to an `RTS`.
+    fn wait(call: bool) -> Vec<u8> {
+        let mut program = vec![0xAD, 0x00, 0x30, 0xF0, 0xFB, 0x8D, 0x01, 0x30, 0xDB];
+        if call {
+            program.splice(..0, [0x20, 0x10, 0x80]);
+            program[7] = 0xF8;
+            program.resize(0x11, 0xEA);
+            program[0x10] = 0x60;
+        }
+        program
+    }
+
+    /// The console going about its work beside two chips, one of which
+    /// never looks for a loop: its time in pieces with its bus at one
+    /// memory and another, a look at the IRQ line or a read of the chip's
+    /// memory after each, and `poke` written once `at` pieces have gone.
+    /// The two are the same, to the tick, all the way. Given back with
+    /// whether the first was still in its loop at the end.
+    fn beside(program: &[u8], pieces: usize, at: usize, poke: (u32, u8)) -> (Sa1, Sa1, bool) {
+        // The console may write the chip's memory too.
+        beside_with(program, pieces, at, poke, |sa1| sa1.io.siwp = 0xFF)
+    }
+
+    /// [`beside`], with each chip set up by `set` first.
+    fn beside_with(program: &[u8], pieces: usize, at: usize, poke: (u32, u8), set: impl Fn(&mut Sa1)) -> (Sa1, Sa1, bool) {
+        let (mut quick, rom, mut ram) = chip(program);
+        let (mut plain, _, mut ram2) = chip(program);
+        plain.spin.off = true;
+        set(&mut quick);
+        set(&mut plain);
+        let mut found = false;
+        for i in 0..pieces {
+            let clocks = [6, 8, 6, 12, 8, 8, 40, 6, 8, 2, 6, 8, 300][i % 13];
+            let mar = [0x00_8000, 0x7E_0000, 0x00_8001, 0x00_3010, 0xC0_0000, 0x00_6000, 0x7E_0001][i % 7];
+            for (sa1, ram) in [(&mut quick, &mut ram), (&mut plain, &mut ram2)] {
+                let m = &mut Pak { rom: &rom, ram };
+                sa1.run(clocks, mar, m);
+                match i % 3 {
+                    0 => assert!(!sa1.irq(m)),
+                    1 => assert_eq!(sa1.read(0x00_3040, m), Some(Some(0))),
+                    _ => {}
+                }
+                if i == at {
+                    sa1.write(poke.0, poke.1, m);
+                }
+            }
+            found |= quick.spin.found;
+            if i % 5 == 0 || i == at {
+                let (mut a, mut b, mut ram_a, mut ram_b) = (quick.clone(), plain.clone(), ram.clone(), ram2.clone());
+                a.catch_up(&mut Pak { rom: &rom, ram: &mut ram_a });
+                b.catch_up(&mut Pak { rom: &rom, ram: &mut ram_b });
+                assert!(state(&a) == state(&b), "after {i} pieces");
+                assert_eq!(ram_a, ram_b);
+            }
+        }
+        assert!(found, "the loop was seen");
+        let still = quick.spin.found;
+        quick.catch_up(&mut Pak { rom: &rom, ram: &mut ram });
+        plain.catch_up(&mut Pak { rom: &rom, ram: &mut ram2 });
+        assert!(state(&quick) == state(&plain));
+        (quick, plain, still)
+    }
+
+    #[test]
+    fn a_wait_for_the_console_goes_by_the_clock_alone() {
+        for call in [false, true] {
+            // What the loop waits for is written, and it ends there.
+            let (quick, plain, still) = beside(&wait(call), 400, 250, (0x00_3000, 0x5A));
+            assert!(quick.cpu.stopped && plain.cpu.stopped);
+            assert_eq!(quick.iram[1], 0x5A);
+            assert!(!still);
+            // Something else is written, and it goes on round.
+            let (quick, plain, still) = beside(&wait(call), 400, 250, (0x00_3040, 0));
+            assert!(!quick.cpu.stopped && !plain.cpu.stopped);
+            assert!(still, "nothing the loop reads was changed");
+            // A register is written: the console's interrupt, which the
+            // loop is left for.
+            let (quick, _, _) = beside(&wait(call), 400, 250, (0x00_2200, 0x80));
+            assert!(quick.io.sa1_irq);
+        }
+    }
+
+    #[test]
+    fn a_loop_that_changes_something_is_run_for_real() {
+        // `INC $3002; BRA` back to it: a count the console might read.
+        let (mut sa1, rom, mut ram) = chip(&[0xEE, 0x02, 0x30, 0x80, 0xFB]);
+        let m = &mut Pak { rom: &rom, ram: &mut ram };
+        for _ in 0..50 {
+            sa1.run(40, 0x7E_0000, m);
+            assert!(!sa1.irq(m));
+            assert!(!sa1.spin.found);
+        }
+        // Six steps for the INC and three for the branch, a thousand in all.
+        assert_eq!(sa1.read(0x00_3002, m), Some(Some(111)));
+    }
+
+    #[test]
+    fn a_state_saved_in_a_wait_goes_on_the_same() {
+        let (mut sa1, rom, mut ram) = chip(&wait(true));
+        sa1.io.siwp = 0xFF;
+        let m = &mut Pak { rom: &rom, ram: &mut ram };
+        for i in 0..60 {
+            sa1.run(10, [0x00_8000, 0x7E_0000][i % 2], m);
+            sa1.irq(m);
+        }
+        assert!(sa1.spin.found && sa1.queued > 0, "in the loop, with time still to go through: {} {} {}", sa1.spin.found, sa1.clock, sa1.queued);
+        let mut other = Sa1::new(false);
+        other.load_state(&mut StateReader::new(&state(&sa1))).unwrap();
+        assert!(!other.spin.found);
+        for sa1 in [&mut sa1, &mut other] {
+            sa1.run(500, 0x7E_0000, m);
+            sa1.write(0x00_3000, 1, m);
+            sa1.go(100, 0x7E_0000, m);
+            assert!(sa1.cpu.stopped);
+        }
+        assert_eq!(state(&other), state(&sa1));
+    }
+
     #[test]
     fn memory_the_console_is_at_too_costs_a_step_more() {
         // NOPs: a fetch and an idle step each.
@@ -1490,6 +2104,123 @@ mod tests {
         sa1.write(0x2200, 0x00, m);
         sa1.go(10, 0, m);
         assert_eq!(sa1.cpu.pc, 0x8002);
+    }
+
+    #[test]
+    fn the_timer_counts_many_steps_at_once_as_it_counts_each() {
+        for linear in [false, true] {
+            let mut at_once = Sa1::new(false);
+            at_once.io.hvselb = linear;
+            let mut each = at_once.clone();
+            for steps in [1, 5, 681, 682, 683, 1023, 1024, 100_000, 178_683] {
+                at_once.count(steps);
+                for _ in 0..steps {
+                    each.timer();
+                }
+                assert_eq!((at_once.hcounter, at_once.vcounter), (each.hcounter, each.vcounter), "{steps} steps");
+            }
+            assert_ne!((each.hcounter, each.vcounter), (0, 0));
+        }
+        // A held chip goes through a stretch at once, or step by step.
+        let (mut whole, rom, mut ram) = chip(&[]);
+        let m = &mut Pak { rom: &rom, ram: &mut ram };
+        whole.write(0x2200, 0x40, m);
+        let mut pieces = whole.clone();
+        whole.go(40_002, 0, m);
+        for i in 0..10_000 {
+            pieces.go([1, 2, 5][i % 3] + (i == 0) as u64 * 13_337, 0, m);
+        }
+        assert!(state(&pieces) == state(&whole));
+    }
+
+    #[test]
+    fn the_timer_says_how_far_off_its_next_stop_is() {
+        // Each way of setting it, from a few places: counted step by step
+        // until the flag goes up.
+        for (hen, ven, hcnt, vcnt) in [(true, false, 100, 0), (false, true, 0, 37), (true, true, 300, 261), (true, false, 0, 0), (false, true, 0, 0)] {
+            for start in [0u32, 1, 49, 50, 51, 681, 682, 30_000, 178_000] {
+                let mut sa1 = Sa1::new(false);
+                (sa1.io.hen, sa1.io.ven, sa1.io.hcnt, sa1.io.vcnt) = (hen, ven, hcnt, vcnt);
+                for _ in 0..start {
+                    sa1.timer();
+                }
+                sa1.io.timer_irqfl = false;
+                let said = sa1.until_stop().unwrap();
+                let mut steps = 0;
+                while !sa1.io.timer_irqfl {
+                    sa1.timer();
+                    steps += 1;
+                }
+                assert_eq!(said, steps, "{hen} {ven} {hcnt} {vcnt} from {start}");
+            }
+        }
+        // One set to a place it never comes to, and one that isn't set.
+        let mut sa1 = Sa1::new(false);
+        assert_eq!(sa1.until_stop(), None);
+        (sa1.io.ven, sa1.io.vcnt) = (true, 400);
+        assert_eq!(sa1.until_stop(), None);
+    }
+
+    #[test]
+    fn a_wait_goes_by_the_clock_between_the_timers_stops() {
+        // `LDA #$01; STA $2210` sets the timer to stop once a line, and
+        // `LDA #$40; STA $220A` to interrupt when it does; `CLI`, and the
+        // wait. The interrupt's routine, at `$8030`, is `INC $3010`, the
+        // request taken back with `LDA #$40; STA $220B`, and `RTI`.
+        let mut program = vec![0xA9, 0x01, 0x8D, 0x10, 0x22, 0xA9, 0x40, 0x8D, 0x0A, 0x22, 0x58];
+        program.resize(0x20, 0xEA);
+        program.extend([0xAD, 0x00, 0x30, 0xF0, 0xFB, 0x8D, 0x01, 0x30, 0xDB]);
+        program.resize(0x30, 0xEA);
+        program.extend([0xEE, 0x10, 0x30, 0xA9, 0x40, 0x8D, 0x0B, 0x22, 0xA9, 0x00, 0x40]);
+        let poke = |sa1: &mut Sa1| {
+            (sa1.io.civ, sa1.io.siwp, sa1.io.hcnt) = (0x8030, 0xFF, 100);
+        };
+        let (quick, plain, _) = beside_with(&program, 1800, 1700, (0x00_3000, 0x5A), poke);
+        assert!(quick.cpu.stopped && plain.cpu.stopped);
+        assert!(quick.iram[0x10] > 3, "the timer interrupted the wait, {} times", quick.iram[0x10]);
+    }
+
+    #[test]
+    fn a_halted_chip_sleeps_to_the_tick() {
+        // `CLI; WAI; INC $3010; BRA` back to the `WAI`, with the timer
+        // stopping once a line and its routine at `$8030` taking the
+        // request back: `LDA #$40; STA $220B; RTI`.
+        let mut program = vec![0xA9, 0x01, 0x8D, 0x10, 0x22, 0xA9, 0x40, 0x8D, 0x0A, 0x22, 0x58, 0xCB, 0xEE, 0x10, 0x30, 0x80, 0xFA];
+        program.resize(0x30, 0xEA);
+        program.extend([0xA9, 0x40, 0x8D, 0x0B, 0x22, 0x40]);
+        let (mut whole, rom, mut ram) = chip(&program);
+        (whole.io.civ, whole.io.hcnt) = (0x8030, 100);
+        let mut pieces = whole.clone();
+        let m = &mut Pak { rom: &rom, ram: &mut ram };
+        // The console's NMI wakes it as well, part of the way through.
+        for (clocks, nmi) in [(40_000, true), (30_000, false)] {
+            whole.go(clocks, 0x7E_0000, m);
+            for i in 0..clocks / 10 {
+                pieces.go([1, 2, 5, 9, 33][i as usize % 5], 0x7E_0000, m);
+            }
+            assert!(state(&pieces) == state(&whole));
+            if nmi {
+                whole.io.cnv = 0x8030;
+                pieces.io.cnv = 0x8030;
+                whole.write(0x2200, 0x10, m);
+                pieces.write(0x2200, 0x10, m);
+            }
+        }
+        assert!(whole.iram[0x10] > 20, "woken once a line: {}", whole.iram[0x10]);
+    }
+
+    #[test]
+    fn a_wait_with_its_stack_in_bw_ram_goes_by_the_clock_too() {
+        // `LDX #$FF; TXS` won't do in emulation mode, so: `CLC; XCE;
+        // LDX #$6FFF; TXS` with wide index registers, then the wait.
+        let mut program = vec![0x18, 0xFB, 0xC2, 0x10, 0xA2, 0xFF, 0x6F, 0x9A, 0xE2, 0x30, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA];
+        // At $8010: `JSR $8020; LDA $3000; BEQ` back; `STA $3001; STP`.
+        program.extend([0x20, 0x20, 0x80, 0xAD, 0x00, 0x30, 0xF0, 0xF8, 0x8D, 0x01, 0x30, 0xDB]);
+        program.resize(0x21, 0xEA);
+        program[0x20] = 0x60;
+        let (quick, plain, _) = beside(&program, 400, 250, (0x00_3000, 0x5A));
+        assert!(quick.cpu.stopped && plain.cpu.stopped);
+        assert_eq!(quick.cpu.s, 0x6FFF);
     }
 
     #[test]

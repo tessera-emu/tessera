@@ -280,15 +280,37 @@ of 20 games reaches play with sound, heard on desktop and a handheld.
   *Kirby's Dream Land 3*, *PGA Tour 96*, *PGA European Tour*, *Power
   Rangers Zeo: Battle Racers*, *Dragon Ball Z: Hyper Dimension*) show
   bsnes's picture on every one of 1,500 frames, both ways
-- [ ] Speed with a chip. On a desktop, emulation alone, a minute of each:
-  the Super FX games take 4.1 to 5.9 ms a frame (*Doom* the most) and
-  the SA-1 games 5.3 to 6.9 ms (*Kirby Super Star* the most), where a
-  game with no chip takes 2.4. Both are over the 5 ms budget before a
-  handheld, which is slower, has been measured. A DSP-1 game takes 3.9
-  ms (*Super Mario Kart*) and the ST010's 4.8 (*F1 ROC II*)
+- [ ] Speed with a chip, on a handheld with a Snapdragon 865, emulation
+  alone, a minute of each (2026-12-27). The budget is 5 ms a frame;
+  real time is 16.7, so every game here plays at full speed either way.
+  - [x] The SA-1's games took up to 7.5 ms (*Kirby Super Star* 7.50,
+    *Super Mario RPG* 7.12). In most of them the chip spends nearly all
+    its time waiting for the console: in those two and *Kirby's Dream
+    Land 3*, 85 to 92 of every 100 instructions go round a loop that
+    changes nothing. The core now sees such a loop, and passes the time
+    in it by the clock alone until something the loop reads is written,
+    an interrupt comes or the chip's timer stops; a chip the console
+    holds, and one asleep in `WAI`, pass time the same way. Every one
+    of the 33 SA-1 games gives the same picture and sound as before on
+    each of 3,600 frames. *Kirby Super Star* takes 4.98 ms now, *Super
+    Mario RPG* 4.89, *Power Rangers Zeo* 4.27 and *Panic Bomber World*
+    4.84; *Dragon Ball Z: Hyper Dimension*, *PGA Tour 96* and *Kakinoki
+    Shougi* 3.7 to 3.9. On a desktop the 33 average 4.5 ms where they
+    averaged 5.8
+  - [ ] Five SA-1 games count while they wait, so their loops aren't
+    seen: *Jikkyou Oshaberi Parodius* (7.09 ms), *Saikousoku Shikou
+    Shougi Mahjong* (7.66), *Shin Shougi Club* (6.40), *Taikyoku Igo:
+    Idaten* (6.38) and *Asahi Shinbun Rensai: Katou Hifumi Kudan Shougi*.
+    A loop whose only change is a number going up could pass by the
+    clock too, with the number worked out when the console reads it
+  - [ ] *Marvelous* takes 5.37 ms: its chip is busy, not waiting
+  - [ ] The Super FX: *Stunt Race FX* takes 5.17 ms, *Star Fox* 4.88
+    and *Doom* 4.26. *Yoshi's Island* isn't measured on a handheld (4.9
+    ms on a desktop, where *Stunt Race FX* takes 4.8)
+  - [x] A DSP-1 game takes 2.86 ms (*Super Mario Kart*)
 - [x] A Super FX game and an SA-1 game played in the app on a handheld
   (2026-12-27), with a game for each of the other chips: all started and
-  sounded right. How long a frame takes there is still to measure
+  sounded right. How long a frame takes there is in the item above
 - [x] The DSP family and Seta's two NEC chips, from their files
   (2026-12-26): the µPD7725 and the µPD96050 as one processor
   (`systems/snes/src/necdsp.rs`), on the five boards they came on. Of

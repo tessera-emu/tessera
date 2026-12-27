@@ -83,9 +83,13 @@ chip is named.
   [compatibility](compatibility.md#the-chips-that-library-lacked). The
   ST011 and ST018 games aren't the same as bsnes on every frame.
 - A game with each chip was played in the app on a handheld on
-  2026-12-27, briefly, and looked and sounded right to the player. Their
-  speed there wasn't measured, and the app saying which chip's file is
-  missing is untried.
+  2026-12-27, briefly, and looked and sounded right to the player. The
+  app saying which chip's file is missing is untried.
+- All of them play at full speed on a handheld with a Snapdragon 865,
+  but not all inside the 5 ms a frame the roadmap asks for: five SA-1
+  games whose chip counts while it waits take 6.4 to 7.7 ms, and
+  *Marvelous* and *Stunt Race FX* a little over 5. The
+  [plan](plan.md) has the numbers.
 - The multitap, the mouse and the light guns have been run against
   bsnes and with no window, but not yet played in the app. Only one
   Justifier can be plugged in, not the second that chains to it. A gun
@@ -94,6 +98,37 @@ chip is named.
   about 50 dots to the right until its own Adjust Aim is used.
 - What still differs from bsnes is listed in
   [compatibility](compatibility.md#what-still-differs).
+
+## What it needs
+
+A processor with a fast core, as the Game Boy Advance does: the console's
+own processor, its sound processor and its picture are each run by the
+cycle, and a chip in the cartridge is one more processor beside them.
+
+Measured on a handheld with a Snapdragon 865 (2026-12-27), a minute of
+each game with no window, held first to the chip's fast cores (Cortex-A77,
+2.4 to 2.8 GHz) and then to its slow ones (Cortex-A55, 1.8 GHz). A frame
+lasts 16.7 ms.
+
+| Games | Fast cores | Slow cores |
+|---|--:|--:|
+| No chip: *Super Metroid*, *Chrono Trigger*, *Donkey Kong Country* | 3.1 to 3.4 ms | 15.7 to 17.5 ms |
+| DSP-1: *Super Mario Kart* | 2.9 ms | 15.0 ms |
+| Super FX: *Doom*, *Star Fox*, *Stunt Race FX* | 4.3 to 5.2 ms | not measured |
+| SA-1: *Kirby Super Star*, *Super Mario RPG* | 4.9 to 5.0 ms | 26.5 ms (*Kirby Super Star*) |
+| SA-1, counting while it waits: *Jikkyou Oshaberi Parodius* and four more | 6.4 to 7.7 ms | not measured |
+
+- **Enough:** a core as fast as a Cortex-A75 at 2 GHz, or any Core i3 or
+  Ryzen 3; 2 GB of memory. The Cortex-A75 is an estimate, at about half
+  the Cortex-A77's speed: nothing between the two kinds of core here has
+  been tried.
+- **Recommended:** a Cortex-A77 or better (Snapdragon 855 or 865 and
+  later), any Core i5 or Ryzen 5 of the last ten years, or any Apple
+  silicon; 4 GB of memory.
+- A device whose cores are all small ones (Cortex-A53 or A55) doesn't
+  play the Super Nintendo at full speed: a game with no chip takes about
+  as long as a frame lasts, before anything is drawn.
+- The graphics matter little: the picture is drawn by the processor.
 
 ## Tests
 
