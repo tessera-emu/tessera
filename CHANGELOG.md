@@ -35,6 +35,11 @@ betas before 0.1.0 are on the
 - **Guide:** what Tessera needs to run: the oldest operating systems, and
   the hardware each system asks for.
 
+### Fixed
+
+- **macOS:** quitting with ⌘Q, from the menu or from the Dock saves where
+  you are in the game, as closing the window does.
+
 ## [0.3.0] - 2026-12-25
 
 Game Boy Advance games.

@@ -141,6 +141,21 @@ pub struct Platform {
     pub window: Option<Box<dyn DesktopWindow>>,
 }
 
+thread_local! {
+    /// What `exiting` does, while the app runs.
+    static CLOSE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+/// Save what is being played and let go of the sound, once. `run` calls it
+/// at its end, which macOS doesn't let it get to: there Quit (its key, the
+/// menu, the Dock, logging out) ends the process from inside the event
+/// loop. So the desktop calls it as the loop exits.
+pub fn exiting() {
+    if let Some(close) = CLOSE.take() {
+        close();
+    }
+}
+
 /// What a desktop window can do beyond Slint's own window API.
 pub trait DesktopWindow {
     /// The size of the monitor the window is on, in physical pixels.
@@ -1056,23 +1071,30 @@ pub fn run(mut platform: Platform) -> Result<()> {
         });
     }
 
+    CLOSE.set(Some(Box::new(move || {
+        let Ok(mut st) = state.try_borrow_mut() else {
+            log::error!("quit in the middle of something: the game isn't saved");
+            return;
+        };
+        st.clock.stop();
+        st.input.set_rumble(0.0);
+        players::count_time(&mut st, false);
+        if let Some(mut s) = st.session.take() {
+            s.shutdown();
+        }
+        // Close the sound stream now. The skin's callbacks and rendering
+        // notifier hold this state and can outlive the run: on an Android
+        // activity restart, the next run starts in the same process.
+        st.audio = audio::Metered::new(Box::new(NullAudio));
+        log::info!("app closed");
+    })));
+
     ui.show()?;
     drop(ui);
     slint::run_event_loop()?;
     let _ = current.borrow().hide();
     input_timer.stop();
-    let mut st = state.borrow_mut();
-    st.clock.stop();
-    st.input.set_rumble(0.0);
-    players::count_time(&mut st, false);
-    if let Some(mut s) = st.session.take() {
-        s.shutdown();
-    }
-    // Close the sound stream now. The skin's callbacks and rendering
-    // notifier hold this state and can outlive the run: on an Android
-    // activity restart, the next run starts in the same process.
-    st.audio = audio::Metered::new(Box::new(NullAudio));
-    log::info!("app closed");
+    exiting();
     Ok(())
 }
 

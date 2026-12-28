@@ -2,8 +2,9 @@
 
 use std::sync::OnceLock;
 
-use slint::winit_030::WinitWindowAccessor;
+use slint::winit_030::winit::event_loop::ActiveEventLoop;
 use slint::winit_030::winit::window::{Icon, WindowAttributes};
+use slint::winit_030::{CustomApplicationHandler, EventResult, WinitWindowAccessor};
 use tessera_app::DesktopWindow;
 
 pub struct WinitWindow;
@@ -14,6 +15,16 @@ impl DesktopWindow for WinitWindow {
             .with_winit_window(|w| w.current_monitor())
             .flatten()
             .map(|m| (m.size().width, m.size().height))
+    }
+}
+
+/// Saves the game as the event loop exits: see `tessera_app::exiting`.
+pub struct SaveOnExit;
+
+impl CustomApplicationHandler for SaveOnExit {
+    fn exiting(&mut self, _: &ActiveEventLoop) -> EventResult {
+        tessera_app::exiting();
+        EventResult::Propagate
     }
 }
 
