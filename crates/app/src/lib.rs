@@ -7013,8 +7013,9 @@ fn load_still(st: &mut State, system: &'static str) -> bool {
         let own = playing.and_then(|s| pictures.get(s.game()));
         // A game left on a black screen shows nothing of a shader.
         let picture = own.into_iter().chain(others.into_iter().map(|(_, p)| p)).find_map(|p| {
-            let b = slint::Image::load_from_path(p).ok()?.to_rgba8()?;
-            (!is_blank(b.as_bytes())).then(|| Framebuffer { width: b.width(), height: b.height(), pixels: b.as_bytes().to_vec() })
+            // Slint doesn't give a loaded picture's pixels back on Android.
+            let picture = tessera_session::storage::decode_png(&std::fs::read(p).ok()?)?;
+            (!is_blank(&picture.pixels)).then_some(picture)
         });
         st.still = Some((system, picture));
     }
