@@ -1,8 +1,10 @@
 # Satellaview plan
 
-Agreed 2026-12-27. Steps 0 and 1 are done: downloads show in the library,
-starting one says it can't be played yet, and the memory pack's chip is
-written and waits for a cartridge to put it in.
+Agreed 2026-12-27. Steps 0 and 1 are done, and step 2 but for its
+comparison with bsnes: the BS-X cartridge's file starts in the town, and
+a download goes in that cartridge's slot and is started from the menu of
+the house there, as it was on the real thing. Starting a download
+straight in is step 3.
 
 **Goal:** the Satellaview's downloads play in the
 [Super Nintendo core](README.md): a game kept on a memory pack starts from
@@ -43,7 +45,7 @@ Decided 2026-12-27.
 
 | Part | Where | Notes |
 |---|---|---|
-| The pack's header | `systems/snes/src/header.rs` | A pack's header is its own: the title, which of its blocks are used, how many starts are left, the date, the wiring, and whether it is a SoundLink game. Read in step 0 |
+| The pack's header | `systems/snes/src/pack.rs` | A pack's header is its own: the title, which of its blocks are used, how many starts are left, the date, the wiring, and whether it is a SoundLink game. Read in step 0 |
 | Memory pack | `systems/snes/src/bsmemory.rs` | Sharp's LH28F800SUT: 16 blocks of 64 KiB, its commands, status and identity, the page buffer, a block's erase taking its time. Mask-ROM packs, which only read. After bsnes's |
 | BS-X cartridge | `systems/snes/src/mcc.rs` | The MCC, which wires the cartridge's ROM, its 512 KiB of PSRAM and the pack to the console by switches a program sets and then commits together; and the cartridge's save memory |
 | Base unit | `systems/snes/src/satellaview.rs` | The registers at `$2188` to `$219F`, and the clock among them. No data comes from the satellite |
@@ -87,10 +89,19 @@ read from bsnes's source.
 
 ### 2. The BS-X cartridge
 
-- [ ] The MCC, the PSRAM and the save memory
-- [ ] The base unit's registers and clock
+- [x] The MCC, the PSRAM and the save memory (`systems/snes/src/mcc.rs`,
+  2026-12-27), after bsnes's. The cartridge is known by its code, `ZBSJ`.
+  A save is the cartridge's 32 KiB, then the pack's if it was written to
+- [x] The base unit's registers and clock (`systems/snes/src/satellaview.rs`,
+  2026-12-27), after bsnes's. The clock gives the time as UTC, where
+  bsnes gives the computer's own: the core has no time zone to ask
+- [x] A download waits for the BS-X cartridge's file, and goes in its
+  slot when the file is found (2026-12-27). Each download keeps a save of
+  its own, so the town asks for a name again with each
 - [ ] The town, against bsnes frame for frame, with a pack and without
-- [ ] A download started from the town's menu by hand
+- [x] A download started from the town's menu by hand (2026-12-27): past
+  the name and into the house, whose menu has the pack; *BS F-Zero Grand
+  Prix 2 - Practice* loads from there and gets to choosing a machine
 
 **Done when:** the town is bsnes's on every frame, and a pack starts from
 it.

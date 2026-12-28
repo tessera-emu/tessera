@@ -597,7 +597,13 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(tessera_gba::Gba::new(file.data.clone())), title)
         }
-        SystemKind::Snes if is_pack(&file.name) => return Err(LoadError::NotPlayableYet { system: "Satellaview" }),
+        // A download goes in the BS-X cartridge's slot, and plays once
+        // that cartridge's file is found.
+        SystemKind::Snes if is_pack(&file.name) => {
+            let cart = tessera_snes::Cart::for_pack(&file.data);
+            let title = cart.header.title.clone();
+            (Box::new(tessera_snes::Snes::new(cart)), title)
+        }
         SystemKind::Snes => {
             let cart = tessera_snes::Cart::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             // Most of the cartridges with a chip of their own come later.
@@ -745,7 +751,23 @@ mod tests {
         assert_eq!(GameSystem::by_folder("satellaview").map(|s| s.name), Some("Satellaview"));
         // The same bytes named as a cartridge are the Super Nintendo's.
         assert_eq!(identify("Test (Japan).sfc", pack.clone()).unwrap().system.id, "snes");
-        assert!(matches!(load("Test (Japan).bs", pack), Err(LoadError::NotPlayableYet { system: "Satellaview" })));
+        // It waits for the BS-X cartridge, whose slot it goes in.
+        let game = load("Test (Japan).bs", pack).unwrap();
+        assert_eq!((game.title.as_str(), game.system.missing_firmware()), ("BS TEST", Some("BS-X.bin")));
+        let mut system = game.system;
+        // Another cartridge's file isn't it.
+        let mut bios = vec![0u8; 0x10_0000];
+        bios[0x7FC0..0x7FD0].copy_from_slice(b"Satellaview BS-X");
+        bios[0x7FD5..0x7FDB].copy_from_slice(&[0x30, 0xE5, 0x0A, 0x05, 0x00, 0x33]);
+        bios[0x7FFC..0x7FFE].copy_from_slice(&[0x00, 0x80]);
+        bios[0] = 0x78;
+        assert!(system.load_bios("BS-X.bin", &bios).is_err());
+        bios[0x7FB2..0x7FB6].copy_from_slice(b"ZBSJ");
+        system.load_bios("BS-X.bin", &bios).unwrap();
+        assert_eq!(system.missing_firmware(), None);
+        // The cartridge's save memory is kept, and the pack's only once
+        // something is written to it.
+        assert_eq!(system.battery_save().map(|save| save.len()), Some(0x8000));
     }
 
     #[test]

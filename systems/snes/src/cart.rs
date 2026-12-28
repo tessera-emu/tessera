@@ -11,6 +11,7 @@ use tessera_core::{StateError, StateReader, StateWriter};
 use crate::cx4::{self, Cx4};
 use crate::header::{Chip, Header, Map};
 use crate::necdsp::{Kind, NecDsp};
+use crate::mcc::Bsx;
 use crate::obc1::Obc1;
 use crate::rtc::{self, EpsonRtc, Srtc};
 use crate::sa1::{Pak, Sa1};
@@ -41,7 +42,12 @@ pub struct Cart {
     pub srtc: Option<Srtc>,
     pub spc7110: Option<Box<Spc7110>>,
     pub st018: Option<Box<St018>>,
-    /// Whether one of those six is there, for the console's bus to ask
+    /// The BS-X cartridge's board: the Satellaview's own cartridge.
+    pub bsx: Option<Box<Bsx>>,
+    /// A memory pack with no cartridge to go in yet: a download that was
+    /// opened, waiting for the BS-X cartridge's file.
+    waiting: Option<Vec<u8>>,
+    /// Whether one of those seven is there, for the console's bus to ask
     /// about each address.
     pub(crate) hooked: bool,
     /// The time a clock in the cartridge is saved and loaded at, in
@@ -151,24 +157,58 @@ impl Cart {
         let ram = vec![0xFF; if dsp_board == DspBoard::Seta { 0 } else if obc1.is_some() { header.ram.max(0x2000) } else { header.ram }];
         let fx = (header.chip == Some(Chip::SuperFx)).then(|| Box::new(SuperFx::new(crate::bus::Bus::chip_clock(header.is_pal()), !header.mario_chip())));
         let sa1 = (header.chip == Some(Chip::Sa1)).then(|| Box::new(Sa1::new(header.is_pal())));
-        let hooked = obc1.is_some() || sdd1.is_some() || cx4.is_some() || srtc.is_some() || spc7110.is_some() || st018.is_some();
+        // The BS-X cartridge is known by its code, as bsnes knows it.
+        // The header says only that there is a chip.
+        let bsx = (header.code == "ZBSJ").then(|| Box::new(Bsx::new(rate)));
+        let hooked = obc1.is_some() || sdd1.is_some() || cx4.is_some() || srtc.is_some() || spc7110.is_some() || st018.is_some() || bsx.is_some();
         // Their codes say so: `Z`, two letters, `J`.
         let slotted = header.map == Map::LoRom && header.chip.is_none() && matches!(header.code.as_bytes(), [b'Z', _, _, b'J']);
-        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, slotted, obc1, sdd1, cx4, srtc, spc7110, st018, hooked, time: None };
+        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, slotted, obc1, sdd1, cx4, srtc, spc7110, st018, bsx, waiting: None, hooked, time: None };
         if let Some(obc1) = &mut cart.obc1 {
             obc1.power(&cart.ram);
         }
         Ok(cart)
     }
 
+    /// From a Satellaview download, as a memory pack held it. It plays
+    /// once the BS-X cartridge's file is given ([`Self::set_chip_file`]):
+    /// until then the console has a cartridge that does nothing.
+    pub fn for_pack(file: &[u8]) -> Self {
+        let title = crate::PackHeader::parse(file).map_or_else(String::new, |h| h.title);
+        let header = Header { title, code: String::new(), map: Map::LoRom, fast: false, chip: None, kind: 0, ram: 0, battery: false, country: 0, version: 0, valid: false, copier: 0 };
+        // Every byte of it stops the processor.
+        let rom = vec![0xDB; 0x8000];
+        Self { header, rom, ram: Vec::new(), patched: Vec::new(), fx: None, sa1: None, dsp: None, dsp_board: DspBoard::Hi, slotted: false, obc1: None, sdd1: None, cx4: None, srtc: None, spc7110: None, st018: None, bsx: None, waiting: Some(file.to_vec()), hooked: false, time: None }
+    }
+
     /// Whether the cartridge's chip, if it has one, is one this core has.
     pub fn playable(&self) -> bool {
-        self.header.chip != Some(Chip::Other)
+        self.header.chip != Some(Chip::Other) || self.bsx.is_some()
+    }
+
+    /// Put a Satellaview memory pack in the cartridge's slot, or take it
+    /// out: whether the cartridge has a slot.
+    pub fn set_pack(&mut self, file: Option<&[u8]>) -> bool {
+        match &mut self.bsx {
+            Some(bsx) => {
+                bsx.set_pack(file);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The memory pack in the slot, if there is one.
+    pub fn pack(&self) -> Option<&crate::bsmemory::Pack> {
+        self.bsx.as_ref()?.pack.as_ref()
     }
 
     /// The chip's program, if the cartridge has a chip that needs one and
     /// doesn't have it yet: what to ask the player for.
     pub fn missing_program(&self) -> Option<&'static str> {
+        if self.waiting.is_some() {
+            return Some("BS-X.bin");
+        }
         if self.cx4.as_ref().is_some_and(|cx4| !cx4.loaded()) {
             return Some("cx4.rom");
         }
@@ -182,6 +222,16 @@ impl Cart {
     /// firmware files: whether it took it. A DSP-1 takes the other
     /// revision's program until its own comes.
     pub fn set_chip_file(&mut self, file_name: &str, data: &[u8]) -> Result<bool, String> {
+        // The BS-X cartridge, for a download that waits for it: the
+        // download goes in its slot.
+        if file_name == "BS-X.bin" {
+            let Some(pack) = &self.waiting else { return Ok(false) };
+            let mut cart = Self::from_bytes(data).ok().filter(|cart| cart.bsx.is_some()).ok_or("the file isn't the BS-X cartridge")?;
+            cart.set_pack(Some(pack));
+            cart.time = self.time;
+            *self = cart;
+            return Ok(true);
+        }
         if let Some(cx4) = &mut self.cx4
             && file_name == "cx4.rom"
         {
@@ -222,6 +272,10 @@ impl Cart {
         if let Some(rtc) = self.spc7110.as_ref().and_then(|chip| chip.rtc.as_ref()) {
             save.extend(rtc.saved(now));
         }
+        // And what was written to a memory pack.
+        if let Some(pack) = self.pack().and_then(|pack| pack.save()) {
+            save.extend(pack);
+        }
         Some(save)
     }
 
@@ -235,6 +289,18 @@ impl Cart {
         {
             return dsp.set_ram_bytes(data);
         }
+        // A memory pack's part comes after the cartridge's: a save
+        // without it is from before the pack was written to.
+        let kept = self.ram.len();
+        let data = match self.bsx.as_mut().and_then(|bsx| bsx.pack.as_mut()) {
+            Some(pack) if data.len() > kept => {
+                if !pack.load_save(&data[kept..]) {
+                    return Err(format!("the save is {} bytes, which isn't the cartridge's {kept} and this memory pack's", data.len()));
+                }
+                &data[..kept]
+            }
+            _ => data,
+        };
         // A save from before the clock was kept, or from an emulator
         // that keeps it elsewhere, leaves the clock as it is.
         let now = self.now();
@@ -325,6 +391,9 @@ impl Cart {
         if let Some(st018) = &mut self.st018 {
             st018.power();
         }
+        if let Some(bsx) = &mut self.bsx {
+            bsx.power();
+        }
     }
 
     /// Whether the chip must be brought up to the console's time before
@@ -332,6 +401,10 @@ impl Cart {
     /// ROM while it runs, which it can take from the console.
     pub(crate) fn wants_sync(&self, addr: u32) -> bool {
         let near = addr & 0x40_0000 == 0;
+        // A pack that is erasing keeps time.
+        if let Some(bsx) = &self.bsx {
+            return bsx.pack.is_some() && (addr & 0x40_8000 != 0);
+        }
         if self.spc7110.is_some() {
             // Its registers, and the clock's beside them.
             return near && addr & 0xFF80 == 0x4800 || addr >> 16 & 0xF7 == 0x50;
@@ -348,6 +421,10 @@ impl Cart {
     pub(crate) fn chip_read(&mut self, addr: u32, mdr: u8) -> Option<u8> {
         let (bank, a) = ((addr >> 16) as u8, addr as u16);
         let near = bank & 0x40 == 0;
+        if self.bsx.is_some() {
+            let now = self.now();
+            return self.bsx.as_mut()?.read(addr, &self.rom, &self.ram, mdr, now);
+        }
         if let Some(srtc) = &mut self.srtc {
             return (near && a & 0xFFFE == 0x2800).then(|| srtc.read(a, mdr));
         }
@@ -381,6 +458,9 @@ impl Cart {
     pub(crate) fn chip_write(&mut self, addr: u32, value: u8) -> bool {
         let (bank, a) = ((addr >> 16) as u8, addr as u16);
         let near = bank & 0x40 == 0;
+        if let Some(bsx) = &mut self.bsx {
+            return bsx.write(addr, value, &mut self.ram);
+        }
         if let Some(srtc) = &mut self.srtc {
             if near && a & 0xFFFE == 0x2800 {
                 srtc.write(a, value);
@@ -428,7 +508,7 @@ impl Cart {
     /// Whether the cartridge has a processor of its own, which runs
     /// beside the console's.
     pub(crate) fn has_processor(&self) -> bool {
-        self.fx.is_some() || self.sa1.is_some() || self.dsp.is_some() || self.cx4.is_some() || self.srtc.is_some() || self.spc7110.is_some() || self.st018.is_some()
+        self.fx.is_some() || self.sa1.is_some() || self.dsp.is_some() || self.cx4.is_some() || self.srtc.is_some() || self.spc7110.is_some() || self.st018.is_some() || self.pack().is_some()
     }
 
     /// The console's clock went on: the chip's goes on with it. `mar` is
@@ -454,6 +534,9 @@ impl Cart {
         }
         if let Some(st018) = &mut self.st018 {
             st018.run(clocks);
+        }
+        if let Some(bsx) = &mut self.bsx {
+            bsx.run(clocks);
         }
     }
 
@@ -495,6 +578,9 @@ impl Cart {
         }
         if let Some(st018) = &mut self.st018 {
             st018.set_console_rate(crate::bus::Bus::chip_clock(pal));
+        }
+        if let Some(bsx) = &mut self.bsx {
+            bsx.set_rate(crate::bus::Bus::chip_clock(pal));
         }
     }
 
@@ -558,6 +644,9 @@ impl Cart {
         if let Some(st018) = &self.st018 {
             st018.save_state(w);
         }
+        if let Some(bsx) = &self.bsx {
+            bsx.save_state(w);
+        }
     }
 
     pub(crate) fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -587,6 +676,9 @@ impl Cart {
         }
         if let Some(st018) = &mut self.st018 {
             st018.load_state(r)?;
+        }
+        if let Some(bsx) = &mut self.bsx {
+            bsx.load_state(r)?;
         }
         Ok(())
     }
@@ -640,8 +732,9 @@ impl Cart {
                 _ => None,
             };
         }
-        // The SPC7110 answers for all of its board itself.
-        if self.spc7110.is_some() {
+        // The SPC7110 answers for all of its board itself, and so does
+        // the BS-X cartridge.
+        if self.spc7110.is_some() || self.bsx.is_some() {
             return None;
         }
         // The ST018's board: the ROM in the upper half of every bank and
