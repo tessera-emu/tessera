@@ -349,10 +349,45 @@ component Dots inherits Rectangle {
     dots-touch := TouchArea { clicked => { root.clicked(); } }
 }
 
+// A Game Boy game that also plays in color.
+component ColorMark inherits Rectangle {
+    width: 12 * S.p;
+    height: 12 * S.p;
+    border-radius: 3.5 * S.p;
+    background: @linear-gradient(135deg, #ff6b9a 0%, #ffd166 50%, #4cd4c0 100%);
+}
+
+// What a game is besides its title, on its picture: "Homebrew". Or the color
+// mark, on the same dark ground so that it shows on any picture.
+component Tag inherits Rectangle {
+    in property <string> text;
+    in property <bool> mark;
+    in property <bool> plain;             // not on a picture
+    in property <length> most;
+    width: mark ? 24 * S.p : min(most, words.preferred-width + 16 * S.p);
+    height: 24 * S.p;
+    border-radius: 8 * S.p;
+    background: plain ? Theme.raised : #101014d9;
+    if mark : ColorMark { }
+    words := Text {
+        visible: !mark;
+        width: parent.width - 16 * S.p;
+        text: root.text;
+        color: plain ? Theme.text : #FFFFFF;
+        font-family: Theme.body-font;
+        font-size: 12 * S.p;
+        font-weight: 600;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 // A game in a grid or a row: its picture, its name, and a line about it.
 component GameTile inherits Rectangle {
     in property <Game> game;
     in property <string> about;
+    in property <string> tag;
     in property <bool> selected;
     callback clicked;
     callback options;
@@ -362,6 +397,8 @@ component GameTile inherits Rectangle {
         width: root.width;
         height: root.width * 0.75;
         GamePicture { width: 100%; height: 100%; game: root.game; }
+        if tag != "" : Tag { x: 8 * S.p; y: 8 * S.p; most: parent.width - (game.color ? 46 : 16) * S.p; text: tag; }
+        if game.color : Tag { x: parent.width - self.width - 8 * S.p; y: 8 * S.p; mark: true; }
         Ring { on: root.selected; radius: 12 * S.p; }
     }
     property <length> room: root.width - (S.hints ? 0px : 34 * S.p);
@@ -395,6 +432,7 @@ component GameTile inherits Rectangle {
 component GameLine inherits Rectangle {
     in property <Game> game;
     in property <string> about;
+    in property <string> tag;
     in property <bool> selected;
     callback clicked;
     callback options;
@@ -410,8 +448,14 @@ component GameLine inherits Rectangle {
             horizontal-stretch: 1;
             alignment: center;
             CardTitle { height: 21 * S.p; title: game.title; focused: root.selected && S.caret; ink: Theme.text; size: 16 * S.p; }
-            Words { text: root.about; color: Theme.muted; font-size: 13 * S.p; }
+            HorizontalLayout {
+                spacing: 7 * S.p;
+                alignment: start;
+                Words { text: root.about; color: Theme.muted; font-size: 13 * S.p; }
+                if game.color : ColorMark { y: (parent.height - self.height) / 2; }
+            }
         }
+        if tag != "" : Tag { y: (parent.height - self.height) / 2; most: 220 * S.p; plain: true; text: tag; }
         if game.favorite : Icon { name: "star"; size: 16 * S.p; tint: Theme.focus; y: (parent.height - self.height) / 2; }
         if !S.tall && game.played != "—" : Words { horizontal-stretch: 0; text: game.played; color: Theme.muted; font-size: 14 * S.p; horizontal-alignment: right; }
         if !S.hints : Dots { y: (parent.height - self.height) / 2; clicked => { root.options(); } }
@@ -440,12 +484,11 @@ component Games inherits Rectangle {
     callback clicked(int);
     callback options(int);
     clip: true;
-    // Whatever's worth saying besides the name: its system, "Hack", "Color".
+    // Its system, or where that goes without saying, when it was played. What
+    // else it is goes on its picture; an upright list has room only here.
     pure function about(i: int) -> string {
-        let system = with-system || list ? (games[i].color ? games[i].system + " · Color" : games[i].system) : (games[i].color ? "Color" : "");
-        let words = labels[i] == "" ? system : system == "" ? labels[i] : system + " · " + labels[i];
-        // Something, where the system goes without saying.
-        return words != "" || games[i].played == "—" ? words : games[i].played;
+        let system = with-system || list ? games[i].system : games[i].played == "—" ? "" : games[i].played;
+        return list && S.tall && labels[i] != "" ? system + " · " + labels[i] : system;
     }
     list-view := Flickable {
         property <length> gap: 18 * S.p;
@@ -492,6 +535,7 @@ component Games inherits Rectangle {
                 height: parent.height - 4 * S.p;
                 game: games[r];
                 about: root.about(r);
+                tag: S.tall ? "" : labels[r];
                 selected: r == root.selected && root.focused;
                 clicked => { root.clicked(r); }
                 options => { root.options(r); }
@@ -506,6 +550,7 @@ component Games inherits Rectangle {
                     visible: i < games.length;
                     game: games[i];
                     about: root.about(i);
+                    tag: labels[i];
                     selected: i == root.selected && root.focused;
                     clicked => { root.clicked(i); }
                     options => { root.options(i); }
@@ -1577,6 +1622,11 @@ export component App inherits Window {
             if nav-row == 0 && games.length > 0 : Hint { button: "Y"; label: "Options"; }
             if nav-row != 0 : Hint { button: "A"; label: "Open"; }
             Hint { button: "LB / RB"; label: "System"; }
+            if games-in-color && !S.tall : HorizontalLayout {
+                spacing: 8 * S.p;
+                VerticalLayout { alignment: center; ColorMark { } }
+                Words { text: "Also in color"; color: Theme.muted; font-size: 14 * S.p; }
+            }
         }
     }
 
