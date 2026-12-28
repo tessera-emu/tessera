@@ -64,17 +64,22 @@ global S {
         Theme.system-code(system) == "GB" ? 135 : Theme.system-code(system) == "PS1" ? 210
             : Theme.system-hue(Theme.system-code(system))
     }
-    // A system's color on the background; and the tile of a game without a
-    // picture, with what's on it.
+    // A system's color on the background; and the mosaic of a game without a
+    // picture, in four shades, with what's on it.
     public pure function tint(system: string) -> color {
         Theme.light ? Theme.hsl(hue(system), 0.55, 0.40) : Theme.hsl(hue(system), 0.65, 0.70)
     }
-    public pure function tile(system: string) -> color {
-        // Yellow and green look brighter than red, blue and purple do.
-        Theme.hsl(hue(system), 0.50, hue(system) > 40 && hue(system) < 200 ? 0.37 : 0.46)
+    public pure function tile(system: string, shade: int) -> color {
+        // Yellow and green look brighter than the others.
+        Theme.light ? Theme.hsl(hue(system), 0.45, [0.34, 0.38, 0.42, 0.47][shade] - (hue(system) > 40 && hue(system) < 200 ? 0.06 : 0))
+            : Theme.hsl(hue(system), 0.42, [0.17, 0.21, 0.25, 0.31][shade])
+    }
+    // Between the tiles: dark, for the icon to stand out from.
+    public pure function joint(system: string) -> color {
+        Theme.light ? Theme.hsl(hue(system), 0.45, 0.22) : Theme.surface
     }
     public pure function on-tile(system: string) -> color {
-        Theme.hsl(hue(system), 0.50, 0.90)
+        Theme.hsl(hue(system), 0.55, 0.85)
     }
 }
 
@@ -344,7 +349,25 @@ component GamePicture inherits Rectangle {
     border-bottom-left-radius: over ? 0px : radius;
     border-bottom-right-radius: over ? 0px : radius;
     clip: game.thumb.width > 0;
-    background: game.thumb.width > 0 ? Theme.surface : S.tile(game.system);
+    background: game.thumb.width > 0 ? Theme.surface : S.joint(game.system);
+    // The pattern goes by the title's length, so a game's is the same on
+    // every screen and its neighbors' mostly aren't. The corners follow the
+    // picture's, so it needs no clip.
+    property <length> joint: max(1px, min(2px, root.width * 0.01));
+    if game.thumb.width == 0 : Rectangle {
+        for k in 20 : Rectangle {
+            x: mod(k, 5) * root.width / 5 + root.joint / 2;
+            y: floor(k / 5) * root.height / 4 + root.joint / 2;
+            width: root.width / 5 - root.joint;
+            height: root.height / 4 - root.joint;
+            border-radius: root.joint;
+            border-top-left-radius: k == 0 ? root.radius : root.joint;
+            border-top-right-radius: k == 4 ? root.radius : root.joint;
+            border-bottom-left-radius: k == 15 && !over ? root.radius : root.joint;
+            border-bottom-right-radius: k == 19 && !over ? root.radius : root.joint;
+            background: S.tile(game.system, mod(k * 7 + game.title.character-count * 3 + floor(k / 4), 4));
+        }
+    }
     if game.thumb.width > 0 : Image {
         width: root.width;
         height: root.height;
