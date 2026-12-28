@@ -15,11 +15,6 @@ use slint_interpreter::{ComponentDefinition, ComponentInstance, Struct, Value, V
 
 /// The built-in skin, used when no other is chosen or the chosen one fails.
 const BUILT_IN: &str = include_str!("../skins/default.slint");
-/// What the built-in Library skin changes in the default one (it opens on
-/// every game, with a sidebar); see [`library_source`].
-const BUILT_IN_LIBRARY: &str = include_str!("../skins/library.slint");
-/// The settings' name for the built-in Library skin.
-pub const LIBRARY_SKIN: &str = "built-in:library";
 
 /// The design tokens (`Theme`), icons and shared components, for skins that
 /// import these files without having their own.
@@ -34,8 +29,6 @@ const LIBRARY: &[(&str, &str)] = &[
 pub enum SkinSource {
     #[default]
     BuiltIn,
-    /// The built-in Library skin.
-    Library,
     File(PathBuf),
 }
 
@@ -48,7 +41,7 @@ pub const CONTRACT_VERSION: i32 = 3;
 /// contract, the structs, the shared files, the fonts): a skin made for a
 /// newer one may need something this build lacks. The coming version while
 /// it's being worked on. `tools/check-skins.py` checks both.
-pub const SKINS_CHANGED: (u32, u32) = (0, 1);
+pub const SKINS_CHANGED: (u32, u32) = (0, 4);
 
 /// The Tessera version that last broke skins: ones made for an older version
 /// may not work.
@@ -128,6 +121,24 @@ pub const CONTRACT: &[Item] = &[
     opt("nav-icon", NUMBER),
     opt("nav-bar", MODEL),
     opt("nav-side", BOOL),
+    opt("places", BOOL),
+    opt("place-clicked", Kind::Callback),
+    opt("caret", BOOL),
+    opt("home-row", NUMBER),
+    opt("home-item", NUMBER),
+    opt("home-resumes", BOOL),
+    opt("system-columns", NUMBER),
+    opt("search-columns", NUMBER),
+    opt("slot-columns", NUMBER),
+    opt("library-kind", STRING),
+    opt("kind-clicked", Kind::Callback),
+    opt("options", MODEL),
+    opt("options-item", NUMBER),
+    opt("options-game", Kind::Property(ValueType::Struct)),
+    opt("options-clicked", Kind::Callback),
+    opt("game-options-clicked", Kind::Callback),
+    opt("menu-more", BOOL),
+    opt("settings-over-game", BOOL),
     opt("app-version", STRING),
     opt("update-notice", STRING),
     opt("players", MODEL),
@@ -139,6 +150,7 @@ pub const CONTRACT: &[Item] = &[
     opt("edit-player", Kind::Property(ValueType::Struct)),
     opt("edit-new", BOOL),
     opt("edit-item", NUMBER),
+    opt("edit-typing", BOOL),
     opt("edit-can-remove", BOOL),
     opt("edit-clicked", Kind::Callback),
     opt("edit-done-clicked", Kind::Callback),
@@ -595,41 +607,8 @@ pub fn find(dir: &Path) -> Vec<(String, PathBuf)> {
 pub fn modified(source: &SkinSource) -> Option<std::time::SystemTime> {
     match source {
         SkinSource::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
-        SkinSource::BuiltIn | SkinSource::Library => None,
+        SkinSource::BuiltIn => None,
     }
-}
-
-/// The Library skin: default.slint with library.slint's part in it. Its
-/// components go before `App`; its `// override name: value` lines replace
-/// those properties' values; the rest goes at the end of `App`. One skin,
-/// so Tessera reaches every property (Slint's interpreter doesn't expose a
-/// parent component's properties on a component that inherits it).
-fn library_source() -> String {
-    let (components, app) = BUILT_IN_LIBRARY
-        .split_once("// --- App ---")
-        .expect("library.slint has its App marker");
-    let mut src = BUILT_IN.to_string();
-    for line in app.lines() {
-        let Some((name, value)) = line
-            .strip_prefix("// override ")
-            .and_then(|l| l.split_once(": "))
-        else {
-            continue;
-        };
-        let decl = format!("> {name}: ");
-        if let Some(at) = src.find(&decl) {
-            let start = at + decl.len();
-            let end = start + src[start..].find(";\n").expect("a property ends its line");
-            src.replace_range(start..end, value);
-        }
-    }
-    let app_at = src
-        .find("export component App inherits Window {")
-        .expect("default.slint has App");
-    src.insert_str(app_at, &format!("{components}\n"));
-    let end = src.trim_end().rfind('}').expect("App closes");
-    src.insert_str(end, app);
-    src
 }
 
 /// A compiler set up for skins: a fixed language edition, so newer Slint
@@ -666,9 +645,6 @@ pub fn compile(source: &SkinSource) -> Result<(ComponentDefinition, Vec<String>)
         SkinSource::File(path) => spin_on::spin_on(compiler.build_from_path(path)),
         SkinSource::BuiltIn => spin_on::spin_on(
             compiler.build_from_source(BUILT_IN.into(), "skins/default.slint".into()),
-        ),
-        SkinSource::Library => spin_on::spin_on(
-            compiler.build_from_source(library_source(), "skins/library.slint".into()),
         ),
     };
     for d in result.diagnostics() {
@@ -853,13 +829,7 @@ mod tests {
 
     #[test]
     fn built_in_skin_follows_the_contract() {
-        // `own-library` is for skins built on this one (the Library skin);
-        // Tessera leaves it alone.
-        let report = Report {
-            unknown: vec!["own-library".into()],
-            ..Report::default()
-        };
-        assert_eq!(check(&compile(BUILT_IN)), report);
+        assert_eq!(check(&compile(BUILT_IN)), Report::default());
     }
 
     /// Warnings too: a binding loop, say, only warns, but can misbehave
@@ -927,27 +897,6 @@ mod tests {
     }
 
     #[test]
-    fn library_skin_compiles_cleanly_and_follows_the_contract() {
-        let result = spin_on::spin_on(
-            compiler().build_from_source(library_source(), "skins/library.slint".into()),
-        );
-        let diagnostics: Vec<String> = result.diagnostics().map(|d| d.to_string()).collect();
-        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-        let def = result.component("App").unwrap();
-        i_slint_backend_testing::init_no_event_loop();
-        let ui = def.create().unwrap();
-        let report = check(&def);
-        assert!(
-            report.missing_required.is_empty() && report.wrong_kind.is_empty(),
-            "{report:?}"
-        );
-        assert_eq!(
-            ui.get_property("home").unwrap(),
-            Value::String("library".into())
-        );
-    }
-
-    #[test]
     fn broken_skin_is_reported() {
         let def = compile(
             r#"export component App inherits Window {
@@ -997,6 +946,24 @@ mod tests {
                 "nav-icon",
                 "nav-bar",
                 "nav-side",
+                "places",
+                "place-clicked",
+                "caret",
+                "home-row",
+                "home-item",
+                "home-resumes",
+                "system-columns",
+                "search-columns",
+                "slot-columns",
+                "library-kind",
+                "kind-clicked",
+                "options",
+                "options-item",
+                "options-game",
+                "options-clicked",
+                "game-options-clicked",
+                "menu-more",
+                "settings-over-game",
                 "app-version",
                 "update-notice",
                 "players",
@@ -1008,6 +975,7 @@ mod tests {
                 "edit-player",
                 "edit-new",
                 "edit-item",
+                "edit-typing",
                 "edit-can-remove",
                 "edit-clicked",
                 "edit-done-clicked",
@@ -1152,10 +1120,10 @@ mod tests {
     #[test]
     fn a_large_library_makes_only_the_rows_on_screen() {
         i_slint_backend_testing::init_no_event_loop();
-        for (skin, source) in [("default", BUILT_IN.to_string()), ("library", library_source())] {
+        for (width, height) in [(1920, 1080), (720, 1600)] {
             for view in [0, 1] {
-                let ui = compile(&source).create().unwrap();
-                ui.window().set_size(slint::PhysicalSize::new(1920, 1080));
+                let ui = compile(BUILT_IN).create().unwrap();
+                ui.window().set_size(slint::PhysicalSize::new(width, height));
                 let asked = Rc::new(RefCell::new(HashSet::new()));
                 let rows = (0..3000)
                     .map(|i| game(&format!("Game {i}"), "Game Boy", false, Image::default(), "G", "", false, ""))
@@ -1171,7 +1139,7 @@ mod tests {
                     set(&ui, "selected", Value::Number(at as f64));
                     settle(&ui);
                     let asked = asked.borrow();
-                    let what = format!("{skin}, view {view}, at {at}: {} games", asked.len());
+                    let what = format!("{width}, view {view}, at {at}: {} games", asked.len());
                     assert!(asked.len() <= 60, "{what}");
                     assert!(at == 0 || asked.contains(&at), "{what}");
                 }

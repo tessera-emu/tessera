@@ -2,9 +2,9 @@
 // The front page below the hero.
 import { Image } from 'astro:assets';
 import { released } from '../../released.mjs';
-import grid from '../../../docs/images/ui/04-all-games-grid.png';
-import pause from '../../../docs/images/ui/08-pause-menu.png';
-import light from '../../../docs/images/ui/12-systems-light.png';
+import grid from '../../../docs/images/ui/02-library.png';
+import pause from '../../../docs/images/ui/06-pause-menu.png';
+import light from '../../../docs/images/ui/10-home-light.png';
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 
 const systems = [
@@ -55,7 +55,7 @@ const tiles = [18, 40, 33, 29, 24, 20, 40, 33, 30, 25, 19, 38, 34, 28, 23, 18, 2
 			<p>Light or dark, with shaders that bring back an old screen's look. The whole interface is a skin, so you can install another one, or write it yourself.</p>
 			<a href={`${base}skins/`}>Skins</a>
 		</div>
-		<Image class="shot" src={light} alt="The Systems screen in the light theme" widths={[480, 800, 1280]} sizes="(min-width: 50rem) 36rem, 95vw" />
+		<Image class="shot" src={light} alt="Home in the light theme" widths={[480, 800, 1280]} sizes="(min-width: 50rem) 36rem, 95vw" />
 	</section>
 
 	<section class="end">

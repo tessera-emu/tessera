@@ -21,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use slint_interpreter::{ComponentInstance, Value};
-use tessera_core::InputState;
+use tessera_core::{Framebuffer, InputState};
 use tessera_loader::{Core, GameSystem, SYSTEMS, SystemKind};
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
@@ -49,6 +49,7 @@ pub mod input;
 pub mod library;
 pub mod save_transfer;
 mod pacing;
+mod places;
 mod played;
 mod players;
 mod recordings;
@@ -208,6 +209,8 @@ enum MenuItem {
     Fullscreen,
     Borderless,
     Reset,
+    /// The rest of the menu, in a skin with places.
+    More,
     Quit,
 }
 
@@ -230,6 +233,7 @@ impl MenuItem {
             MenuItem::Fullscreen => "Fullscreen",
             MenuItem::Borderless => "Borderless",
             MenuItem::Reset => "Reset",
+            MenuItem::More => "More",
             MenuItem::Quit => "Quit to library",
         }
     }
@@ -252,6 +256,7 @@ impl MenuItem {
             | MenuItem::Fullscreen
             | MenuItem::Borderless => "expand",
             MenuItem::Reset => "reset",
+            MenuItem::More => "chevron-right",
             MenuItem::Quit => "exit",
         }
     }
@@ -334,6 +339,18 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     if ui.get_property("borderless").is_err() {
         st.menu.retain(|&m| m != MenuItem::Borderless);
     }
+    // With places the menu is short, and the rest is under More.
+    if st.places {
+        use MenuItem::*;
+        let main = |m: &MenuItem| matches!(m, Resume | SaveState | LoadState | Disc | Settings | Quit);
+        if st.menu_more {
+            st.menu.retain(|m| !main(m));
+        } else {
+            st.menu.retain(main);
+            st.menu.insert(st.menu.len() - 1, More);
+        }
+    }
+    skin::set_if_changed(ui, "menu-more", Value::Bool(st.menu_more));
     st.menu_item = match selected.and_then(|s| st.menu.iter().position(|&m| m == s)) {
         Some(i) => i,
         None => st.menu_item.min(st.menu.len().saturating_sub(1)),
@@ -383,8 +400,13 @@ enum SlotAction {
     Load,
 }
 
-/// The slots screen's columns, as the skin contract fixes them.
-const SLOT_COLUMNS: usize = 5;
+/// The slots screen's columns: 5, unless the skin's `slot-columns` says.
+fn slot_columns(ui: &ComponentInstance) -> usize {
+    match skin::get_number(ui, "slot-columns") as usize {
+        0 => 5,
+        n => n,
+    }
+}
 
 /// How long ago, in words: "Just now", "5 minutes ago", "Yesterday",
 /// "3 days ago", "Last week", "2 weeks ago", "4 months ago".
@@ -436,6 +458,8 @@ enum LibraryEvent {
     SearchDone,
     /// Mark or unmark the selected game as a favorite.
     Favorite,
+    /// Show the next kind of game: originals, hacks...
+    Kind,
     /// Ask for a game file to open.
     OpenFile,
 }
@@ -478,6 +502,9 @@ struct State {
     /// The newest picture of each game that has one, by
     /// [`Entry::files_stem`]; loaded again when a game ends.
     pictures: Option<HashMap<String, slint::Image>>,
+    /// The picture a system's shaders are previewed on while none of its
+    /// games has drawn one: its id, and the picture if there is any.
+    still: Option<(&'static str, Option<Framebuffer>)>,
     /// When each game was last played, and favorites.
     played: Played,
     /// When the FPS counter last measured, and the frame count then.
@@ -661,6 +688,25 @@ struct State {
     tv_item: usize,
     /// How many games the TV home shows.
     tv_count: usize,
+    /// The skin has places ([`places`]).
+    places: bool,
+    /// A place tapped, and a game whose options were asked for by a tap.
+    place_clicked: Option<u8>,
+    options_asked: Option<usize>,
+    /// A game's options, while they show, and a tap on them.
+    options: Option<places::Options>,
+    options_clicked: Option<i32>,
+    /// Home's caret, in a skin with places.
+    home_row: usize,
+    home_item: usize,
+    /// The library's filter and kind, to go back to after a search.
+    search_filter: Option<(Filter, Option<labels::Kind>)>,
+    /// Settings opened on the game's own page: B goes back to the game.
+    settings_direct: bool,
+    /// A key or button was pressed since the app started.
+    keys_used: bool,
+    /// The pause menu shows what's under More.
+    menu_more: bool,
     /// The pause menu, for this skin.
     menu: Vec<MenuItem>,
     /// The selected pause-menu item.
@@ -864,6 +910,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         bench,
         browse: Browse::default(),
         pictures: None,
+        still: None,
         played: Played::load(&platform.paths.played),
         fps_since: None,
         stats: stats::Stats::default(),
@@ -949,6 +996,17 @@ pub fn run(mut platform: Platform) -> Result<()> {
         search_result: None,
         search_key_clicked: None,
         search_from: Screen::Systems,
+        places: false,
+        place_clicked: None,
+        options_asked: None,
+        options: None,
+        options_clicked: None,
+        home_row: 0,
+        home_item: 0,
+        search_filter: None,
+        settings_direct: false,
+        keys_used: false,
+        menu_more: false,
         typing: None,
         tv_item: 0,
         tv_count: 0,
@@ -1002,6 +1060,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         let mut st = state.borrow_mut();
         // Silent until a game plays.
         st.audio.pause();
+        st.places = places::on(&ui);
         select_last_played(&mut st, &ui);
         players::show_players(&st, &ui);
         // Home is the systems, on the system played last, once it's known
@@ -1122,6 +1181,27 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
     let _ = ui.set_callback("tile-clicked", move |args| {
         if let Some(Value::Number(i)) = args.first() {
             st.borrow_mut().clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("place-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().place_clicked = Some(*i as u8);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("options-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().options_clicked = Some(*i as i32);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("game-options-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().options_asked = Some(*i as usize);
         }
         Value::Void
     });
@@ -1295,7 +1375,8 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
             _ => None,
         }
     }
-    let library: [(&str, ToEvent); 7] = [
+    let library: [(&str, ToEvent); 8] = [
+        ("kind-clicked", |_| Some(LibraryEvent::Kind)),
         ("add-folder-clicked", |_| Some(LibraryEvent::AddFolder)),
         ("open-file-clicked", |_| Some(LibraryEvent::OpenFile)),
         ("system-clicked", |a| index(a).map(LibraryEvent::System)),
@@ -1402,7 +1483,6 @@ fn hook_rendering(
 fn skin_named(skins: &[(String, PathBuf)], name: Option<&str>) -> Option<SkinSource> {
     match name {
         None => Some(SkinSource::BuiltIn),
-        Some(skin::LIBRARY_SKIN) => Some(SkinSource::Library),
         Some(name) => skins
             .iter()
             .find(|(n, _)| n == name)
@@ -1506,6 +1586,24 @@ fn change_skin(
 fn show_state(st: &mut State, ui: &ComponentInstance) {
     // The save slots close: the pause menu shows again.
     st.slot_action = None;
+    st.places = places::on(ui);
+    st.menu_more = false;
+    if st.places {
+        // It has no page for one system, nor one of them all.
+        if let Some(system) = st.browse.system.take() {
+            st.browse.pick(Filter::System(system));
+        }
+        if st.screen == Screen::Systems {
+            st.screen = Screen::TvHome;
+        }
+        for from in [&mut st.settings_from, &mut st.search_from] {
+            if *from == Screen::Systems {
+                *from = Screen::TvHome;
+            }
+        }
+    } else {
+        st.browse.kind = None;
+    }
     skin::set(ui, "slot-action", Value::String("".into()));
     let view = st.config.general.library_view as i32;
     skin::set(ui, "library-view", Value::Number(view as f64));
@@ -1576,7 +1674,7 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
         Screen::EditPlayer => players::show_editor(st, ui),
         _ => {}
     }
-    skin::set(ui, "screen", Value::Number(st.screen as i32 as f64));
+    skin::set(ui, "screen", Value::Number(shown_screen(st, ui) as i32 as f64));
     skin::set(ui, "selected", Value::Number(st.selected as f64));
     skin::set(ui, "menu-item", Value::Number(st.menu_item as f64));
 }
@@ -1913,8 +2011,14 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     } else if frame.codes.iter().any(|c| c.starts_with("Key:")) {
         st.keyboard_last = true;
     }
-    if !frame.codes.is_empty() {
+    // Enter on Android's on-screen keyboard comes as a key, but it's a touch.
+    let touch_enter = cfg!(target_os = "android")
+        && st.touch_last
+        && matches!(st.screen, Screen::Search | Screen::Typing)
+        && frame.codes.iter().all(|c| c == "Key:Return");
+    if !frame.codes.is_empty() && !touch_enter {
         st.touch_last = false;
+        st.keys_used = true;
     } else if frame.touch_began && !matches!(st.screen, Screen::Search | Screen::Typing) {
         // Not while typing: the on-screen keys would go from under the finger.
         st.touch_last = true;
@@ -1932,6 +2036,8 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     if let Some((_, _, icons)) = &st.system_icons {
         skin::set_global_if_changed(ui, "Theme", "system-icons", icons.clone());
     }
+    let caret = !st.touch_last && (st.keys_used || !st.controllers.is_empty());
+    skin::set_if_changed(ui, "caret", Value::Bool(caret));
     // A game file dropped on the window starts, in place of any running.
     if let Some(path) = frame.dropped.first() {
         open_file(st, ui, path);
@@ -2005,7 +2111,16 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.link.others.iter_mut().for_each(|o| o.input = InputState::default());
     }
 
-    let mut open = st.clicked.take();
+    let mut open = st.clicked.take().filter(|_| st.options.is_none());
+    if let Some(place) = st.place_clicked.take()
+        && st.places
+        && st.options.is_none()
+        && st.removing.is_none()
+        && matches!(st.screen, Screen::TvHome | Screen::Library | Screen::Search | Screen::Settings)
+    {
+        places::go(st, ui, place);
+        actions.clear();
+    }
     if let Some(i) = st.menu_clicked.take() {
         st.menu_item = i.min(st.menu.len() - 1);
         actions.push(NavAction::Accept);
@@ -2023,6 +2138,8 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     match st.screen {
         // Over the settings or the edit screen.
         _ if st.removing.is_some() => players::remove_input(st, ui, &actions),
+        _ if st.options.is_some() => places::options_input(st, ui, &actions, &frame, now),
+        Screen::TvHome if st.places => places::home_input(st, ui, &actions, &frame, now),
         Screen::Library => {
             if let Some(i) = library_input(st, ui, &actions, &frame, now) {
                 open = Some(i);
@@ -2080,6 +2197,14 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
 
     // A result tapped on the search screen: the results, then the game.
+    if st.places
+        && st.screen == Screen::Search
+        && let Some(i) = open.take()
+        && let Some(&e) = st.browse.shown.get(i)
+    {
+        places::show_in_library(st, ui, e);
+        open = Some(st.selected);
+    }
     if open.is_some() && st.screen == Screen::Search {
         st.browse.searching = false;
         skin::set_if_changed(ui, "searching", Value::Bool(false));
@@ -2121,7 +2246,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
 
     // Push changed state to the skin.
-    skin::set_number_if_changed(ui, "screen", st.screen as i32 as f64);
+    skin::set_number_if_changed(ui, "screen", shown_screen(st, ui) as i32 as f64);
     skin::set_number_if_changed(ui, "selected", st.selected as f64);
     skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
     update_stats(st, ui, now);
@@ -2143,6 +2268,7 @@ fn library_input(
     // A skin whose home is the library has nowhere further back.
     let back = std::mem::take(&mut st.back_clicked);
     if (back || actions.contains(&NavAction::Back))
+        && !st.places
         && !st.browse.searching
         && st.browse.query.is_empty()
         && !library_home(ui)
@@ -2185,8 +2311,17 @@ fn library_input(
     } else if fresh("Key:F") {
         events.push(LibraryEvent::System(st.browse.next_filter()));
     }
-    if fresh("Pad:North") || fresh("Key:/") {
+    if (fresh("Pad:North") && !st.places) || fresh("Key:/") {
         events.push(LibraryEvent::Search);
+    }
+    let on_game = !st.places || st.nav_row == ROW_CONTENT;
+    if st.places {
+        let asked = st.options_asked.take();
+        let key = on_game && (fresh("Pad:North") || fresh("Key:Tab"));
+        if let Some(&e) = asked.or(key.then_some(st.selected)).and_then(|i| st.browse.shown.get(i)) {
+            places::open_options(st, ui, e);
+            return None;
+        }
     }
     if fresh("Key:O") {
         events.push(LibraryEvent::OpenFile);
@@ -2197,7 +2332,7 @@ fn library_input(
     if fresh("Pad:RightTrigger") || fresh("Key:]") {
         jump = Some(true);
     }
-    if fresh("Pad:West") || fresh("Key:Space") {
+    if on_game && (fresh("Pad:West") || fresh("Key:Space")) {
         events.push(LibraryEvent::Favorite);
     }
 
@@ -2207,7 +2342,17 @@ fn library_input(
     let columns = skin::get_number(ui, "columns").max(1.0) as usize;
     let own = own_library(ui);
     for a in actions {
-        if let Some(own) = own.as_ref().filter(|_| !st.browse.searching) {
+        if st.places {
+            match places::library_input(st, ui, *a, columns, &mut events) {
+                Some(true) => return None,
+                Some(false) => continue,
+                None if *a == NavAction::Back => {
+                    places::go(st, ui, places::HOME);
+                    return None;
+                }
+                None => {}
+            }
+        } else if let Some(own) = own.as_ref().filter(|_| !st.browse.searching) {
             match own_library_input(st, ui, own, *a, columns, &mut events) {
                 Some(true) => return None,
                 Some(false) => continue,
@@ -2288,12 +2433,13 @@ fn library_input(
             }
             LibraryEvent::SearchDone => st.browse.searching = false,
             LibraryEvent::OpenFile => st.want_file = true,
+            LibraryEvent::Kind => {
+                st.browse.kind = st.browse.next_kind();
+                refresh = true;
+            }
             LibraryEvent::Favorite => {
                 if let Some(&i) = st.browse.shown.get(st.selected) {
-                    let (stem, title) = (st.entries[i].files_stem(), st.entries[i].title.clone());
-                    let now = st.played.toggle_favorite(&stem);
-                    let change = if now { "added to" } else { "removed from" };
-                    toast(st, format!("{title} {change} favorites"));
+                    places::toggle_favorite(st, i);
                     refresh = true;
                 }
             }
@@ -2994,6 +3140,13 @@ fn open_system(st: &mut State, ui: &ComponentInstance, i: usize) {
         return;
     };
     st.system_item = i;
+    if st.places {
+        st.browse.query.clear();
+        st.browse.pick(Filter::System(card.system));
+        st.selected = 0;
+        st.screen = Screen::Library;
+        return refresh_library(st, ui, None);
+    }
     st.browse.system = Some(card.system);
     st.browse.filter = 0;
     st.browse.query.clear();
@@ -3069,12 +3222,18 @@ fn search_key_move(key: usize, a: NavAction) -> usize {
 /// the system shown.
 fn open_search(st: &mut State, ui: &ComponentInstance) {
     st.search_from = st.screen;
+    if st.places {
+        st.search_filter = st.browse.filters.get(st.browse.filter).map(|&f| (f, st.browse.kind));
+        st.browse.pick(Filter::All);
+        st.options_asked = None;
+        set_nav_row(st, ui, ROW_CONTENT);
+    }
     if st.screen == Screen::Systems {
         st.browse.system = None;
         st.browse.filter = 0;
         skin::set(ui, "library-system", Value::String("".into()));
     }
-    st.search_key = 0;
+    st.search_key = first_key(st);
     st.search_result = None;
     st.selected = 0;
     st.browse.searching = true;
@@ -3090,6 +3249,8 @@ fn system_keyboard(st: &State) -> bool {
     match st.config.general.search_keyboard {
         SearchKeyboard::System => true,
         SearchKeyboard::Tessera => false,
+        // With places, a keyboard in use hides the on-screen keys.
+        SearchKeyboard::Auto if st.places && st.window.is_some() => st.keyboard_last || st.controllers.is_empty(),
         SearchKeyboard::Auto => cfg!(target_os = "android") && st.touch_last,
     }
 }
@@ -3155,7 +3316,8 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
         );
         show_search(st, ui);
     }
-    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !st.held.contains(code);
+    let held = st.held.clone();
+    let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !held.contains(code);
     let mut typed: Option<usize> = st.search_key_clicked.take();
     // A tapped key brings the focus back to the keys.
     if typed.is_some() {
@@ -3166,6 +3328,8 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
         if let LibraryEvent::SearchEdited(text) = ev {
             st.browse.query = text;
             edited = true;
+            // Enter goes to the new results, and doesn't play an old one.
+            st.search_result = None;
             // Typed in the field: the system's keyboard is up.
             st.touch_last = true;
         }
@@ -3180,6 +3344,16 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     let results = st.browse.shown.len();
     let actions = if back_tapped { &tapped[..] } else { actions };
     for &a in actions {
+        if st.places {
+            match places::search_input(st, ui, a, !system) {
+                Some(true) => return,
+                Some(false) => {
+                    moved = true;
+                    continue;
+                }
+                None => {}
+            }
+        }
         match a {
             // In the results: Left and Right move, A plays, Down or B goes
             // back to the keys (or the field, with the system's keyboard).
@@ -3219,6 +3393,10 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             NavAction::Accept => typed = Some(st.search_key),
             // Backspace edits the field; Esc and B go back.
             NavAction::Back if fresh("Key:Backspace") && !back_tapped => {}
+            NavAction::Back if st.places => {
+                let library = st.search_from == Screen::Library;
+                return places::go(st, ui, if library { places::LIBRARY } else { places::HOME });
+            }
             NavAction::Back => {
                 st.browse.query.clear();
                 st.browse.searching = false;
@@ -3236,10 +3414,20 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             _ => {}
         }
     }
-    if fresh("Pad:West") {
+    // With places, a result has the options and favorites of any game.
+    let on_result = st.search_result.filter(|_| st.places && st.nav_row == ROW_CONTENT);
+    let asked = if st.places { st.options_asked.take() } else { None };
+    if let Some(&e) = asked.or(on_result.filter(|_| fresh("Pad:North") || fresh("Key:Tab"))).and_then(|i| st.browse.shown.get(i)) {
+        return places::open_options(st, ui, e);
+    }
+    if let Some(&e) = on_result.filter(|_| fresh("Pad:West")).and_then(|i| st.browse.shown.get(i)) {
+        places::toggle_favorite(st, e);
+        moved = true;
+    }
+    if on_result.is_none() && fresh("Pad:West") {
         typed = Some(KEY_DELETE);
     }
-    if fresh("Pad:North") {
+    if on_result.is_none() && fresh("Pad:North") {
         typed = Some(KEY_SPACE);
     }
     if fresh("Pad:Start") {
@@ -3247,6 +3435,9 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     }
     if let Some(k) = typed {
         match k {
+            KEY_DONE if st.places => {
+                st.search_result = (!st.browse.shown.is_empty()).then_some(0);
+            }
             KEY_SPACE => st.browse.query.push(' '),
             KEY_DELETE => {
                 st.browse.query.pop();
@@ -3400,9 +3591,21 @@ fn open_typing(st: &mut State, ui: &ComponentInstance) {
     start_typing(st, ui, Typing::new());
 }
 
+/// Where the caret starts on the on-screen keys: at their top left.
+fn first_key(st: &State) -> usize {
+    if st.places { places::first_key() } else { 0 }
+}
+
+/// The screen the skin draws: a player's name is typed on the edit screen,
+/// where the skin has room for it there.
+fn shown_screen(st: &State, ui: &ComponentInstance) -> Screen {
+    let name = st.typing.as_ref().is_some_and(|t| t.what == Typed::Player);
+    if st.screen == Screen::Typing && name && players::names_in_place(ui) { Screen::EditPlayer } else { st.screen }
+}
+
 /// Go to the typing screen.
 fn start_typing(st: &mut State, ui: &ComponentInstance, typing: Typing) {
-    st.typing = Some(typing);
+    st.typing = Some(Typing { key: first_key(st), ..typing });
     st.search_key_clicked = None;
     st.library_events.clear();
     st.back_clicked = false;
@@ -3412,6 +3615,9 @@ fn start_typing(st: &mut State, ui: &ComponentInstance, typing: Typing) {
 
 fn show_typing(st: &State, ui: &ComponentInstance) {
     let Some(t) = &st.typing else { return };
+    if t.what == Typed::Player {
+        players::show_editor(st, ui);
+    }
     let (title, help) = match &t.code {
         _ if t.what == Typed::Player => ("Player's name", "What to call them on this device.".to_string()),
         _ if t.what == Typed::Game => ("Find a game", "Part of its name.".to_string()),
@@ -3449,12 +3655,21 @@ fn typing_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             st.touch_last = true;
         }
     }
+    // The rest of the edit screen is there to tap: the name stays as typed,
+    // and the tap does what it does.
+    if t.what == Typed::Player && players::names_in_place(ui) {
+        st.player_events.retain(|e| *e != players::PlayerEvent::Control(0));
+        if st.back_clicked || !st.player_events.is_empty() {
+            skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
+            return players::name_typed(st, ui, Some(t.text));
+        }
+    }
     let mut typed = st.search_key_clicked.take();
     let mut back = std::mem::take(&mut st.back_clicked);
     for &a in actions {
         match a {
             NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right if !system => {
-                t.key = search_key_move(t.key, a);
+                t.key = if st.places { places::key_move(t.key, a).unwrap_or(t.key) } else { search_key_move(t.key, a) };
                 changed = true;
             }
             NavAction::Accept if typing_key || system => typed = Some(KEY_DONE),
@@ -3570,6 +3785,9 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
         .collect();
     skin::set(ui, "tv-games", skin::model(games));
     skin::set(ui, "tv-item", Value::Number(st.tv_item as f64));
+    if st.places {
+        places::show_home(st, ui);
+    }
 }
 
 /// A time as milliseconds since 1970, as `Played` keeps them.
@@ -3603,12 +3821,14 @@ fn tv_meta(played: u64, saved: Option<(u8, u64)>, now: u64) -> String {
 fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
     // A skin whose home is the library has no other: it would show the TV
     // home at start and never lead back to it.
-    if no_systems(st) || library_home(ui) {
+    // One with places has a Home to come to even before there are games.
+    if (no_systems(st) && !st.places) || library_home(ui) {
         show_systems_screen(st, ui);
         return;
     }
     st.browse.searching = false;
     st.screen = Screen::TvHome;
+    (st.home_row, st.home_item) = (0, 0);
     show_tv_home(st, ui);
 }
 
@@ -4245,12 +4465,23 @@ fn pause(st: &mut State, ui: &ComponentInstance, now: Instant, frame: &InputFram
     // The button that opened the menu mustn't also act in it.
     st.nav.swallow(frame.codes.iter().map(String::as_str), now);
     st.menu_item = 0;
+    st.menu_more = false;
     set_menu(st, ui);
     close_slots(st, ui);
     st.screen = Screen::Paused;
     st.clock.stop();
     st.audio.pause();
     ui.window().request_redraw();
+}
+
+/// Show what's under the pause menu's More, or the menu again.
+fn show_more(st: &mut State, ui: &ComponentInstance, more: bool) {
+    st.menu_more = more;
+    st.menu_item = 0;
+    set_menu(st, ui);
+    if !more {
+        st.menu_item = st.menu.iter().position(|&m| m == MenuItem::More).unwrap_or(0);
+    }
 }
 
 /// The pause menu's input, and the save slots' when they're shown over it.
@@ -4298,7 +4529,7 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
         for &a in actions.iter() {
             match a {
                 NavAction::Up | NavAction::Down | NavAction::Left | NavAction::Right => {
-                    st.slot_item = slot_move(st, action, a);
+                    st.slot_item = slot_move(st, action, slot_columns(ui), a);
                     moved = true;
                 }
                 NavAction::PrevPage | NavAction::NextPage => {
@@ -4329,6 +4560,9 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
     }
 
     let (mut resume, mut quit) = (false, false);
+    if std::mem::take(&mut st.back_clicked) {
+        actions.push(NavAction::Back);
+    }
     for &a in actions.iter() {
         match a {
             NavAction::Up | NavAction::Down => {
@@ -4349,8 +4583,11 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                 }
                 set_menu(st, ui);
             }
+            // B under More goes back to the menu, on More.
+            NavAction::Back if st.menu_more => show_more(st, ui, false),
             NavAction::Back | NavAction::Menu => resume = true,
             NavAction::Accept => match st.menu[st.menu_item] {
+                MenuItem::More => show_more(st, ui, true),
                 MenuItem::Resume => resume = true,
                 MenuItem::Link => {
                     link::open(st, ui);
@@ -4677,6 +4914,10 @@ fn settings_sub_page(st: &State, i: usize) -> Option<SettingsPage> {
         }
         SettingsPage::System(_) if system_settings_page(st).is_some_and(|p| i == p.len()) => {
             Some(SettingsPage::GetShaders)
+        }
+        // With places the controls are a page of their own.
+        SettingsPage::System(k) if st.places && system_settings_page(st).is_some_and(|p| i == p.len() + 1) => {
+            Some(SettingsPage::Controls(k))
         }
         _ => None,
     }
@@ -6035,7 +6276,12 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_item = 0;
     st.settings_sub.clear();
     st.settings_for_game = false;
+    st.settings_direct = false;
     st.settings_events.clear();
+    st.still = None;
+    if st.places {
+        set_nav_row(st, ui, ROW_TABS);
+    }
     st.capture = None;
     st.confirm_delete = false;
     st.audio_devices = st.audio.devices();
@@ -6147,7 +6393,7 @@ fn settings_rows_len(st: &State) -> usize {
     }
     match (binding_page(st), system_settings_page(st)) {
         (Some(p), _) => p.rows.len(),
-        (None, Some(p)) => p.len() + 1,
+        (None, Some(p)) => p.len() + 1 + usize::from(st.places),
         (None, None) => settings_entries(st).len(),
     }
 }
@@ -6274,7 +6520,7 @@ fn bind_row_label(row: &BindRow) -> String {
 }
 
 /// Put the page, its rows and the selected one's help in the skin.
-fn show_settings(st: &State, ui: &ComponentInstance) {
+fn show_settings(st: &mut State, ui: &ComponentInstance) {
     let (mut rows, mut help): (Vec<Value>, String) = match binding_page(st) {
         Some(page) => {
             let now = Instant::now();
@@ -6378,6 +6624,12 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
             if st.settings_item == last {
                 help = "Download shader presets from libretro's collection.".into();
             }
+            if st.places {
+                rows.push(skin::setting_row("Controls", "", false));
+                if st.settings_item == last + 1 {
+                    help = "Which key or button does what in these games.".into();
+                }
+            }
         }
         _ => {}
     }
@@ -6409,6 +6661,7 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     skin::set(ui, "settings-title", Value::String(title.into()));
     skin::set(ui, "settings-subtitle", Value::String(subtitle.into()));
     skin::set(ui, "settings-back-label", Value::String(back.into()));
+    skin::set_if_changed(ui, "settings-over-game", Value::Bool(st.settings_from == Screen::Paused));
     skin::set(ui, "settings-section", Value::Number(section as f64));
     // The pause menu's own pages aren't the settings': no tab is theirs.
     let page = if from_pause_menu(st) { -1.0 } else { st.settings_page as f64 };
@@ -6416,7 +6669,11 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     skin::set_rows(ui, "settings-rows", rows);
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
     skin::set(ui, "settings-help", Value::String(help.into()));
-    skin::set(ui, "settings-preview", Value::Bool(previewing_shader(st)));
+    let preview = match previewing_shader(st) {
+        Some(id) => has_drawn(st, id) || load_still(st, id),
+        None => false,
+    };
+    skin::set(ui, "settings-preview", Value::Bool(preview));
 }
 
 /// The settings screen's heading for a page opened from a row: its title
@@ -6441,7 +6698,10 @@ fn settings_header(st: &State) -> (String, String, String, i32) {
                 .filter(|s| s.info().id == kind.info().id)
                 .map(|_| format!("Settings · playing {}", st.game_title))
                 .unwrap_or_default();
-            let section = if kind.settings().is_empty() {
+            if st.places && controls && st.settings_sub.len() > 1 {
+                return ("Controls".into(), playing, parent, -1);
+            }
+            let section = if st.places || kind.settings().is_empty() {
                 -1
             } else {
                 i32::from(controls)
@@ -6642,6 +6902,9 @@ fn fold_kinds(
 /// one that is: its rows, kinds, chips, and where its bindings are.
 type Column = (Vec<Value>, Vec<String>, Vec<Vec<Value>>, i32, i32);
 fn other_column(st: &State) -> Option<Column> {
+    if st.places {
+        return None;
+    }
     let (kind, controls) = settings_system(st)?;
     if kind.settings().is_empty() {
         return None;
@@ -6718,13 +6981,60 @@ fn settings_kinds(st: &State, rows: &[Value]) -> (Vec<String>, Vec<Vec<String>>)
         .unzip()
 }
 
-/// The selected setting is a shader one for the game being played: the
-/// skin shows the game with just that setting over it.
-fn previewing_shader(st: &State) -> bool {
-    system_settings_page(st)
-        .filter(|p| p.game.is_some())
-        .and_then(|p| p.row(st.settings_item))
-        .is_some_and(|r| matches!(r, SystemRow::Shader | SystemRow::Param(_)))
+/// The system whose shader, or a parameter of it, is the selected setting:
+/// the skin shows a game with just that setting over it.
+fn previewing_shader(st: &State) -> Option<&'static str> {
+    let page = system_settings_page(st)?;
+    matches!(page.row(st.settings_item)?, SystemRow::Shader | SystemRow::Param(_)).then_some(page.id)
+}
+
+/// The game being played is one of `system`'s, and has drawn a picture.
+fn has_drawn(st: &State, system: &str) -> bool {
+    st.session.as_ref().is_some_and(|s| s.info().id == system && !just_started(s))
+}
+
+/// The game has only blank frames so far. After ten seconds it's the game's
+/// own doing, or its picture is on the GPU instead.
+fn just_started(s: &Session) -> bool {
+    s.frames_run() < 600 && is_blank(&s.framebuffer().pixels)
+}
+
+/// Every pixel is the same.
+fn is_blank(pixels: &[u8]) -> bool {
+    pixels.iter().zip(pixels.iter().skip(4)).all(|(a, b)| a == b)
+}
+
+/// Load the picture `system`'s shaders are previewed on without a game that
+/// has drawn one: the newest of the game being played, of any of the
+/// system's games, or of any game, that isn't blank. False if there is none.
+fn load_still(st: &mut State, system: &'static str) -> bool {
+    if st.still.as_ref().is_none_or(|(id, _)| *id != system) {
+        let pictures = library::pictures(&st.paths);
+        let playing = st.session.as_ref().filter(|s| s.info().id == system);
+        let mut others: Vec<_> = st
+            .entries
+            .iter()
+            .filter_map(|e| Some((e.system?.id == system, pictures.get(&e.files_stem())?)))
+            .collect();
+        others.sort_by_cached_key(|(own, p)| std::cmp::Reverse((*own, std::fs::metadata(p).and_then(|m| m.modified()).ok())));
+        let own = playing.and_then(|s| pictures.get(s.game()));
+        // A game left on a black screen shows nothing of a shader.
+        let picture = own.into_iter().chain(others.into_iter().map(|(_, p)| p)).find_map(|p| {
+            // Slint doesn't give a loaded picture's pixels back on Android.
+            let picture = tessera_session::storage::decode_png(&std::fs::read(p).ok()?)?;
+            (!is_blank(&picture.pixels)).then_some(picture)
+        });
+        st.still = Some((system, picture));
+    }
+    matches!(st.still, Some((_, Some(_))))
+}
+
+/// The system whose still stands in for the game's picture, if it does.
+fn still_shown(st: &State) -> Option<&'static str> {
+    let (id, _) = st.still.as_ref().filter(|(_, picture)| picture.is_some())?;
+    // Only for the preview: it can be another game's picture.
+    let shown = st.screen == Screen::Settings && previewing_shader(st) == Some(*id) && !has_drawn(st, id);
+    shown.then_some(*id)
 }
 
 /// The settings screen's input: Up and Down pick an entry, Left and Right
@@ -6745,6 +7055,11 @@ fn settings_input(
     let pages = settings_pages().len();
     let mut changed = false;
     let mut events = std::mem::take(&mut st.settings_events);
+    if st.places && events.iter().any(|e| !matches!(e, SettingsEvent::Back | SettingsEvent::Open)) {
+        set_nav_row(st, ui, ROW_CONTENT);
+    }
+    // One column: small screens, and skins with places.
+    let single = st.compact || st.places;
     let page = binding_page(st);
     for &a in actions {
         // Left and Right only step what has values to step through.
@@ -6771,9 +7086,19 @@ fn settings_input(
                     || (current_page(st) == SettingsPage::Players && st.settings_item == players::ask_row(st))
             }
         };
+        if st.places {
+            // Of the Button names cards, Left leaves only from the first column.
+            let steps = steps
+                && (current_page(st) != SettingsPage::ButtonNames || st.settings_item % 2 == 1);
+            match places::settings_input(st, ui, a, steps) {
+                Some(true) => return,
+                Some(false) => continue,
+                None => {}
+            }
+        }
         // Side by side, arrows cross between a system's options and its
         // controls where they don't change a value.
-        if !st.compact
+        if !single
             && let Some((kind, controls)) = settings_system(st)
             && !kind.settings().is_empty()
             && column_cross(st, page.as_ref(), controls, steps, a)
@@ -6793,7 +7118,7 @@ fn settings_input(
         // A system's controls beside its options draw the bindings two to
         // a row: move through them as a grid.
         if let Some(page) = page.as_ref().filter(|_| {
-            !st.compact
+            !single
                 && (settings_system(st).is_some() || current_page(st) == SettingsPage::Hotkeys)
         }) && let Some(next) = bind_grid_move(page, st.settings_item, a)
         {
@@ -6802,9 +7127,10 @@ fn settings_input(
             changed = true;
             continue;
         }
-        // The Button names cards are a grid: one row across the page.
+        // The Button names cards are a grid: one row across the page, or
+        // two by two beside the list of pages.
         if current_page(st) == SettingsPage::ButtonNames {
-            let cols = 4;
+            let cols = if st.places { 2 } else { 4 };
             let (i, n) = (st.settings_item, BUTTON_NAMES.len());
             let next = match a {
                 NavAction::Left if i % cols > 0 => Some(i - 1),
@@ -6833,6 +7159,15 @@ fn settings_input(
             NavAction::Right | NavAction::Accept => SettingsEvent::Step(st.settings_item, true),
             NavAction::PrevPage => SettingsEvent::Page((st.settings_page + pages - 1) % pages),
             NavAction::NextPage => SettingsEvent::Page((st.settings_page + 1) % pages),
+            // Start leaves the settings from anywhere in them.
+            NavAction::Menu if st.places && !from_pause_menu(st) => {
+                st.settings_sub.clear();
+                SettingsEvent::Back
+            }
+            NavAction::Back if st.places && st.settings_sub.is_empty() && st.nav_row == ROW_CONTENT => {
+                set_nav_row(st, ui, ROW_TABS);
+                continue;
+            }
             NavAction::Back | NavAction::Menu => SettingsEvent::Back,
         });
     }
@@ -6936,7 +7271,7 @@ fn settings_input(
                 shader_get_up(st);
             }
             // These go back to the pause menu they opened from.
-            SettingsEvent::Back if from_pause_menu(st) && st.settings_sub.len() == 1 => {
+            SettingsEvent::Back if (from_pause_menu(st) || st.settings_direct) && st.settings_sub.len() == 1 => {
                 st.settings_sub.clear();
                 st.screen = st.settings_from;
                 set_menu(st, ui);
@@ -6949,7 +7284,14 @@ fn settings_input(
                 }
                 st.confirm_delete = false;
             }
+            // On an upright screen, back to the list of pages.
+            SettingsEvent::Back if st.places && st.nav_row == ROW_CONTENT && !actions.contains(&NavAction::Menu) && places::upright(ui) => {
+                set_nav_row(st, ui, ROW_TABS);
+            }
             SettingsEvent::Back => {
+                if st.places {
+                    set_nav_row(st, ui, ROW_CONTENT);
+                }
                 st.screen = st.settings_from;
                 // The library may have changed on the Folders page, and the
                 // pause menu's rows with a system's settings (its Player
@@ -6963,6 +7305,7 @@ fn settings_input(
                 return;
             }
             SettingsEvent::Page(_) if from_pause_menu(st) => {}
+            SettingsEvent::Page(_) if st.settings_direct && !st.settings_sub.is_empty() => {}
             SettingsEvent::Page(p) => {
                 st.settings_page = p.min(pages - 1);
                 st.settings_sub.clear();
@@ -7374,10 +7717,10 @@ fn set_slot_action(st: &mut State, ui: &ComponentInstance, action: SlotAction) {
 
 /// The slot a direction moves to. Loading skips empty slots, and stays put
 /// if every slot that way is empty.
-fn slot_move(st: &State, action: SlotAction, a: NavAction) -> usize {
+fn slot_move(st: &State, action: SlotAction, columns: usize, a: NavAction) -> usize {
     let mut i = st.slot_item;
     for _ in 0..SLOT_COUNT {
-        let next = nav::grid_move(i, SLOT_COUNT as usize, SLOT_COLUMNS, a);
+        let next = nav::grid_move(i, SLOT_COUNT as usize, columns, a);
         if next == i {
             break;
         }
@@ -7499,6 +7842,16 @@ fn suspend(st: &mut State) {
 /// `keep` where it's still shown, else goes to the first.
 fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>) {
     st.browse.refresh(&st.entries, &st.played);
+    // Nothing typed yet: the games played last are the likely ones.
+    if st.places && st.screen == Screen::Search && st.browse.system.is_none() && st.browse.query.trim().is_empty() && st.played.any_played() {
+        st.browse.shown = recent_entries(st);
+    }
+    let kind = match st.browse.kind {
+        _ if st.browse.kinds.len() < 2 => "",
+        None => "All kinds",
+        Some(k) => k.plural(),
+    };
+    skin::set_if_changed(ui, "library-kind", Value::String(kind.into()));
     st.selected = keep
         .and_then(|loc| {
             st.browse
@@ -7714,7 +8067,26 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
 
 /// Before Slint draws a frame: run the game up to now and draw its picture.
 fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
-    sync_shader(st, pass);
+    let still = still_shown(st);
+    sync_shader(st, pass, still);
+    if still.is_some()
+        && let Some((id, Some(fb))) = &st.still
+    {
+        if std::mem::take(&mut st.skin_needs_picture) {
+            pass.new_picture();
+        }
+        let kind = SystemKind::ALL.iter().find(|k| k.info().id == *id);
+        let original = kind.map_or(1.0, |k| k.info().pixel_aspect);
+        // The PlayStation's pictures fill a 4:3 screen, whatever their size.
+        let now = match *id {
+            "psx" => 4.0 / 3.0 * fb.height as f32 / fb.width as f32,
+            _ => original,
+        };
+        let aspect = st.config.video.aspect.of(original, now, (fb.width, fb.height));
+        let size = ui.window().size();
+        let p = pass.draw(fb, None, (size.width, size.height), st.crt, st.config.video.scaling, aspect);
+        return place_picture(ui, &mut st.stats, p);
+    }
     let others = link::other_inputs(st, st.screen == Screen::Playing);
     let Some(session) = st.session.as_mut() else {
         return;
@@ -7735,7 +8107,6 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
 
     let window = ui.window();
     let size = window.size();
-    let sf = window.scale_factor();
     if std::mem::take(&mut st.skin_needs_picture) {
         pass.new_picture();
     }
@@ -7744,40 +8115,50 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     let hw = pass.hardware(id, session.hardware_video());
     let session = st.session.as_ref().unwrap();
     let aspect = shown_aspect(st, session);
-    if let Some(p) = pass.draw(
+    let p = pass.draw(
         session.framebuffer(),
         hw.as_ref(),
         (size.width, size.height),
         st.crt,
         st.config.video.scaling,
         aspect,
-    ) {
-        st.stats.picture(p.w, p.h);
-        if let Some(img) = p.new_image {
-            log::info!("game image {}x{} at ({}, {})", p.w, p.h, p.x, p.y);
-            skin::set(ui, "frame", Value::Image(img));
-        }
-        // The skin works in logical pixels; these convert back to whole
-        // physical pixels, so the image is shown 1:1.
-        skin::set_number_if_changed(ui, "frame-x", (p.x as f32 / sf) as f64);
-        skin::set_number_if_changed(ui, "frame-y", (p.y as f32 / sf) as f64);
-        skin::set_number_if_changed(ui, "frame-width", (p.w as f32 / sf) as f64);
-        skin::set_number_if_changed(ui, "frame-height", (p.h as f32 / sf) as f64);
-    }
+    );
+    place_picture(ui, &mut st.stats, p);
     if st.screen == Screen::Playing && st.clock.needs_redraw_requests() {
         window.request_redraw();
     }
 }
 
-/// Give the game pass the shader the config sets for the game being played
-/// (loading it when it changes, or its files do) and the parameter values.
-fn sync_shader(st: &mut State, pass: &mut GamePass) {
-    let Some(session) = st.session.as_ref() else {
+/// Give the skin the picture the game pass drew, and where it goes.
+fn place_picture(ui: &ComponentInstance, stats: &mut stats::Stats, placed: Option<game_pass::Placement>) {
+    let Some(p) = placed else {
         return;
     };
-    let system = session.info().id;
-    let game = session.game().to_string();
-    let rel = shaders::preset(&st.config, system, Some(&game)).0;
+    let sf = ui.window().scale_factor();
+    stats.picture(p.w, p.h);
+    if let Some(img) = p.new_image {
+        log::info!("game image {}x{} at ({}, {})", p.w, p.h, p.x, p.y);
+        skin::set(ui, "frame", Value::Image(img));
+    }
+    // The skin works in logical pixels; these convert back to whole
+    // physical pixels, so the image is shown 1:1.
+    skin::set_number_if_changed(ui, "frame-x", (p.x as f32 / sf) as f64);
+    skin::set_number_if_changed(ui, "frame-y", (p.y as f32 / sf) as f64);
+    skin::set_number_if_changed(ui, "frame-width", (p.w as f32 / sf) as f64);
+    skin::set_number_if_changed(ui, "frame-height", (p.h as f32 / sf) as f64);
+}
+
+/// Give the game pass the shader the config sets for the game being played,
+/// or for the system whose `still` is shown instead (loading it when it changes, or its files do) and the parameter values.
+fn sync_shader(st: &mut State, pass: &mut GamePass, still: Option<&'static str>) {
+    let playing = st.session.as_ref().map(|s| (s.info().id, s.game().to_string()));
+    let (system, game) = match (still, playing) {
+        (Some(id), playing) => (id, playing.filter(|p| p.0 == id).map(|p| p.1)),
+        (None, Some((id, game))) => (id, Some(game)),
+        (None, None) => return,
+    };
+    let game = game.as_deref();
+    let rel = shaders::preset(&st.config, system, game).0;
     let now = Instant::now();
     let same = st.shader_given.as_ref().is_some_and(|(r, _)| *r == rel);
     // Someone editing the preset: look for changes once a second.
@@ -7801,7 +8182,7 @@ fn sync_shader(st: &mut State, pass: &mut GamePass) {
     }
     if pass.has_preset() {
         let params = shader_params(st, &rel);
-        let values = shaders::values(&st.config, system, Some(&game), &params);
+        let values = shaders::values(&st.config, system, game, &params);
         if values != st.shader_values {
             pass.set_parameters(&values);
             st.shader_values = values;
@@ -7844,6 +8225,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_blank_picture_is_one_color() {
+        assert!(is_blank(&[]));
+        assert!(is_blank(&[1, 2, 3, 255, 1, 2, 3, 255]));
+        assert!(!is_blank(&[1, 2, 3, 255, 1, 2, 4, 255]));
+    }
 
     #[test]
     fn notices_get_their_icons() {
@@ -8070,7 +8458,6 @@ mod tests {
                 MenuItem::Quit
             ]
         );
-        assert_eq!(SLOT_COUNT as usize % SLOT_COLUMNS, 0, "full rows of slots");
     }
 
     #[test]
