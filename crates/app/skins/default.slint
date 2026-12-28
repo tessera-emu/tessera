@@ -58,14 +58,23 @@ global S {
     out property <length> top: (tall ? 28 : small ? 20 : 32) * p;
     // Where there are hints, and how tall they are.
     out property <length> hints-h: hints ? (small ? 40 : 48) * p : 0px;
-    // A system's tint, and the tile of a game without a picture.
+    // A system's hue: Theme's, but for those too close to tell apart when
+    // they're bright.
+    pure function hue(system: string) -> float {
+        Theme.system-code(system) == "GB" ? 135 : Theme.system-code(system) == "PS1" ? 210
+            : Theme.system-hue(Theme.system-code(system))
+    }
+    // A system's color on the background; and the tile of a game without a
+    // picture, with what's on it.
     public pure function tint(system: string) -> color {
-        Theme.light ? Theme.hsl(Theme.system-hue(Theme.system-code(system)), 0.38, 0.42)
-            : Theme.hsl(Theme.system-hue(Theme.system-code(system)), 0.42, 0.72)
+        Theme.light ? Theme.hsl(hue(system), 0.55, 0.40) : Theme.hsl(hue(system), 0.65, 0.70)
     }
     public pure function tile(system: string) -> color {
-        Theme.light ? Theme.hsl(Theme.system-hue(Theme.system-code(system)), 0.30, 0.89)
-            : Theme.hsl(Theme.system-hue(Theme.system-code(system)), 0.16, 0.17)
+        // Yellow and green look brighter than red, blue and purple do.
+        Theme.hsl(hue(system), 0.50, hue(system) > 40 && hue(system) < 200 ? 0.37 : 0.46)
+    }
+    public pure function on-tile(system: string) -> color {
+        Theme.hsl(hue(system), 0.50, 0.90)
     }
 }
 
@@ -108,11 +117,12 @@ component Ring inherits Rectangle {
 component SystemIcon inherits Rectangle {
     in property <string> system;
     in property <length> size;
+    in property <color> ink: S.tint(system);
     property <image> icon: Theme.system-icon(system);
     width: size;
     height: size;
-    if icon.width > 0 : Image { width: root.size; height: root.size; source: Theme.drawn-at(root.icon, root.size, S.tint(root.system)); image-fit: contain; }
-    if icon.width == 0 : Text { text: Theme.system-code(root.system); color: S.tint(root.system); font-family: Theme.display-font; font-weight: 700; font-size: root.size * 0.34; }
+    if icon.width > 0 : Image { width: root.size; height: root.size; source: Theme.drawn-at(root.icon, root.size, root.ink); image-fit: contain; }
+    if icon.width == 0 : Text { text: Theme.system-code(root.system); color: root.ink; font-family: Theme.display-font; font-weight: 700; font-size: root.size * 0.34; }
 }
 
 // A player's picture in their color.
@@ -342,8 +352,8 @@ component GamePicture inherits Rectangle {
         image-fit: cover;
         image-rendering: pixelated;
     }
-    if game.thumb.width == 0 && Theme.system-icon(game.system).width > 0 : SystemIcon { system: game.system; size: root.icon; }
-    if game.thumb.width == 0 && Theme.system-icon(game.system).width == 0 : Text { text: game.monogram; color: S.tint(game.system); font-family: Theme.display-font; font-weight: 700; font-size: root.icon * 0.6; }
+    if game.thumb.width == 0 && Theme.system-icon(game.system).width > 0 : SystemIcon { system: game.system; size: root.icon; ink: S.on-tile(game.system); }
+    if game.thumb.width == 0 && Theme.system-icon(game.system).width == 0 : Text { text: game.monogram; color: S.on-tile(game.system); font-family: Theme.display-font; font-weight: 700; font-size: root.icon * 0.6; }
 }
 
 // Three dots: what else can be done with a game. A controller has Y.
