@@ -21,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, anyhow};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use slint_interpreter::{ComponentInstance, Value};
-use tessera_core::InputState;
+use tessera_core::{Framebuffer, InputState};
 use tessera_loader::{Core, GameSystem, SYSTEMS, SystemKind};
 use tessera_session::input::Action;
 use tessera_session::nav::{self, NavAction, NavInput};
@@ -502,6 +502,9 @@ struct State {
     /// The newest picture of each game that has one, by
     /// [`Entry::files_stem`]; loaded again when a game ends.
     pictures: Option<HashMap<String, slint::Image>>,
+    /// The picture a system's shaders are previewed on while none of its
+    /// games has drawn one: its id, and the picture if there is any.
+    still: Option<(&'static str, Option<Framebuffer>)>,
     /// When each game was last played, and favorites.
     played: Played,
     /// When the FPS counter last measured, and the frame count then.
@@ -907,6 +910,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         bench,
         browse: Browse::default(),
         pictures: None,
+        still: None,
         played: Played::load(&platform.paths.played),
         fps_since: None,
         stats: stats::Stats::default(),
@@ -6267,6 +6271,7 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_for_game = false;
     st.settings_direct = false;
     st.settings_events.clear();
+    st.still = None;
     if st.places {
         set_nav_row(st, ui, ROW_TABS);
     }
@@ -6508,7 +6513,7 @@ fn bind_row_label(row: &BindRow) -> String {
 }
 
 /// Put the page, its rows and the selected one's help in the skin.
-fn show_settings(st: &State, ui: &ComponentInstance) {
+fn show_settings(st: &mut State, ui: &ComponentInstance) {
     let (mut rows, mut help): (Vec<Value>, String) = match binding_page(st) {
         Some(page) => {
             let now = Instant::now();
@@ -6657,7 +6662,11 @@ fn show_settings(st: &State, ui: &ComponentInstance) {
     skin::set_rows(ui, "settings-rows", rows);
     skin::set(ui, "settings-item", Value::Number(st.settings_item as f64));
     skin::set(ui, "settings-help", Value::String(help.into()));
-    skin::set(ui, "settings-preview", Value::Bool(previewing_shader(st)));
+    let preview = match previewing_shader(st) {
+        Some(id) => has_drawn(st, id) || load_still(st, id),
+        None => false,
+    };
+    skin::set(ui, "settings-preview", Value::Bool(preview));
 }
 
 /// The settings screen's heading for a page opened from a row: its title
@@ -6965,13 +6974,62 @@ fn settings_kinds(st: &State, rows: &[Value]) -> (Vec<String>, Vec<Vec<String>>)
         .unzip()
 }
 
-/// The selected setting is a shader one for the game being played: the
-/// skin shows the game with just that setting over it.
-fn previewing_shader(st: &State) -> bool {
-    system_settings_page(st)
-        .filter(|p| p.game.is_some())
-        .and_then(|p| p.row(st.settings_item))
-        .is_some_and(|r| matches!(r, SystemRow::Shader | SystemRow::Param(_)))
+/// The system whose shader, or a parameter of it, is the selected setting:
+/// the skin shows a game with just that setting over it.
+fn previewing_shader(st: &State) -> Option<&'static str> {
+    let page = system_settings_page(st)?;
+    matches!(page.row(st.settings_item)?, SystemRow::Shader | SystemRow::Param(_)).then_some(page.id)
+}
+
+/// The game being played is one of `system`'s, and has drawn a picture.
+fn has_drawn(st: &State, system: &str) -> bool {
+    st.session.as_ref().is_some_and(|s| s.info().id == system && !just_started(s))
+}
+
+/// The game has only blank frames so far. After ten seconds it's the game's
+/// own doing, or its picture is on the GPU instead.
+fn just_started(s: &Session) -> bool {
+    s.frames_run() < 600 && is_blank(&s.framebuffer().pixels)
+}
+
+/// Every pixel is the same.
+fn is_blank(pixels: &[u8]) -> bool {
+    pixels.iter().zip(pixels.iter().skip(4)).all(|(a, b)| a == b)
+}
+
+/// Load the picture `system`'s shaders are previewed on without a game that
+/// has drawn one: the newest of the game being played, or of any of the
+/// system's games. False if none has any.
+fn load_still(st: &mut State, system: &'static str) -> bool {
+    if st.still.as_ref().is_none_or(|(id, _)| *id != system) {
+        let pictures = library::pictures(&st.paths);
+        let playing = st.session.as_ref().filter(|s| s.info().id == system);
+        let path = playing.and_then(|s| pictures.get(s.game())).or_else(|| {
+            st.entries
+                .iter()
+                .filter(|e| e.system.is_some_and(|s| s.id == system))
+                .filter_map(|e| pictures.get(&e.files_stem()))
+                .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        });
+        let picture = path
+            .and_then(|p| slint::Image::load_from_path(p).ok())
+            .and_then(|i| i.to_rgba8())
+            .map(|b| Framebuffer { width: b.width(), height: b.height(), pixels: b.as_bytes().to_vec() });
+        st.still = Some((system, picture));
+    }
+    matches!(st.still, Some((_, Some(_))))
+}
+
+/// The system whose still stands in for the game's picture, if it does.
+fn still_shown(st: &State) -> Option<&'static str> {
+    let (id, _) = st.still.as_ref().filter(|(_, picture)| picture.is_some())?;
+    let shown = match st.screen {
+        Screen::Settings if previewing_shader(st) == Some(*id) => !has_drawn(st, id),
+        // Behind the menu, a game that hasn't drawn yet.
+        Screen::Settings | Screen::Paused => st.session.as_ref().is_some_and(|s| s.info().id == *id && just_started(s)),
+        _ => false,
+    };
+    shown.then_some(*id)
 }
 
 /// The settings screen's input: Up and Down pick an entry, Left and Right
@@ -8004,7 +8062,26 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
 
 /// Before Slint draws a frame: run the game up to now and draw its picture.
 fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
-    sync_shader(st, pass);
+    let still = still_shown(st);
+    sync_shader(st, pass, still);
+    if still.is_some()
+        && let Some((id, Some(fb))) = &st.still
+    {
+        if std::mem::take(&mut st.skin_needs_picture) {
+            pass.new_picture();
+        }
+        let kind = SystemKind::ALL.iter().find(|k| k.info().id == *id);
+        let original = kind.map_or(1.0, |k| k.info().pixel_aspect);
+        // The PlayStation's pictures fill a 4:3 screen, whatever their size.
+        let now = match *id {
+            "psx" => 4.0 / 3.0 * fb.height as f32 / fb.width as f32,
+            _ => original,
+        };
+        let aspect = st.config.video.aspect.of(original, now, (fb.width, fb.height));
+        let size = ui.window().size();
+        let p = pass.draw(fb, None, (size.width, size.height), st.crt, st.config.video.scaling, aspect);
+        return place_picture(ui, &mut st.stats, p);
+    }
     let others = link::other_inputs(st, st.screen == Screen::Playing);
     let Some(session) = st.session.as_mut() else {
         return;
@@ -8025,7 +8102,6 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
 
     let window = ui.window();
     let size = window.size();
-    let sf = window.scale_factor();
     if std::mem::take(&mut st.skin_needs_picture) {
         pass.new_picture();
     }
@@ -8034,40 +8110,50 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     let hw = pass.hardware(id, session.hardware_video());
     let session = st.session.as_ref().unwrap();
     let aspect = shown_aspect(st, session);
-    if let Some(p) = pass.draw(
+    let p = pass.draw(
         session.framebuffer(),
         hw.as_ref(),
         (size.width, size.height),
         st.crt,
         st.config.video.scaling,
         aspect,
-    ) {
-        st.stats.picture(p.w, p.h);
-        if let Some(img) = p.new_image {
-            log::info!("game image {}x{} at ({}, {})", p.w, p.h, p.x, p.y);
-            skin::set(ui, "frame", Value::Image(img));
-        }
-        // The skin works in logical pixels; these convert back to whole
-        // physical pixels, so the image is shown 1:1.
-        skin::set_number_if_changed(ui, "frame-x", (p.x as f32 / sf) as f64);
-        skin::set_number_if_changed(ui, "frame-y", (p.y as f32 / sf) as f64);
-        skin::set_number_if_changed(ui, "frame-width", (p.w as f32 / sf) as f64);
-        skin::set_number_if_changed(ui, "frame-height", (p.h as f32 / sf) as f64);
-    }
+    );
+    place_picture(ui, &mut st.stats, p);
     if st.screen == Screen::Playing && st.clock.needs_redraw_requests() {
         window.request_redraw();
     }
 }
 
-/// Give the game pass the shader the config sets for the game being played
-/// (loading it when it changes, or its files do) and the parameter values.
-fn sync_shader(st: &mut State, pass: &mut GamePass) {
-    let Some(session) = st.session.as_ref() else {
+/// Give the skin the picture the game pass drew, and where it goes.
+fn place_picture(ui: &ComponentInstance, stats: &mut stats::Stats, placed: Option<game_pass::Placement>) {
+    let Some(p) = placed else {
         return;
     };
-    let system = session.info().id;
-    let game = session.game().to_string();
-    let rel = shaders::preset(&st.config, system, Some(&game)).0;
+    let sf = ui.window().scale_factor();
+    stats.picture(p.w, p.h);
+    if let Some(img) = p.new_image {
+        log::info!("game image {}x{} at ({}, {})", p.w, p.h, p.x, p.y);
+        skin::set(ui, "frame", Value::Image(img));
+    }
+    // The skin works in logical pixels; these convert back to whole
+    // physical pixels, so the image is shown 1:1.
+    skin::set_number_if_changed(ui, "frame-x", (p.x as f32 / sf) as f64);
+    skin::set_number_if_changed(ui, "frame-y", (p.y as f32 / sf) as f64);
+    skin::set_number_if_changed(ui, "frame-width", (p.w as f32 / sf) as f64);
+    skin::set_number_if_changed(ui, "frame-height", (p.h as f32 / sf) as f64);
+}
+
+/// Give the game pass the shader the config sets for the game being played,
+/// or for the system whose `still` is shown instead (loading it when it changes, or its files do) and the parameter values.
+fn sync_shader(st: &mut State, pass: &mut GamePass, still: Option<&'static str>) {
+    let playing = st.session.as_ref().map(|s| (s.info().id, s.game().to_string()));
+    let (system, game) = match (still, playing) {
+        (Some(id), playing) => (id, playing.filter(|p| p.0 == id).map(|p| p.1)),
+        (None, Some((id, game))) => (id, Some(game)),
+        (None, None) => return,
+    };
+    let game = game.as_deref();
+    let rel = shaders::preset(&st.config, system, game).0;
     let now = Instant::now();
     let same = st.shader_given.as_ref().is_some_and(|(r, _)| *r == rel);
     // Someone editing the preset: look for changes once a second.
@@ -8091,7 +8177,7 @@ fn sync_shader(st: &mut State, pass: &mut GamePass) {
     }
     if pass.has_preset() {
         let params = shader_params(st, &rel);
-        let values = shaders::values(&st.config, system, Some(&game), &params);
+        let values = shaders::values(&st.config, system, game, &params);
         if values != st.shader_values {
             pass.set_parameters(&values);
             st.shader_values = values;
@@ -8134,6 +8220,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_blank_picture_is_one_color() {
+        assert!(is_blank(&[]));
+        assert!(is_blank(&[1, 2, 3, 255, 1, 2, 3, 255]));
+        assert!(!is_blank(&[1, 2, 3, 255, 1, 2, 4, 255]));
+    }
 
     #[test]
     fn notices_get_their_icons() {

@@ -2262,13 +2262,23 @@ export component App inherits Window {
             HorizontalLayout {
                 height: 40 * S.p;
                 spacing: 12 * S.p;
-                Pill { icon: "chevron-left"; size: 40 * S.p; quiet: true; clicked => { root.settings-back-clicked(); } }
+                Pill { icon: "chevron-left"; size: 40 * S.p; quiet: true; clicked => {
+                    // Back to the list, by its first row.
+                    if settings-item == 0 { root.settings-back-clicked(); } else { root.settings-row-clicked(0); }
+                } }
                 Words { text: current.label; font-size: 17 * S.p; font-weight: 600; horizontal-stretch: 1; }
                 Step { icon: "chevron-left"; clicked => { root.settings-step(settings-item, false); } }
                 Words { text: current.value; font-size: 16 * S.p; min-width: 60 * S.p; horizontal-alignment: center; }
                 Step { icon: "chevron-right"; clicked => { root.settings-step(settings-item, true); } }
             }
             Words { text: settings-help; color: Theme.muted; font-size: 14 * S.p; wrap: word-wrap; overflow: clip; }
+            if S.hints : HorizontalLayout {
+                alignment: end;
+                spacing: 24 * S.p;
+                Hint { button: "‹ ›"; label: "Change"; }
+                Hint { button: "Up / Down"; label: "Other settings"; }
+                Hint { button: "B"; label: "Back"; }
+            }
         }
     }
 
@@ -2569,7 +2579,7 @@ export component App inherits Window {
     }
 
     // --- Over every screen ------------------------------------------------------------------------------
-    if screen == 0 || screen == 5 || screen == 6 || (screen == 3 && !settings-over-game) : Places {
+    if screen == 0 || screen == 5 || screen == 6 || (screen == 3 && !settings-over-game && !settings-preview) : Places {
         x: 0;
         y: S.tall ? parent.height - self.height : 0px;
         width: S.tall ? parent.width : rail;
