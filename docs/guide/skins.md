@@ -232,6 +232,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `edit-player` | `Player` | no | The edit screen (`screen` 9): the player as they'd be, with a line about them in `detail`. |
 | `edit-new`, `edit-can-remove` | `bool` | no | It's a new player; the player can be removed (the first can't). |
 | `edit-item` | `int` | no | The control in focus there: 0 the name, 1-8 the colors, 9-18 the pictures in two rows of five. |
+| `edit-typing` | `bool` | no | The name is being typed, on the edit screen: draw a field with `search` in it, and the on-screen keys unless `system-keyboard`, as on the typing screen. Without this property the name is typed on that screen (`screen` 7). |
 | `remove-player` | `int` | no | The remove dialog, over the settings or the edit screen: who it asks about, or -1 for no dialog. |
 | `remove-item` | `int` | no | The dialog's button in focus: 0 Keep, 1 Remove. |
 | `remove-facts` | `[StatLine]` | no | What goes with the player. |
@@ -429,7 +430,7 @@ contract, the structs, the shared files (`tokens.slint`, `icons.slint`,
 | Tessera | For skins |
 |---|---|
 | 0.1 | The first. Contract v3 |
-| 0.4 | Added `places` and what goes with it (`place-clicked`, `caret`, `home-row`, `home-item`, `home-resumes`, `library-kind`, `kind-clicked`, `options` and its callbacks, `menu-more`, `settings-over-game`, `search-columns`, `system-columns`, `slot-columns`), `Theme.on-focus` and `Theme.panel`, and the icons `home`, `folder`, `close`, `copy`, `more` and `play-solid`. The built-in skin's look changed, and with it the shared files' colors and sizes |
+| 0.4 | Added `places` and what goes with it (`place-clicked`, `caret`, `home-row`, `home-item`, `home-resumes`, `library-kind`, `kind-clicked`, `options` and its callbacks, `edit-typing`, `menu-more`, `settings-over-game`, `search-columns`, `system-columns`, `slot-columns`), `Theme.on-focus` and `Theme.panel`, and the icons `home`, `folder`, `close`, `copy`, `more` and `play-solid`. The built-in skin's look changed, and with it the shared files' colors and sizes |
 
 - **Adding** something skins can do without breaks nothing. A skin that uses
   it needs that Tessera or later.

@@ -633,6 +633,7 @@ component Field inherits Rectangle {
     in property <string> hint;
     in property <bool> take-keys;         // have the keyboard while shown
     in property <bool> replace;           // typing replaces what's there
+    in property <length> size: (S.small ? 24 : 28) * S.p;
     callback edited(string);
     callback accepted;
     height: 52 * S.p;
@@ -645,7 +646,7 @@ component Field inherits Rectangle {
         selection-background-color: Theme.raised;
         selection-foreground-color: Theme.text;
         font-family: Theme.body-font;
-        font-size: (S.small ? 24 : 28) * S.p;
+        font-size: root.size;
         font-weight: 600;
         property <string> wanted: root.text;
         property <bool> take: root.take-keys;
@@ -1163,6 +1164,7 @@ export component App inherits Window {
     in property <[StatLine]> player-facts;    // Settings › Players: what the selected player has
     in property <Player> edit-player;         // the edit screen (9): the player as they'd be
     in property <bool> edit-new;              // it's a new one
+    in property <bool> edit-typing;           // the name is being typed, in its place
     in property <int> edit-item;              // 0 the name, 1-8 the colors, 9-18 the pictures
     in property <bool> edit-can-remove;
     callback edit-clicked(int);               // one of those
@@ -1896,6 +1898,7 @@ export component App inherits Window {
         property <length> col-w: min(parent.width - col-x - edge, 560 * S.p);
         property <length> gap: (S.small ? 8 : 12) * S.p;
         property <length> body-y: S.top + (S.small ? 52 : 72) * S.p;
+        property <bool> naming-keys: edit-typing && !system-keyboard;
         HorizontalLayout {
             x: edge;
             y: S.top;
@@ -1921,18 +1924,35 @@ export component App inherits Window {
             Rectangle {
                 height: (S.small ? 48 : 56) * S.p;
                 border-radius: 14 * S.p;
+                border-width: edit-typing ? 2 * S.p : 0px;
+                border-color: Theme.focus;
                 background: Theme.surface;
                 HorizontalLayout {
                     padding-left: 16 * S.p;
                     padding-right: 16 * S.p;
-                    Words { text: edit-player.name; font-size: 18 * S.p; font-weight: 600; horizontal-stretch: 1; }
-                    Icon { name: "pencil"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                    if !edit-typing : Words { text: edit-player.name; font-size: 18 * S.p; font-weight: 600; horizontal-stretch: 1; }
+                    if edit-typing : Field {
+                        height: parent.height;
+                        size: 18 * S.p;
+                        text: search;
+                        hint: edit-player.name;
+                        take-keys: can-open-files || system-keyboard;
+                        replace: system-keyboard;
+                        edited(t) => { root.search-edited(t); }
+                        accepted => { root.search-key-clicked(43); }
+                    }
+                    if !edit-typing : Icon { name: "pencil"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                 }
-                Ring { on: edit-item == 0; radius: 14 * S.p; }
-                TouchArea { clicked => { root.edit-clicked(0); } }
+                Ring { on: edit-item == 0 && !edit-typing; radius: 14 * S.p; }
+                if !edit-typing : TouchArea { mouse-cursor: MouseCursor.text; clicked => { root.edit-clicked(0); } }
             }
-            Words { text: "Color"; font-size: 17 * S.p; font-weight: 600; }
-            Rectangle {
+            // The keys, in place of the rest while they're needed.
+            if naming-keys : HorizontalLayout {
+                alignment: start;
+                KeyPad { width: min(col-w, S.tall ? col-w : (S.small ? 236 : 300) * S.p); key: search-key; cheat: true; pressed(k) => { root.search-key-clicked(k); } }
+            }
+            if !naming-keys : Words { text: "Color"; font-size: 17 * S.p; font-weight: 600; }
+            if !naming-keys : Rectangle {
                 property <length> side: min((col-w - 7 * gap) / 8, 56 * S.p);
                 height: side;
                 for c in 8 : Rectangle {
@@ -1946,8 +1966,8 @@ export component App inherits Window {
                     TouchArea { clicked => { root.edit-clicked(c + 1); } }
                 }
             }
-            Words { text: "Picture"; font-size: 17 * S.p; font-weight: 600; }
-            Rectangle {
+            if !naming-keys : Words { text: "Picture"; font-size: 17 * S.p; font-weight: 600; }
+            if !naming-keys : Rectangle {
                 property <length> side: min((col-w - 4 * gap) / 5, (S.small ? 68 : 96) * S.p);
                 height: 2 * side + gap;
                 for n in 10 : Rectangle {
@@ -1960,19 +1980,22 @@ export component App inherits Window {
                     TouchArea { clicked => { root.edit-clicked(n + 9); } }
                 }
             }
-            HorizontalLayout {
+            if !naming-keys : HorizontalLayout {
                 alignment: start;
                 spacing: 14 * S.p;
                 padding-top: (S.small ? 4 : 10) * S.p;
-                Pill { label: edit-new ? "Add player" : "Save"; primary: true; size: (S.small ? 44 : 52) * S.p; focused: edit-item == 19; clicked => { root.edit-done-clicked(); } }
+                Pill { label: "Save"; primary: true; size: (S.small ? 44 : 52) * S.p; focused: edit-item == 19; clicked => { root.edit-done-clicked(); } }
                 if edit-can-remove : Pill { label: "Remove"; icon: "trash"; size: (S.small ? 44 : 52) * S.p; focused: edit-item == 20; clicked => { root.edit-remove-clicked(); } }
             }
         }
         Hints {
             visible: S.hints && remove-player < 0;
-            Hint { button: "A"; label: edit-item == 0 ? "Type a name" : "Choose"; }
-            if edit-new : Hint { button: "Start"; label: "Add"; }
-            Hint { button: "B"; label: edit-new ? "Cancel" : "Save"; }
+            if !naming-keys : Hint { button: "A"; label: edit-typing ? "Done" : edit-item == 0 ? "Type a name" : "Choose"; }
+            if naming-keys : Hint { button: "X"; label: "Delete"; }
+            if naming-keys : Hint { button: "Y"; label: "Space"; }
+            if naming-keys : Hint { button: "Start"; label: "Done"; }
+            if edit-new && !edit-typing : Hint { button: "Start"; label: "Save"; }
+            if !(naming-keys && S.tall) : Hint { button: "B"; label: edit-new || edit-typing ? "Cancel" : "Save"; }
         }
     }
 

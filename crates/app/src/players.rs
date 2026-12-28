@@ -393,6 +393,11 @@ pub fn open_editor(st: &mut State, ui: &ComponentInstance, player: Option<Player
     show_editor(st, ui);
 }
 
+/// Whether the skin has a player's name typed on the edit screen itself.
+pub fn names_in_place(ui: &ComponentInstance) -> bool {
+    ui.get_property("edit-typing").is_ok()
+}
+
 pub fn show_editor(st: &State, ui: &ComponentInstance) {
     let Some(e) = &st.editing else { return };
     let note = match e.id {
@@ -414,6 +419,9 @@ pub fn show_editor(st: &State, ui: &ComponentInstance) {
         skin::player(&e.name, &note, e.color, e.picture),
     );
     skin::set(ui, "edit-new", Value::Bool(e.id.is_none()));
+    if names_in_place(ui) {
+        skin::set(ui, "edit-typing", Value::Bool(st.typing.is_some()));
+    }
     skin::set(ui, "edit-item", Value::Number(e.item as f64));
     skin::set(
         ui,

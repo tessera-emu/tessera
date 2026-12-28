@@ -1670,7 +1670,7 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
         Screen::EditPlayer => players::show_editor(st, ui),
         _ => {}
     }
-    skin::set(ui, "screen", Value::Number(st.screen as i32 as f64));
+    skin::set(ui, "screen", Value::Number(shown_screen(st, ui) as i32 as f64));
     skin::set(ui, "selected", Value::Number(st.selected as f64));
     skin::set(ui, "menu-item", Value::Number(st.menu_item as f64));
 }
@@ -2237,7 +2237,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
 
     // Push changed state to the skin.
-    skin::set_number_if_changed(ui, "screen", st.screen as i32 as f64);
+    skin::set_number_if_changed(ui, "screen", shown_screen(st, ui) as i32 as f64);
     skin::set_number_if_changed(ui, "selected", st.selected as f64);
     skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
     update_stats(st, ui, now);
@@ -3585,6 +3585,13 @@ fn first_key(st: &State) -> usize {
     if st.places { places::first_key() } else { 0 }
 }
 
+/// The screen the skin draws: a player's name is typed on the edit screen,
+/// where the skin has room for it there.
+fn shown_screen(st: &State, ui: &ComponentInstance) -> Screen {
+    let name = st.typing.as_ref().is_some_and(|t| t.what == Typed::Player);
+    if st.screen == Screen::Typing && name && players::names_in_place(ui) { Screen::EditPlayer } else { st.screen }
+}
+
 /// Go to the typing screen.
 fn start_typing(st: &mut State, ui: &ComponentInstance, typing: Typing) {
     st.typing = Some(Typing { key: first_key(st), ..typing });
@@ -3597,6 +3604,9 @@ fn start_typing(st: &mut State, ui: &ComponentInstance, typing: Typing) {
 
 fn show_typing(st: &State, ui: &ComponentInstance) {
     let Some(t) = &st.typing else { return };
+    if t.what == Typed::Player {
+        players::show_editor(st, ui);
+    }
     let (title, help) = match &t.code {
         _ if t.what == Typed::Player => ("Player's name", "What to call them on this device.".to_string()),
         _ if t.what == Typed::Game => ("Find a game", "Part of its name.".to_string()),
@@ -3632,6 +3642,15 @@ fn typing_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             t.error.clear();
             changed = true;
             st.touch_last = true;
+        }
+    }
+    // The rest of the edit screen is there to tap: the name stays as typed,
+    // and the tap does what it does.
+    if t.what == Typed::Player && players::names_in_place(ui) {
+        st.player_events.retain(|e| *e != players::PlayerEvent::Control(0));
+        if st.back_clicked || !st.player_events.is_empty() {
+            skin::set(ui, "search", Value::String(st.browse.query.clone().into()));
+            return players::name_typed(st, ui, Some(t.text));
         }
     }
     let mut typed = st.search_key_clicked.take();
