@@ -724,6 +724,7 @@ component Field inherits Rectangle {
     in property <string> hint;
     in property <bool> take-keys;         // have the keyboard while shown
     in property <bool> replace;           // typing replaces what's there
+    in property <bool> done;              // typed: a touch screen's keyboard goes away
     in property <length> size: (S.small ? 24 : 28) * S.p;
     callback edited(string);
     callback accepted;
@@ -750,6 +751,10 @@ component Field inherits Rectangle {
         changed take => { if self.take { self.focus(); } }
         edited => { root.edited(self.text); }
         accepted => { root.accepted(); }
+        property <bool> done: root.done;
+        changed done => { if self.done { self.clear-focus(); } }
+        // Tapped again: typing goes on.
+        changed has-focus => { if self.has-focus && root.done { root.edited(self.text); } }
     }
 }
 
@@ -775,6 +780,16 @@ component Step inherits Rectangle {
         Icon { name: root.icon; size: 16 * S.p; tint: Theme.text; }
     }
     step-touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A value between its two arrows, which stay put whatever its length.
+component Stepping inherits HorizontalLayout {
+    in property <string> value;
+    callback step(bool);
+    spacing: 12 * S.p;
+    Step { icon: "chevron-left"; clicked => { root.step(false); } }
+    Words { text: root.value; font-size: 16 * S.p; horizontal-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+    Step { icon: "chevron-right"; clicked => { root.step(true); } }
 }
 
 // The keys and buttons of a binding.
@@ -942,7 +957,7 @@ component SettingLine inherits Rectangle {
         padding-right: 16 * S.p;
         HorizontalLayout {
             height: (S.small ? 48 : 54) * S.p;
-            spacing: 14 * S.p;
+            spacing: (S.tall ? 8 : 14) * S.p;
             if root.system != "" : SystemIcon { system: root.system; size: 30 * S.p; y: (parent.height - self.height) / 2; }
             if root.person : Avatar { size: 36 * S.p; y: (parent.height - self.height) / 2; tone: root.player.color; picture: root.player.picture; }
             if root.adds : Icon { name: "plus"; size: 24 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
@@ -950,9 +965,9 @@ component SettingLine inherits Rectangle {
             if setting.kind == "toggle" : Toggle { on: setting.value == "On"; y: (parent.height - self.height) / 2; }
             if root.steps : HorizontalLayout {
                 horizontal-stretch: 0;
-                spacing: 10 * S.p;
+                spacing: (S.tall ? 6 : 10) * S.p;
                 if root.selected : Step { icon: "chevron-left"; clicked => { root.step(false); } }
-                Words { text: setting.value; color: root.selected ? Theme.text : Theme.muted; font-size: 16 * S.p; max-width: (S.small ? 150 : 210) * S.p; horizontal-alignment: right; }
+                Words { text: setting.value; color: root.selected ? Theme.text : Theme.muted; font-size: 16 * S.p; max-width: (S.small || S.tall ? 150 : 210) * S.p; horizontal-alignment: right; }
                 if root.selected : Step { icon: "chevron-right"; clicked => { root.step(true); } }
             }
             if setting.kind == "slider" : HorizontalLayout {
@@ -972,7 +987,7 @@ component SettingLine inherits Rectangle {
                 Words { text: setting.value; color: root.selected ? Theme.text : Theme.muted; font-size: 16 * S.p; min-width: 48 * S.p; horizontal-alignment: right; }
             }
             if setting.kind == "binding" && !root.long : Chips { chips: setting.chips; }
-            if setting.kind == "" || setting.kind == "button" : Words { text: setting.value; color: Theme.muted; font-size: 16 * S.p; horizontal-stretch: 0; max-width: (S.small ? 200 : 320) * S.p; }
+            if setting.kind == "" || setting.kind == "button" : Words { text: setting.value; color: Theme.muted; font-size: 16 * S.p; horizontal-stretch: 0; max-width: (S.tall ? 170 : S.small ? 200 : 320) * S.p; }
             if root.opens : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
         }
         if root.long : HorizontalLayout {
@@ -1811,6 +1826,7 @@ export component App inherits Window {
                 hint: typing ? "" : S.tall || S.small ? "Search" : "Search your games";
                 take-keys: searching || can-open-files || system-keyboard;
                 replace: typing;
+                done: !typing && !S.caret && search-result >= 0;
                 edited(t) => { root.search-edited(t); }
                 accepted => { root.search-key-clicked(43); }
             }
@@ -2267,11 +2283,10 @@ export component App inherits Window {
                     if settings-item == 0 { root.settings-back-clicked(); } else { root.settings-row-clicked(0); }
                 } }
                 Words { text: current.label; font-size: 17 * S.p; font-weight: 600; horizontal-stretch: 1; }
-                Step { icon: "chevron-left"; clicked => { root.settings-step(settings-item, false); } }
-                // One width for every name, so the buttons stay put.
-                Words { text: current.value; font-size: 16 * S.p; width: (S.tall || S.small ? 150 : 240) * S.p; horizontal-alignment: center; }
-                Step { icon: "chevron-right"; clicked => { root.settings-step(settings-item, true); } }
+                if !S.tall : Stepping { width: (S.small ? 242 : 332) * S.p; value: current.value; step(on) => { root.settings-step(settings-item, on); } }
             }
+            // An upright screen has no room for both beside each other.
+            if S.tall : Stepping { height: 40 * S.p; value: current.value; step(on) => { root.settings-step(settings-item, on); } }
             Words { text: settings-help; color: Theme.muted; font-size: 14 * S.p; wrap: word-wrap; overflow: clip; }
             if S.hints : HorizontalLayout {
                 alignment: end;

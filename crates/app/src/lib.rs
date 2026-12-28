@@ -2011,7 +2011,12 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     } else if frame.codes.iter().any(|c| c.starts_with("Key:")) {
         st.keyboard_last = true;
     }
-    if !frame.codes.is_empty() {
+    // Enter on Android's on-screen keyboard comes as a key, but it's a touch.
+    let touch_enter = cfg!(target_os = "android")
+        && st.touch_last
+        && matches!(st.screen, Screen::Search | Screen::Typing)
+        && frame.codes.iter().all(|c| c == "Key:Return");
+    if !frame.codes.is_empty() && !touch_enter {
         st.touch_last = false;
         st.keys_used = true;
     } else if frame.touch_began && !matches!(st.screen, Screen::Search | Screen::Typing) {
@@ -3323,6 +3328,8 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
         if let LibraryEvent::SearchEdited(text) = ev {
             st.browse.query = text;
             edited = true;
+            // Enter goes to the new results, and doesn't play an old one.
+            st.search_result = None;
             // Typed in the field: the system's keyboard is up.
             st.touch_last = true;
         }
@@ -7025,12 +7032,8 @@ fn load_still(st: &mut State, system: &'static str) -> bool {
 /// The system whose still stands in for the game's picture, if it does.
 fn still_shown(st: &State) -> Option<&'static str> {
     let (id, _) = st.still.as_ref().filter(|(_, picture)| picture.is_some())?;
-    let shown = match st.screen {
-        Screen::Settings if previewing_shader(st) == Some(*id) => !has_drawn(st, id),
-        // Behind the menu, a game that hasn't drawn yet.
-        Screen::Settings | Screen::Paused => st.session.as_ref().is_some_and(|s| s.info().id == *id && just_started(s)),
-        _ => false,
-    };
+    // Only for the preview: it can be another game's picture.
+    let shown = st.screen == Screen::Settings && previewing_shader(st) == Some(*id) && !has_drawn(st, id);
     shown.then_some(*id)
 }
 
