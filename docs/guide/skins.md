@@ -171,7 +171,7 @@ draw the value: `"toggle"` (On / Off), `"choice"` (two or three choices, in
 Controls heading), `"pad"` (a card on the Button names page: `choices[0]` is the
 `Theme.glyphs` it shows, `choices[1]` is `"on"` for the one chosen, `label`
 names it and `value` says what tells it apart; Left, Right, Up and Down move
-through the cards four to a row) or `""` (a value to open or act
+through the cards four to a row, or two to a row in a skin with `places`) or `""` (a value to open or act
 on). A chip is a key
 (`pad` false) or a controller button (`pad` true); `sep` marks the words
 between chips: "+" in a combo, "or" between a hotkey's alternatives, and

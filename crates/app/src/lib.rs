@@ -7024,7 +7024,9 @@ fn settings_input(
             }
         };
         if st.places {
-            let steps = steps && current_page(st) != SettingsPage::ButtonNames;
+            // Of the Button names cards, Left leaves only from the first column.
+            let steps = steps
+                && (current_page(st) != SettingsPage::ButtonNames || st.settings_item % 2 == 1);
             match places::settings_input(st, ui, a, steps) {
                 Some(true) => return,
                 Some(false) => continue,
@@ -7062,9 +7064,10 @@ fn settings_input(
             changed = true;
             continue;
         }
-        // The Button names cards are a grid: one row across the page.
-        if current_page(st) == SettingsPage::ButtonNames && !st.places {
-            let cols = 4;
+        // The Button names cards are a grid: one row across the page, or
+        // two by two beside the list of pages.
+        if current_page(st) == SettingsPage::ButtonNames {
+            let cols = if st.places { 2 } else { 4 };
             let (i, n) = (st.settings_item, BUTTON_NAMES.len());
             let next = match a {
                 NavAction::Left if i % cols > 0 => Some(i - 1),

@@ -794,6 +794,122 @@ component Chips inherits HorizontalLayout {
     }
 }
 
+// --- Button names --------------------------------------------------------
+
+// The parts of a drawn controller, on a 320 x 200 grid scaled by `u`: a
+// pill, a face button and a stick, each placed by its middle.
+component PadPill inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> cy;
+    in property <string> text;
+    height: 20 * u;
+    width: max(30 * u, label.preferred-width + 16 * u);
+    x: cx * u - self.width / 2;
+    y: cy * u - self.height / 2;
+    border-radius: self.height / 2;
+    background: Theme.raised;
+    label := Text { text: root.text; color: Theme.text; font-family: Theme.body-font; font-weight: 700; font-size: 11 * root.u; }
+}
+
+component PadFace inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> cy;
+    in property <string> name;            // a letter, or a shape's icon
+    in property <bool> confirms;
+    property <color> ink: confirms ? Theme.on-focus : Theme.text;
+    width: 32 * u;
+    height: self.width;
+    x: cx * u - self.width / 2;
+    y: cy * u - self.height / 2;
+    border-radius: self.width / 2;
+    background: confirms ? Theme.focus : Theme.raised;
+    if name.character-count > 2 : Icon { name: root.name; size: 20 * root.u; tint: root.ink; }
+    if name.character-count <= 2 : Text { text: root.name; color: root.ink; font-family: Theme.body-font; font-weight: 700; font-size: 16 * root.u; }
+}
+
+component PadStick inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> cy;
+    in property <string> text;
+    width: 40 * u;
+    height: self.width;
+    x: cx * u - self.width / 2;
+    y: cy * u - self.height / 2;
+    border-radius: self.width / 2;
+    border-width: 2 * u;
+    border-color: Theme.raised;
+    Rectangle {
+        width: 28 * root.u;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.raised;
+        Text { text: root.text; color: Theme.text; font-family: Theme.body-font; font-weight: 700; font-size: 10 * root.u; }
+    }
+}
+
+// Whose names the buttons have (a "pad" row): its controller, drawn.
+component PadCard inherits Rectangle {
+    in property <SettingRow> setting;
+    in property <bool> selected;
+    callback clicked;
+    // What tells it apart goes under its name on a narrow screen.
+    property <bool> narrow: S.tall || S.small;
+    property <length> u: min((self.width - 32 * S.p) / 320, (self.height - (narrow ? 74 : 54) * S.p) / 200);
+    pure function n(button: string) -> string { Glyphs.name-for(setting.choices[0], button, "") }
+    border-radius: 14 * S.p;
+    background: selected || touch.has-hover ? Theme.surface : transparent;
+    border-width: 1 * S.p;
+    border-color: Theme.raised;
+    Rectangle {
+        y: 14 * S.p;
+        width: 320 * root.u;
+        height: 200 * root.u;
+        PadPill { u: root.u; cx: 62; cy: 12; text: n("L2"); }
+        PadPill { u: root.u; cx: 258; cy: 12; text: n("R2"); }
+        PadPill { u: root.u; cx: 62; cy: 36; text: n("LB"); }
+        PadPill { u: root.u; cx: 258; cy: 36; text: n("RB"); }
+        Path {
+            viewbox-width: 320;
+            viewbox-height: 200;
+            commands: "M 70 52 H 250 C 292 52 314 84 316 128 C 318 172 300 196 276 196 C 252 196 244 172 224 162 H 96 C 76 172 68 196 44 196 C 20 196 2 172 4 128 C 6 84 28 52 70 52 Z";
+            fill: Theme.base;
+            stroke: Theme.raised;
+            stroke-width: 2 * root.u;
+        }
+        Path {
+            viewbox-width: 320;
+            viewbox-height: 200;
+            commands: "M 101 130 h 16 v 16 h 16 v 16 h -16 v 16 h -16 v -16 h -16 v -16 h 16 Z";
+            fill: Theme.raised;
+        }
+        PadStick { u: root.u; cx: 64; cy: 96; text: n("L3"); }
+        PadStick { u: root.u; cx: 210; cy: 152; text: n("R3"); }
+        PadPill { u: root.u; cx: 160; cy: 74; text: n("Menu"); }
+        PadPill { u: root.u; cx: 122; cy: 108; text: n("Select"); }
+        PadPill { u: root.u; cx: 184; cy: 108; text: n("Start"); }
+        PadFace { u: root.u; cx: 262; cy: 72; name: n("Y"); }
+        PadFace { u: root.u; cx: 234; cy: 100; name: n("X"); }
+        PadFace { u: root.u; cx: 290; cy: 100; name: n("B"); }
+        PadFace { u: root.u; cx: 262; cy: 128; name: n("A"); confirms: true; }
+    }
+    HorizontalLayout {
+        x: 16 * S.p;
+        y: parent.height - self.height - (narrow ? 30 : 10) * S.p;
+        width: parent.width - 32 * S.p;
+        height: 24 * S.p;
+        spacing: 10 * S.p;
+        Words { text: setting.label; font-size: (narrow ? 15 : 17) * S.p; font-weight: 500; horizontal-stretch: 0; }
+        Words { text: narrow ? "" : setting.value; color: Theme.muted; font-size: 14 * S.p; horizontal-stretch: 1; min-width: 0px; }
+        if setting.choices[1] == "on" : Icon { name: "check"; size: 22 * S.p; tint: Theme.focus; y: (parent.height - self.height) / 2; }
+    }
+    if narrow : Words { x: 16 * S.p; y: parent.height - 31 * S.p; width: parent.width - 32 * S.p; height: 20 * S.p; text: setting.value; color: Theme.muted; font-size: 13 * S.p; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Ring { on: root.selected; radius: 14 * S.p; inside: true; }
+}
+
 // One setting: its name, its value, and while selected what it does.
 component SettingLine inherits Rectangle {
     in property <SettingRow> setting;
@@ -856,23 +972,6 @@ component SettingLine inherits Rectangle {
                 Words { text: setting.value; color: root.selected ? Theme.text : Theme.muted; font-size: 16 * S.p; min-width: 48 * S.p; horizontal-alignment: right; }
             }
             if setting.kind == "binding" && !root.long : Chips { chips: setting.chips; }
-            // Whose names the buttons have: the four, as its controller has them.
-            if setting.kind == "pad" : HorizontalLayout {
-                horizontal-stretch: 0;
-                spacing: 6 * S.p;
-                for button in ["A", "B", "X", "Y"] : Rectangle {
-                    property <string> name: Glyphs.name-for(setting.choices[0], button, "");
-                    property <bool> shape: name.character-count > 2;
-                    width: 28 * S.p;
-                    height: 28 * S.p;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 14 * S.p;
-                    background: Theme.raised;
-                    if shape : Icon { name: parent.name; size: 17 * S.p; tint: Theme.text; }
-                    if !shape : Text { text: parent.name; color: Theme.text; font-family: Theme.body-font; font-size: 13 * S.p; font-weight: 700; }
-                }
-                Rectangle { width: 26 * S.p; if setting.choices[1] == "on" : Icon { name: "check"; size: 22 * S.p; tint: Theme.focus; } }
-            }
             if setting.kind == "" || setting.kind == "button" : Words { text: setting.value; color: Theme.muted; font-size: 16 * S.p; horizontal-stretch: 0; max-width: (S.small ? 200 : 320) * S.p; }
             if root.opens : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
         }
@@ -882,7 +981,6 @@ component SettingLine inherits Rectangle {
             alignment: start;
             Chips { chips: setting.chips; }
         }
-        if root.selected && setting.kind == "pad" && setting.value != "" : Words { text: setting.value; color: Theme.muted; font-size: 14 * S.p; }
         if root.selected && root.preview.width > 0 : Rectangle {
             height: 200 * S.p;
             // The game's shape, and the box's.
@@ -907,7 +1005,7 @@ component SettingLine inherits Rectangle {
         }
         if root.selected && root.facts.length > 0 : VerticalLayout { padding-bottom: 8 * S.p; spacing: 4 * S.p; for f in root.facts : Fact { fact: f; } }
         if root.selected && root.help != "" : Words { text: root.help; color: Theme.muted; font-size: 14 * S.p; wrap: word-wrap; overflow: clip; }
-        if root.selected && (root.help != "" || root.facts.length > 0 || root.preview.width > 0 || setting.kind == "pad") : Rectangle { height: 14 * S.p; }
+        if root.selected && (root.help != "" || root.facts.length > 0 || root.preview.width > 0) : Rectangle { height: 14 * S.p; }
     }
     Ring { on: root.selected && root.focused; radius: 14 * S.p; inside: true; }
 }
@@ -1851,6 +1949,7 @@ export component App inherits Window {
             property <length> margin: show-pages ? (S.small ? 14 : 32) * S.p : S.left;
             property <length> rows-w: min(self.width - margin - S.right, 700 * S.p);
             property <bool> back: deeper || S.tall || !listed;
+            property <bool> pads: settings-rows.length > 0 && settings-rows[0].kind == "pad";
             HorizontalLayout {
                 x: parent.margin + (parent.back ? 0px : 16 * S.p);
                 y: S.top;
@@ -1876,7 +1975,35 @@ export component App inherits Window {
                     height: self.preferred-height;
                     alignment: start;
                     spacing: 2 * S.p;
-                    for row[i] in settings-rows : line := SettingLine {
+                    // Button names: its controllers, two by two.
+                    if page.pads : VerticalLayout {
+                        padding-left: page.back ? 0px : 16 * S.p;
+                        padding-bottom: 14 * S.p;
+                        Words { text: settings-help; color: Theme.muted; font-size: 14 * S.p; wrap: word-wrap; overflow: clip; }
+                    }
+                    if page.pads : cards := Rectangle {
+                        property <length> gap: 12 * S.p;
+                        property <length> card-w: (page.rows-w - gap) / 2;
+                        // All four in view where there's room.
+                        property <length> card-h: min(200 * (card-w - 32 * S.p) / 320 + (S.tall || S.small ? 74 : 54) * S.p, max(190 * S.p, (rows.height - 60 * S.p) / 2 - gap));
+                        height: ceil(settings-rows.length / 2) * (card-h + gap);
+                        for row[i] in settings-rows : card := PadCard {
+                            x: mod(i, 2) * (cards.card-w + cards.gap);
+                            y: floor(i / 2) * (cards.card-h + cards.gap);
+                            width: cards.card-w;
+                            height: cards.card-h;
+                            setting: row;
+                            selected: i == settings-item && (S.caret ? nav-row == 0 || !listed : true);
+                            changed selected => {
+                                if self.selected {
+                                    // The first ones come with what's above them.
+                                    rows.content-y = i < 2 ? 0px : -clamp(-rows.content-y, max(0px, cards.y + self.y + self.height + 12 * S.p - rows.height), cards.y + self.y);
+                                }
+                            }
+                            clicked => { root.settings-step(i, true); }
+                        }
+                    }
+                    for row[i] in page.pads ? [] : settings-rows : line := SettingLine {
                         setting: row;
                         selected: i == settings-item && (S.caret ? nav-row == 0 || deeper || !listed : true);
                         focused: true;
@@ -1899,7 +2026,7 @@ export component App inherits Window {
                         changed tall-as => { self.show-me(); }
                         select => {
                             // A tap picks a player, and another opens them.
-                            if row.kind == "pad" || row.kind == "button" || self.adds || (self.person && i == settings-item) {
+                            if row.kind == "button" || self.adds || (self.person && i == settings-item) {
                                 root.settings-step(i, true);
                             } else {
                                 root.settings-row-clicked(i);
