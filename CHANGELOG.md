@@ -22,9 +22,10 @@ betas before 0.1.0 are on the
   picture of the few games that draw 239 lines.
 - **Satellaview:** the Super Famicom add-on's downloads (`.bs`) play, as a
   system of their own in the library. They need the BS-X cartridge's file
-  (`BS-X.bin`) in the BIOS folder. The satellite is silent, so the games
-  that waited for its broadcast play without it. Not yet played by hand:
-  expect problems.
+  (`BS-X.bin`) in the BIOS folder. The satellite tells the time and
+  nothing else: the games that waited for its voice and music play
+  without them, and the ones that follow its clock, such as *BS Zelda no
+  Densetsu*, find it at six in the evening each time they start.
 - **Super Nintendo:** a Memory pack setting for the cartridges with a slot
   for a Satellaview memory pack, such as *RPG Tsukuru 2* and *Sound Novel
   Tsukuru*.

@@ -143,8 +143,12 @@ pub const SETTINGS: &[SettingDef] = &[
     },
 ];
 
-/// 4 added the controller ports.
-const STATE_VERSION: u16 = 4;
+/// 4 added the controller ports, 5 the Satellaview's streams.
+const STATE_VERSION: u16 = 5;
+
+/// Where in the console's memory the BS-X program keeps the broadcast's
+/// list of channels (`$7E:9BEC`).
+const CHANNEL_LIST: usize = 0x9BEC;
 
 /// The pad's buttons, in the order the console reads them: the first is
 /// the top bit.
@@ -214,6 +218,12 @@ impl Snes {
         }
         let mut old = std::mem::replace(self, Self::powered(cart));
         self.bus.wram = std::mem::take(&mut old.bus.wram);
+        // The program reads the broadcast's list of channels as its
+        // town opens, which this start never gets to: so it is put
+        // where the program keeps it, for a download that asks where
+        // the time is.
+        let list = satellaview::channel_list();
+        self.bus.wram[CHANNEL_LIST..CHANNEL_LIST + list.len()].copy_from_slice(&list);
         self.bus.apu = old.bus.apu;
         self.bus.apu.reset();
         // Nothing of those frames is heard.
@@ -356,6 +366,9 @@ impl System for Snes {
             self.cpu.step(&mut self.bus);
         }
         self.bus.frames_ready = self.bus.frames_ready.saturating_sub(1);
+        if let Some(bsx) = &mut self.bus.cart.bsx {
+            bsx.unit.frame();
+        }
         self.bus.sync_apu();
         // What the chip owes the save memory is written before anything
         // outside the frame reads it.
@@ -402,6 +415,11 @@ impl System for Snes {
         let version = r.section(*b"SNES")?;
         let cpu = Cpu::load_state(r)?;
         let frames = r.u64()?;
+        // A Satellaview state from before its streams is of a game that
+        // found no time and stopped asking: it would wait for ever.
+        if version < 5 && self.bus.cart.bsx.is_some() {
+            return Err(StateError::UnsupportedVersion { section: *b"SNES", version });
+        }
         self.bus.load_state(r, version >= 4)?;
         self.cpu = cpu;
         self.frames = frames;

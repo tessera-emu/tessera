@@ -106,11 +106,18 @@ files, are a system of their own in the library, **Satellaview**, from a
   starting it, without a walk through its town first.
 - **A magazine starts in the town,** with its pack in the cartridge's
   slot: only the cartridge's own program can show one. Give the cartridge
-  a name the first time, then go into the house the character stands by
-  and pick the pack from its menu.
-- **The satellite is silent.** Nothing is broadcast any more, so a game
-  that waited for the broadcast's voice or music (the SoundLink games)
-  plays without it, and a few of those wait for ever.
+  a name the first time, then walk up into the house the character
+  stands by, choose **Load Stored Data**, and pick the magazine from the
+  list.
+- **The satellite tells the time and nothing else.** Nothing is
+  broadcast any more, so a game that waited for the broadcast's voice or
+  music (the SoundLink games) plays without it.
+- **Some games follow the broadcast's clock,** which here starts at six
+  in the evening each time a game does, and goes at the game's pace. *BS
+  Zelda no Densetsu* holds Link in the first cave until seven minutes
+  past, as it did while its story was read out, and *BS F-Zero Grand
+  Prix 2* takes entries for a few minutes before its first race.
+  [Fast-forward](controls.md) through the wait.
 - **Some packs aren't games:** data for a cartridge with a slot, below.
   They show nothing when started by themselves.
 - A pack that holds several downloads starts its first.
@@ -120,10 +127,13 @@ files, are a system of their own in the library, **Satellaview**, from a
 A few Super Famicom cartridges have a slot on top for a memory pack,
 which gave the game more to play with: *RPG Tsukuru 2*, *Sound Novel
 Tsukuru*, *Same Game*, *SD Gundam G Next*, *Derby Stallion 96* and a few
-more. While one of them is played, Settings › Systems › Super Nintendo has
-a **Memory pack** row: pick one of the Satellaview games in the library,
-or None. The pack goes in the next time the game starts, and the choice
-is that game's own.
+more. The row shows only while one of those cartridges is running, and
+not for a Satellaview download, which has no slot: start the cartridge's
+game from the Super Nintendo list, pause, and open Settings › Systems ›
+Super Nintendo. Its **Memory pack** row picks one of the Satellaview
+games in the library, or None, with the packs named like the game
+first. The pack goes in the next time the game starts, and the choice is
+that game's own.
 
 ## Controllers
 
@@ -163,9 +173,9 @@ ones doesn't play the Super Nintendo at full speed.
 - Only one Justifier can be plugged in, not the second that chains to it.
 - *Lethal Enforcers* puts its shots to the right of the aim until its own
   Adjust Aim is used.
-- The Satellaview hasn't been played by hand or listened to yet: it is
-  checked by programs only, against the BS-X cartridge's own way of
-  starting each download. Of 300 downloads in one library 282 show moving
+- The Satellaview has hardly been played by hand yet: it is checked by
+  programs, against the BS-X cartridge's own way of starting each
+  download. Of 300 downloads in one library 285 show moving
   pictures; [the plan](../systems/snes/satellaview.md) lists the rest.
   What a game writes to a memory pack in its slot is kept with that game's
   save, whichever pack is in.

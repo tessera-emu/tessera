@@ -4997,7 +4997,8 @@ fn change_system_row(st: &mut State, page: &SystemPage, row: usize, forward: boo
         }
         Some(SystemRow::Slot) => {
             if let Some(game) = &page.game {
-                let files: Vec<String> = slot_files(st).into_iter().map(|(name, _)| name).collect();
+                let mut files: Vec<String> = slot_files(st).into_iter().map(|(name, _)| name).collect();
+                slot_order(&mut files, game);
                 st.config.step_slot_file(game, &files, forward);
                 save_config(st);
             }
@@ -5060,6 +5061,18 @@ fn slot_files(st: &State) -> Vec<(String, String)> {
     files.sort();
     files.dedup_by(|a, b| a.0 == b.0);
     files
+}
+
+/// Put first the files most likely made for `game`: those whose names
+/// begin as its name does (*Same Game - Chara Cassette* for *Same Game*),
+/// the longest such beginning first. The rest keep their order.
+fn slot_order(files: &mut [String], game: &str) {
+    let shared = |name: &str| {
+        let same = name.chars().zip(game.chars()).take_while(|(a, b)| a.eq_ignore_ascii_case(b)).count();
+        // A few letters in common say nothing.
+        if same >= 6 { same } else { 0 }
+    };
+    files.sort_by_key(|name| std::cmp::Reverse(shared(name)));
 }
 
 /// A slot's file as its player reads it: its name without the ending.
@@ -7797,6 +7810,17 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_slots_files_have_the_games_own_first() {
+        let mut files: Vec<String> =
+            ["Actraiser (Japan).7z", "Same Game - Chara Cassette (Japan) (ROM).7z", "Same Game - Chara Data Shuu (Japan) (ROM).7z", "Sameshima (Japan).7z", "Wild Guns (Japan).7z"].map(String::from).to_vec();
+        super::slot_order(&mut files, "Same Game (Japan)");
+        assert_eq!(files[0], "Same Game - Chara Cassette (Japan) (ROM).7z");
+        assert_eq!(files[1], "Same Game - Chara Data Shuu (Japan) (ROM).7z");
+        // The rest as they were: a few letters in common say nothing.
+        assert_eq!(&files[2..], ["Actraiser (Japan).7z", "Sameshima (Japan).7z", "Wild Guns (Japan).7z"]);
+    }
+
     use super::*;
 
     #[test]

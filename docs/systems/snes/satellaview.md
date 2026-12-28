@@ -5,7 +5,7 @@ comparison with bsnes, and step 4 but for a look at its setting in the
 app (a cartridge with a slot reads the pack chosen for it): the BS-X cartridge's file starts in the town, and
 a download starts straight in, as that cartridge leaves the machine on
 starting it; a script, which only the town can run, starts in the town.
-Of the library's 300, 282 show moving pictures and the other 18 are
+Of the library's 300, 285 show moving pictures and the other 15 are
 accounted for. A download needs the BS-X cartridge's file, as a chip's
 game needs the chip's.
 
@@ -38,7 +38,7 @@ Decided 2026-12-27.
 | # | Question | Decided |
 |---|---|---|
 | 1 | How does a download start? | Straight in: the machine is set as the BS-X cartridge leaves it when it starts a pack, and the game runs. The town is its own entry in the library when the BS-X file is in the [`bios` folder](../../guide/files.md). The straight start is held to the real one: the same game started from the town, here and in bsnes |
-| 2 | The satellite's data? | A silent satellite, as bsnes has: the base unit's registers answer, its clock tells the time, and nothing is broadcast. The data files other emulators feed the town are in Not yet |
+| 2 | The satellite's data? | A satellite that tells the time and nothing else: the base unit's two streams carry the list of channels and the time, as transmissions in the broadcast's own form, and every other channel is silent. The clock starts at 18:00 when a game does and goes at the game's pace. The data files other emulators feed the town are in Not yet |
 | 3 | A pack in a cartridge's slot? | A **Memory pack** setting for each game with a slot, listing the packs in the `satellaview` folder. Empty by default |
 | 4 | Where in the library? | A system of its own, Satellaview, from ES-DE's `satellaview` folder, played by the Super Nintendo core, as the Famicom Disk System is by the NES's |
 | 5 | What a game writes to its pack? | Kept as a save beside the others, the pack's file never changed: a pack is 1 MB of flash, so the save is the whole pack once anything is written |
@@ -51,7 +51,7 @@ Decided 2026-12-27.
 | The pack's header | `systems/snes/src/pack.rs` | A pack's header is its own: the title, which of its blocks are used, how many starts are left, the date, the wiring, and whether it is a SoundLink game. Read in step 0 |
 | Memory pack | `systems/snes/src/bsmemory.rs` | Sharp's LH28F800SUT: 16 blocks of 64 KiB, its commands, status and identity, the page buffer, a block's erase taking its time. Mask-ROM packs, which only read. After bsnes's |
 | BS-X cartridge | `systems/snes/src/mcc.rs` | The MCC, which wires the cartridge's ROM, its 512 KiB of PSRAM and the pack to the console by switches a program sets and then commits together; and the cartridge's save memory |
-| Base unit | `systems/snes/src/satellaview.rs` | The registers at `$2188` to `$219F`, and the clock among them. No data comes from the satellite |
+| Base unit | `systems/snes/src/satellaview.rs` | The registers at `$2188` to `$219F`: two streams with their queues, the list of channels on `$0124`, and the time on the channel the list names |
 | Slotted cartridges | `systems/snes/src/cart.rs` | Three kinds of board: LoROM and HiROM with a slot, and the SA-1 with one. The LoROM one's ROM wiring is in already |
 
 ## Steps
@@ -95,9 +95,27 @@ read from bsnes's source.
 - [x] The MCC, the PSRAM and the save memory (`systems/snes/src/mcc.rs`,
   2026-12-27), after bsnes's. The cartridge is known by its code, `ZBSJ`.
   A save is the cartridge's 32 KiB, then the pack's if it was written to
-- [x] The base unit's registers and clock (`systems/snes/src/satellaview.rs`,
-  2026-12-27), after bsnes's. The clock gives the time as UTC, where
-  bsnes gives the computer's own: the core has no time zone to ask
+- [x] The base unit's registers (`systems/snes/src/satellaview.rs`,
+  2026-12-27), after bsnes's
+- [x] The base unit's streams, the list of channels and the time
+  (2026-12-27), as nocash's *fullsnes* gives them. bsnes answers for the
+  time at one register whatever is asked; the unit's own way is a queue
+  for each of two channels, and games use it. The first *BS Zelda* asks
+  the BS-X program where the time is (1.1.0.8 in the list of channels),
+  tunes the second stream there and reads the packet; with no list it
+  tunes to `$AAEE`, where nothing is, and Link never leaves the cave.
+  Now the list is on `$0124`, three units long, and names one channel
+  for the time under both the names games ask by. The BS-X program
+  reads the list as its town opens; a straight start doesn't get that
+  far, so the list is put where the program keeps it (`$7E:9BEC`)
+- [x] The broadcast's clock (2026-12-27): 18:00 on the day, from the
+  first thing the unit is asked, and a second for every 60 pictures, so
+  that a game goes the same way each time and a save state holds the
+  time. Found by trying: *BS F-Zero Grand Prix 2 - Dai-1-shuu* takes
+  entries only in the 18:00 hour and was racing by 18:08; the first
+  *BS Zelda* shows its opening before 18:00 and lets go of Link at
+  18:07. The day of the week is 1 for Monday, which *fullsnes* guesses
+  and nothing here has tested
 - [x] A download waits for the BS-X cartridge's file, and goes in its
   slot when the file is found (2026-12-27). Each download keeps a save of
   its own, so the town asks for a name again with each
@@ -150,10 +168,11 @@ it.
   SoundLink game; 1,113 for *Jissen Pachi-Slot Hisshouhou! Twin* (HiROM,
   in place). Where the last two part hasn't been looked into
 - [x] The whole library swept (`crates/loader/examples/bs_sweep.rs`,
-  2026-12-27): of 300, 282 show moving pictures in their first 1,500
+  2026-12-27): of 300, 285 show moving pictures in their first 1,500
   frames (13 of them the town, for a script), 2 more had shown them and
-  were between screens, and 16 show nothing
-- [x] The 16 that show nothing, each started from the town too
+  were between screens, and 13 show nothing. It was 282 and 16 until
+  the satellite told the time
+- [x] The ones that show nothing, each started from the town too
   (2026-12-27):
   - 11 are data and not programs, which the town doesn't start either:
     *Organic Stone - Honpen*, *Ryouma de Yuku* (two), *Sound Novel
@@ -163,9 +182,10 @@ it.
   - one, a *Kodomo Chousadan Mighty Pockets*, shows nothing started from
     the town either, frame for frame: a SoundLink game with nothing in
     the air
-  - 4 have their starts used up, so the town refuses them and there is
-    nothing to compare with: *BS Fuurai no Shiren - Surara o Sukue*
-    (three) and the other *Mighty Pockets*. All are SoundLink
+  - the other *Mighty Pockets* has its starts used up, so the town
+    refuses it and there is nothing to compare with. The three weeks of
+    *BS Fuurai no Shiren - Surara o Sukue* were here too, and waited
+    for the time: with it they show their pictures
 - [ ] The first download of a pack is the one started: 35 packs hold more
 - [ ] A download whose starts are used up starts all the same (103 of
   them): the town refuses those, so there is nothing to compare with
@@ -262,6 +282,8 @@ start them all the same.
 
 - The satellite's data: the town's shops, news and downloads, from the
   data files other emulators read (`BSX0120-0.bin` and the like).
+- A choice of when the broadcast's clock starts: it is always 18:00,
+  and a game on at another hour, if there is one, would wait.
 - SoundLink's voices and music, which came by radio beside the data and
   were never kept. Those games run without them where they run at all.
 - The prototype packs of 2 and 4 MB, which were never sold.
