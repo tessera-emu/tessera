@@ -40,6 +40,15 @@ const PACK_PIN: u16 = 1 << 13;
 /// As the power leaves them.
 const POWER: u16 = MAPPING | PSRAM_LOW | PSRAM_PLACE | ROM_LOW | ROM_HIGH | EX_LOW | EX_PLACE;
 
+/// As the BS-X cartridge leaves them when it starts a download that runs
+/// where it is in the pack: its own ROM gone, and the memory out of the
+/// way at `$60` or `$70`. Read from the cartridge's own program doing it,
+/// for nineteen downloads (`crates/loader/examples/bsx_trace.rs`).
+const IN_PLACE: u16 = PSRAM_LOW | PSRAM_PLACE | EX_LOW | EX_PLACE;
+/// And for one it copied to the memory first: the memory where a
+/// cartridge's ROM would be, in both halves, and the pack open to writes.
+const COPIED: u16 = PSRAM_LOW | PSRAM_HIGH | EX_LOW | EX_PLACE | PACK_WRITES | PACK_PIN;
+
 /// What an address reaches.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum At {
@@ -63,11 +72,38 @@ pub struct Bsx {
     pub unit: BaseUnit,
     /// The console's clock, ticks a second: the pack keeps time by it.
     rate: u64,
+    /// The settings the power leaves, where they aren't the chip's own:
+    /// for a download started without the town.
+    start: u16,
+    /// Whether that download is copied to the memory as it starts, and
+    /// which of the pack's 128 KiB blocks are its own: bit n for block n,
+    /// none for all of them.
+    copied: bool,
+    blocks: u32,
 }
 
 impl Bsx {
     pub fn new(rate: u32) -> Self {
-        Self { written: POWER, set: POWER, irq_enable: false, psram: vec![0; PSRAM], pack: None, pack_file: Vec::new(), unit: BaseUnit::default(), rate: rate as u64 }
+        Self { written: POWER, set: POWER, irq_enable: false, psram: vec![0; PSRAM], pack: None, pack_file: Vec::new(), unit: BaseUnit::default(), rate: rate as u64, start: POWER, copied: false, blocks: 0 }
+    }
+
+    /// The board as the BS-X cartridge leaves it on starting the first
+    /// download of the pack in `file`: wired as a HiROM or not, and
+    /// copied to the memory or run where it is. `blocks` is which of the
+    /// pack's blocks the download has, as its header says.
+    pub fn started(rate: u32, file: &[u8], hirom: bool, copied: bool, blocks: u32) -> Self {
+        let mut bsx = Self::new(rate);
+        bsx.blocks = blocks;
+        bsx.start = if copied { COPIED } else { IN_PLACE } | if hirom { MAPPING } else { 0 };
+        bsx.copied = copied;
+        bsx.set_pack(Some(file));
+        bsx.power();
+        bsx
+    }
+
+    /// The settings as they stand: bit n is the one written at bank n.
+    pub fn settings(&self) -> u16 {
+        self.set
     }
 
     /// Put a memory pack in the slot, or take it out.
@@ -80,7 +116,17 @@ impl Bsx {
     /// The power coming on, or the reset button. The memory keeps what
     /// it held.
     pub fn power(&mut self) {
-        self.written = POWER;
+        self.written = self.start;
+        if self.copied {
+            // The download's blocks one after another, wherever in the
+            // pack they are.
+            let block = crate::pack::BLOCK;
+            let whole = self.pack_file.len() / block;
+            let own = |n: &usize| self.blocks == 0 || *n < 32 && self.blocks >> n & 1 != 0;
+            for (to, from) in (0..whole).filter(own).take(PSRAM / block).enumerate() {
+                self.psram[to * block..(to + 1) * block].copy_from_slice(&self.pack_file[from * block..(from + 1) * block]);
+            }
+        }
         self.irq_enable = false;
         self.commit();
         if let Some(pack) = &mut self.pack {
@@ -197,6 +243,9 @@ impl Bsx {
             return None;
         }
         Some(match self.at(addr) {
+            // A download started without the cartridge's file has no
+            // ROM to find.
+            At::Rom(_) if rom.is_empty() => mdr,
             At::Rom(at) => rom[Cart::mirror(at, rom.len())],
             At::Psram(at) => self.psram[at & (PSRAM - 1)],
             At::Pack(at) => self.pack.as_ref().map_or(mdr, |pack| pack.read(at, mdr)),
@@ -376,6 +425,40 @@ mod tests {
         bsx.write(0xC1_0000, 0x00, &mut []);
         bsx.write(0xC0_0000, 0xFF, &mut []);
         assert_eq!(read(&mut bsx, &rom, 0xC1_0000), Some(0x00));
+    }
+
+    #[test]
+    fn a_download_starts_as_the_cartridge_would_leave_it() {
+        let pack: Vec<u8> = (0..0x10_0000u32).map(|i| 0x80 | (i >> 15) as u8).collect();
+        // Run where it is, as a LoROM: the pack under both halves, the
+        // memory at `$70`, and the pack closed to writes.
+        let mut bsx = Bsx::started(21_477_272, &pack, false, false, 0);
+        assert_eq!((read(&mut bsx, &[], 0x00_FFFC), read(&mut bsx, &[], 0x81_8000), bsx.at(0x70_0000), bsx.at(0x60_0000)), (Some(0x80), Some(0x81), At::Psram(0), At::Psram(0)));
+        bsx.write(0x00_8000, 0x90, &mut []);
+        assert_eq!(read(&mut bsx, &[], 0x00_8000), Some(0x80));
+        // As a HiROM.
+        let mut bsx = Bsx::started(21_477_272, &pack, true, false, 0);
+        assert_eq!((read(&mut bsx, &[], 0x00_FFFC), read(&mut bsx, &[], 0xC1_0000), bsx.at(0x70_0000)), (Some(0x81), Some(0x82), At::Psram(0)));
+        // Copied: the memory has it, under both halves, and a change to
+        // it lasts until the reset button.
+        let mut bsx = Bsx::started(21_477_272, &pack, false, true, 0);
+        assert_eq!((read(&mut bsx, &[], 0x00_FFFC), read(&mut bsx, &[], 0x8F_8000), bsx.at(0x00_8000)), (Some(0x80), Some(0x8F), At::Psram(0)));
+        bsx.write(0x00_8000, 0x12, &mut []);
+        assert_eq!(read(&mut bsx, &[], 0x80_8000), Some(0x12));
+        bsx.power();
+        assert_eq!(read(&mut bsx, &[], 0x80_8000), Some(0x80));
+        let mut bsx = Bsx::started(21_477_272, &pack, true, true, 0);
+        assert_eq!((read(&mut bsx, &[], 0x00_FFFC), read(&mut bsx, &[], 0xC7_0000), read(&mut bsx, &[], 0x40_0000)), (Some(0x81), Some(0x8E), Some(0x80)));
+        // A download that has the pack's third, fourth and seventh
+        // blocks is copied as those three, one after another.
+        let mut other = Bsx::started(21_477_272, &pack, true, true, 0b0100_1100);
+        assert_eq!([0x40_0000, 0x42_0000, 0x44_0000, 0x46_0000].map(|a| read(&mut other, &[], a)), [Some(0x88), Some(0x8C), Some(0x98), Some(0x00)]);
+        // The cartridge's ROM, switched in with no file for it, is
+        // nothing.
+        for n in [7u32, 14] {
+            bsx.write(n << 16 | 0x5000, 0x80, &mut []);
+        }
+        assert_eq!(read(&mut bsx, &[], 0x10_8000), Some(0xEE));
     }
 
     #[test]

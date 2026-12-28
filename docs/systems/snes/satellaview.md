@@ -1,10 +1,11 @@
 # Satellaview plan
 
-Agreed 2026-12-27. Steps 0 and 1 are done, and step 2 but for its
-comparison with bsnes: the BS-X cartridge's file starts in the town, and
-a download goes in that cartridge's slot and is started from the menu of
-the house there, as it was on the real thing. Starting a download
-straight in is step 3.
+Agreed 2026-12-27. Steps 0 and 1 are done, step 2 but for its
+comparison with bsnes, and step 3 but for the downloads that show
+nothing: the BS-X cartridge's file starts in the town, and a download
+starts straight in, as that cartridge would leave the machine on starting
+it. Of the library's 300, 267 show moving pictures that way. A download
+needs the BS-X cartridge's file, as a chip's game needs the chip's.
 
 **Goal:** the Satellaview's downloads play in the
 [Super Nintendo core](README.md): a game kept on a memory pack starts from
@@ -108,12 +109,39 @@ it.
 
 ### 3. Straight in
 
-- [ ] The machine as the BS-X cartridge leaves it: the MCC's switches, the
-  PSRAM, the processor's registers, read from a run of the cartridge
-  itself starting a pack
-- [ ] Each kind of pack started straight shows what it shows started from
-  the town
-- [ ] The whole library swept
+- [x] The machine as the BS-X cartridge leaves it (2026-12-27), read from
+  the cartridge's own program starting nineteen downloads from the
+  house's menu (`crates/loader/examples/bsx_trace.rs`):
+  - one that runs where it is: the cartridge's ROM switched out, the
+    memory at `$60` and `$70`, the pack closed to writes, laid out as the
+    download's header says
+  - one that is copied: its own blocks one after another in the memory,
+    the memory under both halves, the pack open to writes
+  - the save memory as the cartridge's program sets it up when the power
+    comes on, which it does unseen for 180 frames before the download
+    starts: it writes routines there that downloads call. Without them
+    30 more of the library show nothing
+  - the processor starts as at a reset, from the download's own vector.
+    What the cartridge's program leaves in the console's memory isn't
+    carried over
+- [x] Each kind of pack started straight shows what it shows started from
+  the town (2026-12-27), over 1,500 frames: all of them for *BS F-Zero
+  Grand Prix 2 - Practice* (LoROM, in place), *Wild Guns* and *Chrono
+  Trigger - Jet Bike Special* (HiROM, copied), 1,499 for *Kirby no
+  Omochabako - Arrange Ball* (LoROM, copied), 1,395 for a pack of two
+  downloads, 1,335 for *Super Bombliss*, a SoundLink game, and 911 for
+  *Jissen Pachi-Slot Hisshouhou! Twin* (HiROM, in place). Where the two
+  part hasn't been looked into
+- [x] The whole library swept (`crates/loader/examples/bs_sweep.rs`,
+  2026-12-27): of 300, 267 show moving pictures in their first 1,500
+  frames, 2 more had shown them and were between screens, and 31 show
+  nothing
+- [ ] The 31 that show nothing: 23 are SoundLink broadcasts or magazines
+  and 8 are data for another cartridge or for the town, by their names.
+  None has been started from the town to see what it shows there
+- [ ] The first download of a pack is the one started: 35 packs hold more
+- [ ] A download whose starts are used up starts all the same (103 of
+  them): the town refuses those, so there is nothing to compare with
 
 **Done when:** every download starts, or is listed with its reason.
 

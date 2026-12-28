@@ -597,10 +597,10 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(tessera_gba::Gba::new(file.data.clone())), title)
         }
-        // A download goes in the BS-X cartridge's slot, and plays once
-        // that cartridge's file is found.
+        // A download starts as the BS-X cartridge would start it, with
+        // no town before it, once that cartridge's file is found.
         SystemKind::Snes if is_pack(&file.name) => {
-            let cart = tessera_snes::Cart::for_pack(&file.data);
+            let cart = tessera_snes::Cart::for_pack(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             let title = cart.header.title.clone();
             (Box::new(tessera_snes::Snes::new(cart)), title)
         }
@@ -751,7 +751,8 @@ mod tests {
         assert_eq!(GameSystem::by_folder("satellaview").map(|s| s.name), Some("Satellaview"));
         // The same bytes named as a cartridge are the Super Nintendo's.
         assert_eq!(identify("Test (Japan).sfc", pack.clone()).unwrap().system.id, "snes");
-        // It waits for the BS-X cartridge, whose slot it goes in.
+        // It waits for the BS-X cartridge's file, whose program it may
+        // call.
         let game = load("Test (Japan).bs", pack).unwrap();
         assert_eq!((game.title.as_str(), game.system.missing_firmware()), ("BS TEST", Some("BS-X.bin")));
         let mut system = game.system;

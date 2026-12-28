@@ -44,9 +44,10 @@ pub struct Cart {
     pub st018: Option<Box<St018>>,
     /// The BS-X cartridge's board: the Satellaview's own cartridge.
     pub bsx: Option<Box<Bsx>>,
-    /// A memory pack with no cartridge to go in yet: a download that was
-    /// opened, waiting for the BS-X cartridge's file.
-    waiting: Option<Vec<u8>>,
+    /// Whether this is a Satellaview download started by itself, with no
+    /// town before it: the BS-X cartridge's file, if it comes, is the
+    /// ROM its program may call.
+    straight: bool,
     /// Whether one of those seven is there, for the console's bus to ask
     /// about each address.
     pub(crate) hooked: bool,
@@ -70,6 +71,10 @@ enum DspBoard {
     /// Seta's: `$60-$67:0000-3FFF`, and the chip's memory at `$68-$6F`.
     Seta,
 }
+
+/// How long the BS-X cartridge is given to set its save memory up: it has
+/// by the time its first picture shows.
+const SET_UP_FRAMES: u32 = 180;
 
 /// What of a NEC chip an address reaches.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -163,22 +168,47 @@ impl Cart {
         let hooked = obc1.is_some() || sdd1.is_some() || cx4.is_some() || srtc.is_some() || spc7110.is_some() || st018.is_some() || bsx.is_some();
         // Their codes say so: `Z`, two letters, `J`.
         let slotted = header.map == Map::LoRom && header.chip.is_none() && matches!(header.code.as_bytes(), [b'Z', _, _, b'J']);
-        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, slotted, obc1, sdd1, cx4, srtc, spc7110, st018, bsx, waiting: None, hooked, time: None };
+        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, slotted, obc1, sdd1, cx4, srtc, spc7110, st018, bsx, straight: false, hooked, time: None };
         if let Some(obc1) = &mut cart.obc1 {
             obc1.power(&cart.ram);
         }
         Ok(cart)
     }
 
-    /// From a Satellaview download, as a memory pack held it. It plays
-    /// once the BS-X cartridge's file is given ([`Self::set_chip_file`]):
-    /// until then the console has a cartridge that does nothing.
-    pub fn for_pack(file: &[u8]) -> Self {
-        let title = crate::PackHeader::parse(file).map_or_else(String::new, |h| h.title);
-        let header = Header { title, code: String::new(), map: Map::LoRom, fast: false, chip: None, kind: 0, ram: 0, battery: false, country: 0, version: 0, valid: false, copier: 0 };
-        // Every byte of it stops the processor.
-        let rom = vec![0xDB; 0x8000];
-        Self { header, rom, ram: Vec::new(), patched: Vec::new(), fx: None, sa1: None, dsp: None, dsp_board: DspBoard::Hi, slotted: false, obc1: None, sdd1: None, cx4: None, srtc: None, spc7110: None, st018: None, bsx: None, waiting: Some(file.to_vec()), hooked: false, time: None }
+    /// From a Satellaview download, as a memory pack held it: the pack
+    /// in the BS-X cartridge's slot, with the machine as that cartridge
+    /// leaves it on starting the pack's first download. It plays once
+    /// the cartridge's own file is given ([`Self::set_chip_file`]):
+    /// downloads call on its program.
+    pub fn for_pack(file: &[u8]) -> Result<Self, NotAGame> {
+        let pack = crate::PackHeader::parse(file).ok_or(NotAGame)?;
+        // The cartridge's own: 32 KiB of save memory and a battery.
+        let header = Header { title: pack.title.clone(), code: String::new(), map: pack.map, fast: pack.fast, chip: None, kind: 0, ram: 0x8000, battery: true, country: 0, version: 0, valid: pack.valid, copier: 0 };
+        let bsx = Bsx::started(crate::bus::Bus::chip_clock(false), file, pack.map != Map::LoRom, pack.to_psram, pack.blocks);
+        Ok(Self { header, rom: Vec::new(), ram: vec![0xFF; 0x8000], patched: Vec::new(), fx: None, sa1: None, dsp: None, dsp_board: DspBoard::Hi, slotted: false, obc1: None, sdd1: None, cx4: None, srtc: None, spc7110: None, st018: None, bsx: Some(Box::new(bsx)), straight: true, hooked: true, time: None })
+    }
+
+    /// Have the BS-X cartridge's program do what it does as the power
+    /// comes on, unseen: it writes routines to its save memory that
+    /// downloads call. A save from an earlier time is kept, and has them
+    /// already.
+    fn set_up_by(&mut self, bios: &[u8]) {
+        let Ok(mut town) = Self::from_bytes(bios) else { return };
+        town.ram.clone_from(&self.ram);
+        town.time = self.time;
+        let mut console = crate::Snes::new(town);
+        for _ in 0..SET_UP_FRAMES {
+            tessera_core::System::run_frame_with(&mut console, &[]);
+        }
+        self.ram.clone_from(&console.bus.cart.ram);
+    }
+
+    /// The BS-X cartridge from its file, with a download's pack in its
+    /// slot: started in the town, as the hardware did.
+    pub fn town_with_pack(bios: &[u8], file: &[u8]) -> Result<Self, NotAGame> {
+        let mut cart = Self::from_bytes(bios).ok().filter(|cart| cart.bsx.is_some()).ok_or(NotAGame)?;
+        cart.set_pack(Some(file));
+        Ok(cart)
     }
 
     /// Whether the cartridge's chip, if it has one, is one this core has.
@@ -206,9 +236,10 @@ impl Cart {
     /// The chip's program, if the cartridge has a chip that needs one and
     /// doesn't have it yet: what to ask the player for.
     pub fn missing_program(&self) -> Option<&'static str> {
-        if self.waiting.is_some() {
+        if self.straight && self.rom.is_empty() {
             return Some("BS-X.bin");
         }
+
         if self.cx4.as_ref().is_some_and(|cx4| !cx4.loaded()) {
             return Some("cx4.rom");
         }
@@ -222,14 +253,16 @@ impl Cart {
     /// firmware files: whether it took it. A DSP-1 takes the other
     /// revision's program until its own comes.
     pub fn set_chip_file(&mut self, file_name: &str, data: &[u8]) -> Result<bool, String> {
-        // The BS-X cartridge, for a download that waits for it: the
-        // download goes in its slot.
+        // The BS-X cartridge's program, for a download to call.
         if file_name == "BS-X.bin" {
-            let Some(pack) = &self.waiting else { return Ok(false) };
-            let mut cart = Self::from_bytes(data).ok().filter(|cart| cart.bsx.is_some()).ok_or("the file isn't the BS-X cartridge")?;
-            cart.set_pack(Some(pack));
-            cart.time = self.time;
-            *self = cart;
+            if !self.straight {
+                return Ok(false);
+            }
+            if !Self::from_bytes(data).is_ok_and(|cart| cart.bsx.is_some()) {
+                return Err("the file isn't the BS-X cartridge".into());
+            }
+            self.rom = data.to_vec();
+            self.set_up_by(data);
             return Ok(true);
         }
         if let Some(cx4) = &mut self.cx4
