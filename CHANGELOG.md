@@ -6,6 +6,17 @@ betas before 0.1.0 are on the
 
 ## [Unreleased]
 
+### Changed
+
+- **A new look,** the same on a computer, a TV, a handheld and a phone.
+  Home, Library, Search and Settings are always at the left, or along the
+  bottom of an upright screen, and who's playing is beside them. Home has
+  the game to resume, the ones before it and your systems. Y, or a game's
+  "…", opens its options.
+- **Skins:** the look before this one and the Library skin are now skins to
+  install, in [tessera-emu/skins](https://github.com/tessera-emu/skins). If
+  you used Library, Tessera starts with the new look.
+
 ### Added
 
 - **Super Nintendo:** Super Nintendo and Super Famicom games play, at 60 Hz

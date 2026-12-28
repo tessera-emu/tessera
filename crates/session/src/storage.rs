@@ -446,6 +446,17 @@ pub fn encode_png(fb: &Framebuffer) -> Result<Vec<u8>, png::EncodingError> {
     Ok(out)
 }
 
+/// A picture saved by [`encode_png`], or any PNG in color.
+pub fn decode_png(png: &[u8]) -> Option<Framebuffer> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(png));
+    dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+    let mut reader = dec.read_info().ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    pixels.truncate(info.buffer_size());
+    (info.color_type == png::ColorType::Rgba).then_some(Framebuffer { width: info.width, height: info.height, pixels })
+}
+
 // ----- save-state file format -----------------------------------------------
 //
 // "TSST" | version u16 | system id (u8 len + bytes) | unix time u64 | state
@@ -486,6 +497,15 @@ pub fn unwrap_state<'a>(system_id: &str, file: &'a [u8]) -> Result<&'a [u8], Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_reads_back_as_saved() {
+        let mut fb = Framebuffer::new(3, 2);
+        fb.set_pixel(1, 1, [10, 20, 30, 255]);
+        let back = decode_png(&encode_png(&fb).unwrap()).unwrap();
+        assert_eq!((back.width, back.height, back.pixels), (3, 2, fb.pixels));
+        assert!(decode_png(b"not a picture").is_none());
+    }
 
     #[test]
     fn the_last_slot_is_the_newest_file() {

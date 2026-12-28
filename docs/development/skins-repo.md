@@ -7,6 +7,10 @@ them. Each Tessera shows only the skins that work on it.
 
 How skins work today is in [Skins](../guide/skins.md).
 
+Its first two skins are the ones Tessera had built in before 0.4: Midnight
+Mosaic, and Midnight Mosaic Library, which opens on every game with a sidebar
+(2026-12-28).
+
 ## Decided
 
 All on 2026-12-22.
@@ -155,7 +159,7 @@ No Slint: colors by their names in `Theme`, in one or more sets, and pictures
 to put behind everything.
 
 ```toml
-based-on = "default"       # or "library", or another skin
+based-on = "default"       # or another skin
 
 [[sets]]
 name = "Frost"

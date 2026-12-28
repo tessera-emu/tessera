@@ -350,11 +350,8 @@ pub fn entries(page: Page, ctx: &Context) -> Vec<&'static Entry> {
 /// A choice entry's choices, as (stored id, what the user reads).
 fn choices(entry: &Entry, ctx: &Context) -> Vec<(String, String)> {
     if entry.key == "skin" {
-        // The two built in, then the skins folder's.
-        let mut all = vec![
-            (String::new(), "Default".to_string()),
-            (crate::skin::LIBRARY_SKIN.to_string(), "Library".to_string()),
-        ];
+        // The built-in one, then the skins folder's.
+        let mut all = vec![(String::new(), "Default".to_string())];
         all.extend(ctx.skins.iter().map(|s| (s.clone(), s.clone())));
         return all;
     }
@@ -500,10 +497,7 @@ mod tests {
         let skin = find(Page::General, "skin");
         assert_eq!(shown(skin, &c, &ctx), "Default");
         step(skin, &mut c, true, &ctx);
-        assert_eq!(shown(skin, &c, &ctx), "Library", "the second built-in skin");
-        step(skin, &mut c, true, &ctx);
         assert_eq!(c.general.skin.as_deref(), Some("Mosaic"));
-        step(skin, &mut c, false, &ctx);
         step(skin, &mut c, false, &ctx);
         step(skin, &mut c, false, &ctx);
         assert_eq!(shown(skin, &c, &ctx), "Night", "wraps round");

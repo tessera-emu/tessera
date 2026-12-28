@@ -43,11 +43,26 @@ bring saves over from RetroArch.
 
 ## The library
 
-In the library, `/` (Y on a gamepad) searches, F (X) filters by system
-(or, among one system's games, by originals, hacks, translations and homebrew),
-V (Select) switches between grid and list, Page Up / Page Down (the
-shoulder buttons) jump to the previous or next letter, and Space (R2)
-marks a favorite. The library opens on the game played last.
+Home, Library, Search and Settings are always at the left, or along the
+bottom of an upright screen, with who's playing after them. Left from the
+edge of a screen goes there, and B goes back to Home.
+
+**Home** has the game played last, ready to resume, the ones before it, and
+your systems. **Library** has every game, or one system's: F, or the
+shoulder buttons, step through the systems, and a button beside them narrows
+the games to originals, hacks, translations or homebrew when there's more
+than one kind.
+
+| | Keyboard | Controller |
+|---|---|---|
+| Search | `/` | |
+| A game's options | Tab | Y |
+| Favorite | Space | X |
+| Grid or list, in the library | V | Select |
+| Another letter | `[` and `]` | Triggers |
+| Another player, on Home | V | Select |
+
+A tap or click on a game's "…" opens its options too.
 
 Hacks, translations, homebrew, prototypes and demos have a label. Tessera
 knows them by the tags in the file's name, such as `(Hack)`, `[T+Eng]`, `(PD)`

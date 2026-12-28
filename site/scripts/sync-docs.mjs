@@ -78,5 +78,5 @@ for (const [file, page] of Object.entries(PAGES)) {
 
 mkdirSync(join(site, 'public'), { recursive: true });
 copyFileSync(join(root, 'assets/icons/tessera.svg'), join(site, 'public/favicon.svg'));
-copyFileSync(join(root, 'docs/images/ui/02-systems.png'), join(site, 'public/preview.png'));
+copyFileSync(join(root, 'docs/images/ui/01-home.png'), join(site, 'public/preview.png'));
 console.log(`sync-docs: ${Object.keys(PAGES).length} pages`);
