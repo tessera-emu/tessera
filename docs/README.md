@@ -46,7 +46,7 @@ checks the parts of it a script can, and CI runs it.
 | [Super Nintendo plan](systems/snes/plan.md) | How the SNES core was built: what proves it, its features, and the steps |
 | [Super Nintendo test ROMs](systems/snes/test-roms.md) | The suites it's checked against, the results, and the known failures |
 | [Super Nintendo compatibility](systems/snes/compatibility.md) | Two libraries started, 359 games set against bsnes, the known issues, and what still differs |
-| [Satellaview plan](systems/snes/satellaview.md) | How the Satellaview's downloads will play in the SNES core, and what a library of them holds |
+| [Satellaview plan](systems/snes/satellaview.md) | How the Satellaview's downloads play in the SNES core, and what a library of them did |
 | [Super Nintendo saves](systems/snes/saves.md) | Its save file, and RetroArch's cores |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 

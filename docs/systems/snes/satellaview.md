@@ -221,8 +221,17 @@ it.
 
 ### 5. In the app, and the pages
 
-- [ ] Played in the app on a desktop and a handheld
-- [ ] The games list, and the player's page
+- [x] Started in the desktop app (2026-12-27): *BS F-Zero Grand Prix 2 -
+  Practice* from a library's `satellaview` folder, with the BS-X file
+  found in the BIOS folder; without the file it isn't started and says it
+  needs `BS-X.bin`. By the app's log: nobody was at the screen
+- [x] Started in the app on a handheld (2026-12-27): its library lists
+  the 300 downloads of the `satellaview` folder, and *BS F-Zero Grand
+  Prix 2 - Dai-1-shuu* runs at full speed with the BS-X file found in the
+  BIOS folder, as far as the screen where it takes entries
+- [ ] Played by hand, on a desktop and a handheld, and listened to
+- [x] The player's page (2026-12-27): [Satellaview](../../guide/super-nintendo.md#satellaview).
+  The games list is step 3's, above
 
 **Done when:** the pages are written and the roadmap says playable.
 

@@ -9,7 +9,7 @@ where it has one. The core follows
 
 | | |
 |---|---|
-| **Status** | Playable (2026-12-27). The core runs the games with no chip and those with any chip a cartridge was sold with: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, and a game with each chip played there on 2026-12-27; the Super Game Boy and the Satellaview say they can't be played yet. The Satellaview has [a plan of its own](satellaview.md), begun 2026-12-27 |
+| **Status** | Playable (2026-12-27). The core runs the games with no chip and those with any chip a cartridge was sold with: [compatibility](compatibility.md) has what a library of them did and how they compare with bsnes (2026-12-26). Played in the app on a handheld, at 2.4 to 3.6 ms a frame, and a game with each chip played there on 2026-12-27; the Super Game Boy says it can't be played yet. The Satellaview's downloads and the cartridges with a slot for its memory packs play (2026-12-27), by [a plan of its own](satellaview.md); not yet played by hand |
 | **Code** | `systems/snes`; the processors are `crates/cpu/src/wdc65816.rs` and `spc700.rs` |
 | **Machines** | Super Nintendo and Super Famicom, 60 Hz and 50 Hz |
 | **Games** | `.sfc`, `.smc`, `.swc` and `.fig` in the ES-DE folder `snes` or `sfc`; in a `.zip` or `.7z` or not |

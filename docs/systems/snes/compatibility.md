@@ -4,7 +4,8 @@ Games checked against the Super Nintendo core, on 2026-12-26: the 1,596
 files of one library, each started without the app, and 359 of them set
 against bsnes, and eight games from a second library for the chips the
 first lacked. Every chip a cartridge was sold with is played; the Super
-Game Boy and the Satellaview aren't. A game with each chip has been
+Game Boy isn't. The Satellaview's downloads have
+[a list of their own](satellaview.md#3-straight-in). A game with each chip has been
 played in the app, on a handheld. On 2026-12-27 a
 [larger library](#a-second-larger-library) of 2,675 files was run on a
 desktop and a handheld.
@@ -206,7 +207,8 @@ that only differ from bsnes by a frame or a few pixels are under
 | *Super 11-in-1* (unlicensed) | A blank screen. Not looked into |
 | *Super Famicom Box*'s own program | A blank screen. It's the hotel cabinet's program, not a cartridge's |
 | Sufami Turbo games | Not started: they need the Sufami Turbo's own cartridge, [not yet](plan.md#not-yet) |
-| The Super Game Boy, and the Satellaview's BIOS and downloads | Not started: [not yet](plan.md#not-yet). Game Boy games play in their own core |
+| The Super Game Boy | Not started: [not yet](plan.md#not-yet). Game Boy games play in their own core |
+| The Satellaview's cartridge and downloads | Played since 2026-12-27: the cartridge's file starts in its town, and [282 of 300 downloads](satellaview.md#3-straight-in) show moving pictures |
 | *Lethal Enforcers* | Shots land about 50 dots to the right of the aim until the game's own Adjust Aim is used |
 | A game with a DSP, a CX4 or one of Seta's chips, without the chip's file | Not started, and says which file it needs ([the files](README.md)) |
 
