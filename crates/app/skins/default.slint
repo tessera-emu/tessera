@@ -2268,7 +2268,8 @@ export component App inherits Window {
                 } }
                 Words { text: current.label; font-size: 17 * S.p; font-weight: 600; horizontal-stretch: 1; }
                 Step { icon: "chevron-left"; clicked => { root.settings-step(settings-item, false); } }
-                Words { text: current.value; font-size: 16 * S.p; min-width: 60 * S.p; horizontal-alignment: center; }
+                // One width for every name, so the buttons stay put.
+                Words { text: current.value; font-size: 16 * S.p; width: (S.tall || S.small ? 150 : 240) * S.p; horizontal-alignment: center; }
                 Step { icon: "chevron-right"; clicked => { root.settings-step(settings-item, true); } }
             }
             Words { text: settings-help; color: Theme.muted; font-size: 14 * S.p; wrap: word-wrap; overflow: clip; }
