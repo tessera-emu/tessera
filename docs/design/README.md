@@ -1,5 +1,9 @@
 # Design brief: Tessera's look
 
+This brief is history: the design it led to (3.6) was the built-in skin until
+0.4, and is now Midnight Mosaic in the skins repository. The skin since then
+is [`default.slint`](../../crates/app/skins/default.slint).
+
 Screenshots of Tessera's built-in skin as of Phase 3.4, for design
 exploration (the "Visual identity" item in [the roadmap](../ROADMAP.md),
 Phase 3.6). Only homebrew and test ROMs appear: libbet (Damian Yerrick,

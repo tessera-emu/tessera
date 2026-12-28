@@ -30,7 +30,7 @@ systems to come.
 
 | | |
 |---|---|
-| ![The library as a grid of games](docs/images/ui/04-all-games-grid.png) | ![The pause menu over a game](docs/images/ui/08-pause-menu.png) |
+| ![The library as a grid of games](docs/images/ui/02-library.png) | ![The pause menu over a game](docs/images/ui/06-pause-menu.png) |
 
 <sub>The games shown are [dmg-acid2](https://github.com/mattcurrie/dmg-acid2)
 by Matt Currie (MIT) and [Libbet and the Magic

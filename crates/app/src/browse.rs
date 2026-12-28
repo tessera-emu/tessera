@@ -57,9 +57,28 @@ pub struct Browse {
     /// Within a system the filter's choices are All, Recently played,
     /// Favorites and the kinds of game there are, if there's more than one.
     pub system: Option<&'static GameSystem>,
+    /// The kinds of game that pass the filter, and the one shown, if not
+    /// all of them: a skin with places picks it beside the filter.
+    pub kinds: Vec<Kind>,
+    pub kind: Option<Kind>,
 }
 
 impl Browse {
+    /// Choose `filter`, which the next refresh finds among the choices.
+    pub fn pick(&mut self, filter: Filter) {
+        self.filters = vec![filter];
+        self.filter = 0;
+        self.kind = None;
+    }
+
+    /// The kind after the current one: all, then each there is.
+    pub fn next_kind(&self) -> Option<Kind> {
+        match self.kind.and_then(|k| self.kinds.iter().position(|&x| x == k)) {
+            None => self.kinds.first().copied(),
+            Some(i) => self.kinds.get(i + 1).copied(),
+        }
+    }
+
     /// Work out the filter's choices and what's shown, after the library or
     /// the filter or search changed. The filter stays on the same system
     /// where it still exists.
@@ -136,6 +155,12 @@ impl Browse {
             })
             .map(|(i, _)| i)
             .collect();
+        let has = |k: &Kind| self.shown.iter().any(|&i| entries[i].kind == *k);
+        self.kinds = Kind::ALL.into_iter().filter(has).collect();
+        self.kind = self.kind.filter(|k| self.kinds.len() > 1 && self.kinds.contains(k));
+        if let Some(kind) = self.kind {
+            self.shown.retain(|&i| entries[i].kind == kind);
+        }
         if filter == Filter::Recent {
             self.shown
                 .sort_by_key(|&i| std::cmp::Reverse(played.last_played(&stems[i])));

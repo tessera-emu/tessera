@@ -15,6 +15,9 @@ const PICTURE_COLUMNS: usize = 5;
 /// The edit screen's controls in order: the name, the colors, the pictures.
 const FIRST_COLOR: usize = 1;
 const FIRST_PICTURE: usize = FIRST_COLOR + COLORS;
+/// Then, in a skin with places, its Save and Remove buttons.
+const SAVE: usize = FIRST_PICTURE + PICTURES;
+const REMOVE: usize = SAVE + 1;
 /// The longest name, in characters.
 const NAME_LENGTH: usize = 20;
 
@@ -338,6 +341,8 @@ pub fn picker_input(
         match a {
             NavAction::Left => st.player_item = st.player_item.saturating_sub(1),
             NavAction::Right => st.player_item = (st.player_item + 1).min(count),
+            NavAction::Up if st.places => st.player_item = st.player_item.saturating_sub(1),
+            NavAction::Down if st.places => st.player_item = (st.player_item + 1).min(count),
             NavAction::Accept => {
                 return match st.players.players.get(st.player_item).map(|p| p.id) {
                     Some(id) => play_as(st, ui, id),
@@ -442,6 +447,17 @@ fn editor_move(i: usize, a: NavAction) -> usize {
     }
 }
 
+/// Where a direction goes from the last row of pictures down to Save, and
+/// from Save and Remove (if there is one).
+fn buttons_move(i: usize, remove: bool, a: NavAction) -> usize {
+    match a {
+        NavAction::Up => SAVE - PICTURE_COLUMNS,
+        NavAction::Right if remove => REMOVE,
+        NavAction::Right => i,
+        _ => SAVE,
+    }
+}
+
 /// The edit screen's input: the arrows move over its controls, A types the
 /// name or picks the color or picture, Start adds a new player, B saves
 /// changes (or drops a new player), X removes.
@@ -484,9 +500,15 @@ pub fn editor_input(
                 st.editing = Some(e);
                 return start_typing(st, ui, typing);
             }
+            NavAction::Accept if e.item == SAVE => done = true,
+            NavAction::Accept if e.item == REMOVE => remove = true,
             NavAction::Accept if e.item < FIRST_PICTURE => e.color = e.item - FIRST_COLOR,
             NavAction::Accept => e.picture = e.item - FIRST_PICTURE,
             NavAction::Back | NavAction::Menu => back = true,
+            NavAction::PrevPage | NavAction::NextPage => {}
+            _ if e.item >= SAVE || st.places && a == NavAction::Down && e.item + PICTURE_COLUMNS >= SAVE => {
+                e.item = buttons_move(e.item, e.id.is_some_and(|id| id != FIRST), a);
+            }
             _ => e.item = editor_move(e.item, a),
         }
         changed = true;
