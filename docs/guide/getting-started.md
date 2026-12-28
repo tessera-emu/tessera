@@ -17,10 +17,11 @@ are:
 | [Game Boy, Game Boy Color](game-boy.md) | `.gb`, `.gbc`, `.sgb`, in a `.zip` or `.7z` or not |
 | [NES, Famicom](nes.md) | `.nes`, and Famicom Disk System disks as `.fds` or `.qd`, in a `.zip` or `.7z` or not |
 | [Game Boy Advance](game-boy-advance.md) | `.gba`, `.agb`, `.mb`, in a `.zip` or `.7z` or not |
+| [Super Nintendo, Super Famicom](super-nintendo.md) | `.sfc`, `.smc`, `.swc`, `.fig`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 
 Folders for each system, named as [ES-DE](https://es-de.org) names them
-(`gb`, `gbc`, `gba`, `nes`, `fds`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
+(`gb`, `gbc`, `gba`, `nes`, `fds`, `snes`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
 beside it only shows from a `psx` folder.
 
 No BIOS is needed, except for Famicom Disk System disks, which need
@@ -42,11 +43,26 @@ bring saves over from RetroArch.
 
 ## The library
 
-In the library, `/` (Y on a gamepad) searches, F (X) filters by system
-(or, among one system's games, by originals, hacks, translations and homebrew),
-V (Select) switches between grid and list, Page Up / Page Down (the
-shoulder buttons) jump to the previous or next letter, and Space (R2)
-marks a favorite. The library opens on the game played last.
+Home, Library, Search and Settings are always at the left, or along the
+bottom of an upright screen, with who's playing after them. Left from the
+edge of a screen goes there, and B goes back to Home.
+
+**Home** has the game played last, ready to resume, the ones before it, and
+your systems. **Library** has every game, or one system's: F, or the
+shoulder buttons, step through the systems, and a button beside them narrows
+the games to originals, hacks, translations or homebrew when there's more
+than one kind.
+
+| | Keyboard | Controller |
+|---|---|---|
+| Search | `/` | |
+| A game's options | Tab | Y |
+| Favorite | Space | X |
+| Grid or list, in the library | V | Select |
+| Another letter | `[` and `]` | Triggers |
+| Another player, on Home | V | Select |
+
+A tap or click on a game's "…" opens its options too.
 
 Hacks, translations, homebrew, prototypes and demos have a label. Tessera
 knows them by the tags in the file's name, such as `(Hack)`, `[T+Eng]`, `(PD)`

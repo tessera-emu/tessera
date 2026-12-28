@@ -6,6 +6,8 @@
 //! |-----------|-------------------------------------------------|---------|
 //! | `sm83`    | Game Boy / Game Boy Color                       | started |
 //! | `mos6502` | NES                                             | started |
+//! | `wdc65816`| SNES, and the SA-1 in some of its cartridges    | started |
+//! | `spc700`  | SNES (its sound unit)                           | started |
 //! | `m68k`    | Genesis, Saturn (sub), Neo Geo                  | planned |
 //! | `mips`    | PS1 (R3000A); later N64, PS2 (EE + IOP), PSP    | started |
 //! | `arm7tdmi`| GBA; later the DS (its second CPU)              | started |
@@ -20,3 +22,5 @@ pub mod arm7tdmi;
 pub mod mips;
 pub mod mos6502;
 pub mod sm83;
+pub mod spc700;
+pub mod wdc65816;

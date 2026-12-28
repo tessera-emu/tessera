@@ -25,6 +25,7 @@ const PAGES = {
 	'docs/guide/files.md': 'files',
 	'docs/guide/skins.md': 'skins',
 	'docs/guide/troubleshooting.md': 'troubleshooting',
+	'docs/guide/requirements.md': 'requirements',
 	'docs/guide/roadmap.md': 'roadmap',
 	'docs/guide/game-boy.md': 'game-boy',
 	'docs/systems/gb/compatibility.md': 'game-boy/games',
@@ -37,10 +38,18 @@ const PAGES = {
 	'docs/guide/nes.md': 'nes',
 	'docs/systems/nes/test-roms.md': 'nes/tests',
 	'docs/systems/nes/README.md': 'nes/details',
+	'docs/guide/game-boy-advance.md': 'game-boy-advance',
+	'docs/systems/gba/compatibility.md': 'game-boy-advance/games',
+	'docs/systems/gba/test-roms.md': 'game-boy-advance/tests',
+	'docs/systems/gba/README.md': 'game-boy-advance/details',
+	'docs/guide/super-nintendo.md': 'super-nintendo',
+	'docs/systems/snes/compatibility.md': 'super-nintendo/games',
+	'docs/systems/snes/test-roms.md': 'super-nintendo/tests',
+	'docs/systems/snes/README.md': 'super-nintendo/details',
 	'CHANGELOG.md': 'changelog',
 };
 /** Pages whose own title says too little away from its folder. */
-const TITLES = { 'game-boy/details': 'Game Boy: options and details', 'playstation/details': 'PlayStation: options and details', 'nes/details': 'NES: options and details' };
+const TITLES = { 'game-boy/details': 'Game Boy: options and details', 'playstation/details': 'PlayStation: options and details', 'nes/details': 'NES: options and details', 'game-boy-advance/details': 'Game Boy Advance: options and details', 'super-nintendo/details': 'Super Nintendo: options and details' };
 
 for (const name of readdirSync(out)) if (name !== 'index.mdx') rmSync(join(out, name), { recursive: true });
 
@@ -69,5 +78,5 @@ for (const [file, page] of Object.entries(PAGES)) {
 
 mkdirSync(join(site, 'public'), { recursive: true });
 copyFileSync(join(root, 'assets/icons/tessera.svg'), join(site, 'public/favicon.svg'));
-copyFileSync(join(root, 'docs/images/ui/02-systems.png'), join(site, 'public/preview.png'));
+copyFileSync(join(root, 'docs/images/ui/01-home.png'), join(site, 'public/preview.png'));
 console.log(`sync-docs: ${Object.keys(PAGES).length} pages`);

@@ -6,6 +6,51 @@ betas before 0.1.0 are on the
 
 ## [Unreleased]
 
+### Changed
+
+- **A new look,** the same on a computer, a TV, a handheld and a phone.
+  Home, Library, Search and Settings are always at the left, or along the
+  bottom of an upright screen, and who's playing is beside them. Home has
+  the game to resume, the ones before it and your systems. Y, or a game's
+  "…", opens its options.
+- **Skins:** the look before this one and the Library skin are now skins to
+  install, in [tessera-emu/skins](https://github.com/tessera-emu/skins). If
+  you used Library, Tessera starts with the new look.
+
+### Added
+
+- **Super Nintendo:** Super Nintendo and Super Famicom games play, at 60 Hz
+  and 50 Hz, with saves, save states, rewind and cheats (Game Genie and
+  Pro Action Replay).
+- **Super Nintendo:** every chip a cartridge was sold with: the Super FX,
+  the SA-1, the DSPs, the CX4, the S-DD1, the SPC7110, the OBC1, Seta's
+  chips and both clocks. A few dozen games need their chip's file in the
+  BIOS folder, and say which when it's missing.
+- **Super Nintendo:** five players with the multitap, the mouse, and the
+  Super Scope and Justifier, aimed with a mouse, a finger or the right
+  stick. These haven't been played by hand yet: expect problems.
+- **Super Nintendo:** settings for the region and for cropping the
+  picture of the few games that draw 239 lines.
+- **Satellaview:** the Super Famicom add-on's downloads (`.bs`) play, as a
+  system of their own in the library. They need the BS-X cartridge's file
+  (`BS-X.bin`) in the BIOS folder. The satellite tells the time and
+  nothing else: the games that waited for its voice and music play
+  without them, and the ones that follow its clock find it at six in the
+  evening each time they start, or *BS Zelda no Densetsu* just before
+  Link can move. A Broadcast clock setting starts it at another time.
+- **Super Nintendo:** a Memory pack setting for the cartridges with a slot
+  for a Satellaview memory pack, such as *RPG Tsukuru 2* and *Sound Novel
+  Tsukuru*.
+- **Saves:** Super Nintendo saves move to and from RetroArch's bsnes,
+  Snes9x and Mesen-S cores (checked against bsnes).
+- **Guide:** what Tessera needs to run: the oldest operating systems, and
+  the hardware each system asks for.
+
+### Fixed
+
+- **macOS:** quitting with ⌘Q, from the menu or from the Dock saves where
+  you are in the game, as closing the window does.
+
 ## [0.3.0] - 2026-12-25
 
 Game Boy Advance games.

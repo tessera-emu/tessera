@@ -193,8 +193,7 @@ These are the few places that list systems. Most are one line each.
 
 ## What it gets without more work
 
-Check each of these on desktop and on Android, and in the default skin and
-the Library skin:
+Check each of these on desktop and on Android, wide and upright:
 
 - [ ] **The library:**
   - its games found in its folders and named from DAT files

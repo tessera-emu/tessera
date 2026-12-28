@@ -454,6 +454,24 @@ impl GamePass {
                     out_size,
                     wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 );
+                // wgpu clears a texture before its first use, and doesn't see
+                // the Vulkan chain's drawing as one: without this, it would
+                // clear the first frame, and a still picture has no other.
+                let mut clear = self.device.create_command_encoder(&Default::default());
+                clear.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("clear mid"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &t.create_view(&Default::default()),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                cmds.push(clear.finish());
                 self.mid_bind_group = Some(self.bind(&t));
                 self.mid = Some((t, out_size));
             }

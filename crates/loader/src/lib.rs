@@ -22,7 +22,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SATELLAVIEW, SUPER_NINTENDO, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -35,6 +35,9 @@ pub enum SystemKind {
     PlayStation,
     Nes,
     Gba,
+    /// The Super Nintendo: games with no chip in the cartridge play, and
+    /// those with a Super FX.
+    Snes,
 }
 
 impl SystemKind {
@@ -65,10 +68,11 @@ impl SystemKind {
             SystemKind::PlayStation => false,
             SystemKind::Nes => false,
             SystemKind::Gba => true,
+            SystemKind::Snes => false,
         }
     }
 
-    pub const ALL: [SystemKind; 4] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba];
+    pub const ALL: [SystemKind; 5] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -77,6 +81,7 @@ impl SystemKind {
             SystemKind::PlayStation => tessera_psx::INFO,
             SystemKind::Nes => tessera_nes::Nes::without_game().info(),
             SystemKind::Gba => tessera_gba::INFO,
+            SystemKind::Snes => tessera_snes::INFO,
         }
     }
 
@@ -97,6 +102,7 @@ impl SystemKind {
             SystemKind::PlayStation => "PlayStation",
             SystemKind::Nes => "NES",
             SystemKind::Gba => "Game Boy Advance",
+            SystemKind::Snes => "Super Nintendo",
         }
     }
 
@@ -107,6 +113,7 @@ impl SystemKind {
             SystemKind::PlayStation => tessera_psx::BIOS,
             SystemKind::Nes => tessera_nes::Nes::without_game().bios_files(),
             SystemKind::Gba => tessera_gba::BIOS,
+            SystemKind::Snes => tessera_snes::BIOS,
         }
     }
 
@@ -117,6 +124,7 @@ impl SystemKind {
             SystemKind::PlayStation => tessera_psx::system::SETTINGS,
             SystemKind::Nes => tessera_nes::Nes::without_game().settings(),
             SystemKind::Gba => tessera_gba::SETTINGS,
+            SystemKind::Snes => tessera_snes::SETTINGS,
         }
     }
 
@@ -131,6 +139,9 @@ impl SystemKind {
             SystemKind::Nes => &["nes", "fds", "qd"],
             // .mb = a game sent over the link cable, which starts in RAM.
             SystemKind::Gba => &["gba", "agb", "mb"],
+            // .smc, .swc and .fig = as the copiers of the 1990s wrote them;
+            // .bs = a Satellaview download, as its memory pack held it.
+            SystemKind::Snes => &["sfc", "smc", "swc", "fig", "bs"],
         }
     }
 
@@ -267,6 +278,13 @@ fn unpack_7z(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
     Ok(GameFile { name: inner, data: out, archive: Some(name.to_string()) })
 }
 
+/// Put a file in the slot of a game's cartridge
+/// ([`System::slot`]), out of its archive if it is in one.
+pub fn fill_slot(system: &mut dyn System, name: &str, data: Vec<u8>) -> Result<(), LoadError> {
+    let file = unpack(name, data)?;
+    system.set_slot(Some(&file.data)).map_err(|_| LoadError::UnknownFormat { name: file.name })
+}
+
 /// Unpack `data` if it's an archive; otherwise pass it through.
 pub fn unpack(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
     if is_7z(&data) {
@@ -348,11 +366,17 @@ pub struct Identity {
     pub region: &'static str,
 }
 
+/// Whether a file is a Satellaview download, by its name: `.bs`.
+fn is_pack(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("bs"))
+}
+
 /// Unpack and identify a game file, reading its header and hashing it.
 pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     let file = unpack(name, data)?;
     let kind = SystemKind::from_file_name(&file.name).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
-    // What DAT files hash: for the NES, the game without its iNES header.
+    // What DAT files hash: for the NES, the game without its iNES header;
+    // for the Super Nintendo, without a copier's.
     let mut hashed: &[u8] = &file.data;
     let (system, also, header_title) = match kind {
         SystemKind::GameBoy => match tessera_gb::Header::parse(&file.data) {
@@ -379,6 +403,19 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         SystemKind::Gba => {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (&GAME_BOY_ADVANCE, None, title)
+        }
+        // A download has a header of its own, and no copier wrote one.
+        SystemKind::Snes if is_pack(&file.name) => {
+            (&SATELLAVIEW, None, tessera_snes::PackHeader::parse(&file.data).map_or_else(String::new, |h| h.title))
+        }
+        SystemKind::Snes => {
+            let header = tessera_snes::Header::parse(&file.data);
+            // A copier's header is there or not by the file's length,
+            // whether or not the game's own is found.
+            if file.data.len() % 0x400 == tessera_snes::COPIER_HEADER {
+                hashed = &file.data[tessera_snes::COPIER_HEADER..];
+            }
+            (&SUPER_NINTENDO, None, header.map_or_else(String::new, |h| h.title))
         }
     };
     Ok(Identity {
@@ -495,7 +532,7 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ SystemKind::Nes) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -566,6 +603,22 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         SystemKind::Gba => {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(tessera_gba::Gba::new(file.data.clone())), title)
+        }
+        // A download starts as the BS-X cartridge would start it, with
+        // no town before it, once that cartridge's file is found.
+        SystemKind::Snes if is_pack(&file.name) => {
+            let cart = tessera_snes::Cart::for_pack(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            let title = cart.header.title.clone();
+            (Box::new(tessera_snes::Snes::new(cart)), title)
+        }
+        SystemKind::Snes => {
+            let cart = tessera_snes::Cart::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            // Most of the cartridges with a chip of their own come later.
+            if !cart.playable() {
+                return Err(LoadError::NotPlayableYet { system: "Super Nintendo special-chip" });
+            }
+            let title = cart.header.title.trim().to_string();
+            (Box::new(tessera_snes::Snes::new(cart)), title)
         }
     };
     let title = if title.is_empty() { file_title(&file.name) } else { title };
@@ -689,6 +742,101 @@ mod tests {
     }
 
     /// Game Boy Advance games are known by their header, and start.
+    /// Super Nintendo games are known by their header, hashed without a
+    /// copier's; one with a chip of its own says plainly that it can't be
+    /// played yet.
+    #[test]
+    fn a_satellaview_download_is_its_own_system() {
+        let mut pack = vec![0u8; 0x10_0000];
+        pack[0x7FC0..0x7FC7].copy_from_slice(b"BS TEST");
+        pack[0x7FD6..0x7FDB].copy_from_slice(&[0x90, 0x60, 0x20, 0x30, 0x33]);
+        let sum = tessera_snes::pack::checksum(&pack, 0x7FB0, 0);
+        pack[0x7FDC..0x7FDE].copy_from_slice(&(sum ^ 0xFFFF).to_le_bytes());
+        pack[0x7FDE..0x7FE0].copy_from_slice(&sum.to_le_bytes());
+        let id = identify("Test (Japan).bs", pack.clone()).unwrap();
+        assert_eq!((id.kind, id.system.id, id.header_title.as_str()), (SystemKind::Snes, "satellaview", "BS TEST"));
+        assert_eq!(GameSystem::by_folder("satellaview").map(|s| s.name), Some("Satellaview"));
+        // The same bytes named as a cartridge are the Super Nintendo's.
+        assert_eq!(identify("Test (Japan).sfc", pack.clone()).unwrap().system.id, "snes");
+        // It waits for the BS-X cartridge's file, whose program it may
+        // call.
+        let game = load("Test (Japan).bs", pack).unwrap();
+        assert_eq!((game.title.as_str(), game.system.missing_firmware()), ("BS TEST", Some("BS-X.bin")));
+        let mut system = game.system;
+        // Another cartridge's file isn't it.
+        let mut bios = vec![0u8; 0x10_0000];
+        bios[0x7FC0..0x7FD0].copy_from_slice(b"Satellaview BS-X");
+        bios[0x7FD5..0x7FDB].copy_from_slice(&[0x30, 0xE5, 0x0A, 0x05, 0x00, 0x33]);
+        bios[0x7FFC..0x7FFE].copy_from_slice(&[0x00, 0x80]);
+        bios[0] = 0x78;
+        assert!(system.load_bios("BS-X.bin", &bios).is_err());
+        bios[0x7FB2..0x7FB6].copy_from_slice(b"ZBSJ");
+        system.load_bios("BS-X.bin", &bios).unwrap();
+        assert_eq!(system.missing_firmware(), None);
+        // The cartridge's save memory is kept, and the pack's only once
+        // something is written to it.
+        assert_eq!(system.battery_save().map(|save| save.len()), Some(0x8000));
+    }
+
+    #[test]
+    fn a_cartridge_with_a_slot_takes_a_memory_pack() {
+        let mut rom = vec![0u8; 0x10_0000];
+        rom[0x7FC0..0x7FD5].copy_from_slice(b"SLOT TEST            ");
+        rom[0x7FB2..0x7FB6].copy_from_slice(b"ZSTJ");
+        rom[0x7FD5..0x7FDB].copy_from_slice(&[0x20, 0x02, 0x0A, 0x05, 0x00, 0x33]);
+        rom[0x7FFC..0x7FFE].copy_from_slice(&[0x00, 0x80]);
+        rom[0] = 0x78;
+        let mut game = load("Slot Test (Japan).sfc", rom.clone()).unwrap();
+        assert_eq!(game.system.slot(), Some("Memory pack"));
+        assert!(game.system.diagnostics()[0].ends_with("an empty slot)"), "{}", game.system.diagnostics()[0]);
+        // A pack is so many blocks of 128 KiB, and nothing else goes in.
+        assert!(fill_slot(game.system.as_mut(), "Data (Japan).bs", vec![0xFF; 0x1_0000]).is_err());
+        fill_slot(game.system.as_mut(), "Data (Japan).bs", vec![0xFF; 0x2_0000]).unwrap();
+        assert!(game.system.diagnostics()[0].ends_with("a memory pack in its slot)"));
+        game.system.set_slot(None).unwrap();
+        assert!(game.system.diagnostics()[0].ends_with("an empty slot)"));
+        // A plain cartridge has no slot, and a download's own cartridge
+        // doesn't offer its.
+        rom[0x7FB2..0x7FB6].copy_from_slice(b"ASTJ");
+        let mut plain = load("Plain (Japan).sfc", rom).unwrap();
+        assert!(plain.system.slot().is_none() && plain.system.set_slot(None).is_err());
+    }
+
+    #[test]
+    fn a_snes_game_is_known_and_starts() {
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x7FC0..0x7FD5].copy_from_slice(b"SUPER MARIOWORLD     ");
+        rom[0x7FD5] = 0x20;
+        rom[0x7FFC..0x7FFE].copy_from_slice(&[0x00, 0x80]);
+        rom[0] = 0x78;
+        let id = identify("Super Mario World (USA).sfc", rom.clone()).unwrap();
+        assert_eq!((id.kind, id.system.id, id.header_title.as_str()), (SystemKind::Snes, "snes", "SUPER MARIOWORLD"));
+        let mut copied = vec![0u8; 512];
+        copied.extend(&rom);
+        let with = identify("Super Mario World (USA).smc", copied).unwrap();
+        assert_eq!((with.crc32, with.header_title), (Some(crc32fast::hash(&rom)), id.header_title));
+        assert_eq!(GameSystem::by_folder("Super Nintendo").map(|s| s.id), Some("snes"));
+        assert_eq!(GameSystem::by_folder("sfc").map(|s| s.id), Some("snes"));
+        assert_eq!(SystemKind::from_file_name("game.SWC"), Some(SystemKind::Snes));
+        let mut loaded = load("game.sfc", rom.clone()).unwrap();
+        loaded.system.run_frame(&Default::default());
+        assert_eq!((loaded.title.as_str(), loaded.system.framebuffer().width), ("SUPER MARIOWORLD", 256));
+        // An SA-1 starts too, and an S-DD1; a Super Game Boy doesn't.
+        rom[0x7FD6] = 0x35;
+        assert!(load("game.sfc", rom.clone()).is_ok());
+        rom[0x7FD6] = 0x45;
+        assert!(load("game.sfc", rom.clone()).is_ok());
+        // A DSP starts once it has its chip's file, and says which.
+        rom[0x7FD6] = 0x03;
+        let mut dsp = load("game.sfc", rom.clone()).unwrap().system;
+        assert!(dsp.missing_firmware().is_some_and(|m| m.contains("dsp1b.rom")));
+        dsp.load_bios("dsp1b.rom", &[0; 0x2000]).unwrap();
+        assert_eq!(dsp.missing_firmware(), None);
+        rom[0x7FD6] = 0xE3;
+        let Err(e) = load("game.sfc", rom) else { panic!("its chip isn't there yet") };
+        assert_eq!(e.to_string(), "Super Nintendo special-chip games can't be played yet");
+    }
+
     #[test]
     fn a_gba_game_is_known_and_starts() {
         let mut rom = vec![0u8; 0x200];

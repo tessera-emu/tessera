@@ -65,7 +65,8 @@ echo "== cargo ndk ($profile)"
 
 echo "== package"
 rm -rf "$out" && mkdir -p "$out"
-so=$repo/target/aarch64-linux-android/$profile/$lib
+# Where cargo put it: its own folder, if it was given one.
+so=${CARGO_TARGET_DIR:-$repo/target}/aarch64-linux-android/$profile/$lib
 # 16 KB pages (Android 15+): every LOAD segment aligned to 0x4000 or more.
 aligns=$("$llvm/bin/llvm-readelf" -lW "$so" | awk '$1 == "LOAD" { print $NF }')
 [ -n "$aligns" ] || { echo "llvm-readelf found no LOAD segments in $so" >&2; exit 1; }

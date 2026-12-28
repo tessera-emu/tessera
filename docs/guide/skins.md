@@ -90,7 +90,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `settings-rows` | `[SettingRow]` | no | The page's rows: settings, each with its value as the user reads it ("On", "Integer", "64 ms"), or bindings ("Z · Pad South") on the Controls and Hotkeys pages. Up and Down pick one. Left and Right (or A) change a setting a step, wrapping round a list of choices; A on a binding waits for the new key or button (the row's value says "Press…" meanwhile), and X puts it back to its default. Show the rows in a list that scrolls to keep `settings-item` in view: pages can be longer than a handheld's screen. |
 | `settings-item` | `int` | no | Index of the selected row. |
 | `settings-help` | `string` | no | A sentence on what the selected setting does. |
-| `settings-preview` | `bool` | no | The selected setting changes how the game looks (a shader or one of its parameters) and a game is being played: show the game (`frame`), with just the selected row and its help over it, so the change can be seen as it's made. |
+| `settings-preview` | `bool` | no | The selected setting changes how the game looks (a shader or one of its parameters): show the game being played, or else the last picture of one of the system's games, or of any game (`frame`), with just the selected row and its help over it, so the change can be seen as it's made. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
 rejects a value with fields the skin's struct lacks, so adding a field
@@ -171,7 +171,7 @@ draw the value: `"toggle"` (On / Off), `"choice"` (two or three choices, in
 Controls heading), `"pad"` (a card on the Button names page: `choices[0]` is the
 `Theme.glyphs` it shows, `choices[1]` is `"on"` for the one chosen, `label`
 names it and `value` says what tells it apart; Left, Right, Up and Down move
-through the cards four to a row) or `""` (a value to open or act
+through the cards four to a row, or two to a row in a skin with `places`) or `""` (a value to open or act
 on). A chip is a key
 (`pad` false) or a controller button (`pad` true); `sep` marks the words
 between chips: "+" in a combo, "or" between a hotkey's alternatives, and
@@ -214,6 +214,17 @@ to slot 2"), `pause` for "Paused", or empty.
 | `nav-icon` | `int` | no | While `nav-row` is 2, the icon at the end of the bar the caret is on: `1` search, `2` settings, `3` the player (with more than one), or `0` for the bar's tab. Right from All games goes to them, Left comes back, and A opens one. A skin without `nav-icon` keeps the caret on the tabs. |
 | `nav-bar` | `[string]` | no | Read, in a skin whose `home` is the library: the buttons in the row over its games, left to right, for a controller to reach: `"search"`, `"view"` (Grid or List), `"open-file"`, `"settings"`. Up from the top games goes there, and A opens one; `nav-row` is 2 and `nav-icon` the button, from 1. Without it, the caret has nothing to go to. |
 | `nav-side` | `bool` | no | Read, with `nav-bar`: the filters (`systems`) are a column left of the games with Settings under them, not a row between the games and the buttons. Left from the first column goes there; `nav-row` is 1, and `nav-icon` 1 on Settings. LB and RB step the filters from anywhere. |
+| `places` | `bool` | no | Read: the skin has four places instead of the bar of Home, Systems and All games: Home (`screen` 6), Library (0), Search (5) and Settings (3), then who's playing. In a rail at the left, or a bar at the bottom of an upright window. The rows below are for these skins. `nav-row` is 2 while the caret is on the places, with `nav-icon` the place, from 0; `nav-row` 1 is the library's systems (`nav-icon` 1 the kind of game, 2 the view, 3 Open file) or the settings' pages. |
+| `place-clicked(int)` | callback | no | A place was tapped: `0` Home, `1` Library, `2` Search, `3` Settings, `4` who's playing. |
+| `caret` | `bool` | no | Show what's selected: false after a tap, true again after a button or key. |
+| `home-row`, `home-item` | `int` | no | Home's caret: row `0` the last game's buttons (item 0 plays it, 1 is its options), `1` the games before it (`tv-games` from the second), `2` the systems (`system-cards`). |
+| `home-resumes` | `bool` | no | The last game goes on where it was left, so its button can say Resume. |
+| `library-kind`, `kind-clicked` | `string`, callback | no | The kind of game the library shows ("All kinds", "Hacks"), "" when there's only one; the callback asks for the next. |
+| `options`, `options-item`, `options-game` | `[MenuEntry]`, `int`, `Game` | no | A game's options, over the screen: what they are, the one in focus, and the game. Closed while `options` is empty. |
+| `options-clicked(int)`, `game-options-clicked(int)` | callback | no | One of them was tapped, or -1 to close; a game's "…" was tapped, an index into the games on the screen. |
+| `menu-more` | `bool` | no | The pause menu shows what's under More. |
+| `settings-over-game` | `bool` | no | The settings were opened from the pause menu. |
+| `search-columns`, `system-columns`, `slot-columns` | `int` | no | Read: how many search results, systems on Home and save slots fit side by side, so the D-pad moves as they're drawn. |
 | `players` | `[Player]` | no | Who plays on this device: `struct Player { name: string, detail: string, color: int, picture: int }` (exactly these fields), with `detail` "Played yesterday" and the color and picture as `PlayerPicture` in design.slint numbers them. A skin without `players` is never asked who's playing. |
 | `player-item` | `int` | no | The picker (`screen` 8): the player in focus, or one past the last for Add a player. Left and Right move, A plays as them, X edits, B carries on as whoever played last. Tessera opens on it with more than one player, unless Settings › Players turns that off; Select on Home and the systems goes to it. |
 | `player-current` | `int` | no | Who's playing, to show in the bar of Home, Systems and All games; -1 with one player. |
@@ -221,6 +232,7 @@ to slot 2"), `pause` for "Paused", or empty.
 | `edit-player` | `Player` | no | The edit screen (`screen` 9): the player as they'd be, with a line about them in `detail`. |
 | `edit-new`, `edit-can-remove` | `bool` | no | It's a new player; the player can be removed (the first can't). |
 | `edit-item` | `int` | no | The control in focus there: 0 the name, 1-8 the colors, 9-18 the pictures in two rows of five. |
+| `edit-typing` | `bool` | no | The name is being typed, on the edit screen: draw a field with `search` in it, and the on-screen keys unless `system-keyboard`, as on the typing screen. Without this property the name is typed on that screen (`screen` 7). |
 | `remove-player` | `int` | no | The remove dialog, over the settings or the edit screen: who it asks about, or -1 for no dialog. |
 | `remove-item` | `int` | no | The dialog's button in focus: 0 Keep, 1 Remove. |
 | `remove-facts` | `[StatLine]` | no | What goes with the player. |
@@ -298,14 +310,10 @@ only says which of the two to show; the skin gets it as `theme` and picks
 its colors. A skin that ships its own `tokens.slint` (below) sets its own
 palette for both; one that doesn't uses Tessera's.
 
-Tessera has two built-in skins, chosen under General › Skin: **Default**,
-which opens on the systems (`crates/app/skins/default.slint`), and
-**Library**, which opens on every game with a sidebar. Library is the
-default skin with one part changed: `crates/app/skins/library.slint` holds
-its own components, the library screen it draws (the default skin's steps
-aside with `own-library: false`), and `// override` lines for the
-properties it sets differently (`home`, `columns`); Tessera puts the two
-together when it loads it.
+Tessera has one built-in skin, **Default**. The two it had before 0.4,
+Midnight Mosaic and Midnight Mosaic Library, are in
+[tessera-emu/skins](https://github.com/tessera-emu/skins): copy a folder from
+there into your skins folder.
 
 ## Design tokens and fonts
 
@@ -326,8 +334,8 @@ Two more files work the same way:
   draws one of the design's icons: `chevron-left`, `chevron-right`,
   `chevron-down`, `check`, `plus`, `search`, `sliders`, `gear`, `grid`,
   `list`, `play`, `floppy`, `load`, `settings`, `expand`, `reset`, `pencil`, `trash`, `bolt`, `record`, `link`, `pad`, `exit`,
-  `star`, `pause`, `fast-forward`, `rewind`, `up`, `down`, `left` and
-  `right`;
+  `star`, `pause`, `fast-forward`, `rewind`, `up`, `down`, `left`, `right`,
+  `home`, `folder`, `close`, `copy`, `more` and `play-solid`;
 - `design.slint`: shared components: `Hint` (a button glyph and its label),
   `HintBar`, `StatusPill` (a toast or status, with an optional icon) and
   `Placeholder` (a system-hue picture with a code or monogram on it, or a
@@ -422,6 +430,7 @@ contract, the structs, the shared files (`tokens.slint`, `icons.slint`,
 | Tessera | For skins |
 |---|---|
 | 0.1 | The first. Contract v3 |
+| 0.4 | Added `places` and what goes with it (`place-clicked`, `caret`, `home-row`, `home-item`, `home-resumes`, `library-kind`, `kind-clicked`, `options` and its callbacks, `edit-typing`, `menu-more`, `settings-over-game`, `search-columns`, `system-columns`, `slot-columns`), `Theme.on-focus` and `Theme.panel`, and the icons `home`, `folder`, `close`, `copy`, `more` and `play-solid`. The built-in skin's look changed, and with it the shared files' colors and sizes |
 
 - **Adding** something skins can do without breaks nothing. A skin that uses
   it needs that Tessera or later.

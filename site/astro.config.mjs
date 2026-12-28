@@ -14,7 +14,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Tessera',
-			description: 'One app for the games of many consoles: Game Boy, Game Boy Color and PlayStation, on Windows, macOS, Linux and Android.',
+			description: 'One app for the games of many consoles: Game Boy, Game Boy Advance, NES, Super Nintendo and PlayStation, on Windows, macOS, Linux and Android.',
 			logo: { src: '../assets/icons/tessera.svg', alt: '' },
 			favicon: '/favicon.svg',
 			customCss: ['./src/styles/tessera.css'],
@@ -59,9 +59,27 @@ export default defineConfig({
 								{ label: 'Options and details', slug: 'nes/details' },
 							],
 						},
+						{
+							label: 'Game Boy Advance',
+							items: [
+								{ label: 'Overview', slug: 'game-boy-advance' },
+								{ label: 'Games checked', slug: 'game-boy-advance/games' },
+								{ label: 'Accuracy tests', slug: 'game-boy-advance/tests' },
+								{ label: 'Options and details', slug: 'game-boy-advance/details' },
+							],
+						},
+						{
+							label: 'Super Nintendo',
+							items: [
+								{ label: 'Overview', slug: 'super-nintendo' },
+								{ label: 'Games checked', slug: 'super-nintendo/games' },
+								{ label: 'Accuracy tests', slug: 'super-nintendo/tests' },
+								{ label: 'Options and details', slug: 'super-nintendo/details' },
+							],
+						},
 					],
 				},
-				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'files', 'skins', 'troubleshooting'] },
+				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'files', 'skins', 'requirements', 'troubleshooting'] },
 				{
 					label: 'Project',
 					items: [

@@ -61,23 +61,19 @@ const LIBRARY: i32 = 0;
 const PLAYING: i32 = 1;
 const PAUSED: i32 = 2;
 const SETTINGS: i32 = 3;
-const SYSTEMS: i32 = 4;
 const HOME: i32 = 6;
 
 const SCRIPT: &[Step] = &[
     Step::Scan,
     // A first run opens on all the games (the library was empty): B goes
-    // back to Home, and RB steps along the top bar to the systems.
+    // to Home, its caret on the systems with no game played yet.
     Step::Wait(ms(500)),
     Step::TapUnless(HOME, "Pad:East"),
     Step::Screen(HOME, "Home"),
-    Step::Wait(ms(500)),
-    Step::Tap("Pad:RightShoulder"),
-    Step::Screen(SYSTEMS, "the systems"),
     Step::WarmUp(ms(3000)),
-    Step::Measure { name: "systems, still", time: ms(2000), press: Press::Nothing },
+    Step::Measure { name: "home, still", time: ms(2000), press: Press::Nothing },
     Step::Measure {
-        name: "systems, moving",
+        name: "home, moving",
         time: ms(3000),
         press: Press::Taps(&["Pad:DPadRight", "Pad:DPadLeft"], ms(400)),
     },
@@ -85,7 +81,7 @@ const SCRIPT: &[Step] = &[
     Step::Screen(LIBRARY, "the library"),
     Step::Wait(ms(1000)),
     Step::Measure { name: "library, scrolling", time: ms(6000), press: Press::Hold("Pad:DPadDown") },
-    // The triggers jump by letter (the bumpers step along the top bar).
+    // The triggers jump by letter (the bumpers step through the systems).
     Step::Measure {
         name: "library, letters",
         time: ms(3000),
@@ -115,7 +111,7 @@ const SCRIPT: &[Step] = &[
         press: Press::Taps(&["Pad:DPadDown", "Pad:DPadUp"], ms(300)),
     },
     // Back to the game and pause again, so the caret is on Resume; Up wraps
-    // to the last item, Quit to library. LB then steps to Home, which now
+    // to the last item, Quit to library. B then goes to Home, which now
     // shows the game just played.
     Step::Tap("Pad:Guide"),
     Step::Screen(PLAYING, "the game again"),
@@ -128,10 +124,10 @@ const SCRIPT: &[Step] = &[
     Step::Tap("Pad:South"),
     Step::Screen(LIBRARY, "the library"),
     Step::Wait(ms(500)),
-    Step::Tap("Pad:LeftShoulder"),
+    Step::Tap("Pad:East"),
     Step::Screen(HOME, "Home"),
     Step::Wait(ms(1000)),
-    Step::Measure { name: "home", time: ms(3000), press: Press::Nothing },
+    Step::Measure { name: "home, a game played", time: ms(3000), press: Press::Nothing },
 ];
 
 /// One phase's samples.
@@ -653,8 +649,7 @@ mod tests {
                 taps.push(c.clone());
                 screen = match (screen, c.as_str()) {
                     (LIBRARY, "Pad:East") => HOME,
-                    (HOME, "Pad:RightShoulder") => SYSTEMS,
-                    (SYSTEMS, "Pad:South") => LIBRARY,
+                    (HOME, "Pad:South") => LIBRARY,
                     (LIBRARY, "Pad:Start") => SETTINGS,
                     (SETTINGS, "Pad:East") => LIBRARY,
                     (LIBRARY, "Pad:South") => PLAYING,
@@ -669,7 +664,6 @@ mod tests {
                         PAUSED
                     }
                     (PAUSED, "Pad:South") if menu_item == 3 => LIBRARY,
-                    (LIBRARY, "Pad:LeftShoulder") => HOME,
                     (s, _) => s,
                 };
             }
@@ -678,7 +672,6 @@ mod tests {
             taps,
             [
                 "Pad:East",
-                "Pad:RightShoulder",
                 "Pad:South",
                 "Pad:Start",
                 "Pad:East",
@@ -688,14 +681,14 @@ mod tests {
                 "Pad:Guide",
                 "Pad:DPadUp",
                 "Pad:South",
-                "Pad:LeftShoulder"
+                "Pad:East"
             ]
         );
         assert!(b.failed.is_none(), "{:?}", b.failed);
         let report = b.report();
         assert_eq!(report.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| Phase")).count(), 8);
         assert!(report.contains("| playing |"), "{report}");
-        assert!(report.contains("| home |"), "{report}");
+        assert!(report.contains("| home, a game played |"), "{report}");
     }
 
     #[test]

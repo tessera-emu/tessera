@@ -409,6 +409,40 @@ impl Config {
         self.systems.get(system_id)
     }
 
+    /// The file to put in the slot of a game's cartridge, by its name in
+    /// the library: `[games."RPG Tsukuru 2 (Japan)"] memory_pack = "..."`.
+    pub fn slot_file(&self, game: &str) -> Option<&str> {
+        self.games.get(game)?.get(SLOT).map(String::as_str).filter(|name| !name.is_empty())
+    }
+
+    /// Put the next of `files` in the slot of a game's cartridge, or the
+    /// one before; past either end the slot is empty.
+    pub fn step_slot_file(&mut self, game: &str, files: &[String], forward: bool) {
+        let now = self.slot_file(game).and_then(|name| files.iter().position(|f| f == name));
+        let next = match (now, forward) {
+            (None, true) => files.first(),
+            (None, false) => files.last(),
+            (Some(i), true) => files.get(i + 1),
+            (Some(i), false) => i.checked_sub(1).and_then(|i| files.get(i)),
+        };
+        match next {
+            Some(name) => {
+                self.games.entry(game.to_string()).or_default().insert(SLOT.to_string(), name.clone());
+            }
+            None => self.empty_slot(game),
+        }
+    }
+
+    /// Take out what is in the slot of a game's cartridge.
+    pub fn empty_slot(&mut self, game: &str) {
+        if let Some(own) = self.games.get_mut(game) {
+            own.remove(SLOT);
+            if own.is_empty() {
+                self.games.remove(game);
+            }
+        }
+    }
+
     /// The settings a game plays with: its own over its system's.
     pub fn game_settings(&self, system_id: &str, game: &str) -> BTreeMap<String, String> {
         let mut all = self.systems.get(system_id).cloned().unwrap_or_default();
@@ -457,9 +491,33 @@ impl Config {
     }
 }
 
+/// The key of what goes in the slot of a game's cartridge, among the
+/// game's own settings.
+pub const SLOT: &str = "memory_pack";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slots_file_steps_through_the_files_and_out() {
+        let mut c = Config::default();
+        let files = ["A.bs".to_string(), "B.bs".to_string()];
+        assert_eq!(c.slot_file("Game"), None);
+        c.step_slot_file("Game", &files, true);
+        assert_eq!(c.slot_file("Game"), Some("A.bs"));
+        c.step_slot_file("Game", &files, true);
+        assert_eq!(c.slot_file("Game"), Some("B.bs"));
+        c.step_slot_file("Game", &files, true);
+        assert!(c.slot_file("Game").is_none() && c.games.is_empty(), "empty past the last");
+        c.step_slot_file("Game", &files, false);
+        assert_eq!(c.slot_file("Game"), Some("B.bs"));
+        // A file that has gone from the library steps as an empty slot.
+        c.step_slot_file("Game", &files[..1], true);
+        assert_eq!(c.slot_file("Game"), Some("A.bs"));
+        c.empty_slot("Game");
+        assert!(c.games.is_empty());
+    }
 
     #[test]
     fn empty_file_gives_defaults() {

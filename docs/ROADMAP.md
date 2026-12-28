@@ -197,6 +197,7 @@ Visual identity, built from the design hand-off ([docs/design/HANDOFF.md](design
 - [x] Search: results while typing, an on-screen keyboard for controllers, a physical keyboard types straight in; LB / RB or the scope button pick the system
 - [x] New General settings: "Theme" (Dark, Light, System). "Start in" became the skin: Default opens on the systems, Library on every game (2026-12-10, docs/design/3.6-checklist.md); the empty library, error notices and window title restyled too
 - [x] Scale every screen to the window: Tessera sets the scale factor that fits the design's 1280 × 720 to the window or screen, on desktop and Android alike (down to 0.75 for a smaller window; a small 4:3 screen keeps 1 and the compact sizes), so every screen looks the same at any size (2026-12-14)
+- [x] The interface again, simpler: Home, Library, Search and Settings always in reach (a rail, or a bar at the bottom of an upright screen), one look for every device, charcoal or light with orange only for the caret and the main button; a menu of options for each game; the look before it is a skin in the skins repository (2026-12-28)
 - [x] The Android touch controls restyled: the pressed control lights orange
 - [x] Where Open file goes on handhelds and TV: nowhere, since a controller can't use the system's file dialog, and the library starts games there (decided 2026-12-12; Borderless window stays hidden there too). The 4:3 layouts and the TV home are built; the rest of TV goes with 3.7
 - [x] Button hints name the controller in use: Xbox, PlayStation or Nintendo names by the connected pad, keyboard keys after the keyboard (decided 2026-12-10)
@@ -531,7 +532,7 @@ The groundwork, needed whichever system comes first (2026-12-16):
    - [x] The Famicom Disk System: `.fds` and `.qd` disks, sides that turn themselves, the sound channel with its filter; all 198 disks in the library start (2026-12-23), and it plays and sounds right in the app on Windows and a handheld (2026-12-24). Not compared with a console's sound
    - [ ] A sweep of the library, on desktop and the Retroid (2026-12-23: all 1,391 games run 1,500 frames without the app, with save states replaying and sound measured, and a sample plays in the app on both; sound still to be heard by ear)
 3. **Game Boy Advance** (ARM7): first ARM front end; shares the GB audio and LCD ideas: [the plan](systems/gba/plan.md), [the player's page](guide/game-boy-advance.md). Playable (2026-12-25), with the handheld's BIOS or without
-4. **SNES**, then **Genesis** (65C816, 68000 + Z80)
+4. **SNES**, then **Genesis** (65C816, 68000 + Z80): [the SNES plan](systems/snes/plan.md) (2026-12-25), [the player's page](guide/super-nintendo.md). The SNES is playable (2026-12-27), with every chip a cartridge was sold with
 5. The rest of the systems RetroArch plays, listed in [Which systems Tessera plays](guide/roadmap.md), in that page's order (goal set 2026-12-23), and onward toward Gen 6 and Gen 7. The 360 and PS3 render with raw Vulkan on the shared device, shown in Slint without copies (proven in the spikes). The Adreno 650 lacks `VK_EXT_fragment_shader_interlock`, which accurate 360 EDRAM emulation leans on, so Android needs a fallback path or newer GPUs
 
 The **DS** and **3DS** wait for the multiple screens (above).
