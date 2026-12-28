@@ -259,8 +259,18 @@ pub fn home_input(
     if fresh("Key:O") {
         st.want_file = true;
     }
-    st.library_events.clear();
-    if fresh("Key:/") {
+    let search = fresh("Key:/");
+    // With no games, Home has the library's buttons to add some.
+    for ev in std::mem::take(&mut st.library_events) {
+        match ev {
+            LibraryEvent::AddFolder if can_add_game_folder(st) => {
+                change_folder_row(st, ui, FolderRow::AddGames);
+            }
+            LibraryEvent::OpenFile => st.want_file = true,
+            _ => {}
+        }
+    }
+    if search {
         return go(st, ui, SEARCH);
     }
     if players::switch_asked(st, ui, select) {

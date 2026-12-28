@@ -1586,6 +1586,7 @@ export component App inherits Window {
             open-file => { root.open-file-clicked(); }
         }
         Hints {
+            if tv-games.length == 0 && system-cards.length == 0 && nav-row == 0 && can-add-folders : Hint { button: "A"; label: "Add games"; }
             if tv-games.length > 0 || system-cards.length > 0 || nav-row == 2 : Hint { button: "A"; label: nav-row == 2 || home-row == 2 || (home-row == 0 && home-item == 1) ? "Open" : home-row == 0 && home-resumes ? "Resume" : "Play"; }
             if nav-row == 0 && home-row < 2 && tv-games.length > 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
             if nav-row == 0 && home-row < 2 && tv-games.length > 0 : Hint { button: "X"; key: "Space"; label: "Favorite"; }
@@ -1678,7 +1679,8 @@ export component App inherits Window {
             if nav-row == 0 && games.length > 0 : Hint { button: "A"; label: "Play"; }
             if nav-row == 0 && games.length > 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
             if nav-row != 0 : Hint { button: "A"; label: "Open"; }
-            Hint { button: "LB / RB"; label: "System"; }
+            if nav-row == 0 && games.length == 0 && can-add-folders && library-status != "No games match." : Hint { button: "A"; label: "Add games"; }
+            if systems.length > 1 : Hint { button: "LB / RB"; label: "System"; }
             if games-in-color : HorizontalLayout {
                 spacing: 8 * S.p;
                 VerticalLayout { alignment: center; ColorMark { } }
