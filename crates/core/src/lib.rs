@@ -242,6 +242,21 @@ pub trait System {
         None
     }
 
+    // ----- a slot in the cartridge ------------------------------------------
+
+    /// What goes in the slot the game's cartridge has for another, said
+    /// for its player ("Memory pack"); `None` for a cartridge with no
+    /// slot.
+    fn slot(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Put a file in that slot, or take out what is there, with the
+    /// power off: the game starts again.
+    fn set_slot(&mut self, _file: Option<&[u8]>) -> Result<(), String> {
+        Err("this game's cartridge has no slot".into())
+    }
+
     // ----- feedback -----------------------------------------------------------
 
     /// How many new pictures the game has shown so far, for a system whose

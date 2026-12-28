@@ -98,9 +98,20 @@ pub static SUPER_NINTENDO: GameSystem = GameSystem {
     folders: &["snes", "sfc", "supernintendo", "superfamicom", "nintendosupernintendo", "nintendosnes", "nintendosuperfamicom", "supernintendoentertainmentsystem", "nintendosupernintendoentertainmentsystem"],
 };
 
+/// The Super Famicom's satellite receiver: the Super Nintendo core plays
+/// what was kept of its downloads.
+pub static SATELLAVIEW: GameSystem = GameSystem {
+    id: "satellaview",
+    name: "Satellaview",
+    code: "BS-X",
+    maker: "Nintendo",
+    kind: SystemKind::Snes,
+    folders: &["satellaview", "bsx", "nintendosatellaview"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 7] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO];
+pub static SYSTEMS: [&GameSystem; 8] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {

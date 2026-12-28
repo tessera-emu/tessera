@@ -97,7 +97,9 @@ New-Item -ItemType Directory -Force $out | Out-Null
 # Android 15+ devices may use 16 KB memory pages; a library whose segments
 # are aligned for 4 KB pages won't load there. NDK r28+ links for 16 KB by
 # default; check, so an older NDK can't slip through.
-$so = "$repo\target\aarch64-linux-android\$profile\$lib"
+# Where cargo put it: its own folder, if it was given one.
+$built = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$repo\target" }
+$so = "$built\aarch64-linux-android\$profile\$lib"
 $readelf = "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-readelf.exe"
 $loads = & $readelf -lW $so | Select-String '^\s*LOAD\s'
 if (-not $loads) { throw "llvm-readelf found no LOAD segments in $so" }

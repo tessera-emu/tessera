@@ -1352,7 +1352,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
-    "ps4", "psp", "psvita", "pv1000", "samcoupe", "satellaview", "saturn", "scummvm",
+    "ps4", "psp", "psvita", "pv1000", "samcoupe", "saturn", "scummvm",
     "scv", "sega32x", "segacd", "sg1000", "solarus", "spectravideo", "stv",
     "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
     "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",

@@ -20,10 +20,25 @@ betas before 0.1.0 are on the
   stick. These haven't been played by hand yet: expect problems.
 - **Super Nintendo:** settings for the region and for cropping the
   picture of the few games that draw 239 lines.
+- **Satellaview:** the Super Famicom add-on's downloads (`.bs`) play, as a
+  system of their own in the library. They need the BS-X cartridge's file
+  (`BS-X.bin`) in the BIOS folder. The satellite tells the time and
+  nothing else: the games that waited for its voice and music play
+  without them, and the ones that follow its clock find it at six in the
+  evening each time they start, or *BS Zelda no Densetsu* just before
+  Link can move. A Broadcast clock setting starts it at another time.
+- **Super Nintendo:** a Memory pack setting for the cartridges with a slot
+  for a Satellaview memory pack, such as *RPG Tsukuru 2* and *Sound Novel
+  Tsukuru*.
 - **Saves:** Super Nintendo saves move to and from RetroArch's bsnes,
   Snes9x and Mesen-S cores (checked against bsnes).
 - **Guide:** what Tessera needs to run: the oldest operating systems, and
   the hardware each system asks for.
+
+### Fixed
+
+- **macOS:** quitting with ⌘Q, from the menu or from the Dock saves where
+  you are in the game, as closing the window does.
 
 ## [0.3.0] - 2026-12-25
 

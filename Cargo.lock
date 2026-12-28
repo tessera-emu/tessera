@@ -5732,6 +5732,7 @@ dependencies = [
 name = "tessera-snes"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "tessera-core",
  "tessera-cpu",
 ]

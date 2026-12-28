@@ -9,26 +9,31 @@ use tessera_core::{BiosFile, Button, CheatFormat, Framebuffer, InputState, Memor
 use tessera_cpu::wdc65816::Cpu;
 
 mod apu;
+pub mod bsmemory;
 mod bus;
 mod cart;
 pub mod cheats;
 mod dsp;
 mod header;
+pub mod pack;
 pub mod ports;
 mod ppu;
 pub mod retroarch;
 pub mod cx4;
 pub mod necdsp;
+pub mod mcc;
 pub mod obc1;
 pub mod rtc;
 pub mod sdd1;
 pub mod sa1;
+pub mod satellaview;
 pub mod spc7110;
 pub mod st018;
 pub mod superfx;
 pub use bus::Bus;
 pub use cart::{Cart, NotAGame};
 pub use header::{COPIER_HEADER, Chip, Header, Map, checksum};
+pub use pack::PackHeader;
 use ports::{Held, Plugged};
 
 /// The master clock of a 60 Hz console, over a frame's: 262 lines of 1,364
@@ -52,6 +57,10 @@ const BUTTONS: &[(Button, &str)] = &[
     (Button::Select, "Select"),
     (Button::Start, "Start"),
 ];
+
+/// How long the BS-X cartridge's program is given before a download
+/// started by itself takes over: to its first picture.
+const SET_UP_FRAMES: u32 = 180;
 
 pub const INFO: SystemInfo = SystemInfo {
     id: "snes",
@@ -94,6 +103,10 @@ pub const BIOS: &[BiosFile] = &[
         "CX4 chip's table (Mega Man X2, Mega Man X3)",
         0xC00,
     ),
+    chip("BS-X.bin", &["Satellaview_BS-X.sfc", "BS-X BIOS.sfc"],
+        "BS-X cartridge (the Satellaview's town)",
+        0x10_0000,
+    ),
 ];
 
 const fn chip(file_name: &'static str, alt_names: &'static [&'static str], description: &'static str, size: usize) -> BiosFile {
@@ -128,10 +141,21 @@ pub const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Choice(&[("pads", "Two pads"), ("multitap", "Multitap, five players"), ("mouse", "Mouse"), ("super_scope", "Super Scope"), ("justifier", "Justifier")]),
         default: "pads",
     },
+    SettingDef {
+        key: "broadcast_clock",
+        label: "Broadcast clock",
+        description: "For Satellaview games: the time it is on the satellite when a game starts. Some follow that clock. BS Zelda was on from 18:00 to 19:00: Link can't move before 18:07, and play ends at about 18:57. Automatic starts BS Zelda at 18:06:30 and other games at 18:00. A change counts the next time a game starts anew; a save state keeps its own time.",
+        kind: SettingKind::Choice(&[("auto", "Automatic"), ("1800", "18:00"), ("1810", "18:10"), ("1820", "18:20"), ("1830", "18:30"), ("1840", "18:40"), ("1850", "18:50"), ("here", "This device's time")]),
+        default: "auto",
+    },
 ];
 
-/// 4 added the controller ports.
-const STATE_VERSION: u16 = 4;
+/// 4 added the controller ports, 5 the Satellaview's streams.
+const STATE_VERSION: u16 = 5;
+
+/// Where in the console's memory the BS-X program keeps the broadcast's
+/// list of channels (`$7E:9BEC`).
+const CHANNEL_LIST: usize = 0x9BEC;
 
 /// The pad's buttons, in the order the console reads them: the first is
 /// the top bit.
@@ -162,10 +186,81 @@ enum Target {
 
 impl Snes {
     pub fn new(cart: Cart) -> Self {
+        let mut snes = Self::powered(cart);
+        if snes.bus.cart.starts_straight() {
+            snes.hand_over();
+        }
+        snes
+    }
+
+    /// Start a Satellaview download as the BS-X cartridge would, without
+    /// its town. That cartridge's program runs first, unseen, as far as
+    /// its first picture. Then the machine is made what that program
+    /// makes it on starting a download from its menu, which is the same
+    /// for every download and was read from the program doing it
+    /// (`crates/loader/examples/bsx_trace.rs`):
+    ///
+    /// - the board set for the download, and the download in the
+    ///   board's memory if it is one that is copied
+    /// - the save memory and the console's memory as the program has
+    ///   them: it leaves routines in the first that downloads call, and
+    ///   they use the second
+    /// - the sound chip waiting for a program, with the program's own
+    ///   still in its memory, which some downloads count on
+    /// - the processor at the download's start in the upper half of the
+    ///   banks, with the registers below
+    ///
+    /// The rest of the console is as the power leaves it. With the
+    /// picture and interrupt registers as they are at the program's
+    /// first picture, which isn't how it has them on starting a
+    /// download, some downloads run off into nothing.
+    fn hand_over(&mut self) {
+        for _ in 0..SET_UP_FRAMES {
+            self.run_frame_with(&[]);
+        }
+        self.bus.sync_apu();
+        let mut cart = self.bus.cart.clone();
+        if let Some(bsx) = &mut cart.bsx {
+            bsx.hand_over();
+        }
+        let mut old = std::mem::replace(self, Self::powered(cart));
+        self.bus.wram = std::mem::take(&mut old.bus.wram);
+        // The program reads the broadcast's list of channels as its
+        // town opens, which this start never gets to: so it is put
+        // where the program keeps it, for a download that asks where
+        // the time is.
+        let list = satellaview::channel_list();
+        self.bus.wram[CHANNEL_LIST..CHANNEL_LIST + list.len()].copy_from_slice(&list);
+        self.bus.apu = old.bus.apu;
+        self.bus.apu.reset();
+        // Nothing of those frames is heard.
+        self.bus.apu.drain_audio(&mut Vec::new());
+        use tessera_cpu::wdc65816::Bus as _;
+        let start = u16::from_le_bytes([self.bus.read(0x80_FFFC), self.bus.read(0x80_FFFD)]);
+        let cpu = &mut self.cpu;
+        (cpu.pbr, cpu.pc, cpu.dbr, cpu.d, cpu.s) = (0x80, start, 0x80, 0, 0x1E7C);
+        (cpu.a, cpu.x, cpu.y) = (0x5A80, 0xFFFF, 0);
+        // Native mode, an 8-bit accumulator and 16-bit index registers,
+        // interrupts held off.
+        (cpu.e, cpu.p) = (false, 0xA5);
+    }
+
+    fn powered(cart: Cart) -> Self {
         let mut snes = Self { cpu: Cpu::new(), bus: Bus::new(cart), frame: Framebuffer::new(256, 224), frames: 0, region: None, crop_overscan: false, ram_cheats: Vec::new(), pointed: None };
         snes.bus.reset_delay();
         snes.cpu.reset(&mut snes.bus);
         snes
+    }
+
+    /// Put a Satellaview memory pack in the cartridge's slot, or take
+    /// it out, and start the game again: whether the cartridge has a
+    /// slot.
+    pub fn set_pack(&mut self, file: Option<&[u8]>) -> bool {
+        let slot = self.bus.cart.set_pack(file);
+        if slot {
+            tessera_core::System::reset(self);
+        }
+        slot
     }
 
     pub fn header(&self) -> &Header {
@@ -278,6 +373,9 @@ impl System for Snes {
             self.cpu.step(&mut self.bus);
         }
         self.bus.frames_ready = self.bus.frames_ready.saturating_sub(1);
+        if let Some(bsx) = &mut self.bus.cart.bsx {
+            bsx.unit.frame();
+        }
         self.bus.sync_apu();
         // What the chip owes the save memory is written before anything
         // outside the frame reads it.
@@ -324,6 +422,11 @@ impl System for Snes {
         let version = r.section(*b"SNES")?;
         let cpu = Cpu::load_state(r)?;
         let frames = r.u64()?;
+        // A Satellaview state from before its streams is of a game that
+        // found no time and stopped asking: it would wait for ever.
+        if version < 5 && self.bus.cart.bsx.is_some() {
+            return Err(StateError::UnsupportedVersion { section: *b"SNES", version });
+        }
         self.bus.load_state(r, version >= 4)?;
         self.cpu = cpu;
         self.frames = frames;
@@ -355,11 +458,15 @@ impl System for Snes {
         let h = self.header();
         let [apu, dsp] = self.bus.apu.describe();
         vec![
-            format!("cartridge: {} ({}, {} KiB save{})", h.title.trim(), match h.map {
+            format!("cartridge: {} ({}, {} KiB save{}{})", h.title.trim(), match h.map {
                 Map::LoRom => "LoROM",
                 Map::HiRom => "HiROM",
                 Map::ExHiRom => "ExHiROM",
-            }, h.ram / 1024, if h.battery { ", battery" } else { "" }),
+            }, h.ram / 1024, if h.battery { ", battery" } else { "" }, match (self.bus.cart.has_slot(), self.bus.cart.has_pack()) {
+                (false, _) => "",
+                (true, false) => ", an empty slot",
+                (true, true) => ", a memory pack in its slot",
+            }),
             format!("cpu: {:02X}:{:04X}{}", self.cpu.pbr, self.cpu.pc, if self.cpu.stopped { " (stopped)" } else { "" }),
             self.bus.ppu.describe(),
             apu,
@@ -388,6 +495,23 @@ impl System for Snes {
         if self.bus.cart.set_chip_file(file_name, data)? {
             self.reset();
         }
+        Ok(())
+    }
+
+    fn slot(&self) -> Option<&'static str> {
+        // The BS-X cartridge's own slot isn't offered: a download is a
+        // game of its own, started with that cartridge behind it.
+        self.bus.cart.has_slot().then_some("Memory pack").filter(|_| self.bus.cart.bsx.is_none())
+    }
+
+    fn set_slot(&mut self, file: Option<&[u8]>) -> Result<(), String> {
+        if self.slot().is_none() {
+            return Err("this game's cartridge has no slot".into());
+        }
+        if file.is_some_and(|file| file.is_empty() || file.len() % 0x2_0000 != 0) {
+            return Err("a memory pack's file is so many blocks of 128 KiB".into());
+        }
+        self.set_pack(file);
         Ok(())
     }
 
@@ -467,6 +591,17 @@ impl System for Snes {
                 if plugged != self.bus.ports.plugged {
                     self.bus.ports = ports::Ports::new(plugged);
                     self.pointed = None;
+                }
+            }
+            ("broadcast_clock", _) => {
+                let choice = match value {
+                    "auto" => satellaview::Clock::Auto,
+                    "here" => satellaview::Clock::Here,
+                    "1800" | "1810" | "1820" | "1830" | "1840" | "1850" => satellaview::Clock::At(18 * 3_600 + value[2..].parse::<u64>().unwrap_or(0) * 60),
+                    _ => return Err(format!("no broadcast clock {value:?}")),
+                };
+                if let Some(bsx) = &mut self.bus.cart.bsx {
+                    bsx.unit.choice = choice;
                 }
             }
             _ => return Err(format!("unknown setting {key:?}")),

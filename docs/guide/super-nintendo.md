@@ -5,9 +5,9 @@ it is, and the settings worth knowing.
 
 | | |
 |---|---|
-| **Plays** | Super Nintendo and Super Famicom games, 60 Hz and 50 Hz, with any chip a cartridge was sold with |
-| **Files** | `.sfc`, `.smc`, `.swc` and `.fig`, in a `.zip` or `.7z` or not |
-| **BIOS** | None for most games. A few dozen games, with one of nine chips, need [the chip's file](#games-that-need-a-chips-file) |
+| **Plays** | Super Nintendo and Super Famicom games, 60 Hz and 50 Hz, with any chip a cartridge was sold with, and the [Satellaview](#satellaview)'s downloads |
+| **Files** | `.sfc`, `.smc`, `.swc` and `.fig`, and `.bs` for the Satellaview, in a `.zip` or `.7z` or not |
+| **BIOS** | None for most games. A few dozen games, with one of nine chips, need [the chip's file](#games-that-need-a-chips-file), and the Satellaview's need [its cartridge's](#satellaview) |
 | **Players** | Two, or five with the multitap |
 | **Games checked** | [All but 4 of the 1,781 games in one library start](../systems/snes/compatibility.md), on a desktop and a handheld; 359 were set against bsnes |
 | **Accuracy tests** | [Every processor test passes](#accuracy); the timing is checked against bsnes, game by game |
@@ -91,6 +91,61 @@ Games with a Super FX, an SA-1, an S-DD1, an SPC7110, an OBC1 or a clock
 need nothing: *Star Fox*, *Yoshi's Island*, *Super Mario RPG*, *Kirby Super
 Star*, *Star Ocean* and the rest just play.
 
+## Satellaview
+
+The Satellaview was a Super Famicom add-on in Japan that took games from a
+satellite broadcast and kept them on memory packs. Those downloads, `.bs`
+files, are a system of their own in the library, **Satellaview**, from a
+`satellaview` folder.
+
+- **They need the BS-X cartridge's file,** `BS-X.bin`, in the
+  [`bios` folder](files.md): the cartridge the add-on came with, whose
+  program the downloads call on. `Satellaview_BS-X.sfc` and `BS-X BIOS.sfc`
+  are found too. Without it, a download says it needs it.
+- **A download starts straight in,** as that cartridge left the console on
+  starting it, without a walk through its town first.
+- **A magazine starts in the town,** with its pack in the cartridge's
+  slot: only the cartridge's own program can show one. Give the cartridge
+  a name the first time, then walk up into the house the character
+  stands by, choose **Load Stored Data**, and pick the magazine from the
+  list.
+- **The satellite tells the time and nothing else.** Nothing is
+  broadcast any more, so a game that waited for the broadcast's voice or
+  music (the SoundLink games) plays without it.
+- **Some games follow the broadcast's clock,** which goes at the game's
+  pace from the time it starts at. *BS Zelda no Densetsu* was on from 18:00
+  to 19:00, for everyone at once: Link can't move before 18:07, as its story
+  was being read out, some things happen at set minutes, and play ends at
+  about 18:57. *BS F-Zero Grand Prix 2* takes entries for a few minutes
+  after 18:00, before its first race.
+- **The clock starts** at 18:00 each time a game does, and for *BS Zelda*
+  at 18:06:30, so there is next to no wait. **Broadcast clock**, in
+  Settings › Systems › Super Nintendo, starts it at another time, for
+  every game or for one: later in the hour, or the time it is where you
+  are, as some emulators do. It counts the next time a game starts anew;
+  a save state keeps its own time.
+- ***BS Zelda*'s *Inishie no Sekiban*** keeps a time of its own, so its
+  first six minutes or so are a wait whatever the setting:
+  [fast-forward](controls.md) through them. Its rooms are black. By one
+  fan's account, the graphics came by satellite apart from the download
+  and aren't in the files that were kept.
+- **Some packs aren't games:** data for a cartridge with a slot, below.
+  They show nothing when started by themselves.
+- A pack that holds several downloads starts its first.
+
+### Cartridges with a slot
+
+A few Super Famicom cartridges have a slot on top for a memory pack,
+which gave the game more to play with: *RPG Tsukuru 2*, *Sound Novel
+Tsukuru*, *Same Game*, *SD Gundam G Next*, *Derby Stallion 96* and a few
+more. The row shows only while one of those cartridges is running, and
+not for a Satellaview download, which has no slot: start the cartridge's
+game from the Super Nintendo list, pause, and open Settings › Systems ›
+Super Nintendo. Its **Memory pack** row picks one of the Satellaview
+games in the library, or None, with the packs named like the game
+first. The pack goes in the next time the game starts, and the choice is
+that game's own.
+
 ## Controllers
 
 Settings › Systems › Super Nintendo › **Controllers** says what's plugged
@@ -113,6 +168,8 @@ In Settings › Systems › Super Nintendo, for every game or for one:
   50 Hz console, and some refuse to start on the wrong one.
 - **Crop overscan:** a few games draw 239 lines where most draw 224. This
   hides the extra ones, so the picture keeps one size.
+- **Broadcast clock:** the time it is on the satellite when a
+  [Satellaview](#satellaview) game starts.
 
 ## What it needs
 
@@ -129,9 +186,15 @@ ones doesn't play the Super Nintendo at full speed.
 - Only one Justifier can be plugged in, not the second that chains to it.
 - *Lethal Enforcers* puts its shots to the right of the aim until its own
   Adjust Aim is used.
+- The Satellaview has hardly been played by hand yet: it is checked by
+  programs, against the BS-X cartridge's own way of starting each
+  download. Of 300 downloads in one library 285 show moving
+  pictures; [the plan](../systems/snes/satellaview.md) lists the rest.
+  What a game writes to a memory pack in its slot is kept with that game's
+  save, whichever pack is in.
 - The Super Game Boy as a cartridge (Game Boy games play in
   [their own core](game-boy.md), with Super Game Boy colors and borders),
-  the Satellaview, the Sufami Turbo and MSU-1.
+  the Sufami Turbo and MSU-1.
 - The two competition cartridges, *Nintendo Campus Challenge 1992* and
   *PowerFest 94*.
 - Sound hasn't been compared with recordings of a console.
