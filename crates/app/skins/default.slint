@@ -401,8 +401,8 @@ component GameTile inherits Rectangle {
         width: root.width;
         height: root.width * 0.75;
         GamePicture { width: 100%; height: 100%; game: root.game; }
-        if tag != "" : Tag { x: 8 * S.p; y: 8 * S.p; most: parent.width - (game.color ? 46 : 16) * S.p; text: tag; }
-        if game.color : Tag { x: parent.width - self.width - 8 * S.p; y: 8 * S.p; mark: true; }
+        if tag != "" : Tag { x: 8 * S.p; y: 8 * S.p; most: parent.width - 16 * S.p; text: tag; }
+        if game.color : Tag { x: parent.width - self.width - 8 * S.p; y: parent.height - self.height - 8 * S.p; mark: true; }
         Ring { on: root.selected; radius: 12 * S.p; }
     }
     property <length> room: root.width - (S.pointer ? 34 * S.p : 0px);
@@ -898,6 +898,7 @@ component Menu inherits Rectangle {
     in property <string> name;
     in property <string> about;
     in property <bool> back;              // it has a menu to go back to
+    in property <string> leave: "Close";  // what B does without one
     in property <[MenuEntry]> entries;
     in property <int> item;
     callback picked(int);
@@ -905,7 +906,7 @@ component Menu inherits Rectangle {
     callback go-back;
     property <length> line-h: (S.small ? 44 : 50) * S.p + 2 * S.p;
     property <length> head: (S.small ? 62 : 74) * S.p;
-    property <length> list-h: min(entries.length * line-h, self.height * (S.tall ? 0.7 : 1) - head - 40 * S.p);
+    property <length> list-h: min(entries.length * line-h, self.height * (S.tall ? 0.7 : 1) - head - 40 * S.p - S.hints-h);
     // The panel, for what's beside it.
     out property <length> panel-w: S.tall ? self.width : (S.small ? 290 : 360) * S.p;
     out property <length> panel-h: S.tall ? head + list-h + 56 * S.p : self.height;
@@ -918,9 +919,19 @@ component Menu inherits Rectangle {
         border-top-left-radius: S.tall ? 24 * S.p : 0px;
         border-top-right-radius: S.tall ? 24 * S.p : 0px;
         TouchArea { }
+        if S.hints : HorizontalLayout {
+            x: 32 * S.p;
+            y: panel.height - self.height;
+            width: panel.width - 48 * S.p;
+            height: S.hints-h;
+            alignment: start;
+            spacing: (S.small ? 16 : 24) * S.p;
+            Hint { button: "A"; label: "Select"; }
+            Hint { button: "B"; label: root.back ? "Back" : root.leave; }
+        }
         Rectangle {
             x: 16 * S.p;
-            y: S.tall ? 28 * S.p : max(20 * S.p, (panel.height - root.head - root.list-h) / 2);
+            y: S.tall ? 28 * S.p : max(20 * S.p, (panel.height - S.hints-h - root.head - root.list-h) / 2);
             width: panel.width - 32 * S.p;
             height: root.head + root.list-h;
             if root.back : Pill { x: 0; y: 0; quiet: true; icon: "chevron-left"; clicked => { root.go-back(); } }
@@ -2112,6 +2123,7 @@ export component App inherits Window {
             name: menu-more ? "More" : game-title;
             about: game-system;
             back: menu-more;
+            leave: "Resume";
             entries: menu;
             item: menu-item;
             picked(i) => { root.menu-clicked(i); }
