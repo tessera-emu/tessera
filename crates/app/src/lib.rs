@@ -6999,22 +6999,24 @@ fn is_blank(pixels: &[u8]) -> bool {
 
 /// Load the picture `system`'s shaders are previewed on without a game that
 /// has drawn one: the newest of the game being played, or of any of the
-/// system's games. False if none has any.
+/// system's games, that isn't blank. False if there is none.
 fn load_still(st: &mut State, system: &'static str) -> bool {
     if st.still.as_ref().is_none_or(|(id, _)| *id != system) {
         let pictures = library::pictures(&st.paths);
         let playing = st.session.as_ref().filter(|s| s.info().id == system);
-        let path = playing.and_then(|s| pictures.get(s.game())).or_else(|| {
-            st.entries
-                .iter()
-                .filter(|e| e.system.is_some_and(|s| s.id == system))
-                .filter_map(|e| pictures.get(&e.files_stem()))
-                .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        let mut others: Vec<_> = st
+            .entries
+            .iter()
+            .filter(|e| e.system.is_some_and(|s| s.id == system))
+            .filter_map(|e| pictures.get(&e.files_stem()))
+            .collect();
+        others.sort_by_cached_key(|p| std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok()));
+        let own = playing.and_then(|s| pictures.get(s.game()));
+        // A game left on a black screen shows nothing of a shader.
+        let picture = own.into_iter().chain(others).find_map(|p| {
+            let b = slint::Image::load_from_path(p).ok()?.to_rgba8()?;
+            (!is_blank(b.as_bytes())).then(|| Framebuffer { width: b.width(), height: b.height(), pixels: b.as_bytes().to_vec() })
         });
-        let picture = path
-            .and_then(|p| slint::Image::load_from_path(p).ok())
-            .and_then(|i| i.to_rgba8())
-            .map(|b| Framebuffer { width: b.width(), height: b.height(), pixels: b.as_bytes().to_vec() });
         st.still = Some((system, picture));
     }
     matches!(st.still, Some((_, Some(_))))
