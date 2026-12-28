@@ -6998,8 +6998,8 @@ fn is_blank(pixels: &[u8]) -> bool {
 }
 
 /// Load the picture `system`'s shaders are previewed on without a game that
-/// has drawn one: the newest of the game being played, or of any of the
-/// system's games, that isn't blank. False if there is none.
+/// has drawn one: the newest of the game being played, of any of the
+/// system's games, or of any game, that isn't blank. False if there is none.
 fn load_still(st: &mut State, system: &'static str) -> bool {
     if st.still.as_ref().is_none_or(|(id, _)| *id != system) {
         let pictures = library::pictures(&st.paths);
@@ -7007,13 +7007,12 @@ fn load_still(st: &mut State, system: &'static str) -> bool {
         let mut others: Vec<_> = st
             .entries
             .iter()
-            .filter(|e| e.system.is_some_and(|s| s.id == system))
-            .filter_map(|e| pictures.get(&e.files_stem()))
+            .filter_map(|e| Some((e.system?.id == system, pictures.get(&e.files_stem())?)))
             .collect();
-        others.sort_by_cached_key(|p| std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok()));
+        others.sort_by_cached_key(|(own, p)| std::cmp::Reverse((*own, std::fs::metadata(p).and_then(|m| m.modified()).ok())));
         let own = playing.and_then(|s| pictures.get(s.game()));
         // A game left on a black screen shows nothing of a shader.
-        let picture = own.into_iter().chain(others).find_map(|p| {
+        let picture = own.into_iter().chain(others.into_iter().map(|(_, p)| p)).find_map(|p| {
             let b = slint::Image::load_from_path(p).ok()?.to_rgba8()?;
             (!is_blank(b.as_bytes())).then(|| Framebuffer { width: b.width(), height: b.height(), pixels: b.as_bytes().to_vec() })
         });
