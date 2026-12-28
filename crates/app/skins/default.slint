@@ -45,10 +45,13 @@ global S {
     in-out property <length> p: 1px;
     in-out property <bool> tall;       // upright: the places are at the bottom
     in-out property <bool> small;      // a small 4:3 screen
-    // What Tessera says: whether the caret shows (keys or a controller are
-    // in use, not a finger), and whether that's a controller.
+    // Whether the caret shows: keys or a controller are in use, not a finger.
     in-out property <bool> caret;
-    in-out property <bool> hints;
+    // A mouse, a finger or keys are in use, not a controller: things to
+    // click that a controller has a button for.
+    in-out property <bool> pointer: true;
+    // The buttons' names at the bottom, on every screen that isn't upright.
+    out property <bool> hints: !tall;
     // The margins of a screen beside the rail.
     out property <length> left: (tall ? 20 : small ? 10 : 20) * p;
     out property <length> right: (tall ? 20 : small ? 20 : 48) * p;
@@ -206,8 +209,9 @@ component Toggle inherits Rectangle {
 // What a controller's button does, by the name on it.
 component Hint inherits HorizontalLayout {
     in property <string> button;
+    in property <string> key;             // the key, where it isn't the button's usual one
     in property <string> label;
-    property <string> name: Glyphs.name(button, "");
+    property <string> name: Glyphs.name(button, key);
     property <bool> shape: name == "ps-cross" || name == "ps-circle" || name == "ps-square" || name == "ps-triangle";
     spacing: 8 * S.p;
     horizontal-stretch: 0;
@@ -246,7 +250,7 @@ component Bar inherits Rectangle {
     in property <length> at;            // how far down (positive)
     callback moved(length);
     width: 14px;
-    visible: content > view + 1px && !S.hints;
+    visible: content > view + 1px && S.pointer;
     property <length> thumb: max(root.height * view / max(content, 1px), 36px);
     Rectangle {
         x: 4px;
@@ -401,7 +405,7 @@ component GameTile inherits Rectangle {
         if game.color : Tag { x: parent.width - self.width - 8 * S.p; y: 8 * S.p; mark: true; }
         Ring { on: root.selected; radius: 12 * S.p; }
     }
-    property <length> room: root.width - (S.hints ? 0px : 34 * S.p);
+    property <length> room: root.width - (S.pointer ? 34 * S.p : 0px);
     CardTitle {
         x: 0;
         y: root.width * 0.75 + 10 * S.p;
@@ -421,7 +425,7 @@ component GameTile inherits Rectangle {
         if game.favorite : Icon { name: "star"; size: 13 * S.p; tint: Theme.focus; y: (parent.height - self.height) / 2; }
         Words { text: root.about; color: Theme.muted; font-size: 13 * S.p; horizontal-stretch: 1; }
     }
-    if !S.hints : Dots {
+    if S.pointer : Dots {
         x: parent.width - 34 * S.p;
         y: root.width * 0.75 + 2 * S.p;
         clicked => { root.options(); }
@@ -441,7 +445,7 @@ component GameLine inherits Rectangle {
     line-touch := TouchArea { clicked => { root.clicked(); } }
     HorizontalLayout {
         padding-left: 8 * S.p;
-        padding-right: (S.hints ? 16 : 4) * S.p;
+        padding-right: (S.pointer ? 4 : 16) * S.p;
         spacing: 14 * S.p;
         GamePicture { width: 56 * S.p; height: 42 * S.p; y: (parent.height - self.height) / 2; radius: 8 * S.p; icon: 28 * S.p; game: root.game; }
         VerticalLayout {
@@ -458,7 +462,7 @@ component GameLine inherits Rectangle {
         if tag != "" : Tag { y: (parent.height - self.height) / 2; most: 220 * S.p; plain: true; text: tag; }
         if game.favorite : Icon { name: "star"; size: 16 * S.p; tint: Theme.focus; y: (parent.height - self.height) / 2; }
         if !S.tall && game.played != "—" : Words { horizontal-stretch: 0; text: game.played; color: Theme.muted; font-size: 14 * S.p; horizontal-alignment: right; }
-        if !S.hints : Dots { y: (parent.height - self.height) / 2; clicked => { root.options(); } }
+        if S.pointer : Dots { y: (parent.height - self.height) / 2; clicked => { root.options(); } }
     }
     Ring { on: root.selected; radius: 14 * S.p; inside: true; }
 }
@@ -1330,7 +1334,7 @@ export component App inherits Window {
     property <length> unit: tall ? self.width / (self.width / self.height > 0.6 ? 560px : 400px) * 1px
         : Theme.compact ? 0.95 * min(1, self.width / 640px) * 1px
         : min(1.1, min(self.height / 654px, self.width / 1100px)) * 1px;
-    property <bool> with-hints: caret && Theme.glyphs != "keyboard";
+    property <bool> pointer: !caret || Theme.glyphs == "keyboard";
     // The places: a rail at the left, or a bar at the bottom.
     property <length> rail: tall ? 0px : (Theme.compact ? 84 : 100) * unit;
     property <length> bar: tall ? 76 * unit : 0px;
@@ -1340,14 +1344,14 @@ export component App inherits Window {
 
     // General > Theme: dark, light, or the system's ("system").
     property <bool> want-light: theme == "light" || (theme == "system" && Palette.color-scheme == ColorScheme.light);
-    init => { Theme.light = want-light; S.p = unit; S.tall = tall; S.small = Theme.compact; S.caret = caret; S.hints = with-hints; }
+    init => { Theme.light = want-light; S.p = unit; S.tall = tall; S.small = Theme.compact; S.caret = caret; S.pointer = pointer; }
     changed want-light => { Theme.light = want-light; }
     changed unit => { S.p = unit; }
     changed tall => { S.tall = tall; }
     property <bool> small: Theme.compact;
     changed small => { S.small = small; }
     changed caret => { S.caret = caret; }
-    changed with-hints => { S.hints = with-hints; }
+    changed pointer => { S.pointer = pointer; }
 
     // As many games across as there's room for; Tessera moves by them.
     pure function fit(room: length, least: float) -> int { max(2, floor((room + 18 * unit) / ((least + 18) * unit))) }
@@ -1530,8 +1534,8 @@ export component App inherits Window {
         }
         Hints {
             if tv-games.length > 0 || system-cards.length > 0 || nav-row == 2 : Hint { button: "A"; label: nav-row == 2 || home-row == 2 || (home-row == 0 && home-item == 1) ? "Open" : home-row == 0 && home-resumes ? "Resume" : "Play"; }
-            if nav-row == 0 && home-row < 2 && tv-games.length > 0 : Hint { button: "Y"; label: "Options"; }
-            if nav-row == 0 && home-row < 2 && tv-games.length > 0 : Hint { button: "X"; label: "Favorite"; }
+            if nav-row == 0 && home-row < 2 && tv-games.length > 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
+            if nav-row == 0 && home-row < 2 && tv-games.length > 0 : Hint { button: "X"; key: "Space"; label: "Favorite"; }
         }
     }
 
@@ -1619,10 +1623,10 @@ export component App inherits Window {
         }
         Hints {
             if nav-row == 0 && games.length > 0 : Hint { button: "A"; label: "Play"; }
-            if nav-row == 0 && games.length > 0 : Hint { button: "Y"; label: "Options"; }
+            if nav-row == 0 && games.length > 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
             if nav-row != 0 : Hint { button: "A"; label: "Open"; }
             Hint { button: "LB / RB"; label: "System"; }
-            if games-in-color && !S.tall : HorizontalLayout {
+            if games-in-color : HorizontalLayout {
                 spacing: 8 * S.p;
                 VerticalLayout { alignment: center; ColorMark { } }
                 Words { text: "Also in color"; color: Theme.muted; font-size: 14 * S.p; }
@@ -1712,10 +1716,10 @@ export component App inherits Window {
         }
         Hints {
             if search-result >= 0 : Hint { button: "A"; label: "Play"; }
-            if search-result >= 0 : Hint { button: "Y"; label: "Options"; }
-            if search-result < 0 && keys : Hint { button: "X"; label: "Delete"; }
-            if search-result < 0 && keys : Hint { button: "Y"; label: "Space"; }
-            if typing : Hint { button: "Start"; label: "Done"; }
+            if search-result >= 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
+            if search-result < 0 && keys : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
+            if search-result < 0 && keys : Hint { button: "Y"; key: "Space"; label: "Space"; }
+            if typing : Hint { button: "Start"; key: "Enter"; label: "Done"; }
             if !typing && search-result < 0 : Hint { button: "LB / RB"; label: "Where"; }
         }
     }
@@ -1866,11 +1870,11 @@ export component App inherits Window {
             property <bool> in-rows: nav-row == 0 || deeper || !listed;
             if !in-rows : Hint { button: "A"; label: "Open"; }
             if in-rows && (tab != "About" || about-action != "") : Hint { button: "A"; label: tab == "About" ? about-action : tab == "Systems" ? "Open" : settings-title == "Recordings" ? (settings-item > 0 ? "Play" : movie != "" ? "Stop" : "Record") : settings-title == "Link cable" && settings-item > 0 ? (settings-item == 1 ? "Pick" : "Connect") : settings-title == "Their game" ? (settings-item == 0 ? "Find" : "Pick") : tab == "Players" ? (settings-item < players.length ? "Edit" : settings-item == players.length ? "Add" : "Change") : tab == "Button names" ? "Choose" : "Change"; }
-            if in-rows && (settings-bind-count > 0 || Theme.system-icon(settings-title).width > 0 || tab == "General" || tab == "Video" || tab == "Audio" || tab == "Button names") : Hint { button: "X"; label: "Default"; }
+            if in-rows && (settings-bind-count > 0 || Theme.system-icon(settings-title).width > 0 || tab == "General" || tab == "Video" || tab == "Audio" || tab == "Button names") : Hint { button: "X"; key: "Delete"; label: "Default"; }
             // Not the first player, whose saves are Tessera's own folders;
             // nor Add a cheat, which is last, or a recording's first row.
-            if in-rows && ((tab == "Players" && settings-item > 0 && settings-item < players.length) || (!listed && (settings-title == "Recordings" ? settings-item > 0 : settings-title == "Cheats" && settings-item < settings-rows.length - 1))) : Hint { button: "X"; label: "Remove"; }
-            if in-rows && tab == "Players" && settings-item < players.length && player-current >= 0 : Hint { button: "Y"; label: "Play as"; }
+            if in-rows && ((tab == "Players" && settings-item > 0 && settings-item < players.length) || (!listed && (settings-title == "Recordings" ? settings-item > 0 : settings-title == "Cheats" && settings-item < settings-rows.length - 1))) : Hint { button: "X"; key: "Delete"; label: "Remove"; }
+            if in-rows && tab == "Players" && settings-item < players.length && player-current >= 0 : Hint { button: "Y"; key: "Tab"; label: "Play as"; }
             if in-rows : Hint { button: "B"; label: "Back"; }
         }
     }
@@ -1935,8 +1939,8 @@ export component App inherits Window {
         }
         Hints {
             Hint { button: "A"; label: player-item < players.length ? "Play" : "Add"; }
-            if player-item < players.length : Hint { button: "X"; label: "Edit"; }
-            Hint { button: "Start"; label: "Settings"; }
+            if player-item < players.length : Hint { button: "X"; key: "E"; label: "Edit"; }
+            Hint { button: "Start"; key: "S"; label: "Settings"; }
         }
     }
 
@@ -2041,11 +2045,11 @@ export component App inherits Window {
         Hints {
             visible: S.hints && remove-player < 0;
             if !naming-keys : Hint { button: "A"; label: edit-typing ? "Done" : edit-item == 0 ? "Type a name" : "Choose"; }
-            if naming-keys : Hint { button: "X"; label: "Delete"; }
-            if naming-keys : Hint { button: "Y"; label: "Space"; }
-            if naming-keys : Hint { button: "Start"; label: "Done"; }
-            if edit-new && !edit-typing : Hint { button: "Start"; label: "Save"; }
-            if !(naming-keys && S.tall) : Hint { button: "B"; label: edit-new || edit-typing ? "Cancel" : "Save"; }
+            if naming-keys : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
+            if naming-keys : Hint { button: "Y"; key: "Space"; label: "Space"; }
+            if naming-keys : Hint { button: "Start"; key: "Enter"; label: "Done"; }
+            if edit-new && !edit-typing : Hint { button: "Start"; key: "S"; label: "Save"; }
+            Hint { button: "B"; label: edit-new || edit-typing ? "Cancel" : "Save"; }
         }
     }
 
@@ -2165,7 +2169,7 @@ export component App inherits Window {
             edge: parent.edge;
             Hint { button: "A"; label: saving ? "Save" : "Load"; }
             Hint { button: "LB / RB"; label: "Save or load"; }
-            if can-copy : Hint { button: "X"; label: "Copy"; }
+            if can-copy : Hint { button: "X"; key: "C"; label: "Copy"; }
             if !can-copy : Hint { button: "B"; label: "Back"; }
         }
     }
