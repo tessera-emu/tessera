@@ -11,6 +11,7 @@ use tessera_core::{StateError, StateReader, StateWriter};
 use crate::cx4::{self, Cx4};
 use crate::header::{Chip, Header, Map};
 use crate::necdsp::{Kind, NecDsp};
+use crate::bsmemory::Pack;
 use crate::mcc::Bsx;
 use crate::obc1::Obc1;
 use crate::rtc::{self, EpsonRtc, Srtc};
@@ -33,9 +34,14 @@ pub struct Cart {
     /// A DSP or one of Seta's chips, and how the board wires it.
     pub dsp: Option<Box<NecDsp>>,
     dsp_board: DspBoard,
-    /// A LoROM board with a slot for a Satellaview memory pack, which
-    /// wires its ROM another way.
-    slotted: bool,
+    /// A board with a slot for a Satellaview memory pack, and the pack
+    /// in it. The SA-1's board has the pack as more of its ROM, read
+    /// only: `rom` is then the cartridge's own 4 MiB and the pack's
+    /// after, and `own_rom` the cartridge's as its file has it.
+    slot: Option<Slot>,
+    slot_pack: Option<Pack>,
+    slot_file: Vec<u8>,
+    own_rom: Vec<u8>,
     pub obc1: Option<Obc1>,
     pub sdd1: Option<Box<Sdd1>>,
     pub cx4: Option<Box<Cx4>>,
@@ -75,6 +81,19 @@ enum DspBoard {
     Hi,
     /// Seta's: `$60-$67:0000-3FFF`, and the chip's memory at `$68-$6F`.
     Seta,
+}
+
+/// The boards that have a slot for a memory pack beside their ROM.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Slot {
+    /// LoROM: the pack at `$C0-$EF`, in banks of 32 KiB.
+    Lo,
+    /// HiROM: the pack over `$20-$3F:8000-FFFF` and at `$60-$7D`, in
+    /// both halves.
+    Hi,
+    /// The SA-1's: the pack is the megabytes its bank registers call 4
+    /// to 7.
+    Sa1,
 }
 
 /// What of a NEC chip an address reaches.
@@ -168,8 +187,13 @@ impl Cart {
         let bsx = (header.code == "ZBSJ").then(|| Box::new(Bsx::new(rate)));
         let hooked = obc1.is_some() || sdd1.is_some() || cx4.is_some() || srtc.is_some() || spc7110.is_some() || st018.is_some() || bsx.is_some();
         // Their codes say so: `Z`, two letters, `J`.
-        let slotted = header.map == Map::LoRom && header.chip.is_none() && matches!(header.code.as_bytes(), [b'Z', _, _, b'J']);
-        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, slotted, obc1, sdd1, cx4, srtc, spc7110, st018, bsx, straight: false, script: false, hooked, time: None };
+        let slot = match (matches!(header.code.as_bytes(), [b'Z', _, _, b'J']), header.chip, header.map) {
+            (true, None, Map::LoRom) => Some(Slot::Lo),
+            (true, None, _) => Some(Slot::Hi),
+            (true, Some(Chip::Sa1), _) => Some(Slot::Sa1),
+            _ => None,
+        };
+        let mut cart = Self { header, rom, ram, patched: Vec::new(), fx, sa1, dsp, dsp_board, slot, slot_pack: None, slot_file: Vec::new(), own_rom: Vec::new(), obc1, sdd1, cx4, srtc, spc7110, st018, bsx, straight: false, script: false, hooked, time: None };
         if let Some(obc1) = &mut cart.obc1 {
             obc1.power(&cart.ram);
         }
@@ -186,7 +210,7 @@ impl Cart {
         // The cartridge's own: 32 KiB of save memory and a battery.
         let header = Header { title: pack.title.clone(), code: String::new(), map: pack.map, fast: pack.fast, chip: None, kind: 0, ram: 0x8000, battery: true, country: 0, version: 0, valid: pack.valid, copier: 0 };
         let bsx = Bsx::started(crate::bus::Bus::chip_clock(false), file, pack.map != Map::LoRom, pack.to_psram, pack.blocks);
-        Ok(Self { header, rom: Vec::new(), ram: vec![0xFF; 0x8000], patched: Vec::new(), fx: None, sa1: None, dsp: None, dsp_board: DspBoard::Hi, slotted: false, obc1: None, sdd1: None, cx4: None, srtc: None, spc7110: None, st018: None, bsx: Some(Box::new(bsx)), straight: true, script: pack.script, hooked: true, time: None })
+        Ok(Self { header, rom: Vec::new(), ram: vec![0xFF; 0x8000], patched: Vec::new(), fx: None, sa1: None, dsp: None, dsp_board: DspBoard::Hi, slot: None, slot_pack: None, slot_file: Vec::new(), own_rom: Vec::new(), obc1: None, sdd1: None, cx4: None, srtc: None, spc7110: None, st018: None, bsx: Some(Box::new(bsx)), straight: true, script: pack.script, hooked: true, time: None })
     }
 
     /// Whether this is a download to start by itself, with the BS-X
@@ -211,18 +235,83 @@ impl Cart {
     /// Put a Satellaview memory pack in the cartridge's slot, or take it
     /// out: whether the cartridge has a slot.
     pub fn set_pack(&mut self, file: Option<&[u8]>) -> bool {
-        match &mut self.bsx {
-            Some(bsx) => {
-                bsx.set_pack(file);
-                true
+        if let Some(bsx) = &mut self.bsx {
+            bsx.set_pack(file);
+            return true;
+        }
+        match self.slot {
+            Some(Slot::Sa1) => {
+                if self.own_rom.is_empty() {
+                    self.own_rom = std::mem::take(&mut self.rom);
+                }
+                self.rom = match file {
+                    None => self.own_rom.clone(),
+                    Some(file) => {
+                        let pack = Pack::flash(file);
+                        let own = (0..0x40_0000).map(|at| self.own_rom[Self::mirror(at, self.own_rom.len())]);
+                        own.chain((0..0x40_0000u32).map(|at| pack.read(at, 0))).collect()
+                    }
+                };
             }
-            None => false,
+            Some(_) => {
+                // The board holds the pack's pin, so a game can write
+                // what it makes there.
+                self.slot_pack = file.map(|file| {
+                    let mut pack = Pack::flash(file);
+                    pack.set_writable(true);
+                    pack
+                });
+            }
+            None => return false,
+        }
+        self.slot_file = file.map_or(Vec::new(), <[u8]>::to_vec);
+        true
+    }
+
+    /// Whether the cartridge has a slot for a memory pack.
+    pub fn has_slot(&self) -> bool {
+        self.bsx.is_some() || self.slot.is_some()
+    }
+
+    /// Whether a memory pack is in the slot.
+    pub fn has_pack(&self) -> bool {
+        !self.slot_file.is_empty() || self.bsx.as_ref().is_some_and(|bsx| bsx.pack.is_some())
+    }
+
+    /// The memory pack in the slot, if there is one that can be written.
+    pub fn pack(&self) -> Option<&Pack> {
+        self.slot_pack.as_ref().or_else(|| self.bsx.as_ref()?.pack.as_ref())
+    }
+
+    fn pack_mut(&mut self) -> Option<&mut Pack> {
+        match &mut self.slot_pack {
+            Some(pack) => Some(pack),
+            None => self.bsx.as_mut()?.pack.as_mut(),
         }
     }
 
-    /// The memory pack in the slot, if there is one.
-    pub fn pack(&self) -> Option<&crate::bsmemory::Pack> {
-        self.bsx.as_ref()?.pack.as_ref()
+    /// Where in the pack one of the slot's addresses is. The LoROM
+    /// board has it in banks of 32 KiB as it has its ROM, each bank's
+    /// two halves the same, which is where *Sound Novel Tsukuru* looks
+    /// for each block's header (`$C0:FFDA`, `$C4:FFDA`, and on): with
+    /// the pack laid out end to end, as bsnes has it, the game says no
+    /// pack is in. The HiROM board has it end to end.
+    fn in_pack(&self, bank: u8, addr: u16) -> u32 {
+        if self.slot == Some(Slot::Lo) {
+            return (bank as u32 & 0x3F) << 15 | addr as u32 & 0x7FFF;
+        }
+        (bank as u32) << 16 | addr as u32
+    }
+
+    /// Whether an address is the slot's, on a board that has one beside
+    /// its ROM.
+    fn in_slot(&self, bank: u8, addr: u16) -> bool {
+        let low = bank & 0x7F;
+        match self.slot {
+            Some(Slot::Lo) => (0xC0..=0xEF).contains(&bank),
+            Some(Slot::Hi) => (0x20..=0x3F).contains(&low) && addr >= 0x8000 || (0x60..=0x7D).contains(&low) || bank >= 0xFE,
+            _ => false,
+        }
     }
 
     /// The chip's program, if the cartridge has a chip that needs one and
@@ -316,7 +405,7 @@ impl Cart {
         // A memory pack's part comes after the cartridge's: a save
         // without it is from before the pack was written to.
         let kept = self.ram.len();
-        let data = match self.bsx.as_mut().and_then(|bsx| bsx.pack.as_mut()) {
+        let data = match self.pack_mut() {
             Some(pack) if data.len() > kept => {
                 if !pack.load_save(&data[kept..]) {
                     return Err(format!("the save is {} bytes, which isn't the cartridge's {kept} and this memory pack's", data.len()));
@@ -417,6 +506,10 @@ impl Cart {
         }
         if let Some(bsx) = &mut self.bsx {
             bsx.power();
+        }
+        if let Some(pack) = &mut self.slot_pack {
+            pack.power();
+            pack.set_writable(true);
         }
     }
 
@@ -562,6 +655,9 @@ impl Cart {
         if let Some(bsx) = &mut self.bsx {
             bsx.run(clocks);
         }
+        if let Some(pack) = &mut self.slot_pack {
+            pack.step(clocks, crate::bus::Bus::chip_clock(self.header.is_pal()) as u64);
+        }
     }
 
     /// Whether the chip is asking the console for an interrupt.
@@ -671,6 +767,9 @@ impl Cart {
         if let Some(bsx) = &self.bsx {
             bsx.save_state(w);
         }
+        if let Some(pack) = &self.slot_pack {
+            pack.save_state(w);
+        }
     }
 
     pub(crate) fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -704,6 +803,9 @@ impl Cart {
         if let Some(bsx) = &mut self.bsx {
             bsx.load_state(r)?;
         }
+        if let Some(pack) = &mut self.slot_pack {
+            pack.load_state(r, &self.slot_file)?;
+        }
         Ok(())
     }
 
@@ -735,6 +837,10 @@ impl Cart {
         }
         if self.sa1.is_some() {
             // The chip does its own wiring.
+            return None;
+        }
+        // The slot's banks are the pack's, or nothing's.
+        if self.in_slot(bank, addr) {
             return None;
         }
         let rom = |at: usize| Some((false, Self::mirror(at, self.rom.len())));
@@ -806,10 +912,10 @@ impl Cart {
                         return None;
                     }
                 }
-                if self.slotted {
+                if self.slot.is_some() {
                     // A megabyte to each 32 banks: the first, the second,
                     // the third, and the second again. The banks above
-                    // are the memory pack's, and no pack is in.
+                    // are the memory pack's.
                     let base = match bank {
                         0x00..=0x1F => 0x00_0000,
                         0x80..=0x9F => 0x20_0000,
@@ -847,6 +953,11 @@ impl Cart {
     }
 
     pub fn read(&self, bank: u8, addr: u16) -> Option<u8> {
+        if let Some(pack) = &self.slot_pack
+            && self.in_slot(bank, addr)
+        {
+            return Some(pack.read(self.in_pack(bank, addr), 0));
+        }
         let (ram, at) = self.place(bank, addr)?;
         // While the chip runs with the ROM or the RAM, the console finds
         // the chip's own vectors in the one and nothing in the other.
@@ -862,6 +973,13 @@ impl Cart {
     }
 
     pub fn write(&mut self, bank: u8, addr: u16, value: u8) {
+        if self.slot_pack.is_some() && self.in_slot(bank, addr) {
+            let at = self.in_pack(bank, addr);
+            if let Some(pack) = &mut self.slot_pack {
+                pack.write(at, value);
+            }
+            return;
+        }
         if let Some((true, at)) = self.place(bank, addr) {
             self.ram[at] = value;
         }
@@ -901,6 +1019,82 @@ mod tests {
         rom
     }
 
+    /// A pack that says in each byte which of its sixteen blocks it is.
+    fn pack() -> Vec<u8> {
+        (0..0x10_0000u32).map(|i| 0xA0 | (i >> 16) as u8).collect()
+    }
+
+    #[test]
+    fn a_pack_in_a_lorom_slot_is_in_the_upper_banks() {
+        let mut file = game(0x30_0000, b"DERBY STALLION 96", 0x30, 0x02, 5, 0);
+        file[0x7FDA] = 0x33;
+        file[0x7FB2..0x7FB6].copy_from_slice(b"ZDBJ");
+        let mut cart = Cart::from_bytes(&file).unwrap();
+        assert!(cart.has_slot() && cart.pack().is_none() && cart.read(0xC3, 0x0000).is_none());
+        assert!(cart.set_pack(Some(&pack())));
+        // In banks of 32 KiB, each bank's halves the same: two banks to
+        // each of the pack's blocks of 64 KiB.
+        assert_eq!((cart.read(0xC3, 0x0000), cart.read(0xC3, 0x8000), cart.read(0xC6, 0xFFDA), cart.read(0xDF, 0xFFFF)), (Some(0xA1), Some(0xA1), Some(0xA3), Some(0xAF)));
+        assert_eq!((cart.read(0xE0, 0x8000), cart.read(0xEF, 0xFFFF), cart.read(0xF0, 0x8000)), (Some(0xA0), Some(0xA7), cart.read(0x70, 0x8000)));
+        assert_eq!(cart.read(0x80, 0x8000), Some(file[0x20_0000]));
+        // The game can write to it: the board holds the pin.
+        cart.write(0xC0, 0x0000, 0x10);
+        cart.write(0xC6, 0x0000, 0x21);
+        cart.write(0xC0, 0x0000, 0xFF);
+        assert_eq!(cart.read(0xC6, 0x0000), Some(0x21));
+        // What was written is kept with the save, and comes back.
+        let save = cart.battery_save().unwrap();
+        assert_eq!(save.len(), cart.ram.len() + 0x10_0000 + 16 * 5);
+        let mut other = Cart::from_bytes(&file).unwrap();
+        other.set_pack(Some(&pack()));
+        other.load_battery_save(&save).unwrap();
+        assert_eq!(other.read(0xC6, 0x0000), Some(0x21));
+        // And a state has it.
+        let mut w = StateWriter::new();
+        cart.save_state(&mut w);
+        let bytes = w.into_bytes();
+        let mut third = Cart::from_bytes(&file).unwrap();
+        third.set_pack(Some(&pack()));
+        third.load_state(&mut StateReader::new(&bytes)).unwrap();
+        assert_eq!(third.read(0xC6, 0x0000), Some(0x21));
+        // With the pack out, nothing is there again.
+        cart.set_pack(None);
+        assert_eq!(cart.read(0xC3, 0x0000), None);
+    }
+
+    #[test]
+    fn a_pack_in_a_hirom_slot_is_over_the_lower_banks_upper_halves() {
+        let mut file = game(0x10_0000, b"SAME GAME", 0x31, 0x02, 5, 0);
+        file[0xFFDA] = 0x33;
+        file[0xFFB2..0xFFB6].copy_from_slice(b"ZS5J");
+        let mut cart = Cart::from_bytes(&file).unwrap();
+        assert_eq!(cart.slot, Some(Slot::Hi));
+        // Without a pack nothing is there, where a plain board has ROM.
+        assert_eq!((cart.read(0x20, 0x8000), cart.read(0x60, 0x0000), cart.read(0xE0, 0x0000)), (None, None, None));
+        assert!(cart.read(0x00, 0x8000).is_some() && cart.read(0xC0, 0x0000).is_some() && cart.read(0x40, 0x0000).is_some());
+        cart.set_pack(Some(&pack()));
+        assert_eq!((cart.read(0x20, 0x8000), cart.read(0xA5, 0xFFFF), cart.read(0x63, 0x0000), cart.read(0xEF, 0x1234)), (Some(0xA0), Some(0xA5), Some(0xA3), Some(0xAF)));
+        // The save memory keeps its place below the pack.
+        cart.write(0x20, 0x6000, 0x55);
+        assert_eq!((cart.read(0x20, 0x6000), cart.read(0x1F, 0x8000).is_some()), (Some(0x55), true));
+    }
+
+    #[test]
+    fn a_pack_in_an_sa1_slot_is_four_more_megabytes_of_rom() {
+        let mut file = game(0x20_0000, b"SD GUNDAM G NEXT", 0x23, 0x35, 5, 0);
+        file[0xFFDA] = 0x33;
+        file[0xFFB2..0xFFB6].copy_from_slice(b"ZX3J");
+        let mut cart = Cart::from_bytes(&file).unwrap();
+        assert_eq!((cart.slot, cart.rom.len()), (Some(Slot::Sa1), 0x20_0000));
+        cart.set_pack(Some(&pack()));
+        assert_eq!(cart.rom.len(), 0x80_0000);
+        // Its own ROM twice over, then the pack four times.
+        assert!(cart.rom[..0x20_0000] == file[..] && cart.rom[0x20_0000..0x40_0000] == file[..]);
+        assert_eq!((cart.rom[0x40_0000], cart.rom[0x4F_FFFF], cart.rom[0x73_0000]), (0xA0, 0xAF, 0xA3));
+        cart.set_pack(None);
+        assert!(cart.rom == file);
+    }
+
     #[test]
     fn a_cartridge_with_a_slot_has_its_third_megabyte_in_the_upper_banks() {
         // Derby Stallion 96's header: a later one, with the code `ZDBJ`.
@@ -908,7 +1102,7 @@ mod tests {
         file[0x7FDA] = 0x33;
         file[0x7FB2..0x7FB6].copy_from_slice(b"ZDBJ");
         let cart = Cart::from_bytes(&file).unwrap();
-        assert!(cart.slotted);
+        assert_eq!(cart.slot, Some(Slot::Lo));
         let rom = |bank, addr| cart.place(bank, addr).map(|(_, at)| at);
         assert_eq!((rom(0x00, 0x8000), rom(0x1F, 0xFFFF)), (Some(0), Some(0x0F_FFFF)));
         assert_eq!((rom(0x20, 0x8000), rom(0xA0, 0x8000)), (Some(0x10_0000), Some(0x10_0000)));

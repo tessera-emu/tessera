@@ -278,6 +278,13 @@ fn unpack_7z(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
     Ok(GameFile { name: inner, data: out, archive: Some(name.to_string()) })
 }
 
+/// Put a file in the slot of a game's cartridge
+/// ([`System::slot`]), out of its archive if it is in one.
+pub fn fill_slot(system: &mut dyn System, name: &str, data: Vec<u8>) -> Result<(), LoadError> {
+    let file = unpack(name, data)?;
+    system.set_slot(Some(&file.data)).map_err(|_| LoadError::UnknownFormat { name: file.name })
+}
+
 /// Unpack `data` if it's an archive; otherwise pass it through.
 pub fn unpack(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
     if is_7z(&data) {
@@ -769,6 +776,30 @@ mod tests {
         // The cartridge's save memory is kept, and the pack's only once
         // something is written to it.
         assert_eq!(system.battery_save().map(|save| save.len()), Some(0x8000));
+    }
+
+    #[test]
+    fn a_cartridge_with_a_slot_takes_a_memory_pack() {
+        let mut rom = vec![0u8; 0x10_0000];
+        rom[0x7FC0..0x7FD5].copy_from_slice(b"SLOT TEST            ");
+        rom[0x7FB2..0x7FB6].copy_from_slice(b"ZSTJ");
+        rom[0x7FD5..0x7FDB].copy_from_slice(&[0x20, 0x02, 0x0A, 0x05, 0x00, 0x33]);
+        rom[0x7FFC..0x7FFE].copy_from_slice(&[0x00, 0x80]);
+        rom[0] = 0x78;
+        let mut game = load("Slot Test (Japan).sfc", rom.clone()).unwrap();
+        assert_eq!(game.system.slot(), Some("Memory pack"));
+        assert!(game.system.diagnostics()[0].ends_with("an empty slot)"), "{}", game.system.diagnostics()[0]);
+        // A pack is so many blocks of 128 KiB, and nothing else goes in.
+        assert!(fill_slot(game.system.as_mut(), "Data (Japan).bs", vec![0xFF; 0x1_0000]).is_err());
+        fill_slot(game.system.as_mut(), "Data (Japan).bs", vec![0xFF; 0x2_0000]).unwrap();
+        assert!(game.system.diagnostics()[0].ends_with("a memory pack in its slot)"));
+        game.system.set_slot(None).unwrap();
+        assert!(game.system.diagnostics()[0].ends_with("an empty slot)"));
+        // A plain cartridge has no slot, and a download's own cartridge
+        // doesn't offer its.
+        rom[0x7FB2..0x7FB6].copy_from_slice(b"ASTJ");
+        let mut plain = load("Plain (Japan).sfc", rom).unwrap();
+        assert!(plain.system.slot().is_none() && plain.system.set_slot(None).is_err());
     }
 
     #[test]

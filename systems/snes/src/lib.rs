@@ -235,6 +235,17 @@ impl Snes {
         snes
     }
 
+    /// Put a Satellaview memory pack in the cartridge's slot, or take
+    /// it out, and start the game again: whether the cartridge has a
+    /// slot.
+    pub fn set_pack(&mut self, file: Option<&[u8]>) -> bool {
+        let slot = self.bus.cart.set_pack(file);
+        if slot {
+            tessera_core::System::reset(self);
+        }
+        slot
+    }
+
     pub fn header(&self) -> &Header {
         &self.bus.cart.header
     }
@@ -422,11 +433,15 @@ impl System for Snes {
         let h = self.header();
         let [apu, dsp] = self.bus.apu.describe();
         vec![
-            format!("cartridge: {} ({}, {} KiB save{})", h.title.trim(), match h.map {
+            format!("cartridge: {} ({}, {} KiB save{}{})", h.title.trim(), match h.map {
                 Map::LoRom => "LoROM",
                 Map::HiRom => "HiROM",
                 Map::ExHiRom => "ExHiROM",
-            }, h.ram / 1024, if h.battery { ", battery" } else { "" }),
+            }, h.ram / 1024, if h.battery { ", battery" } else { "" }, match (self.bus.cart.has_slot(), self.bus.cart.has_pack()) {
+                (false, _) => "",
+                (true, false) => ", an empty slot",
+                (true, true) => ", a memory pack in its slot",
+            }),
             format!("cpu: {:02X}:{:04X}{}", self.cpu.pbr, self.cpu.pc, if self.cpu.stopped { " (stopped)" } else { "" }),
             self.bus.ppu.describe(),
             apu,
@@ -455,6 +470,23 @@ impl System for Snes {
         if self.bus.cart.set_chip_file(file_name, data)? {
             self.reset();
         }
+        Ok(())
+    }
+
+    fn slot(&self) -> Option<&'static str> {
+        // The BS-X cartridge's own slot isn't offered: a download is a
+        // game of its own, started with that cartridge behind it.
+        self.bus.cart.has_slot().then_some("Memory pack").filter(|_| self.bus.cart.bsx.is_none())
+    }
+
+    fn set_slot(&mut self, file: Option<&[u8]>) -> Result<(), String> {
+        if self.slot().is_none() {
+            return Err("this game's cartridge has no slot".into());
+        }
+        if file.is_some_and(|file| file.is_empty() || file.len() % 0x2_0000 != 0) {
+            return Err("a memory pack's file is so many blocks of 128 KiB".into());
+        }
+        self.set_pack(file);
         Ok(())
     }
 

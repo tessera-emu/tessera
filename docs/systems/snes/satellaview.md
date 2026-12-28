@@ -1,7 +1,8 @@
 # Satellaview plan
 
-Agreed 2026-12-27. Steps 0, 1 and 3 are done, and step 2 but for its
-comparison with bsnes: the BS-X cartridge's file starts in the town, and
+Agreed 2026-12-27. Steps 0, 1 and 3 are done, step 2 but for its
+comparison with bsnes, and step 4 but for its setting in the app (a
+cartridge with a slot reads the pack put in it): the BS-X cartridge's file starts in the town, and
 a download starts straight in, as that cartridge leaves the machine on
 starting it; a script, which only the town can run, starts in the town.
 Of the library's 300, 282 show moving pictures and the other 18 are
@@ -173,9 +174,41 @@ it.
 
 ### 4. Cartridges with a slot
 
-- [ ] The HiROM and SA-1 boards with a slot
-- [ ] The Memory pack setting
-- [ ] Each slotted cartridge with a data pack made for it, against bsnes
+- [x] The three boards with a slot (2026-12-27), known by a game code of
+  `Z`, two letters and `J`:
+  - LoROM: the pack at `$C0-$EF` in banks of 32 KiB, as the board has
+    its ROM. bsnes has it end to end there, and with that *Sound Novel
+    Tsukuru* says no pack is in: it looks for each block's header at
+    `$C0:FFDA`, `$C4:FFDA` and on
+  - HiROM: the pack end to end, over `$20-$3F:8000-FFFF` and at
+    `$60-$7D`, in both halves
+  - the SA-1's: the pack is the megabytes its bank registers call 4 to
+    7, read only
+  - on the first two the game can write to the pack; what it writes is
+    kept with the save, and is in a state
+- [x] A pack goes in through the system's own slot (`System::slot`,
+  `System::set_slot`, and `fill_slot` in the loader), and the game starts
+  again (2026-12-27). `headless --pack` does it
+- [x] Each slotted cartridge of the library with a pack made for it
+  (2026-12-27), 7 cartridges and packs for 4 of them:
+  - *Sound Novel Tsukuru* with *Organic Stone - Honpen*: its Memory Pack
+    screen opens and counts 7 blocks free, where with no pack it says the
+    pack isn't in properly
+  - *RPG Tsukuru 2* with its data pack: asks the pack what it is, then
+    reads half a megabyte of it
+  - *Same Game* with *Chara Cassette*: asks the pack what it is, then
+    reads its header and its data
+  - *SD Gundam G Next* (SA-1) with *Unit & Map Collection*: reads the
+    pack's header, switches the pack in and reads its data
+  - *Derby Stallion 96* never touched its slot in the menus pressed
+    through; *Joushou Mahjong Tenpai* and *Itoi Shigesato no Bass Tsuri
+    No. 1* have no pack in the library
+- [ ] What each of those games then shows of its pack, by someone who can
+  read its menus
+- [ ] The Memory pack setting, in the app: with step 5
+- [ ] What a game wrote to a pack is kept with the game's save, whichever
+  pack is in: it should go with the pack it was written to
+- [ ] Against bsnes
 
 **Done when:** each data pack in the library is seen by its game.
 

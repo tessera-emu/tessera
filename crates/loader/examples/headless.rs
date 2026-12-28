@@ -14,6 +14,8 @@
 //! aims the first player's light gun, or whatever else points at the picture,
 //! from that frame on, at shares of the picture from its top left (`off@300`:
 //! away from it), and `--fire 320` pulls its trigger for 6 frames.
+//! `--pack` puts a file in the slot of the game's cartridge, for one that
+//! has a slot (a Satellaview memory pack).
 //! `--bios` loads a firmware file, matched to the system's by name or size
 //! (`dmg_boot.bin`, `cgb_boot.bin`). `--setting palette=color` applies a setting.
 //! `--cheat` puts a cheat in effect, its lines joined with `+`.
@@ -111,6 +113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut png_out = None;
     let mut wav_out = None;
     let mut bios: Vec<String> = Vec::new();
+    let mut pack = None::<String>;
     let mut settings: Vec<(String, String)> = Vec::new();
     let mut cheats: Vec<String> = Vec::new();
     let (mut save_in, mut save_out) = (None::<String>, None::<String>);
@@ -128,6 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--sums" => sums_out = Some(args.next().ok_or("--sums needs a path")?),
             "--ram-out" => ram_out = Some(args.next().ok_or("--ram-out needs a path")?),
             "--bios" => bios.push(args.next().ok_or("--bios needs a path")?),
+            "--pack" => pack = Some(args.next().ok_or("--pack needs a path")?),
             "--cheat" => cheats.push(args.next().ok_or("--cheat needs a cheat's lines, joined with +")?),
             "--setting" => {
                 let spec = args.next().ok_or("--setting needs key=value")?;
@@ -193,6 +197,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let name = known.ok_or_else(|| format!("{file}: not a firmware file of the {}", info.name))?.file_name;
         system.load_bios(name, &data)?;
         println!("loaded {path} as {name}");
+    }
+    if let Some(path) = &pack {
+        let what = system.slot().ok_or("this game's cartridge has no slot")?;
+        tessera_loader::fill_slot(system.as_mut(), path, std::fs::read(path)?)?;
+        println!("{what}: {path}");
     }
     let mut audio = Vec::new();
     let start = Instant::now();
