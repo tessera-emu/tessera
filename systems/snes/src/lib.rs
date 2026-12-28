@@ -58,6 +58,10 @@ const BUTTONS: &[(Button, &str)] = &[
     (Button::Start, "Start"),
 ];
 
+/// How long the BS-X cartridge's program is given before a download
+/// started by itself takes over: to its first picture.
+const SET_UP_FRAMES: u32 = 180;
+
 pub const INFO: SystemInfo = SystemInfo {
     id: "snes",
     name: "Super Nintendo",
@@ -171,6 +175,60 @@ enum Target {
 
 impl Snes {
     pub fn new(cart: Cart) -> Self {
+        let mut snes = Self::powered(cart);
+        if snes.bus.cart.starts_straight() {
+            snes.hand_over();
+        }
+        snes
+    }
+
+    /// Start a Satellaview download as the BS-X cartridge would, without
+    /// its town. That cartridge's program runs first, unseen, as far as
+    /// its first picture. Then the machine is made what that program
+    /// makes it on starting a download from its menu, which is the same
+    /// for every download and was read from the program doing it
+    /// (`crates/loader/examples/bsx_trace.rs`):
+    ///
+    /// - the board set for the download, and the download in the
+    ///   board's memory if it is one that is copied
+    /// - the save memory and the console's memory as the program has
+    ///   them: it leaves routines in the first that downloads call, and
+    ///   they use the second
+    /// - the sound chip waiting for a program, with the program's own
+    ///   still in its memory, which some downloads count on
+    /// - the processor at the download's start in the upper half of the
+    ///   banks, with the registers below
+    ///
+    /// The rest of the console is as the power leaves it. With the
+    /// picture and interrupt registers as they are at the program's
+    /// first picture, which isn't how it has them on starting a
+    /// download, some downloads run off into nothing.
+    fn hand_over(&mut self) {
+        for _ in 0..SET_UP_FRAMES {
+            self.run_frame_with(&[]);
+        }
+        self.bus.sync_apu();
+        let mut cart = self.bus.cart.clone();
+        if let Some(bsx) = &mut cart.bsx {
+            bsx.hand_over();
+        }
+        let mut old = std::mem::replace(self, Self::powered(cart));
+        self.bus.wram = std::mem::take(&mut old.bus.wram);
+        self.bus.apu = old.bus.apu;
+        self.bus.apu.reset();
+        // Nothing of those frames is heard.
+        self.bus.apu.drain_audio(&mut Vec::new());
+        use tessera_cpu::wdc65816::Bus as _;
+        let start = u16::from_le_bytes([self.bus.read(0x80_FFFC), self.bus.read(0x80_FFFD)]);
+        let cpu = &mut self.cpu;
+        (cpu.pbr, cpu.pc, cpu.dbr, cpu.d, cpu.s) = (0x80, start, 0x80, 0, 0x1E7C);
+        (cpu.a, cpu.x, cpu.y) = (0x5A80, 0xFFFF, 0);
+        // Native mode, an 8-bit accumulator and 16-bit index registers,
+        // interrupts held off.
+        (cpu.e, cpu.p) = (false, 0xA5);
+    }
+
+    fn powered(cart: Cart) -> Self {
         let mut snes = Self { cpu: Cpu::new(), bus: Bus::new(cart), frame: Framebuffer::new(256, 224), frames: 0, region: None, crop_overscan: false, ram_cheats: Vec::new(), pointed: None };
         snes.bus.reset_delay();
         snes.cpu.reset(&mut snes.bus);

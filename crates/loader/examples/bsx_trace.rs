@@ -17,7 +17,7 @@ fn main() {
     let file = tessera_loader::unpack(&name, std::fs::read(&path).unwrap()).unwrap();
     if let Some(h) = tessera_snes::PackHeader::parse(&file.data) {
         let raw = &file.data[h.at + 0x20..h.at + 0x30];
-        println!("header: {:?}, blocks {:08X}, starts {:?}, map {:02X}, execution {:02X}", h.map, h.blocks, h.starts, raw[8], raw[9]);
+        println!("header: script {}, {:?}, blocks {:08X}, starts {:?}, map {:02X}, execution {:02X}", h.script, h.map, h.blocks, h.starts, raw[8], raw[9]);
     }
     let mut snes = Snes::new(Cart::town_with_pack(&bios, &file.data).unwrap());
     let sum = |snes: &Snes| snes.framebuffer().pixels.iter().fold(0xCBF2_9CE4_8422_2325u64, |sum, &b| (sum ^ b as u64).wrapping_mul(0x0100_0000_01B3));

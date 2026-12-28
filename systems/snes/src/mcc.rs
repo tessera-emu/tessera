@@ -72,8 +72,7 @@ pub struct Bsx {
     pub unit: BaseUnit,
     /// The console's clock, ticks a second: the pack keeps time by it.
     rate: u64,
-    /// The settings the power leaves, where they aren't the chip's own:
-    /// for a download started without the town.
+    /// The settings a download is handed over with ([`Self::hand_over`]).
     start: u16,
     /// Whether that download is copied to the memory as it starts, and
     /// which of the pack's 128 KiB blocks are its own: bit n for block n,
@@ -87,18 +86,36 @@ impl Bsx {
         Self { written: POWER, set: POWER, irq_enable: false, psram: vec![0; PSRAM], pack: None, pack_file: Vec::new(), unit: BaseUnit::default(), rate: rate as u64, start: POWER, copied: false, blocks: 0 }
     }
 
-    /// The board as the BS-X cartridge leaves it on starting the first
-    /// download of the pack in `file`: wired as a HiROM or not, and
-    /// copied to the memory or run where it is. `blocks` is which of the
-    /// pack's blocks the download has, as its header says.
+    /// The board with the pack in `file` in its slot, ready to start the
+    /// pack's first download as the cartridge's program would
+    /// ([`Self::hand_over`]): wired as a HiROM or not, and copied to the
+    /// memory or run where it is. `blocks` is which of the pack's blocks
+    /// the download has, as its header says.
     pub fn started(rate: u32, file: &[u8], hirom: bool, copied: bool, blocks: u32) -> Self {
         let mut bsx = Self::new(rate);
         bsx.blocks = blocks;
         bsx.start = if copied { COPIED } else { IN_PLACE } | if hirom { MAPPING } else { 0 };
         bsx.copied = copied;
         bsx.set_pack(Some(file));
-        bsx.power();
         bsx
+    }
+
+    /// Do what the BS-X cartridge's program does last on starting a
+    /// download: copy it to the memory if it is one that is copied, and
+    /// set the chip for it.
+    pub fn hand_over(&mut self) {
+        if self.copied {
+            // The download's blocks one after another, wherever in the
+            // pack they are.
+            let block = crate::pack::BLOCK;
+            let whole = self.pack_file.len() / block;
+            let own = |n: &usize| self.blocks == 0 || *n < 32 && self.blocks >> n & 1 != 0;
+            for (to, from) in (0..whole).filter(own).take(PSRAM / block).enumerate() {
+                self.psram[to * block..(to + 1) * block].copy_from_slice(&self.pack_file[from * block..(from + 1) * block]);
+            }
+        }
+        self.written = self.start;
+        self.commit();
     }
 
     /// The settings as they stand: bit n is the one written at bank n.
@@ -116,17 +133,7 @@ impl Bsx {
     /// The power coming on, or the reset button. The memory keeps what
     /// it held.
     pub fn power(&mut self) {
-        self.written = self.start;
-        if self.copied {
-            // The download's blocks one after another, wherever in the
-            // pack they are.
-            let block = crate::pack::BLOCK;
-            let whole = self.pack_file.len() / block;
-            let own = |n: &usize| self.blocks == 0 || *n < 32 && self.blocks >> n & 1 != 0;
-            for (to, from) in (0..whole).filter(own).take(PSRAM / block).enumerate() {
-                self.psram[to * block..(to + 1) * block].copy_from_slice(&self.pack_file[from * block..(from + 1) * block]);
-            }
-        }
+        self.written = POWER;
         self.irq_enable = false;
         self.commit();
         if let Some(pack) = &mut self.pack {
@@ -433,25 +440,33 @@ mod tests {
         // Run where it is, as a LoROM: the pack under both halves, the
         // memory at `$70`, and the pack closed to writes.
         let mut bsx = Bsx::started(21_477_272, &pack, false, false, 0);
+        // Until the hand-over the board is as the power leaves it.
+        assert_eq!((bsx.settings(), bsx.at(0x00_8000)), (POWER, At::Rom(0)));
+        bsx.hand_over();
         assert_eq!((read(&mut bsx, &[], 0x00_FFFC), read(&mut bsx, &[], 0x81_8000), bsx.at(0x70_0000), bsx.at(0x60_0000)), (Some(0x80), Some(0x81), At::Psram(0), At::Psram(0)));
         bsx.write(0x00_8000, 0x90, &mut []);
         assert_eq!(read(&mut bsx, &[], 0x00_8000), Some(0x80));
         // As a HiROM.
         let mut bsx = Bsx::started(21_477_272, &pack, true, false, 0);
+        bsx.hand_over();
         assert_eq!((read(&mut bsx, &[], 0x00_FFFC), read(&mut bsx, &[], 0xC1_0000), bsx.at(0x70_0000)), (Some(0x81), Some(0x82), At::Psram(0)));
         // Copied: the memory has it, under both halves, and a change to
         // it lasts until the reset button.
         let mut bsx = Bsx::started(21_477_272, &pack, false, true, 0);
+        bsx.hand_over();
         assert_eq!((read(&mut bsx, &[], 0x00_FFFC), read(&mut bsx, &[], 0x8F_8000), bsx.at(0x00_8000)), (Some(0x80), Some(0x8F), At::Psram(0)));
         bsx.write(0x00_8000, 0x12, &mut []);
         assert_eq!(read(&mut bsx, &[], 0x80_8000), Some(0x12));
         bsx.power();
+        bsx.hand_over();
         assert_eq!(read(&mut bsx, &[], 0x80_8000), Some(0x80));
         let mut bsx = Bsx::started(21_477_272, &pack, true, true, 0);
+        bsx.hand_over();
         assert_eq!((read(&mut bsx, &[], 0x00_FFFC), read(&mut bsx, &[], 0xC7_0000), read(&mut bsx, &[], 0x40_0000)), (Some(0x81), Some(0x8E), Some(0x80)));
         // A download that has the pack's third, fourth and seventh
         // blocks is copied as those three, one after another.
         let mut other = Bsx::started(21_477_272, &pack, true, true, 0b0100_1100);
+        other.hand_over();
         assert_eq!([0x40_0000, 0x42_0000, 0x44_0000, 0x46_0000].map(|a| read(&mut other, &[], a)), [Some(0x88), Some(0x8C), Some(0x98), Some(0x00)]);
         // The cartridge's ROM, switched in with no file for it, is
         // nothing.

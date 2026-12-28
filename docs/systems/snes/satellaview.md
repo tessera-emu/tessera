@@ -1,11 +1,12 @@
 # Satellaview plan
 
-Agreed 2026-12-27. Steps 0 and 1 are done, step 2 but for its
-comparison with bsnes, and step 3 but for the downloads that show
-nothing: the BS-X cartridge's file starts in the town, and a download
-starts straight in, as that cartridge would leave the machine on starting
-it. Of the library's 300, 267 show moving pictures that way. A download
-needs the BS-X cartridge's file, as a chip's game needs the chip's.
+Agreed 2026-12-27. Steps 0, 1 and 3 are done, and step 2 but for its
+comparison with bsnes: the BS-X cartridge's file starts in the town, and
+a download starts straight in, as that cartridge leaves the machine on
+starting it; a script, which only the town can run, starts in the town.
+Of the library's 300, 282 show moving pictures and the other 18 are
+accounted for. A download needs the BS-X cartridge's file, as a chip's
+game needs the chip's.
 
 **Goal:** the Satellaview's downloads play in the
 [Super Nintendo core](README.md): a game kept on a memory pack starts from
@@ -110,35 +111,60 @@ it.
 ### 3. Straight in
 
 - [x] The machine as the BS-X cartridge leaves it (2026-12-27), read from
-  the cartridge's own program starting nineteen downloads from the
-  house's menu (`crates/loader/examples/bsx_trace.rs`):
-  - one that runs where it is: the cartridge's ROM switched out, the
-    memory at `$60` and `$70`, the pack closed to writes, laid out as the
-    download's header says
-  - one that is copied: its own blocks one after another in the memory,
-    the memory under both halves, the pack open to writes
-  - the save memory as the cartridge's program sets it up when the power
-    comes on, which it does unseen for 180 frames before the download
-    starts: it writes routines there that downloads call. Without them
-    30 more of the library show nothing
-  - the processor starts as at a reset, from the download's own vector.
-    What the cartridge's program leaves in the console's memory isn't
-    carried over
+  the cartridge's own program starting downloads from the house's menu
+  (`crates/loader/examples/bsx_trace.rs`). It is the same for every
+  download:
+  - the board: for one that runs where it is, the cartridge's ROM
+    switched out, the memory at `$60` and `$70`, the pack closed to
+    writes; for one that is copied, its own blocks one after another in
+    the memory, the memory under both halves, the pack open to writes;
+    either laid out as the download's header says
+  - the processor at the download's start in bank `$80`, in native mode
+    with an 8-bit accumulator, 16-bit index registers and interrupts held
+    off; A `5A80`, X `FFFF`, Y 0, the stack at `1E7C`, the data bank `$80`
+  - the sound chip waiting for a program, interrupts off
+  - the save memory and the console's memory as the cartridge's program
+    has them: it leaves routines in the first that downloads call
+- [x] How a straight start gets there (2026-12-27): the cartridge's
+  program runs unseen for 180 frames, to its first picture; then a
+  freshly powered console is given that run's save memory, console
+  memory and sound chip, and the board and processor are set as above.
+  Three simpler ways were tried and each lost some downloads: a fresh
+  console alone (30 show nothing, for want of the routines in the save
+  memory); with the save memory and console memory but a fresh sound
+  chip (one waits on the sound chip for ever); and the console the
+  program ran on, carried on with (three run off into nothing, the
+  picture and interrupt registers at the program's first picture not
+  being what it has them as on starting a download)
+- [x] A script starts in the town (2026-12-27), with the pack in the slot
+  to pick from the house's menu: the cartridge's program runs a script
+  itself and never hands over to it. 13 of the library are scripts, the
+  magazines among them
 - [x] Each kind of pack started straight shows what it shows started from
   the town (2026-12-27), over 1,500 frames: all of them for *BS F-Zero
-  Grand Prix 2 - Practice* (LoROM, in place), *Wild Guns* and *Chrono
-  Trigger - Jet Bike Special* (HiROM, copied), 1,499 for *Kirby no
-  Omochabako - Arrange Ball* (LoROM, copied), 1,395 for a pack of two
-  downloads, 1,335 for *Super Bombliss*, a SoundLink game, and 911 for
-  *Jissen Pachi-Slot Hisshouhou! Twin* (HiROM, in place). Where the two
-  part hasn't been looked into
+  Grand Prix 2 - Practice* and *Wild Guns* (LoROM, in place), *Kirby no
+  Omochabako - Arrange Ball* (LoROM, copied), *Chrono Trigger - Jet Bike
+  Special* (HiROM, copied) and a pack of two downloads; 1,499 for
+  *Konae-chan no Dokidoki Penguin Kazoku*; 1,335 for *Super Bombliss*, a
+  SoundLink game; 1,113 for *Jissen Pachi-Slot Hisshouhou! Twin* (HiROM,
+  in place). Where the last two part hasn't been looked into
 - [x] The whole library swept (`crates/loader/examples/bs_sweep.rs`,
-  2026-12-27): of 300, 267 show moving pictures in their first 1,500
-  frames, 2 more had shown them and were between screens, and 31 show
-  nothing
-- [ ] The 31 that show nothing: 23 are SoundLink broadcasts or magazines
-  and 8 are data for another cartridge or for the town, by their names.
-  None has been started from the town to see what it shows there
+  2026-12-27): of 300, 282 show moving pictures in their first 1,500
+  frames (13 of them the town, for a script), 2 more had shown them and
+  were between screens, and 16 show nothing
+- [x] The 16 that show nothing, each started from the town too
+  (2026-12-27):
+  - 11 are data and not programs, which the town doesn't start either:
+    *Organic Stone - Honpen*, *Ryouma de Yuku* (two), *Sound Novel
+    Tsukuru Data*, *Zapping Gekijou*, *RPG Tsukuru 2*, *Sound Novel 1*,
+    *SD Gundam G Next* (two) and *Same Game* (two). The last four are for
+    a cartridge with a slot, which is step 4
+  - one, a *Kodomo Chousadan Mighty Pockets*, shows nothing started from
+    the town either, frame for frame: a SoundLink game with nothing in
+    the air
+  - 4 have their starts used up, so the town refuses them and there is
+    nothing to compare with: *BS Fuurai no Shiren - Surara o Sukue*
+    (three) and the other *Mighty Pockets*. All are SoundLink
 - [ ] The first download of a pack is the one started: 35 packs hold more
 - [ ] A download whose starts are used up starts all the same (103 of
   them): the town refuses those, so there is nothing to compare with
