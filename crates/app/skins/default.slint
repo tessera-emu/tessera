@@ -399,18 +399,20 @@ component GameTile inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     property <length> card-h: root.width * 0.75 + 58 * S.p;
+    property <length> line: max(1px, 1.5 * S.p);
     callback options;
     TouchArea { clicked => { root.clicked(); } }
     Rectangle {
         x: 0; y: 0;
         width: root.width;
         height: root.width * 0.75;
-        GamePicture { width: 100%; height: 100%; over: true; game: root.game; }
+        // Inside the line, which would show it through.
+        GamePicture { x: line; y: line; width: parent.width - 2 * line; height: parent.height - line; radius: 12 * S.p - line; over: true; game: root.game; }
         if tag != "" : Tag { x: 8 * S.p; y: 8 * S.p; most: parent.width - 16 * S.p; text: tag; }
         if game.color : Tag { x: parent.width - self.width - 8 * S.p; y: parent.height - self.height - 8 * S.p; mark: true; }
     }
     // A line in the system's color, so that cards alike don't run together.
-    Rectangle { y: 0; height: card-h; border-radius: 12 * S.p; border-width: max(1px, 1.5 * S.p); border-color: S.tint(game.system).with-alpha(0.4); }
+    Rectangle { y: 0; height: card-h; border-radius: 12 * S.p; border-width: line; border-color: S.tint(game.system).with-alpha(0.4); }
     Ring { y: 0; width: root.width; height: card-h; on: root.selected; radius: 12 * S.p; }
     property <length> room: root.width - (S.pointer ? 46 : 24) * S.p;
     CardTitle {
