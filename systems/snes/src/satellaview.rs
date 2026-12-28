@@ -76,12 +76,28 @@ fn transmission(channel: u16, now: u64) -> Vec<u8> {
     }
 }
 
-/// When in the day the broadcast's clock starts, in seconds: at six in
+/// When in the day the broadcast's clock starts by itself, in seconds: at six in
 /// the evening, the hour the games that follow the clock were on. *BS
 /// F-Zero Grand Prix 2* takes entries only in that hour, and the first
 /// *BS Zelda* shows its opening before it and lets go of Link at seven
 /// minutes past.
 const START: u64 = 18 * 3_600;
+/// And for *BS Zelda*, whose first seven minutes were a story told by
+/// radio: just before Link can move. What the hour has in store for him
+/// comes after.
+const START_ZELDA: u64 = START + 6 * 60 + 30;
+
+/// The player's choice of when the broadcast's clock starts.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Clock {
+    /// By the download.
+    #[default]
+    Auto,
+    /// At a time of day, in seconds.
+    At(u64),
+    /// At the time it is where the player is.
+    Here,
+}
 
 /// One of the two channels the unit listens to.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -202,6 +218,11 @@ fn packet_time(now: u64) -> [u8; 8] {
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct BaseUnit {
+    /// When the clock starts, the next time it does. It isn't in a save
+    /// state, which has the time it started.
+    pub choice: Clock,
+    /// Whether the pack in the slot is one of *BS Zelda*'s.
+    pub zelda: bool,
     regs: [u8; COUNT],
     streams: [Stream; 2],
     /// The broadcast's time when the unit was first asked anything, in
@@ -213,7 +234,7 @@ pub struct BaseUnit {
 
 impl BaseUnit {
     pub fn power(&mut self) {
-        *self = Self::default();
+        *self = Self { choice: self.choice, zelda: self.zelda, ..Self::default() };
     }
 
     /// Whether an address in the lower banks is the unit's.
@@ -233,7 +254,13 @@ impl BaseUnit {
     /// The broadcast's time, where the world's is `now`.
     fn clock(&mut self, now: u64) -> u64 {
         if self.started == 0 {
-            self.started = now - now % 86_400 + START;
+            let day = now - now % 86_400;
+            self.started = match self.choice {
+                Clock::Auto if self.zelda => day + START_ZELDA,
+                Clock::Auto => day + START,
+                Clock::At(time) => day + time,
+                Clock::Here => now.saturating_add_signed(chrono::Local::now().offset().local_minus_utc().into()),
+            };
         }
         self.started + u64::from(self.frames) / 60
     }
@@ -374,6 +401,25 @@ mod tests {
         let mut other = BaseUnit::default();
         other.load_state(&mut StateReader::new(&w.into_bytes())).unwrap();
         assert_eq!(other, unit);
+    }
+
+    #[test]
+    fn the_clock_starts_when_the_player_says() {
+        let start = |choice, zelda| {
+            let mut unit = BaseUnit { choice, zelda, ..BaseUnit::default() };
+            // The choice outlives the power button.
+            unit.clock(NOW);
+            unit.power();
+            unit.clock(NOW) % 86_400
+        };
+        assert_eq!(start(Clock::Auto, false), 18 * 3_600);
+        assert_eq!(start(Clock::Auto, true), 18 * 3_600 + 390);
+        assert_eq!(start(Clock::At(18 * 3_600), true), 18 * 3_600);
+        // Once it goes, another choice waits for the next start.
+        let mut unit = BaseUnit::default();
+        unit.clock(NOW);
+        unit.choice = Clock::At(0);
+        assert_eq!(unit.clock(NOW) % 86_400, 18 * 3_600);
     }
 
     #[test]

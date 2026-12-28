@@ -116,6 +116,14 @@ read from bsnes's source.
   *BS Zelda* shows its opening before 18:00 and lets go of Link at
   18:07. The day of the week is 1 for Monday, which *fullsnes* guesses
   and nothing here has tested
+- [x] A choice of when that clock starts, the Broadcast clock setting
+  (2026-12-28). By itself it is 18:06:30 for the seven *BS Zelda*
+  episodes, known by a title that begins `BS ZELDA`: held still for seven
+  minutes, the game looked broken to its first player here. Started at
+  18:54 the first episode ends by 18:57, with a picture of the town.
+  Outside the 18:00 hour it goes by the minute, or so it seems: at 12:00
+  Link is held, at 19:30 he isn't. *Inishie no Sekiban* counts from its
+  own start
 - [x] A download waits for the BS-X cartridge's file, and goes in its
   slot when the file is found (2026-12-27). Each download keeps a save of
   its own, so the town asks for a name again with each
@@ -282,8 +290,10 @@ start them all the same.
 
 - The satellite's data: the town's shops, news and downloads, from the
   data files other emulators read (`BSX0120-0.bin` and the like).
-- A choice of when the broadcast's clock starts: it is always 18:00,
-  and a game on at another hour, if there is one, would wait.
+- *Inishie no Sekiban*'s missing graphics: its four episodes run with
+  black rooms (the first background's map holds only the blank tile). A
+  [fan's account](https://note.com/soundlink_games/n/nc6a961776d56?hl=en)
+  says the data came apart from the download, to the cartridge's memory.
 - SoundLink's voices and music, which came by radio beside the data and
   were never kept. Those games run without them where they run at all.
 - The prototype packs of 2 and 4 MB, which were never sold.

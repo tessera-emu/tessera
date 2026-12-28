@@ -141,6 +141,13 @@ pub const SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Choice(&[("pads", "Two pads"), ("multitap", "Multitap, five players"), ("mouse", "Mouse"), ("super_scope", "Super Scope"), ("justifier", "Justifier")]),
         default: "pads",
     },
+    SettingDef {
+        key: "broadcast_clock",
+        label: "Broadcast clock",
+        description: "For Satellaview games: the time it is on the satellite when a game starts. Some follow that clock. BS Zelda was on from 18:00 to 19:00: Link can't move before 18:07, and play ends at about 18:57. Automatic starts BS Zelda at 18:06:30 and other games at 18:00. A change counts the next time a game starts anew; a save state keeps its own time.",
+        kind: SettingKind::Choice(&[("auto", "Automatic"), ("1800", "18:00"), ("1810", "18:10"), ("1820", "18:20"), ("1830", "18:30"), ("1840", "18:40"), ("1850", "18:50"), ("here", "This device's time")]),
+        default: "auto",
+    },
 ];
 
 /// 4 added the controller ports, 5 the Satellaview's streams.
@@ -584,6 +591,17 @@ impl System for Snes {
                 if plugged != self.bus.ports.plugged {
                     self.bus.ports = ports::Ports::new(plugged);
                     self.pointed = None;
+                }
+            }
+            ("broadcast_clock", _) => {
+                let choice = match value {
+                    "auto" => satellaview::Clock::Auto,
+                    "here" => satellaview::Clock::Here,
+                    "1800" | "1810" | "1820" | "1830" | "1840" | "1850" => satellaview::Clock::At(18 * 3_600 + value[2..].parse::<u64>().unwrap_or(0) * 60),
+                    _ => return Err(format!("no broadcast clock {value:?}")),
+                };
+                if let Some(bsx) = &mut self.bus.cart.bsx {
+                    bsx.unit.choice = choice;
                 }
             }
             _ => return Err(format!("unknown setting {key:?}")),

@@ -127,6 +127,9 @@ impl Bsx {
     pub fn set_pack(&mut self, file: Option<&[u8]>) {
         self.pack_file = file.map_or(Vec::new(), <[u8]>::to_vec);
         self.pack = file.map(Pack::flash);
+        // Its episodes are "BS ZELDA" and a number; the later *Inishie no
+        // Sekiban* has another title, and keeps a time of its own.
+        self.unit.zelda = file.is_some_and(|file| crate::PackHeader::parse(file).is_some_and(|h| file[h.at + 0x10..].starts_with(b"BS ZELDA")));
         self.commit();
     }
 

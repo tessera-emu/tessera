@@ -24,8 +24,9 @@ betas before 0.1.0 are on the
   system of their own in the library. They need the BS-X cartridge's file
   (`BS-X.bin`) in the BIOS folder. The satellite tells the time and
   nothing else: the games that waited for its voice and music play
-  without them, and the ones that follow its clock, such as *BS Zelda no
-  Densetsu*, find it at six in the evening each time they start.
+  without them, and the ones that follow its clock find it at six in the
+  evening each time they start, or *BS Zelda no Densetsu* just before
+  Link can move. A Broadcast clock setting starts it at another time.
 - **Super Nintendo:** a Memory pack setting for the cartridges with a slot
   for a Satellaview memory pack, such as *RPG Tsukuru 2* and *Sound Novel
   Tsukuru*.

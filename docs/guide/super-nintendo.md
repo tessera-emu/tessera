@@ -112,12 +112,23 @@ files, are a system of their own in the library, **Satellaview**, from a
 - **The satellite tells the time and nothing else.** Nothing is
   broadcast any more, so a game that waited for the broadcast's voice or
   music (the SoundLink games) plays without it.
-- **Some games follow the broadcast's clock,** which here starts at six
-  in the evening each time a game does, and goes at the game's pace. *BS
-  Zelda no Densetsu* holds Link in the first cave until seven minutes
-  past, as it did while its story was read out, and *BS F-Zero Grand
-  Prix 2* takes entries for a few minutes before its first race.
-  [Fast-forward](controls.md) through the wait.
+- **Some games follow the broadcast's clock,** which goes at the game's
+  pace from the time it starts at. *BS Zelda no Densetsu* was on from 18:00
+  to 19:00, for everyone at once: Link can't move before 18:07, as its story
+  was being read out, some things happen at set minutes, and play ends at
+  about 18:57. *BS F-Zero Grand Prix 2* takes entries for a few minutes
+  after 18:00, before its first race.
+- **The clock starts** at 18:00 each time a game does, and for *BS Zelda*
+  at 18:06:30, so there is next to no wait. **Broadcast clock**, in
+  Settings › Systems › Super Nintendo, starts it at another time, for
+  every game or for one: later in the hour, or the time it is where you
+  are, as some emulators do. It counts the next time a game starts anew;
+  a save state keeps its own time.
+- ***BS Zelda*'s *Inishie no Sekiban*** keeps a time of its own, so its
+  first six minutes or so are a wait whatever the setting:
+  [fast-forward](controls.md) through them. Its rooms are black. By one
+  fan's account, the graphics came by satellite apart from the download
+  and aren't in the files that were kept.
 - **Some packs aren't games:** data for a cartridge with a slot, below.
   They show nothing when started by themselves.
 - A pack that holds several downloads starts its first.
@@ -157,6 +168,8 @@ In Settings › Systems › Super Nintendo, for every game or for one:
   50 Hz console, and some refuse to start on the wrong one.
 - **Crop overscan:** a few games draw 239 lines where most draw 224. This
   hides the extra ones, so the picture keeps one size.
+- **Broadcast clock:** the time it is on the satellite when a
+  [Satellaview](#satellaview) game starts.
 
 ## What it needs
 
