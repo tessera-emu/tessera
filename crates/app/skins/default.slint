@@ -328,7 +328,11 @@ component GamePicture inherits Rectangle {
     in property <Game> game;
     in property <length> radius: 12 * S.p;
     in property <length> icon: min(self.height * 0.48, 72 * S.p);
-    border-radius: radius;
+    in property <bool> over;              // there's more of its card under it
+    border-top-left-radius: radius;
+    border-top-right-radius: radius;
+    border-bottom-left-radius: over ? 0px : radius;
+    border-bottom-right-radius: over ? 0px : radius;
     clip: game.thumb.width > 0;
     background: game.thumb.width > 0 ? Theme.surface : S.tile(game.system);
     if game.thumb.width > 0 : Image {
@@ -394,22 +398,23 @@ component GameTile inherits Rectangle {
     in property <string> tag;
     in property <bool> selected;
     callback clicked;
+    property <length> card-h: root.width * 0.75 + 58 * S.p;
     callback options;
     TouchArea { clicked => { root.clicked(); } }
     Rectangle {
         x: 0; y: 0;
         width: root.width;
         height: root.width * 0.75;
-        GamePicture { width: 100%; height: 100%; game: root.game; }
-        // A line in the system's color, so that cards alike don't run together.
-        Rectangle { border-radius: 12 * S.p; border-width: max(1px, 1.5 * S.p); border-color: S.tint(game.system).with-alpha(0.4); }
+        GamePicture { width: 100%; height: 100%; over: true; game: root.game; }
         if tag != "" : Tag { x: 8 * S.p; y: 8 * S.p; most: parent.width - 16 * S.p; text: tag; }
         if game.color : Tag { x: parent.width - self.width - 8 * S.p; y: parent.height - self.height - 8 * S.p; mark: true; }
-        Ring { on: root.selected; radius: 12 * S.p; }
     }
-    property <length> room: root.width - (S.pointer ? 34 * S.p : 0px);
+    // A line in the system's color, so that cards alike don't run together.
+    Rectangle { y: 0; height: card-h; border-radius: 12 * S.p; border-width: max(1px, 1.5 * S.p); border-color: S.tint(game.system).with-alpha(0.4); }
+    Ring { y: 0; width: root.width; height: card-h; on: root.selected; radius: 12 * S.p; }
+    property <length> room: root.width - (S.pointer ? 46 : 24) * S.p;
     CardTitle {
-        x: 0;
+        x: 12 * S.p;
         y: root.width * 0.75 + 10 * S.p;
         width: root.room;
         height: 20 * S.p;
@@ -419,7 +424,7 @@ component GameTile inherits Rectangle {
         size: 15 * S.p;
     }
     HorizontalLayout {
-        x: 0;
+        x: 12 * S.p;
         y: root.width * 0.75 + 31 * S.p;
         width: root.room;
         height: 18 * S.p;
@@ -428,8 +433,8 @@ component GameTile inherits Rectangle {
         Words { text: root.about; color: Theme.muted; font-size: 13 * S.p; horizontal-stretch: 1; }
     }
     if S.pointer : Dots {
-        x: parent.width - 34 * S.p;
-        y: root.width * 0.75 + 2 * S.p;
+        x: parent.width - 42 * S.p;
+        y: root.width * 0.75 + 7 * S.p;
         clicked => { root.options(); }
     }
 }
@@ -499,7 +504,7 @@ component Games inherits Rectangle {
     list-view := Flickable {
         property <length> gap: 18 * S.p;
         property <length> tile-w: max(80px, (root.across - (columns - 1) * gap) / columns);
-        property <length> row-h: list ? 62 * S.p : tile-w * 0.75 + 71 * S.p;
+        property <length> row-h: list ? 62 * S.p : tile-w * 0.75 + 76 * S.p;
         property <int> rows: ceil(games.length / columns);
         // Room for the ring over the first row.
         property <length> head: 10 * S.p;
@@ -1403,8 +1408,8 @@ export component App inherits Window {
             property <length> hero-h: !any ? 0px : pic-w * 0.75 + (S.tall ? 154 * S.p : 0px);
             property <length> tile-w: (S.small ? 140 : S.tall ? 152 : 172) * S.p;
             property <length> recent-y: hero-y + (any ? hero-h + gap : 0px);
-            property <length> recent-h: more ? 32 * S.p + tile-w * 0.75 + 54 * S.p : 0px;
-            property <length> systems-y: recent-y + (more ? recent-h + gap * 0.6 : 0px);
+            property <length> recent-h: more ? 32 * S.p + tile-w * 0.75 + 64 * S.p : 0px;
+            property <length> systems-y: recent-y + (more ? recent-h + gap * 0.3 : 0px);
             property <length> card-h: 58 * S.p;
             property <int> lines: ceil(system-cards.length / root.system-columns);
             content-width: self.width;
@@ -1492,7 +1497,7 @@ export component App inherits Window {
                     x: S.left + i * recent.pitch;
                     y: 8 * S.p;
                     width: home.tile-w;
-                    height: home.tile-w * 0.75 + 52 * S.p;
+                    height: home.tile-w * 0.75 + 58 * S.p;
                     game: tv-games[i + 1];
                     about: tv-games[i + 1].system;
                     selected: home.caret-here && home-row == 1 && home-item == i;
