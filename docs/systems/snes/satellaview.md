@@ -1,8 +1,8 @@
 # Satellaview plan
 
 Agreed 2026-12-27. Steps 0, 1 and 3 are done, step 2 but for its
-comparison with bsnes, and step 4 but for its setting in the app (a
-cartridge with a slot reads the pack put in it): the BS-X cartridge's file starts in the town, and
+comparison with bsnes, and step 4 but for a look at its setting in the
+app (a cartridge with a slot reads the pack chosen for it): the BS-X cartridge's file starts in the town, and
 a download starts straight in, as that cartridge leaves the machine on
 starting it; a script, which only the town can run, starts in the town.
 Of the library's 300, 282 show moving pictures and the other 18 are
@@ -205,7 +205,14 @@ it.
     No. 1* have no pack in the library
 - [ ] What each of those games then shows of its pack, by someone who can
   read its menus
-- [ ] The Memory pack setting, in the app: with step 5
+- [x] The Memory pack setting (2026-12-27): a row on the settings page
+  of a game whose cartridge has a slot, while it is played, stepping
+  through the library's Satellaview games and "None". It is the game's
+  own (`[games."<game>"] memory_pack`, the file's name) and the pack goes
+  in the next time the game starts. Seen in the desktop app's log to put
+  *Organic Stone - Honpen* in *Sound Novel Tsukuru*'s slot at the start
+- [ ] The row itself looked at and stepped in the app, on a desktop and a
+  handheld
 - [ ] What a game wrote to a pack is kept with the game's save, whichever
   pack is in: it should go with the pack it was written to
 - [ ] Against bsnes

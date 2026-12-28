@@ -335,6 +335,12 @@ impl Session {
         }
     }
 
+    /// What goes in the slot of the game's cartridge, if it has one
+    /// ([`System::slot`]).
+    pub fn cartridge_slot(&self) -> Option<&'static str> {
+        self.system.slot()
+    }
+
     /// What the game can't start without and doesn't have, if anything
     /// ([`System::missing_firmware`]): a session to drop, not to play.
     pub fn missing_firmware(&self) -> Option<&'static str> {
@@ -1038,7 +1044,8 @@ fn set_up(system: &mut dyn System, files: &GameFiles, config: &Config, paths: &P
             }
             Some(Err(e)) => log::warn!("[systems.{id}] {e}"),
             // The app's own: the shader and its parameters.
-            None if key == "shader" || key.starts_with("shader.") => {}
+            // And what the app puts in the cartridge's slot.
+            None if key == "shader" || key.starts_with("shader.") || key == crate::config::SLOT => {}
             None => log::warn!("[systems.{id}] unknown setting {key:?}"),
         }
     }

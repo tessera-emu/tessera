@@ -4767,6 +4767,9 @@ struct SystemPage {
     /// The shader in effect for the scope shown, and its parameters.
     shader: String,
     params: Vec<shaders::Param>,
+    /// What goes in the slot of the cartridge of the game being played,
+    /// if it has one.
+    slot: Option<&'static str>,
 }
 
 /// What a system page's row is.
@@ -4775,6 +4778,8 @@ enum SystemRow {
     /// "Applies to": every game of the system, or the one being played.
     AppliesTo,
     Option(&'static tessera_core::SettingDef),
+    /// What is in the slot of the game's cartridge: always the game's own.
+    Slot,
     Shader,
     Param(usize),
 }
@@ -4787,7 +4792,7 @@ impl SystemPage {
     }
 
     fn len(&self) -> usize {
-        self.first() + self.defs.len() + 1 + self.params.len()
+        self.first() + self.defs.len() + usize::from(self.slot.is_some()) + 1 + self.params.len()
     }
 
     fn row(&self, row: usize) -> Option<SystemRow> {
@@ -4797,7 +4802,14 @@ impl SystemPage {
         if let Some(def) = self.defs.get(i) {
             return Some(SystemRow::Option(def));
         }
-        match i - self.defs.len() {
+        let mut i = i - self.defs.len();
+        if self.slot.is_some() {
+            match i.checked_sub(1) {
+                Some(rest) => i = rest,
+                None => return Some(SystemRow::Slot),
+            }
+        }
+        match i {
             0 => Some(SystemRow::Shader),
             p if p - 1 < self.params.len() => Some(SystemRow::Param(p - 1)),
             _ => None,
@@ -4862,6 +4874,7 @@ fn system_settings_page_for(st: &State, page: SettingsPage) -> Option<SystemPage
         title,
         shader,
         params,
+        slot: playing.and_then(Session::cartridge_slot),
     })
 }
 
@@ -4908,6 +4921,21 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
                 ));
                 if selected {
                     help = def.description.to_string() + whose(own);
+                }
+            }
+            Some(SystemRow::Slot) => {
+                let file = page.game.as_deref().and_then(|game| st.config.slot_file(game));
+                rows.push(skin::setting_row(
+                    page.slot.unwrap_or_default(),
+                    file.map_or("None", slot_label),
+                    true,
+                ));
+                if selected {
+                    help = format!(
+                        "What is in the slot of {}'s cartridge: one of the Satellaview games in the library, or nothing. It goes in the next time the game starts.{}",
+                        page.title,
+                        if slot_files(st).is_empty() { " There are no Satellaview games in the library yet." } else { "" }
+                    );
                 }
             }
             Some(SystemRow::Shader) => {
@@ -4967,6 +4995,13 @@ fn change_system_row(st: &mut State, page: &SystemPage, row: usize, forward: boo
             );
             system_setting_changed(st, page, def);
         }
+        Some(SystemRow::Slot) => {
+            if let Some(game) = &page.game {
+                let files: Vec<String> = slot_files(st).into_iter().map(|(name, _)| name).collect();
+                st.config.step_slot_file(game, &files, forward);
+                save_config(st);
+            }
+        }
         Some(SystemRow::AppliesTo) => st.settings_for_game = !st.settings_for_game,
         Some(SystemRow::Shader) => {
             let names = st.shader_names.clone();
@@ -5003,7 +5038,55 @@ fn reset_system_row(st: &mut State, page: &SystemPage, row: usize) {
             shaders::reset_param(&mut st.config, page.id, for_game, &page.params[p].id);
             save_config(st);
         }
+        Some(SystemRow::Slot) => {
+            if let Some(game) = &page.game {
+                st.config.empty_slot(game);
+                save_config(st);
+            }
+        }
         Some(SystemRow::AppliesTo) | None => {}
+    }
+}
+
+/// What can go in a cartridge's slot: the library's Satellaview games,
+/// each file's name and where it is, in the order of their names.
+fn slot_files(st: &State) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = st
+        .entries
+        .iter()
+        .filter(|e| e.system.is_some_and(|s| s.id == "satellaview"))
+        .map(|e| (e.name.clone(), e.location.clone()))
+        .collect();
+    files.sort();
+    files.dedup_by(|a, b| a.0 == b.0);
+    files
+}
+
+/// A slot's file as its player reads it: its name without the ending.
+fn slot_label(name: &str) -> &str {
+    name.rfind('.').filter(|&i| i > 0).map_or(name, |i| &name[..i])
+}
+
+/// Put in the slot of a game's cartridge what its player chose for it.
+/// Said and gone without, if it can't be: the game starts all the same.
+fn fill_slot(st: &mut State, loaded: &mut tessera_loader::Loaded, stem: &str) {
+    if loaded.system.slot().is_none() {
+        return;
+    }
+    let Some(name) = st.config.slot_file(stem).map(str::to_string) else {
+        return;
+    };
+    let location = slot_files(st).into_iter().find(|(n, _)| *n == name).map(|(_, location)| location);
+    let filled = location
+        .context("it isn't in the library")
+        .and_then(|location| st.folders.read(&location).context("reading the file"))
+        .and_then(|data| Ok(tessera_loader::fill_slot(loaded.system.as_mut(), &name, data)?));
+    if filled.is_ok() {
+        log::info!("in the slot: {name}");
+    }
+    if let Err(e) = filled {
+        log::warn!("the slot stays empty: {name}: {e:#}");
+        toast(st, format!("Could not put {} in the slot", slot_label(&name)));
     }
 }
 
@@ -7542,6 +7625,8 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
     }
     let link::Game { title, system, .. } = &game;
     let stem = tessera_session::storage::GameFiles::new(&loaded.file.name).stem;
+    let mut loaded = loaded;
+    fill_slot(st, &mut loaded, &stem);
     let session = Session::new(loaded, st.paths.clone(), st.config.clone());
     // Not started, rather than a black screen: Folders says where firmware
     // goes. Nothing of the session is kept.
