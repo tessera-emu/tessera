@@ -21,7 +21,7 @@ console's too.
 | Are the processors right? | Every case of the single-step tests passes for the 68000 and the Z80, with every bus access checked, apart from cases known to be wrong in the tests, set aside and counted |
 | Is the timing right? | The shared test ROMs for the video chip's queue, DMA, the counters and interrupts pass, apart from a short list of failures each with its reason, as [the NES's](../nes/test-roms.md#known-failures) has. Both of Titan's Overdrive demos play through, which few emulators manage |
 | Is the sound right? | The FM chip is Nuked-OPN2's, made from pictures of the chip itself, and gives the same samples as the original on the same register writes |
-| Do games play? | Every game in a library of 1,141 starts and runs without the app, and a list of games played is kept, as the [Game Boy's](../gb/compatibility.md) is |
+| Do games play? | Every game in a library of 1,096 starts and runs without the app, and a list of games played is kept, as the [Game Boy's](../gb/compatibility.md) is |
 | Is it fast enough? | Emulation plus drawing under 5 ms a frame on a handheld with a Snapdragon 865 (the roadmap's budget), with the exact FM chip |
 | Does everything work? | Each row of [Features](#features) is checked with a game that uses it |
 | Is it deterministic? | The session's `replay` example gives the same memory, picture and sound on every playback |
@@ -92,13 +92,14 @@ request or a few.
   checksum read from the header (2026-12-28). A `.bin` is a Genesis game
   by what it holds, and the library takes one only inside the system's
   folders: all but 51 of the library's games are named that way
-- [x] The library read (2026-12-28): 1,177 files, 1,141 of them Genesis
-  games. [What it holds](README.md#the-library-it-was-read-against): a
-  third of the checksums are wrong, 57 games give no region, and one is
-  over 4 MB
+- [x] The library read (2026-12-28): 1,177 files at first, 1,141 of them
+  Genesis games; then, set in order around a No-Intro set, 1,097 files
+  and 1,096 games. [What it holds](README.md#the-library-it-was-read-against):
+  a quarter of the checksums are wrong, 47 games give no region, and one
+  is over 4 MB
 - [x] The list of games with an EEPROM, with each one's wiring, from
-  BlastEm's `rom.db` (2026-12-28): 29 rows, 25 of them games in the
-  library. Not yet: the boards a header can't name (the unlicensed
+  BlastEm's `rom.db` (2026-12-28): 29 rows, which 52 files in the
+  library match. Not yet: the boards a header can't name (the unlicensed
   ones), which wait for step 6
 - [x] What the app knows before the core exists: the buttons, the boot
   ROM by name and size, both frame rates (59.92 and 49.70), its icons
@@ -117,13 +118,55 @@ starting one says they can't be played yet.
 
 ### 1. The processors
 
-- [ ] The 68000, against its single-step tests, with every bus access
-  checked by its cycle, address and value
-- [ ] The Z80, against its single-step tests the same way, and the older
-  instruction exercisers (`zexdoc`, `zexall`) as a second opinion
-- [ ] What the single steps don't reach, by unit tests from the manuals:
-  reset, interrupts by level and when each is seen, `STOP` and `HALT`,
-  the 68000's address and bus errors, the Z80's three interrupt modes
+- [x] The 68000, against its single-step tests: 1,000,060 cases in 124
+  files, none failing, with every register, both words read ahead,
+  memory, each bus cycle (its kind, length, function code, address, size
+  and value), the idle cycles between and the case's length checked
+  (`crates/cpu/src/m68k.rs`, `crates/cpu/tests/m68k.rs`, 2026-12-28).
+  The address error's long frame is among them, with what each
+  instruction had already done when it struck. A second test holds the
+  decoder to the tests' own list of which opcodes are instructions.
+  The tests were made with another emulator, and 10,692 cases are set
+  aside as wrong, by rule, in the runner. All but three are run all the
+  same, against what the chip does, and match: 3,736 of `ASR` by more
+  than the operand's size on a negative number, where the tests clear C
+  and X; 731 of `ADDQ` and `SUBQ` of a long to an address register,
+  which take 8 cycles (6 in the tests); and 6,222 divisions that
+  overflow, which set N and clear Z (left alone in the tests), 1,265 of
+  them `DIVS` that only find it out at the end (always early in the
+  tests). The manual and BlastEm agree on each, and Jorge Cwik's
+  measurements of the chip on the last. The three not run: two of
+  `ASL.b` that expect all 32 bits to change, and the one division by
+  zero, which stacks the address of the division where the manual and
+  BlastEm stack the next instruction's. What the tests settle is in the
+  module's first lines
+- [x] The Z80, against its single-step tests: all 1,604,000 pass, in 1,604
+  files (every instruction, the undocumented ones and both index
+  prefixes included), with the pins checked at every T-state: the
+  address, the data and which of read, write, memory and port request is
+  low (`crates/cpu/src/z80.rs`, `crates/cpu/tests/z80.rs`, 2026-12-28).
+  Three things the tests settle that the manuals leave out: an index
+  prefix counts as an instruction that left the flags alone, for the two
+  undocumented flags of `SCF` and `CCF`; a block instruction that
+  repeats takes those two flags from its own address, and the port ones
+  spoil parity and half-carry too; and the last byte of an indexed bit
+  instruction is read as data, not fetched, so the refresh counter
+  doesn't move. Not yet: `zexdoc` and `zexall` as a second opinion,
+  which have no home that can be pinned
+- [x] What the single steps don't reach, by unit tests from the manuals
+  (2026-12-28). The 68000, 16 tests: reset, interrupts by level and mask
+  with their frame and 44 cycles, an autovector or the device's own,
+  `STOP`, the illegal instruction and both unused lines, trace, an
+  address error inside an address error's frame, which halts it, and
+  what a division costs and leaves when it overflows. The
+  Z80, 9 tests: reset, the three interrupt modes and their lengths, the
+  other interrupt, `HALT`, and the instruction `EI` waits. Not here: a
+  bus error, which no system on this processor raises, and the idle
+  cycles before a reset's first read
+- [ ] `CHK`'s flags follow the tests, where BlastEm has them otherwise
+  and the manual leaves them undefined; and BlastEm doesn't count a
+  `DIVU` whose quotient is exactly 0x10000 as an overflow, where the
+  tests and this do. Both to settle against a test made on the console
 
 **Done when:** every case of both passes, bus accesses included.
 

@@ -3,12 +3,12 @@
 The Sega Genesis, the Mega Drive outside North America, Phase 6's fourth
 system with the Super Nintendo. There is no core yet: its games are found,
 named and shown in the library, and starting one says it can't be played
-yet. The core follows [the plan](plan.md), whose step 0 this is.
+yet. The core follows [the plan](plan.md), and is two steps in.
 
 | | |
 |---|---|
-| **Status** | In progress (2026-12-28): step 0 of [the plan](plan.md), the groundwork. Not playable |
-| **Code** | `systems/megadrive`; the processors will be `crates/cpu/src/m68k.rs` and `z80.rs` |
+| **Status** | In progress (2026-12-28): steps 0 and 1 of [the plan](plan.md), the groundwork and both processors. Not playable |
+| **Code** | `systems/megadrive`; the processors are `crates/cpu/src/m68k.rs` and `z80.rs` |
 | **Machines** | Genesis and Mega Drive, 60 Hz and 50 Hz |
 | **Games** | `.md`, `.gen`, `.smd` and `.bin` in the ES-DE folder `genesis`, `megadrive` or `megadrivejp`; in a `.zip` or `.7z` or not |
 | **Firmware** | None needed. The boot ROM of later consoles is optional |
@@ -28,6 +28,9 @@ yet. The core follows [the plan](plan.md), whose step 0 this is.
   archive.
 - The games that save to a serial memory are listed, with each one's
   wiring (`systems/megadrive/src/boards.rs`).
+- Both processors, each passing its single-step tests with every bus
+  cycle checked: the 68000 on 1,000,060 cases (10,692 of them where the
+  tests are wrong, checked against what the chip does) and the Z80 on 1,604,000. Nothing runs on them yet.
 - The app knows the six-button pad, the boot ROM by name and size, and
   both frame rates (59.92 and 49.70).
 
@@ -38,47 +41,50 @@ taken for a Genesis one, and isn't shown.
 
 ## The library it was read against
 
-A collection of 1,177 files, read with
+A collection of 1,097 files, read with
 `cargo run --release -p tessera-loader --example megadrive_library -- <folder>`
-(2026-12-28). 1,141 are Genesis games; 34 are 32X games; 2 aren't known
-(a bad copy, and an unlicensed cartridge that starts like nothing else).
+(2026-12-28): a No-Intro set of one file a game, and 145 older files it
+doesn't have. 1,096 are Genesis games; one isn't known (an unlicensed
+cartridge that starts like nothing else). An older collection of 1,177
+files was read first, which is where the 32X games and most of the
+`.bin` files below came from.
 
 | | Games |
 |---|---|
-| Named `.bin` inside its archive, or loose | 1,090 |
-| Named `.md` | 51 |
-| Up to 512 KB | 374 |
-| Up to 1 MB | 376 |
-| Up to 2 MB | 310 |
-| Up to 4 MB | 80 |
+| Named `.md` | 956 |
+| Named `.bin` inside its archive, or loose | 140 |
+| Up to 512 KB | 354 |
+| Up to 1 MB | 370 |
+| Up to 2 MB | 293 |
+| Up to 4 MB | 78 |
 | Over 4 MB | 1 |
-| For the Americas alone | 430 |
-| For every region | 449 |
-| For Europe alone | 87 |
-| For Japan alone | 18 |
-| For two regions | 100 |
-| With no region the header gives | 57 |
-| Battery memory, by the header | 137 |
-| Serial memory, by the list | 25 |
-| Of those, called battery memory by the header | 12 |
-| Checksum right | 759 |
-| Checksum wrong | 382 |
-| Without Sega's name | 14 |
-| Naming a six-button pad | 93 |
-| Naming a tap | 53 |
-| Naming a mouse | 18 |
-| Naming a light gun | 5 |
-| With no title in plain letters | 36 |
+| For the Americas alone | 425 |
+| For every region | 289 |
+| For Japan alone | 142 |
+| For Europe alone | 77 |
+| For two regions | 116 |
+| With no region the header gives | 47 |
+| Battery memory, by the header | 212 |
+| Serial memory, by the list | 52 |
+| Of those, called battery memory by the header | 40 |
+| Checksum right | 837 |
+| Checksum wrong | 259 |
+| Without Sega's name | 11 |
+| Naming a six-button pad | 105 |
+| Naming a tap | 58 |
+| Naming a mouse | 15 |
+| Naming a light gun | 4 |
+| With no title in plain letters | 63 |
 
 What it says for the plan:
 
-- Nearly every file is a `.bin`, so telling one from a disc's track had to
-  come first.
-- A third of the checksums are wrong: the collection has patched and
-  altered copies, and games shipped with wrong ones. A checksum can warn;
-  it can't refuse a game.
-- The header misses the serial memory of half the games that have it, and
-  57 games give no region: both need the list and a setting.
+- The older collection named nearly every game `.bin` (1,090 of 1,141),
+  so telling one from a disc's track had to come first. 34 of its files
+  were 32X games, which aren't taken for Genesis ones.
+- A quarter of the checksums are wrong, in a set of verified copies:
+  games shipped that way. A checksum can warn; it can't refuse a game.
+- The header calls most serial memories battery memory and misses the
+  rest, and 47 games give no region: both need the list and a setting.
 - One game is over 4 MB, and needs Sega's bank switching to be read at
   all.
 
