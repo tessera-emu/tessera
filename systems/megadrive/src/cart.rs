@@ -78,6 +78,11 @@ impl Sram {
     }
 }
 
+/// *Brian Lara Cricket* (June 1995) leaves its serial memory alone unless
+/// this is in it, and never writes it there itself: the factory did. Two
+/// words of settings, both nothing, then the mark.
+const LARA: (&str, [u8; 8]) = ("T-120106", [0, 0, 0, 0, 0x31, 0x41, 0x59, 0x26]);
+
 /// A serial memory and the lines it is on.
 #[derive(Clone)]
 struct Serial {
@@ -88,6 +93,14 @@ struct Serial {
 }
 
 impl Serial {
+    /// A blank memory as the cartridge was sold.
+    fn stock(&mut self) {
+        let memory = self.chip.memory_mut();
+        if self.lines.key == LARA.0 && memory.iter().all(|&b| b == 0xFF) {
+            memory[..8].copy_from_slice(&LARA.1);
+        }
+    }
+
     /// Whether an address is in the 64 KB one of its lines is in.
     fn holds(&self, addr: u32, write: bool) -> bool {
         let near = |line: u32| if self.tight { addr & !1 == line } else { addr >> 16 == line >> 16 };
@@ -150,7 +163,11 @@ impl Cart {
         let sha1: String = tessera_core::hash::sha1(rom).iter().map(|b| format!("{b:02x}")).collect();
         let product = header.as_ref().map_or("", Header::product);
         let svp = Svp::is_in(rom).then(|| Box::new(Svp::new()));
-        let serial = eeprom_of(product, &sha1).map(|lines| Serial { lines, tight: size > lines.read_data.0 as usize, chip: I2c::new(lines.size) });
+        let serial = eeprom_of(product, &sha1).map(|lines| {
+            let mut serial = Serial { lines, tight: size > lines.read_data.0 as usize, chip: I2c::new(lines.size) };
+            serial.stock();
+            serial
+        });
         // The header calls most serial memories RAM: the lists know better.
         let listed = ram_of(product, &sha1);
         let ram = match &serial {
@@ -425,6 +442,9 @@ impl Cart {
         let len = data.len().min(to.len());
         to.fill(0xFF);
         to[..len].copy_from_slice(&data[..len]);
+        if let Some(serial) = &mut self.serial {
+            serial.stock();
+        }
         // A file with only the wired bytes (BlastEm's): the other half
         // of one with all of them is the same byte throughout.
         if let Some(ram) = self.sram.as_mut().filter(|r| self.serial.is_none() && r.width != Width::Words && data.len() * 2 == r.data.len()) {
@@ -605,6 +625,19 @@ mod tests {
         assert_eq!(cart.word(0x28_0000), 5);
         cart.write_register(0xA1_30F1, 0);
         assert_eq!(cart.word(0x20_0000), 4);
+    }
+
+    #[test]
+    fn brian_lara_comes_with_the_factorys_mark() {
+        let mut data = rom(0x10_0000, b"");
+        data[0x180..0x18E].copy_from_slice(b"GM T-120106-50");
+        let mut cart = Cart::new(&data);
+        assert_eq!(cart.battery_save().unwrap()[..9], [0, 0, 0, 0, 0x31, 0x41, 0x59, 0x26, 0xFF]);
+        // A blank save from before this gets it, and any other is left alone.
+        cart.load_battery_save(&[0xFF; 1024]).unwrap();
+        assert_eq!(cart.battery_save().unwrap()[4], 0x31);
+        cart.load_battery_save(&[7; 1024]).unwrap();
+        assert_eq!(cart.battery_save().unwrap(), vec![7; 1024]);
     }
 
     #[test]

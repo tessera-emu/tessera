@@ -51,8 +51,10 @@ is in [the guide](../../guide/genesis.md).
 - The library was run without the app, for under a minute a game. Eight
   have been played in it, on a Mac and a handheld, none of them through,
   and none on Windows or Linux.
-- Seven serial-memory games read their memory and haven't been seen
-  writing it ([the list](compatibility.md#saves)).
+- *Wonder Boy in Monster World* and its Brazilian version read their serial
+  memory and haven't been seen [writing it](compatibility.md#saves).
+- Some [hard spots deep in a game](compatibility.md#the-hard-cases) haven't
+  been reached.
 - Both Overdrive demos play from start to finish, but their pictures
   haven't been set beside a console's.
 - The first picture after loading a state in an interlaced game lacks

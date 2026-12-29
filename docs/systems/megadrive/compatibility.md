@@ -68,6 +68,7 @@ Every one of these is fixed.
 | A console built into a joystick switches its games by a read | Both Play TV ROMs |
 | Codemasters' serial memories are on the bus's other half | *Micro Machines 2*, *'96* and *Military*, *Brian Lara Cricket* and *'96*, *Shane Warne Cricket* |
 | The Justifier went on saying what it was when asked for its trigger | *Lethal Enforcers*, *Lethal Enforcers II* |
+| The factory left a mark in the serial memory that the game needs and never writes, so it saved nothing | *Brian Lara Cricket* |
 | A file of an odd length was filled out with the wrong byte | *Sonic Remix* (a hack) |
 
 ## Saves
@@ -77,16 +78,37 @@ back on a fresh start, and again with the save spoiled. The games with a
 battery that had written theirs found it as they left it (four change a few
 bytes at each start), and mended a spoiled one. *Sonic the Hedgehog 3* shows the zone it was left in.
 
-Of the games with a serial memory, all but the ones below were seen to
-write it and read it back. These read the whole of theirs, or the half they
-use, and didn't get as far as a save:
+Of the games with a serial memory, all but two were seen to write it and
+read it back. *Greatest Heavyweights*, both *NFL Quarterback Club* games,
+*Rings of Power* and *Brian Lara Cricket* had to be played to a save first.
+*Wonder Boy in Monster World* and its Brazilian version, *Turma da Mônica na
+Terra dos Monstros*, save at an inn, and neither was played that far. Both
+read theirs, which uses the same two wires.
 
-- *Brian Lara Cricket*
-- *Greatest Heavyweights*
-- *NFL Quarterback Club* and *NFL Quarterback Club 96*
-- *Rings of Power*
-- *Wonder Boy in Monster World*, and its Brazilian version *Turma da
-  Mônica na Terra dos Monstros*
+Saves were moved to and from RetroArch too ([how they fared](saves.md#retroarchs-cores)).
+
+## The hard cases
+
+[Genesis Plus GX's change log](https://raw.githubusercontent.com/ekeeke/Genesis-Plus-GX/master/HISTORY.txt)
+names the games that needed the video chip, the interrupts or the DMA timed
+just so. The sixty or so of them in the library were run on 2026-12-29, for
+about a minute left alone and a minute with buttons pressed, and sixteen
+pictures of each were looked at. None froze, and no picture was wrong. Two
+that looked odd, the green sides of *Mega Man: The Wily Wars*' opening and
+the dark figure on *Skitchin*'s status screen, are the same in Genesis Plus
+GX.
+
+That isn't all of it:
+
+- Some of the hard spots are deep in a game, and weren't reached, such as the second
+  boss of *The Adventures of Batman & Robin*, the end of *Fatal Labyrinth*,
+  the bonus stage of *Sonic 3D Blast*, and stage 2 of *Bugs Bunny in Double
+  Trouble*.
+- A line that flickers for a frame can fall between two pictures.
+- The games named for their sound weren't listened to.
+- Not in the library: *Double Dragon II*, *Gouketsuji Ichizoku*, *Madou
+  Monogatari I*, *Mamono Hunter Youko*, *Panorama Cotton*, *Power Athlete*,
+  *Super Airwolf* and *Yuu Yuu Hakusho*.
 
 ## Controllers
 

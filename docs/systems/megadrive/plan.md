@@ -288,9 +288,9 @@ All written 2026-12-29, and run with their games the same day.
 - [x] Fourteen unlicensed cartridges that answer at addresses past the ROM
 - [x] Other unlicensed boards, as the library needs them: the two Play TV
   ROMs, which switch banks on a read
-- [ ] A game played to a save on each: battery memory and *NBA Jam*'s
-  serial memory do; the serial-memory games still to see are in
-  [the list](compatibility.md#saves)
+- [ ] A game played to a save on each: all do but
+  [*Wonder Boy in Monster World*](compatibility.md#saves) and its Brazilian
+  version, which weren't played as far as an inn
 
 **Done when:** each has a game played to a save.
 
@@ -311,9 +311,11 @@ All written 2026-12-29, and tried with their games the same day
 - [x] The whole library swept, and every failure fixed or listed
   (2026-12-29)
 - [x] Both Overdrive demos play to their ends (2026-12-29)
-- [ ] The hard cases: the games other
-  emulators list as needing exact timing
-- [ ] Saves to and from each RetroArch core, tried with a game
+- [x] The hard cases: the games another emulator lists as needing exact
+  timing, run and looked at (2026-12-29), but for
+  [some spots deep in them](compatibility.md#the-hard-cases)
+- [ ] Saves to and from each RetroArch core, tried with a game: Genesis Plus
+  GX and PicoDrive do (2026-12-29); BlastEm is left
 - [x] The roadmap says playable (2026-12-29)
 - [x] The player's roadmap says so too (2026-12-29), with eight games
   played in the app

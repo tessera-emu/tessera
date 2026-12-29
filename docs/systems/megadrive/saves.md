@@ -15,16 +15,22 @@ out or get it wrong, and those games are listed
 (`systems/megadrive/src/boards.rs`).
 
 **A serial memory (EEPROM):** its bytes as they are, 128 to 8,192. The
-header can't name one, so these games are listed too.
+header can't name one, so these games are listed too. A new one is all
+0xFF, but for *Brian Lara Cricket*'s: that game saves only if it finds the
+mark the factory left, so its memory starts with the mark in it.
 
 *Sonic & Knuckles* has no memory of its own: with *Sonic the Hedgehog 3* on
 top, the save is that game's, kept under *Sonic & Knuckles*' name.
 
 ## RetroArch's cores
 
-By their source, all three keep the same layout. None has been tried with a
-game yet; Tessera's own saves have, [in every game with a battery that
-wrote one](compatibility.md#saves).
+All three keep the same layout. It was tried on 2026-12-29 with Genesis Plus
+GX and PicoDrive, on a Retroid: *Sonic the Hedgehog 3* (a battery) and *Rings
+of Power* (a serial memory) each took Tessera's save, saved again there, and
+Tessera read that back. BlastEm's is by its source alone.
+
+In both cores *Rings of Power*'s Continue says it couldn't restore the game,
+and Load in its System menu then does. In Tessera Continue works.
 
 | Core | Files | What's different |
 |---|---|---|
