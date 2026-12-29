@@ -111,14 +111,19 @@ impl System for Genesis {
             }
             self.cpu.step(&mut self.bus);
         }
+        let wires = &mut self.bus.wires;
+        wires.sound.run_to(wires.clock);
     }
 
     fn framebuffer(&self) -> &Framebuffer {
         self.bus.wires.vdp.framebuffer()
     }
 
-    // The sound chips are step 3.
-    fn drain_audio(&mut self, _out: &mut Vec<f32>) {}
+    fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        let wires = &mut self.bus.wires;
+        wires.sound.run_to(wires.clock);
+        wires.sound.drain(out);
+    }
 
     fn save_state(&self, w: &mut StateWriter) {
         w.section(*b"MD68", 1);

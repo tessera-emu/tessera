@@ -18,6 +18,7 @@ use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::{m68k, z80};
 
 use crate::io::{Device, Port};
+use crate::sound::Sound;
 use crate::vdp::{DmaSource, Vdp};
 
 /// Master clocks in a cycle of the 68000.
@@ -115,8 +116,8 @@ pub struct Wires {
     pub frame: bool,
     /// Master clocks since the memory was last refreshed.
     refresh: u64,
-    /// The sound chip's address latch, until step 3 puts a chip behind it.
-    fm_address: [u8; 2],
+    /// Both sound chips.
+    pub sound: Sound,
 }
 
 /// The 68000's bus: [`Wires`] and the Z80 that shares them.
@@ -205,8 +206,12 @@ impl Wires {
                 }
                 self.lines();
             }
-            // The other sound chip, on the low byte: step 3.
-            0x10 | 0x14 => {}
+            // The other sound chip, on the low byte. Either processor can
+            // be the one writing; the chip is run to whichever is ahead.
+            0x10 | 0x14 => {
+                self.sound.run_to(self.clock.max(self.z80_clock));
+                self.sound.psg.write(value as u8);
+            }
             _ => {}
         }
     }
@@ -238,23 +243,25 @@ impl Wires {
     }
 
     /// The Z80's side as either processor reads it, below the window.
-    fn z80_side_read(&mut self, addr: u32) -> u8 {
+    /// `at` is the clock of the processor that is asking, which the FM
+    /// chip is run up to first.
+    fn z80_side_read(&mut self, addr: u32, at: u64) -> u8 {
         match addr & 0x7FFF {
             a @ 0x0000..=0x3FFF => self.z80_ram[a as usize & 0x1FFF],
-            // The sound chip's status: never busy, no timer run out, until
-            // step 3.
-            0x4000..=0x5FFF => 0,
+            a @ 0x4000..=0x5FFF => {
+                self.sound.run_to(at);
+                self.sound.fm.read(a as u8 & 3)
+            }
             _ => 0xFF,
         }
     }
 
-    fn z80_side_write(&mut self, addr: u32, value: u8) {
+    fn z80_side_write(&mut self, addr: u32, value: u8, at: u64) {
         match addr & 0x7FFF {
             a @ 0x0000..=0x3FFF => self.z80_ram[a as usize & 0x1FFF] = value,
             a @ 0x4000..=0x5FFF => {
-                if a & 1 == 0 {
-                    self.fm_address[a as usize >> 1 & 1] = value;
-                }
+                self.sound.run_to(at);
+                self.sound.fm.write(a as u8 & 3, value);
             }
             0x6000..=0x60FF => self.bank = (self.bank >> 1 | u32::from(value & 1) << 8) & 0x1FF,
             _ => {}
@@ -269,7 +276,7 @@ impl Wires {
             0xA0 => {
                 self.clock += M68K;
                 self.refresh = (self.refresh + M68K) % REFRESH_EVERY;
-                if self.granted() { self.z80_side_read(addr) } else { (self.open >> 8) as u8 }
+                if self.granted() { self.z80_side_read(addr, self.clock) } else { (self.open >> 8) as u8 }
             }
             0xA1 => match addr & 0xFF00 {
                 0x0000 if addr & 0xE0 == 0 => self.io_read(addr),
@@ -316,7 +323,7 @@ impl Wires {
                 self.clock += M68K;
                 self.refresh = (self.refresh + M68K) % REFRESH_EVERY;
                 if self.granted() {
-                    self.z80_side_write(addr, value);
+                    self.z80_side_write(addr, value, self.clock);
                 }
             }
             0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value),
@@ -352,7 +359,7 @@ impl Wires {
 
     fn z80_read(&mut self, addr: u16) -> u8 {
         match addr {
-            0x0000..=0x5FFF => self.z80_side_read(u32::from(addr)),
+            0x0000..=0x5FFF => self.z80_side_read(u32::from(addr), self.z80_clock),
             0x7F00..=0x7F1F => {
                 let word = self.vdp_read(0xC0_0000 | u32::from(addr & 0x1F));
                 (if addr & 1 == 0 { word >> 8 } else { word }) as u8
@@ -374,7 +381,7 @@ impl Wires {
 
     fn z80_write(&mut self, addr: u16, value: u8) {
         match addr {
-            0x0000..=0x60FF => self.z80_side_write(u32::from(addr), value),
+            0x0000..=0x60FF => self.z80_side_write(u32::from(addr), value, self.z80_clock),
             0x7F00..=0x7F1F => self.vdp_write(0xC0_0000 | u32::from(addr & 0x1F), u16::from(value) << 8 | u16::from(value)),
             0x8000..=0xFFFF => {
                 let at = self.window(addr);
@@ -449,7 +456,7 @@ impl Bus {
             z80_interrupt: false,
             frame: false,
             refresh: 0,
-            fm_address: [0; 2],
+            sound: Sound::new(),
         };
         Bus { wires, z80: z80::Cpu::new() }
     }
@@ -460,6 +467,8 @@ impl Bus {
         let w = &mut self.wires;
         w.vdp.reset();
         w.bank = 0;
+        w.sound.run_to(w.clock);
+        w.sound.fm.reset();
         w.bus_request = false;
         w.z80_reset = true;
         w.z80_clock = w.clock;
@@ -542,13 +551,18 @@ impl Bus {
                     w.granted_at = w.clock;
                 }
             }
+            if !high && !w.z80_reset {
+                // The FM chip is on the same reset line.
+                w.sound.run_to(w.clock);
+                w.sound.fm.reset();
+            }
             w.z80_reset = !high;
         }
     }
 
     pub fn save_state(&self, w: &mut StateWriter) {
         let s = &self.wires;
-        w.section(*b"MDBS", 1);
+        w.section(*b"MDBS", 2);
         w.u64(s.clock);
         w.u64(s.z80_clock);
         w.bytes(&s.memory.ram[..]);
@@ -562,7 +576,7 @@ impl Bus {
         }
         w.u16(s.open);
         w.u64(s.refresh);
-        w.bytes(&s.fm_address);
+        s.sound.save_state(w);
         s.vdp.save_state(w);
         self.z80.save_state(w);
     }
@@ -583,7 +597,7 @@ impl Bus {
         }
         s.open = r.u16()?;
         s.refresh = r.u64()?;
-        r.bytes_into(&mut s.fm_address)?;
+        s.sound.load_state(r)?;
         s.vdp.load_state(r)?;
         s.frame = false;
         s.lines();

@@ -202,12 +202,25 @@ reasons, and a test ROM's picture matches its reference.
 
 ### 3. Sound
 
-- [ ] Nuked-OPN2 ported to Rust, checked against the original on
-  recorded register writes, sample for sample
-- [ ] The PSG, with the noise the Sega version of the chip makes
-- [ ] The Z80 running sound drivers: its timing against the 68000 at
-  every shared access, the FM chip's timers and busy flag
-- [ ] Mixing, the first model's filter, and the speed on a handheld
+- [x] Nuked-OPN2 1.0.12 ported to Rust (`ym2612.rs`, 2026-12-28) and
+  set beside the original, built from its C, on fourteen scripts of
+  register writes: every algorithm and feedback, every operator
+  setting, SSG-EG, the LFO, the third channel's modes, both timers, the
+  sample player, the busy flag, the test registers, and a million
+  random writes. 134 million steps for each of the two chips, and every
+  one's output and every read the same. It runs a little faster than
+  the C: a twentieth of a desktop's core
+- [x] The PSG, ported from BlastEm's, with the noise the Sega version
+  of the chip makes: 57,337 bits before it comes round (`psg.rs`)
+- [x] The Z80 running sound drivers, with the FM chip run up to the
+  clock of whichever processor touches it, so its timers and busy flag
+  read as they would. Sonic the Hedgehog, Streets of Rage 2 and Gunstar
+  Heroes all play music headless; nobody has listened to it yet
+- [x] Mixing at the FM chip's own rate, with the other chip averaged
+  over each sample and the first model's filter (one pole at 3.4 kHz)
+- [ ] A sound test set beside a recording of a console, and the speed:
+  with sound a frame takes 3.5 ms on a desktop, which is not yet fast
+  enough for a handheld
 
 **Done when:** a sound test ROM's output matches its reference, and a
 game's music plays without the app at full speed on a handheld.

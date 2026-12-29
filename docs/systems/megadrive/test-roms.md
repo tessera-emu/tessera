@@ -34,6 +34,15 @@ at given frames and saves the last picture:
 | jsgroth's `vdp-basic-tests` | 15 of 15 | Thirteen say PASS themselves; the two for writes during blanking are read by eye (both lines span the screen) |
 | 240p Test Suite 1.21 | Its menu draws right | The patterns are still to be gone through |
 
+## Sound
+
+| Test | Result | How |
+|---|---|---|
+| The FM chip against Nuked-OPN2's C | The same on every step and every read: 134,124,062 steps, 1,417,437 writes and 228,548 reads for each of the YM2612 and the YM3438 | Fourteen scripts from a generator with a fixed seed, run through the original built with gcc and through the port. The harness isn't in the repository; the port's `script` test runs one script |
+| The PSG's noise | Comes round after 57,337 bits, as Sega's chip does | A unit test |
+
+No sound test has been set beside a recording of a console yet.
+
 ## What they settled
 
 - The 68000 isn't held for memory refresh during a bus cycle on the
@@ -53,7 +62,7 @@ at given frames and saves the last picture:
 
 | Test | What happens | Why |
 |---|---|---|
-| Titan's Overdrive | Shows its loading screen, then a black picture | Not looked into. It most likely waits on the FM chip's timers, which are step 3 |
+| Titan's Overdrive | Loads, plays its music and goes into its first effects | Not watched through, so which effects are right isn't known |
 | Titan's Overdrive 2 | Not run | It is over 4 MB, with a bank switch that is step 6 |
 | The tests read by eye against a console (CRAM flicker, 1,536 colors, shadow and highlight, both window tests, Direct Color DMA, the line counter) | Not gone through | No reference pictures yet |
 | `zexdoc`, `zexall` | Not run | They are CP/M programs and need a small runner |

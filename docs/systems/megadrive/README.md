@@ -2,12 +2,12 @@
 
 The Sega Genesis, the Mega Drive outside North America, Phase 6's fourth
 system with the Super Nintendo. The core is being written: games are found, named and shown in the
-library, and they start and draw, without sound yet and without their
-saves. It follows [the plan](plan.md), and is three steps in.
+library, and they start, draw and play their music, without their saves
+yet. It follows [the plan](plan.md), and is four steps in.
 
 | | |
 |---|---|
-| **Status** | In progress (2026-12-28): steps 0 to 2 of [the plan](plan.md): both processors, the bus and the picture. Games start, without sound |
+| **Status** | In progress (2026-12-28): steps 0 to 3 of [the plan](plan.md): both processors, the bus, the picture and sound. Games start and play, without their saves |
 | **Code** | `systems/megadrive`; the processors are `crates/cpu/src/m68k.rs` and `z80.rs` |
 | **Machines** | Genesis and Mega Drive, 60 Hz and 50 Hz |
 | **Games** | `.md`, `.gen`, `.smd` and `.bin` in the ES-DE folder `genesis`, `megadrive` or `megadrivejp`; in a `.zip` or `.7z` or not |
@@ -35,6 +35,8 @@ saves. It follows [the plan](plan.md), and is three steps in.
 - The bus and the video chip, timed to the chip's slots. Nemesis's
   test of its ports passes 122 of 122 and his sprite masking test 9 of
   9; [the results](test-roms.md) have the rest.
+- Both sound chips: the FM chip is Nuked-OPN2, ported and giving the
+  same output as the original on 134 million steps of each model.
 - The app knows the six-button pad, the boot ROM by name and size, and
   both frame rates (59.92 and 49.70).
 

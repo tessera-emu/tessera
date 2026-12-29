@@ -83,7 +83,7 @@ meant to come.
 | `gba` | Nintendo Game Boy Advance | mgba, vbam, vba_next, gpsp, noods, skyemu, mesen2 | Phase 6, third: playable, with the handheld's BIOS or without ([its README](gba/README.md)) |
 | `gbc` | Nintendo Game Boy Color | gambatte, sameboy, gearboy, tgbdual, DoubleCherryGB, irogb, mesen-s, mesen2, bsnes, mgba, vbam, skyemu | Phase 4 (Game Boy Color) |
 | `gc` | Nintendo GameCube | dolphin |  |
-| `genesis` | Sega Genesis | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth: being written; games start, without sound ([its README](megadrive/README.md)) |
+| `genesis` | Sega Genesis | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth: being written; games start and play, without saves ([its README](megadrive/README.md)) |
 | `gmaster` | Hartung Game Master | mame |  |
 | `gx4000` | Amstrad GX4000 | cap32, crocods |  |
 | `intellivision` | Mattel Electronics Intellivision | freeintv, mame |  |
@@ -98,7 +98,7 @@ meant to come.
 | `mastersystem` | Sega Master System | genesis_plus_gx, genesis_plus_gx_wide, smsplus, gearsystem, picodrive, blastem, mesen2 |  |
 | `megacd` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
 | `megacdjp` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
-| `megadrive` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth: being written; games start, without sound ([its README](megadrive/README.md)) |
+| `megadrive` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth: being written; games start and play, without saves ([its README](megadrive/README.md)) |
 | `megadrivejp` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth: with `megadrive` |
 | `megaduck` | Creatronic Mega Duck | sameduck, mame |  |
 | `mess` | Multi Emulator Super System | mess2015 |  |

@@ -10,7 +10,10 @@ mod bus;
 mod console;
 mod header;
 mod io;
+mod psg;
+mod sound;
 pub mod vdp;
+pub mod ym2612;
 
 pub use console::{Genesis, LoadError, Region};
 pub use io::Device;
