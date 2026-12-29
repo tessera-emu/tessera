@@ -4,18 +4,9 @@ What changed in each version of Tessera, for the people who use it. The
 betas before 0.1.0 are on the
 [releases page](https://github.com/tessera-emu/tessera/releases).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-28
 
-### Changed
-
-- **A new look,** the same on a computer, a TV, a handheld and a phone.
-  Home, Library, Search and Settings are always at the left, or along the
-  bottom of an upright screen, and who's playing is beside them. Home has
-  the game to resume, the ones before it and your systems. Y, or a game's
-  "…", opens its options.
-- **Skins:** the look before this one and the Library skin are now skins to
-  install, in [tessera-emu/skins](https://github.com/tessera-emu/skins). If
-  you used Library, Tessera starts with the new look.
+Super Nintendo games, the Satellaview, and a new look.
 
 ### Added
 
@@ -28,7 +19,8 @@ betas before 0.1.0 are on the
   BIOS folder, and say which when it's missing.
 - **Super Nintendo:** five players with the multitap, the mouse, and the
   Super Scope and Justifier, aimed with a mouse, a finger or the right
-  stick. These haven't been played by hand yet: expect problems.
+  stick. Five players and the light guns haven't been played by hand yet:
+  expect problems.
 - **Super Nintendo:** settings for the region and for cropping the
   picture of the few games that draw 239 lines.
 - **Satellaview:** the Super Famicom add-on's downloads (`.bs`) play, as a
@@ -45,11 +37,26 @@ betas before 0.1.0 are on the
   Snes9x and Mesen-S cores (checked against bsnes).
 - **Guide:** what Tessera needs to run: the oldest operating systems, and
   the hardware each system asks for.
+- **Shaders:** choosing one shows it on a picture from your saves when no
+  game is running.
+
+### Changed
+
+- **A new look,** the same on a computer, a TV, a handheld and a phone.
+  Home, Library, Search and Settings are always at the left, or along the
+  bottom of an upright screen, and who's playing is beside them. Home has
+  the game to resume, the ones before it and your systems. Y, or a game's
+  "…", opens its options.
+- **Skins:** the look before this one and the Library skin are now skins to
+  install, in [tessera-emu/skins](https://github.com/tessera-emu/skins). If
+  you used Library, Tessera starts with the new look.
 
 ### Fixed
 
 - **macOS:** quitting with ⌘Q, from the menu or from the Dock saves where
   you are in the game, as closing the window does.
+- **Linux:** another program on the computer could cut Tessera off from the
+  desktop's services, by a flaw in a library it uses (RUSTSEC-2026-0724).
 
 ## [0.3.0] - 2026-12-25
 
@@ -161,6 +168,7 @@ Windows, macOS, Linux and Android.
   [Installing](docs/guide/install.md) says what to do.
 - With PGXP, a thin gap can show now and then in a few PlayStation games.
 
+[0.4.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.4.0
 [0.3.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.3.0
 [0.2.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.2.0
 [0.1.1]: https://github.com/tessera-emu/tessera/releases/tag/v0.1.1
