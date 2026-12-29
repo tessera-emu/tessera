@@ -150,7 +150,7 @@ meant to come.
 | `sega32xna` | Sega Genesis 32X | picodrive, blastem |  |
 | `segacd` | Sega CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
 | `sfc` | Nintendo SFC (Super Famicom) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 |  |
-| `sg-1000` | Sega SG-1000 | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, blastem, bluemsx |  |
+| `sg-1000` | Sega SG-1000 | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, blastem, bluemsx | Phase 6, fifth: in progress (2026-12-29) ([its README](sg-1000/README.md)) |
 | `sgb` | Nintendo Super Game Boy | mesen-s, mesen2, sameboy, mgba |  |
 | `snes` | Nintendo SNES (Super Nintendo) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 | Phase 6, fourth: playable, with every chip a cartridge was sold with ([its README](snes/README.md)) |
 | `snesna` | Nintendo SNES (Super Nintendo) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 |  |

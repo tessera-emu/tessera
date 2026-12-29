@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/core",
     "crates/platform",
+    "crates/chips",
     "crates/cpu",
     "crates/jit",
     "crates/gpu",
@@ -14,6 +15,7 @@ members = [
     "systems/gba",
     "systems/snes",
     "systems/megadrive",
+    "systems/sg-1000",
     "crates/app",
     "frontends/desktop",
     "frontends/android",
@@ -36,6 +38,7 @@ rust-version = "1.88"
 [workspace.dependencies]
 tessera-core = { path = "crates/core" }
 tessera-platform = { path = "crates/platform" }
+tessera-chips = { path = "crates/chips" }
 tessera-cpu = { path = "crates/cpu" }
 tessera-jit = { path = "crates/jit" }
 tessera-gpu = { path = "crates/gpu" }
@@ -45,6 +48,7 @@ tessera-nes = { path = "systems/nes" }
 tessera-gba = { path = "systems/gba" }
 tessera-snes = { path = "systems/snes" }
 tessera-megadrive = { path = "systems/megadrive" }
+tessera-sg1000 = { path = "systems/sg-1000" }
 tessera-loader = { path = "crates/loader" }
 tessera-session = { path = "crates/session" }
 tessera-app = { path = "crates/app" }

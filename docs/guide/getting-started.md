@@ -19,10 +19,11 @@ are:
 | [Game Boy Advance](game-boy-advance.md) | `.gba`, `.agb`, `.mb`, in a `.zip` or `.7z` or not |
 | [Super Nintendo, Super Famicom](super-nintendo.md) | `.sfc`, `.smc`, `.swc`, `.fig`, in a `.zip` or `.7z` or not |
 | [Genesis, Mega Drive](genesis.md) | `.md`, `.gen`, `.smd`, and `.bin` in the system's own folder, in a `.zip` or `.7z` or not |
+| [SG-1000](sg-1000.md) | `.sg`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 
 Folders for each system, named as [ES-DE](https://es-de.org) names them
-(`gb`, `gbc`, `gba`, `nes`, `fds`, `snes`, `genesis`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
+(`gb`, `gbc`, `gba`, `nes`, `fds`, `snes`, `genesis`, `sg-1000`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
 beside it only shows from a `psx` folder.
 
 No BIOS is needed, except for Famicom Disk System disks, which need

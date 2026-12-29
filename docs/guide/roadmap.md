@@ -13,7 +13,7 @@ play well.
 | 4 | [Game Boy Advance](game-boy-advance.md) | ✅ Playable |
 | 5 | [Super Nintendo](super-nintendo.md) | ✅ Playable |
 | 6 | [Genesis / Mega Drive](genesis.md) | ✅ Playable |
-| 7 | Master System, Game Gear and SG-1000 |  |
+| 7 | Master System, Game Gear and [SG-1000](sg-1000.md) | The SG-1000 is started |
 | 8 | Sega CD / Mega-CD and 32X |  |
 | 9 | [Famicom Disk System](nes.md#famicom-disk-system) | ✅ Playable, with the NES; needs its BIOS |
 | 10 | TurboGrafx-16 / PC Engine, its CD add-on, and SuperGrafx |  |

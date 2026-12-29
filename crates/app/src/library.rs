@@ -1353,7 +1353,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "pv1000", "samcoupe", "saturn", "scummvm",
-    "scv", "sega32x", "segacd", "sg1000", "solarus", "spectravideo", "stv",
+    "scv", "sega32x", "segacd", "solarus", "spectravideo", "stv",
     "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
     "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",
     "wii", "wiiu", "wonderswan", "wonderswancolor", "x1", "x68000", "xbox", "xbox360",
@@ -1807,10 +1807,10 @@ mod tests {
 
     #[test]
     fn other_systems_folders_are_skipped() {
-        for name in ["gamegear", "ZX Spectrum", "Sega 32X", "sg-1000", "PS2"] {
+        for name in ["gamegear", "ZX Spectrum", "Sega 32X", "ColecoVision", "PS2"] {
             assert!(skipped_folder(name), "{name}");
         }
-        for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "nes", "famicom", "Nintendo", "Homebrew", "roms"] {
+        for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "nes", "famicom", "sg-1000", "Nintendo", "Homebrew", "roms"] {
             assert!(!skipped_folder(name), "{name}");
         }
     }

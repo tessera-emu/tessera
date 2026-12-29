@@ -5,9 +5,9 @@
 //! sample: 53,267 a second on a 60 Hz console. The other chip steps every
 //! 240 master clocks and is averaged over each sample.
 
+use tessera_chips::sn76489::{Maker, Psg};
 use tessera_core::{StateError, StateReader, StateWriter};
 
-use crate::psg::Psg;
 use crate::ym2612::{Model, Ym2612};
 
 /// Master clocks in a step of the FM chip: six ticks of its clock, which
@@ -53,7 +53,7 @@ impl Sound {
     pub fn new() -> Sound {
         Sound {
             fm: Ym2612::new(Model::Ym2612),
-            psg: Psg::new(),
+            psg: Psg::new(Maker::Sega),
             fm_at: 0,
             psg_at: 0,
             step: 0,

@@ -12,7 +12,6 @@ mod console;
 mod header;
 mod i2c;
 mod io;
-mod psg;
 pub mod retroarch;
 mod sound;
 mod svp;

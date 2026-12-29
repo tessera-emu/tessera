@@ -1,0 +1,12 @@
+[package]
+name = "tessera-sg1000"
+description = "Sega SG-1000"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tessera-chips.workspace = true
+tessera-core.workspace = true
+tessera-cpu.workspace = true
