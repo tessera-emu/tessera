@@ -78,6 +78,9 @@ const THREE_BUTTON: &[&str] = &["00001122", "00004016", "MK-1304", "T-103026", "
 /// Games that want the mouse in the first port, where the others have it
 /// in the second.
 const MOUSE_FIRST: &[&str] = &["MK-1552", "T-130016"];
+/// Games that take half of what the mouse says each time they ask, and
+/// lose the odd one: a slow hand wouldn't move *Busytown*'s pointer at all.
+const MOUSE_HALVED: &[&str] = &["MK-1552"];
 
 impl Controllers {
     /// What is in each port, for the game with this product code.
@@ -245,12 +248,28 @@ impl Genesis {
                 }
                 Device::Mouse => {
                     let at = first.gun.at;
-                    if let (Some(now), Some(before)) = (at, self.pointed) {
+                    if let (Some(before), Some(now)) = (self.pointed, at.or(self.pointed)) {
                         // Dots gone since, counted from the picture's edge
-                        // so that none are lost; up is more.
+                        // so that none are lost.
                         let dots = |share: f32, size: f32| (share * size) as i32;
-                        port.gone.0 += dots(now.0, 320.0) - dots(before.0, 320.0);
-                        port.gone.1 += dots(before.1, height) - dots(now.1, height);
+                        // The game's pointer may have further to go: a
+                        // stick held at the picture's edge goes on, about
+                        // as fast as it crosses it, and so does a mouse
+                        // that left the picture there.
+                        let on = |now: f32, stick: f32| match () {
+                            _ if now <= 0.0 && stick < 0.0 || now >= 0.999 && stick > 0.0 => (stick * 4.4) as i32,
+                            _ if at.is_none() && now < 0.05 => -4,
+                            _ if at.is_none() && now > 0.95 => 4,
+                            _ => 0,
+                        };
+                        let right = dots(now.0, 320.0) - dots(before.0, 320.0) + on(now.0, first.right_stick.0);
+                        let down = dots(now.1, height) - dots(before.1, height) + on(now.1, first.right_stick.1);
+                        let halved = self.header.as_ref().is_some_and(|h| MOUSE_HALVED.contains(&h.product()));
+                        let times = if halved { 2 } else { 1 };
+                        // It counts to 255, and what is past that is lost:
+                        // most of all what no game was there to ask for.
+                        port.gone.0 = (port.gone.0 + right * times).clamp(-255, 255);
+                        port.gone.1 = (port.gone.1 - down * times).clamp(-255, 255);
                     }
                     self.pointed = at.or(self.pointed);
                     port.buttons = u8::from(first.gun.trigger) | held(Button::South) | held(Button::East) << 1 | held(Button::West) << 2 | held(Button::Start) << 3;
@@ -338,6 +357,10 @@ impl System for Genesis {
 
     fn light_gun(&self) -> bool {
         self.controllers.points()
+    }
+
+    fn own_pointer(&self) -> bool {
+        self.controllers == Controllers::Mouse
     }
 
     fn framebuffer(&self) -> &Framebuffer {
@@ -548,6 +571,37 @@ mod tests {
         for _ in 0..frames {
             console.run_frame(&InputState::default());
         }
+    }
+
+    #[test]
+    fn a_mouse_goes_as_far_as_the_player_points_and_on_at_the_edge() {
+        let gone = |code: &[u8; 14], moves: &[(Option<(f32, f32)>, f32)]| {
+            let mut rom = cartridge(&[0x60FE]);
+            rom[0x180..0x18E].copy_from_slice(code);
+            let mut console = Genesis::new(&rom, Region::Auto).unwrap();
+            console.apply_setting("controllers", "mouse").unwrap();
+            assert!(console.own_pointer());
+            for &(at, stick) in moves {
+                let mut input = InputState::default();
+                input.gun.at = at;
+                input.right_stick.0 = stick;
+                console.run_frame(&input);
+            }
+            console.bus.wires.ports.iter().find(|p| p.device() == Device::Mouse).unwrap().gone
+        };
+        let (any, busytown) = (b"GM 00000000-00", b"GM MK-1552 -00");
+        let middle = (Some((0.5, 0.5)), 0.0);
+        // Right and up, one way and back, in a picture of 192 lines until
+        // a game asks for more.
+        assert_eq!(gone(any, &[middle, (Some((0.525, 0.25)), 0.0)]), (8, 48));
+        assert_eq!(gone(busytown, &[middle, (Some((0.525, 0.25)), 0.0)]), (16, 96));
+        assert_eq!(gone(any, &[middle, (Some((0.525, 0.25)), 0.0), middle]), (0, 0));
+        // A stick held at the edge, let go; a mouse that left there, and
+        // one that left from the middle.
+        let edge = |stick| (Some((0.0, 0.5)), stick);
+        assert_eq!(gone(any, &[edge(0.0), edge(-1.0), edge(0.0)]), (-4, 0));
+        assert_eq!(gone(any, &[edge(0.0), (None, 0.0), (None, 0.0)]), (-8, 0));
+        assert_eq!(gone(any, &[middle, (None, 0.0)]), (0, 0));
     }
 
     /// A branch to itself.

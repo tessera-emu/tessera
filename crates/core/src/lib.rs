@@ -78,6 +78,12 @@ pub trait System {
         false
     }
 
+    /// Whether the game shows where the player points itself, as with a
+    /// mouse: a crosshair would be a second pointer.
+    fn own_pointer(&self) -> bool {
+        false
+    }
+
     /// The most recently completed frame.
     fn framebuffer(&self) -> &Framebuffer;
 

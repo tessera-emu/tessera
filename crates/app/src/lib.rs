@@ -2626,7 +2626,8 @@ fn update_gun(
     let controls = &st.touch_controls;
     let shown = st.touch_visible;
     let gun = st.aiming.update(&aim, playing, |x, y| shown && touch::hit(controls, x, y).is_some(), now);
-    let crosshair = st.aiming.crosshair();
+    let own = st.session.as_ref().is_some_and(|s| s.system().own_pointer());
+    let crosshair = st.aiming.crosshair().filter(|_| !own);
     skin::set_if_changed(ui, "crosshair-visible", Value::Bool(crosshair.is_some()));
     if let Some((x, y)) = crosshair {
         skin::set_number_if_changed(ui, "crosshair-x", (picture.0 + x * picture.2) as f64);

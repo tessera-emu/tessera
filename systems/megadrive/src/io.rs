@@ -279,13 +279,8 @@ impl Port {
             Device::Mouse if changed & TH != 0 => {
                 self.step = u8::from(now & TH == 0);
                 if self.step == 1 {
-                    // It counts to 255; what is past that waits.
-                    let take = |left: &mut i32| {
-                        let far = (*left).clamp(-255, 255);
-                        *left -= far;
-                        far as i16
-                    };
-                    self.telling = (take(&mut self.gone.0), take(&mut self.gone.1));
+                    let (x, y) = std::mem::take(&mut self.gone);
+                    self.telling = (x as i16, y as i16);
                 }
                 self.busy = 2;
             }
@@ -489,10 +484,10 @@ mod tests {
     #[test]
     fn a_mouse_says_how_far_it_went() {
         let mut port = Port::new(Device::Mouse);
-        port.gone = (-3, 300);
+        port.gone = (-3, 255);
         port.buttons = 1;
         assert_eq!(converse(&mut port, 9), [0, 0xB, 0xF, 0xF, 1, 1, 0xF, 0xD, 0xF, 0xF]);
-        assert_eq!(port.gone, (0, 45), "what it couldn't count waits");
+        assert_eq!(port.gone, (0, 0), "told once");
     }
 
     #[test]

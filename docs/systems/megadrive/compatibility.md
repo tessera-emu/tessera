@@ -79,7 +79,7 @@ use, and didn't get as far as a save:
 | Sega tap | *NBA Jam* and *Gauntlet 4* with four players, *Mega Bomberman*'s eight-player demo |
 | 4 Way Play | *NBA Live 95*, which shows four pads |
 | J-Cart | *Micro Machines 2* races four cars; its extra pads weren't told apart |
-| Mouse | *Richard Scarry's Busytown*: the pointer follows |
+| Mouse | *Richard Scarry's Busytown*, *Cannon Fodder*, *Populous II*, *Shanghai II* and *Lemmings 2*: the pointer goes as far as the player's does. *Busytown* halves what the mouse says and drops the odd one, so it is told twice as much. *Jimmy White's Whirlwind Snooker*, *Wacky Worlds* and *Body Count* read the mouse, but weren't played far enough to see it move anything |
 | Menacer | The six-game cartridge: the sight is on the aim, and shots count. *Body Count* starts |
 | Justifier | *Lethal Enforcers II* hits where it's aimed; the first game within eight dots, as it reads the beam while it moves |
 

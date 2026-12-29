@@ -37,7 +37,7 @@ Drive › **Controllers**, for every game or for one:
 |---|---|
 | Sega tap | Five players, in games whose box names the Team Player |
 | 4 Way Play | Four players, in Electronic Arts' games |
-| Mouse | Games for the Mega Mouse. B is its left button, as a click or a tap is, and C its right |
+| Mouse | Games for the Mega Mouse. B is its left button, as a click or a tap is, and C its right. Push on at the picture's edge, or take your mouse just past it, and the game's pointer keeps going |
 | Menacer, Justifier | Light gun games. A click, a tap or A fires. Most games start by asking you to shoot a target, to line the gun up |
 
 ## Sonic & Knuckles
