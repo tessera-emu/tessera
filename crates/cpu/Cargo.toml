@@ -12,3 +12,5 @@ tessera-core.workspace = true
 [dev-dependencies]
 # The single-step tests are JSON.
 serde_json = "1"
+# The 68000's single-step tests are gzipped.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

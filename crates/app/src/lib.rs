@@ -2619,6 +2619,7 @@ fn update_gun(
     let aim = gun::Aim {
         picture,
         mouse: frame.mouse.map(|(x, y, down)| (x / sf, y / sf, down)),
+        moved: frame.mouse_moved,
         fingers: &fingers,
         stick: pad.right_stick,
         button: pad.is_pressed(tessera_core::Button::R1),
@@ -2627,6 +2628,7 @@ fn update_gun(
     let shown = st.touch_visible;
     let gun = st.aiming.update(&aim, playing, |x, y| shown && touch::hit(controls, x, y).is_some(), now);
     let own = st.session.as_ref().is_some_and(|s| s.system().own_pointer());
+    st.input.hold_mouse(ui.window(), playing && own);
     let crosshair = st.aiming.crosshair().filter(|_| !own);
     skin::set_if_changed(ui, "crosshair-visible", Value::Bool(crosshair.is_some()));
     if let Some((x, y)) = crosshair {
@@ -3014,7 +3016,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 8] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 9] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -3056,6 +3058,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 8] = [
         include_bytes!("../systems/consoles/satellaview.svg"),
         // It's played with the Super Famicom's.
         include_bytes!("../systems/controllers/satellaview.svg"),
+    ),
+    (
+        "megadrive",
+        include_bytes!("../systems/consoles/megadrive.svg"),
+        include_bytes!("../systems/controllers/megadrive.svg"),
     ),
 ];
 
@@ -7991,7 +7998,10 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
     let name = game.name.clone();
     let name = name.as_str();
     // A disc is read in pieces, never whole.
-    let loaded = if tessera_loader::disc::is_disc(name) {
+    // But a name that says nothing (`.bin`) is a cartridge's when the
+    // library found one in it.
+    let cartridge = tessera_loader::is_nameless(name) && GameSystem::by_id(&game.system).is_some_and(|s| !s.kind.uses_discs());
+    let loaded = if tessera_loader::disc::is_disc(name) && !cartridge {
         game.from.load_disc(st, name)
     } else {
         game.from.read(st).and_then(|d| Ok(tessera_loader::load(name, d)?))

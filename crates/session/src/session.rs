@@ -449,10 +449,15 @@ impl Session {
         self.frames_run += 1;
         // A PlayStation's frame rate is the standard its GPU is set to,
         // NTSC or PAL, which the BIOS or the game picks as it starts.
-        let rate = self.system.info().frame_rate;
-        if rate != self.info.frame_rate {
-            log::info!("frame rate now {rate:.4} fps");
-            self.info.frame_rate = rate;
+        // A Genesis's sound goes by the same crystal.
+        let now = self.system.info();
+        if now.frame_rate != self.info.frame_rate {
+            log::info!("frame rate now {:.4} fps", now.frame_rate);
+            self.info.frame_rate = now.frame_rate;
+        }
+        if now.audio_sample_rate != self.info.audio_sample_rate {
+            self.info.audio_sample_rate = now.audio_sample_rate;
+            self.resampler = None;
         }
         let strayed = match &mut self.movie {
             Some(MovieState::Recording { rec, .. }) => {

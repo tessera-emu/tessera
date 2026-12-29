@@ -109,9 +109,20 @@ pub static SATELLAVIEW: GameSystem = GameSystem {
     folders: &["satellaview", "bsx", "nintendosatellaview"],
 };
 
+/// Sega's 16-bit console: the Genesis in North America, the Mega Drive
+/// everywhere else.
+pub static MEGA_DRIVE: GameSystem = GameSystem {
+    id: "megadrive",
+    name: "Genesis / Mega Drive",
+    code: "GEN",
+    maker: "Sega",
+    kind: SystemKind::Megadrive,
+    folders: &["megadrive", "genesis", "megadrivejp", "segagenesis", "segamegadrive", "segamegadrivegenesis", "megadrivegenesis", "genesismegadrive"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 8] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW];
+pub static SYSTEMS: [&GameSystem; 9] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {

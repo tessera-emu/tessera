@@ -12,7 +12,7 @@ play well.
 | 3 | [NES and Famicom](nes.md) | ✅ Playable |
 | 4 | [Game Boy Advance](game-boy-advance.md) | ✅ Playable |
 | 5 | [Super Nintendo](super-nintendo.md) | ✅ Playable |
-| 6 | Genesis / Mega Drive |  |
+| 6 | [Genesis / Mega Drive](genesis.md) | ✅ Playable |
 | 7 | Master System, Game Gear and SG-1000 |  |
 | 8 | Sega CD / Mega-CD and 32X |  |
 | 9 | [Famicom Disk System](nes.md#famicom-disk-system) | ✅ Playable, with the NES; needs its BIOS |

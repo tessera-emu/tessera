@@ -1,0 +1,164 @@
+//! The Sega Genesis, the Mega Drive everywhere but North America.
+//!
+//! [`Genesis`] is the console: the processors are `tessera-cpu`'s, and the
+//! video chip, both sound chips, the ports and the cartridges are here.
+//! The plan is in `docs/systems/megadrive/plan.md`.
+
+mod boards;
+mod bus;
+mod cart;
+mod cheats;
+mod console;
+mod header;
+mod i2c;
+mod io;
+mod psg;
+pub mod retroarch;
+mod sound;
+mod svp;
+pub mod vdp;
+pub mod ym2612;
+
+pub use console::{Controllers, Genesis, LoadError, Region};
+pub use boards::{EEPROMS, Eeprom, Line, eeprom_of};
+pub use header::{Header, Ram, Regions, SMD_HEADER, is_cartridge, is_smd, plain};
+
+use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};
+
+/// The crystal in a 60 Hz console, which every chip's clock is cut from.
+pub const MASTER_CLOCK: f64 = 53_693_175.0;
+/// The crystal in a 50 Hz console.
+pub const MASTER_CLOCK_PAL: f64 = 53_203_424.0;
+/// Master clocks in one line of the picture, at either rate.
+pub const CLOCKS_PER_LINE: f64 = 3420.0;
+
+/// Pictures a second at 60 Hz: 262 lines.
+pub const FRAME_RATE: f64 = MASTER_CLOCK / (CLOCKS_PER_LINE * 262.0);
+/// Pictures a second at 50 Hz: 313 lines.
+pub const FRAME_RATE_PAL: f64 = MASTER_CLOCK_PAL / (CLOCKS_PER_LINE * 313.0);
+
+/// The FM chip's own rate, which the sound leaves at: its clock (the
+/// master clock over 7) over 144.
+const AUDIO_RATE: u32 = 53_267;
+/// The same in a 50 Hz console, whose clock is a little slower.
+const AUDIO_RATE_PAL: u32 = 52_781;
+
+/// The six-button pad, placed as its buttons sit under a hand on a pad
+/// with four in a diamond and two on its shoulders: A, B and C are the
+/// row the thumb rests on, and X, Y and Z the row above.
+const BUTTONS: &[(Button, &str)] = &[
+    (Button::Up, "Up"),
+    (Button::Down, "Down"),
+    (Button::Left, "Left"),
+    (Button::Right, "Right"),
+    (Button::West, "A"),
+    (Button::South, "B"),
+    (Button::East, "C"),
+    (Button::L1, "X"),
+    (Button::North, "Y"),
+    (Button::R1, "Z"),
+    (Button::Select, "Mode"),
+    (Button::Start, "Start"),
+];
+
+pub const INFO: SystemInfo = SystemInfo {
+    id: "megadrive",
+    name: "Genesis / Mega Drive",
+    frame_rate: FRAME_RATE,
+    audio_sample_rate: AUDIO_RATE,
+    // 320 pixels across a 4:3 screen 224 lines high.
+    pixel_aspect: 14.0 / 15.0,
+    buttons: BUTTONS,
+    players: 2,
+};
+
+/// How long the boot ROM is.
+pub const BOOT_ROM_SIZE: usize = 0x800;
+
+/// The file of the ROM *Sonic & Knuckles* puts over the end of *Sonic the
+/// Hedgehog 2*.
+const PATCH_FILE: &str = "sk2chip.bin";
+
+/// The boot ROM later consoles had, which shows who licensed the game
+/// before starting it, and the second ROM in one cartridge. Games start
+/// without either, as on the first consoles.
+pub const BIOS: &[BiosFile] = &[BiosFile {
+    file_name: "bios_MD.bin",
+    alt_names: &["tmss.md", "tmss.bin", "GEN_boot.md"],
+    description: "Boot ROM (the license screen of later consoles)",
+    size: BOOT_ROM_SIZE,
+    required: false,
+}, BiosFile {
+    file_name: PATCH_FILE,
+    alt_names: &[],
+    description: "Sonic & Knuckles' second ROM (Knuckles in Sonic the Hedgehog 2)",
+    size: cart::PATCH_SIZE,
+    required: false,
+}];
+
+pub const SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "The console the game runs on. Auto goes by the game's header. A European console runs at 50 frames a second and the others at 60: a game made for one runs at the wrong speed on the other. Some games refuse to start on another region's console, or change language with it. Most look only as they start: reset the game after a change.",
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("americas", "Genesis (Americas)"), ("japan", "Mega Drive (Japan)"), ("europe", "Mega Drive (Europe)")]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "controllers",
+        label: "Controllers",
+        description: "What's plugged in. Most games look only as they start, so reset one already running. Auto is two six-button pads, or three-button pads for the few games the later pad confuses. The Sega tap gives five players, and the 4 Way Play, for Electronic Arts' games, four. The mouse moves as far as whatever points at the picture does: a mouse, which is the game's until you pause, a finger, or the right stick; B is its left button, as a click or a tap is, and C its right. The Menacer and the Justifier are light guns, aimed the same way: a click, a tap or A fires.",
+        kind: SettingKind::Choice(&[
+            ("auto", "Auto"),
+            ("six", "Two six-button pads"),
+            ("three", "Two three-button pads"),
+            ("tap", "Sega tap, five players"),
+            ("four_way", "4 Way Play, four players"),
+            ("mouse", "Mouse"),
+            ("menacer", "Menacer"),
+            ("justifier", "Justifier"),
+        ]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "sound",
+        label: "Sound",
+        description: "Which console's sound. The first has the YM2612, whose quiet notes are a little rough, and a filter that softens everything: most games were made on it. Later ones have the cleaner YM3438 and sound brighter.",
+        kind: SettingKind::Choice(&[("first", "First console (YM2612)"), ("later", "Later console (YM3438)")]),
+        default: "first",
+    },
+    SettingDef {
+        key: "boot_rom",
+        label: "Start with the boot ROM",
+        description: "Show the license screen later consoles started with. It needs their boot ROM (bios_MD.bin) in the firmware folder, and stops a game without Sega's name in its header, as they did.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frame_rates_are_the_consoles() {
+        assert!((FRAME_RATE - 59.9228).abs() < 0.0001, "{FRAME_RATE}");
+        assert!(
+            (FRAME_RATE_PAL - 49.7015).abs() < 0.0001,
+            "{FRAME_RATE_PAL}"
+        );
+        // The FM chip's rate is the master clock over 7 and over 144.
+        assert_eq!((MASTER_CLOCK / 7.0 / 144.0).round() as u32, AUDIO_RATE);
+        assert_eq!((MASTER_CLOCK_PAL / 7.0 / 144.0).round() as u32, AUDIO_RATE_PAL);
+    }
+
+    #[test]
+    fn every_button_is_placed_once() {
+        for (i, (button, label)) in BUTTONS.iter().enumerate() {
+            assert!(
+                BUTTONS[..i].iter().all(|(b, l)| b != button && l != label),
+                "{label}"
+            );
+        }
+    }
+}

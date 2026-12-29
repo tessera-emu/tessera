@@ -8,7 +8,8 @@
 //! | `mos6502` | NES                                             | started |
 //! | `wdc65816`| SNES, and the SA-1 in some of its cartridges    | started |
 //! | `spc700`  | SNES (its sound unit)                           | started |
-//! | `m68k`    | Genesis, Saturn (sub), Neo Geo                  | planned |
+//! | `z80`     | Genesis (its sound); later the Master System    | started |
+//! | `m68k`    | Genesis, Saturn (sub), Neo Geo                  | started |
 //! | `mips`    | PS1 (R3000A); later N64, PS2 (EE + IOP), PSP    | started |
 //! | `arm7tdmi`| GBA; later the DS (its second CPU)              | started |
 //! | `sh`      | Saturn (SH-2), Dreamcast (SH-4)                 | planned |
@@ -19,8 +20,10 @@
 //! lower guest code into the shared IR in `tessera-jit` for recompilation.
 
 pub mod arm7tdmi;
+pub mod m68k;
 pub mod mips;
 pub mod mos6502;
 pub mod sm83;
 pub mod spc700;
 pub mod wdc65816;
+pub mod z80;

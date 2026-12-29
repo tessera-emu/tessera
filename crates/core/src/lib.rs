@@ -12,6 +12,7 @@
 pub mod bus;
 pub mod cheats;
 pub mod disc;
+pub mod hash;
 pub mod input;
 pub mod memory;
 pub mod retroarch;

@@ -373,6 +373,7 @@ impl InputSource for AndroidInput {
             touches: raw.touches.iter().map(|(&id, &(x, y))| (id as u64, x, y)).collect(),
             touch_began: std::mem::take(&mut raw.touch_began),
             mouse: None,
+            mouse_moved: None,
         }
     }
 

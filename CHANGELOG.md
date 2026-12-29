@@ -4,6 +4,30 @@ What changed in each version of Tessera, for the people who use it. The
 betas before 0.1.0 are on the
 [releases page](https://github.com/tessera-emu/tessera/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Genesis and Mega Drive:** games from the Americas, Japan and Europe
+  play, with saves, save states, rewind and cheats (Game Genie and Pro
+  Action Replay). No BIOS is needed.
+- **Genesis:** *Virtua Racing* with its own processor, *Sonic & Knuckles*
+  with another game on top, and Codemasters' cartridges with two more
+  ports.
+- **Genesis:** three-button and six-button pads, up to five players with an
+  adapter, the mouse, and the Menacer and Justifier light guns, aimed with
+  a mouse, a finger or the right stick.
+- **Genesis:** settings for the region, the controllers, and the first or
+  the later console's sound.
+- The core is new, and few of its games have been played for long: expect
+  one now and then that goes wrong.
+
+### Changed
+
+- **Super Nintendo:** in a mouse game, your computer's mouse belongs to the
+  game until you pause, so there's one pointer and it can't leave the
+  window.
+
 ## [0.4.0] - 2026-12-28
 
 Super Nintendo games, the Satellaview, and a new look.

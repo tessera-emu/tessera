@@ -23,6 +23,7 @@ checks the parts of it a script can, and CI runs it.
 | [NES and Famicom](guide/nes.md) | The same for the NES, and the Famicom Disk System's BIOS |
 | [Game Boy Advance](guide/game-boy-advance.md) | The same for the Game Boy Advance, with or without its BIOS |
 | [Super Nintendo](guide/super-nintendo.md) | The same for the Super Nintendo, and the games that need a chip's file |
+| [Genesis and Mega Drive](guide/genesis.md) | The same for the Genesis: its controllers, and Sonic & Knuckles |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
@@ -48,6 +49,10 @@ checks the parts of it a script can, and CI runs it.
 | [Super Nintendo compatibility](systems/snes/compatibility.md) | Two libraries started, 359 games set against bsnes, the known issues, and what still differs |
 | [Satellaview plan](systems/snes/satellaview.md) | How the Satellaview's downloads play in the SNES core, and what a library of them did |
 | [Super Nintendo saves](systems/snes/saves.md) | Its save file, and RetroArch's cores |
+| [Genesis and Mega Drive](systems/megadrive/README.md) | The Genesis core: where it stands, and what a library of its games holds |
+| [Genesis compatibility](systems/megadrive/compatibility.md) | A library run through it, and what that found |
+| [Genesis saves](systems/megadrive/saves.md) | Its save files, and RetroArch's cores |
+| [Genesis plan](systems/megadrive/plan.md) | How the Genesis core will be built, and the Master System, Game Gear and SG-1000 after it: what proves it, the decisions, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 
 **[development/](development/): building and shipping it**

@@ -137,7 +137,7 @@ pub const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "controllers",
         label: "Controllers",
-        description: "What's plugged in. The multitap goes in the second port with four pads, for five players. The mouse goes in the first port and moves as far as whatever points at the picture does: a mouse, a finger, or the right stick; B is its left button, as a click or a tap is, and A its right. The Super Scope and the Justifier are light guns in the second port, aimed the same way: a click, a tap or R fires, L is the Super Scope's Cursor, Select its Turbo switch, and Start its Pause or the Justifier's Start.",
+        description: "What's plugged in. The multitap goes in the second port with four pads, for five players. The mouse goes in the first port and moves as far as whatever points at the picture does: a mouse, which is the game's until you pause, a finger, or the right stick; B is its left button, as a click or a tap is, and A its right. The Super Scope and the Justifier are light guns in the second port, aimed the same way: a click, a tap or R fires, L is the Super Scope's Cursor, Select its Turbo switch, and Start its Pause or the Justifier's Start.",
         kind: SettingKind::Choice(&[("pads", "Two pads"), ("multitap", "Multitap, five players"), ("mouse", "Mouse"), ("super_scope", "Super Scope"), ("justifier", "Justifier")]),
         default: "pads",
     },
@@ -174,7 +174,7 @@ pub struct Snes {
     ram_cheats: Vec<(bool, usize, u8)>,
     /// Where the mouse's player last pointed, in the picture's dots: the
     /// mouse goes as far as that has since.
-    pointed: Option<(u16, u16)>,
+    pointed: Option<(i32, i32)>,
 }
 
 /// Where a cheat's byte goes.
@@ -321,9 +321,14 @@ impl Snes {
             Plugged::Pads => {}
             Plugged::Multitap => held.taps = std::array::from_fn(|n| pad(n + 1)),
             Plugged::Mouse => {
+                // In dots, past the picture's edges too: a held mouse goes
+                // on there.
+                let lines = self.bus.ppu.vdisp() - 1;
+                let shown = if self.crop_overscan && lines == 239 { 224 } else { lines };
+                let at = first.gun.at.map(|(across, down)| ((across * 256.0) as i32, (down * shown as f32) as i32));
                 if let (Some(now), Some(before)) = (at, self.pointed) {
-                    self.bus.ports.moved.0 += now.0 as i32 - before.0 as i32;
-                    self.bus.ports.moved.1 += now.1 as i32 - before.1 as i32;
+                    self.bus.ports.moved.0 += now.0 - before.0;
+                    self.bus.ports.moved.1 += now.1 - before.1;
                     // The game's pointer may be elsewhere, with room left:
                     // a stick held at the picture's edge goes on, about as
                     // fast as it crosses the picture.
@@ -733,6 +738,18 @@ mod tests {
         assert_eq!(snes.bus.ports.moved, (-3, 0));
         snes.apply_setting("controllers", "super_scope").unwrap();
         assert!(!snes.own_pointer());
+    }
+
+    #[test]
+    fn a_held_mouse_goes_on_past_the_edge() {
+        let mut snes = game(0);
+        snes.apply_setting("controllers", "mouse").unwrap();
+        let mut input = InputState::default();
+        for at in [(0.5, 0.5), (-0.5, 1.5)] {
+            input.gun.at = Some(at);
+            snes.run_frame(&input);
+        }
+        assert_eq!(snes.bus.ports.moved, (-256, 224));
     }
 
     #[test]

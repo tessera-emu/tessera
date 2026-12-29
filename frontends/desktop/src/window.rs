@@ -1,7 +1,9 @@
 //! The window extras Slint's own window API lacks, through winit.
 
+use std::cell::Cell;
 use std::sync::OnceLock;
 
+use slint::winit_030::winit::event::{DeviceEvent, DeviceId};
 use slint::winit_030::winit::event_loop::ActiveEventLoop;
 use slint::winit_030::winit::window::{Icon, WindowAttributes};
 use slint::winit_030::{CustomApplicationHandler, EventResult, WinitWindowAccessor};
@@ -18,10 +20,25 @@ impl DesktopWindow for WinitWindow {
     }
 }
 
-/// Saves the game as the event loop exits: see `tessera_app::exiting`.
-pub struct SaveOnExit;
+thread_local! {
+    /// How far the mouse went since it was last asked, as the mouse itself
+    /// says it: the only word of it while it's held in place.
+    pub static MOUSE_MOVED: Cell<(f64, f64)> = const { Cell::new((0.0, 0.0)) };
+}
 
-impl CustomApplicationHandler for SaveOnExit {
+/// Saves the game as the event loop exits (see `tessera_app::exiting`), and
+/// listens to the mouse.
+pub struct AppEvents;
+
+impl CustomApplicationHandler for AppEvents {
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) -> EventResult {
+        if let DeviceEvent::MouseMotion { delta: (right, down) } = event {
+            let (x, y) = MOUSE_MOVED.get();
+            MOUSE_MOVED.set((x + right, y + down));
+        }
+        EventResult::Propagate
+    }
+
     fn exiting(&mut self, _: &ActiveEventLoop) -> EventResult {
         tessera_app::exiting();
         EventResult::Propagate

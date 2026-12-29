@@ -5596,6 +5596,7 @@ version = "0.1.0"
 name = "tessera-cpu"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "serde_json",
  "tessera-core",
 ]
@@ -5680,10 +5681,19 @@ dependencies = [
  "tessera-gb",
  "tessera-gba",
  "tessera-gpu",
+ "tessera-megadrive",
  "tessera-nes",
  "tessera-psx",
  "tessera-snes",
  "zip",
+]
+
+[[package]]
+name = "tessera-megadrive"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
+ "tessera-cpu",
 ]
 
 [[package]]
