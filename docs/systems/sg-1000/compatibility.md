@@ -15,6 +15,8 @@ library, none with a known issue. None has been played through.
 
 *007 James Bond* was also started in the app on a Retroid handheld, with the
 touch buttons, and played for under a minute at a steady 60 frames a second.
+*Star Soldier* and *Girl's Garden* were played by hand in the Mac app, for a
+few minutes at most, and play as they should.
 
 **What that doesn't show:** later levels, whether the colors, the speed and
 the sound are quite those of a real console, and how a game feels to play.
