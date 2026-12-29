@@ -71,6 +71,18 @@ pub struct Gun {
     pub trigger: bool,
 }
 
+/// A key of a system's own keyboard ([`crate::System::keyboard`]).
+#[derive(Debug)]
+pub struct Key {
+    /// What it says.
+    pub label: &'static str,
+    /// The keys of the player's keyboard that press it, as bindings name
+    /// them without their `Key:`.
+    pub codes: &'static [&'static str],
+    /// It does nothing alone: typed on the screen, it's held until the next.
+    pub shifts: bool,
+}
+
 /// Digital buttons as a bitmask plus two analog sticks and triggers.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct InputState {
@@ -83,6 +95,9 @@ pub struct InputState {
     pub triggers: (f32, f32),
     /// The light gun this player holds.
     pub gun: Gun,
+    /// The keys held on the system's own keyboard, a bit each in the order
+    /// [`crate::System::keyboard`] has them, from the lowest.
+    pub keys: u64,
 }
 
 impl InputState {

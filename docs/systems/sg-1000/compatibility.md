@@ -31,10 +31,25 @@ happens.
 | *Home Mahjong*, *Okamoto Ayako no Match Play Golf* | With two players chosen, they wait for the second controller on that player's turn |
 | *SG-1000 M2 Test Cartridge* | Says `EXTENSION PORT BAD`: nothing is plugged in there |
 
-## Not opened
+## The SC-3000
 
-The library's ten `.sc` files, for the SC-3000: Tessera has no keyboard for
-it.
+Ten `.sc` files, on 2026-12-29. Each started and took keys at its menu;
+none was gone through further, but for *Home BASIC*, in which a typed
+program ran, on a Mac with its own keyboard and on a Retroid handheld with
+the one on the screen.
+
+- Chuugaku Hisshuu Eibunpou, Eisakubun and Eitango (each plays a tune, and
+  only then looks at the keys)
+- Home BASIC
+- Kagaku (Gensokigou Master)
+- Music
+- Nihonshi Nenpyou
+- Sekaishi Nenpyou
+- Tanoshii Sansuu
+- Uranai Angel Cutie
+
+*BASIC Level 2* and *Level 3* took a typed line too, and the *Music Editor*
+starts.
 
 ## Games
 

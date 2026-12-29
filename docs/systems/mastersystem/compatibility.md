@@ -40,7 +40,7 @@ taken as far as their two-console games.
 |---|---|
 | *GG Aleste 3* | The copy of its ROM taken from the *Aleste Collection* starts over and over: its call into the sound driver has been changed. It needs a patch |
 | *Jornada do Mymo* `[b1]`, *Rodrigo o Resgate* `[a1][o1]`, *Super Futebol* `[b1]` | Bad copies: they stay black. The good ones of the first two run |
-| *Sega BASIC Level 3*, *Sega Music Editor* | The SC-3000's, though these two files end in `.sms`. They need its keyboard |
+| *Sega BASIC Level 3*, *Sega Music Editor* | The SC-3000's, though these two files end in `.sms`. Named `.sc`, they get its keyboard |
 | *Wonder Boy III: The Dragon's Trap* | No music on its password screen |
 
 ## Known oddities
@@ -51,5 +51,5 @@ taken as far as their two-console games.
 
 ## Not opened
 
-Thirteen files in the Master System folder that aren't for it: the SC-3000's
-`.sc` and `.sf7`, and `.mv`.
+In the Master System folder, but not for it: the SC-3000's disks (`.sf7`) and
+`.mv`. Its `.sc` files there run as the SG-1000's.

@@ -25,6 +25,8 @@ pub enum Board {
     TypeB,
     /// Sega's BASIC cartridges: 32 KB from $8000 up.
     Basic,
+    /// The SC-3000's *Music Editor*: 16 KB at $8000.
+    Music,
     /// *Terebi Oekaki*'s drawing tablet.
     Tablet,
 }
@@ -51,6 +53,12 @@ const BOARDS: &[(u32, Board)] = &[
     (0xD2ED_D329, Board::TypeB),   // Road Fighter
     (0xD5E9_19C1, Board::Basic),   // Link World
     (0x78A3_7CBC, Board::Basic),   // Home BASIC
+    (0x5D9F_11CA, Board::Basic),   // BASIC Level 3
+    (0xF691_F9C7, Board::Othello), // BASIC Level 2
+    (0xCDF7_BDF3, Board::Othello), // BASIC Level 2 1.0b
+    (0xB7EC_1307, Board::Othello), // BASIC Level 2 (Export)
+    (0x2EC2_8526, Board::Music),   // Music
+    (0x6220_10E1, Board::Music),   // Music Editor
     (0xDD4A_661B, Board::Tablet),  // Terebi Oekaki
 ];
 
@@ -72,6 +80,7 @@ impl Board {
             Board::TypeA => Some((0x2000, 0x2000)),
             Board::TypeB => Some((0xC000, 0x2000)),
             Board::Basic => Some((0x8000, 0x8000)),
+            Board::Music => Some((0x8000, 0x4000)),
             Board::Plain | Board::Banked | Board::Tablet => None,
         }
     }
@@ -83,6 +92,7 @@ impl Board {
         let (start, size) = self.ram()?;
         let last = match self {
             Board::TypeB | Board::Basic => 0xFFFF,
+            Board::Music => 0xBFFF,
             _ => start + 0x1FFF,
         };
         (start..=last)
@@ -230,6 +240,7 @@ mod tests {
             (Board::TypeA, &[0x2000, 0x3FFF], &[0x1FFF, 0x4000, 0xC000]),
             (Board::TypeB, &[0xC000, 0xDFFF, 0xE000], &[0xBFFF]),
             (Board::Basic, &[0x8000, 0xC000, 0xFFFF], &[0x7FFF]),
+            (Board::Music, &[0x8000, 0xBFFF], &[0x7FFF, 0xC000]),
         ] {
             let mut cart = Cart::new(&rom(0xC000), board);
             for &addr in inside {

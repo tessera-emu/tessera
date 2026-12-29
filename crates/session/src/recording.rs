@@ -13,7 +13,8 @@
 //! input: u32 runs, then each: frames u32, buttons u32, more u8,
 //!        and when that has 1, six i16: left x y, right x y, triggers l r,
 //!        and when it has 2, the light gun: u8 (1 its trigger, 2 it's on
-//!        the screen) and two i16, where. Version 1 has no guns.
+//!        the screen) and two i16, where; and when it has 4, the system's
+//!        own keyboard: a u64. Version 1 has no guns, and 2 no keys.
 //! checks: u32 count, then a u32 each
 //! ```
 
@@ -22,7 +23,7 @@ use std::path::Path;
 use tessera_core::{Gun, InputState, StateError, StateReader, StateWriter, System};
 
 const MAGIC: [u8; 4] = *b"TREC";
-const VERSION: u16 = 2;
+const VERSION: u16 = 3;
 /// Frames between checksums of the machine's memory.
 const CHECK_INTERVAL: u32 = 60;
 
@@ -34,6 +35,7 @@ pub struct Frame {
     analog: [i16; 6],
     /// The light gun's trigger, whether it's on the screen, and where.
     gun: (bool, bool, [i16; 2]),
+    keys: u64,
 }
 
 impl Frame {
@@ -45,6 +47,7 @@ impl Frame {
             buttons: i.bits(),
             analog: [l.0, l.1, r.0, r.1, t.0, t.1].map(round),
             gun: (i.gun.trigger, i.gun.at.is_some(), [x, y].map(round)),
+            keys: i.keys,
         }
     }
 
@@ -55,6 +58,7 @@ impl Frame {
         let (trigger, on_screen, at) = self.gun;
         let [x, y] = at.map(|v| f32::from(v) / 32767.0);
         i.gun = Gun { at: on_screen.then_some((x, y)), trigger };
+        i.keys = self.keys;
         i
     }
 }
@@ -115,13 +119,16 @@ impl Recording {
             let analog = f.analog != [0; 6];
             let (trigger, on_screen, at) = f.gun;
             let gun = trigger || on_screen;
-            w.u8(analog as u8 | (gun as u8) << 1);
+            w.u8(analog as u8 | (gun as u8) << 1 | ((f.keys != 0) as u8) << 2);
             if analog {
                 f.analog.iter().for_each(|v| w.u16(*v as u16));
             }
             if gun {
                 w.u8(trigger as u8 | (on_screen as u8) << 1);
                 at.iter().for_each(|v| w.u16(*v as u16));
+            }
+            if f.keys != 0 {
+                w.u64(f.keys);
             }
         }
         w.u32(self.checks.len() as u32);
@@ -165,6 +172,9 @@ impl Recording {
             if more & 2 != 0 {
                 let flags = r.u8()?;
                 f.gun = (flags & 1 != 0, flags & 2 != 0, [r.u16()? as i16, r.u16()? as i16]);
+            }
+            if more & 4 != 0 {
+                f.keys = r.u64()?;
             }
             rec.frames = rec.frames.saturating_add(n);
             rec.runs.push((n, f));
@@ -256,6 +266,7 @@ mod tests {
         tilted.left_stick = (0.5, -1.0);
         let mut aimed = held;
         aimed.gun = Gun { at: Some((0.25, 0.75)), trigger: true };
+        aimed.keys = 1 << 60 | 1;
         let given = [InputState::default(), InputState::default(), held, tilted, tilted, aimed];
         let mut rec = Recording::new("gb", 0x1234, vec!["014200C1".into()], vec![1, 2, 3]);
         given.iter().for_each(|i| rec.push(Frame::of(i)));

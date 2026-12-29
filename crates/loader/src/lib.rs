@@ -170,7 +170,8 @@ impl SystemKind {
             // .smd = as a copier of the 1990s wrote it. Many are `.bin`
             // too, which says nothing: [`SystemKind::of`].
             SystemKind::Megadrive => &["md", "gen", "smd"],
-            SystemKind::Sg1000 => &["sg"],
+            // .sc = for the SC-3000, the same machine with a keyboard.
+            SystemKind::Sg1000 => &["sg", "sc"],
             SystemKind::MasterSystem => &["sms"],
             SystemKind::GameGear => &["gg"],
         }
@@ -710,7 +711,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             (Box::new(console), title)
         }
         SystemKind::Sg1000 => {
-            let console = tessera_sg1000::Sg1000::new(&file.data, crc32(&file.data)).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            let console = tessera_sg1000::Sg1000::new(&file.data, crc32(&file.data), file.name.to_ascii_lowercase().ends_with(".sc")).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())
         }
         SystemKind::MasterSystem | SystemKind::GameGear => {

@@ -23,6 +23,8 @@ betas before 0.1.0 are on the
   one now and then that goes wrong.
 - **SG-1000:** games for Sega's first console play, with save states and
   rewind. No BIOS is needed.
+- **SG-1000:** programs for the SC-3000 (`.sc` files), the same console with
+  a keyboard. Type on your own, or on one on the screen.
 - **Master System and Game Gear:** games from every region play, with saves,
   save states, rewind and cheats (Game Genie and Pro Action Replay). No BIOS
   is needed.

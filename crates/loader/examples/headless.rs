@@ -14,6 +14,8 @@
 //! aims the first player's light gun, or whatever else points at the picture,
 //! from that frame on, at shares of the picture from its top left (`off@300`:
 //! away from it), and `--fire 320` pulls its trigger for 6 frames.
+//! `--type "SHIFT+2 A CR@300"` types on the system's own keyboard, by what
+//! its keys say, a key every 12 frames.
 //! `--pack` puts a file in the slot of the game's cartridge, for one that
 //! has a slot (a Satellaview memory pack).
 //! `--bios` loads a firmware file, matched to the system's by name or size
@@ -118,6 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut cheats: Vec<String> = Vec::new();
     let (mut save_in, mut save_out) = (None::<String>, None::<String>);
     let mut presses: Vec<(usize, Button, u32)> = Vec::new();
+    let mut typed: Vec<(Vec<String>, u32)> = Vec::new();
     let mut points: Vec<(Option<(f32, f32)>, u32)> = Vec::new();
     let mut fires: Vec<u32> = Vec::new();
 
@@ -146,6 +149,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     None => (0, b),
                 };
                 presses.push((player, parse_button(b).ok_or("unknown button")?, f.parse()?));
+            }
+            "--type" => {
+                let spec = args.next().ok_or("--type needs keys@frame")?;
+                let (keys, f) = spec.rsplit_once('@').ok_or("expected keys@frame")?;
+                typed.push((keys.split(' ').map(String::from).collect(), f.parse()?));
             }
             "--point" => {
                 let spec = args.next().ok_or("--point needs across,down@frame")?;
@@ -208,6 +216,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for frame in 0..frames {
         let players = presses.iter().map(|p| p.0 + 1).max().unwrap_or(1);
         let mut inputs = vec![Some(InputState::default()); players];
+        for (keys, at) in &typed {
+            let Some(since) = frame.checked_sub(*at) else { continue };
+            let Some(now) = keys.get(since as usize / 12).filter(|_| since % 12 < 6) else { continue };
+            for (n, key) in system.keyboard().iter().copied().flatten().enumerate() {
+                if now.split('+').any(|k| k == key.label) {
+                    inputs[0].as_mut().unwrap().keys |= 1 << n;
+                }
+            }
+        }
         for &(player, b, at) in &presses {
             if (at..at + 6).contains(&frame) {
                 inputs[player].as_mut().unwrap().set(b, true);

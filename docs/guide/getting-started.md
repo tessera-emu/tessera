@@ -19,7 +19,7 @@ are:
 | [Game Boy Advance](game-boy-advance.md) | `.gba`, `.agb`, `.mb`, in a `.zip` or `.7z` or not |
 | [Super Nintendo, Super Famicom](super-nintendo.md) | `.sfc`, `.smc`, `.swc`, `.fig`, in a `.zip` or `.7z` or not |
 | [Genesis, Mega Drive](genesis.md) | `.md`, `.gen`, `.smd`, and `.bin` in the system's own folder, in a `.zip` or `.7z` or not |
-| [SG-1000](sg-1000.md) | `.sg`, in a `.zip` or `.7z` or not |
+| [SG-1000](sg-1000.md) | `.sg`, `.sc` (SC-3000), in a `.zip` or `.7z` or not |
 | [Master System, Game Gear](master-system.md) | `.sms`, `.gg`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 

@@ -47,8 +47,8 @@ has its place among Sega's consoles.
   without a cartridge.
 - **The Japanese Sports Pad**'s own speed isn't known, nor by MAME, whose
   20,000 numbers a second this uses.
-- **The SC-3000's** `.sc` and `.sf7` files don't open, as on the
-  [SG-1000](../sg-1000/README.md).
+- **The SC-3000's** `.sc` files run as the [SG-1000](../sg-1000/README.md)'s;
+  its `.sf7` disks don't open.
 
 ## Options
 

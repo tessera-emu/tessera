@@ -44,6 +44,7 @@ mod game_pass;
 pub mod gpu;
 mod gun;
 mod icons;
+mod keyboard;
 mod labels;
 pub mod input;
 pub mod library;
@@ -203,6 +204,8 @@ enum MenuItem {
     Disc,
     Settings,
     TouchControls,
+    /// The keyboard on the screen, for a system that has one, on or off.
+    Keyboard,
     WindowSize,
     /// The picture's scaling (Integer, Fit, Stretch), without a window.
     Picture,
@@ -228,6 +231,7 @@ impl MenuItem {
             MenuItem::Disc => "Disc",
             MenuItem::Settings => "Settings",
             MenuItem::TouchControls => "Touch controls",
+            MenuItem::Keyboard => "Keyboard",
             MenuItem::WindowSize => "Window size",
             MenuItem::Picture => "Picture",
             MenuItem::Fullscreen => "Fullscreen",
@@ -250,7 +254,7 @@ impl MenuItem {
             MenuItem::Player(_) => "pad",
             MenuItem::Disc => "load",
             MenuItem::Settings => "settings",
-            MenuItem::TouchControls => "grid",
+            MenuItem::TouchControls | MenuItem::Keyboard => "grid",
             MenuItem::WindowSize
             | MenuItem::Picture
             | MenuItem::Fullscreen
@@ -330,6 +334,9 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
             st.menu.retain(|&m| m != MenuItem::Recordings);
         }
     }
+    if st.session.as_ref().is_some_and(|s| !s.system().keyboard().is_empty()) {
+        st.menu.insert(1, MenuItem::Keyboard);
+    }
     // A game on several discs can change them, after the state items.
     if st.session.as_ref().is_some_and(|s| !s.system().discs().is_empty()) {
         let at = st.menu.iter().position(|&m| m == MenuItem::LoadState).map_or(1, |i| i + 1);
@@ -342,7 +349,7 @@ fn set_menu(st: &mut State, ui: &ComponentInstance) {
     // With places the menu is short, and the rest is under More.
     if st.places {
         use MenuItem::*;
-        let main = |m: &MenuItem| matches!(m, Resume | SaveState | LoadState | Disc | Settings | Quit);
+        let main = |m: &MenuItem| matches!(m, Resume | Keyboard | SaveState | LoadState | Disc | Settings | Quit);
         if st.menu_more {
             st.menu.retain(|m| !main(m));
         } else {
@@ -522,6 +529,7 @@ struct State {
     /// controller input.
     touch_visible: bool,
     touch_controls: Vec<touch::Control>,
+    keyboard: keyboard::OnScreen,
     /// The window size and picture rectangle the controls were laid out
     /// for.
     touch_laid_out_for: Option<[f32; 7]>,
@@ -918,6 +926,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         gpu_name: None,
         touch_visible: false,
         touch_controls: Vec::new(),
+        keyboard: keyboard::OnScreen::default(),
         touch_laid_out_for: None,
         touch_looks: Vec::new(),
         touch_fingers: touch::Fingers::default(),
@@ -2045,7 +2054,10 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     }
     let codes = || frame.codes.iter().map(String::as_str);
     // With two players, the second's buttons are their own.
-    let (mine, their_menu) = link::split(st, &frame);
+    let (mut mine, their_menu) = link::split(st, &frame);
+    // The system's own keyboard: the player's types on it.
+    let rows = st.session.as_ref().filter(|_| st.screen == Screen::Playing).map_or(&[][..], |s| s.system().keyboard());
+    let typed = keyboard::typed(rows, &mut mine.codes);
 
     // While the search field has the keyboard, keys type into it: only Enter
     // and Escape reach the menus. Controllers still move through the games.
@@ -2217,13 +2229,20 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         st.nav.swallow(codes(), now);
     }
 
-    let touched = update_touch(st, ui, &frame);
+    let typing = st.keyboard.shown && !rows.is_empty() && st.screen == Screen::Playing;
+    let touched = if typing {
+        update_keyboard(st, ui, rows, &frame, &mine, &actions, now)
+    } else {
+        update_touch(st, ui, &frame)
+    };
     if touch_hotkeys(st, &touched.hotkeys) && st.screen == Screen::Playing {
         pause(st, ui, now, &frame);
     }
     let gun = update_gun(st, ui, &frame, &pad, now);
     st.pad = if st.screen == Screen::Playing {
-        let mut pad = merge(pad, touched.state);
+        // A controller typing on the screen isn't playing.
+        let mut pad = merge(if typing { InputState::default() } else { pad }, touched.state);
+        pad.keys = touched.state.keys | if st.hold_until_release { 0 } else { typed };
         pad.gun = gun;
         pad
     } else {
@@ -2598,6 +2617,43 @@ fn update_touch(st: &mut State, ui: &ComponentInstance, frame: &InputFrame) -> t
         st.touch_looks = std::mem::take(&mut touched.looks);
     }
     touched
+}
+
+/// The system's keyboard on the screen, in the on-screen gamepad's place.
+fn update_keyboard(
+    st: &mut State,
+    ui: &ComponentInstance,
+    rows: keyboard::Rows,
+    frame: &InputFrame,
+    mine: &InputFrame,
+    actions: &[NavAction],
+    now: Instant,
+) -> touch::Touched {
+    let sf = ui.window().scale_factor();
+    let size = ui.window().size().to_logical(sf);
+    let controls = keyboard::layout(rows, (size.width, size.height));
+    let mouse = frame.mouse.filter(|m| m.2).map(|(x, y, _)| (u64::MAX, x, y));
+    let fingers: Vec<_> = frame.touches.iter().copied().chain(mouse).map(|(id, x, y)| (id, x / sf, y / sf)).collect();
+    let on: Vec<usize> = fingers.iter().filter_map(|&(_, x, y)| touch::hit(&controls, x, y)).collect();
+    let menu = on.contains(&(controls.len() - 1));
+    let pad = keyboard::Pad { actions, held: &mine.codes, before: &st.held };
+    let (keys, looks) = st.keyboard.update(rows, &controls, &on, &pad, now);
+    if !st.keyboard.shown {
+        st.keyboard.release();
+        // The gamepad is laid out again.
+        st.touch_laid_out_for = None;
+        return touch::Touched::default();
+    }
+    skin::set_if_changed(ui, "touch-visible", Value::Bool(true));
+    skin::set_if_changed(ui, "touch-opacity", Value::Number(0.2));
+    if st.touch_laid_out_for.take().is_some() || controls != st.touch_controls || looks != st.touch_looks {
+        let shown: Vec<Value> = controls.iter().zip(&looks).map(|(c, p)| skin::touch_control(c, p)).collect();
+        skin::set(ui, "touch-controls", Value::Model(ModelRc::new(VecModel::from(shown))));
+        (st.touch_controls, st.touch_looks) = (controls, looks);
+    }
+    let mut state = InputState::default();
+    state.keys = keys;
+    touch::Touched { state, hotkeys: if menu { vec![Action::Quit] } else { Vec::new() }, looks: Vec::new() }
 }
 
 /// A light gun's aim and trigger, for a game that has one, and the
@@ -4647,6 +4703,10 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
                 MenuItem::Settings => {
                     open_settings(st, ui, Screen::Paused);
                     return;
+                }
+                MenuItem::Keyboard => {
+                    st.keyboard.shown = !st.keyboard.shown;
+                    resume = true;
                 }
                 MenuItem::TouchControls => {
                     set_arranging(st, ui, true);
@@ -8080,6 +8140,9 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
         old.shutdown();
     }
     st.game = Some(game);
+    // A handheld has no other.
+    st.keyboard = keyboard::OnScreen::new(cfg!(target_os = "android"));
+    st.touch_laid_out_for = None;
     rebuild_mapper(st);
     st.screen = Screen::Playing;
     st.hold_until_release = true;
@@ -8141,10 +8204,14 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
     let hw = pass.hardware(id, session.hardware_video());
     let session = st.session.as_ref().unwrap();
     let aspect = shown_aspect(st, session);
+    // Above the system's keyboard, while that's on the screen.
+    let rows = session.system().keyboard();
+    let taken = if st.keyboard.shown { keyboard::height(rows, size.height as f32 / window.scale_factor()) } else { 0.0 };
+    let above = size.height - (taken * window.scale_factor()) as u32;
     let p = pass.draw(
         session.framebuffer(),
         hw.as_ref(),
-        (size.width, size.height),
+        (size.width, above),
         st.crt,
         st.config.video.scaling,
         aspect,
