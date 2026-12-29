@@ -2,8 +2,8 @@
 
 Games checked against the Genesis core, on 2026-12-29: the 1,177 files of
 one library, each started without the app, and the ones that went wrong
-looked into one at a time. No game has been played through, and few in the
-app.
+looked into one at a time. Eight have been [played in the
+app](#played-in-the-app); none has been played through.
 
 **How they were checked.** Each file ran for 1,500 frames (25 seconds)
 without the app, with Start, A and B pressed in turn, then 300 more twice
@@ -18,6 +18,23 @@ over from a save state (`crates/loader/examples/snes_sweep.rs`).
 | Stopped with an error | 0 |
 | Save state played on to a different picture, sound or memory | 0 |
 | Ended on a still picture of one or two colors | 54 |
+
+## Played in the app
+
+By hand, for a minute to a quarter of an hour each, on 2026-12-29:
+
+| | On | |
+|---|---|---|
+| *Sonic the Hedgehog 2* | Retroid | Plays well |
+| *Sonic the Hedgehog 3* | Retroid | Plays well; its save is there after a restart |
+| *Virtua Racing* | Retroid | Plays well |
+| *Spider-Man: The Animated Series* | Retroid | Plays well |
+| *Lethal Enforcers* | Retroid | Shot left of the aim; fixed, and right since |
+| *Lethal Enforcers II* | Retroid | Hits where it's aimed |
+| *Richard Scarry's Busytown* | Retroid, Mac | With the mouse. The pointer strayed from the player's; fixed, and right since on the Retroid |
+| *Aladdin* | Mac | Started, for under a minute |
+
+The sound seemed right by ear.
 
 ## The 54
 

@@ -7,7 +7,7 @@ is in [the guide](../../guide/genesis.md).
 
 | | |
 |---|---|
-| **Status** | Playable (2026-12-29): the console, its cartridges and its controllers are written, and each has been tried with its games, without the app. Few have been played in it |
+| **Status** | Playable (2026-12-29): the console, its cartridges and its controllers are written, and each has been tried with its games, without the app. Eight games have been [played in it](compatibility.md#played-in-the-app) |
 | **Code** | `systems/megadrive`; the processors are `crates/cpu/src/m68k.rs` and `z80.rs` |
 | **Machines** | Genesis and Mega Drive, 60 Hz and 50 Hz |
 | **Games** | `.md`, `.gen`, `.smd` and `.bin` in the ES-DE folder `genesis`, `megadrive` or `megadrivejp`; in a `.zip` or `.7z` or not |
@@ -48,8 +48,9 @@ is in [the guide](../../guide/genesis.md).
 
 ## Known gaps
 
-- The games were run without the app, for under a minute each; nobody has
-  played one through.
+- The library was run without the app, for under a minute a game. Eight
+  have been played in it, on a Mac and a handheld, none of them through,
+  and none on Windows or Linux.
 - Seven serial-memory games read their memory and haven't been seen
   writing it ([the list](compatibility.md#saves)).
 - Both Overdrive demos play from start to finish, but their pictures

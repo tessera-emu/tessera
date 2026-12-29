@@ -268,7 +268,9 @@ back, and the sweep's failures are listed.
 - [x] The documents: this folder's README, [saves](saves.md), test ROMs,
   and [the player's page](../../guide/genesis.md) (2026-12-29)
 - [x] [Compatibility](compatibility.md), with the sweep (2026-12-29)
-- [ ] A dozen games played in the app, on a desktop and a handheld
+- [ ] A dozen games played in the app, on a desktop and a handheld: eight
+  so far, seven of them on the handheld ([which](compatibility.md#played-in-the-app),
+  2026-12-29), and none on Windows
 
 **Done when:** games play in the app on Windows and a handheld, wide and
 upright.
@@ -313,8 +315,8 @@ All written 2026-12-29, and tried with their games the same day
   emulators list as needing exact timing
 - [ ] Saves to and from each RetroArch core, tried with a game
 - [x] The roadmap says playable (2026-12-29)
-- [ ] The player's roadmap says so too, once games have been played in the
-  app
+- [x] The player's roadmap says so too (2026-12-29), with eight games
+  played in the app
 
 **Done when:** the pages are written and the roadmap says playable.
 
