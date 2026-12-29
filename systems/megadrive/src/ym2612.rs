@@ -7,13 +7,23 @@
 //! steps the chip one of its own cycles at a time, so everything a game
 //! can see or hear comes out when the chip would give it.
 //!
-//! The port keeps the original's functions, names and order, so the two can
-//! be read side by side. It was checked against the C: both were given the
+//! The port keeps the original's functions and names, so the two can be
+//! read side by side. It was checked against the C: both were given the
 //! same register writes, and every step's two outputs and every read were
 //! the same. The differences are these. The C's global `chip_type` is a
 //! field here ([`Model`]). Two fields the C never reads (`pin_irq` and
 //! `eg_csm_mode`) are gone. Where the C leans on its integer types to cut a
 //! value down, the cut is written out.
+//!
+//! It also does less work than the C for the same result. A step leaves
+//! out what would only put a value where it already is: a register write
+//! that has settled, a phase increment whose frequency has not changed, an
+//! envelope that is not moving. [`Ym2612::clock_sample`] runs a whole
+//! sample of 24 steps and, when nothing is being written, also leaves
+//! until the sample's end what only a later step would read. After every
+//! step, and after every whole sample, each field the C has holds what the
+//! C's would. This too was checked: against the C as above, and against
+//! the port as it was before, whose saved state had to be the same.
 //!
 //! Nuked-OPN2 is under the GNU Lesser General Public License, version 2.1
 //! or later, and so is this port of it. The original's notice follows.
@@ -90,8 +100,16 @@ const EG_NUM_DECAY: u8 = 1;
 const EG_NUM_SUSTAIN: u8 = 2;
 const EG_NUM_RELEASE: u8 = 3;
 
+/// How many steps after a register write nothing is skipped. The write
+/// is taken on the next step, an operator's register when its turn comes
+/// (12 steps at most), and what a step keeps of it for the next two steps
+/// is right two steps after that: 15 steps, and 18 to be safe.
+const SETTLE: u8 = 18;
+/// A bit for each of the 24 slots.
+const ALL_SLOTS: u32 = 0x00ff_ffff;
+
 /// The log-sine table.
-static LOGSINROM: [u16; 256] = [
+const LOGSINROM: [u16; 256] = [
     0x859, 0x6c3, 0x607, 0x58b, 0x52e, 0x4e4, 0x4a6, 0x471, 0x443, 0x41a, 0x3f5, 0x3d3, 0x3b5, 0x398, 0x37e, 0x365,
     0x34e, 0x339, 0x324, 0x311, 0x2ff, 0x2ed, 0x2dc, 0x2cd, 0x2bd, 0x2af, 0x2a0, 0x293, 0x286, 0x279, 0x26d, 0x261,
     0x256, 0x24b, 0x240, 0x236, 0x22c, 0x222, 0x218, 0x20f, 0x206, 0x1fd, 0x1f5, 0x1ec, 0x1e4, 0x1dc, 0x1d4, 0x1cd,
@@ -111,7 +129,7 @@ static LOGSINROM: [u16; 256] = [
 ];
 
 /// The exponent table.
-static EXPROM: [u16; 256] = [
+const EXPROM: [u16; 256] = [
     0x000, 0x003, 0x006, 0x008, 0x00b, 0x00e, 0x011, 0x014, 0x016, 0x019, 0x01c, 0x01f, 0x022, 0x025, 0x028, 0x02a,
     0x02d, 0x030, 0x033, 0x036, 0x039, 0x03c, 0x03f, 0x042, 0x045, 0x048, 0x04b, 0x04e, 0x051, 0x054, 0x057, 0x05a,
     0x05d, 0x060, 0x063, 0x066, 0x069, 0x06c, 0x06f, 0x072, 0x075, 0x078, 0x07b, 0x07e, 0x082, 0x085, 0x088, 0x08b,
@@ -129,6 +147,30 @@ static EXPROM: [u16; 256] = [
     0x356, 0x35b, 0x360, 0x365, 0x36a, 0x370, 0x375, 0x37a, 0x37f, 0x384, 0x38a, 0x38f, 0x394, 0x399, 0x39f, 0x3a4,
     0x3a9, 0x3ae, 0x3b4, 0x3b9, 0x3bf, 0x3c4, 0x3c9, 0x3cf, 0x3d4, 0x3da, 0x3df, 0x3e4, 0x3ea, 0x3ef, 0x3f5, 0x3fa,
 ];
+
+/// The log-sine table over half a turn: the C's `logsinrom[quarter]`, by the
+/// low nine bits of the phase.
+const LOGSIN_HALF: [u16; 512] = {
+    let mut table = [0; 512];
+    let mut phase = 0;
+    while phase < 512 {
+        table[phase] = LOGSINROM[if phase & 0x100 != 0 { (phase ^ 0xff) & 0xff } else { phase & 0xff }];
+        phase += 1;
+    }
+    table
+};
+
+/// The exponent table as the operator uses it: the C's
+/// `(exprom[(level & 0xff) ^ 0xff] | 0x400) << 2`, by `level & 0xff`.
+const EXP_OUT: [u16; 256] = {
+    let mut table = [0; 256];
+    let mut level = 0;
+    while level < 256 {
+        table[level] = (EXPROM[level ^ 0xff] | 0x400) << 2;
+        level += 1;
+    }
+    table
+};
 
 /// The note table.
 static FN_NOTE: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 3, 3, 3, 3, 3, 3];
@@ -184,7 +226,7 @@ static CH_OFFSET: [u16; 6] = [0x000, 0x001, 0x002, 0x100, 0x101, 0x102];
 static LFO_CYCLES: [u8; 8] = [108, 77, 71, 67, 62, 44, 8, 5];
 
 /// The FM algorithms: by operator, by what is taken, by the channel's algorithm.
-static FM_ALGORITHM: [[[u8; 8]; 6]; 4] = [
+const FM_ALGORITHM: [[[u8; 8]; 6]; 4] = [
     [
         [1, 1, 1, 1, 1, 1, 1, 1], // OP1_0
         [1, 1, 1, 1, 1, 1, 1, 1], // OP1_1
@@ -219,6 +261,18 @@ static FM_ALGORITHM: [[[u8; 8]; 6]; 4] = [
     ],
 ];
 
+/// [`FM_ALGORITHM`] with a row as a byte: bit `n` is the row's entry for
+/// algorithm `n`.
+const FM_ALGORITHM_BITS: [[u8; 6]; 4] = {
+    let mut bits = [[0; 6]; 4];
+    let mut i = 0;
+    while i < 4 * 6 * 8 {
+        bits[i / 48][i / 8 % 6] |= FM_ALGORITHM[i / 48][i / 8 % 6][i % 8] << (i % 8);
+        i += 1;
+    }
+    bits
+};
+
 /// The chip. The fields are the C's `ym3438_t`, with its names. A field
 /// that holds a yes or no is a `u8` of 0 or 1, as in the C.
 #[derive(Clone)]
@@ -227,8 +281,6 @@ pub struct Ym2612 {
     model: Model,
     /// The step within a sample, 0 to 23.
     cycles: usize,
-    /// `cycles % 6`.
-    channel: usize,
     mol: i16,
     mor: i16,
     // IO
@@ -367,13 +419,27 @@ pub struct Ym2612 {
     pms: [u8; 6],
     status: u8,
     status_time: u32,
+
+    // What follows is worked out from the rest, and is not in a saved state.
+    /// How many more steps registers are still being taken in. While it
+    /// counts, nothing below is trusted.
+    settle: u8,
+    /// Whether any test bit is set.
+    test: u8,
+    /// By slot: whether `pg_inc` has to be worked out again.
+    pg_dirty: u32,
+    /// By slot: whether the envelope stays as it is while `eg_inc` is 0.
+    eg_frozen: u32,
+    /// By slot: whether `eg_out` stays as it is.
+    eg_held: u32,
+    /// By slot, by the envelope's state: the rate, as the C's `eg_rate`.
+    eg_rates: [[u8; 4]; 24],
 }
 
 /// The chip with every field 0: what the C's `memset` leaves.
 const ZERO: Ym2612 = Ym2612 {
     model: Model::Ym2612,
     cycles: 0,
-    channel: 0,
     mol: 0,
     mor: 0,
     write_data: 0,
@@ -500,6 +566,12 @@ const ZERO: Ym2612 = Ym2612 {
     pms: [0; 6],
     status: 0,
     status_time: 0,
+    settle: SETTLE,
+    test: 0,
+    pg_dirty: ALL_SLOTS,
+    eg_frozen: 0,
+    eg_held: 0,
+    eg_rates: [[0; 4]; 24],
 };
 
 impl Default for Ym2612 {
@@ -530,6 +602,7 @@ impl Ym2612 {
             self.pan_l[i] = 1;
             self.pan_r[i] = 1;
         }
+        self.derive();
     }
 
     /// The C's `OPN2_SetChipType`. Nothing else in the chip changes.
@@ -542,8 +615,32 @@ impl Ym2612 {
         self.model
     }
 
+    /// A register may have changed: skip nothing until it has settled.
+    fn unsettle(&mut self) {
+        self.settle = SETTLE;
+        self.pg_dirty = ALL_SLOTS;
+        self.eg_frozen = 0;
+        self.eg_held = 0;
+    }
+
+    /// Works out again what is kept beside the registers it comes from.
+    fn derive(&mut self) {
+        for slot in 0..24 {
+            self.eg_rates[slot] = [self.ar[slot], self.dr[slot], self.sr[slot], (self.rr[slot] << 1) | 0x01];
+        }
+        self.test = (self.mode_test_21 != [0; 8] || self.mode_test_2c != [0; 8] || self.eg_custom_timer != 0) as u8;
+        self.unsettle();
+    }
+
     #[inline(always)]
     fn do_io(&mut self) {
+        if (self.write_a | self.write_d | self.write_busy) == 0 {
+            // Nothing written and not busy: the rest would change nothing.
+            self.write_a_en = 0;
+            self.write_d_en = 0;
+            self.busy = 0;
+            return;
+        }
         // Write signal check
         self.write_a_en = ((self.write_a & 0x03) == 0x01) as u8;
         self.write_d_en = ((self.write_d & 0x03) == 0x01) as u8;
@@ -557,186 +654,220 @@ impl Ym2612 {
     }
 
     #[inline(always)]
-    fn do_reg_write(&mut self) {
-        let mut slot = self.cycles % 12;
-        let channel = self.channel;
-        // Update registers
-        if self.write_fm_data != 0 {
-            // Slot
-            if OP_OFFSET[slot] == (self.address & 0x107) {
-                if self.address & 0x08 != 0 {
-                    // OP2, OP4
-                    slot += 12;
-                }
-                match self.address & 0xf0 {
-                    0x30 => {
-                        // DT, MULTI
-                        self.multi[slot] = self.data & 0x0f;
-                        if self.multi[slot] == 0 {
-                            self.multi[slot] = 1;
-                        } else {
-                            self.multi[slot] <<= 1;
-                        }
-                        self.dt[slot] = (self.data >> 4) & 0x07;
-                    }
-                    0x40 => self.tl[slot] = self.data & 0x7f,
-                    0x50 => {
-                        // KS, AR
-                        self.ar[slot] = self.data & 0x1f;
-                        self.ks[slot] = (self.data >> 6) & 0x03;
-                    }
-                    0x60 => {
-                        // AM, DR
-                        self.dr[slot] = self.data & 0x1f;
-                        self.am[slot] = (self.data >> 7) & 0x01;
-                    }
-                    0x70 => self.sr[slot] = self.data & 0x1f,
-                    0x80 => {
-                        // SL, RR
-                        self.rr[slot] = self.data & 0x0f;
-                        self.sl[slot] = (self.data >> 4) & 0x0f;
-                        self.sl[slot] |= (self.sl[slot] + 1) & 0x10;
-                    }
-                    0x90 => self.ssg_eg[slot] = self.data & 0x0f,
-                    _ => {}
-                }
-            }
-
-            // Channel
-            if CH_OFFSET[channel] == (self.address & 0x103) {
-                match self.address & 0xfc {
-                    0xa0 => {
-                        self.fnum[channel] = self.data as u16 | ((self.reg_a4 as u16 & 0x07) << 8);
-                        self.block[channel] = (self.reg_a4 >> 3) & 0x07;
-                        self.kcode[channel] = (self.block[channel] << 2) | FN_NOTE[(self.fnum[channel] >> 7) as usize];
-                    }
-                    0xa4 => self.reg_a4 = self.data,
-                    0xa8 => {
-                        self.fnum_3ch[channel] = self.data as u16 | ((self.reg_ac as u16 & 0x07) << 8);
-                        self.block_3ch[channel] = (self.reg_ac >> 3) & 0x07;
-                        self.kcode_3ch[channel] = (self.block_3ch[channel] << 2) | FN_NOTE[(self.fnum_3ch[channel] >> 7) as usize];
-                    }
-                    0xac => self.reg_ac = self.data,
-                    0xb0 => {
-                        self.connect[channel] = self.data & 0x07;
-                        self.fb[channel] = (self.data >> 3) & 0x07;
-                    }
-                    0xb4 => {
-                        self.pms[channel] = self.data & 0x07;
-                        self.ams[channel] = (self.data >> 4) & 0x03;
-                        self.pan_l[channel] = (self.data >> 7) & 0x01;
-                        self.pan_r[channel] = (self.data >> 6) & 0x01;
-                    }
-                    _ => {}
-                }
-            }
+    fn do_reg_write(&mut self, s: usize) {
+        // Update registers. Once a write has settled this would only put
+        // the same values in again.
+        if self.settle != 0 && self.write_fm_data != 0 {
+            self.do_reg_write_fm(s);
         }
 
         if self.write_a_en != 0 || self.write_d_en != 0 {
-            // Data
-            if self.write_a_en != 0 {
-                self.write_fm_data = 0;
-            }
-
-            if self.write_fm_address != 0 && self.write_d_en != 0 {
-                self.write_fm_data = 1;
-            }
-
-            // Address
-            if self.write_a_en != 0 {
-                if (self.write_data & 0xf0) != 0x00 {
-                    // FM Write
-                    self.address = self.write_data;
-                    self.write_fm_address = 1;
-                } else {
-                    // SSG write
-                    self.write_fm_address = 0;
-                }
-            }
-
-            // FM Mode
-            // Data
-            if self.write_d_en != 0 && (self.write_data & 0x100) == 0 {
-                let data = self.write_data;
-                match self.write_fm_mode_a {
-                    0x21 => {
-                        // LSI test 1
-                        for (i, bit) in self.mode_test_21.iter_mut().enumerate() {
-                            *bit = ((data >> i) & 0x01) as u8;
-                        }
-                    }
-                    0x22 => {
-                        // LFO control
-                        self.lfo_en = if (data >> 3) & 0x01 != 0 { 0x7f } else { 0 };
-                        self.lfo_freq = (data & 0x07) as u8;
-                    }
-                    0x24 => {
-                        // Timer A
-                        self.timer_a_reg &= 0x03;
-                        self.timer_a_reg |= (data & 0xff) << 2;
-                    }
-                    0x25 => {
-                        self.timer_a_reg &= 0x3fc;
-                        self.timer_a_reg |= data & 0x03;
-                    }
-                    0x26 => self.timer_b_reg = data & 0xff, // Timer B
-                    0x27 => {
-                        // CSM, Timer control
-                        self.mode_ch3 = ((data & 0xc0) >> 6) as u8;
-                        self.mode_csm = (self.mode_ch3 == 2) as u8;
-                        self.timer_a_load = (data & 0x01) as u8;
-                        self.timer_a_enable = ((data >> 2) & 0x01) as u8;
-                        self.timer_a_reset = ((data >> 4) & 0x01) as u8;
-                        self.timer_b_load = ((data >> 1) & 0x01) as u8;
-                        self.timer_b_enable = ((data >> 3) & 0x01) as u8;
-                        self.timer_b_reset = ((data >> 5) & 0x01) as u8;
-                    }
-                    0x28 => {
-                        // Key on/off
-                        for (i, operator) in self.mode_kon_operator.iter_mut().enumerate() {
-                            *operator = ((data >> (4 + i)) & 0x01) as u8;
-                        }
-                        if (data & 0x03) == 0x03 {
-                            // Invalid address
-                            self.mode_kon_channel = 0xff;
-                        } else {
-                            self.mode_kon_channel = ((data & 0x03) + ((data >> 2) & 1) * 3) as u8;
-                        }
-                    }
-                    0x2a => {
-                        // DAC data
-                        self.dacdata &= 0x01;
-                        self.dacdata |= ((data ^ 0x80) << 1) as i16;
-                    }
-                    0x2b => self.dacen = (data >> 7) as u8, // DAC enable
-                    0x2c => {
-                        // LSI test 2
-                        for (i, bit) in self.mode_test_2c.iter_mut().enumerate() {
-                            *bit = ((data >> i) & 0x01) as u8;
-                        }
-                        self.dacdata &= 0x1fe;
-                        self.dacdata |= self.mode_test_2c[3] as i16;
-                        self.eg_custom_timer = (self.mode_test_2c[7] == 0 && self.mode_test_2c[6] != 0) as u8;
-                    }
-                    _ => {}
-                }
-            }
-
-            // Address
-            if self.write_a_en != 0 {
-                self.write_fm_mode_a = self.write_data & 0x1ff;
-            }
+            self.do_reg_write_mode();
         }
 
         if self.write_fm_data != 0 {
-            self.data = (self.write_data & 0xff) as u8;
+            let data = (self.write_data & 0xff) as u8;
+            if data != self.data {
+                self.data = data;
+                // Below 0x30 there is no register for it to go to.
+                if (self.address & 0xf0) >= 0x30 {
+                    self.unsettle();
+                }
+            }
         }
     }
 
-    #[inline(always)]
-    fn phase_calc_increment(&mut self) {
-        let chan = self.channel;
-        let slot = self.cycles;
+    /// The part of the C's `OPN2_DoRegWrite` that puts the data written
+    /// in the register of the operator and the channel whose step it is.
+    #[inline(never)]
+    fn do_reg_write_fm(&mut self, s: usize) {
+        let mut slot = s % 12;
+        let channel = s % 6;
+        // Slot
+        if OP_OFFSET[slot] == (self.address & 0x107) {
+            if self.address & 0x08 != 0 {
+                // OP2, OP4
+                slot += 12;
+            }
+            match self.address & 0xf0 {
+                0x30 => {
+                    // DT, MULTI
+                    self.multi[slot] = self.data & 0x0f;
+                    if self.multi[slot] == 0 {
+                        self.multi[slot] = 1;
+                    } else {
+                        self.multi[slot] <<= 1;
+                    }
+                    self.dt[slot] = (self.data >> 4) & 0x07;
+                }
+                0x40 => self.tl[slot] = self.data & 0x7f,
+                0x50 => {
+                    // KS, AR
+                    self.ar[slot] = self.data & 0x1f;
+                    self.ks[slot] = (self.data >> 6) & 0x03;
+                }
+                0x60 => {
+                    // AM, DR
+                    self.dr[slot] = self.data & 0x1f;
+                    self.am[slot] = (self.data >> 7) & 0x01;
+                }
+                0x70 => self.sr[slot] = self.data & 0x1f,
+                0x80 => {
+                    // SL, RR
+                    self.rr[slot] = self.data & 0x0f;
+                    self.sl[slot] = (self.data >> 4) & 0x0f;
+                    self.sl[slot] |= (self.sl[slot] + 1) & 0x10;
+                }
+                0x90 => self.ssg_eg[slot] = self.data & 0x0f,
+                _ => {}
+            }
+            self.eg_rates[slot] = [self.ar[slot], self.dr[slot], self.sr[slot], (self.rr[slot] << 1) | 0x01];
+        }
+
+        // Channel
+        if CH_OFFSET[channel] == (self.address & 0x103) {
+            match self.address & 0xfc {
+                0xa0 => {
+                    self.fnum[channel] = self.data as u16 | ((self.reg_a4 as u16 & 0x07) << 8);
+                    self.block[channel] = (self.reg_a4 >> 3) & 0x07;
+                    self.kcode[channel] = (self.block[channel] << 2) | FN_NOTE[(self.fnum[channel] >> 7) as usize];
+                }
+                0xa4 => self.reg_a4 = self.data,
+                0xa8 => {
+                    self.fnum_3ch[channel] = self.data as u16 | ((self.reg_ac as u16 & 0x07) << 8);
+                    self.block_3ch[channel] = (self.reg_ac >> 3) & 0x07;
+                    self.kcode_3ch[channel] = (self.block_3ch[channel] << 2) | FN_NOTE[(self.fnum_3ch[channel] >> 7) as usize];
+                }
+                0xac => self.reg_ac = self.data,
+                0xb0 => {
+                    self.connect[channel] = self.data & 0x07;
+                    self.fb[channel] = (self.data >> 3) & 0x07;
+                }
+                0xb4 => {
+                    self.pms[channel] = self.data & 0x07;
+                    self.ams[channel] = (self.data >> 4) & 0x03;
+                    self.pan_l[channel] = (self.data >> 7) & 0x01;
+                    self.pan_r[channel] = (self.data >> 6) & 0x01;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The part of the C's `OPN2_DoRegWrite` for the step that takes an
+    /// address or a data byte.
+    #[inline(never)]
+    fn do_reg_write_mode(&mut self) {
+        let mode_ch3 = self.mode_ch3;
+        let test = self.test;
+        // Data
+        if self.write_a_en != 0 {
+            self.write_fm_data = 0;
+        }
+
+        if self.write_fm_address != 0 && self.write_d_en != 0 {
+            self.write_fm_data = 1;
+        }
+
+        // Address
+        if self.write_a_en != 0 {
+            if (self.write_data & 0xf0) != 0x00 {
+                // FM Write
+                self.address = self.write_data;
+                self.write_fm_address = 1;
+            } else {
+                // SSG write
+                self.write_fm_address = 0;
+            }
+        }
+
+        // FM Mode
+        // Data
+        if self.write_d_en != 0 && (self.write_data & 0x100) == 0 {
+            let data = self.write_data;
+            match self.write_fm_mode_a {
+                0x21 => {
+                    // LSI test 1
+                    for (i, bit) in self.mode_test_21.iter_mut().enumerate() {
+                        *bit = ((data >> i) & 0x01) as u8;
+                    }
+                }
+                0x22 => {
+                    // LFO control
+                    self.lfo_en = if (data >> 3) & 0x01 != 0 { 0x7f } else { 0 };
+                    self.lfo_freq = (data & 0x07) as u8;
+                }
+                0x24 => {
+                    // Timer A
+                    self.timer_a_reg &= 0x03;
+                    self.timer_a_reg |= (data & 0xff) << 2;
+                }
+                0x25 => {
+                    self.timer_a_reg &= 0x3fc;
+                    self.timer_a_reg |= data & 0x03;
+                }
+                0x26 => self.timer_b_reg = data & 0xff, // Timer B
+                0x27 => {
+                    // CSM, Timer control
+                    self.mode_ch3 = ((data & 0xc0) >> 6) as u8;
+                    self.mode_csm = (self.mode_ch3 == 2) as u8;
+                    self.timer_a_load = (data & 0x01) as u8;
+                    self.timer_a_enable = ((data >> 2) & 0x01) as u8;
+                    self.timer_a_reset = ((data >> 4) & 0x01) as u8;
+                    self.timer_b_load = ((data >> 1) & 0x01) as u8;
+                    self.timer_b_enable = ((data >> 3) & 0x01) as u8;
+                    self.timer_b_reset = ((data >> 5) & 0x01) as u8;
+                }
+                0x28 => {
+                    // Key on/off
+                    for (i, operator) in self.mode_kon_operator.iter_mut().enumerate() {
+                        *operator = ((data >> (4 + i)) & 0x01) as u8;
+                    }
+                    if (data & 0x03) == 0x03 {
+                        // Invalid address
+                        self.mode_kon_channel = 0xff;
+                    } else {
+                        self.mode_kon_channel = ((data & 0x03) + ((data >> 2) & 1) * 3) as u8;
+                    }
+                }
+                0x2a => {
+                    // DAC data
+                    self.dacdata &= 0x01;
+                    self.dacdata |= ((data ^ 0x80) << 1) as i16;
+                }
+                0x2b => self.dacen = (data >> 7) as u8, // DAC enable
+                0x2c => {
+                    // LSI test 2
+                    for (i, bit) in self.mode_test_2c.iter_mut().enumerate() {
+                        *bit = ((data >> i) & 0x01) as u8;
+                    }
+                    self.dacdata &= 0x1fe;
+                    self.dacdata |= self.mode_test_2c[3] as i16;
+                    self.eg_custom_timer = (self.mode_test_2c[7] == 0 && self.mode_test_2c[6] != 0) as u8;
+                }
+                _ => {}
+            }
+        }
+
+        // Address
+        if self.write_a_en != 0 {
+            self.write_fm_mode_a = self.write_data & 0x1ff;
+        }
+
+        // Only a register from 0x30 up, the channel 3 mode, or a test bit
+        // coming or going changes what the skipped work goes by.
+        self.test = (self.mode_test_21 != [0; 8] || self.mode_test_2c != [0; 8] || self.eg_custom_timer != 0) as u8;
+        if (self.write_fm_data != 0 && (self.address & 0xf0) >= 0x30) || self.mode_ch3 != mode_ch3 || self.test != test {
+            self.unsettle();
+        }
+    }
+
+    /// The C's `OPN2_PhaseCalcIncrement`. It is only called for a slot
+    /// whose increment may have changed.
+    #[inline(never)]
+    fn phase_calc_increment(&mut self, s: usize) {
+        let chan = s % 6;
+        let slot = s;
         let mut fnum = self.pg_fnum as u32;
         let fnum_h = fnum >> 4;
         let lfo = self.lfo_pm;
@@ -786,26 +917,30 @@ impl Ym2612 {
         }
         basefreq &= 0x1ffff;
         self.pg_inc[slot] = ((basefreq * self.multi[slot] as u32) >> 1) & 0xfffff;
+        if self.settle == 0 {
+            self.pg_dirty &= !(1 << slot);
+        }
     }
 
     #[inline(always)]
-    fn phase_generate(&mut self) {
+    fn phase_generate(&mut self, s: usize, fast: bool) {
         // Mask increment
-        let slot = (self.cycles + 20) % 24;
+        let slot = (s + 20) % 24;
         if self.pg_reset[slot] != 0 {
             self.pg_inc[slot] = 0;
+            self.pg_dirty |= 1 << slot;
         }
         // Phase step
-        let slot = (self.cycles + 19) % 24;
-        if self.pg_reset[slot] != 0 || self.mode_test_21[3] != 0 {
+        let slot = (s + 19) % 24;
+        if self.pg_reset[slot] != 0 || (!fast && self.mode_test_21[3] != 0) {
             self.pg_phase[slot] = 0;
         }
         self.pg_phase[slot] = self.pg_phase[slot].wrapping_add(self.pg_inc[slot]) & 0xfffff;
     }
 
-    #[inline(always)]
-    fn envelope_ssg_eg(&mut self) {
-        let slot = self.cycles;
+    /// The C's `OPN2_EnvelopeSSGEG`, for a slot that is not frozen.
+    #[inline(never)]
+    fn envelope_ssg_eg(&mut self, slot: usize) {
         let ssg_eg = self.ssg_eg[slot];
         let mut direction = 0;
         self.eg_ssg_pgrst_latch[slot] = 0;
@@ -841,17 +976,17 @@ impl Ym2612 {
         self.eg_ssg_inv[slot] = (self.eg_ssg_dir[slot] ^ (((ssg_eg >> 2) & 0x01) & ((ssg_eg >> 3) & 0x01))) & self.eg_kon[slot];
     }
 
-    #[inline(always)]
-    fn envelope_adsr(&mut self) {
-        let slot = (self.cycles + 22) % 24;
-
+    /// The C's `OPN2_EnvelopeADSR`, but for what it leaves for the test
+    /// register to read, and for a slot that is not frozen or has an
+    /// increment. `sl`, `tl`, `eg_inc` and `eg_ratemax` are the C's `eg_sl[1]`,
+    /// `eg_tl[1]`, `eg_inc` and `eg_ratemax`.
+    #[inline(never)]
+    fn envelope_adsr(&mut self, slot: usize, sl: u8, tl: u8, eg_inc: u8, eg_ratemax: u8) {
         let nkon = self.eg_kon_latch[slot] != 0;
         let okon = self.eg_kon[slot] != 0;
         let state = self.eg_state[slot];
         let mut nextstate = state;
         let mut inc: i16 = 0;
-        self.eg_read[0] = self.eg_read_inc as u32;
-        self.eg_read_inc = (self.eg_inc > 0) as u8;
 
         // Reset phase generator
         self.pg_reset[slot] = ((nkon && !okon) || self.eg_ssg_pgrst_latch[slot] != 0) as u8;
@@ -879,32 +1014,32 @@ impl Ym2612 {
         if kon_event {
             nextstate = EG_NUM_ATTACK;
             // Instant attack
-            if self.eg_ratemax != 0 {
+            if eg_ratemax != 0 {
                 nextlevel = 0;
-            } else if state == EG_NUM_ATTACK && level != 0 && self.eg_inc != 0 && nkon {
-                inc = attack(self.eg_inc);
+            } else if state == EG_NUM_ATTACK && level != 0 && eg_inc != 0 && nkon {
+                inc = attack(eg_inc);
             }
         } else {
             match state {
                 EG_NUM_ATTACK => {
                     if level == 0 {
                         nextstate = EG_NUM_DECAY;
-                    } else if self.eg_inc != 0 && self.eg_ratemax == 0 && nkon {
-                        inc = attack(self.eg_inc);
+                    } else if eg_inc != 0 && eg_ratemax == 0 && nkon {
+                        inc = attack(eg_inc);
                     }
                 }
                 EG_NUM_DECAY => {
-                    if (level >> 4) == ((self.eg_sl[1] as i16) << 1) {
+                    if (level >> 4) == ((sl as i16) << 1) {
                         nextstate = EG_NUM_SUSTAIN;
-                    } else if !eg_off && self.eg_inc != 0 {
-                        inc = 1 << ((self.eg_inc - 1) & 0x07);
+                    } else if !eg_off && eg_inc != 0 {
+                        inc = 1 << ((eg_inc - 1) & 0x07);
                         if self.eg_ssg_enable[slot] != 0 {
                             inc <<= 2;
                         }
                     }
                 }
-                EG_NUM_SUSTAIN | EG_NUM_RELEASE if !eg_off && self.eg_inc != 0 => {
-                    inc = 1 << ((self.eg_inc - 1) & 0x07);
+                EG_NUM_SUSTAIN | EG_NUM_RELEASE if !eg_off && eg_inc != 0 => {
+                    inc = 1 << ((eg_inc - 1) & 0x07);
                     if self.eg_ssg_enable[slot] != 0 {
                         inc <<= 2;
                     }
@@ -916,7 +1051,7 @@ impl Ym2612 {
             }
         }
         if self.eg_kon_csm[slot] != 0 {
-            nextlevel |= (self.eg_tl[1] as i16) << 3;
+            nextlevel |= (tl as i16) << 3;
         }
 
         // Envelope off
@@ -927,26 +1062,46 @@ impl Ym2612 {
 
         nextlevel = nextlevel.wrapping_add(inc);
 
+        // Frozen: nothing changed this time, with no increment and nothing
+        // that could make the next time differ but an increment, a key or a
+        // register.
+        let frozen = self.settle == 0
+            && eg_inc == 0
+            && nkon == okon
+            && nextstate == state
+            && nextlevel as u16 & 0x3ff == self.eg_level[slot]
+            && (self.eg_ssg_pgrst_latch[slot]
+                | self.eg_ssg_repeat_latch[slot]
+                | self.eg_ssg_hold_up_latch[slot]
+                | self.eg_ssg_inv[slot]
+                | self.eg_ssg_enable[slot]
+                | self.eg_ssg_dir[slot]
+                | self.eg_kon_csm[slot])
+                == 0;
+        self.eg_frozen = (self.eg_frozen & !(1 << slot)) | ((frozen as u32) << slot);
+        self.eg_held &= !(1 << slot);
+
         self.eg_kon[slot] = self.eg_kon_latch[slot];
         self.eg_level[slot] = nextlevel as u16 & 0x3ff;
         self.eg_state[slot] = nextstate;
     }
 
+    /// The first half of the C's `OPN2_EnvelopePrepare`: the C's `eg_inc`
+    /// and `eg_ratemax`, from the `eg_rate` and `eg_ksv` of the step before.
     #[inline(always)]
-    fn envelope_prepare(&mut self) {
+    fn eg_increment(&self, eg_rate: u8, eg_ksv: u8) -> (u8, u8) {
         let mut inc: u8 = 0;
-        let slot = self.cycles;
 
         // Prepare increment
-        let mut rate = (self.eg_rate << 1).wrapping_add(self.eg_ksv);
+        let mut rate = (eg_rate << 1).wrapping_add(eg_ksv);
 
         if rate > 0x3f {
             rate = 0x3f;
         }
 
-        let sum = ((rate >> 2) + self.eg_shift_lock) & 0x0f;
-        if self.eg_rate != 0 && self.eg_quotient == 2 {
+        if self.eg_quotient == 2 && eg_rate != 0 {
             if rate < 48 {
+                let sum = ((rate >> 2) + self.eg_shift_lock) & 0x0f;
                 match sum {
                     12 => inc = 1,
                     13 => inc = (rate >> 1) & 0x01,
@@ -960,37 +1115,73 @@ impl Ym2612 {
                 }
             }
         }
-        self.eg_inc = inc;
-        self.eg_ratemax = ((rate >> 1) == 0x1f) as u8;
+        (inc, ((rate >> 1) == 0x1f) as u8)
+    }
 
+    /// From the second half of the C's `OPN2_EnvelopePrepare`: the C's
+    /// `eg_rate` and `eg_ksv` for a slot, whose key code is `kcode`.
+    #[inline(always)]
+    fn eg_rate_ksv(&self, slot: usize, kcode: u8) -> (u8, u8) {
         // Prepare rate & ksv
         let mut rate_sel = self.eg_state[slot];
-        if (self.eg_kon[slot] != 0 && self.eg_ssg_repeat_latch[slot] != 0) || (self.eg_kon[slot] == 0 && self.eg_kon_latch[slot] != 0) {
+        // A frozen slot's key is as it was, and it has no SSG-EG.
+        if (self.eg_frozen >> slot) & 1 == 0
+            && ((self.eg_kon[slot] != 0 && self.eg_ssg_repeat_latch[slot] != 0) || (self.eg_kon[slot] == 0 && self.eg_kon_latch[slot] != 0))
+        {
             rate_sel = EG_NUM_ATTACK;
         }
-        match rate_sel {
-            EG_NUM_ATTACK => self.eg_rate = self.ar[slot],
-            EG_NUM_DECAY => self.eg_rate = self.dr[slot],
-            EG_NUM_SUSTAIN => self.eg_rate = self.sr[slot],
-            EG_NUM_RELEASE => self.eg_rate = (self.rr[slot] << 1) | 0x01,
-            _ => {}
+        (self.eg_rates[slot][(rate_sel & 0x03) as usize], kcode >> ((self.ks[slot] ^ 0x03) & 0x03))
+    }
+
+    /// The key code the C's `pg_kcode` has on a slot's step, while no
+    /// register changes.
+    #[inline(always)]
+    fn kcode_of(&self, slot: usize) -> u8 {
+        match (self.mode_ch3 != 0, slot) {
+            (true, 2) => self.kcode_3ch[1],
+            (true, 8) => self.kcode_3ch[0],
+            (true, 14) => self.kcode_3ch[2],
+            _ => self.kcode[slot % 6],
         }
-        self.eg_ksv = self.pg_kcode >> ((self.ks[slot] ^ 0x03) & 0x03);
-        if self.am[slot] != 0 {
-            self.eg_lfo_am = self.lfo_am >> EG_AM_SHIFT[(self.ams[self.channel] & 0x03) as usize];
-        } else {
-            self.eg_lfo_am = 0;
-        }
-        // Delay TL & SL value
-        self.eg_tl[1] = self.eg_tl[0];
-        self.eg_tl[0] = self.tl[slot];
-        self.eg_sl[1] = self.eg_sl[0];
-        self.eg_sl[0] = self.sl[slot];
+    }
+
+    /// From the second half of the C's `OPN2_EnvelopePrepare`: the C's
+    /// `eg_lfo_am` for a slot.
+    #[inline(always)]
+    fn eg_lfo_am_of(&self, slot: usize) -> u8 {
+        if self.am[slot] != 0 { self.lfo_am >> EG_AM_SHIFT[(self.ams[slot % 6] & 0x03) as usize] } else { 0 }
     }
 
     #[inline(always)]
-    fn envelope_generate(&mut self) {
-        let slot = (self.cycles + 23) % 24;
+    fn envelope_prepare(&mut self, s: usize, fast: bool) {
+        let slot = s;
+        (self.eg_inc, self.eg_ratemax) = self.eg_increment(self.eg_rate, self.eg_ksv);
+        // In a whole sample the frequency is only latched when it is
+        // needed, so the key code comes from where the latch has it from.
+        let kcode = if fast { self.kcode_of(slot) } else { self.pg_kcode };
+        (self.eg_rate, self.eg_ksv) = self.eg_rate_ksv(slot, kcode);
+        self.eg_lfo_am = self.eg_lfo_am_of(slot);
+        // Delay TL & SL value
+        if !fast {
+            self.eg_tl[1] = self.eg_tl[0];
+            self.eg_tl[0] = self.tl[slot];
+            self.eg_sl[1] = self.eg_sl[0];
+            self.eg_sl[0] = self.sl[slot];
+        } else if s == 23 {
+            // A whole sample reads these from the registers, and leaves
+            // here what its last two steps would have.
+            self.eg_tl = [self.tl[23], self.tl[22]];
+            self.eg_sl = [self.sl[23], self.sl[22]];
+        }
+    }
+
+    #[inline(always)]
+    fn envelope_generate(&mut self, s: usize, fast: bool) {
+        let slot = (s + 23) % 24;
+        // Held: the level out is what it was the last time.
+        if (self.eg_held >> slot) & 1 != 0 {
+            return;
+        }
 
         let mut level = self.eg_level[slot];
 
@@ -998,22 +1189,29 @@ impl Ym2612 {
             // Inverse
             level = 512u16.wrapping_sub(level);
         }
-        if self.mode_test_21[5] != 0 {
+        if !fast && self.mode_test_21[5] != 0 {
             level = 0;
         }
         level &= 0x3ff;
 
-        // Apply AM LFO
-        level += self.eg_lfo_am as u16;
+        // Apply AM LFO. A whole sample works it out here, but on its first
+        // step, whose slot had it from the LFO as it was a step before.
+        level += if fast && s != 0 { self.eg_lfo_am_of(slot) } else { self.eg_lfo_am } as u16;
 
         // Apply TL
-        if !(self.mode_csm != 0 && self.channel == 2 + 1) {
-            level += (self.eg_tl[0] as u16) << 3;
+        if !(self.mode_csm != 0 && s % 6 == 2 + 1) {
+            let tl = if fast { self.tl[slot] } else { self.eg_tl[0] };
+            level += (tl as u16) << 3;
         }
         if level > 0x3ff {
             level = 0x3ff;
         }
         self.eg_out[slot] = level;
+        // A frozen slot with no tremolo gives the same until a register
+        // changes or its envelope moves.
+        if (self.eg_frozen >> slot) & 1 != 0 && (self.settle | self.test | self.am[slot]) == 0 {
+            self.eg_held |= 1 << slot;
+        }
     }
 
     #[inline(always)]
@@ -1029,31 +1227,31 @@ impl Ym2612 {
     }
 
     #[inline(always)]
-    fn fm_prepare(&mut self) {
-        let mut slot = (self.cycles + 6) % 24;
-        let channel = self.channel;
+    fn fm_prepare(&mut self, s: usize) {
+        let mut slot = (s + 6) % 24;
+        let channel = s % 6;
         let op = slot / 6;
-        let connect = (self.connect[channel] & 0x07) as usize;
-        let prevslot = (self.cycles + 18) % 24;
-        let algorithm = &FM_ALGORITHM[op];
+        let connect = self.connect[channel] & 0x07;
+        let prevslot = (s + 18) % 24;
+        let takes = |what: usize| (FM_ALGORITHM_BITS[op][what] >> connect) & 1 != 0;
 
         // Calculate modulation
         let mut mod1: i16 = 0;
         let mut mod2: i16 = 0;
 
-        if algorithm[0][connect] != 0 {
+        if takes(0) {
             mod2 |= self.fm_op1[channel][0];
         }
-        if algorithm[1][connect] != 0 {
+        if takes(1) {
             mod1 |= self.fm_op1[channel][1];
         }
-        if algorithm[2][connect] != 0 {
+        if takes(2) {
             mod1 |= self.fm_op2[channel];
         }
-        if algorithm[3][connect] != 0 {
+        if takes(3) {
             mod2 |= self.fm_out[prevslot];
         }
-        if algorithm[4][connect] != 0 {
+        if takes(4) {
             mod1 |= self.fm_out[prevslot];
         }
         let mut modulation = mod1.wrapping_add(mod2);
@@ -1081,17 +1279,17 @@ impl Ym2612 {
     }
 
     #[inline(always)]
-    fn ch_generate(&mut self) {
-        let slot = (self.cycles + 18) % 24;
-        let channel = self.channel;
+    fn ch_generate(&mut self, s: usize, fast: bool) {
+        let slot = (s + 18) % 24;
+        let channel = s % 6;
         let op = slot / 6;
-        let test_dac = self.mode_test_2c[5] != 0;
+        let test_dac = !fast && self.mode_test_2c[5] != 0;
         let mut acc = self.ch_acc[channel];
         let mut add = test_dac as i16;
         if op == 0 && !test_dac {
             acc = 0;
         }
-        if FM_ALGORITHM[op][5][(self.connect[channel] & 0x07) as usize] != 0 && !test_dac {
+        if (FM_ALGORITHM_BITS[op][5] >> (self.connect[channel] & 0x07)) & 1 != 0 && !test_dac {
             add += self.fm_out[slot] >> 5;
         }
         // Clamp
@@ -1103,12 +1301,17 @@ impl Ym2612 {
         self.ch_acc[channel] = sum;
     }
 
+    /// The C's `OPN2_ChOutput`. Returns the C's `mol` and `mor`.
     #[inline(always)]
-    fn ch_output(&mut self) {
-        let cycles = self.cycles;
-        let mut channel = self.channel;
-        let test_dac = self.mode_test_2c[5] != 0;
-        self.ch_read = self.ch_lock;
+    fn ch_output(&mut self, s: usize, fast: bool) -> [i16; 2] {
+        let cycles = s;
+        let mut channel = s % 6;
+        let test_dac = !fast && self.mode_test_2c[5] != 0;
+        // A whole sample keeps only what its last step leaves.
+        let last = !fast || s == 23;
+        if last {
+            self.ch_read = self.ch_lock;
+        }
         if cycles < 12 {
             // Ch 4,5,6
             channel += 1;
@@ -1128,8 +1331,8 @@ impl Ym2612 {
         } else {
             self.ch_lock
         };
-        self.mol = 0;
-        self.mor = 0;
+        let mut mol = 0;
+        let mut mor = 0;
 
         if self.model.flags() & MODE_YM2612 != 0 {
             let out_en = (cycles & 3) == 3 || test_dac;
@@ -1139,37 +1342,50 @@ impl Ym2612 {
                 out += 1;
                 sign += 1;
             }
-            self.mol = if self.ch_lock_l != 0 && out_en { out } else { sign };
-            self.mor = if self.ch_lock_r != 0 && out_en { out } else { sign };
+            mol = if self.ch_lock_l != 0 && out_en { out } else { sign };
+            mor = if self.ch_lock_r != 0 && out_en { out } else { sign };
             // Amplify signal
-            self.mol *= 3;
-            self.mor *= 3;
+            mol *= 3;
+            mor *= 3;
         } else {
             let out_en = (cycles & 3) != 0 || test_dac;
             if self.ch_lock_l != 0 && out_en {
-                self.mol = out;
+                mol = out;
             }
             if self.ch_lock_r != 0 && out_en {
-                self.mor = out;
+                mor = out;
             }
         }
+        if last {
+            self.mol = mol;
+            self.mor = mor;
+        }
+        [mol, mor]
     }
 
     #[inline(always)]
-    fn fm_generate(&mut self) {
-        let slot = (self.cycles + 19) % 24;
+    fn fm_generate(&mut self, s: usize, fast: bool) {
+        let slot = (s + 19) % 24;
+        let test = if fast { 0 } else { (self.mode_test_21[4] as i32) << 13 };
+        // An envelope this far down leaves nothing after the shift below,
+        // whatever the phase.
+        if self.eg_out[slot] >= 0x340 && test == 0 {
+            self.fm_out[slot] = 0;
+            return;
+        }
         // Calculate phase
         let phase = (self.fm_mod[slot] as u32).wrapping_add(self.pg_phase[slot] >> 10) & 0x3ff;
-        let quarter = if phase & 0x100 != 0 { (phase ^ 0xff) & 0xff } else { phase & 0xff };
-        let mut level = LOGSINROM[quarter as usize];
-        // Apply envelope
-        level = level.wrapping_add(self.eg_out[slot] << 2);
-        // Transform
-        if level > 0x1fff {
-            level = 0x1fff;
+        // Apply envelope. The C limits the sum to 0x1fff here ("Transform"),
+        // which the most the table and a 10-bit envelope can make, 0x1855,
+        // never reaches.
+        let level = LOGSIN_HALF[(phase & 0x1ff) as usize] as u32 + ((self.eg_out[slot] as u32 & 0x3ff) << 2);
+        let mut output = (EXP_OUT[(level & 0xff) as usize] as u32 >> (level >> 8)) as i32;
+        if test == 0 {
+            // At most 0x1ffc either way, which the C's sign extension from
+            // bit 13 leaves as it is.
+            self.fm_out[slot] = if phase & 0x200 != 0 { -output } else { output } as i16;
+            return;
         }
-        let mut output = (((EXPROM[((level & 0xff) ^ 0xff) as usize] | 0x400) as u32) << 2 >> (level >> 8)) as i32;
-        let test = (self.mode_test_21[4] as i32) << 13;
         if phase & 0x200 != 0 {
             output = (!output ^ test) + 1;
         } else {
@@ -1179,9 +1395,14 @@ impl Ym2612 {
     }
 
     #[inline(always)]
-    fn do_timer_a(&mut self) {
+    fn do_timer_a(&mut self, s: usize) {
+        // Away from steps 1 and 2, with nothing on its way through, the
+        // rest would change nothing.
+        if s != 1 && s != 2 && (self.timer_a_overflow | self.timer_a_load_latch | self.timer_a_reset | self.mode_test_21[2]) == 0 {
+            return;
+        }
         let mut load = self.timer_a_overflow;
-        if self.cycles == 2 {
+        if s == 2 {
             // Lock load value
             load |= (self.timer_a_load_lock == 0 && self.timer_a_load != 0) as u8;
             self.timer_a_load_lock = self.timer_a_load;
@@ -1192,7 +1413,7 @@ impl Ym2612 {
         let mut time = if self.timer_a_load_latch != 0 { self.timer_a_reg } else { self.timer_a_cnt };
         self.timer_a_load_latch = load;
         // Increase counter
-        if (self.cycles == 1 && self.timer_a_load_lock != 0) || self.mode_test_21[2] != 0 {
+        if (s == 1 && self.timer_a_load_lock != 0) || self.mode_test_21[2] != 0 {
             time = time.wrapping_add(1);
         }
         // Set overflow flag
@@ -1207,9 +1428,13 @@ impl Ym2612 {
     }
 
     #[inline(always)]
-    fn do_timer_b(&mut self) {
+    fn do_timer_b(&mut self, s: usize) {
+        // As for timer A.
+        if s != 1 && s != 2 && (self.timer_b_overflow | self.timer_b_load_latch | self.timer_b_reset | self.mode_test_21[2]) == 0 {
+            return;
+        }
         let mut load = self.timer_b_overflow;
-        if self.cycles == 2 {
+        if s == 2 {
             // Lock load value
             load |= (self.timer_b_load_lock == 0 && self.timer_b_load != 0) as u8;
             self.timer_b_load_lock = self.timer_b_load;
@@ -1218,7 +1443,7 @@ impl Ym2612 {
         let mut time = if self.timer_b_load_latch != 0 { self.timer_b_reg } else { self.timer_b_cnt };
         self.timer_b_load_latch = load;
         // Increase counter
-        if self.cycles == 1 {
+        if s == 1 {
             self.timer_b_subcnt = self.timer_b_subcnt.wrapping_add(1);
         }
         if (self.timer_b_subcnt == 0x10 && self.timer_b_load_lock != 0) || self.mode_test_21[2] != 0 {
@@ -1237,18 +1462,24 @@ impl Ym2612 {
     }
 
     #[inline(always)]
-    fn key_on(&mut self) {
-        let slot = self.cycles;
-        let chan = self.channel;
+    fn key_on(&mut self, s: usize) {
+        let slot = s;
+        let chan = s % 6;
         // Key On
-        self.eg_kon_latch[slot] = self.mode_kon[slot];
-        self.eg_kon_csm[slot] = 0;
-        if self.channel == 2 && self.mode_kon_csm != 0 {
+        let mut latch = self.mode_kon[slot];
+        let mut csm = 0;
+        if chan == 2 && self.mode_kon_csm != 0 {
             // CSM Key On
-            self.eg_kon_latch[slot] = 1;
-            self.eg_kon_csm[slot] = 1;
+            latch = 1;
+            csm = 1;
         }
-        if self.cycles == self.mode_kon_channel as usize {
+        if latch != self.eg_kon_latch[slot] || csm != 0 {
+            self.eg_frozen &= !(1 << slot);
+        }
+        self.eg_kon_latch[slot] = latch;
+        self.eg_kon_csm[slot] = csm;
+        // Only the first six steps: the channel is from 0 to 5.
+        if s < 6 && s == self.mode_kon_channel as usize {
             // OP1
             self.mode_kon[chan] = self.mode_kon_operator[0];
             // OP2
@@ -1258,6 +1489,228 @@ impl Ym2612 {
             // OP4
             self.mode_kon[chan + 18] = self.mode_kon_operator[3];
         }
+    }
+
+    /// The end of the C's `OPN2_Clock`: the frequency for the next step.
+    #[inline(always)]
+    fn prepare_fnum(&mut self, s: usize) {
+        // Prepare fnum & block
+        let next = (s % 6 + 1) % 6;
+        let (fnum, block, kcode) = match (self.mode_ch3 != 0, s) {
+            // Channel 3 special mode
+            (true, 1) => (self.fnum_3ch[1], self.block_3ch[1], self.kcode_3ch[1]), // OP1
+            (true, 7) => (self.fnum_3ch[0], self.block_3ch[0], self.kcode_3ch[0]), // OP3
+            (true, 13) => (self.fnum_3ch[2], self.block_3ch[2], self.kcode_3ch[2]), // OP2
+            // OP4, and every other channel
+            _ => (self.fnum[next], self.block[next], self.kcode[next]),
+        };
+        self.pg_fnum = fnum;
+        self.pg_block = block;
+        self.pg_kcode = kcode;
+    }
+
+    /// The C's `OPN2_Clock` for step `s` of the 24. The chip must be at
+    /// that step.
+    ///
+    /// With `fast`, this is a step of [`Ym2612::clock_sample`]'s whole
+    /// sample: no test bit is set, nothing is being written, and every
+    /// write has settled. What does not depend on the rest of the step
+    /// (the write lines, the timers, the status' fade) is done for all 24
+    /// steps before the first. Without `keys`, no key has changed, and the
+    /// key latches are left alone. What only the next step reads, and can as
+    /// well be read from the registers, is left until the last steps of
+    /// the sample, which leave it as 24 single steps would.
+    #[inline(always)]
+    fn step(&mut self, s: usize, fast: bool, keys: bool) -> [i16; 2] {
+        if !fast || s <= 1 || s == 13 {
+            self.lfo_inc = self.mode_test_21[1];
+            self.pg_read >>= 1;
+            self.eg_read[1] >>= 1;
+            self.eg_cycle = self.eg_cycle.wrapping_add(1);
+            // Lock envelope generator timer value
+            if s == 1 && self.eg_quotient == 2 {
+                if self.eg_cycle_stop != 0 {
+                    self.eg_shift_lock = 0;
+                } else {
+                    self.eg_shift_lock = self.eg_shift.wrapping_add(1);
+                }
+                self.eg_timer_low_lock = (self.eg_timer & 0x03) as u8;
+            }
+            // Cycle specific functions
+            match s {
+                0 => {
+                    let lfo_pm = self.lfo_cnt >> 2;
+                    if lfo_pm != self.lfo_pm {
+                        self.pg_dirty = ALL_SLOTS;
+                    }
+                    self.lfo_pm = lfo_pm;
+                    if self.lfo_cnt & 0x40 != 0 {
+                        self.lfo_am = self.lfo_cnt & 0x3f;
+                    } else {
+                        self.lfo_am = self.lfo_cnt ^ 0x3f;
+                    }
+                    self.lfo_am <<= 1;
+                }
+                1 => {
+                    self.eg_quotient = self.eg_quotient.wrapping_add(1);
+                    self.eg_quotient %= 3;
+                    self.eg_cycle = 0;
+                    self.eg_cycle_stop = 1;
+                    self.eg_shift = 0;
+                    self.eg_timer_inc |= (self.eg_quotient >> 1) as u8;
+                    self.eg_timer = self.eg_timer.wrapping_add(self.eg_timer_inc as u16);
+                    self.eg_timer_inc = (self.eg_timer >> 12) as u8;
+                    self.eg_timer &= 0xfff;
+                }
+                2 => {
+                    self.pg_read = self.pg_phase[21] & 0x3ff;
+                    self.eg_read[1] = self.eg_out[0] as u32;
+                }
+                13 => {
+                    self.eg_cycle = 0;
+                    self.eg_cycle_stop = 1;
+                    self.eg_shift = 0;
+                    self.eg_timer = self.eg_timer.wrapping_add(self.eg_timer_inc as u16);
+                    self.eg_timer_inc = (self.eg_timer >> 12) as u8;
+                    self.eg_timer &= 0xfff;
+                }
+                23 => self.lfo_inc |= 1,
+                _ => {}
+            }
+            // The counter is never above 12 here: steps 1 and 13 clear it.
+            let eg_cycle = self.eg_cycle & 0x0f;
+            self.eg_timer &= !((self.mode_test_21[5] as u16) << eg_cycle);
+            if ((self.eg_timer >> eg_cycle) | (self.pin_test_in & self.eg_custom_timer) as u16) & self.eg_cycle_stop as u16 != 0 {
+                self.eg_shift = self.eg_cycle;
+                self.eg_cycle_stop = 0;
+            }
+            if fast && s != 0 {
+                // The steps up to the next of 0 and 13 look at one bit of
+                // the timer each, from bit 1, for the lowest that is set.
+                let last = if s == 1 { 11 } else { 10 };
+                let bits = self.eg_timer & ((2 << last) - 2);
+                if self.eg_cycle_stop != 0 && bits != 0 {
+                    self.eg_shift = bits.trailing_zeros() as u8;
+                    self.eg_cycle_stop = 0;
+                }
+                self.eg_cycle = last;
+            }
+        } else if s == 23 {
+            // What the steps from 2 leave of what was read at step 2.
+            self.lfo_inc = 1;
+            self.pg_read = 0;
+            self.eg_read[1] = 0;
+        }
+
+        if !fast {
+            self.do_io();
+
+            self.do_timer_a(s);
+            self.do_timer_b(s);
+        }
+        if keys {
+            self.key_on(s);
+        }
+
+        let out = self.ch_output(s, fast);
+        self.ch_generate(s, fast);
+
+        self.fm_prepare(s);
+        self.fm_generate(s, fast);
+
+        self.phase_generate(s, fast);
+        // The increment is the same as the last time round unless
+        // something it is made from has changed.
+        if (self.pg_dirty >> s) & 1 != 0 {
+            if fast && s != 0 {
+                self.prepare_fnum(s - 1);
+            }
+            self.phase_calc_increment(s);
+        }
+
+        // The C's `OPN2_EnvelopeADSR`: the slot of two steps back.
+        let slot = (s + 22) % 24;
+        if !fast || s >= 22 {
+            self.eg_read[0] = self.eg_read_inc as u32;
+            self.eg_read_inc = (self.eg_inc > 0) as u8;
+        }
+        // A frozen slot with no increment stays as it is.
+        let frozen = (self.eg_frozen >> slot) & 1 != 0;
+        if fast && (2..22).contains(&s) {
+            // The middle steps of a whole sample do not keep what one step
+            // works out for the next two: the increment is worked out here,
+            // from what has not changed since, and only if there can be one.
+            if !frozen || self.eg_quotient == 2 {
+                let (eg_rate, eg_ksv) = self.eg_rate_ksv(slot, self.kcode_of(slot));
+                let (eg_inc, eg_ratemax) = self.eg_increment(eg_rate, eg_ksv);
+                if !frozen || eg_inc != 0 {
+                    self.envelope_adsr(slot, self.sl[slot], self.tl[slot], eg_inc, eg_ratemax);
+                }
+            }
+        } else if !frozen || self.eg_inc != 0 {
+            let (sl, tl) = if fast { (self.sl[slot], self.tl[slot]) } else { (self.eg_sl[1], self.eg_tl[1]) };
+            self.envelope_adsr(slot, sl, tl, self.eg_inc, self.eg_ratemax);
+        }
+        self.envelope_generate(s, fast);
+        // A frozen slot has no SSG-EG, and what this would set is 0 already.
+        if (self.eg_frozen >> s) & 1 == 0 {
+            self.envelope_ssg_eg(s);
+        }
+        // A whole sample needs this on its first step, for the slot before
+        // it, and on its last four, to leave what single steps would.
+        if !fast || s == 0 || s >= 20 {
+            self.envelope_prepare(s, fast);
+        }
+
+        if !fast || s == 23 {
+            self.prepare_fnum(s);
+        }
+
+        // With no test bit the LFO's counter moves on step 23 alone, and
+        // is looked at once after that.
+        if !fast || s == 0 || s == 23 {
+            self.update_lfo();
+        }
+        if !fast {
+            self.do_reg_write(s);
+            self.cycles = (s + 1) % 24;
+
+            if self.status_time != 0 {
+                self.status_time -= 1;
+            }
+            if self.settle != 0 {
+                self.settle -= 1;
+            }
+        }
+
+        out
+    }
+
+    /// Six steps of a whole sample, from step `FROM`, for
+    /// [`Ym2612::clock_sample`]: each adds what it gave to `sum`. Six to a
+    /// function, so that which operator and channel a step works on is known
+    /// when the program is built.
+    #[inline(never)]
+    fn step_of_sample<const FROM: usize>(&mut self, mut sum: [i32; 2], keys: bool) -> [i32; 2] {
+        let [left, right] = self.step(FROM, true, keys);
+        sum[0] += left as i32;
+        sum[1] += right as i32;
+        let [left, right] = self.step(FROM + 1, true, keys);
+        sum[0] += left as i32;
+        sum[1] += right as i32;
+        let [left, right] = self.step(FROM + 2, true, keys);
+        sum[0] += left as i32;
+        sum[1] += right as i32;
+        let [left, right] = self.step(FROM + 3, true, keys);
+        sum[0] += left as i32;
+        sum[1] += right as i32;
+        let [left, right] = self.step(FROM + 4, true, keys);
+        sum[0] += left as i32;
+        sum[1] += right as i32;
+        let [left, right] = self.step(FROM + 5, true, keys);
+        sum[0] += left as i32;
+        sum[1] += right as i32;
+        sum
     }
 
     /// One step of the chip: the C's `OPN2_Clock`. Six of the chip's own
@@ -1271,109 +1724,62 @@ impl Ym2612 {
     /// from -768 to 768: three times as much, with the ladder's offset.
     #[inline]
     pub fn clock(&mut self) -> [i16; 2] {
-        let slot = self.cycles;
-        self.lfo_inc = self.mode_test_21[1];
-        self.pg_read >>= 1;
-        self.eg_read[1] >>= 1;
-        self.eg_cycle = self.eg_cycle.wrapping_add(1);
-        // Lock envelope generator timer value
-        if self.cycles == 1 && self.eg_quotient == 2 {
-            if self.eg_cycle_stop != 0 {
-                self.eg_shift_lock = 0;
-            } else {
-                self.eg_shift_lock = self.eg_shift.wrapping_add(1);
+        // The step is never above 23.
+        self.step(self.cycles % 24, false, true)
+    }
+
+    /// 24 steps, and the sum of what each gave, left and then right: the
+    /// same as 24 calls of [`Ym2612::clock`] added up, in every case, and
+    /// the chip is left as they would leave it.
+    ///
+    /// It is several times quicker than they are when the chip is at the
+    /// first step of a sample, the last write has had a step to be taken
+    /// in, the last write to a register from 0x30 up (or of the channel 3
+    /// mode) was 18 steps ago or more, and no test bit is set. Otherwise it
+    /// runs the 24 single steps. Nothing can be written or read between
+    /// its steps, so it is for a sample with no port access in it.
+    pub fn clock_sample(&mut self) -> [i32; 2] {
+        let mut sum = [0i32; 2];
+        let pending = self.write_fm_data != 0 && self.data != (self.write_data & 0xff) as u8;
+        if self.cycles != 0 || self.settle != 0 || self.test != 0 || (self.write_a | self.write_d) & 1 != 0 || pending {
+            for _ in 0..24 {
+                let [left, right] = self.clock();
+                sum[0] += left as i32;
+                sum[1] += right as i32;
             }
-            self.eg_timer_low_lock = (self.eg_timer & 0x03) as u8;
+            return sum;
         }
-        // Cycle specific functions
-        match self.cycles {
-            0 => {
-                self.lfo_pm = self.lfo_cnt >> 2;
-                if self.lfo_cnt & 0x40 != 0 {
-                    self.lfo_am = self.lfo_cnt & 0x3f;
-                } else {
-                    self.lfo_am = self.lfo_cnt ^ 0x3f;
-                }
-                self.lfo_am <<= 1;
+        // With nothing written the write lines only count the busy time
+        // down, and once that is over they stay as they are.
+        for _ in 0..24 {
+            let moving = self.write_a | self.write_d | self.write_busy;
+            self.do_io();
+            if moving == 0 {
+                break;
             }
-            1 => {
-                self.eg_quotient = self.eg_quotient.wrapping_add(1);
-                self.eg_quotient %= 3;
-                self.eg_cycle = 0;
-                self.eg_cycle_stop = 1;
-                self.eg_shift = 0;
-                self.eg_timer_inc |= (self.eg_quotient >> 1) as u8;
-                self.eg_timer = self.eg_timer.wrapping_add(self.eg_timer_inc as u16);
-                self.eg_timer_inc = (self.eg_timer >> 12) as u8;
-                self.eg_timer &= 0xfff;
-            }
-            2 => {
-                self.pg_read = self.pg_phase[21] & 0x3ff;
-                self.eg_read[1] = self.eg_out[0] as u32;
-            }
-            13 => {
-                self.eg_cycle = 0;
-                self.eg_cycle_stop = 1;
-                self.eg_shift = 0;
-                self.eg_timer = self.eg_timer.wrapping_add(self.eg_timer_inc as u16);
-                self.eg_timer_inc = (self.eg_timer >> 12) as u8;
-                self.eg_timer &= 0xfff;
-            }
-            23 => self.lfo_inc |= 1,
-            _ => {}
         }
-        // The counter is never above 12 here: steps 1 and 13 clear it.
-        let eg_cycle = self.eg_cycle & 0x0f;
-        self.eg_timer &= !((self.mode_test_21[5] as u16) << eg_cycle);
-        if ((self.eg_timer >> eg_cycle) | (self.pin_test_in & self.eg_custom_timer) as u16) & self.eg_cycle_stop as u16 != 0 {
-            self.eg_shift = self.eg_cycle;
-            self.eg_cycle_stop = 0;
+        // The timers move on steps 1 and 2, and for as long after as an
+        // overflow takes to go through.
+        for s in 0..24 {
+            self.do_timer_a(s);
+            self.do_timer_b(s);
+            if s > 2 && (self.timer_a_overflow | self.timer_a_load_latch | self.timer_a_reset | self.timer_b_overflow | self.timer_b_load_latch | self.timer_b_reset) == 0 {
+                break;
+            }
         }
-
-        self.do_io();
-
-        self.do_timer_a();
-        self.do_timer_b();
-        self.key_on();
-
-        self.ch_output();
-        self.ch_generate();
-
-        self.fm_prepare();
-        self.fm_generate();
-
-        self.phase_generate();
-        self.phase_calc_increment();
-
-        self.envelope_adsr();
-        self.envelope_generate();
-        self.envelope_ssg_eg();
-        self.envelope_prepare();
-
-        // Prepare fnum & block
-        let next = (self.channel + 1) % 6;
-        let (fnum, block, kcode) = match (self.mode_ch3 != 0, slot) {
-            // Channel 3 special mode
-            (true, 1) => (self.fnum_3ch[1], self.block_3ch[1], self.kcode_3ch[1]), // OP1
-            (true, 7) => (self.fnum_3ch[0], self.block_3ch[0], self.kcode_3ch[0]), // OP3
-            (true, 13) => (self.fnum_3ch[2], self.block_3ch[2], self.kcode_3ch[2]), // OP2
-            // OP4, and every other channel
-            _ => (self.fnum[next], self.block[next], self.kcode[next]),
-        };
-        self.pg_fnum = fnum;
-        self.pg_block = block;
-        self.pg_kcode = kcode;
-
-        self.update_lfo();
-        self.do_reg_write();
-        self.cycles = (self.cycles + 1) % 24;
-        self.channel = self.cycles % 6;
-
-        if self.status_time != 0 {
-            self.status_time -= 1;
-        }
-
-        [self.mol, self.mor]
+        self.status_time = self.status_time.saturating_sub(24);
+        // Whether the C's `OPN2_KeyOn` would change anything: a key not yet
+        // latched, a key-on write not yet in its channel, or a CSM key-on
+        // (which the timer has set by now if it is going to).
+        let channel = self.mode_kon_channel as usize;
+        let keys = self.mode_kon != self.eg_kon_latch
+            || self.eg_kon_csm != [0; 24]
+            || self.mode_kon_csm != 0
+            || (channel < 6 && [self.mode_kon[channel], self.mode_kon[channel + 12], self.mode_kon[channel + 6], self.mode_kon[channel + 18]] != self.mode_kon_operator);
+        sum = self.step_of_sample::<0>(sum, keys);
+        sum = self.step_of_sample::<6>(sum, keys);
+        sum = self.step_of_sample::<12>(sum, keys);
+        self.step_of_sample::<18>(sum, keys)
     }
 
     /// A write to one of the four ports: the C's `OPN2_Write`. Ports 0 and
@@ -1469,7 +1875,8 @@ impl Ym2612 {
         // kept inside what the chip itself could have put there, so a
         // damaged state can make wrong sound but can't stop the program.
         chip.cycles %= 24;
-        chip.channel = chip.cycles % 6;
+        chip.write_busy_cnt &= 0x1f;
+        chip.timer_b_subcnt &= 0x0f;
         chip.lfo_freq &= 0x07;
         chip.pg_block &= 0x07;
         chip.eg_cycle &= 0x0f;
@@ -1530,8 +1937,12 @@ impl Ym2612 {
         chip.mode_test_21 = chip.mode_test_21.map(|v| v & 1);
         chip.mode_test_2c = chip.mode_test_2c.map(|v| v & 1);
         chip.busy &= 1;
+        if chip.mode_kon_channel > 5 {
+            chip.mode_kon_channel = 0xff;
+        }
         chip.timer_a_overflow_flag &= 1;
         chip.timer_b_overflow_flag &= 1;
+        chip.derive();
         *self = chip;
         Ok(())
     }
@@ -1542,7 +1953,6 @@ impl Ym2612 {
         let mut cycles = self.cycles as u8;
         f.u8s(std::slice::from_mut(&mut cycles))?;
         self.cycles = cycles as usize;
-        self.channel = self.cycles % 6;
         f.i16s(&mut [&mut self.mol, &mut self.mor, &mut self.ch_lock, &mut self.ch_read, &mut self.dacdata])?;
         f.u16s(&mut [
             &mut self.write_data,
@@ -1959,6 +2369,57 @@ mod tests {
         }
     }
 
+    /// Two chips given the same writes: one runs 24 single steps where the
+    /// other runs a whole sample. Their sums and their states must agree.
+    #[test]
+    fn a_whole_sample_is_24_steps() {
+        for model in [Model::Ym2612, Model::Ym3438] {
+            let mut a = Run::new(model);
+            let mut b = Run::new(model);
+            let mut seed = 0x9e37_79b9_u32;
+            let mut random = |n: u32| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed % n
+            };
+            for run in [&mut a, &mut b] {
+                piano(run);
+                // The LFO, both timers, CSM, SSG-EG on one operator, and the DAC.
+                for (reg, value) in [(0x22, 0x0f), (0xb4, 0xf7), (0x60, 0x85), (0x24, 0xf8), (0x26, 0xfc), (0x27, 0x8f), (0x98, 0x0e), (0x2b, 0x80)] {
+                    run.reg(0, reg, value);
+                }
+            }
+            for sample in 0..6000 {
+                let event = random(40);
+                // Some steps into the sample, then a write, as a game would.
+                let before = if event < 6 { random(25) } else { 0 };
+                let operator = random(16) as u8;
+                for run in [&mut a, &mut b] {
+                    run.clock(before);
+                    match event {
+                        0 | 1 => run.reg(0, 0x28, [0x00, 0xf0, 0x30, 0xf2][sample % 4]),
+                        2 => run.reg(sample as u8 & 1, 0x40 + operator, sample as u8 & 0x7f),
+                        3 => run.reg(0, 0xa4, 0x10 + (sample as u8 & 0x1f)),
+                        // A write still on its way in when the sample starts.
+                        4 => run.chip.write(sample as u8 & 3, sample as u8),
+                        5 => run.reg(0, 0x2a, sample as u8),
+                        _ => {}
+                    }
+                    run.mark();
+                }
+                a.clock(24);
+                let whole = b.chip.clock_sample();
+                assert_eq!(a.mark().1, whole.map(i64::from), "{model:?} sample {sample}");
+                assert_eq!((a.chip.read(0), a.chip.irq()), (b.chip.read(0), b.chip.irq()), "{model:?} sample {sample}");
+                if sample % 16 == 0 || event < 6 {
+                    assert!(state(&a.chip) == state(&b.chip), "{model:?} sample {sample}");
+                }
+            }
+            assert!(state(&a.chip) == state(&b.chip));
+        }
+    }
+
     fn state(chip: &Ym2612) -> Vec<u8> {
         let mut w = StateWriter::new();
         chip.save_state(&mut w);
@@ -2030,6 +2491,9 @@ mod tests {
                     chip.read(step as u8 & 3);
                 }
                 chip.clock();
+            }
+            for _ in 0..200 {
+                chip.clock_sample();
             }
         }
     }
@@ -2104,6 +2568,17 @@ mod tests {
             }
             let seconds = start.elapsed().as_secs_f64();
             println!("{model:?}: {:.1} million steps a second (sum {sum})", steps as f64 / seconds / 1e6);
+            // The same in whole samples, from the start of one: the steps so
+            // far are 8 past a sample.
+            run.clock(16);
+            let start = std::time::Instant::now();
+            let mut sum = 0i64;
+            for _ in 0..steps / 24 {
+                let [left, right] = run.chip.clock_sample();
+                sum += left as i64 + right as i64;
+            }
+            let seconds = start.elapsed().as_secs_f64();
+            println!("{model:?}: {:.1} million steps a second in whole samples (sum {sum})", (steps / 24 * 24) as f64 / seconds / 1e6);
         }
     }
 }

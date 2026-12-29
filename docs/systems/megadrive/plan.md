@@ -194,8 +194,7 @@ starting one says they can't be played yet.
   with the rest that were found, the two Overdrive demos and `zexdoc`
   and `zexall` among them
 - [ ] The tests that are read by eye, against pictures from a console;
-  and the picture's speed, which is 2 ms a frame on a desktop, too slow
-  for a handheld
+  (the speed is under step 3)
 
 **Done when:** the video test ROMs pass apart from a short list with
 reasons, and a test ROM's picture matches its reference.
@@ -218,9 +217,23 @@ reasons, and a test ROM's picture matches its reference.
   Heroes all play music headless; nobody has listened to it yet
 - [x] Mixing at the FM chip's own rate, with the other chip averaged
   over each sample and the first model's filter (one pole at 3.4 kHz)
-- [ ] A sound test set beside a recording of a console, and the speed:
-  with sound a frame takes 3.5 ms on a desktop, which is not yet fast
-  enough for a handheld
+- [ ] A sound test set beside a recording of a console
+- [ ] The speed, begun 2026-12-28 and not finished. A frame was 3.5 ms
+  on a desktop: 1.8 the video chip, 1.0 the FM chip, 0.7 the rest. The
+  video chip now draws a line at a time where nothing reaches it
+  mid-line and skips through blanked lines (0.41 ms a shown frame,
+  0.07 a blanked one, by its `speed` test), and the FM chip's step is
+  1.6 times as fast. Both give what they gave before: per-frame sums of
+  the picture and memory and the whole of the sound for thirteen runs
+  (the port test's every page, both sprite tests, Overdrive, three
+  games) are the same, and the FM chip is still the original C's equal
+  on all 28 comparisons. Still to do: the mixer doesn't yet call the FM
+  chip's new `clock_sample`, which runs a whole sample 4 times as fast
+  as 24 steps and may be called only at the start of a sample with no
+  port access inside it; the work on both chips was stopped partway, so
+  each wants reading through; Overdrive, which writes mid-line all the
+  time, gained least (3.2 ms a frame); and nothing has been measured on
+  a handheld
 
 **Done when:** a sound test ROM's output matches its reference, and a
 game's music plays without the app at full speed on a handheld.

@@ -26,6 +26,15 @@
 //! on. Like BlastEm, an access sees the chip as it is after the last slot
 //! that ended by its time, and a control write lands a slot later than a
 //! data write would.
+//!
+//! There are two ways through a line. `step` runs one slot, and is the
+//! chip as ported: the reference. While nothing can come in between (the
+//! write queue empty, no DMA, no read waiting for its fetch) `fast_span`
+//! runs many slots at once: a blanked line's in one go, a shown line's a
+//! column pair at a time. It must leave every field exactly as the slots
+//! one by one would, and a test holds it to that against random chips. The
+//! idea of whole-line paths is BlastEm's too (`vdp_h40_line` and its like);
+//! the code for it here is this module's own.
 
 use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 
@@ -224,6 +233,18 @@ pub struct Vdp {
     clock: u64,
     /// The clock `run_to` was last asked for: the time of a port access.
     cpu_clock: u64,
+    /// The clock up to which `run_to` has nothing to do: nothing the chip
+    /// shows without a port access changes before it. It is what
+    /// `next_event` answers. 0 when not known. Not part of a saved state.
+    wake: u64,
+    /// `run_to` has left slots waiting: the chip is behind `cpu_clock`.
+    /// Never so when a caller calls `take_frame` after each `run_to`, as
+    /// the bus does. Not part of a saved state.
+    waiting: bool,
+    /// Tests only: run every slot at once and one at a time, as the chip
+    /// this is checked against.
+    #[cfg(test)]
+    reference: bool,
     /// The clock the 68000 must wait for, set by an access that had to
     /// run the chip on; 0 when there is none. `settle` hands it over.
     hold_until: u64,
@@ -334,6 +355,10 @@ impl Vdp {
             pal,
             clock: 0,
             cpu_clock: 0,
+            wake: 0,
+            waiting: false,
+            #[cfg(test)]
+            reference: false,
             hold_until: 0,
             vram: vec![0; 0x10000],
             cram: [0; 64],
@@ -412,6 +437,7 @@ impl Vdp {
     /// counters go on as they were. (This is not from BlastEm, which leaves
     /// the chip alone on a reset.)
     pub fn reset(&mut self) {
+        self.sync();
         self.regs = [0; 24];
         self.regs[REG_HINT] = 0xFF;
         self.fifo = [FifoEntry::default(); 4];
@@ -444,15 +470,75 @@ impl Vdp {
     /// Run the chip up to the master clock `clock`: every slot that ends by
     /// then. Cheap when little time has passed. Call it with an access's
     /// time before each port access: the ports use that time.
+    ///
+    /// The slots are not always run at once. While the 68000 leaves the
+    /// ports alone, nothing of the chip shows but its interrupt lines and
+    /// its counters, so the slots wait until the next time one of the lines
+    /// can change, or until a port is touched, and are then run together.
     pub fn run_to<S: DmaSource>(&mut self, clock: u64, src: &mut S) {
+        if clock < self.cpu_clock && self.waiting {
+            // Time going backwards: settle what was asked for first.
+            self.catch_up(src);
+        }
         self.cpu_clock = clock;
+        if clock < self.wake {
+            // The one thing a call that runs no slot still does.
+            self.check_switch_inactive();
+            self.waiting = true;
+            return;
+        }
+        self.catch_up(src);
+        self.wake = 0;
+        self.find_wake();
+    }
+
+    /// Work out `wake`, if it isn't known and the chip is one `run_to` may
+    /// leave slots waiting in: not with a DMA from the 68000's bus running,
+    /// which needs the caller's bus for every slot.
+    fn find_wake(&mut self) {
+        if self.wake == 0 && self.fast() && !self.dma_from_bus() {
+            self.wake = self.find_next_event();
+        }
+    }
+
+    /// Whether the short cuts are taken: always, but in a test's reference
+    /// chip.
+    #[inline]
+    fn fast(&self) -> bool {
+        #[cfg(test)]
+        return !self.reference;
+        #[cfg(not(test))]
+        true
+    }
+
+    /// Run every slot that ends by the clock `run_to` was last given. The
+    /// slot-by-slot path is `step`; `fast_span` does runs of slots at once
+    /// where it can, and must leave the chip exactly as `step` would.
+    fn catch_up<S: DmaSource>(&mut self, src: &mut S) {
+        self.waiting = false;
+        let clock = self.cpu_clock;
+        let fast = self.fast();
         loop {
             self.check_switch_inactive();
             if self.clock + self.slot_len() > clock {
                 break;
             }
+            if fast && self.quiet() && self.fast_span(clock, src) {
+                continue;
+            }
             self.step(src);
         }
+    }
+
+    /// Before a port access or anything else that looks at the chip or
+    /// changes it: run the slots `run_to` left waiting, and no others. No
+    /// DMA from the 68000's bus can be among them, as `run_to` leaves none
+    /// waiting.
+    fn sync(&mut self) {
+        if self.waiting {
+            self.catch_up(&mut NoBus);
+        }
+        self.wake = 0;
     }
 
     /// Run every slot that starts before `clock`.
@@ -468,6 +554,7 @@ impl Vdp {
     /// the chip runs on until it is, and the 68000 waits: call `settle`
     /// afterwards for the clock it goes on at.
     pub fn read_data(&mut self) -> u16 {
+        self.sync();
         if self.cmd_pending {
             self.cmd_pending = false;
             self.read_fetched = false;
@@ -511,6 +598,7 @@ impl Vdp {
     /// DMA under way, 0 a PAL machine. Reading clears bits 6 and 5 and the
     /// half-written command.
     pub fn read_control(&mut self) -> u16 {
+        self.sync();
         let value = self.status();
         self.sprite_overflow = false;
         self.sprite_collide = false;
@@ -558,8 +646,28 @@ impl Vdp {
         if mode_5 && self.regs[REG_MODE_1] & BIT_HVC_LATCH != 0 {
             return self.hv_latch;
         }
-        let h = if mode_5 { self.hslot as u16 } else { self.hv_latch & 0xFF };
+        let h = if mode_5 { self.hslot_now() as u16 } else { self.hv_latch & 0xFF };
         h | self.ext_vcounter()
+    }
+
+    /// The slot the chip is in at the clock `run_to` was last given. It is
+    /// `hslot` but when `run_to` left slots waiting; those never reach the
+    /// line counter's step.
+    fn hslot_now(&self) -> u8 {
+        if !self.waiting {
+            return self.hslot;
+        }
+        let (jump_from, jump_to) = if self.h40() && self.mode_5() { (182, 229) } else { (147, 233) };
+        let mut slot = self.hslot;
+        let mut clock = self.clock;
+        loop {
+            let len = self.slot_len_of(slot);
+            if clock + len > self.cpu_clock {
+                return slot;
+            }
+            clock += len;
+            slot = if slot == jump_from { jump_to } else { slot.wrapping_add(1) };
+        }
     }
 
     /// The line counter as the port shows it. With interlace on, its low
@@ -583,6 +691,7 @@ impl Vdp {
     /// full the chip first runs on until there is room, and the 68000
     /// waits: `settle` gives the clock it goes on at.
     pub fn write_data(&mut self, value: u16) {
+        self.sync();
         if self.cmd_pending {
             self.cmd_pending = false;
             self.read_fetched = false;
@@ -606,6 +715,7 @@ impl Vdp {
     /// command. A command that starts a DMA from the 68000's bus stops the
     /// 68000 until it is done: call `settle`.
     pub fn write_control(&mut self, value: u16) {
+        self.sync();
         // A control write takes effect after the slot the access falls in.
         if self.clock < self.cpu_clock {
             self.step(&mut NoBus);
@@ -670,6 +780,7 @@ impl Vdp {
     /// can and return that clock; otherwise return `clock` unchanged. The
     /// caller rounds the result up to the 68000's own clock.
     pub fn settle<S: DmaSource>(&mut self, clock: u64, src: &mut S) -> u64 {
+        self.sync();
         if self.dma_from_bus() {
             while self.dma_from_bus() {
                 self.step(src);
@@ -720,6 +831,7 @@ impl Vdp {
     /// enabled, or else the horizontal one, whichever the 68000 meant.
     /// (The external one, cleared last, is this module's own.)
     pub fn acknowledge(&mut self, _level: u8) {
+        self.sync();
         if !self.mode_5() {
             return;
         }
@@ -744,6 +856,15 @@ impl Vdp {
     /// every instruction. May be early, never late. A port write can change
     /// the answer: ask again after one.
     pub fn next_event(&self) -> u64 {
+        // The bus asks after every cycle of the 68000: `wake`, when it is
+        // known, is this very clock.
+        if self.wake != 0 {
+            return self.wake;
+        }
+        self.find_next_event()
+    }
+
+    fn find_next_event(&self) -> u64 {
         let h40 = self.h40();
         let mode_5 = self.mode_5();
         if h40 && !mode_5 {
@@ -774,6 +895,7 @@ impl Vdp {
     /// while register 0's latch bit is set), and ask for the external
     /// interrupt if register 11 enables it.
     pub fn latch_hv(&mut self) {
+        self.sync();
         self.hv_latch = self.hslot as u16 | self.ext_vcounter();
         if self.regs[REG_MODE_3] & BIT_EINT_EN != 0 {
             self.ext_pending = true;
@@ -785,6 +907,13 @@ impl Vdp {
     /// True once each time a frame's last visible line has been drawn (it
     /// clears the flag).
     pub fn take_frame(&mut self) -> bool {
+        // This changes nothing `wake` depends on: it stays, and is found
+        // again here after a port access has dropped it, as the bus calls
+        // this after every one.
+        if self.waiting {
+            self.catch_up(&mut NoBus);
+        }
+        self.find_wake();
         std::mem::take(&mut self.frame_done)
     }
 
@@ -823,8 +952,13 @@ impl Vdp {
 
     /// The length of the slot about to run.
     fn slot_len(&self) -> u64 {
+        self.slot_len_of(self.hslot)
+    }
+
+    /// The length the slot `slot` would have now.
+    fn slot_len_of(&self, slot: u8) -> u64 {
         if self.h40() && (self.mode_5() || !self.is_active()) {
-            if (230..247).contains(&self.hslot) { H40_HSYNC[self.hslot as usize - 230] as u64 } else { 16 }
+            if (230..247).contains(&slot) { H40_HSYNC[slot as usize - 230] as u64 } else { 16 }
         } else {
             20
         }
@@ -1192,6 +1326,7 @@ impl Vdp {
     /// which row of its tiles the line shows. Ported from BlastEm's
     /// `read_sprite_x`. The found sprites sit at the end of the line's
     /// places, so the first slots of a line with few sprites read nothing.
+    #[inline]
     fn read_sprite_x(&mut self) {
         if self.cur_slot == self.max_sprites_line as i8 {
             self.cur_slot = 0;
@@ -1305,6 +1440,7 @@ impl Vdp {
     /// Read the two map entries of a plane's column pair, the window's in
     /// place of plane A's where the window is. Ported from BlastEm's
     /// `read_map_scroll`.
+    #[inline(always)]
     fn read_map_scroll(&mut self, column: u16, plane_b: bool) {
         let which = plane_b as usize;
         let mut line = self.vcounter as u32;
@@ -2019,10 +2155,360 @@ impl Vdp {
         }
     }
 
+    // ---- Runs of slots at once ----
+    //
+    // Everything below does what `step` would do over the same slots, only
+    // faster, and leaves every field as `step` would. It is used while
+    // nothing can come in between: the queue empty, no DMA, no read waiting
+    // for its fetch. BlastEm has the same idea in its whole-line function
+    // (`vdp_h40_line`); the shape here is this module's own.
+
+    /// Whether the slots free for the processor have nothing to do, and no
+    /// DMA is running: nothing but a port access can change that.
+    fn quiet(&self) -> bool {
+        self.fifo_read < 0
+            && !self.dma_run
+            && (self.cd & 1 != 0 || self.read_fetched || self.cmd_pending || !matches!(self.cd & 0xF, VRAM_READ | VSRAM_READ | CRAM_READ | VRAM_READ8))
+    }
+
+    /// Run the slots that end by `target`, as far as the slot where the
+    /// line counter steps. False when it ran none: the caller steps one.
+    /// The chip must be `quiet`.
+    fn fast_span<S: DmaSource>(&mut self, target: u64, src: &mut S) -> bool {
+        // The last line's change to blanking is left to the slow path.
+        if !self.mode_5() || (self.state == ACTIVE && self.vcounter == self.inactive_start) {
+            return false;
+        }
+        let (offsets, slot_at, jump, line_change) =
+            if self.h40() { (&H40_OFFSETS, &H40_SLOT_AT, 182..229, LINE_CHANGE_H40) } else { (&H32_OFFSETS, &H32_SLOT_AT, 147..233, LINE_CHANGE_H32) };
+        let slot = self.hslot;
+        if slot > jump.start && slot < jump.end {
+            return false;
+        }
+        let here = offsets[slot as usize] as u64;
+        let until = |slot: u8| (offsets[slot as usize] as u64 + MCLKS_LINE - here) % MCLKS_LINE;
+        let to_change = match until(line_change) {
+            0 => MCLKS_LINE,
+            clocks => clocks,
+        };
+        let budget = target.saturating_sub(self.clock);
+        let (end, span) = if budget >= to_change {
+            (line_change, to_change)
+        } else {
+            let end = slot_at[((here + budget) % MCLKS_LINE) as usize];
+            (end, until(end))
+        };
+        if span == 0 {
+            return false;
+        }
+        if self.is_active() { self.active_span(span, src) } else { self.inactive_span(slot, end, span, until(0)) }
+    }
+
+    /// `span` clocks of slots of a line with the display on: a column
+    /// pair's eight slots together where all eight are in the span, the
+    /// same for the eight that fetch the pair left of the picture and for
+    /// the runs of sprite slots, and the rest one by one.
+    fn active_span<S: DmaSource>(&mut self, span: u64, src: &mut S) -> bool {
+        let h40 = self.h40();
+        let (last_column_slot, column_len, bg_end, max_sprites) =
+            if h40 { (160, 8 * 16, BG_END_H40, MAX_SPRITES_LINE) } else { (128, 8 * 20, BG_END_H32, MAX_SPRITES_LINE_H32) };
+        let bg = self.regs[REG_BG_COLOR] & 0x3F;
+        // In mode 5, which this is, a slot's length is the same shown or not.
+        let slot_len = |slot: u8| if !h40 {
+            20
+        } else if (230..247).contains(&slot) {
+            H40_HSYNC[slot as usize - 230] as u64
+        } else {
+            16
+        };
+        let sprite_slot =
+            |slot: u8| if h40 { matches!(slot, 168..=182 | 229..=231 | 233..=243 | 245..=248) } else { matches!(slot, 136..=144 | 146 | 147 | 233..=242 | 245..=248) };
+        let mut left = span;
+        while left > 0 {
+            let slot = self.hslot;
+            if (1..=last_column_slot).contains(&slot) && (slot - 1) & 7 == 0 && left >= column_len && self.state == ACTIVE {
+                self.column_slots(slot);
+                self.hslot = slot + 8;
+                self.clock += column_len;
+                left -= column_len;
+            } else if slot == 249 && left >= column_len {
+                // The pair left of the picture, with the two sprite slots
+                // among its eight: as `left_column_slot` and they do.
+                self.read_map_scroll(0, false);
+                self.render_sprite_cells();
+                self.scan_sprite_table();
+                self.left_column_slot(251, max_sprites);
+                self.left_column_slot(252, max_sprites);
+                self.read_map_scroll(0, true);
+                self.render_sprite_cells();
+                self.scan_sprite_table();
+                self.left_column_slot(255, max_sprites);
+                self.left_column_slot(0, max_sprites);
+                self.hslot = 1;
+                self.clock += column_len;
+                left -= column_len;
+            } else if sprite_slot(slot) {
+                // Slots that draw a sprite's cell and look at two sprites
+                // more: as many as follow each other in the span. The
+                // first of them in a line still put dots out.
+                let mut slot = slot;
+                loop {
+                    if slot <= bg_end {
+                        self.output_active(slot, bg);
+                        if slot == bg_end {
+                            self.done_composite = 0;
+                            self.finish_output_line();
+                        }
+                    }
+                    self.render_sprite_cells();
+                    self.scan_sprite_table();
+                    let len = slot_len(slot);
+                    self.clock += len;
+                    left -= len;
+                    slot = match slot {
+                        182 if h40 => 229,
+                        147 if !h40 => 233,
+                        slot => slot + 1,
+                    };
+                    if !sprite_slot(slot) || left < slot_len(slot) {
+                        break;
+                    }
+                }
+                self.hslot = slot;
+            } else {
+                let len = slot_len(slot);
+                if h40 {
+                    self.slot_h40(src);
+                } else {
+                    self.slot_h32(src);
+                }
+                self.clock += len;
+                left -= len;
+            }
+        }
+        true
+    }
+
+    /// The eight slots of a column pair, from `slot`, on a shown line: what
+    /// `output_active` and `column_slot` do over them.
+    fn column_slots(&mut self, slot: u8) {
+        // The dots that go out during the eight slots were mixed a pair ago.
+        let bg = self.regs[REG_BG_COLOR] & 0x3F;
+        let first = ((slot.max(BG_START_SLOT) - BG_START_SLOT) as usize * 2).max(BORDER_LEFT);
+        let past = (slot + 8 - BG_START_SLOT) as usize * 2;
+        if first < past {
+            let out = &mut self.line_rgb[first - BORDER_LEFT..past - BORDER_LEFT];
+            for (out, &pixel) in out.iter_mut().zip(&self.comp[first..past]) {
+                let index = if pixel & 0x3F != 0 { pixel } else { (pixel & 0xC0) | bg };
+                *out = self.colors[index as usize];
+            }
+        }
+        let column = ((slot - 1) / 8) as u16 * 2 + 2;
+        self.read_map_scroll(column, false);
+        self.fetch_tile(self.col_1, 0, false);
+        self.fetch_tile(self.col_2, 8, false);
+        self.read_map_scroll(column, true);
+        self.read_sprite_x();
+        self.fetch_tile(self.col_1, 0, true);
+        self.fetch_tile(self.col_2, 8, true);
+        self.mix_column(column as usize - 2);
+        self.buf_a_off = (self.buf_a_off + SCROLL_DRAW) & SCROLL_MASK as u8;
+        self.buf_b_off = (self.buf_b_off + SCROLL_DRAW) & SCROLL_MASK as u8;
+    }
+
+    /// `render_map` and the copy into the plane's buffer in one: the four
+    /// bytes of the tile's row are spread into eight dots in a 64-bit word.
+    #[inline(always)]
+    fn fetch_tile(&mut self, col: u16, offset: u8, plane_b: bool) {
+        let (address, vflip_base) = if self.double_res { ((col as usize & 0x3FF) << 6, 60) } else { ((col as usize & 0x7FF) << 5, 28) };
+        let row = 4 * self.v_offset as usize;
+        let address = if col & MAP_V_FLIP != 0 { address + (vflip_base + 64 - row) % 64 } else { address + row };
+        let at = ((if plane_b { self.buf_b_off } else { self.buf_a_off }) as usize + offset as usize) & SCROLL_MASK;
+        let row = match self.vram.get(address..address + 4) {
+            Some(row) if at <= SCROLL_BUFFER - 8 => u32::from_be_bytes([row[0], row[1], row[2], row[3]]) as u64,
+            _ => {
+                // The row wraps round the memory's end, or the buffer's.
+                if plane_b {
+                    self.render_map_b(col, offset);
+                } else {
+                    self.render_map_a(col, offset);
+                }
+                return;
+            }
+        };
+        let row = (row | row << 16) & 0x0000_FFFF_0000_FFFF;
+        let row = (row | row << 8) & 0x00FF_00FF_00FF_00FF;
+        let row = (row | row << 4) & 0x0F0F_0F0F_0F0F_0F0F;
+        let dots = row | (((col >> 9) & 0x70) as u64 * 0x0101_0101_0101_0101);
+        let dots = if col & MAP_H_FLIP != 0 { dots.to_le_bytes() } else { dots.to_be_bytes() };
+        let buf = if plane_b { &mut self.tmp_buf_b } else { &mut self.tmp_buf_a };
+        buf[at..at + 8].copy_from_slice(&dots);
+    }
+
+    /// The mixing of `render_map_output` for the column pair that starts
+    /// `col` cells into a shown line.
+    #[inline(always)]
+    fn mix_column(&mut self, col: usize) {
+        // The sixteen dots of each plane, as `render_map_output` finds them.
+        let (a_base, a_off, a_mask) = if self.window {
+            (0, self.buf_a_off as usize, SCROLL_MASK)
+        } else if self.window_edge {
+            (self.buf_a_off as usize, 0usize.wrapping_sub(self.hscroll_a_fine as usize), 15)
+        } else {
+            (0, (self.buf_a_off as usize).wrapping_sub(self.hscroll_a_fine as usize), SCROLL_MASK)
+        };
+        let b_off = (self.buf_b_off as usize).wrapping_sub(self.hscroll_b_fine as usize);
+        // Sixteen bytes of a buffer from `start`, going round its end.
+        let sixteen = |buf: &[u8; SCROLL_BUFFER], start: usize| -> [u8; 16] {
+            let mut twice = [0u8; SCROLL_BUFFER * 2];
+            twice[..SCROLL_BUFFER].copy_from_slice(buf);
+            twice[SCROLL_BUFFER..].copy_from_slice(buf);
+            let start = start & SCROLL_MASK;
+            twice[start..start + 16].try_into().unwrap()
+        };
+        let plane_a = if a_mask == SCROLL_MASK {
+            sixteen(&self.tmp_buf_a, a_off)
+        } else {
+            std::array::from_fn(|i| self.tmp_buf_a[(a_base + (a_off.wrapping_add(i) & a_mask)) & SCROLL_MASK])
+        };
+        let plane_b = sixteen(&self.tmp_buf_b, b_off);
+        let sprites: &[u8; 16] = self.linebuf[col * 8..col * 8 + 16].try_into().unwrap();
+        let bg = self.regs[REG_BG_COLOR];
+        let highlight = self.regs[REG_MODE_4] & BIT_HIGHLIGHT != 0;
+        let at = BORDER_LEFT + col * 8;
+        // All sixteen are mixed, also when the first eight are not shown:
+        // a loop of a fixed length is one the compiler can do in one go.
+        let mut out = [0u8; 16];
+        if !highlight {
+            for i in 0..16 {
+                let (plane_a, plane_b, sprite) = (plane_a[i], plane_b[i], sprites[i]);
+                let mut pixel = if plane_b & 0xF != 0 { plane_b } else { bg };
+                if plane_a & 0xF != 0 && (plane_a & BUF_PRIORITY) >= (pixel & BUF_PRIORITY) {
+                    pixel = plane_a;
+                }
+                if sprite & 0xF != 0 && (sprite & BUF_PRIORITY) >= (pixel & BUF_PRIORITY) {
+                    pixel = sprite;
+                }
+                out[i] = pixel & 0x3F;
+            }
+        } else {
+            for i in 0..16 {
+                let (plane_a, plane_b, sprite) = (plane_a[i], plane_b[i], sprites[i]);
+                let mut pixel = if plane_b & 0xF != 0 { plane_b } else { bg };
+                if plane_a & 0xF != 0 && (plane_a & BUF_PRIORITY) >= (pixel & BUF_PRIORITY) {
+                    pixel = plane_a;
+                }
+                let mut intensity = (plane_b | plane_a) & BUF_PRIORITY;
+                if sprite & 0xF != 0 && (sprite & BUF_PRIORITY) >= (pixel & BUF_PRIORITY) {
+                    match sprite & 0x3F {
+                        0x3E => intensity += BUF_PRIORITY,
+                        0x3F => intensity = 0,
+                        _ => {
+                            pixel = sprite;
+                            if pixel & 0xF == 0xE {
+                                intensity = BUF_PRIORITY;
+                            } else {
+                                intensity |= pixel & BUF_PRIORITY;
+                            }
+                        }
+                    }
+                }
+                out[i] = (pixel & 0x3F) + if intensity == BUF_PRIORITY << 1 { HIGHLIGHT } else if intensity != 0 { 0 } else { SHADOW };
+            }
+        }
+        if col == 0 && self.regs[REG_MODE_1] & BIT_COL0_MASK != 0 {
+            // The left eight dots blanked to the backdrop.
+            out[..8].fill(if highlight { SHADOW } else { 0 });
+        }
+        self.comp[at..at + 16].copy_from_slice(&out);
+        self.done_composite = at as u16 + 16;
+    }
+
+    /// The slots from `start` up to `end`, `span` clocks of them, of a line
+    /// that shows nothing. `to_slot_0` is the clocks from `start` to slot 0.
+    /// False, with nothing done, when the line still has mixed dots to put
+    /// out from before the display went off. What it does is what
+    /// `slot_inactive` does, slot by slot.
+    fn inactive_span(&mut self, start: u8, end: u8, span: u64, to_slot_0: u64) -> bool {
+        if self.done_composite != 0 {
+            return false;
+        }
+        let (slots, jump_from, jumped, line_change, bg_end, buf_clear, index_reset, latch, max_draws) = if self.h40() {
+            (210, 182, 46, LINE_CHANGE_H40, BG_END_H40, 163, 167, 165, MAX_SPRITES_LINE)
+        } else {
+            (171, 147, 85, LINE_CHANGE_H32, BG_END_H32, 128, 132, 243, MAX_SPRITES_LINE_H32)
+        };
+        // A slot's place in the line, counted from the line counter's step,
+        // which no span crosses.
+        let place = |slot: u8| {
+            let along = if slot <= jump_from { slot as u16 } else { slot as u16 - jumped };
+            (along + slots - line_change as u16) % slots
+        };
+        let from = place(start);
+        let to = if end == line_change { slots } else { place(end) };
+        let has = |slot: u8| (from..to).contains(&place(slot));
+        let at_vint_line = self.vcounter == self.inactive_start;
+
+        // The end of the line before: its last dots, and the line is whole.
+        let bg_color = self.colors[(self.regs[REG_BG_COLOR] & 0x3F) as usize];
+        let past = to.min((bg_end - line_change) as u16 + 1);
+        if from < past {
+            self.backdrop_dots(line_change + from as u8, line_change + past as u8, bg_color);
+        }
+        if has(bg_end) {
+            self.finish_output_line();
+        }
+        if has(latch) && self.regs[REG_MODE_3] & BIT_VSCROLL == 0 {
+            self.latch_vscroll();
+        }
+        if has(index_reset) {
+            self.sprite_index = 0x80;
+            self.slot_counter = 0;
+        }
+        if has(VINT_SLOT) && at_vint_line {
+            self.vint_pending = true;
+            self.z80_int_end = self.clock + to_slot_0 + Z80_INT_MCLKS;
+        }
+        if has(1) && at_vint_line && self.regs[REG_MODE_4] & BIT_INTERLACE != 0 {
+            self.even_field = !self.even_field;
+        }
+        // This line's dots, up to the line counter's step.
+        let before_dots = slots - line_change as u16 + BG_START_SLOT as u16;
+        let first = from.max(before_dots);
+        if first < to {
+            let slot = |place: u16| (place - before_dots) as u8 + BG_START_SLOT;
+            self.backdrop_dots(slot(first), slot(to), bg_color);
+        }
+        if has(buf_clear) {
+            self.cur_slot = max_draws as i8 - 1;
+            self.linebuf = [0; 320];
+        }
+        self.hslot = end;
+        self.clock += span;
+        if end == line_change {
+            self.advance_line();
+            if self.vcounter == 0x1FF {
+                self.state = PREPARING;
+                self.comp = [0; LINEBUF];
+            }
+        }
+        true
+    }
+
+    /// The backdrop goes out as the dots of the slots `first` up to `past`
+    /// of a line that shows nothing.
+    fn backdrop_dots(&mut self, first: u8, past: u8, color: [u8; 4]) {
+        let x = |slot: u8| ((slot - BG_START_SLOT) as usize * 2).min(LINEBUF).saturating_sub(BORDER_LEFT).min(320);
+        self.line_rgb[x(first)..x(past)].fill(color);
+    }
+
     // ---- Save states ----
 
     /// Everything but the picture: a state loaded in the middle of a frame
-    /// draws that frame from the line it was saved on.
+    /// draws that frame from the line it was saved on. Slots that `run_to`
+    /// left waiting are not run first, as this can't change the chip: a
+    /// caller that doesn't call `take_frame` after each `run_to`, as the bus
+    /// does, should call it before saving.
     pub fn save_state(&self, w: &mut StateWriter) {
         w.section(*b"MVDP", 1);
         w.bool(self.pal);
@@ -2218,6 +2704,8 @@ impl Vdp {
             self.update_color(index);
         }
         self.size_picture(width, height);
+        self.wake = 0;
+        self.waiting = false;
         Ok(())
     }
 }
@@ -2256,6 +2744,31 @@ const fn slot_offsets(h40: bool) -> [u16; 256] {
 const H40_OFFSETS: [u16; 256] = slot_offsets(true);
 const H32_OFFSETS: [u16; 256] = slot_offsets(false);
 
+/// The slot that each master clock of a line, counted from slot 0, falls in.
+const fn slots_at(h40: bool) -> [u8; MCLKS_LINE as usize] {
+    let (jump_from, jump_to) = if h40 { (182, 229) } else { (147, 233) };
+    let offsets = slot_offsets(h40);
+    let mut slots = [0u8; MCLKS_LINE as usize];
+    let mut slot = 0;
+    loop {
+        let next = if slot == jump_from { jump_to } else { slot + 1 };
+        let end = if slot == 255 { MCLKS_LINE as usize } else { offsets[next] as usize };
+        let mut clock = offsets[slot] as usize;
+        while clock < end {
+            slots[clock] = slot as u8;
+            clock += 1;
+        }
+        if slot == 255 {
+            break;
+        }
+        slot = next;
+    }
+    slots
+}
+
+const H40_SLOT_AT: [u8; MCLKS_LINE as usize] = slots_at(true);
+const H32_SLOT_AT: [u8; MCLKS_LINE as usize] = slots_at(false);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2292,8 +2805,13 @@ mod tests {
         v.write_control(((cd as u16 & 0x3C) << 2) | (addr >> 14));
     }
 
+    /// Run to a clock, and the waiting slots too: the tests look inside.
     fn run(v: &mut Vdp, clock: u64) {
         v.run_to(clock, &mut Bus);
+        if v.waiting {
+            v.catch_up(&mut Bus);
+        }
+        v.wake = 0;
     }
 
     fn dma_len(v: &Vdp) -> u16 {
@@ -3167,6 +3685,339 @@ mod tests {
         assert!(matches!(b.load_state(&mut StateReader::new(&state[..100])), Err(StateError::UnexpectedEof)));
     }
 
+    // ---- The short cuts against the slots one by one ----
+
+    /// A small random number generator (xorshift), so a failing seed can be
+    /// run again.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 16) as u32
+        }
+
+        fn below(&mut self, n: u32) -> u32 {
+            self.next() % n
+        }
+
+        fn one_in(&mut self, n: u32) -> bool {
+            self.below(n) == 0
+        }
+    }
+
+    /// A register write a game might make in the middle of a frame, and
+    /// now and then one it wouldn't.
+    fn random_reg(rng: &mut Rng, wild: bool) -> (u8, u8) {
+        let any = rng.next() as u8;
+        match rng.below(if wild { 20 } else { 14 }) {
+            0 => (0, [0x04, 0x14, 0x24, 0x34][rng.below(4) as usize]),
+            1 => (1, [0x74, 0x34, 0x64, 0x7C, 0x54][rng.below(5) as usize]),
+            2 => (2, any),
+            3 => (3, any),
+            4 => (4, any),
+            5 => (7, any),
+            6 => (10, rng.below(12) as u8),
+            7 => (11, any & 0x0F),
+            8 => (13, any),
+            9 => (15, [2, 2, 2, 1, 0, 0x80][rng.below(6) as usize]),
+            10 => (16, any & 0x33),
+            11 => (17, if rng.one_in(2) { 0 } else { any & 0x9F }),
+            12 => (18, if rng.one_in(2) { 0 } else { any & 0x9F }),
+            13 => (5, any),
+            // The wild ones: the width, interlace, shadow and highlight, the
+            // counters' latch, the 128 KB bit, and out of mode 5 and back.
+            14 => (12, [0x81, 0x00, 0x89, 0x08, 0x83, 0x87, 0x06, 0x01, 0x80][rng.below(9) as usize]),
+            15 => (0, any & 0x36),
+            16 => (1, any | 0x04),
+            17 => (1, any),
+            18 => (12, any),
+            _ => (rng.below(24) as u8, any),
+        }
+    }
+
+    /// A chip with random memories and registers: one a game could have set
+    /// up, with tiles, maps and sprites all over.
+    fn random_chip(rng: &mut Rng) -> Vdp {
+        let mut v = Vdp::new(rng.one_in(2));
+        let h40 = rng.one_in(2);
+        reg(&mut v, 1, if rng.one_in(5) { 0x34 } else { 0x74 } | if rng.one_in(4) { 0x08 } else { 0 });
+        reg(&mut v, 0, 0x04 | if rng.one_in(2) { 0x10 } else { 0 } | if rng.one_in(3) { 0x20 } else { 0 });
+        let interlace = [0, 0, 0, 0, 2, 6][rng.below(6) as usize];
+        reg(&mut v, 12, if h40 { 0x81 } else { 0 } | interlace | if rng.one_in(3) { 0x08 } else { 0 });
+        reg(&mut v, 2, 0x30);
+        reg(&mut v, 3, 0x2C);
+        reg(&mut v, 4, 0x07);
+        reg(&mut v, 5, 0x7C);
+        reg(&mut v, 13, 0x3F);
+        reg(&mut v, 15, 2);
+        reg(&mut v, 10, rng.below(10) as u8);
+        reg(&mut v, 11, rng.next() as u8 & 0x07);
+        reg(&mut v, 16, rng.next() as u8 & 0x33);
+        reg(&mut v, 7, rng.next() as u8);
+        if rng.one_in(2) {
+            reg(&mut v, 17, rng.next() as u8 & 0x9F);
+            reg(&mut v, 18, rng.next() as u8 & 0x9F);
+        }
+        for _ in 0..rng.below(4) {
+            let (r, value) = random_reg(rng, false);
+            reg(&mut v, r, value);
+        }
+        // Tiles: some empty, some sparse, some full.
+        for tile in 0..2048 {
+            let kind = rng.below(4);
+            for byte in &mut v.vram[tile * 32..tile * 32 + 32] {
+                let any = rng.next() as u8;
+                *byte = match kind {
+                    0 => 0,
+                    1 => any & if any & 0x08 != 0 { 0xF0 } else { 0x0F } & (any << 3 | 0x0F),
+                    _ => any,
+                };
+            }
+        }
+        // Scroll values that aren't too wild, a line apart.
+        for at in (0xFC00..0x10000).step_by(2) {
+            let value = if rng.one_in(8) { rng.next() as u16 } else { (at as u16 >> 2 & 3) * rng.below(40) as u16 };
+            v.vram[at..at + 2].copy_from_slice(&value.to_be_bytes());
+        }
+        // Sprites: mostly chained in order and on the picture, some at
+        // x = 0 to mask, a few anywhere.
+        let last = rng.below(80) as usize;
+        for index in 0..80 {
+            let mut entry = [0u8; 8];
+            let y = if rng.one_in(8) { rng.below(1024) } else { 100 + rng.below(280) } as u16;
+            let x = if rng.one_in(12) { 0 } else if rng.one_in(8) { rng.below(512) } else { 110 + rng.below(350) } as u16;
+            entry[..2].copy_from_slice(&y.to_be_bytes());
+            entry[2] = rng.next() as u8 & 0x0F;
+            entry[3] = if index == last { 0 } else if rng.one_in(20) { rng.below(128) as u8 } else { index as u8 + 1 };
+            entry[4..6].copy_from_slice(&(rng.next() as u16).to_be_bytes());
+            entry[6..].copy_from_slice(&x.to_be_bytes());
+            let at = v.sat_address() as usize + index * 8;
+            v.vram[at..at + 8].copy_from_slice(&entry);
+            v.sat_cache[index * 4..index * 4 + 4].copy_from_slice(&entry[..4]);
+        }
+        for index in 0..64 {
+            set_color(&mut v, index, rng.next() as u16 & CRAM_BITS);
+        }
+        for entry in &mut v.vsram {
+            *entry = if rng.one_in(3) { rng.next() as u16 & VSRAM_BITS } else { rng.below(16) as u16 };
+        }
+        v
+    }
+
+    fn state_of(v: &Vdp) -> Vec<u8> {
+        let mut w = StateWriter::new();
+        v.save_state(&mut w);
+        w.into_bytes()
+    }
+
+    /// Where two states first differ, for a failure's message.
+    fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
+        a.iter().zip(b).position(|(a, b)| a != b).or((a.len() != b.len()).then_some(a.len().min(b.len())))
+    }
+
+    /// Run one random chip twice, slot by slot and with the short cuts,
+    /// through the same random accesses at the same random clocks, as a bus
+    /// would make them, and compare all that either shows: every port's
+    /// answer, the interrupt lines and their next change after every step,
+    /// and now and then the whole state and the picture.
+    fn fast_matches_slow(seed: u64, steps: u32) {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let start = state_of(&random_chip(&mut rng));
+        let mut chips = [Vdp::new(false), Vdp::new(false)];
+        for chip in &mut chips {
+            chip.load_state(&mut StateReader::new(&start)).unwrap();
+        }
+        let [mut slow, mut fast] = chips;
+        slow.reference = true;
+        // A third chip, to finish the fast one's waiting slots in, so the
+        // fast one can be looked at whole and still be left waiting.
+        let mut probe = Vdp::new(false);
+        let mut slow_copy = Vdp::new(false);
+
+        // How busy the 68000 is with the chip, and how wild: per seed.
+        let access_every = [3, 20, 150, 1000][rng.below(4) as usize];
+        let wild = rng.one_in(3);
+        let stride = [28, 28, 56, 488, 3420][rng.below(5) as usize];
+        let mut clock = 0u64;
+        // Steps left of a stretch walked a few clocks at a time and looked
+        // at whole after every step.
+        let mut close = 0;
+        macro_rules! both {
+            ($what:literal, $step:expr, |$v:ident| $e:expr) => {{
+                let a = {
+                    let $v = &mut slow;
+                    $e
+                };
+                let b = {
+                    let $v = &mut fast;
+                    $e
+                };
+                assert_eq!(a, b, "seed {seed} step {} clock {clock}: {} (slow, fast)", $step, $what);
+                a
+            }};
+        }
+        for step in 0..steps {
+            if close == 0 && rng.one_in(600) {
+                close = 200 + rng.below(1200);
+                if rng.one_in(2) {
+                    // Start it a line before one where much happens: the
+                    // first blanked line, or the line before the first.
+                    let line = [slow.inactive_start.wrapping_sub(1) & 0x1FF, slow.inactive_start, 0x1FE, 0x1FF][rng.below(4) as usize];
+                    for _ in 0..400 {
+                        if slow.vcounter == line {
+                            break;
+                        }
+                        clock += 1 + rng.below(MCLKS_LINE as u32) as u64;
+                        both!("run", step, |v| v.run_to(clock, &mut Bus));
+                        both!("lines", step, |v| (v.interrupt(), v.z80_interrupt(), v.next_event(), v.read_hv()));
+                    }
+                }
+            }
+            clock += if close > 0 {
+                close -= 1;
+                1 + rng.below(40) as u64
+            } else {
+                match rng.below(8) {
+                    0 => 7 * (1 + rng.below(40) as u64),
+                    1 => 7 * rng.below(1500) as u64,
+                    _ => stride,
+                }
+            };
+            both!("run", step, |v| v.run_to(clock, &mut Bus));
+            both!("lines", step, |v| (v.interrupt(), v.z80_interrupt(), v.next_event(), v.dma_holds()));
+            if rng.one_in(access_every) {
+                let value = rng.next() as u16;
+                let mut wrote = false;
+                match rng.below(16) {
+                    0 | 1 => {
+                        both!("status", step, |v| v.read_control());
+                    }
+                    2 => {
+                        both!("counters", step, |v| v.read_hv());
+                    }
+                    3 => {
+                        both!("data read", step, |v| v.read_data());
+                        clock = clock.max(both!("settle", step, |v| v.settle(clock, &mut Bus)));
+                    }
+                    4..=6 => {
+                        both!("data write", step, |v| v.write_data(value));
+                        wrote = true;
+                    }
+                    7 | 8 => {
+                        let (r, value) = random_reg(&mut rng, wild);
+                        both!("register write", step, |v| reg(v, r, value));
+                        wrote = true;
+                    }
+                    9 | 10 => {
+                        // A command: a write or a read of one of the three
+                        // memories, at a place that shows.
+                        let cd = [VRAM_WRITE, VRAM_WRITE, CRAM_WRITE, VSRAM_WRITE, VRAM_READ, CRAM_READ, VSRAM_READ, VRAM_READ8][rng.below(8) as usize];
+                        let addr = match cd {
+                            VRAM_WRITE | VRAM_READ | VRAM_READ8 => [0xC000u16, 0xE000, 0xB000, 0xF800, 0xFC00, 0x0000][rng.below(6) as usize].wrapping_add(value & 0x7FE),
+                            _ => value & 0x7E,
+                        };
+                        both!("command", step, |v| command(v, cd, addr));
+                        wrote = true;
+                    }
+                    11 => {
+                        // A DMA: from the 68000, a fill, or a copy.
+                        let kind = [0x00, 0x00, 0x80, 0xC0][rng.below(4) as usize];
+                        let most = if rng.one_in(4) { 600 } else { 40 };
+                        let len = 1 + rng.below(most) as u16;
+                        let cd = 0x20 | [VRAM_WRITE, VRAM_WRITE, CRAM_WRITE, VSRAM_WRITE][rng.below(4) as usize];
+                        let addr = [0xC000, 0xF800, 0x0000, 0xFC00][rng.below(4) as usize] + (value & 0x3FE);
+                        for (r, value) in [(19, len as u8), (20, (len >> 8) as u8), (21, value as u8), (22, (value >> 8) as u8), (23, kind | (value >> 3) as u8 & 0x3F)] {
+                            both!("dma register", step, |v| reg(v, r, value));
+                        }
+                        both!("dma command", step, |v| command(v, cd, addr));
+                        if kind == 0x80 {
+                            let held = both!("settle", step, |v| v.settle(clock, &mut Bus));
+                            clock += (held - clock).div_ceil(7) * 7;
+                            both!("run", step, |v| v.run_to(clock, &mut Bus));
+                            both!("fill's byte", step, |v| v.write_data(value));
+                        }
+                        wrote = true;
+                    }
+                    12 => {
+                        let level = both!("interrupt", step, |v| v.interrupt());
+                        if level != 0 {
+                            both!("acknowledge", step, |v| v.acknowledge(level));
+                        }
+                    }
+                    13 => {
+                        both!("latch", step, |v| v.latch_hv());
+                    }
+                    14 => {
+                        both!("frame", step, |v| v.take_frame());
+                    }
+                    _ => {
+                        // Half of a command, left for a later access to
+                        // finish or drop.
+                        both!("half a command", step, |v| v.write_control(value & 0x7FFF));
+                        wrote = true;
+                    }
+                }
+                if wrote {
+                    both!("dma holds", step, |v| v.dma_holds());
+                    let free = both!("settle", step, |v| v.settle(clock, &mut Bus));
+                    if free > clock {
+                        clock += (free - clock).div_ceil(7) * 7;
+                        both!("run", step, |v| v.run_to(clock, &mut Bus));
+                    }
+                }
+                both!("lines after", step, |v| (v.interrupt(), v.z80_interrupt(), v.next_event(), v.read_hv()));
+            } else if rng.one_in(4) {
+                both!("counters", step, |v| v.read_hv());
+            }
+            if close > 0 || rng.one_in(16) {
+                // Every field a state holds, which is every field but the
+                // picture and what `run_to` keeps for itself. The slow one
+                // goes through a state as well: loading drops the command
+                // code's two bits that mean nothing.
+                probe.load_state(&mut StateReader::new(&state_of(&fast))).unwrap();
+                if fast.waiting {
+                    probe.catch_up(&mut Bus);
+                }
+                slow_copy.load_state(&mut StateReader::new(&state_of(&slow))).unwrap();
+                let (a, b) = (state_of(&slow_copy), state_of(&probe));
+                assert_eq!(first_difference(&a, &b), None, "seed {seed} step {step} clock {clock}: the states differ at this byte");
+            }
+            if step == steps - 1 || rng.one_in(500) {
+                // The whole of both: every field a state holds, which is
+                // every field but the picture, and the picture.
+                if fast.waiting {
+                    fast.catch_up(&mut Bus);
+                }
+                let (a, b) = (state_of(&slow), state_of(&fast));
+                assert_eq!(first_difference(&a, &b), None, "seed {seed} step {step} clock {clock}: the states differ at this byte");
+                let (a, b) = (slow.framebuffer(), fast.framebuffer());
+                assert_eq!((a.width, a.height), (b.width, b.height), "seed {seed} step {step}: the picture's size");
+                let at = a.pixels.iter().zip(&b.pixels).position(|(a, b)| a != b).map(|at| (at / 4 % a.width as usize, at / 4 / a.width as usize));
+                assert_eq!(at, None, "seed {seed} step {step} clock {clock}: the pictures differ at this dot");
+            }
+        }
+    }
+
+    #[test]
+    fn the_short_cuts_leave_the_chip_as_the_slots_one_by_one_do() {
+        for seed in 0..16 {
+            fast_matches_slow(seed, 6_000);
+        }
+    }
+
+    #[test]
+    #[ignore = "the same over many more seeds: minutes"]
+    fn the_short_cuts_leave_the_chip_as_the_slots_one_by_one_do_at_length() {
+        let from: u64 = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1_000);
+        let count: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(400);
+        for seed in from..from + count {
+            fast_matches_slow(seed, 30_000);
+        }
+    }
+
     #[test]
     #[ignore = "a speed measurement, not a check"]
     fn speed() {
@@ -3176,7 +4027,9 @@ mod tests {
         for i in 0..40 {
             sprite(&mut v, i, 10 + i as u16 * 7, 20 + i as u16 * 4, 0b0101, if i == 39 { 0 } else { i as u8 + 1 }, 0x8002);
         }
-        // As a bus would: a call every 68000 bus cycle, 28 master clocks.
+        // A call every 68000 bus cycle, 28 master clocks, and one a line.
+        // (The bus calls only when `next_event` is due and at each port
+        // access, so by the line is the nearer to it.)
         let mut clock = 0;
         for (what, mode, step) in [("shown", 0x74, 28), ("blanked", 0x34, 28), ("shown by line", 0x74, 3420), ("blanked by line", 0x34, 3420)] {
             reg(&mut v, 1, mode);
@@ -3184,7 +4037,7 @@ mod tests {
             let end = clock + 3420 * 262 * 600;
             while clock < end {
                 clock += step;
-                run(&mut v, clock);
+                v.run_to(clock, &mut Bus);
             }
             println!("600 frames {what} in {:?}", start.elapsed());
         }
