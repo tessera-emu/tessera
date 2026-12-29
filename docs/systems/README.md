@@ -78,7 +78,7 @@ meant to come.
 | `gamate` | Bit Corporation Gamate | mame |  |
 | `gameandwatch` | Nintendo Game and Watch | mame, gw |  |
 | `gamecom` | Tiger Electronics Game.com | mame |  |
-| `gamegear` | Sega Game Gear | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, smsplus, picodrive, blastem, mesen2 |  |
+| `gamegear` | Sega Game Gear | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, smsplus, picodrive, blastem, mesen2 | Phase 6, fifth: playable (2026-12-29) ([its README](mastersystem/README.md)) |
 | `gb` | Nintendo Game Boy | gambatte, sameboy, gearboy, tgbdual, DoubleCherryGB, irogb, mesen-s, mesen2, bsnes, mgba, vbam, skyemu | In progress (the Game Boy, Phases 1–5) |
 | `gba` | Nintendo Game Boy Advance | mgba, vbam, vba_next, gpsp, noods, skyemu, mesen2 | Phase 6, third: playable, with the handheld's BIOS or without ([its README](gba/README.md)) |
 | `gbc` | Nintendo Game Boy Color | gambatte, sameboy, gearboy, tgbdual, DoubleCherryGB, irogb, mesen-s, mesen2, bsnes, mgba, vbam, skyemu | Phase 4 (Game Boy Color) |
@@ -94,8 +94,8 @@ meant to come.
 | `lutro` | Lutro Game Engine | lutro |  |
 | `macintosh` | Apple Macintosh | minivmac |  |
 | `mame` | Multiple Arcade Machine Emulator | mame, mame2010, mame2003_plus, mame2003, mame2000, hbmame, fbneo, fbalpha2012, geolith, flycast, kronos, dice, supermodel |  |
-| `mark3` | Sega Mark III | genesis_plus_gx, genesis_plus_gx_wide, smsplus, gearsystem, picodrive, blastem, mesen2 |  |
-| `mastersystem` | Sega Master System | genesis_plus_gx, genesis_plus_gx_wide, smsplus, gearsystem, picodrive, blastem, mesen2 |  |
+| `mark3` | Sega Mark III | genesis_plus_gx, genesis_plus_gx_wide, smsplus, gearsystem, picodrive, blastem, mesen2 | Phase 6, fifth: with `mastersystem` |
+| `mastersystem` | Sega Master System | genesis_plus_gx, genesis_plus_gx_wide, smsplus, gearsystem, picodrive, blastem, mesen2 | Phase 6, fifth: playable (2026-12-29) ([its README](mastersystem/README.md)) |
 | `megacd` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
 | `megacdjp` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
 | `megadrive` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth: playable (2026-12-29) ([its README](megadrive/README.md)) |

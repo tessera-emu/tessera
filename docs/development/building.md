@@ -30,7 +30,7 @@ and `aarch64-linux-android`. iOS is out of scope (no JIT allowed).
 | `crates/core`         | Platform-agnostic core: `System` trait, cycle scheduler, `Bus`, save states, input, framebuffer, the `Disc` trait |
 | `crates/platform`     | Traits frontends implement: video, audio, input, storage |
 | `crates/cpu`          | CPU front ends shared across systems: SM83 (Game Boy) and MIPS R3000A (PlayStation); PPC, ARM… planned |
-| `crates/chips`        | Sound and video chips shared across systems: the SN76489 (Genesis, SG-1000) |
+| `crates/chips`        | Sound and video chips shared across systems: the SN76489 (all of Sega's so far) and the YM2413 (Master System, and the NES's VRC7) |
 | `crates/jit`          | Shared IR and recompiler: executable memory, dynasm-rs for x86-64 and ARM64; the PlayStation's MIPS so far |
 | `crates/gpu`          | The GPU device Tessera owns (`ash` + wgpu), shared with Slint and, later, raw Vulkan renderers |
 | `crates/loader`       | Opens game files (plain, `.zip`, or discs, `.chd`, `.cue`/`.bin`, `.pbp` and others, read a sector at a time), identifies the system, builds it. `--example headless` runs a game without a window; `--example discs` says what's on disc images |

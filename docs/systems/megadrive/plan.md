@@ -332,26 +332,27 @@ questions below are settled then.
 - [x] The SG-1000's [core](../sg-1000/README.md), on its own chips, in the
   loader and the app (2026-12-29)
 - [x] Its library [run through](../sg-1000/compatibility.md) (2026-12-29)
-- [ ] The loader: the other two systems, `.sms` and `.gg`, the header
-  where a game has one, and the library read
-- [ ] The Master System's video chip: its own mode as the Genesis has it,
-  the four older modes the SG-1000 uses, and the differences between the
-  chip's versions that games depend on
-- [ ] Memory and ports: Sega's bank switching, Codemasters' and the Korean
-  boards', battery RAM, the Pause button, region by a setting
-- [ ] The Game Gear: its smaller window on the picture, 4,096 colors,
-  stereo, Start, and Master System games sold on its cartridges
-- [ ] The FM unit Japanese consoles had (the YM2413), ported from
-  Nuked-OPLL (GPL-2.0-or-later) like the Genesis's chip, as a setting
-- [ ] Controllers: the pad, the Light Phaser, the paddle, the Sports Pad
-  and the 3-D glasses' two pictures
+- [x] The [Master System and Game Gear](../mastersystem/README.md), one core
+  for both (2026-12-29):
+  - The loader: `.sms` and `.gg`, and the header where a game has one
+  - The video chip, first and later, with the older modes from the SG-1000's
+  - Sega's bank switching, Codemasters' and the Korean boards', battery RAM
+    and the baseball games' serial memory
+  - The Game Gear's window, colors, stereo and Start, and Master System
+    games on its cartridges
+  - The FM chip (YM2413). Not from Nuked-OPLL, as planned: the NES core had
+    most of one for Konami's VRC7, after emu2413 (MIT), so that one was
+    finished and is shared
+  - The pad, the Light Phaser, the paddle, the Sports Pad and the 3-D
+    glasses' two pictures
+- [x] In the app, the documents, and each library
+  [run through](../mastersystem/compatibility.md) (2026-12-29)
 - [ ] A Master System cartridge in the Genesis core, as the Power Base
   Converter played it, if anything is gained by it
-- [ ] In the app, the documents, and each library swept
 
-To settle then: whether the consoles' boot ROMs are used when found (games
-start without them), which console a game with no region in its header
-starts as, and how the 3-D glasses' pictures are shown.
+Settled: the consoles' boot ROMs aren't used. A game with no region in its
+header starts as Japanese on the Master System and as from overseas on the
+Game Gear. A 3-D game shows one eye's picture, or both in turn by a setting.
 
 **Done when:** each of the three is playable in the app, with its library
 swept and its pages written.

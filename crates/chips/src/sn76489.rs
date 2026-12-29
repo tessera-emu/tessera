@@ -119,8 +119,13 @@ impl Psg {
 
     /// What the chip's one pin holds now.
     pub fn output(&self) -> i32 {
-        let tones: i32 = (0..3).filter(|&i| self.high[i]).map(|i| i32::from(VOLUMES[usize::from(self.volume[i])])).sum();
-        tones + if self.noise { i32::from(VOLUMES[usize::from(self.volume[3])]) } else { 0 }
+        self.voices().iter().sum()
+    }
+
+    /// What each voice adds to it: the Game Gear puts them left and right.
+    pub fn voices(&self) -> [i32; 4] {
+        let on = [self.high[0], self.high[1], self.high[2], self.noise];
+        std::array::from_fn(|i| if on[i] { i32::from(VOLUMES[usize::from(self.volume[i])]) } else { 0 })
     }
 
     pub fn save_state(&self, w: &mut StateWriter) {

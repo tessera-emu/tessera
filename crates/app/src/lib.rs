@@ -3016,7 +3016,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 10] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 12] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -3068,6 +3068,16 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 10] = [
         "sg-1000",
         include_bytes!("../systems/consoles/sg-1000.svg"),
         include_bytes!("../systems/controllers/sg-1000.svg"),
+    ),
+    (
+        "mastersystem",
+        include_bytes!("../systems/consoles/mastersystem.svg"),
+        include_bytes!("../systems/controllers/mastersystem.svg"),
+    ),
+    (
+        "gamegear",
+        include_bytes!("../systems/consoles/gamegear.svg"),
+        include_bytes!("../systems/controllers/gamegear.svg"),
     ),
 ];
 

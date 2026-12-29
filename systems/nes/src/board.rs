@@ -17,7 +17,6 @@ mod konami;
 mod mmc5;
 mod multi;
 mod namco163;
-mod opll;
 mod others;
 mod sunsoft;
 

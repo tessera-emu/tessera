@@ -23,6 +23,11 @@ betas before 0.1.0 are on the
   one now and then that goes wrong.
 - **SG-1000:** games for Sega's first console play, with save states and
   rewind. No BIOS is needed.
+- **Master System and Game Gear:** games from every region play, with saves,
+  save states, rewind and cheats (Game Genie and Pro Action Replay). No BIOS
+  is needed.
+- **Master System:** the FM sound of Japan's console, the Light Phaser, the
+  paddle and the Sports Pad, and 3-D games without the flicker.
 
 ### Changed
 

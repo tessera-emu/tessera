@@ -4,6 +4,7 @@
 use tessera_core::CoreSave;
 use tessera_gb::retroarch as gb;
 use tessera_gba::retroarch as gba;
+use tessera_mastersystem::retroarch as mastersystem;
 use tessera_megadrive::retroarch as megadrive;
 use tessera_psx::retroarch as psx;
 use tessera_nes::retroarch as nes;
@@ -21,6 +22,8 @@ pub enum Core {
     Gba(gba::Core),
     Snes(snes::Core),
     Megadrive(megadrive::Core),
+    /// The Genesis's cores, for the Master System and the Game Gear.
+    MasterSystem(megadrive::Core),
 }
 
 impl Core {
@@ -32,7 +35,7 @@ impl Core {
             Core::Nes(c) => c.name(),
             Core::Gba(c) => c.name(),
             Core::Snes(c) => c.name(),
-            Core::Megadrive(c) => c.name(),
+            Core::Megadrive(c) | Core::MasterSystem(c) => c.name(),
         }
     }
 
@@ -62,6 +65,7 @@ impl Core {
             Core::Gba(c) => Ok((gba::export(sav, c), Vec::new())),
             Core::Snes(c) => Ok((snes::export(c, sav), Vec::new())),
             Core::Megadrive(_) => Ok((megadrive::export(sav), Vec::new())),
+            Core::MasterSystem(_) => Ok((mastersystem::export(sav), Vec::new())),
         }
     }
 
@@ -75,6 +79,7 @@ impl Core {
             Core::Gba(_) => gba::import(&rom, save),
             Core::Snes(c) => Ok((snes::import(c, save), Vec::new())),
             Core::Megadrive(_) => Ok((megadrive::import(save), Vec::new())),
+            Core::MasterSystem(_) => Ok((mastersystem::import(save), Vec::new())),
         }
     }
 }
@@ -92,6 +97,7 @@ impl SystemKind {
             SystemKind::Megadrive => megadrive::Core::ALL.into_iter().map(Core::Megadrive).collect(),
             // No game of its keeps anything.
             SystemKind::Sg1000 => Vec::new(),
+            SystemKind::MasterSystem | SystemKind::GameGear => [megadrive::Core::GenesisPlusGx, megadrive::Core::PicoDrive].map(Core::MasterSystem).to_vec(),
         }
     }
 
@@ -111,6 +117,7 @@ impl SystemKind {
             SystemKind::Snes => Vec::new(),
             SystemKind::Megadrive => Vec::new(),
             SystemKind::Sg1000 => Vec::new(),
+            SystemKind::MasterSystem | SystemKind::GameGear => Vec::new(),
         }
     }
 }

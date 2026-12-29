@@ -128,12 +128,14 @@ export global Theme {
         name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA"
             : name == "PlayStation" ? "PS1" : name == "NES" ? "NES" : name == "Famicom Disk System" ? "FDS"
             : name == "Super Nintendo" ? "SNES" : name == "Satellaview" ? "BS-X"
-            : name == "Genesis / Mega Drive" ? "GEN" : name == "SG-1000" ? "SG" : name
+            : name == "Genesis / Mega Drive" ? "GEN" : name == "SG-1000" ? "SG"
+            : name == "Master System" ? "SMS" : name == "Game Gear" ? "GG" : name
     }
     public pure function system-maker(name: string) -> string {
         name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES"
             || name == "Famicom Disk System" || name == "Super Nintendo" || name == "Satellaview" ? "Nintendo"
-            : name == "PlayStation" ? "Sony" : name == "Genesis / Mega Drive" || name == "SG-1000" ? "Sega" : ""
+            : name == "PlayStation" ? "Sony" : name == "Genesis / Mega Drive" || name == "SG-1000"
+                || name == "Master System" || name == "Game Gear" ? "Sega" : ""
     }
 
     // One icon per system, in the order of SYSTEMS in library.rs: Tessera
@@ -153,6 +155,8 @@ export global Theme {
             : system == "BS-X" || system == "Satellaview" ? system-icons[7]
             : system == "GEN" || system == "Genesis / Mega Drive" ? system-icons[8]
             : system == "SG" || system == "SG-1000" ? system-icons[9]
+            : system == "SMS" || system == "Master System" ? system-icons[10]
+            : system == "GG" || system == "Game Gear" ? system-icons[11]
             : @image-url("")
     }
 
@@ -167,7 +171,7 @@ export global Theme {
     public pure function system-hue(code: string) -> float {
         code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0 : code == "FDS" ? 45
             : code == "SNES" ? 275 : code == "BS-X" ? 300 : code == "N64" ? 140 : code == "SMS" ? 210
-            : code == "GEN" ? 225 : code == "SG" ? 170 : code == "SAT" ? 190 : code == "DC" ? 25
+            : code == "GEN" ? 225 : code == "SG" ? 170 : code == "GG" ? 75 : code == "SAT" ? 190 : code == "DC" ? 25
             : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
     }
 }

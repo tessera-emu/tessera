@@ -5688,12 +5688,23 @@ dependencies = [
  "tessera-gb",
  "tessera-gba",
  "tessera-gpu",
+ "tessera-mastersystem",
  "tessera-megadrive",
  "tessera-nes",
  "tessera-psx",
  "tessera-sg1000",
  "tessera-snes",
  "zip",
+]
+
+[[package]]
+name = "tessera-mastersystem"
+version = "0.1.0"
+dependencies = [
+ "tessera-chips",
+ "tessera-core",
+ "tessera-cpu",
+ "tessera-sg1000",
 ]
 
 [[package]]
@@ -5709,6 +5720,7 @@ dependencies = [
 name = "tessera-nes"
 version = "0.1.0"
 dependencies = [
+ "tessera-chips",
  "tessera-core",
  "tessera-cpu",
 ]

@@ -21,7 +21,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use tessera_core::hash::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, MEGA_DRIVE, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -40,6 +40,8 @@ pub enum SystemKind {
     /// The Genesis and Mega Drive.
     Megadrive,
     Sg1000,
+    MasterSystem,
+    GameGear,
 }
 
 impl SystemKind {
@@ -73,10 +75,13 @@ impl SystemKind {
             SystemKind::Snes => false,
             SystemKind::Megadrive => false,
             SystemKind::Sg1000 => false,
+            SystemKind::MasterSystem => false,
+            // ponytail: no Gear-to-Gear cable; add when linked games are wanted.
+            SystemKind::GameGear => false,
         }
     }
 
-    pub const ALL: [SystemKind; 7] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::Sg1000];
+    pub const ALL: [SystemKind; 9] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -88,6 +93,8 @@ impl SystemKind {
             SystemKind::Snes => tessera_snes::INFO,
             SystemKind::Megadrive => tessera_megadrive::INFO,
             SystemKind::Sg1000 => tessera_sg1000::INFO,
+            SystemKind::MasterSystem => tessera_mastersystem::INFO,
+            SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_INFO,
         }
     }
 
@@ -111,6 +118,8 @@ impl SystemKind {
             SystemKind::Snes => "Super Nintendo",
             SystemKind::Megadrive => "Genesis / Mega Drive",
             SystemKind::Sg1000 => "SG-1000",
+            SystemKind::MasterSystem => "Master System",
+            SystemKind::GameGear => "Game Gear",
         }
     }
 
@@ -125,6 +134,8 @@ impl SystemKind {
             SystemKind::Megadrive => tessera_megadrive::BIOS,
             // It had none.
             SystemKind::Sg1000 => &[],
+            // Games start as theirs would have left them.
+            SystemKind::MasterSystem | SystemKind::GameGear => &[],
         }
     }
 
@@ -138,6 +149,8 @@ impl SystemKind {
             SystemKind::Snes => tessera_snes::SETTINGS,
             SystemKind::Megadrive => tessera_megadrive::SETTINGS,
             SystemKind::Sg1000 => tessera_sg1000::SETTINGS,
+            SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
+            SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
         }
     }
 
@@ -159,6 +172,8 @@ impl SystemKind {
             // too, which says nothing: [`SystemKind::of`].
             SystemKind::Megadrive => &["md", "gen", "smd"],
             SystemKind::Sg1000 => &["sg"],
+            SystemKind::MasterSystem => &["sms"],
+            SystemKind::GameGear => &["gg"],
         }
     }
 
@@ -477,6 +492,10 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         }
         // Its games say nothing of themselves.
         SystemKind::Sg1000 => (&SG_1000, None, String::new()),
+        SystemKind::MasterSystem | SystemKind::GameGear => {
+            hashed = tessera_mastersystem::Console::game(&file.data);
+            (if kind == SystemKind::GameGear { &GAME_GEAR } else { &MASTER_SYSTEM }, None, String::new())
+        }
     };
     Ok(Identity {
         kind,
@@ -607,7 +626,7 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::Sg1000)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::Sg1000 | SystemKind::MasterSystem | SystemKind::GameGear)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -677,6 +696,11 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         }
         SystemKind::Sg1000 => {
             let console = tessera_sg1000::Sg1000::new(&file.data, crc32(&file.data)).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            (Box::new(console), String::new())
+        }
+        SystemKind::MasterSystem | SystemKind::GameGear => {
+            let crc32 = crc32(tessera_mastersystem::Console::game(&file.data));
+            let console = tessera_mastersystem::Console::new(&file.data, crc32, kind == SystemKind::GameGear).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())
         }
         SystemKind::Nes => {
@@ -917,6 +941,32 @@ mod tests {
         assert_eq!((loaded.kind, loaded.title.as_str()), (SystemKind::Sg1000, "Test Game"));
         loaded.system.run_frame(&tessera_core::InputState::default());
         assert_eq!((loaded.system.framebuffer().width, loaded.system.framebuffer().height), (256, 192));
+    }
+
+    #[test]
+    fn master_system_and_game_gear_games_are_known_and_start() {
+        // JR to itself.
+        let mut rom = vec![0u8; 0x8000];
+        rom[..2].copy_from_slice(&[0x18, 0xFE]);
+        for (ext, kind, system, size) in [
+            ("sms", SystemKind::MasterSystem, &MASTER_SYSTEM, (256, 192)),
+            ("gg", SystemKind::GameGear, &GAME_GEAR, (160, 144)),
+        ] {
+            let name = format!("Test Game (USA).{ext}");
+            let id = identify(&name, rom.clone()).unwrap();
+            assert_eq!((id.kind, id.system, id.crc32), (kind, system, Some(crc32fast::hash(&rom))));
+            // The same with what a copier put before it.
+            let copied = [vec![0; 0x200], rom.clone()].concat();
+            assert_eq!(identify(&name, copied.clone()).unwrap().crc32, id.crc32);
+            let mut loaded = load(&name, copied).unwrap();
+            assert_eq!((loaded.kind, loaded.title.as_str(), loaded.system.info().id), (kind, "Test Game", system.id));
+            loaded.system.run_frame(&tessera_core::InputState::default());
+            assert_eq!((loaded.system.framebuffer().width, loaded.system.framebuffer().height), size);
+        }
+        for folder in ["mastersystem", "Sega - Master System - Mark III", "Mark III"] {
+            assert_eq!(GameSystem::by_folder(folder), Some(&MASTER_SYSTEM));
+        }
+        assert_eq!(GameSystem::by_folder("Sega - Game Gear"), Some(&GAME_GEAR));
     }
 
     #[test]

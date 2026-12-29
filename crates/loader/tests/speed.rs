@@ -28,8 +28,9 @@ use tessera_loader::{SystemKind, load};
 /// desktop, 2026-12-25). The Genesis measured 2.4 (every line drawn and
 /// both sound chips run while the processor spins, the same build, an
 /// M-series Mac, 2026-12-29). The SG-1000 measured 0.85 (the same, with its
-/// one sound chip, 2026-12-29).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::Sg1000, 1.8)];
+/// one sound chip, 2026-12-29). The Master System measured 2.1 with its FM
+/// chip and the Game Gear 1.5 (the same, 2026-12-29).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::Sg1000, 1.8), (SystemKind::MasterSystem, 4.2), (SystemKind::GameGear, 3.0)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -98,6 +99,15 @@ fn game(kind: SystemKind) -> Box<dyn System> {
             // LD A,$C0; OUT ($BF),A; LD A,$81; OUT ($BF),A; JR to itself
             rom[..10].copy_from_slice(&[0x3E, 0xC0, 0xD3, 0xBF, 0x3E, 0x81, 0xD3, 0xBF, 0x18, 0xFE]);
             load("speed.sg", rom).unwrap().system
+        }
+        SystemKind::MasterSystem | SystemKind::GameGear => {
+            // The same in its own mode, with sprites. No header, so the
+            // Master System is Japan's, with the FM chip.
+            let mut rom = vec![0u8; 0x8000];
+            // LD HL,$0020; LD BC,$04BF; OTIR; JR to itself
+            rom[..10].copy_from_slice(&[0x21, 0x20, 0x00, 0x01, 0xBF, 0x04, 0xED, 0xB3, 0x18, 0xFE]);
+            rom[0x20..0x24].copy_from_slice(&[0x04, 0x80, 0xC0, 0x81]);
+            load(if kind == SystemKind::GameGear { "speed.gg" } else { "speed.sms" }, rom).unwrap().system
         }
         SystemKind::GameBoy => {
             // The benchmark's: a loop that moves the background all through

@@ -1,10 +1,10 @@
 //! Konami's VRC chips from VRC2 on. Behavior checked against Mesen's
 //! (GPL-3.0, github.com/SourMesen/Mesen2).
 
+use tessera_chips::opll::{Kind, Opll};
 use tessera_core::StateError;
 
 use super::chip::{Chip, Io, PULSE};
-use super::opll::Opll;
 use super::{Banks, VRAM, arrangement, last_8k, last_16k};
 use crate::cartridge::Header;
 
@@ -405,7 +405,11 @@ impl Vrc6Voice {
             return None;
         }
         let (step, duty) = (self.step as u32 & 15, self.control as u32 >> 4 & 7);
-        Some(if step <= duty { duty + 1 - step } else { 16 - step })
+        Some(if step <= duty {
+            duty + 1 - step
+        } else {
+            16 - step
+        })
     }
 
     /// The accumulator is added to on every other step and cleared on the
@@ -620,7 +624,7 @@ impl Vrc7 {
             chr: [0; 8],
             control: 0,
             irq: VrcIrq::default(),
-            fm: Opll::new(),
+            fm: Opll::new(Kind::Vrc7),
         }
     }
 }
@@ -653,7 +657,7 @@ impl Chip for Vrc7 {
             (0xE, 0) => {
                 self.control = v;
                 if v & 0x40 != 0 {
-                    self.fm = Opll::new();
+                    self.fm = Opll::new(Kind::Vrc7);
                 }
             }
             (0xE, _) => self.irq.reload = v,
@@ -703,10 +707,40 @@ impl Chip for Vrc7 {
         io.bytes(&mut self.chr)?;
         io.u8s([&mut self.control])?;
         self.irq.sync(io)?;
-        self.fm.sync(io)
+        match io {
+            Io::Save(w) => self.fm.save_state(w),
+            Io::Load(r) => self.fm.load_state(r)?,
+        }
+        Ok(())
     }
 
     fn boxed(&self) -> Box<dyn Chip> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn as_loud_against_a_pulse_as_measured() {
+        // The nearest it has to a square wave, at full volume.
+        let mut fm = Opll::new(Kind::Vrc7);
+        let patch = [0x22, 0x21, 0x20, 0x07, 0xF0, 0xF0, 0x0F, 0x0F];
+        let regs = (0..)
+            .zip(patch)
+            .chain([(0x30, 0), (0x10, 0x22), (0x20, 0x19)]);
+        for (reg, v) in regs {
+            fm.select(reg);
+            fm.write(v);
+        }
+        let mut power = 0.0;
+        for _ in 0..49_716 {
+            (0..36).for_each(|_| fm.clock());
+            power += fm.level() * fm.level();
+        }
+        let db = 20.0 * ((power / 49_716.0).sqrt() / (PULSE / 2.0)).log10();
+        assert!((db - 11.3).abs() < 0.3, "{db} dB");
     }
 }
