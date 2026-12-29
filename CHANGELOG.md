@@ -31,9 +31,8 @@ betas before 0.1.0 are on the
 
 ### Changed
 
-- **Super Nintendo:** in a mouse game, your computer's mouse belongs to the
-  game until you pause, so there's one pointer and it can't leave the
-  window.
+- **Android:** most games take between a tenth and a quarter less of the
+  processor, which helps slower devices the most.
 
 ## [0.4.0] - 2026-12-28
 

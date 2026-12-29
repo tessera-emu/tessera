@@ -60,6 +60,22 @@ lib=libtessera_android.so
 profile=$([ $release = 1 ] && echo release || echo debug)
 out=$repo/target/android-app
 
+# A release build is arranged around the code games run most, as recorded by
+# tools/record-android-profile.sh (docs/development/performance.md). The
+# recording only fits the Rust it was made with.
+if [ $release = 1 ]; then
+    rust=$(rustc --version | cut -d' ' -f2)
+    recorded=$here/pgo/$rust.profdata
+    if [ -f "$recorded" ]; then
+        mkdir -p "$repo/target"
+        rustc -O "$here/pgo/rustc-wrapper.rs" -o "$repo/target/rustc-wrapper"
+        export RUSTC_WRAPPER=$repo/target/rustc-wrapper
+        export CARGO_ENCODED_RUSTFLAGS="-Cprofile-use=$recorded"
+    else
+        echo "== no recorded profile for Rust $rust: the games will run slower"
+    fi
+fi
+
 echo "== cargo ndk ($profile)"
 (cd "$repo" && cargo ndk -t arm64-v8a --platform 29 build -p tessera-android $([ $release = 1 ] && echo --release))
 

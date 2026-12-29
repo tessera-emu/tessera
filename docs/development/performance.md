@@ -77,6 +77,60 @@ The columns:
   numbers aren't comparable across systems: Windows counts the graphics
   driver's memory in the process.
 
+## The recorded profile (Android)
+
+An Android release build is arranged around the code games run most:
+rustc is given counts from real games (profile-guided optimization) and
+lays out, inlines and orders branches to suit. Nothing the games do
+changes. The counts are `frontends/android/pgo/<rustc version>.profdata`,
+which `build-apk.sh --release` and `build-apk.ps1 -Release` use by
+themselves.
+
+To record them again, with a device connected and games on it:
+
+```
+tools/record-android-profile.sh /storage/<card>/ROMs
+```
+
+It takes about two minutes, and the script lists the games it plays. Do it
+before a release if a core was added or much of one rewritten, and commit
+the file. Until then changed functions are compiled as usual, without the
+gain.
+
+- **The counts fit one version of Rust.** The release workflow installs the
+  one the file is named after, so Android keeps that Rust until the next
+  recording. A build with another says there's no profile and goes on
+  without it.
+- **Functions are found by symbol name,** and cargo puts Tessera's version
+  and the building machine into those names. `rustc-wrapper.rs` beside the
+  file takes them out again, so one recording works for every version and
+  on every machine.
+- **Code none of the games reached** is compiled as usual, not as code that
+  never runs: a game with a rare chip mustn't get slower for it.
+
+What it's worth, on a Retroid Pocket 5, 2026-12-29: milliseconds a frame
+without a window, both builds at once, on the processor's fast and slow
+cores. The pictures and sound compared were the same. All but
+*Virtua Racing* are games it wasn't recorded on.
+
+| Game | Fast cores | | Slow cores | |
+|---|--:|--:|--:|--:|
+| *Link's Awakening DX* | 0.79 → 0.71 | −10% | 5.3 → 4.4 | −17% |
+| *Kirby's Adventure* | 1.18 → 0.89 | −25% | 4.8 → 3.6 | −25% |
+| *Space Harrier* | 0.80 → 0.64 | −20% | 2.7 → 2.1 | −23% |
+| *Shining Force: Sword of Hajya* | 0.62 → 0.51 | −18% | 2.4 → 2.0 | −18% |
+| *Contra: Hard Corps* | 2.06 → 1.70 | −17% | 10.2 → 8.6 | −16% |
+| *Virtua Racing* | 3.94 → 3.45 | −12% | 13.4 → 10.6 | −21% |
+| *Metroid Fusion* | 2.61 → 2.38 | −9% | 11.9 → 11.3 | −5% |
+| *Mario Kart: Super Circuit* | 3.41 → 3.22 | −6% | 12.9 → 12.0 | −7% |
+| *Chrono Trigger* | 4.38 → 3.47 | −21% | 13.2 → 10.3 | −22% |
+| *Super Mario RPG* | 5.07 → 3.75 | −26% | 15.5 → 11.5 | −26% |
+| *Rayman* | 1.02 → 0.98 | −4% | 22.1 → 17.7 | −20% |
+| *Castlevania: Symphony of the Night* | 3.23 → 2.88 | −11% | 21.4 → 18.1 | −16% |
+The app's own benchmark gains less, 4.71 to 4.41 ms (Game, p50): its
+made-up Game Boy game does one unusual thing over and over, and that time
+has the shader pass in it.
+
 ## Checks in CI
 
 Two tests fail when something gets much slower, on every pull request:
