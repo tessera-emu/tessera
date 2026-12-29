@@ -6,7 +6,7 @@ use tessera_cpu::m68k;
 use crate::bus::Bus;
 use crate::header::{Header, plain};
 use crate::io::Device;
-use crate::{FRAME_RATE_PAL, INFO};
+use crate::{AUDIO_RATE_PAL, FRAME_RATE_PAL, INFO};
 
 /// Which console a game is played on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -92,7 +92,7 @@ impl Genesis {
 
 impl System for Genesis {
     fn info(&self) -> SystemInfo {
-        if self.region == Region::Europe { SystemInfo { frame_rate: FRAME_RATE_PAL, ..INFO } } else { INFO }
+        if self.region == Region::Europe { SystemInfo { frame_rate: FRAME_RATE_PAL, audio_sample_rate: AUDIO_RATE_PAL, ..INFO } } else { INFO }
     }
 
     fn run_frame(&mut self, input: &InputState) {
@@ -140,5 +140,33 @@ impl System for Genesis {
     fn reset(&mut self) {
         self.bus.reset();
         self.cpu.reset(&mut self.bus);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sound_comes_at_the_rate_it_says() {
+        // A stack, a start, and a branch to itself.
+        let mut rom = vec![0; 0x400];
+        rom[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 2, 0]);
+        rom[0x200..0x202].copy_from_slice(&[0x60, 0xFE]);
+        for region in [Region::Americas, Region::Europe] {
+            let mut console = Genesis::new(&rom, region).unwrap();
+            let mut sound = Vec::new();
+            // The first frame after power-on is a short one.
+            console.run_frame(&InputState::default());
+            console.drain_audio(&mut sound);
+            sound.clear();
+            for _ in 0..100 {
+                console.run_frame(&InputState::default());
+            }
+            console.drain_audio(&mut sound);
+            let info = console.info();
+            let rate = sound.len() as f64 / 2.0 / 100.0 * info.frame_rate;
+            assert!((rate / f64::from(info.audio_sample_rate) - 1.0).abs() < 0.001, "{region:?}: {rate}");
+        }
     }
 }

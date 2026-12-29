@@ -2658,7 +2658,7 @@ impl Vdp {
         self.fifo_write = r.u8()? & 3;
         let fifo_read = r.u8()? as i8;
         self.fifo_read = if fifo_read < 0 { -1 } else { fifo_read & 3 };
-        self.cd = r.u8()? & 0x3F;
+        self.cd = r.u8()?;
         self.hslot = r.u8()?;
         self.state = r.u8()?.min(ACTIVE);
         self.hint_counter = r.u8()?;
@@ -3641,6 +3641,18 @@ mod tests {
                 assert_eq!(ends[2] - ends[1], 3420 * lines);
             }
         }
+    }
+
+    #[test]
+    fn a_state_keeps_the_bits_a_command_leaves_past_its_six() {
+        let mut v = chip(true, false, false);
+        v.write_control(0x4000);
+        v.write_control(0x0100);
+        assert_ne!(v.cd & 0xC0, 0);
+        let state = state_of(&v);
+        let mut w = Vdp::new(false);
+        w.load_state(&mut StateReader::new(&state)).unwrap();
+        assert!(state_of(&w) == state);
     }
 
     #[test]

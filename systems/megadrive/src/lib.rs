@@ -34,6 +34,12 @@ pub const FRAME_RATE: f64 = MASTER_CLOCK / (CLOCKS_PER_LINE * 262.0);
 /// Pictures a second at 50 Hz: 313 lines.
 pub const FRAME_RATE_PAL: f64 = MASTER_CLOCK_PAL / (CLOCKS_PER_LINE * 313.0);
 
+/// The FM chip's own rate, which the sound leaves at: its clock (the
+/// master clock over 7) over 144.
+const AUDIO_RATE: u32 = 53_267;
+/// The same in a 50 Hz console, whose clock is a little slower.
+const AUDIO_RATE_PAL: u32 = 52_781;
+
 /// The six-button pad, placed as its buttons sit under a hand on a pad
 /// with four in a diamond and two on its shoulders: A, B and C are the
 /// row the thumb rests on, and X, Y and Z the row above.
@@ -56,9 +62,7 @@ pub const INFO: SystemInfo = SystemInfo {
     id: "megadrive",
     name: "Genesis / Mega Drive",
     frame_rate: FRAME_RATE,
-    // The FM chip's own rate at 60 Hz: its clock (the master clock over 7)
-    // over 144.
-    audio_sample_rate: 53_267,
+    audio_sample_rate: AUDIO_RATE,
     // 320 pixels across a 4:3 screen 224 lines high.
     pixel_aspect: 14.0 / 15.0,
     buttons: BUTTONS,
@@ -93,10 +97,8 @@ mod tests {
             "{FRAME_RATE_PAL}"
         );
         // The FM chip's rate is the master clock over 7 and over 144.
-        assert_eq!(
-            (MASTER_CLOCK / 7.0 / 144.0).round() as u32,
-            INFO.audio_sample_rate
-        );
+        assert_eq!((MASTER_CLOCK / 7.0 / 144.0).round() as u32, AUDIO_RATE);
+        assert_eq!((MASTER_CLOCK_PAL / 7.0 / 144.0).round() as u32, AUDIO_RATE_PAL);
     }
 
     #[test]
