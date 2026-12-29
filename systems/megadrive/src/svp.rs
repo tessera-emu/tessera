@@ -12,6 +12,11 @@ use tessera_core::{StateError, StateReader, StateWriter};
 /// Master clocks for one of its instructions. How long each takes isn't
 /// known; the game wants 10 to 12 million a second and doesn't mind more.
 const STEP: u64 = 4;
+/// And more for each word of the program that comes from the game's ROM,
+/// which answers in about 150 ns; the chip's own memory keeps up with it.
+/// The game counts on this: it sends commands as two words, and the chip,
+/// waiting in ROM, must not get to the first before the second is there.
+const ROM_WAIT: u64 = 4;
 
 // The registers an instruction can name.
 const X: usize = 1;
@@ -168,6 +173,9 @@ impl Svp {
 
     fn fetch(&mut self, rom: &[u8]) -> u16 {
         let word = self.program(rom, self.pc);
+        if self.pc as usize >= self.iram.len() {
+            self.clock += ROM_WAIT;
+        }
         self.pc = self.pc.wrapping_add(1);
         word
     }
@@ -236,10 +244,7 @@ impl Svp {
                 let addr = self.pmc.addr;
                 if self.full { addr << 4 | addr >> 4 & 0xF } else { addr }
             }
-            AL => {
-                (self.half, self.full) = (false, false);
-                self.a as u16
-            }
+            AL => self.a as u16,
             _ => self.regs[reg],
         }
     }
@@ -267,10 +272,7 @@ impl Svp {
                 self.full = self.half;
                 self.half = !self.half;
             }
-            AL => {
-                (self.half, self.full) = (false, false);
-                self.a = self.a & 0xFFFF_0000 | u32::from(value);
-            }
+            AL => self.a = self.a & 0xFFFF_0000 | u32::from(value),
             _ => self.regs[reg] = value,
         }
     }
@@ -360,6 +362,9 @@ impl Svp {
         match op >> 9 {
             0x00 => match (to, low) {
                 (0, 0) => {}
+                // A read of this to nowhere is how the game drops an address
+                // half given.
+                (0, AL) => (self.half, self.full) = (false, false),
                 (A, P) => self.a = self.product(),
                 _ => {
                     let value = self.get(rom, low);
@@ -375,6 +380,7 @@ impl Svp {
                 let at = self.place(bank, op);
                 self.ram[bank][at] = value;
             }
+            0x03 => self.put(rom, A, self.ram[bank][op as usize & 0xFF]),
             0x04 => {
                 let value = self.fetch(rom);
                 self.put(rom, to, value);
@@ -507,7 +513,9 @@ mod tests {
             rom[0x800 + i * 2..0x802 + i * 2].copy_from_slice(&w.to_be_bytes());
         }
         let mut svp = Svp::new();
-        svp.run_to(steps as u64 * STEP, &rom);
+        for _ in 0..steps {
+            svp.step(&rom);
+        }
         svp
     }
 
@@ -519,6 +527,13 @@ mod tests {
         assert_eq!(svp.a as i32, -24);
         assert_eq!(svp.regs[ST] & (ST_N | ST_Z), ST_N);
         assert_eq!(svp.pc, 0x40A);
+    }
+
+    #[test]
+    fn it_keeps_a_in_its_memory() {
+        // A = 0x1234; (0x1C1) = A; A = 0; A = (0x1C1).
+        let svp = run(&[0x0830, 0x1234, 0x0FC1, 0x0830, 0, 0x07C1], 4);
+        assert_eq!((svp.ram[1][0xC1], svp.a), (0x1234, 0x1234_0000));
     }
 
     #[test]
@@ -551,6 +566,37 @@ mod tests {
         svp.writes[4] = Pointer { addr: 0x11, mode: 0x4018 };
         svp.put(&[0; 2], PM4, 1);
         assert_eq!(svp.writes[4].addr, 0x30);
+    }
+
+    #[test]
+    fn a_command_of_two_words_arrives_whole() {
+        // The game's wait: A = PM0; A &= 2; back if none; A &= 0; X = XST;
+        // then round for ever.
+        let words = [0x0038, 0xB802, 0x4D50, 0x0400, 0xB800, 0x001B, 0x4C00, 0x0406];
+        let mut rom = vec![0; 0x2000];
+        for (i, w) in words.iter().enumerate() {
+            rom[0x800 + i * 2..0x802 + i * 2].copy_from_slice(&u16::to_be_bytes(*w));
+        }
+        for start in 1000..1100 {
+            let mut svp = Svp::new();
+            svp.run_to(start, &rom);
+            svp.write_register(0xA1_5000, 0);
+            // The 68000's next word is four of its clocks later.
+            svp.run_to(start + 28, &rom);
+            svp.write_register(0xA1_5002, 0x4F48);
+            svp.run_to(start + 1000, &rom);
+            assert_eq!(svp.regs[X], 0x4F48, "sent at {start}");
+        }
+    }
+
+    #[test]
+    fn a_half_given_address_can_be_dropped() {
+        // PMC's address; a read of AL to nowhere; then PMC's address again
+        // and its mode. A read of AL into X in between drops nothing.
+        for (word, addr, mode) in [(0x000F, 0x22, 0x33), (0x001F, 0x33, 0x22)] {
+            let svp = run(&[0x08E0, 0x11, word, 0x08E0, 0x22, 0x08E0, 0x33], 4);
+            assert_eq!((svp.pmc.addr, svp.pmc.mode), (addr, mode));
+        }
     }
 
     #[test]

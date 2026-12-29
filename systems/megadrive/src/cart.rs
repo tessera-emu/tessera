@@ -14,7 +14,7 @@
 use tessera_core::{StateError, StateReader, StateWriter};
 
 use crate::header::{Header, Ram, Width};
-use crate::boards::{Eeprom, answers_of, eeprom_of, is_j_cart, ram_of};
+use crate::boards::{Eeprom, answers_in_quarters, answers_of, eeprom_of, is_j_cart, is_play_tv, ram_of};
 use crate::i2c::I2c;
 use crate::io::Pad;
 use crate::svp::Svp;
@@ -138,6 +138,8 @@ pub struct Cart {
     /// Words an unlicensed cartridge answers with past the ROM's space:
     /// where, what, and whether it keeps what is written.
     answers: Vec<(u32, u16, bool)>,
+    quarters: bool,
+    play_tv: bool,
 }
 
 impl Cart {
@@ -163,6 +165,8 @@ impl Cart {
         // Where the list says the memory is, it always is.
         let shared = listed.is_none() && sram.as_ref().is_some_and(|s| (s.start as usize) < size);
         let mut filled = rom.to_vec();
+        // Half a word at the end: one hack's own checksum wants it whole.
+        filled.resize(size.next_multiple_of(2), 0);
         filled.resize(size.next_power_of_two().max(2), 0xFF);
         let mut cart = Cart {
             rom: filled,
@@ -181,6 +185,8 @@ impl Cart {
             svp,
             pads,
             select: true,
+            quarters: answers_in_quarters(&sha1),
+            play_tv: is_play_tv(&sha1),
             answers: answers_of(&sha1).iter().map(|&(at, word)| (at, word.unwrap_or(0), word.is_none())).collect(),
         };
         cart.power();
@@ -243,7 +249,7 @@ impl Cart {
 
     #[inline]
     fn at(&self, addr: u32) -> usize {
-        (self.banks[(addr >> 19 & 7) as usize] | addr & (BANK as u32 - 1)) as usize & (self.rom.len() - 1)
+        (self.banks[(addr >> 19 & 7) as usize] + (addr & (BANK as u32 - 1))) as usize & (self.rom.len() - 1)
     }
 
     #[inline]
@@ -331,8 +337,23 @@ impl Cart {
         }
     }
 
+    /// A read of the same registers, which is what moves the ROM of the
+    /// Play TV consoles.
+    pub fn read_register(&mut self, addr: u32) -> Option<u16> {
+        if self.play_tv && addr & 0xFF80 == 0x3000 {
+            for (i, bank) in self.banks.iter_mut().enumerate() {
+                *bank = (i * BANK) as u32 + ((addr & 0x7E) << 15);
+            }
+            return Some(0);
+        }
+        self.answer(addr)
+    }
+
     /// What the cartridge says past the ROM's space, if anything.
     pub fn answer(&self, addr: u32) -> Option<u16> {
+        if self.quarters && addr >> 20 == 4 {
+            return Some([0x5500, 0x0F00, 0xAA00, 0xF000][addr as usize >> 18 & 3]);
+        }
         self.answers.iter().find(|a| a.0 == addr & !1).map(|a| a.1)
     }
 
@@ -462,7 +483,7 @@ impl Cart {
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         for bank in &mut self.banks {
-            *bank = r.u32()? & !(BANK as u32 - 1);
+            *bank = r.u32()? & 0x0FFF_0000;
         }
         self.ram_on = r.bool()?;
         self.ram_locked = r.bool()?;
@@ -526,6 +547,23 @@ mod tests {
         let mut small = Cart::new(&rom(1 << 20, b""));
         small.write_register(0xA1_30F3, 0);
         assert_eq!(small.word(0x08_0000), 1);
+    }
+
+    #[test]
+    fn a_play_tv_moves_its_rom_by_a_read() {
+        let mut cart = Cart::new(&rom(4 << 20, b""));
+        assert_eq!(cart.read_register(0xA1_3010), None);
+        cart.play_tv = true;
+        assert_eq!(cart.read_register(0xA1_3010), Some(0));
+        assert_eq!((cart.word(0), cart.word(0x38_0000)), (1, 0));
+        // And a state keeps where, though not on 512 KB.
+        cart.read_register(0xA1_3002);
+        let mut w = StateWriter::new();
+        cart.save_state(&mut w);
+        let kept = cart.banks;
+        cart.power();
+        cart.load_state(&mut StateReader::new(&w.into_bytes())).unwrap();
+        assert_eq!((cart.banks, cart.banks[1]), (kept, 0x9_0000));
     }
 
     #[test]

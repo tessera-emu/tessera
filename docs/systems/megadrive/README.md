@@ -1,13 +1,13 @@
 # Genesis and Mega Drive
 
 The Sega Genesis, the Mega Drive outside North America, Phase 6's fourth
-system with the Super Nintendo. Games start, play and save. The library
-hasn't been swept yet. It follows [the plan](plan.md); what a player needs
+system with the Super Nintendo. Games start, play and save, and a library
+of 1,177 files [has been run](compatibility.md). It follows [the plan](plan.md); what a player needs
 is in [the guide](../../guide/genesis.md).
 
 | | |
 |---|---|
-| **Status** | In progress (2026-12-29): the console, its cartridges and its controllers are written. What was added last (saves, the chips in cartridges, the adapters, the mouse and the guns) is checked by unit tests and not yet by games |
+| **Status** | Playable (2026-12-29): the console, its cartridges and its controllers are written, and each has been tried with its games, without the app. Few have been played in it |
 | **Code** | `systems/megadrive`; the processors are `crates/cpu/src/m68k.rs` and `z80.rs` |
 | **Machines** | Genesis and Mega Drive, 60 Hz and 50 Hz |
 | **Games** | `.md`, `.gen`, `.smd` and `.bin` in the ES-DE folder `genesis`, `megadrive` or `megadrivejp`; in a `.zip` or `.7z` or not |
@@ -38,8 +38,9 @@ is in [the guide](../../guide/genesis.md).
 - [Saves](saves.md), on a battery or in a serial memory, with a list of
   the games whose header leaves the memory out.
 - Cartridges over 4 MB; *Virtua Racing*'s processor; *Sonic & Knuckles*
-  with a game on top; Codemasters' cartridges with two more ports; and
-  ten unlicensed ones that check for a chip of their own.
+  with a game on top; Codemasters' cartridges with two more ports;
+  fourteen unlicensed ones that check for a chip of their own; and two
+  Play TV consoles' ROMs.
 - Both pads, Sega's tap, Electronic Arts' 4 Way Play, the mouse, the
   Menacer and the Justifier.
 - Game Genie and Pro Action Replay codes, and work RAM for the app's own
@@ -47,17 +48,20 @@ is in [the guide](../../guide/genesis.md).
 
 ## Known gaps
 
-- No game has been played to a save, and none of the cartridge chips or
-  the controllers beyond the pads has been tried with its game.
+- The games were run without the app, for under a minute each; nobody has
+  played one through.
+- Seven serial-memory games read their memory and haven't been seen
+  writing it ([the list](compatibility.md#saves)).
 - Both Overdrive demos play from start to finish, but their pictures
   haven't been set beside a console's.
 - The first picture after loading a state in an interlaced game lacks
   its other half until the next frame.
-- Nothing has been measured on a handheld, and nobody has set the sound
-  beside a console's.
-- A light gun's aim has no correction for the game: it relies on the
-  game's own calibration.
-- *Super Skidmarks*' J-Cart, and other unlicensed boards.
+- Nobody has set the sound beside a console's.
+- A light gun's delay is set to what its games take off, not measured from
+  a gun. *Lethal Enforcers* hits about 20 dots left of the aim before its
+  own calibration.
+- *Super Skidmarks*' two extra ports, and unlicensed boards the library
+  didn't have.
 - The Master System's games, and the video chip's mode for them.
 - A 32X game in a Genesis folder isn't taken for a Genesis one, and
   isn't shown.

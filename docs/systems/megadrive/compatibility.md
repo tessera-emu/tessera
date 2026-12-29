@@ -1,0 +1,108 @@
+# Genesis / Mega Drive compatibility
+
+Games checked against the Genesis core, on 2026-12-29: the 1,177 files of
+one library, each started without the app, and the ones that went wrong
+looked into one at a time. No game has been played through, and few in the
+app.
+
+**How they were checked.** Each file ran for 1,500 frames (25 seconds)
+without the app, with Start, A and B pressed in turn, then 300 more twice
+over from a save state (`crates/loader/examples/snes_sweep.rs`).
+
+| | Files |
+|---|---|
+| In the library | 1,177 |
+| 32X games, which this core isn't for | 34 |
+| Turned away otherwise: an empty file, and a copy whose header is garbage | 2 |
+| Ran | 1,141 |
+| Stopped with an error | 0 |
+| Save state played on to a different picture, sound or memory | 0 |
+| Ended on a still picture of one or two colors | 54 |
+
+## The 54
+
+Most are nothing wrong. What's left is the files' own doing:
+
+| | Files | |
+|---|---|---|
+| Fine | 20 | Demos and programs of one or two colors, a black moment between two screens, and four Sonic hacks caught there |
+| Fixed since | 1 | *Sonic Remix*, a hack ([below](#what-the-library-found)) |
+| Mega CD and LaserActive BIOS files | 9 | They need the disc drive |
+| *Pro Action Replay* and *Pro Action Replay 2* | 2 | They need a game on top |
+| Bad copies | 7 | *Star Control* [a2][x], *Olympic Gold* [a1] and *NHLPA Hockey '93* [h2C] fail their own checks; *Davis Cup World Tour Tennis 2* [b1] and *Funnyworld* [b1] are marked bad; *Super 1998 Sonic 6* runs into its own pictures; the *Hoax BIOS* is a joke |
+| Hacks that crash or refuse themselves | 7 | Four of *Sonic 2 Delta II* and *Sonic 2 Ultimate* [a2] stop at their own crash handler: V1.0 reads a word from an odd address, which a 68000 won't do. *Splats the Rabbit* and *Sonic 2 Omega* have a wrong checksum, and show the red screen the games keep for that |
+| Homebrew written on an emulator | 6 | *Joystick Test Program*, *FM Editor*, and Flavio's *DMA Test* and *GYM Player* set the video chip's upper registers before its Genesis mode, when the chip doesn't take them. *SGCC Demo 3* and *ST Dream* wait for the wrong bit to say the Z80's bus is theirs |
+| Waiting for a cable | 1 | The *Comms Link* test |
+| Not settled | 1 | *Segaleks* waits for the vertical interrupt's flag to clear with that interrupt off. Here it never does |
+
+*Mega Man: The Wily Wars* [f2] plays, but whoever changed that copy took
+the code that saves out of it.
+
+## What the library found
+
+Every one of these is fixed.
+
+| What was wrong | Games |
+|---|---|
+| A controller port reported its select line falling without being asked to, which froze the video chip's counters | *Ecco: The Tides of Time*, *Ecco Jr.*, *The Magic School Bus*, *Richard Scarry's Busytown*, *Spider-Man*, *Dominus*, *Young Indiana Jones* [h2C] |
+| The Z80 finished its instruction before it let go of its bus | *Winter Olympics: Lillehammer '94* [h1C] |
+| *Virtua Racing*'s processor lacked an instruction, and read its ROM too fast | *Virtua Racing* |
+| Cartridges that check for a chip of their own weren't listed | *A Bug's Life*, *Pocket Monsters*, *Rockman X3*, *The King of Fighters '98* |
+| A console built into a joystick switches its games by a read | Both Play TV ROMs |
+| Codemasters' serial memories are on the bus's other half | *Micro Machines 2*, *'96* and *Military*, *Brian Lara Cricket* and *'96*, *Shane Warne Cricket* |
+| The Justifier went on saying what it was when asked for its trigger | *Lethal Enforcers*, *Lethal Enforcers II* |
+| A file of an odd length was filled out with the wrong byte | *Sonic Remix* (a hack) |
+
+## Saves
+
+161 files have a memory to save to. Each was run, its save kept and given
+back on a fresh start, and again with the save spoiled. The games with a
+battery that had written theirs found it as they left it (four change a few
+bytes at each start), and mended a spoiled one. *Sonic the Hedgehog 3* shows the zone it was left in.
+
+Of the games with a serial memory, all but the ones below were seen to
+write it and read it back. These read the whole of theirs, or the half they
+use, and didn't get as far as a save:
+
+- *Brian Lara Cricket*
+- *Greatest Heavyweights*
+- *NFL Quarterback Club* and *NFL Quarterback Club 96*
+- *Rings of Power*
+- *Wonder Boy in Monster World*, and its Brazilian version *Turma da
+  Mônica na Terra dos Monstros*
+
+## Controllers
+
+| | Checked with |
+|---|---|
+| Six and three buttons | The library |
+| Sega tap | *NBA Jam* and *Gauntlet 4* with four players, *Mega Bomberman*'s eight-player demo |
+| 4 Way Play | *NBA Live 95*, which shows four pads |
+| J-Cart | *Micro Machines 2* races four cars; its extra pads weren't told apart |
+| Mouse | *Richard Scarry's Busytown*: the pointer follows |
+| Menacer | The six-game cartridge: the sight is on the aim, and shots count. *Body Count* starts |
+| Justifier | *Lethal Enforcers II* hits where it's aimed; the first game about 20 dots to the left, before its own calibration |
+
+*NBA Jam* sees one player with the 4 Way Play and four with the tap.
+
+## Regions, and the rest
+
+*Streets of Rage 2* and *Gunstar Heroes* refuse a Japanese or a European
+console, as they should. *Castlevania: The New Generation* and
+*Probotector* run at 50 Hz. *Sonic the Hedgehog 2*'s two-player game has its
+448-line picture, and *Sonic & Knuckles* on top of it has Knuckles in it. An
+Action Replay code gives it 99 lives.
+
+## On a handheld
+
+A Retroid with a Snapdragon 865, without the app: the time a frame takes,
+on its fastest core and on a middle one. The budget is 5 ms.
+
+| | Fastest | Middle |
+|---|---|---|
+| *Sonic the Hedgehog* | 1.5 ms | 1.9 ms |
+| *Sonic the Hedgehog 2* | 1.8 ms | 2.1 ms |
+| *Super Street Fighter II* | 1.6 ms | 1.8 ms |
+| *Virtua Racing* | 2.7 ms | 3.1 ms |
+| Overdrive | 3.3 ms | 3.7 ms |
+| Overdrive 2 | 3.1 ms | 3.6 ms |

@@ -177,8 +177,9 @@ starting one says they can't be played yet.
   BlastEm measured: memory refresh, the Z80's side, the window
   (`systems/megadrive/src/bus.rs`, 2026-12-28). The sound chips' places
   are empty until step 3. Looser than BlastEm still: the Z80 isn't kept
-  off the bus while the 68000 waits on the video chip, and the Z80
-  lets go of its bus at the end of an instruction, not of a cycle
+  off the bus while the 68000 waits on the video chip. (The Z80 lets go
+  of its bus within six of its clocks since 2026-12-29; it used to finish
+  its instruction, and *Lillehammer '94* waits for less)
 - [x] The video chip's registers, counters and interrupts to the master
   clock, in both widths and both frame rates (`vdp.rs`, with its slot
   tables, queue and DMA ported from BlastEm's `vdp.c`, 2026-12-28)
@@ -218,7 +219,8 @@ reasons, and a test ROM's picture matches its reference.
 - [x] Mixing at the FM chip's own rate, with the other chip averaged
   over each sample and the first model's filter (one pole at 3.4 kHz)
 - [ ] A sound test set beside a recording of a console
-- [ ] The speed, begun 2026-12-28 and not finished. A frame was 3.5 ms
+- [x] The speed, begun 2026-12-28 and measured on a handheld 2026-12-29
+  ([the numbers](compatibility.md#on-a-handheld)). A frame was 3.5 ms
   on a desktop: 1.8 the video chip, 1.0 the FM chip, 0.7 the rest. The
   video chip now draws a line at a time where nothing reaches it
   mid-line and skips through blanked lines (0.41 ms a shown frame,
@@ -234,8 +236,7 @@ reasons, and a test ROM's picture matches its reference.
   Still to do: the work on both chips was stopped partway, so each
   wants reading through; Overdrive, which writes mid-line all the time,
   gained least (3.2 ms a frame then; 1.2 ms on an M-series Mac,
-  2026-12-29, as Overdrive 2 takes too); and nothing has been measured
-  on a handheld
+  2026-12-29, as Overdrive 2 takes too)
 
 **Done when:** a sound test ROM's output matches its reference, and a
 game's music plays without the app at full speed on a handheld.
@@ -243,15 +244,16 @@ game's music plays without the app at full speed on a handheld.
 ### 4. First games
 
 - [x] Plain cartridges, Sega's bank switching, battery RAM (`cart.rs`,
-  2026-12-29), by unit tests; no game has been saved in yet
+  2026-12-29), by unit tests, and since then by games
 - [x] Both pads, read the way games read them, the six-button pad's
   timeout included (`io.rs`)
 - [x] Region from the header, and the setting (2026-12-29)
 - [x] Save states, versioned: a state from before the cartridge was in it
   is refused (2026-12-29)
 - [x] The determinism test, on both demos (2026-12-29)
-- [ ] The determinism test, on games
-- [ ] The first sweep of the library without the app
+- [x] A state played on twice, the same both times, in every game of the
+  library (2026-12-29)
+- [x] The first sweep of the library without the app (2026-12-29)
 
 **Done when:** a dozen well-known games play from start to a save and
 back, and the sweep's failures are listed.
@@ -262,18 +264,18 @@ back, and the sweep's failures are listed.
   loader, the library's folders, icons, skins' tokens, saves in and out,
   the settings, cheats (2026-12-29)
 - [x] The speed check's made-up game (2026-12-29)
-- [ ] The numbers on desktop and a handheld
+- [x] The numbers on desktop and a handheld, without the app (2026-12-29)
 - [x] The documents: this folder's README, [saves](saves.md), test ROMs,
   and [the player's page](../../guide/genesis.md) (2026-12-29)
-- [ ] Compatibility, with the sweep
+- [x] [Compatibility](compatibility.md), with the sweep (2026-12-29)
+- [ ] A dozen games played in the app, on a desktop and a handheld
 
 **Done when:** games play in the app on Windows and a handheld, wide and
 upright.
 
 ### 6. Cartridges with a chip
 
-All written 2026-12-29 and checked by unit tests only: each still wants a
-game.
+All written 2026-12-29, and run with their games the same day.
 
 - [x] EEPROMs, by the list (`i2c.rs`)
 - [x] Lock-on, through the slot, with the second ROM *Sonic the Hedgehog
@@ -281,31 +283,38 @@ game.
 - [x] The SVP (`svp.rs`), from notaz's description of it
 - [x] J-Cart, for the five files BlastEm lists. *Super Skidmarks* has one
   too and isn't listed yet
-- [x] Ten unlicensed cartridges that answer at addresses past the ROM
-- [ ] Other unlicensed boards, as the library needs them
-- [ ] A game played to a save on each
+- [x] Fourteen unlicensed cartridges that answer at addresses past the ROM
+- [x] Other unlicensed boards, as the library needs them: the two Play TV
+  ROMs, which switch banks on a read
+- [ ] A game played to a save on each: battery memory and *NBA Jam*'s
+  serial memory do; the serial-memory games still to see are in
+  [the list](compatibility.md#saves)
 
 **Done when:** each has a game played to a save.
 
 ### 7. Controllers
 
-All written 2026-12-29 and checked by unit tests only.
+All written 2026-12-29, and tried with their games the same day
+([what each did](compatibility.md#controllers)).
 
 - [x] Sega's tap and EA's
 - [x] The mouse
 - [x] The Menacer and the Justifier
-- [ ] A game played with each
+- [x] A game run with each
 
 **Done when:** each row of Features that names one is checked.
 
 ### 8. Compatibility
 
-- [ ] The whole library swept, and every failure fixed or listed
+- [x] The whole library swept, and every failure fixed or listed
+  (2026-12-29)
 - [x] Both Overdrive demos play to their ends (2026-12-29)
 - [ ] The hard cases: the games other
   emulators list as needing exact timing
 - [ ] Saves to and from each RetroArch core, tried with a game
-- [ ] The roadmap and the player's roadmap say playable
+- [x] The roadmap says playable (2026-12-29)
+- [ ] The player's roadmap says so too, once games have been played in the
+  app
 
 **Done when:** the pages are written and the roadmap says playable.
 

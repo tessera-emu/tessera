@@ -23,7 +23,8 @@ top, the save is that game's, kept under *Sonic & Knuckles*' name.
 ## RetroArch's cores
 
 By their source, all three keep the same layout. None has been tried with a
-game yet.
+game yet; Tessera's own saves have, [in every game with a battery that
+wrote one](compatibility.md#saves).
 
 | Core | Files | What's different |
 |---|---|---|

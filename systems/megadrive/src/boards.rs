@@ -7,7 +7,8 @@
 //!
 //! The rows are from BlastEm's `rom.db` (GPL-3.0-or-later, by Michael
 //! Pavone), set out here as a table: the game, its chip's size, and the
-//! wiring.
+//! wiring. Codemasters' games drive theirs with the low bits of a byte sent
+//! to an even address, which is 8 and 9 here.
 
 use crate::header::{Ram, Width};
 
@@ -83,16 +84,16 @@ pub const EEPROMS: &[Eeprom] = &[
         "Micro Machines: Military",
         1024,
         (0x380000, 7),
-        (0x300000, 0),
-        (0x300000, 1),
+        (0x300000, 8),
+        (0x300000, 9),
     ),
     eeprom(
         "9f47fcc7bb2f5921cb1c3beb06b668ffb292cb08",
         "Micro Machines: Turbo Tournament '96",
         2048,
         (0x380000, 7),
-        (0x300000, 0),
-        (0x300000, 1),
+        (0x300000, 8),
+        (0x300000, 9),
     ),
     eeprom(
         "G-4060",
@@ -171,24 +172,24 @@ pub const EEPROMS: &[Eeprom] = &[
         "Micro Machines 2: Turbo Tournament",
         2048,
         (0x380000, 7),
-        (0x300000, 0),
-        (0x300000, 1),
+        (0x300000, 8),
+        (0x300000, 9),
     ),
     eeprom(
         "T-120106",
         "Brian Lara Cricket",
         1024,
         (0x380000, 7),
-        (0x300000, 0),
-        (0x300000, 1),
+        (0x300000, 8),
+        (0x300000, 9),
     ),
     eeprom(
         "T-120146",
         "Brian Lara Cricket 96",
         8192,
         (0x380000, 7),
-        (0x300000, 0),
-        (0x300000, 1),
+        (0x300000, 8),
+        (0x300000, 9),
     ),
     eeprom(
         "T-12046",
@@ -283,8 +284,8 @@ pub const EEPROMS: &[Eeprom] = &[
         "Micro Machines: Turbo Tournament '96",
         2048,
         (0x380000, 7),
-        (0x300000, 0),
-        (0x300000, 1),
+        (0x300000, 8),
+        (0x300000, 9),
     ),
 ];
 
@@ -418,6 +419,25 @@ const ANSWERS: &[(&str, Answers)] = &[
         "68366449fd1497538741b5a1949e342202d48948",
         &[(0x50_0008, Some(0x4000)), (0x50_0208, Some(0xA000))],
     ),
+    // A Bug's Life
+    (
+        "b620c2bebd5bab39bc9258a925169b4c93614599",
+        &[
+            (0xA1_3000, Some(0x0028)),
+            (0xA1_3002, Some(0x0001)),
+            (0xA1_303E, Some(0x001F)),
+        ],
+    ),
+    // Pocket Monsters
+    (
+        "d10de935e099c520384c986b1f00fd5e72d64e03",
+        &[(0xA1_3002, Some(0x0001)), (0xA1_303E, Some(0x001F))],
+    ),
+    // Rockman X3
+    (
+        "37024d0088fab1d76c082014663c58921cdf33df",
+        &[(0xA1_3000, Some(0x000C))],
+    ),
     // The Lion King II
     (
         "5649fa1fbfb28d58b0608e8ebc5dc7bd5c4c9678",
@@ -429,6 +449,26 @@ const ANSWERS: &[(&str, Answers)] = &[
         ],
     ),
 ];
+
+/// The King of Fighters '98, whose cartridge answers all over `0x400000`
+/// to `0x4FFFFF`, a quarter of it to each word. The game makes some of the
+/// addresses it looks at from the video chip's counters.
+const QUARTERS: &str = "aeee33bfc2c440b6b861ac0d1b9bc9bface24861";
+
+pub fn answers_in_quarters(sha1: &str) -> bool {
+    sha1 == QUARTERS
+}
+
+/// The Play TV consoles, several games in one ROM: which 64 KB of it
+/// comes first is set by where in `0xA13000` to `0xA1307F` they read.
+const PLAY_TVS: &[&str] = &[
+    "72ce8622949b64be1a3e90c9817942615e24d416", // Arcade Legends Street Fighter II'
+    "eb19fb4ba1cb61785ee990a620ddd1812999cf0d", // Arcade Legends Sega Mega Drive
+];
+
+pub fn is_play_tv(sha1: &str) -> bool {
+    PLAY_TVS.contains(&sha1)
+}
 
 /// What a game's cartridge answers with past the ROM's space.
 pub fn answers_of(sha1: &str) -> Answers {

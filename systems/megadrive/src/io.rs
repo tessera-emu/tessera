@@ -229,7 +229,8 @@ impl Port {
                 self.mouse() | answer | TR | TH
             }
             Device::Menacer => self.buttons | TH,
-            Device::Justifier if driven & TH != 0 => 0x30,
+            // What it is, while the console holds TH high.
+            Device::Justifier if self.data & self.control & TH != 0 => 0x30,
             // The trigger and Start, low when held; the second gun, which
             // there isn't, holds neither.
             Device::Justifier => 0x70 | if driven & TR == 0 { !(self.buttons >> 1 & 1 | self.buttons >> 2 & 2) & 3 } else { 3 },
@@ -249,7 +250,8 @@ impl Port {
     }
 
     /// The console writes the data register. True when the select line
-    /// fell, which latches the video chip's counters.
+    /// fell and the game has asked for that to be seen (bit 7 of the control
+    /// register), which latches the video chip's counters.
     pub fn write(&mut self, value: u8, clock: u64) -> bool {
         let before = self.driven();
         self.data = value;
@@ -295,7 +297,7 @@ impl Port {
             }
             _ => {}
         }
-        changed & TH != 0 && now & TH == 0
+        self.control & 0x80 != 0 && changed & before & TH != 0
     }
 
     /// Which of four pads the second port has just asked the first for, or
@@ -363,6 +365,17 @@ impl Port {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_port_that_asked_reports_its_select_line() {
+        for (control, seen) in [(0x40, false), (0xC0, true)] {
+            let mut port = Port::new(Device::SixButton);
+            port.write(0x40, 0);
+            port.set_control(control, 0);
+            assert!(!port.write(0x40, 0));
+            assert_eq!(port.write(0, 0), seen);
+        }
+    }
 
     fn held(buttons: &[Button]) -> InputState {
         InputState::from_bits(buttons.iter().fold(0, |bits, &b| bits | 1 << b as u32))
@@ -486,11 +499,18 @@ mod tests {
     fn a_justifier_takes_turns_with_one_that_isnt_there() {
         let mut port = Port::new(Device::Justifier);
         port.buttons = 0b1010;
-        port.set_control(0xE0, 0);
+        // It says what it is, then is given TH to answer on, as Lethal
+        // Enforcers does it.
+        port.set_control(0x40, 0);
         port.write(TH, 0);
-        assert!(port.aims() && port.read(0) & 0x1F == 0x10);
+        assert_eq!(port.read(0), 0x70);
         port.write(0, 0);
+        port.set_control(0xB0, 0);
+        assert!(port.aims());
         assert_eq!(port.read(0) & 3, 0);
+        port.buttons = 0;
+        assert_eq!(port.read(0) & 3, 3);
+        port.buttons = 0b1010;
         port.write(TR, 0);
         assert_eq!(port.read(0) & 3, 3);
         assert!(!port.aims());

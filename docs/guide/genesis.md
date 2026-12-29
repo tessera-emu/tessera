@@ -1,8 +1,9 @@
 # Genesis and Mega Drive
 
 What Tessera does with Genesis and Mega Drive games, and the settings worth
-knowing. The core is new: its games start, play and save, but the library
-hasn't been gone through yet, so expect a few that go wrong.
+knowing. The core is new: a library of over 1,100 games has been
+[run through](../systems/megadrive/compatibility.md), but few have been
+played for long, so expect one now and then that goes wrong.
 
 | | |
 |---|---|

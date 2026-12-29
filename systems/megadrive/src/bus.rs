@@ -79,6 +79,8 @@ pub struct Wires {
     z80_reset: bool,
     /// When the Z80 has let go of its bus, once asked.
     granted_at: u64,
+    /// What the Z80 has still to do of the instruction it was stopped in.
+    z80_owes: u64,
     pub ports: [Port; 3],
     /// A console sold outside Japan, as the version register says.
     pub overseas: bool,
@@ -246,7 +248,7 @@ impl Wires {
             self.memory.cart.run_to(self.clock);
             return self.memory.cart.read_svp(addr).unwrap_or(self.open);
         }
-        self.open
+        self.memory.cart.read_register(addr).unwrap_or(self.open)
     }
 
     fn other_write(&mut self, addr: u32, value: u16) {
@@ -489,6 +491,7 @@ impl Bus {
             // The Z80 is held in reset from power-on until the game lets it go.
             z80_reset: true,
             granted_at: 0,
+            z80_owes: 0,
             ports: [Port::new(pads[0]), Port::new(pads[1]), Port::new(Device::Nothing)],
             overseas,
             gun_at: u64::MAX,
@@ -582,16 +585,20 @@ impl Bus {
         let w = &mut self.wires;
         if addr & 0xFF00 == 0x1100 {
             if high && !w.bus_request {
-                // The Z80 lets go when the instruction it is in is done;
+                // The Z80 lets go within a machine cycle, six clocks at the
+                // most, and does the rest of its instruction afterwards;
                 // held in reset, not before the reset is over.
-                w.granted_at = if w.z80_reset { u64::MAX } else { w.z80_clock.max(w.clock) };
+                let done = w.z80_clock.max(w.clock);
+                w.granted_at = if w.z80_reset { u64::MAX } else { done.min(w.clock + 6 * Z80) };
+                w.z80_owes = done.saturating_sub(w.granted_at);
             } else if !high && w.bus_request {
-                w.z80_clock = w.clock + M68K;
+                w.z80_clock = w.clock + M68K + w.z80_owes;
             }
             w.bus_request = high;
         } else {
             if high && w.z80_reset {
                 self.z80.reset();
+                w.z80_owes = 0;
                 w.z80_clock = w.clock;
                 if w.bus_request {
                     w.granted_at = w.clock;
@@ -617,6 +624,7 @@ impl Bus {
         w.bool(s.bus_request);
         w.bool(s.z80_reset);
         w.u64(s.granted_at);
+        w.u64(s.z80_owes);
         for port in &s.ports {
             port.save_state(w);
         }
@@ -641,6 +649,7 @@ impl Bus {
         s.bus_request = r.bool()?;
         s.z80_reset = r.bool()?;
         s.granted_at = r.u64()?;
+        s.z80_owes = r.u64()?;
         for port in &mut s.ports {
             port.load_state(r)?;
         }

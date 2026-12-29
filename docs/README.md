@@ -50,6 +50,7 @@ checks the parts of it a script can, and CI runs it.
 | [Satellaview plan](systems/snes/satellaview.md) | How the Satellaview's downloads play in the SNES core, and what a library of them did |
 | [Super Nintendo saves](systems/snes/saves.md) | Its save file, and RetroArch's cores |
 | [Genesis and Mega Drive](systems/megadrive/README.md) | The Genesis core: where it stands, and what a library of its games holds |
+| [Genesis compatibility](systems/megadrive/compatibility.md) | A library run through it, and what that found |
 | [Genesis saves](systems/megadrive/saves.md) | Its save files, and RetroArch's cores |
 | [Genesis plan](systems/megadrive/plan.md) | How the Genesis core will be built, and the Master System, Game Gear and SG-1000 after it: what proves it, the decisions, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |

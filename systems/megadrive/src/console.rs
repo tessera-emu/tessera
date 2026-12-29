@@ -258,7 +258,10 @@ impl Genesis {
                 Device::Menacer | Device::Justifier => {
                     port.buttons = held(Button::South) | (u8::from(first.gun.trigger) | held(Button::West)) << 1 | held(Button::East) << 2 | held(Button::Start) << 3;
                     let inside = |share: f32| (0.0..1.0).contains(&share);
-                    wires.gun_at = first.gun.at.filter(|&(x, y)| inside(x) && inside(y)).map_or(u64::MAX, |(x, y)| wires.vdp.beam_at((y * height) as u64, x));
+                    wires.gun_at = first.gun.at.filter(|&(x, y)| inside(x) && inside(y)).map_or(u64::MAX, |(x, y)| {
+                        let (delay, wide) = if matches!(port.device(), Device::Menacer) { MENACER } else { JUSTIFIER };
+                        wires.vdp.beam_at((y * height) as u64, x * wide) + delay
+                    });
                 }
                 _ => port.pads[0].press(input(if one { 4 } else { n })),
             }
@@ -277,8 +280,18 @@ impl Genesis {
     }
 }
 
-/// 2 has the cartridge in it, and what is plugged in.
-const STATE_VERSION: u16 = 2;
+/// How long after the beam passes each light gun says so, in master clocks,
+/// and how much of the picture's width its games take that width to be.
+/// Neither is measured: they are what the games take off again. The
+/// Menacer pack starts at 78 counts and *Body Count* at 72, eight dots
+/// each for nine; *Lethal Enforcers II* starts at 24. The picture's edge
+/// is at 12.
+const MENACER: (u64, f32) = (68 * 16, 8.0 / 9.0);
+const JUSTIFIER: (u64, f32) = (12 * 20, 1.0);
+
+/// 2 has the cartridge in it, and what is plugged in; 3 the clocks the Z80
+/// is owed.
+const STATE_VERSION: u16 = 3;
 
 impl System for Genesis {
     fn info(&self) -> SystemInfo {
@@ -597,6 +610,25 @@ mod tests {
     }
 
     #[test]
+    fn the_z80_lets_go_in_the_middle_of_an_instruction() {
+        // The Z80: INC (IX+1), 23 clocks, for ever.
+        let mut code = vec![0x33FC, 0x0100, 0x00A1, 0x1100, 0x33FC, 0x0100, 0x00A1, 0x1200];
+        for (at, byte) in [0xDD, 0x34, 0x01, 0x18, 0xFB].into_iter().enumerate() {
+            code.extend([0x13FC, byte, 0x00A0, at as u16]);
+        }
+        code.extend([0x33FC, 0x0000, 0x00A1, 0x1200, 0x33FC, 0x0100, 0x00A1, 0x1200]);
+        // Over and over: count at $FF0004, let the Z80 go, ask for its bus,
+        // look at once, and count at $FF0000 if it still has it.
+        code.extend([0x52B9, 0x00FF, 0x0004, 0x33FC, 0x0000, 0x00A1, 0x1100, 0x4E71, 0x33FC, 0x0100, 0x00A1, 0x1100]);
+        code.extend([0x0839, 0x0000, 0x00A1, 0x1100, 0x67DE, 0x52B9, 0x00FF, 0x0000, 0x60D6]);
+        let mut console = started(&code);
+        run(&mut console, 20);
+        let count = |at: usize| u32::from_be_bytes(console.ram()[at..at + 4].try_into().unwrap());
+        assert!(count(4) > 10_000, "{}", count(4));
+        assert_eq!(count(0), 0);
+    }
+
+    #[test]
     fn a_state_goes_on_as_it_would_have() {
         // Count in memory for ever: ADDQ.L #1,$FF0000; BRA back.
         let mut console = started(&[0x52B9, 0x00FF, 0x0000, 0x60F8]);
@@ -697,28 +729,27 @@ mod tests {
     #[test]
     fn a_light_gun_latches_the_beam() {
         // The picture on, 40 cells across, the counters held when latched;
-        // the second port's TH an input that interrupts; then read the
-        // counters into memory for ever.
-        let mut console = started(&[
-            0x33FC, 0x8006, 0x00C0, 0x0004, 0x33FC, 0x8144, 0x00C0, 0x0004, 0x33FC, 0x8C81, 0x00C0, 0x0004, // the video chip
-            0x13FC, 0x0080, 0x00A1, 0x000B, // MOVE.B #$80,$A1000B
-            0x33F9, 0x00C0, 0x0008, 0x00FF, 0x0000, 0x60F4,
-        ]);
-        console.apply_setting("controllers", "menacer").unwrap();
-        let mut input = InputState::default();
-        let mut seen = |x: f32, y: f32| {
+        // the second port's TH an input that interrupts and its TR low, for
+        // the first Justifier; then read the counters into memory for ever.
+        let seen = |gun: &str, x: f32, y: f32| {
+            let mut console = started(&[
+                0x33FC, 0x8006, 0x00C0, 0x0004, 0x33FC, 0x8144, 0x00C0, 0x0004, 0x33FC, 0x8C81, 0x00C0, 0x0004, // the video chip
+                0x13FC, 0x00A0, 0x00A1, 0x000B, // MOVE.B #$A0,$A1000B
+                0x33F9, 0x00C0, 0x0008, 0x00FF, 0x0000, 0x60F4,
+            ]);
+            let mut input = InputState::default();
+            console.apply_setting("controllers", gun).unwrap();
             input.gun.at = Some((x, y));
             for _ in 0..4 {
                 console.run_frame(&input);
             }
             (console.ram()[0], console.ram()[1])
         };
-        let (line, left) = seen(0.1, 0.5);
-        assert_eq!(line, 112);
-        let (line, right) = seen(0.9, 0.25);
-        assert_eq!(line, 56);
-        // The counter goes by two dots, from 12 at the picture's edge.
-        assert_eq!((left, right), (12 + 16, 12 + 144));
+        // The counter goes by two dots, from 12 at the picture's edge, and
+        // the Justifier is 15 late.
+        assert_eq!(seen("justifier", 0.1, 0.5), (112, 12 + 15 + 16));
+        assert_eq!(seen("justifier", 0.8, 0.25), (56, 12 + 15 + 128));
+        assert_eq!(seen("menacer", 0.1, 0.5), (112, 12 + 68 + 14));
     }
 
     #[test]
