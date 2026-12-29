@@ -1,12 +1,15 @@
 //! The console: the 68000, and the bus with everything else on it.
 
-use tessera_core::{Framebuffer, InputState, StateError, StateReader, StateWriter, System, SystemInfo};
+use tessera_core::{BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader, StateWriter, System, SystemInfo};
 use tessera_cpu::m68k;
 
 use crate::bus::Bus;
+use crate::cart::Cart;
+use crate::cheats::{self, Cheat};
 use crate::header::{Header, plain};
-use crate::io::Device;
-use crate::{AUDIO_RATE_PAL, FRAME_RATE_PAL, INFO};
+use crate::io::{Device, Port};
+use crate::ym2612::Model;
+use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, PATCH_FILE, SETTINGS};
 
 /// Which console a game is played on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -51,25 +54,105 @@ impl std::fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
+/// What the player has plugged in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Controllers {
+    /// Two six-button pads, or three-button ones for the few games the
+    /// later pad confuses.
+    #[default]
+    Auto,
+    SixButton,
+    ThreeButton,
+    /// Sega's tap in the first port, and a pad in the second.
+    Tap,
+    /// Electronic Arts' 4 Way Play.
+    FourWay,
+    Mouse,
+    Menacer,
+    Justifier,
+}
+
+/// Games that go wrong with a six-button pad, by product code: from
+/// BlastEm's `rom.db`.
+const THREE_BUTTON: &[&str] = &["00001122", "00004016", "MK-1304", "T-103026", "T-113106", "T-119106", "T-48036", "T-49116", "T-49186", "T-83056"];
+/// Games that want the mouse in the first port, where the others have it
+/// in the second.
+const MOUSE_FIRST: &[&str] = &["MK-1552", "T-130016"];
+
+impl Controllers {
+    /// What is in each port, for the game with this product code.
+    fn ports(self, product: &str) -> [Device; 2] {
+        let pad = if THREE_BUTTON.contains(&product) { Device::ThreeButton } else { Device::SixButton };
+        match self {
+            Controllers::Auto => [pad; 2],
+            Controllers::SixButton => [Device::SixButton; 2],
+            Controllers::ThreeButton => [Device::ThreeButton; 2],
+            Controllers::Tap => [Device::Tap, pad],
+            Controllers::FourWay => [Device::FourWay, Device::FourWaySelect],
+            Controllers::Mouse if MOUSE_FIRST.contains(&product) => [Device::Mouse, pad],
+            Controllers::Mouse => [pad, Device::Mouse],
+            Controllers::Menacer => [pad, Device::Menacer],
+            Controllers::Justifier => [pad, Device::Justifier],
+        }
+    }
+
+    fn points(self) -> bool {
+        matches!(self, Controllers::Mouse | Controllers::Menacer | Controllers::Justifier)
+    }
+}
+
 /// A Genesis or Mega Drive with a cartridge in it.
 pub struct Genesis {
     cpu: m68k::Cpu,
     bus: Bus,
+    /// The console chosen, and the one that came to.
+    choice: Region,
     region: Region,
+    header: Option<Header>,
+    controllers: Controllers,
+    /// The later console's sound: a cleaner chip, and no filter after it.
+    later: bool,
+    /// The boot ROM, and whether to start with it.
+    boot: Option<Vec<u8>>,
+    boot_first: bool,
+    /// *Sonic & Knuckles* as it came, what is on top of it, and the ROM
+    /// it puts over the end of *Sonic the Hedgehog 2*.
+    knuckles: Option<Vec<u8>>,
+    top: Option<Vec<u8>>,
+    patch: Option<Vec<u8>>,
+    /// Cheats that keep something in the console's memory.
+    ram_cheats: Vec<Cheat>,
+    /// Where the mouse's player last pointed, as shares of the picture.
+    pointed: Option<(f32, f32)>,
 }
 
 impl Genesis {
     /// A console with this cartridge in it, switched on. `file` is the
     /// game as it came, a copier's layout included.
-    pub fn new(file: &[u8], region: Region) -> Result<Genesis, LoadError> {
+    pub fn new(file: &[u8], choice: Region) -> Result<Genesis, LoadError> {
         let header = Header::parse(file);
         let rom = plain(file);
         if rom.len() < 8 {
             return Err(LoadError::TooShort);
         }
-        let region = region.of(header.as_ref());
-        let pads = [Device::SixButton, Device::SixButton];
-        let mut console = Genesis { cpu: m68k::Cpu::default(), bus: Bus::new(&rom, region == Region::Europe, region != Region::Japan, pads), region };
+        let region = choice.of(header.as_ref());
+        let mut console = Genesis {
+            cpu: m68k::Cpu::default(),
+            bus: Bus::new(Cart::new(&rom), region == Region::Europe, region != Region::Japan, [Device::Nothing; 2]),
+            choice,
+            region,
+            header,
+            controllers: Controllers::Auto,
+            later: false,
+            boot: None,
+            boot_first: false,
+            knuckles: Cart::is_knuckles(&rom).then(|| rom.to_vec()),
+            top: None,
+            patch: None,
+            ram_cheats: Vec::new(),
+            pointed: None,
+        };
+        console.plug(Controllers::Auto);
         console.cpu.reset(&mut console.bus);
         Ok(console)
     }
@@ -79,20 +162,135 @@ impl Genesis {
         self.region
     }
 
-    /// Plug something else into one of the two ports on the front.
-    pub fn plug(&mut self, port: usize, device: Device) {
-        self.bus.wires.ports[port].device = device;
+    /// Change consoles. Most games look only as they start.
+    fn set_region(&mut self, choice: Region) {
+        self.choice = choice;
+        self.region = choice.of(self.header.as_ref());
+        let wires = &mut self.bus.wires;
+        wires.overseas = self.region != Region::Japan;
+        let pal = self.region == Region::Europe;
+        if wires.vdp.pal() != pal {
+            wires.vdp.set_pal(pal);
+        }
+    }
+
+    /// Plug controllers into the two ports on the front.
+    pub fn plug(&mut self, controllers: Controllers) {
+        self.controllers = controllers;
+        let devices = controllers.ports(self.header.as_ref().map_or("", Header::product));
+        for (port, device) in self.bus.wires.ports.iter_mut().zip(devices) {
+            // Plugged in afresh, it starts as it would.
+            if port.device() != device {
+                *port = Port::new(device);
+            }
+        }
+        self.pointed = None;
     }
 
     /// The 68000's 64 KB, for tests and cheats to read.
     pub fn ram(&self) -> &[u8] {
         &self.bus.wires.memory.ram[..]
     }
+
+    /// Switch on with this cartridge in, everything else as it was set.
+    fn power(&mut self, mut cart: Cart) {
+        cart.set_boot(self.boot.clone().filter(|_| self.boot_first));
+        cart.power();
+        self.bus = Bus::new(cart, self.region == Region::Europe, self.region != Region::Japan, [Device::Nothing; 2]);
+        self.set_sound(self.later);
+        self.plug(self.controllers);
+        self.cpu = m68k::Cpu::default();
+        self.cpu.reset(&mut self.bus);
+    }
+
+    /// The first console's sound, or the later one's.
+    fn set_sound(&mut self, later: bool) {
+        self.later = later;
+        let wires = &mut self.bus.wires;
+        wires.sound.run_to(wires.clock);
+        wires.sound.fm.set_model(if later { Model::Ym3438 } else { Model::Ym2612 });
+        wires.sound.filter = !later;
+    }
+
+    /// Put *Sonic & Knuckles* back together with what is on top of it.
+    fn lock_on(&mut self) {
+        let Some(knuckles) = &self.knuckles else { return };
+        let rom = match &self.top {
+            Some(top) => Cart::locked_on(knuckles, top, self.patch.as_deref()),
+            None => knuckles.clone(),
+        };
+        self.power(Cart::new(&rom));
+    }
+
+    /// Hand the ports what the players hold, before a frame.
+    fn press(&mut self, inputs: &[Option<InputState>]) {
+        let input = |n: usize| inputs.get(n).and_then(Option::as_ref);
+        let first = input(0).copied().unwrap_or_default();
+        let held = |b: Button| u8::from(first.is_pressed(b));
+        let wires = &mut self.bus.wires;
+        if let Some(pads) = &mut wires.memory.cart.pads {
+            pads[0].press(input(2));
+            pads[1].press(input(3));
+        }
+        // Twice the lines when the picture is interlaced.
+        let height = wires.vdp.framebuffer().height;
+        let height = if height > 240 { height / 2 } else { height } as f32;
+        let one = matches!(wires.ports[0].device(), Device::Tap | Device::FourWay);
+        for (n, port) in wires.ports[..2].iter_mut().enumerate() {
+            match port.device() {
+                Device::Tap | Device::FourWay => {
+                    for (i, pad) in port.pads.iter_mut().enumerate() {
+                        pad.press(input(i));
+                    }
+                }
+                Device::Mouse => {
+                    let at = first.gun.at;
+                    if let (Some(now), Some(before)) = (at, self.pointed) {
+                        // Dots gone since, counted from the picture's edge
+                        // so that none are lost; up is more.
+                        let dots = |share: f32, size: f32| (share * size) as i32;
+                        port.gone.0 += dots(now.0, 320.0) - dots(before.0, 320.0);
+                        port.gone.1 += dots(before.1, height) - dots(now.1, height);
+                    }
+                    self.pointed = at.or(self.pointed);
+                    port.buttons = u8::from(first.gun.trigger) | held(Button::South) | held(Button::East) << 1 | held(Button::West) << 2 | held(Button::Start) << 3;
+                }
+                Device::Menacer | Device::Justifier => {
+                    port.buttons = held(Button::South) | (u8::from(first.gun.trigger) | held(Button::West)) << 1 | held(Button::East) << 2 | held(Button::Start) << 3;
+                    let inside = |share: f32| (0.0..1.0).contains(&share);
+                    wires.gun_at = first.gun.at.filter(|&(x, y)| inside(x) && inside(y)).map_or(u64::MAX, |(x, y)| wires.vdp.beam_at((y * height) as u64, x));
+                }
+                _ => port.pads[0].press(input(if one { 4 } else { n })),
+            }
+        }
+    }
+
+    fn write_ram_cheats(&mut self) {
+        let ram = &mut self.bus.wires.memory.ram;
+        for cheat in &self.ram_cheats {
+            match *cheat {
+                Cheat::Word(at, value) => ram[at as usize..at as usize + 2].copy_from_slice(&value.to_be_bytes()),
+                Cheat::Byte(at, value) => ram[at as usize] = value,
+                Cheat::Rom(..) => {}
+            }
+        }
+    }
 }
+
+/// 2 has the cartridge in it, and what is plugged in.
+const STATE_VERSION: u16 = 2;
 
 impl System for Genesis {
     fn info(&self) -> SystemInfo {
-        if self.region == Region::Europe { SystemInfo { frame_rate: FRAME_RATE_PAL, audio_sample_rate: AUDIO_RATE_PAL, ..INFO } } else { INFO }
+        let players = match self.controllers {
+            _ if self.bus.wires.memory.cart.pads.is_some() => 4,
+            Controllers::Tap => 5,
+            Controllers::FourWay => 4,
+            Controllers::Menacer | Controllers::Justifier => 1,
+            _ => 2,
+        };
+        let info = SystemInfo { players, ..INFO };
+        if self.bus.wires.vdp.pal() { SystemInfo { frame_rate: FRAME_RATE_PAL, audio_sample_rate: AUDIO_RATE_PAL, ..info } } else { info }
     }
 
     fn run_frame(&mut self, input: &InputState) {
@@ -100,9 +298,8 @@ impl System for Genesis {
     }
 
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
-        for (port, input) in self.bus.wires.ports.iter_mut().zip(inputs) {
-            port.press(&input.unwrap_or_default());
-        }
+        self.press(inputs);
+        self.write_ram_cheats();
         self.bus.wires.frame = false;
         while !self.bus.wires.frame {
             let level = self.bus.wires.seen;
@@ -115,8 +312,18 @@ impl System for Genesis {
         wires.sound.run_to(wires.clock);
     }
 
+    fn light_gun(&self) -> bool {
+        self.controllers.points()
+    }
+
     fn framebuffer(&self) -> &Framebuffer {
         self.bus.wires.vdp.framebuffer()
+    }
+
+    fn pixel_aspect(&self) -> f32 {
+        // Fewer pixels across the same screen, or twice the lines.
+        let frame = self.framebuffer();
+        INFO.pixel_aspect * 320.0 / frame.width as f32 * if frame.height > 240 { 2.0 } else { 1.0 }
     }
 
     fn drain_audio(&mut self, out: &mut Vec<f32>) {
@@ -126,20 +333,169 @@ impl System for Genesis {
     }
 
     fn save_state(&self, w: &mut StateWriter) {
-        w.section(*b"MD68", 1);
+        w.section(*b"MD68", STATE_VERSION);
         self.cpu.save_state(w);
         self.bus.save_state(w);
     }
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
-        r.section(*b"MD68")?;
+        let version = r.section(*b"MD68")?;
+        if version != STATE_VERSION {
+            return Err(StateError::UnsupportedVersion { section: *b"MD68", version });
+        }
         self.cpu = m68k::Cpu::load_state(r)?;
         self.bus.load_state(r)
     }
 
     fn reset(&mut self) {
+        let cart = self.bus.wires.memory.cart.clone();
+        self.power(cart);
+    }
+
+    fn soft_reset(&mut self) {
         self.bus.reset();
         self.cpu.reset(&mut self.bus);
+    }
+
+    fn diagnostics(&self) -> Vec<String> {
+        let header = self.header.as_ref();
+        vec![
+            format!("cartridge: {} ({}), {}", header.map_or("", |h| &h.title), header.map_or("", |h| &h.serial), self.bus.wires.memory.cart.describe()),
+            format!("console: {:?}, {:?}", self.region, self.bus.wires.ports.map(|p| p.device())),
+            format!("68000: {:06X}{}", self.cpu.pc, if self.cpu.halted { " (halted)" } else { "" }),
+        ]
+    }
+
+    fn battery_save(&self) -> Option<Vec<u8>> {
+        self.bus.wires.memory.cart.battery_save()
+    }
+
+    fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
+        self.bus.wires.memory.cart.load_battery_save(data)
+    }
+
+    fn memory_regions(&self) -> Vec<MemoryRegion> {
+        vec![MemoryRegion { id: "wram", name: "Work RAM", size: 0x1_0000, guest_base: 0xFF_0000, writable: true }]
+    }
+
+    fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {
+        match self.ram().get(offset..offset + buf.len()) {
+            Some(bytes) if region == "wram" => {
+                buf.copy_from_slice(bytes);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn write_memory(&mut self, region: &str, offset: usize, data: &[u8]) -> bool {
+        match self.bus.wires.memory.ram.get_mut(offset..offset + data.len()) {
+            Some(bytes) if region == "wram" => {
+                bytes.copy_from_slice(data);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn cheat_formats(&self) -> &'static [CheatFormat] {
+        &[CheatFormat { name: "Game Genie", example: "RFAA-A6VR" }, CheatFormat { name: "Pro Action Replay", example: "FFFE12:0063" }]
+    }
+
+    fn check_cheat(&self, code: &str) -> Result<(), String> {
+        cheats::parse(code).map(|_| ())
+    }
+
+    fn set_cheats(&mut self, codes: &[String]) -> Result<(), String> {
+        let cheats = codes.iter().map(|c| cheats::parse(c)).collect::<Result<Vec<_>, _>>()?;
+        let (rom, ram): (Vec<_>, Vec<_>) = cheats.into_iter().partition(|c| matches!(c, Cheat::Rom(..)));
+        let words: Vec<_> = rom.iter().filter_map(|c| if let Cheat::Rom(at, value) = *c { Some((at, value)) } else { None }).collect();
+        self.bus.wires.memory.cart.set_patches(&words);
+        self.ram_cheats = ram;
+        Ok(())
+    }
+
+    fn settings(&self) -> &'static [SettingDef] {
+        SETTINGS
+    }
+
+    fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        match (key, value) {
+            ("region", _) => self.set_region(match value {
+                "auto" => Region::Auto,
+                "americas" => Region::Americas,
+                "japan" => Region::Japan,
+                "europe" => Region::Europe,
+                _ => return Err(format!("no region {value:?}")),
+            }),
+            ("controllers", _) => {
+                let controllers = match value {
+                    "auto" => Controllers::Auto,
+                    "six" => Controllers::SixButton,
+                    "three" => Controllers::ThreeButton,
+                    "tap" => Controllers::Tap,
+                    "four_way" => Controllers::FourWay,
+                    "mouse" => Controllers::Mouse,
+                    "menacer" => Controllers::Menacer,
+                    "justifier" => Controllers::Justifier,
+                    _ => return Err(format!("no controllers {value:?}")),
+                };
+                self.plug(controllers);
+            }
+            ("sound", "first" | "later") => self.set_sound(value == "later"),
+            ("sound", _) => return Err(format!("no sound {value:?}")),
+            ("boot_rom", "true" | "false") => {
+                self.boot_first = value == "true";
+                // It counts the next time the power goes on, or now for a
+                // game that hasn't begun.
+                if self.bus.wires.vdp.clock() == 0 {
+                    self.reset();
+                }
+            }
+            ("boot_rom", _) => return Err(format!("boot_rom is true or false, not {value:?}")),
+            _ => return Err(format!("unknown setting {key:?}")),
+        }
+        Ok(())
+    }
+
+    fn bios_files(&self) -> &'static [BiosFile] {
+        BIOS
+    }
+
+    fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
+        let wanted = BIOS.iter().find(|b| b.file_name == file_name).ok_or_else(|| format!("{file_name} is not a firmware file for this system"))?;
+        if data.len() != wanted.size {
+            return Err(format!("{file_name} is {} bytes, not {}", wanted.size, data.len()));
+        }
+        if file_name == PATCH_FILE {
+            self.patch = Some(data.to_vec());
+            if self.top.is_some() {
+                self.lock_on();
+            }
+        } else {
+            self.boot = Some(data.to_vec());
+            if self.boot_first {
+                self.reset();
+            }
+        }
+        Ok(())
+    }
+
+    fn slot(&self) -> Option<&'static str> {
+        self.knuckles.is_some().then_some("Locked-on game")
+    }
+
+    fn set_slot(&mut self, file: Option<&[u8]>) -> Result<(), String> {
+        if self.knuckles.is_none() {
+            return Err("this game's cartridge has no slot".into());
+        }
+        let top = file.map(|f| plain(f).into_owned());
+        if top.as_ref().is_some_and(|rom| rom.len() < 0x200 || rom.len() > 0x20_0000) {
+            return Err("only a game of up to 2 MB fits on top".into());
+        }
+        self.top = top;
+        self.lock_on();
+        Ok(())
     }
 }
 
@@ -147,26 +503,208 @@ impl System for Genesis {
 mod tests {
     use super::*;
 
+    /// A cartridge of 1 MB with battery memory, whose program is `code`.
+    fn cartridge(code: &[u16]) -> Vec<u8> {
+        let mut rom = vec![0; 0x10_0000];
+        rom[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 2, 0]);
+        rom[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+        rom[0x180..0x18E].copy_from_slice(b"GM 00000000-00");
+        rom[0x1B0..0x1BC].copy_from_slice(b"RA\xF8\x20\x00\x20\x00\x01\x00\x20\x3F\xFF");
+        for (i, w) in code.iter().enumerate() {
+            rom[0x200 + i * 2..0x202 + i * 2].copy_from_slice(&w.to_be_bytes());
+        }
+        rom
+    }
+
+    fn started(code: &[u16]) -> Genesis {
+        Genesis::new(&cartridge(code), Region::Auto).unwrap()
+    }
+
+    fn run(console: &mut Genesis, frames: usize) {
+        for _ in 0..frames {
+            console.run_frame(&InputState::default());
+        }
+    }
+
+    /// A branch to itself.
+    const STAY: u16 = 0x60FE;
+
+    fn state(console: &Genesis) -> Vec<u8> {
+        let mut w = StateWriter::new();
+        console.save_state(&mut w);
+        w.into_bytes()
+    }
+
     #[test]
     fn the_sound_comes_at_the_rate_it_says() {
-        // A stack, a start, and a branch to itself.
-        let mut rom = vec![0; 0x400];
-        rom[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 2, 0]);
-        rom[0x200..0x202].copy_from_slice(&[0x60, 0xFE]);
         for region in [Region::Americas, Region::Europe] {
-            let mut console = Genesis::new(&rom, region).unwrap();
+            let mut console = Genesis::new(&cartridge(&[STAY]), region).unwrap();
             let mut sound = Vec::new();
             // The first frame after power-on is a short one.
-            console.run_frame(&InputState::default());
+            run(&mut console, 1);
             console.drain_audio(&mut sound);
             sound.clear();
-            for _ in 0..100 {
-                console.run_frame(&InputState::default());
-            }
+            run(&mut console, 100);
             console.drain_audio(&mut sound);
             let info = console.info();
             let rate = sound.len() as f64 / 2.0 / 100.0 * info.frame_rate;
             assert!((rate / f64::from(info.audio_sample_rate) - 1.0).abs() < 0.001, "{region:?}: {rate}");
         }
+    }
+
+    #[test]
+    fn a_game_saves_and_the_save_outlasts_the_power() {
+        // MOVE.B #$12,$200001
+        let mut console = started(&[0x13FC, 0x0012, 0x0020, 0x0001, STAY]);
+        run(&mut console, 1);
+        let save = console.battery_save().unwrap();
+        assert_eq!((save.len(), save[1]), (0x4000, 0x12));
+        let mut other = started(&[STAY]);
+        other.load_battery_save(&save).unwrap();
+        other.reset();
+        assert_eq!(other.battery_save(), Some(save));
+    }
+
+    #[test]
+    fn a_state_goes_on_as_it_would_have() {
+        // Count in memory for ever: ADDQ.L #1,$FF0000; BRA back.
+        let mut console = started(&[0x52B9, 0x00FF, 0x0000, 0x60F8]);
+        console.apply_setting("controllers", "tap").unwrap();
+        run(&mut console, 3);
+        let saved = state(&console);
+        run(&mut console, 5);
+        let after = state(&console);
+        let mut other = started(&[0x52B9, 0x00FF, 0x0000, 0x60F8]);
+        other.apply_setting("controllers", "tap").unwrap();
+        other.load_state(&mut StateReader::new(&saved)).unwrap();
+        run(&mut other, 5);
+        assert!(state(&other) == after);
+        // One from before the cartridge was in it is refused.
+        let mut old = StateWriter::new();
+        old.section(*b"MD68", 1);
+        assert!(matches!(other.load_state(&mut StateReader::new(&old.into_bytes())), Err(StateError::UnsupportedVersion { .. })));
+    }
+
+    #[test]
+    fn a_setting_changes_the_console() {
+        // MOVE.B $A10001,$FF0000, for ever.
+        let mut console = started(&[0x13F9, 0x00A1, 0x0001, 0x00FF, 0x0000, 0x60F4]);
+        let mut version = |region: &str| {
+            console.apply_setting("region", region).unwrap();
+            run(&mut console, 2);
+            (console.ram()[0], console.info().frame_rate < 55.0)
+        };
+        assert_eq!(version("auto"), (0xA0, false));
+        assert_eq!(version("japan"), (0x20, false));
+        assert_eq!(version("europe"), (0xE0, true));
+        for def in SETTINGS {
+            let tessera_core::SettingKind::Choice(choices) = def.kind else { continue };
+            for (value, _) in choices {
+                console.apply_setting(def.key, value).unwrap();
+                run(&mut console, 1);
+            }
+            assert!(console.apply_setting(def.key, "nonsense").is_err());
+        }
+        console.apply_setting("controllers", "tap").unwrap();
+        assert_eq!((console.info().players, console.light_gun()), (5, false));
+        console.apply_setting("controllers", "menacer").unwrap();
+        assert_eq!((console.info().players, console.light_gun()), (1, true));
+    }
+
+    #[test]
+    fn cheats_change_the_rom_and_hold_memory() {
+        // MOVE.W $000300,$FF0002, for ever.
+        let mut console = started(&[0x33F9, 0x0000, 0x0300, 0x00FF, 0x0002, 0x60F4]);
+        console.set_cheats(&["000300:BEEF".into(), "FF0010:1234".into(), "FF0013:56".into()]).unwrap();
+        run(&mut console, 2);
+        assert_eq!((console.ram()[2..4].to_vec(), console.ram()[0x10..0x14].to_vec()), (vec![0xBE, 0xEF], vec![0x12, 0x34, 0, 0x56]));
+        console.set_cheats(&[]).unwrap();
+        run(&mut console, 1);
+        assert_eq!(console.ram()[2..4], [0, 0]);
+        assert!(console.set_cheats(&["nonsense".into()]).is_err());
+    }
+
+    #[test]
+    fn the_boot_rom_runs_first_when_its_wanted() {
+        // In the boot ROM: a stack, a start at $10, MOVE.W #$55AA,$FF0000,
+        // then stay.
+        let mut boot = vec![0; crate::BOOT_ROM_SIZE];
+        boot[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 0, 0x10]);
+        for (i, w) in [0x33FCu16, 0x55AA, 0x00FF, 0x0000, STAY].iter().enumerate() {
+            boot[0x10 + i * 2..0x12 + i * 2].copy_from_slice(&w.to_be_bytes());
+        }
+        let mut console = started(&[STAY]);
+        console.load_bios("bios_MD.bin", &boot).unwrap();
+        run(&mut console, 1);
+        assert_eq!(console.ram()[0], 0);
+        console.apply_setting("boot_rom", "true").unwrap();
+        console.reset();
+        run(&mut console, 1);
+        assert_eq!(console.ram()[..2], [0x55, 0xAA]);
+        assert!(console.load_bios("bios_MD.bin", &boot[1..]).is_err());
+    }
+
+    #[test]
+    fn a_light_gun_latches_the_beam() {
+        // The picture on, 40 cells across, the counters held when latched;
+        // the second port's TH an input that interrupts; then read the
+        // counters into memory for ever.
+        let mut console = started(&[
+            0x33FC, 0x8006, 0x00C0, 0x0004, 0x33FC, 0x8144, 0x00C0, 0x0004, 0x33FC, 0x8C81, 0x00C0, 0x0004, // the video chip
+            0x13FC, 0x0080, 0x00A1, 0x000B, // MOVE.B #$80,$A1000B
+            0x33F9, 0x00C0, 0x0008, 0x00FF, 0x0000, 0x60F4,
+        ]);
+        console.apply_setting("controllers", "menacer").unwrap();
+        let mut input = InputState::default();
+        let mut seen = |x: f32, y: f32| {
+            input.gun.at = Some((x, y));
+            for _ in 0..4 {
+                console.run_frame(&input);
+            }
+            (console.ram()[0], console.ram()[1])
+        };
+        let (line, left) = seen(0.1, 0.5);
+        assert_eq!(line, 112);
+        let (line, right) = seen(0.9, 0.25);
+        assert_eq!(line, 56);
+        // The counter goes by two dots, from 12 at the picture's edge.
+        assert_eq!((left, right), (12 + 16, 12 + 144));
+    }
+
+    #[test]
+    fn a_game_goes_on_top_of_sonic_and_knuckles() {
+        let mut knuckles = cartridge(&[STAY]);
+        knuckles.resize(0x20_0000, 0);
+        knuckles[0x180..0x18E].copy_from_slice(b"GM MK-1563 -00");
+        knuckles[0x1B0..0x1BC].fill(b' ');
+        let mut console = Genesis::new(&knuckles, Region::Auto).unwrap();
+        assert!(console.slot().is_some() && console.battery_save().is_none());
+        let mut top = cartridge(&[0x1234]);
+        console.set_slot(Some(&top)).unwrap();
+        assert_eq!(console.bus.wires.memory.cart.word(0x20_0200), 0x1234);
+        // The other game's memory comes with it.
+        assert!(console.battery_save().is_some());
+        // *Sonic 2* has more ROM put over its end.
+        top[0x183..0x18B].copy_from_slice(b"00001051");
+        console.load_bios(PATCH_FILE, &[0x77; crate::cart::PATCH_SIZE]).unwrap();
+        console.set_slot(Some(&top)).unwrap();
+        assert_eq!(console.bus.wires.memory.cart.word(0x30_0000), 0x7777);
+        console.set_slot(None).unwrap();
+        assert!(console.battery_save().is_none());
+        assert!(started(&[STAY]).set_slot(None).is_err());
+    }
+
+    #[test]
+    fn a_j_cart_has_the_third_and_fourth_players() {
+        let mut rom = cartridge(&[STAY]);
+        rom[0x180..0x18E].copy_from_slice(b"GM T-120096-00");
+        let mut console = Genesis::new(&rom, Region::Auto).unwrap();
+        assert_eq!(console.info().players, 4);
+        let held = |b: Button| Some(InputState::from_bits(1 << b as u32));
+        console.run_frame_with(&[None, None, held(Button::Up), held(Button::South)]);
+        let cart = &mut console.bus.wires.memory.cart;
+        assert_eq!(cart.word(0x38_FFFE), 0x2F7E);
+        cart.write_word(0x38_FFFE, 0);
+        assert_eq!(cart.word(0x38_FFFE), 0x3332);
     }
 }

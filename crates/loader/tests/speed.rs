@@ -25,8 +25,10 @@ use tessera_loader::{SystemKind, load};
 /// (every dot drawn while the CPU spins, the same build and desktop,
 /// 2026-12-24). The Super Nintendo measured 4.5 (every line drawn and
 /// the sound unit run while the processor spins, the same build and
-/// desktop, 2026-12-25).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0)];
+/// desktop, 2026-12-25). The Genesis measured 2.4 (every line drawn and
+/// both sound chips run while the processor spins, the same build, an
+/// M-series Mac, 2026-12-29).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -75,7 +77,19 @@ impl Disc for Blank {
 /// A system that keeps busy, made here.
 fn game(kind: SystemKind) -> Box<dyn System> {
     match kind {
-        SystemKind::Megadrive => unreachable!("no core yet"),
+        SystemKind::Megadrive => {
+            // The picture on, and a loop: every line is drawn and both
+            // sound chips run while the processor spins.
+            let mut rom = vec![0u8; 0x1_0000];
+            rom[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 2, 0]);
+            rom[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+            // MOVE.W #$8144,$C00004; MOVE.W #$8C81,$C00004; BRA to itself
+            let code: [u16; 9] = [0x33FC, 0x8144, 0x00C0, 0x0004, 0x33FC, 0x8C81, 0x00C0, 0x0004, 0x60FE];
+            for (i, word) in code.into_iter().enumerate() {
+                rom[0x200 + i * 2..0x202 + i * 2].copy_from_slice(&word.to_be_bytes());
+            }
+            load("speed.md", rom).unwrap().system
+        }
         SystemKind::GameBoy => {
             // The benchmark's: a loop that moves the background all through
             // every line.
@@ -145,10 +159,6 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 #[test]
 fn no_system_got_much_slower() {
     for kind in SystemKind::ALL {
-        // No core yet: it joins when it has one.
-        if kind == SystemKind::Megadrive {
-            continue;
-        }
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
         let mut system = game(kind);
         let input = InputState::default();

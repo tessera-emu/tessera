@@ -1,0 +1,598 @@
+//! The cartridge: its ROM, Sega's bank switching for the ones over 4 MB,
+//! and the memory it saves to, a RAM on a battery or a serial memory
+//! ([`crate::i2c`]).
+//!
+//! Where a cartridge's memory and its ROM are at the same addresses, the
+//! game says which it wants at `0xA130F1`: bit 0 for the memory, bit 1 to
+//! keep it from being written. The registers after that one choose which
+//! 512 KB of the ROM each of the seven places above the first shows.
+//!
+//! A few cartridges have more: *Virtua Racing*'s a processor
+//! ([`crate::svp`]), Codemasters' two controller ports (the J-Cart), and
+//! *Sonic & Knuckles* a place for another cartridge on top.
+
+use tessera_core::{StateError, StateReader, StateWriter};
+
+use crate::header::{Header, Ram, Width};
+use crate::boards::{Eeprom, answers_of, eeprom_of, is_j_cart, ram_of};
+use crate::i2c::I2c;
+use crate::io::Pad;
+use crate::svp::Svp;
+
+/// The size of a place a bank goes in.
+const BANK: usize = 0x8_0000;
+/// The cartridge's part of the 68000's bus.
+const SPACE: u32 = 0x40_0000;
+/// The most memory a header is believed about: the whole of the 64 KB a
+/// cartridge has decoded for one.
+const MOST_RAM: usize = 0x1_0000;
+/// An address no cartridge reaches: nothing but ROM.
+const NOWHERE: u32 = u32::MAX;
+/// Where a J-Cart's two ports are.
+const J_PORTS: std::ops::Range<u32> = 0x38_8000..0x39_0000;
+/// *Sonic & Knuckles*' product code, and how long it is.
+const KNUCKLES: &str = "MK-1563";
+const KNUCKLES_SIZE: usize = 0x20_0000;
+/// How long the ROM is that *Sonic & Knuckles* puts over the end of
+/// *Sonic the Hedgehog 2*.
+pub const PATCH_SIZE: usize = 0x4_0000;
+
+/// A cartridge's own RAM.
+#[derive(Clone)]
+struct Sram {
+    /// The first and last address it answers at, the first an even one
+    /// and the last an odd one.
+    start: u32,
+    end: u32,
+    width: Width,
+    battery: bool,
+    /// A byte for each address, those the chip isn't on left at 0xFF: how
+    /// other emulators' files have it.
+    data: Vec<u8>,
+}
+
+impl Sram {
+    fn new(ram: Ram) -> Option<Sram> {
+        let (start, end) = (ram.start & !1, ram.end | 1);
+        let len = (end.checked_sub(start)? as usize + 1).min(MOST_RAM);
+        (0x20_0000..SPACE).contains(&start).then(|| Sram { start, end: start + len as u32 - 1, width: ram.width, battery: ram.battery, data: vec![0xFF; len] })
+    }
+
+    fn holds(&self, addr: u32) -> bool {
+        (self.start..=self.end).contains(&addr)
+    }
+
+    /// Whether the chip is on this address's half of the bus.
+    fn wired(&self, addr: u32) -> bool {
+        match self.width {
+            Width::Words => true,
+            Width::Even => addr & 1 == 0,
+            Width::Odd => addr & 1 != 0,
+        }
+    }
+
+    fn write(&mut self, addr: u32, value: u8) {
+        if self.wired(addr) {
+            self.data[(addr - self.start) as usize] = value;
+        }
+    }
+}
+
+/// A serial memory and the lines it is on.
+#[derive(Clone)]
+struct Serial {
+    lines: &'static Eeprom,
+    /// Its lines' addresses are ROM but for the one word.
+    tight: bool,
+    chip: I2c,
+}
+
+impl Serial {
+    /// Whether an address is in the 64 KB one of its lines is in.
+    fn holds(&self, addr: u32, write: bool) -> bool {
+        let near = |line: u32| if self.tight { addr & !1 == line } else { addr >> 16 == line >> 16 };
+        if write { near(self.lines.write_data.0) || near(self.lines.clock.0) } else { near(self.lines.read_data.0) }
+    }
+
+    fn read(&self) -> u16 {
+        u16::from(self.chip.data()) << self.lines.read_data.1
+    }
+
+    /// A write of the bits in `mask`.
+    fn write(&mut self, addr: u32, value: u16, mask: u16) {
+        let line = |(at, bit): (u32, u8), was: bool| if at >> 16 == addr >> 16 && mask >> bit & 1 != 0 { value >> bit & 1 != 0 } else { was };
+        let clock = line(self.lines.clock, self.chip.clock());
+        let data = line(self.lines.write_data, self.chip.sent());
+        self.chip.set(clock, data);
+    }
+}
+
+#[derive(Clone)]
+pub struct Cart {
+    /// The ROM, filled out to a power of two with ones.
+    rom: Vec<u8>,
+    /// How long it was.
+    size: usize,
+    /// Where in the ROM each 512 KB of the bus is.
+    banks: [u32; 8],
+    /// Over 4 MB: the registers that choose are there.
+    banked: bool,
+    sram: Option<Sram>,
+    serial: Option<Serial>,
+    /// The memory shares its addresses with ROM, so the game chooses.
+    shared: bool,
+    /// The game has asked for the memory, and for it to be left alone.
+    ram_on: bool,
+    ram_locked: bool,
+    /// From here on an address may be something other than ROM.
+    other_from: u32,
+    /// The console's boot ROM, and whether it's in the cartridge's place.
+    boot: Option<Vec<u8>>,
+    booting: bool,
+    /// Words of the ROM a cheat has changed: where, and what was there.
+    patches: Vec<(usize, u16)>,
+    svp: Option<Box<Svp>>,
+    /// A J-Cart's two pads, and the select line they share.
+    pub pads: Option<[Pad; 2]>,
+    select: bool,
+    /// Words an unlicensed cartridge answers with past the ROM's space:
+    /// where, what, and whether it keeps what is written.
+    answers: Vec<(u32, u16, bool)>,
+}
+
+impl Cart {
+    /// `rom` in the cartridge's own order.
+    pub fn new(rom: &[u8]) -> Cart {
+        let header = Header::parse(rom);
+        let size = rom.len();
+        let sha1: String = tessera_core::hash::sha1(rom).iter().map(|b| format!("{b:02x}")).collect();
+        let product = header.as_ref().map_or("", Header::product);
+        let svp = Svp::is_in(rom).then(|| Box::new(Svp::new()));
+        let serial = eeprom_of(product, &sha1).map(|lines| Serial { lines, tight: size > lines.read_data.0 as usize, chip: I2c::new(lines.size) });
+        // The header calls most serial memories RAM: the lists know better.
+        let listed = ram_of(product, &sha1);
+        let ram = match &serial {
+            Some(_) => None,
+            None => listed.unwrap_or_else(|| header.as_ref().and_then(|h| h.ram).or_else(|| locked_on_ram(rom))),
+        };
+        let sram = ram.and_then(Sram::new).filter(|_| svp.is_none());
+        let pads = is_j_cart(product, &sha1).then(|| [Pad::default(); 2]);
+        let lowest = |s: &Serial| [s.lines.read_data.0, s.lines.write_data.0, s.lines.clock.0].into_iter().min().unwrap_or(NOWHERE);
+        let from = [sram.as_ref().map(|s| s.start), serial.as_ref().map(lowest), pads.map(|_| J_PORTS.start), svp.as_ref().map(|_| 0x30_0000)];
+        let other_from = from.into_iter().flatten().min().unwrap_or(NOWHERE);
+        // Where the list says the memory is, it always is.
+        let shared = listed.is_none() && sram.as_ref().is_some_and(|s| (s.start as usize) < size);
+        let mut filled = rom.to_vec();
+        filled.resize(size.next_power_of_two().max(2), 0xFF);
+        let mut cart = Cart {
+            rom: filled,
+            size,
+            banks: [0; 8],
+            banked: size > SPACE as usize,
+            sram,
+            serial,
+            shared,
+            ram_on: false,
+            ram_locked: false,
+            other_from,
+            boot: None,
+            booting: false,
+            patches: Vec::new(),
+            svp,
+            pads,
+            select: true,
+            answers: answers_of(&sha1).iter().map(|&(at, word)| (at, word.unwrap_or(0), word.is_none())).collect(),
+        };
+        cart.power();
+        cart
+    }
+
+    /// The power goes on: the first 4 MB in order, and the ROM where the
+    /// memory shares its place.
+    pub fn power(&mut self) {
+        for (i, bank) in self.banks.iter_mut().enumerate() {
+            *bank = (i * BANK) as u32;
+        }
+        self.ram_on = !self.shared;
+        self.ram_locked = false;
+        self.booting = self.boot.is_some();
+        if let Some(serial) = &mut self.serial {
+            serial.chip.power();
+        }
+        if let Some(svp) = &mut self.svp {
+            **svp = Svp::new();
+        }
+        for answer in self.answers.iter_mut().filter(|a| a.2) {
+            answer.1 = 0;
+        }
+    }
+
+    /// Whether the cartridge has a place for another on top.
+    pub fn is_knuckles(rom: &[u8]) -> bool {
+        rom.len() == KNUCKLES_SIZE && Header::parse(rom).is_some_and(|h| h.product() == KNUCKLES)
+    }
+
+    /// The ROM the console sees with `top` in that place. `patch` is what
+    /// it puts over the end of *Sonic the Hedgehog 2*.
+    pub fn locked_on(knuckles: &[u8], top: &[u8], patch: Option<&[u8]>) -> Vec<u8> {
+        let mut rom = [knuckles, top].concat();
+        let second = Header::parse(top).is_some_and(|h| h.product() == "00001051");
+        if let Some(patch) = patch.filter(|_| second) {
+            rom.resize(0x30_0000, 0xFF);
+            rom.extend(patch);
+        }
+        rom
+    }
+
+    /// The console's boot ROM, to be in the cartridge's place from the
+    /// next power-on; `None` for a console without one.
+    pub fn set_boot(&mut self, rom: Option<Vec<u8>>) {
+        self.boot = rom.filter(|r| r.len().is_power_of_two() && r.len() >= 2);
+        self.booting &= self.boot.is_some();
+    }
+
+    /// The boot ROM hands over to the cartridge, or takes its place back.
+    pub fn show_cartridge(&mut self, shown: bool) {
+        self.booting = !shown && self.boot.is_some();
+    }
+
+    /// Whether the console has a boot ROM.
+    pub fn has_boot(&self) -> bool {
+        self.boot.is_some()
+    }
+
+    #[inline]
+    fn at(&self, addr: u32) -> usize {
+        (self.banks[(addr >> 19 & 7) as usize] | addr & (BANK as u32 - 1)) as usize & (self.rom.len() - 1)
+    }
+
+    #[inline]
+    pub fn word(&self, addr: u32) -> u16 {
+        if self.booting || addr >= self.other_from {
+            return self.other_word(addr);
+        }
+        self.rom_word(addr)
+    }
+
+    #[inline]
+    fn rom_word(&self, addr: u32) -> u16 {
+        let at = self.at(addr) & !1;
+        u16::from_be_bytes([self.rom[at], self.rom[at + 1]])
+    }
+
+    #[inline]
+    pub fn byte(&self, addr: u32) -> u8 {
+        let word = self.word(addr);
+        (if addr & 1 == 0 { word >> 8 } else { word }) as u8
+    }
+
+    #[cold]
+    fn other_word(&self, addr: u32) -> u16 {
+        if let Some(boot) = self.boot.as_ref().filter(|_| self.booting) {
+            let at = addr as usize & (boot.len() - 1) & !1;
+            return u16::from_be_bytes([boot[at], boot[at + 1]]);
+        }
+        if let Some(svp) = self.svp.as_ref().filter(|_| addr >= 0x30_0000) {
+            return svp.read(addr);
+        }
+        if let Some([one, two]) = self.pads.as_ref().filter(|_| J_PORTS.contains(&addr)) {
+            // The second pad's select line isn't there to be read.
+            let select = if self.select { 0x40 } else { 0 };
+            return u16::from(two.lines(self.select, 0)) << 8 | u16::from(one.lines(self.select, 0) | select);
+        }
+        if let Some(serial) = self.serial.as_ref().filter(|s| s.holds(addr, false)) {
+            return serial.read();
+        }
+        if let Some(ram) = self.sram.as_ref().filter(|r| self.ram_on && r.holds(addr)) {
+            let at = (addr & !1).wrapping_sub(ram.start) as usize;
+            return u16::from_be_bytes([ram.data[at], ram.data[at + 1]]);
+        }
+        self.rom_word(addr)
+    }
+
+    pub fn write_byte(&mut self, addr: u32, value: u8) {
+        if addr < self.other_from {
+            return;
+        }
+        let half = if addr & 1 == 0 { 0xFF00 } else { 0xFF };
+        if let Some(svp) = &mut self.svp {
+            svp.write(addr, u16::from_be_bytes([value; 2]), half);
+        } else if self.pads.is_some() && J_PORTS.contains(&addr) {
+            self.select = value & 1 != 0;
+        } else if let Some(ram) = self.sram.as_mut().filter(|r| self.ram_on && !self.ram_locked && r.holds(addr)) {
+            ram.write(addr, value);
+        } else if let Some(serial) = self.serial.as_mut().filter(|s| s.holds(addr, true)) {
+            serial.write(addr, u16::from_be_bytes([value; 2]), half);
+        }
+    }
+
+    pub fn write_word(&mut self, addr: u32, value: u16) {
+        if addr < self.other_from {
+            return;
+        }
+        if let Some(serial) = self.serial.as_mut().filter(|s| s.holds(addr, true)) {
+            // Both lines at once, not one and then the other.
+            serial.write(addr, value, 0xFFFF);
+        } else {
+            self.write_byte(addr & !1, (value >> 8) as u8);
+            self.write_byte(addr | 1, value as u8);
+        }
+    }
+
+    /// The registers at `0xA130F1` to `0xA130FF`, on the odd bytes.
+    pub fn write_register(&mut self, addr: u32, value: u8) {
+        match addr & 0xFF {
+            0xF1 if self.shared => {
+                self.ram_on = value & 1 != 0;
+                self.ram_locked = value & 2 != 0;
+            }
+            n @ 0xF3..=0xFF if self.banked && n & 1 != 0 => self.banks[(n as usize - 0xF1) / 2] = u32::from(value) * BANK as u32,
+            _ => {}
+        }
+    }
+
+    /// What the cartridge says past the ROM's space, if anything.
+    pub fn answer(&self, addr: u32) -> Option<u16> {
+        self.answers.iter().find(|a| a.0 == addr & !1).map(|a| a.1)
+    }
+
+    pub fn write_answer(&mut self, addr: u32, value: u16) {
+        if let Some(answer) = self.answers.iter_mut().find(|a| a.2 && a.0 == addr & !1) {
+            answer.1 = value;
+        }
+    }
+
+    // ----- the processor some have ---------------------------------------------
+
+    pub fn has_svp(&self) -> bool {
+        self.svp.is_some()
+    }
+
+    /// Run it up to the master clock.
+    #[inline]
+    pub fn run_to(&mut self, clock: u64) {
+        if let Some(svp) = &mut self.svp {
+            svp.run_to(clock, &self.rom);
+        }
+    }
+
+    pub fn read_svp(&mut self, addr: u32) -> Option<u16> {
+        self.svp.as_mut().map(|s| s.read_register(addr))
+    }
+
+    pub fn write_svp(&mut self, addr: u32, value: u16) {
+        if let Some(svp) = &mut self.svp {
+            svp.write_register(addr, value);
+        }
+    }
+
+    // ----- cheats -------------------------------------------------------------
+
+    /// Put these words in the ROM in place of the ones before.
+    pub fn set_patches(&mut self, words: &[(u32, u16)]) {
+        for (at, was) in std::mem::take(&mut self.patches).into_iter().rev() {
+            self.rom[at..at + 2].copy_from_slice(&was.to_be_bytes());
+        }
+        for &(addr, value) in words {
+            let at = addr as usize & (self.rom.len() - 1) & !1;
+            self.patches.push((at, u16::from_be_bytes([self.rom[at], self.rom[at + 1]])));
+            self.rom[at..at + 2].copy_from_slice(&value.to_be_bytes());
+        }
+    }
+
+    // ----- saves --------------------------------------------------------------
+
+    pub fn battery_save(&self) -> Option<Vec<u8>> {
+        match (&self.serial, &self.sram) {
+            (Some(serial), _) => Some(serial.chip.memory().to_vec()),
+            (_, Some(ram)) => ram.battery.then(|| ram.data.clone()),
+            _ => None,
+        }
+    }
+
+    /// A save from here or from another emulator, some of which leave off
+    /// the end of a file when nothing was written there.
+    pub fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
+        let to = match (&mut self.serial, &mut self.sram) {
+            (Some(serial), _) => serial.chip.memory_mut(),
+            (_, Some(ram)) if ram.battery => &mut ram.data,
+            _ => return Err("this game has no battery-backed save".into()),
+        };
+        if data.is_empty() {
+            return Err("the save file is empty".into());
+        }
+        let len = data.len().min(to.len());
+        to.fill(0xFF);
+        to[..len].copy_from_slice(&data[..len]);
+        // A file with only the wired bytes (BlastEm's): the other half
+        // of one with all of them is the same byte throughout.
+        if let Some(ram) = self.sram.as_mut().filter(|r| self.serial.is_none() && r.width != Width::Words && data.len() * 2 == r.data.len()) {
+            let idle = usize::from(ram.width == Width::Even);
+            if data[idle..].iter().step_by(2).any(|&b| b != data[idle]) {
+                ram.data.fill(0xFF);
+                for (pair, &byte) in ram.data.as_chunks_mut::<2>().0.iter_mut().zip(data) {
+                    pair[1 - idle] = byte;
+                }
+            }
+        }
+        // What isn't wired stays at 0xFF, whatever another emulator put
+        // there, so a save doesn't look changed.
+        if let Some(ram) = self.sram.as_mut().filter(|_| self.serial.is_none()) {
+            for at in 0..ram.data.len() {
+                if !ram.wired(at as u32) {
+                    ram.data[at] = 0xFF;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What the cartridge is, in a line for a developer.
+    pub fn describe(&self) -> String {
+        let more = [(self.svp.is_some(), ", an SVP"), (self.pads.is_some(), ", two controller ports")].into_iter().filter(|m| m.0).map(|m| m.1).collect::<String>();
+        let memory = match (&self.serial, &self.sram) {
+            (Some(s), _) => format!(", serial memory of {} bytes ({})", s.lines.size, s.lines.name),
+            (_, Some(r)) => format!(", RAM at {:06X} to {:06X}{}", r.start, r.end, if r.battery { " on a battery" } else { "" }),
+            _ => String::new(),
+        };
+        format!("{} KB{}{more}{memory}{}", self.size / 1024, if self.banked { ", in banks" } else { "" }, if self.shared { ", in the ROM's place when asked for" } else { "" })
+    }
+
+    pub fn save_state(&self, w: &mut StateWriter) {
+        for bank in self.banks {
+            w.u32(bank);
+        }
+        w.bool(self.ram_on);
+        w.bool(self.ram_locked);
+        w.bool(self.booting);
+        if let Some(ram) = &self.sram {
+            w.bytes(&ram.data);
+        }
+        if let Some(serial) = &self.serial {
+            serial.chip.save_state(w);
+        }
+        w.bool(self.select);
+        for answer in &self.answers {
+            w.u16(answer.1);
+        }
+        if let Some(svp) = &self.svp {
+            svp.save_state(w);
+        }
+    }
+
+    pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        for bank in &mut self.banks {
+            *bank = r.u32()? & !(BANK as u32 - 1);
+        }
+        self.ram_on = r.bool()?;
+        self.ram_locked = r.bool()?;
+        self.booting = r.bool()? && self.boot.is_some();
+        if let Some(ram) = &mut self.sram {
+            r.bytes_into(&mut ram.data)?;
+        }
+        if let Some(serial) = &mut self.serial {
+            serial.chip.load_state(r)?;
+        }
+        self.select = r.bool()?;
+        for answer in &mut self.answers {
+            answer.1 = r.u16()?;
+        }
+        if let Some(svp) = &mut self.svp {
+            svp.load_state(r)?;
+        }
+        Ok(())
+    }
+}
+
+/// *Sonic & Knuckles* with *Sonic the Hedgehog 3* on top, in one file: the
+/// header is the first game's, which has no memory, and the memory is the
+/// other's, whose own header is 2 MB on.
+fn locked_on_ram(rom: &[u8]) -> Option<Ram> {
+    let below = rom.get(KNUCKLES_SIZE..).filter(|r| r.len() > 0x200)?;
+    let first = Header::parse(rom)?;
+    if first.product() != KNUCKLES {
+        return None;
+    }
+    Header::parse(below)?.ram
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ROM of `size` whose every 512 KB starts with its number, and a
+    /// header with these bytes for its memory.
+    fn rom(size: usize, ram: &[u8]) -> Vec<u8> {
+        let mut rom = vec![0; size];
+        for (i, bank) in rom.chunks_mut(BANK).enumerate() {
+            bank[1] = i as u8;
+        }
+        rom[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+        rom[0x180..0x18E].copy_from_slice(b"GM 00000000-00");
+        rom[0x1B0..0x1B0 + ram.len()].copy_from_slice(ram);
+        rom
+    }
+
+    const ODD: &[u8] = b"RA\xF8\x20\x00\x20\x00\x01\x00\x20\x3F\xFF";
+
+    #[test]
+    fn a_large_cartridge_shows_the_banks_it_is_told_to() {
+        let mut cart = Cart::new(&rom(5 << 20, b""));
+        assert_eq!(cart.word(0x38_0000), 7);
+        cart.write_register(0xA1_30FF, 9);
+        cart.write_register(0xA1_30F3, 8);
+        assert_eq!((cart.word(0x38_0000), cart.word(0x08_0000), cart.word(0)), (9, 8, 0));
+        // A smaller one has nothing there to tell.
+        let mut small = Cart::new(&rom(1 << 20, b""));
+        small.write_register(0xA1_30F3, 0);
+        assert_eq!(small.word(0x08_0000), 1);
+    }
+
+    #[test]
+    fn memory_on_half_the_bus_is_kept_as_other_emulators_do() {
+        let mut cart = Cart::new(&rom(1 << 20, ODD));
+        cart.write_word(0x20_0000, 0x1234);
+        cart.write_byte(0x20_0002, 0x56);
+        cart.write_byte(0x20_0003, 0x78);
+        assert_eq!((cart.word(0x20_0000), cart.byte(0x20_0003)), (0xFF34, 0x78));
+        let save = cart.battery_save().unwrap();
+        assert_eq!((save.len(), &save[..4]), (0x4000, &[0xFF, 0x34, 0xFF, 0x78][..]));
+        // Zeros in the unused half, and a file cut short, come in the same.
+        let mut again = Cart::new(&rom(1 << 20, ODD));
+        again.load_battery_save(&[0, 0x34, 0, 0x78]).unwrap();
+        assert_eq!(again.battery_save().unwrap(), save);
+        // As does one with the wired bytes alone.
+        let mut packed = vec![0xFF; 0x2000];
+        packed[..3].copy_from_slice(&[0x34, 0x78, 0x9A]);
+        again.load_battery_save(&packed).unwrap();
+        assert_eq!(again.battery_save().unwrap()[..6], [0xFF, 0x34, 0xFF, 0x78, 0xFF, 0x9A]);
+        // But not one that is only cut short to that length.
+        again.load_battery_save(&save[..0x2000]).unwrap();
+        assert_eq!(again.battery_save().unwrap(), save);
+        assert!(Cart::new(&rom(1 << 20, b"")).load_battery_save(&[1]).is_err());
+    }
+
+    #[test]
+    fn memory_in_the_roms_place_shows_when_asked_for() {
+        let mut cart = Cart::new(&rom(4 << 20, ODD));
+        assert_eq!(cart.word(0x20_0000), 4);
+        cart.write_byte(0x20_0001, 0x99);
+        cart.write_register(0xA1_30F1, 1);
+        assert_eq!(cart.word(0x20_0000), 0xFFFF, "a write while it wasn't there did nothing");
+        cart.write_byte(0x20_0001, 0x99);
+        cart.write_register(0xA1_30F1, 3);
+        cart.write_byte(0x20_0001, 0x11);
+        assert_eq!(cart.byte(0x20_0001), 0x99);
+        // Past the memory it is still ROM.
+        assert_eq!(cart.word(0x28_0000), 5);
+        cart.write_register(0xA1_30F1, 0);
+        assert_eq!(cart.word(0x20_0000), 4);
+    }
+
+    #[test]
+    fn a_header_that_makes_no_sense_gives_no_memory() {
+        for ram in [&b"RA\xF8\x20\x00\x00\x00\x00\x00\x00\xFF\xFF"[..], b"RA\xF8\x20\x00\xFF\x00\x00\x00\xFF\xFF\xFF"] {
+            assert!(Cart::new(&rom(1 << 20, ram)).battery_save().is_none());
+        }
+    }
+
+    #[test]
+    fn a_cheat_changes_the_rom_until_it_is_taken_out() {
+        let mut cart = Cart::new(&rom(1 << 20, b""));
+        cart.set_patches(&[(0x08_0000, 0xABCD), (0x08_0000, 0x1111)]);
+        assert_eq!(cart.word(0x08_0000), 0x1111);
+        cart.set_patches(&[]);
+        assert_eq!(cart.word(0x08_0000), 1);
+    }
+
+    #[test]
+    fn the_boot_rom_stands_in_until_it_hands_over() {
+        let mut cart = Cart::new(&rom(1 << 20, b""));
+        cart.set_boot(Some(vec![0x77; 0x800]));
+        assert_eq!(cart.word(0x08_0000), 1, "not before the power goes on again");
+        cart.power();
+        assert_eq!(cart.word(0x08_0000), 0x7777);
+        cart.show_cartridge(true);
+        assert_eq!(cart.word(0x08_0000), 1);
+    }
+}

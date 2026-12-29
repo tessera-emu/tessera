@@ -9,6 +9,8 @@
 //! Pavone), set out here as a table: the game, its chip's size, and the
 //! wiring.
 
+use crate::header::{Ram, Width};
+
 /// A place on the 68000's bus: the address of a 16-bit word, and which of
 /// its bits, 15 the highest. Bits 8 to 15 are the byte at the address
 /// itself, 0 to 7 the byte after.
@@ -292,6 +294,145 @@ pub fn eeprom_of(product: &str, sha1: &str) -> Option<&'static Eeprom> {
     EEPROMS
         .iter()
         .find(|e| e.key == product || e.key.eq_ignore_ascii_case(sha1))
+}
+
+/// Battery memory a header leaves out or gets wrong: the product code or
+/// the ROM's SHA-1, and where the memory is, on the odd bytes. An end
+/// below the start is a game that has none, whatever its header says.
+///
+/// From BlastEm's `rom.db`, and what Genesis Plus GX's notes say of the
+/// last four.
+const RAMS: &[(&str, u32, u32)] = &[
+    ("T-172196", 0x20_0001, 0x20_7FFF), // Madden NFL 98
+    ("T-50286", 0x20_0001, 0x20_3FFF),  // Buck Rogers: Countdown to Doomsday
+    ("ACLD012", 0x20_0001, 0x20_FFFF),  // Hardball III
+    ("T-50166", 0x20_0001, 0x20_FFFF),  // Might and Magic
+    (
+        "d366d05644eb59a14baf3c2e7281c1584630c021",
+        0x20_0001,
+        0x20_FFFF,
+    ), // Might and Magic III
+    ("T-172116", 0x20_0001, 0x20_FFFF), // Triple Play: Gold Edition
+    ("T-172026", 0x20_0001, 0x20_FFFF), // Triple Play 96
+    ("T-172036", 0x20_0001, 0x20_3FFF), // NHL 96
+    ("T-172186", 0x20_0001, 0x20_3FFF), // NBA Live 98
+    ("T-172176", 0x20_0001, 0x20_FFFF), // NHL 98
+    ("T-26013", 0x20_0001, 0x20_3FFF),  // Psy-O-Blade
+    ("T-50086", 0x20_0001, 0x20_3FFF),  // PGA Tour Golf
+    ("ACLD007", 0x20_0001, 0x20_0FFF),  // Winter Challenge
+    ("T-113016", 1, 0),                 // Pugsy, which checks for a copier by it
+];
+
+/// The memory a game has by that list: `Some(None)` for none at all.
+pub fn ram_of(product: &str, sha1: &str) -> Option<Option<Ram>> {
+    let &(_, start, end) = RAMS.iter().find(|r| r.0 == product || r.0 == sha1)?;
+    Some((start < end).then_some(Ram {
+        start,
+        end,
+        battery: true,
+        width: Width::Odd,
+    }))
+}
+
+/// Codemasters' cartridges with two more controller ports on them (the
+/// J-Cart).
+const J_CARTS: &[&str] = &[
+    "222a66cdb8865a7f89e5a72418413888bb400176", // Pete Sampras Tennis
+    "4c830ace4590294bb374b4cab71ebebf44d9a07a", // Pete Sampras Tennis
+    "6d3df64ab8bb0b559f216adca62d1cdd74704a26", // Micro Machines: Military
+    "T-120096",                                 // Micro Machines 2
+    "e8ff759679a0df2b3f9ece37ef686f248d3cf37b", // Micro Machines: Turbo Tournament '96
+];
+
+pub fn is_j_cart(product: &str, sha1: &str) -> bool {
+    J_CARTS.contains(&product) || J_CARTS.contains(&sha1)
+}
+
+/// Unlicensed games whose cartridges answer at a few addresses with words
+/// of their own, which they check for, or keep what is written there:
+/// `None`.
+type Answers = &'static [(u32, Option<u16>)];
+const ANSWERS: &[(&str, Answers)] = &[
+    // Ya Se Chuan Shuo
+    (
+        "8fe0806427e123717ba20478ab1410c25fa942e6",
+        &[
+            (0x40_0000, Some(0x6300)),
+            (0x40_0002, Some(0x9800)),
+            (0x40_0004, Some(0xC900)),
+            (0x40_0006, Some(0x1800)),
+        ],
+    ),
+    // 16 Zhang Ma Jiang
+    (
+        "7857c797245b52641a3d1d4512089bccb0ed5359",
+        &[(0x40_0002, Some(0xAA00)), (0x40_0006, Some(0xF000))],
+    ),
+    // Elf Wor
+    (
+        "5fc4591fbb1acc64e184466c7b6287c7f64e0b7a",
+        &[
+            (0x40_0000, Some(0x5500)),
+            (0x40_0002, Some(0x0F00)),
+            (0x40_0004, Some(0xC900)),
+            (0x40_0006, Some(0x1800)),
+        ],
+    ),
+    // Huan Le Tao Qi Shu: Smart Mouse
+    (
+        "df7a2527875317406b466175f0614d343dd32117",
+        &[
+            (0x40_0000, Some(0x5500)),
+            (0x40_0002, Some(0x0F00)),
+            (0x40_0004, Some(0xAA00)),
+            (0x40_0006, Some(0xF000)),
+        ],
+    ),
+    // Mighty Morphin Power Rangers: The Fighting Edition
+    (
+        "25d2d6a5ab20e16b8b42b67e5fb338421b64b29b",
+        &[
+            (0x40_0000, Some(0x5500)),
+            (0x40_0002, Some(0x0F00)),
+            (0x40_0004, Some(0xC900)),
+            (0x40_0006, Some(0x1800)),
+        ],
+    ),
+    // Super Bubble Bobble MD
+    (
+        "03f40c14624f1522d6e3105997d14e8eaba12257",
+        &[(0x40_0000, Some(0x5500)), (0x40_0002, Some(0x0F00))],
+    ),
+    // Thunderbolt II
+    (
+        "3dca68795b6c9a16cafa5e71218d5ce83aa465fc",
+        &[(0x40_0000, Some(0x5500)), (0x40_0006, Some(0xF000))],
+    ),
+    // Rock Heaven
+    (
+        "5e5ca20b39122c86b8f662bd8014af674f9dbed7",
+        &[(0x50_0008, Some(0x5082))],
+    ),
+    // Rock World
+    (
+        "68366449fd1497538741b5a1949e342202d48948",
+        &[(0x50_0008, Some(0x4000)), (0x50_0208, Some(0xA000))],
+    ),
+    // The Lion King II
+    (
+        "5649fa1fbfb28d58b0608e8ebc5dc7bd5c4c9678",
+        &[
+            (0x40_0000, None),
+            (0x40_0002, None),
+            (0x40_0004, None),
+            (0x40_0006, None),
+        ],
+    ),
+];
+
+/// What a game's cartridge answers with past the ROM's space.
+pub fn answers_of(sha1: &str) -> Answers {
+    ANSWERS.iter().find(|a| a.0 == sha1).map_or(&[], |a| a.1)
 }
 
 #[cfg(test)]

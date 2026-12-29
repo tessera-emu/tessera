@@ -17,6 +17,7 @@
 use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::{m68k, z80};
 
+use crate::cart::Cart;
 use crate::io::{Device, Port};
 use crate::sound::Sound;
 use crate::vdp::{DmaSource, Vdp};
@@ -31,32 +32,14 @@ pub const Z80: u64 = 15;
 const REFRESH_EVERY: u64 = 128 * M68K;
 const REFRESH_HOLD: u64 = 2 * M68K;
 
-/// The cartridge's ROM and the 68000's memory: what a DMA reads from.
+/// The cartridge and the 68000's memory: what a DMA reads from.
 pub struct Memory {
-    /// The cartridge, filled out to a power of two with ones.
-    pub rom: Vec<u8>,
+    pub cart: Cart,
     /// The 68000's 64 KB.
     pub ram: Box<[u8; 0x1_0000]>,
 }
 
 impl Memory {
-    fn new(cartridge: &[u8]) -> Memory {
-        let mut rom = cartridge.to_vec();
-        rom.resize(cartridge.len().next_power_of_two().max(2), 0xFF);
-        Memory { rom, ram: Box::new([0; 0x1_0000]) }
-    }
-
-    #[inline]
-    fn rom_byte(&self, addr: u32) -> u8 {
-        self.rom[addr as usize & (self.rom.len() - 1)]
-    }
-
-    #[inline]
-    fn rom_word(&self, addr: u32) -> u16 {
-        let at = addr as usize & (self.rom.len() - 1) & !1;
-        u16::from_be_bytes([self.rom[at], self.rom[at + 1]])
-    }
-
     #[inline]
     fn ram_word(&self, addr: u32) -> u16 {
         let at = addr as usize & 0xFFFE;
@@ -67,7 +50,10 @@ impl Memory {
 impl DmaSource for Memory {
     fn dma_read(&mut self, addr: u32) -> u16 {
         match addr >> 16 & 0xFF {
-            0x00..=0x3F => self.rom_word(addr),
+            // Its processor hands a DMA each word one late, and the game
+            // asks from one further on.
+            0x00..=0x3F if self.cart.has_svp() => self.cart.word(addr.wrapping_sub(2) & 0x3F_FFFF),
+            0x00..=0x3F => self.cart.word(addr),
             0xE0..=0xFF => self.ram_word(addr),
             _ => 0xFFFF,
         }
@@ -94,9 +80,10 @@ pub struct Wires {
     /// When the Z80 has let go of its bus, once asked.
     granted_at: u64,
     pub ports: [Port; 3],
-    /// The version register: bit 7 for a console sold outside Japan, bit 6
-    /// for 50 Hz, bit 5 for nothing in the expansion port.
-    version: u8,
+    /// A console sold outside Japan, as the version register says.
+    pub overseas: bool,
+    /// When a light gun sees the picture's beam, or never.
+    pub gun_at: u64,
     /// The last word on the 68000's data lines, which is what an address
     /// nothing answers at reads as.
     open: u16,
@@ -218,7 +205,10 @@ impl Wires {
 
     fn io_read(&mut self, addr: u32) -> u8 {
         match addr >> 1 & 0xF {
-            0 => self.version,
+            // Bit 7 for a console sold outside Japan, bit 6 for 50 Hz, bit
+            // 5 for nothing in the expansion port, and bit 0 for one with
+            // a boot ROM.
+            0 => u8::from(self.overseas) << 7 | u8::from(self.vdp.pal()) << 6 | 0x20 | u8::from(self.memory.cart.has_boot()),
             n @ 1..=3 => self.ports[n as usize - 1].read(self.clock),
             n @ 4..=6 => self.ports[n as usize - 4].control(),
             n => self.ports[(n as usize - 7) / 3].serial((n as usize - 7) % 3),
@@ -239,6 +229,43 @@ impl Wires {
         if fell {
             self.run_vdp();
             self.vdp.latch_hv();
+            self.lines();
+        }
+        if let Some(pad) = self.ports[1].four_way() {
+            self.ports[0].choose(pad);
+        }
+    }
+
+    /// The registers beside the controller ports' that a cartridge or a
+    /// boot ROM has, by a word.
+    fn other_read(&mut self, addr: u32) -> u16 {
+        if addr & 0xFFF0 == 0x5000 {
+            self.memory.cart.run_to(self.clock);
+            return self.memory.cart.read_svp(addr).unwrap_or(self.open);
+        }
+        self.open
+    }
+
+    fn other_write(&mut self, addr: u32, value: u16) {
+        match addr & 0xFFF0 {
+            0x30F0 => self.memory.cart.write_register(addr | 1, value as u8),
+            0x4100 => self.memory.cart.show_cartridge(value & 1 != 0),
+            0x5000 => {
+                self.memory.cart.run_to(self.clock);
+                self.memory.cart.write_svp(addr, value);
+            }
+            _ => {}
+        }
+    }
+
+    /// The light gun sees the beam: its line falls, as a pad's select
+    /// line does.
+    fn gun_sees(&mut self) {
+        let at = std::mem::replace(&mut self.gun_at, u64::MAX);
+        if self.ports[1].aims() {
+            self.vdp.run_to(at, &mut self.memory);
+            self.vdp.latch_hv();
+            self.lines();
         }
     }
 
@@ -272,7 +299,7 @@ impl Wires {
     /// the Z80's side, are a byte wide and answer on both halves.
     fn read_byte(&mut self, addr: u32) -> u8 {
         match addr >> 16 & 0xFF {
-            0x00..=0x3F => self.memory.rom_byte(addr),
+            0x00..=0x3F => self.memory.cart.byte(addr),
             0xA0 => {
                 self.clock += M68K;
                 self.refresh = (self.refresh + M68K) % REFRESH_EVERY;
@@ -281,20 +308,26 @@ impl Wires {
             0xA1 => match addr & 0xFF00 {
                 0x0000 if addr & 0xE0 == 0 => self.io_read(addr),
                 0x1100 if addr & 1 == 0 => (self.open >> 8) as u8 & 0xFE | u8::from(!self.granted()),
-                _ => (if addr & 1 == 0 { self.open >> 8 } else { self.open }) as u8,
+                _ => {
+                    let word = self.other_read(addr);
+                    (if addr & 1 == 0 { word >> 8 } else { word }) as u8
+                }
             },
             0xC0..=0xDF => {
                 let word = self.vdp_read(addr);
                 (if addr & 1 == 0 { word >> 8 } else { word }) as u8
             }
             0xE0..=0xFF => self.memory.ram[addr as usize & 0xFFFF],
-            _ => (if addr & 1 == 0 { self.open >> 8 } else { self.open }) as u8,
+            _ => {
+                let word = self.memory.cart.answer(addr).unwrap_or(self.open);
+                (if addr & 1 == 0 { word >> 8 } else { word }) as u8
+            }
         }
     }
 
     fn read_word(&mut self, addr: u32) -> u16 {
         let value = match addr >> 16 & 0xFF {
-            0x00..=0x3F => self.memory.rom_word(addr),
+            0x00..=0x3F => self.memory.cart.word(addr),
             0xA0 => {
                 let byte = u16::from(self.read_byte(addr));
                 byte << 8 | byte
@@ -305,11 +338,11 @@ impl Wires {
                     byte << 8 | byte
                 }
                 0x1100 => self.open & 0xFEFF | u16::from(!self.granted()) << 8,
-                _ => self.open,
+                _ => self.other_read(addr),
             },
             0xC0..=0xDF => self.vdp_read(addr),
             0xE0..=0xFF => self.memory.ram_word(addr),
-            _ => self.open,
+            _ => self.memory.cart.answer(addr).unwrap_or(self.open),
         };
         self.open = value;
         value
@@ -319,6 +352,7 @@ impl Wires {
     /// [`Bus`] takes.
     fn write_byte(&mut self, addr: u32, value: u8) {
         match addr >> 16 & 0xFF {
+            0x00..=0x3F => self.memory.cart.write_byte(addr, value),
             0xA0 => {
                 self.clock += M68K;
                 self.refresh = (self.refresh + M68K) % REFRESH_EVERY;
@@ -327,24 +361,28 @@ impl Wires {
                 }
             }
             0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value),
+            // A byte is on both halves of the bus.
+            0xA1 => self.other_write(addr, u16::from_be_bytes([value; 2])),
             0xC0..=0xDF => self.vdp_write(addr, u16::from(value) << 8 | u16::from(value)),
             0xE0..=0xFF => self.memory.ram[addr as usize & 0xFFFF] = value,
-            _ => {}
+            _ => self.memory.cart.write_answer(addr, u16::from_be_bytes([value; 2])),
         }
     }
 
     fn write_word(&mut self, addr: u32, value: u16) {
         self.open = value;
         match addr >> 16 & 0xFF {
+            0x00..=0x3F => self.memory.cart.write_word(addr, value),
             // The Z80's side is a byte wide, on the upper half.
             0xA0 => self.write_byte(addr, (value >> 8) as u8),
             0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value as u8),
+            0xA1 => self.other_write(addr, value),
             0xC0..=0xDF => self.vdp_write(addr, value),
             0xE0..=0xFF => {
                 let at = addr as usize & 0xFFFE;
                 self.memory.ram[at..at + 2].copy_from_slice(&value.to_be_bytes());
             }
-            _ => {}
+            _ => self.memory.cart.write_answer(addr, value),
         }
     }
 
@@ -367,7 +405,7 @@ impl Wires {
             0x8000..=0xFFFF => {
                 let at = self.window(addr);
                 match at >> 16 {
-                    0x00..=0x3F => self.memory.rom_byte(at),
+                    0x00..=0x3F => self.memory.cart.byte(at),
                     0xC0..=0xDF => {
                         let word = self.vdp_read(at);
                         (if at & 1 == 0 { word >> 8 } else { word }) as u8
@@ -386,6 +424,7 @@ impl Wires {
             0x8000..=0xFFFF => {
                 let at = self.window(addr);
                 match at >> 16 {
+                    0x00..=0x3F => self.memory.cart.write_byte(at, value),
                     0xC0..=0xDF => self.vdp_write(at, u16::from(value) << 8 | u16::from(value)),
                     0xE0..=0xFF => self.memory.ram[at as usize & 0xFFFF] = value,
                     _ => {}
@@ -435,11 +474,11 @@ impl z80::Bus for Wires {
 }
 
 impl Bus {
-    pub fn new(cartridge: &[u8], pal: bool, overseas: bool, pads: [Device; 2]) -> Bus {
+    pub fn new(cart: Cart, pal: bool, overseas: bool, pads: [Device; 2]) -> Bus {
         let wires = Wires {
             clock: 0,
             z80_clock: 0,
-            memory: Memory::new(cartridge),
+            memory: Memory { cart, ram: Box::new([0; 0x1_0000]) },
             vdp: Vdp::new(pal),
             z80_ram: Box::new([0; 0x2000]),
             bank: 0,
@@ -448,7 +487,8 @@ impl Bus {
             z80_reset: true,
             granted_at: 0,
             ports: [Port::new(pads[0]), Port::new(pads[1]), Port::new(Device::Nothing)],
-            version: u8::from(overseas) << 7 | u8::from(pal) << 6 | 0x20,
+            overseas,
+            gun_at: u64::MAX,
             open: 0,
             interrupt: 0,
             seen: 0,
@@ -467,8 +507,7 @@ impl Bus {
         let w = &mut self.wires;
         w.vdp.reset();
         w.bank = 0;
-        w.sound.run_to(w.clock);
-        w.sound.fm.reset();
+        w.sound.reset_fm(w.clock);
         w.bus_request = false;
         w.z80_reset = true;
         w.z80_clock = w.clock;
@@ -506,6 +545,10 @@ impl Bus {
                 w.refresh -= REFRESH_EVERY - REFRESH_HOLD;
                 w.clock += REFRESH_HOLD;
             }
+        }
+        w.memory.cart.run_to(w.clock);
+        if w.clock >= w.gun_at {
+            w.gun_sees();
         }
         if w.clock >= w.vdp.next_event() {
             w.run_vdp();
@@ -553,8 +596,7 @@ impl Bus {
             }
             if !high && !w.z80_reset {
                 // The FM chip is on the same reset line.
-                w.sound.run_to(w.clock);
-                w.sound.fm.reset();
+                w.sound.reset_fm(w.clock);
             }
             w.z80_reset = !high;
         }
@@ -562,9 +604,10 @@ impl Bus {
 
     pub fn save_state(&self, w: &mut StateWriter) {
         let s = &self.wires;
-        w.section(*b"MDBS", 2);
+        w.section(*b"MDBS", 3);
         w.u64(s.clock);
         w.u64(s.z80_clock);
+        s.memory.cart.save_state(w);
         w.bytes(&s.memory.ram[..]);
         w.bytes(&s.z80_ram[..]);
         w.u32(s.bank);
@@ -586,6 +629,7 @@ impl Bus {
         r.section(*b"MDBS")?;
         s.clock = r.u64()?;
         s.z80_clock = r.u64()?;
+        s.memory.cart.load_state(r)?;
         r.bytes_into(&mut s.memory.ram[..])?;
         r.bytes_into(&mut s.z80_ram[..])?;
         s.bank = r.u32()? & 0x1FF;
@@ -600,6 +644,7 @@ impl Bus {
         s.sound.load_state(r)?;
         s.vdp.load_state(r)?;
         s.frame = false;
+        s.gun_at = u64::MAX;
         s.lines();
         self.z80 = z80::Cpu::load_state(r)?;
         Ok(())

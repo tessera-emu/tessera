@@ -17,11 +17,10 @@ use tessera_core::{DiscError, System, SystemInfo};
 
 pub mod disc;
 mod saves;
-mod sha1;
 mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
-pub use sha1::sha1;
+pub use tessera_core::hash::sha1;
 pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, MEGA_DRIVE, NES, PLAYSTATION, SATELLAVIEW, SUPER_NINTENDO, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
@@ -38,7 +37,7 @@ pub enum SystemKind {
     /// The Super Nintendo: games with no chip in the cartridge play, and
     /// those with a Super FX.
     Snes,
-    /// The Genesis and Mega Drive: known to the library, with no core yet.
+    /// The Genesis and Mega Drive.
     Megadrive,
 }
 
@@ -476,7 +475,7 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         also,
         header_title,
         crc32: Some(crc32fast::hash(hashed)),
-        sha1: Some(sha1::sha1(hashed)),
+        sha1: Some(sha1(hashed)),
         serial: String::new(),
         region: "",
     })
@@ -661,7 +660,6 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         }
         // Discs are read in pieces: `load_disc`.
         SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
-        // Known to the library before there is a core.
         SystemKind::Megadrive => {
             let console = tessera_megadrive::Genesis::new(&file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);

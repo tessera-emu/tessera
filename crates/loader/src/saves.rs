@@ -4,6 +4,7 @@
 use tessera_core::CoreSave;
 use tessera_gb::retroarch as gb;
 use tessera_gba::retroarch as gba;
+use tessera_megadrive::retroarch as megadrive;
 use tessera_psx::retroarch as psx;
 use tessera_nes::retroarch as nes;
 use tessera_snes::retroarch as snes;
@@ -19,6 +20,7 @@ pub enum Core {
     Nes(nes::Core),
     Gba(gba::Core),
     Snes(snes::Core),
+    Megadrive(megadrive::Core),
 }
 
 impl Core {
@@ -30,6 +32,7 @@ impl Core {
             Core::Nes(c) => c.name(),
             Core::Gba(c) => c.name(),
             Core::Snes(c) => c.name(),
+            Core::Megadrive(c) => c.name(),
         }
     }
 
@@ -58,6 +61,7 @@ impl Core {
             Core::Nes(_) => Ok((nes::export(sav), Vec::new())),
             Core::Gba(c) => Ok((gba::export(sav, c), Vec::new())),
             Core::Snes(c) => Ok((snes::export(c, sav), Vec::new())),
+            Core::Megadrive(_) => Ok((megadrive::export(sav), Vec::new())),
         }
     }
 
@@ -70,6 +74,7 @@ impl Core {
             Core::Nes(_) => Ok((nes::import(save), Vec::new())),
             Core::Gba(_) => gba::import(&rom, save),
             Core::Snes(c) => Ok((snes::import(c, save), Vec::new())),
+            Core::Megadrive(_) => Ok((megadrive::import(save), Vec::new())),
         }
     }
 }
@@ -84,8 +89,7 @@ impl SystemKind {
             SystemKind::Nes => nes::Core::ALL.into_iter().map(Core::Nes).collect(),
             SystemKind::Gba => gba::Core::ALL.into_iter().map(Core::Gba).collect(),
             SystemKind::Snes => snes::Core::ALL.into_iter().map(Core::Snes).collect(),
-            // With its core.
-            SystemKind::Megadrive => Vec::new(),
+            SystemKind::Megadrive => megadrive::Core::ALL.into_iter().map(Core::Megadrive).collect(),
         }
     }
 

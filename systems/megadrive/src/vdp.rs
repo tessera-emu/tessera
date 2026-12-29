@@ -458,6 +458,13 @@ impl Vdp {
         self.update_video_params();
     }
 
+    /// Another console's video: 50 Hz or 60.
+    pub fn set_pal(&mut self, pal: bool) {
+        self.sync();
+        self.pal = pal;
+        self.update_video_params();
+    }
+
     pub fn pal(&self) -> bool {
         self.pal
     }
@@ -903,6 +910,19 @@ impl Vdp {
     }
 
     // ---- The picture ----
+
+    /// When the beam is next on this line of the picture, `across` of the
+    /// way (0 to 1). Ask at the end of a frame.
+    pub fn beam_at(&mut self, line: u64, across: f32) -> u64 {
+        self.sync();
+        let h40 = self.h40() && self.mode_5();
+        let (offsets, change, width) = if h40 { (&H40_OFFSETS, LINE_CHANGE_H40, 320.0) } else { (&H32_OFFSETS, LINE_CHANGE_H32, 256.0) };
+        // The counter steps before the line's slots are over.
+        let now = u64::from(self.vcounter) - u64::from(self.hslot >= change && self.vcounter > 0);
+        let lines = if self.pal { 313 } else { 262 } + line - now.min(261);
+        let slot = BG_START_SLOT as usize + (BORDER_LEFT + (across * width) as usize) / 2;
+        self.clock + lines * MCLKS_LINE + u64::from(offsets[slot]) - u64::from(offsets[self.hslot as usize])
+    }
 
     /// True once each time a frame's last visible line has been drawn (it
     /// clears the flag).

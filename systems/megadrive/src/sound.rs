@@ -69,10 +69,19 @@ impl Sound {
     /// them costs nothing.
     pub fn run_to(&mut self, clock: u64) {
         while self.fm_at + FM_STEP <= clock {
-            while self.psg_at <= self.fm_at {
-                self.psg.step();
-                self.psg_at += PSG_STEP;
+            // A whole sample with nothing written or read in it, which the
+            // FM chip gives several times quicker than its steps.
+            if self.step == 0 && self.fm_at + FM_STEP * u64::from(FM_STEPS) <= clock {
+                self.sum = self.fm.clock_sample();
+                for _ in 0..FM_STEPS {
+                    self.run_psg();
+                    self.psg_sum += self.psg.output();
+                    self.fm_at += FM_STEP;
+                }
+                self.sample();
+                continue;
             }
+            self.run_psg();
             let [left, right] = self.fm.clock();
             self.sum[0] += i32::from(left);
             self.sum[1] += i32::from(right);
@@ -83,6 +92,25 @@ impl Sound {
                 self.sample();
             }
         }
+    }
+
+    /// Run the other chip up to the FM chip's next step.
+    #[inline]
+    fn run_psg(&mut self) {
+        while self.psg_at <= self.fm_at {
+            self.psg.step();
+            self.psg_at += PSG_STEP;
+        }
+    }
+
+    /// The FM chip's reset line. It starts its sample over, and so does
+    /// the one being added up.
+    pub fn reset_fm(&mut self, clock: u64) {
+        self.run_to(clock);
+        self.fm.reset();
+        self.step = 0;
+        self.sum = [0; 2];
+        self.psg_sum = 0;
     }
 
     fn sample(&mut self) {
@@ -127,5 +155,37 @@ impl Sound {
         self.psg.load_state(r)?;
         self.out.clear();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_at_once_is_the_same_as_its_steps() {
+        for model in [Model::Ym2612, Model::Ym3438] {
+            let (mut long, mut short) = (Sound::new(), Sound::new());
+            let mut random = 1u32;
+            let mut clock = 0;
+            for _ in 0..3_000 {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let write = random >> 8;
+                for s in [&mut long, &mut short] {
+                    s.fm.set_model(model);
+                    s.fm.write((write >> 8) as u8 & 3, write as u8);
+                    s.psg.write((write >> 16) as u8);
+                }
+                let until = clock + u64::from(random >> 20);
+                long.run_to(until);
+                // Never far enough for a whole sample at once.
+                while clock < until {
+                    clock = (clock + FM_STEP).min(until);
+                    short.run_to(clock);
+                }
+            }
+            assert!(long.out == short.out && long.out.len() > 10_000);
+            assert!(long.out.iter().any(|&s| s.abs() > 0.05));
+        }
     }
 }

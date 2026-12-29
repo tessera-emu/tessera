@@ -228,24 +228,27 @@ reasons, and a test ROM's picture matches its reference.
   (the port test's every page, both sprite tests, Overdrive, three
   games) are the same, and the FM chip is still the original C's equal
   on all 28 comparisons (both checks are scripts now:
-  `tools/megadrive-frame-sums.sh` and `tools/compare-megadrive-fm.sh`). Still to do: the mixer doesn't yet call the FM
-  chip's new `clock_sample`, which runs a whole sample 4 times as fast
-  as 24 steps and may be called only at the start of a sample with no
-  port access inside it; the work on both chips was stopped partway, so
-  each wants reading through; Overdrive, which writes mid-line all the
-  time, gained least (3.2 ms a frame); and nothing has been measured on
-  a handheld
+  `tools/megadrive-frame-sums.sh` and `tools/compare-megadrive-fm.sh`). The mixer now runs the
+  FM chip a whole sample at a time where nothing touches it in between
+  (`clock_sample`, 2026-12-29), which a test holds to the single steps.
+  Still to do: the work on both chips was stopped partway, so each
+  wants reading through; Overdrive, which writes mid-line all the time,
+  gained least (3.2 ms a frame); and nothing has been measured on a
+  handheld
 
 **Done when:** a sound test ROM's output matches its reference, and a
 game's music plays without the app at full speed on a handheld.
 
 ### 4. First games
 
-- [ ] Plain cartridges, Sega's bank switching, battery RAM
-- [ ] Both pads, read the way games read them, the six-button pad's
-  timeout included
-- [ ] Region from the header, and the setting
-- [ ] Save states, versioned, and the determinism test
+- [x] Plain cartridges, Sega's bank switching, battery RAM (`cart.rs`,
+  2026-12-29), by unit tests; no game has been saved in yet
+- [x] Both pads, read the way games read them, the six-button pad's
+  timeout included (`io.rs`)
+- [x] Region from the header, and the setting (2026-12-29)
+- [x] Save states, versioned: a state from before the cartridge was in it
+  is refused (2026-12-29)
+- [ ] The determinism test, on games
 - [ ] The first sweep of the library without the app
 
 **Done when:** a dozen well-known games play from start to a save and
@@ -253,31 +256,43 @@ back, and the sweep's failures are listed.
 
 ### 5. In the app
 
-- [ ] Everything in [Adding a system](../adding-a-system.md)'s wiring: the
-  loader, the library's folders, icons, skins' tokens, saves in and out
-- [ ] The speed check's made-up game, and the numbers on desktop and a
-  handheld
-- [ ] The documents: this folder's README, saves, test ROMs and
-  compatibility, and the player's page
+- [x] Everything in [Adding a system](../adding-a-system.md)'s wiring: the
+  loader, the library's folders, icons, skins' tokens, saves in and out,
+  the settings, cheats (2026-12-29)
+- [x] The speed check's made-up game (2026-12-29)
+- [ ] The numbers on desktop and a handheld
+- [x] The documents: this folder's README, [saves](saves.md), test ROMs,
+  and [the player's page](../../guide/genesis.md) (2026-12-29)
+- [ ] Compatibility, with the sweep
 
 **Done when:** games play in the app on Windows and a handheld, wide and
 upright.
 
 ### 6. Cartridges with a chip
 
-- [ ] EEPROMs, by the list
-- [ ] Lock-on, through the slot
-- [ ] The SVP
-- [ ] J-Cart
-- [ ] Unlicensed boards, as the library needs them
+All written 2026-12-29 and checked by unit tests only: each still wants a
+game.
+
+- [x] EEPROMs, by the list (`i2c.rs`)
+- [x] Lock-on, through the slot, with the second ROM *Sonic the Hedgehog
+  2* needs as an optional firmware file
+- [x] The SVP (`svp.rs`), from notaz's description of it
+- [x] J-Cart, for the five files BlastEm lists. *Super Skidmarks* has one
+  too and isn't listed yet
+- [x] Ten unlicensed cartridges that answer at addresses past the ROM
+- [ ] Other unlicensed boards, as the library needs them
+- [ ] A game played to a save on each
 
 **Done when:** each has a game played to a save.
 
 ### 7. Controllers
 
-- [ ] Sega's tap and EA's, for four players
-- [ ] The mouse
-- [ ] The Menacer and the Justifier
+All written 2026-12-29 and checked by unit tests only.
+
+- [x] Sega's tap and EA's
+- [x] The mouse
+- [x] The Menacer and the Justifier
+- [ ] A game played with each
 
 **Done when:** each row of Features that names one is checked.
 

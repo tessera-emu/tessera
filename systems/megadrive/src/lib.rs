@@ -1,26 +1,29 @@
 //! The Sega Genesis, the Mega Drive everywhere but North America.
 //!
-//! So far this is what the app needs to know before there is a core: the
-//! console's buttons, its boot ROM by name and size, both frame rates, and
-//! a cartridge's header ([`Header`]). The plan is in
-//! `docs/systems/megadrive/plan.md`.
+//! [`Genesis`] is the console: the processors are `tessera-cpu`'s, and the
+//! video chip, both sound chips, the ports and the cartridges are here.
+//! The plan is in `docs/systems/megadrive/plan.md`.
 
 mod boards;
 mod bus;
+mod cart;
+mod cheats;
 mod console;
 mod header;
+mod i2c;
 mod io;
 mod psg;
+pub mod retroarch;
 mod sound;
+mod svp;
 pub mod vdp;
 pub mod ym2612;
 
-pub use console::{Genesis, LoadError, Region};
-pub use io::Device;
+pub use console::{Controllers, Genesis, LoadError, Region};
 pub use boards::{EEPROMS, Eeprom, Line, eeprom_of};
 pub use header::{Header, Ram, Regions, SMD_HEADER, is_cartridge, is_smd, plain};
 
-use tessera_core::{BiosFile, Button, SettingDef, SystemInfo};
+use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};
 
 /// The crystal in a 60 Hz console, which every chip's clock is cut from.
 pub const MASTER_CLOCK: f64 = 53_693_175.0;
@@ -72,18 +75,66 @@ pub const INFO: SystemInfo = SystemInfo {
 /// How long the boot ROM is.
 pub const BOOT_ROM_SIZE: usize = 0x800;
 
+/// The file of the ROM *Sonic & Knuckles* puts over the end of *Sonic the
+/// Hedgehog 2*.
+const PATCH_FILE: &str = "sk2chip.bin";
+
 /// The boot ROM later consoles had, which shows who licensed the game
-/// before starting it. Games start without it, as on the first consoles.
+/// before starting it, and the second ROM in one cartridge. Games start
+/// without either, as on the first consoles.
 pub const BIOS: &[BiosFile] = &[BiosFile {
     file_name: "bios_MD.bin",
     alt_names: &["tmss.md", "tmss.bin", "GEN_boot.md"],
     description: "Boot ROM (the license screen of later consoles)",
     size: BOOT_ROM_SIZE,
     required: false,
+}, BiosFile {
+    file_name: PATCH_FILE,
+    alt_names: &[],
+    description: "Sonic & Knuckles' second ROM (Knuckles in Sonic the Hedgehog 2)",
+    size: cart::PATCH_SIZE,
+    required: false,
 }];
 
-/// The console's options: none until there is a core for them to change.
-pub const SETTINGS: &[SettingDef] = &[];
+pub const SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "The console the game runs on. Auto goes by the game's header. A European console runs at 50 frames a second and the others at 60: a game made for one runs at the wrong speed on the other. Some games refuse to start on another region's console, or change language with it. Most look only as they start: reset the game after a change.",
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("americas", "Genesis (Americas)"), ("japan", "Mega Drive (Japan)"), ("europe", "Mega Drive (Europe)")]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "controllers",
+        label: "Controllers",
+        description: "What's plugged in. Auto is two six-button pads, or three-button pads for the few games the later pad confuses. The Sega tap gives five players, and the 4 Way Play, for Electronic Arts' games, four. The mouse moves as far as whatever points at the picture does: a mouse, a finger, or the right stick; B is its left button, as a click or a tap is, and C its right. The Menacer and the Justifier are light guns, aimed the same way: a click, a tap or A fires.",
+        kind: SettingKind::Choice(&[
+            ("auto", "Auto"),
+            ("six", "Two six-button pads"),
+            ("three", "Two three-button pads"),
+            ("tap", "Sega tap, five players"),
+            ("four_way", "4 Way Play, four players"),
+            ("mouse", "Mouse"),
+            ("menacer", "Menacer"),
+            ("justifier", "Justifier"),
+        ]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "sound",
+        label: "Sound",
+        description: "Which console's sound. The first has the YM2612, whose quiet notes are a little rough, and a filter that softens everything: most games were made on it. Later ones have the cleaner YM3438 and sound brighter.",
+        kind: SettingKind::Choice(&[("first", "First console (YM2612)"), ("later", "Later console (YM3438)")]),
+        default: "first",
+    },
+    SettingDef {
+        key: "boot_rom",
+        label: "Start with the boot ROM",
+        description: "Show the license screen later consoles started with. It needs their boot ROM (bios_MD.bin) in the firmware folder, and stops a game without Sega's name in its header, as they did.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+];
 
 #[cfg(test)]
 mod tests {

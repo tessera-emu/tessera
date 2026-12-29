@@ -1,24 +1,24 @@
 # Genesis and Mega Drive
 
 The Sega Genesis, the Mega Drive outside North America, Phase 6's fourth
-system with the Super Nintendo. The core is being written: games are found, named and shown in the
-library, and they start, draw and play their music, without their saves
-yet. It follows [the plan](plan.md), and is four steps in.
+system with the Super Nintendo. Games start, play and save. The library
+hasn't been swept yet. It follows [the plan](plan.md); what a player needs
+is in [the guide](../../guide/genesis.md).
 
 | | |
 |---|---|
-| **Status** | In progress (2026-12-28): steps 0 to 3 of [the plan](plan.md): both processors, the bus, the picture and sound. Games start and play, without their saves |
+| **Status** | In progress (2026-12-29): the console, its cartridges and its controllers are written. What was added last (saves, the chips in cartridges, the adapters, the mouse and the guns) is checked by unit tests and not yet by games |
 | **Code** | `systems/megadrive`; the processors are `crates/cpu/src/m68k.rs` and `z80.rs` |
 | **Machines** | Genesis and Mega Drive, 60 Hz and 50 Hz |
 | **Games** | `.md`, `.gen`, `.smd` and `.bin` in the ES-DE folder `genesis`, `megadrive` or `megadrivejp`; in a `.zip` or `.7z` or not |
-| **Firmware** | None needed. The boot ROM of later consoles is optional |
-| **Players** | Two; more with a tap, in the plan's step 7 |
+| **Firmware** | None needed. Two files are optional, [below](#firmware) |
+| **Players** | Two; five with Sega's tap, four with Electronic Arts' or a J-Cart |
 
 ## What works
 
 - A game's header is read: the title, the product code, the regions it's
   for, the memory beside its ROM, the devices it names, and whether its
-  checksum is right (`systems/megadrive/src/header.rs`).
+  checksum is right (`header.rs`).
 - A copier's `.smd` file is put back in order, and hashed that way, so it
   matches the same game in a DAT file.
 - A `.bin` is a Genesis game by what it holds, since a disc's track has
@@ -26,8 +26,6 @@ yet. It follows [the plan](plan.md), and is four steps in.
   a 68000 could take, for the games sold before consoles looked. The
   library takes one only in the system's own folders, loose or in an
   archive.
-- The games that save to a serial memory are listed, with each one's
-  wiring (`systems/megadrive/src/boards.rs`).
 - Both processors, each passing its single-step tests with every bus
   cycle checked: the 68000 on 1,000,060 cases (10,692 of them where the
   tests are wrong, checked against what the chip does) and the Z80 on
@@ -37,13 +35,29 @@ yet. It follows [the plan](plan.md), and is four steps in.
   9; [the results](test-roms.md) have the rest.
 - Both sound chips: the FM chip is Nuked-OPN2, ported and giving the
   same output as the original on 134 million steps of each model.
-- The app knows the six-button pad, the boot ROM by name and size, and
-  both frame rates (59.92 and 49.70).
+- [Saves](saves.md), on a battery or in a serial memory, with a list of
+  the games whose header leaves the memory out.
+- Cartridges over 4 MB; *Virtua Racing*'s processor; *Sonic & Knuckles*
+  with a game on top; Codemasters' cartridges with two more ports; and
+  ten unlicensed ones that check for a chip of their own.
+- Both pads, Sega's tap, Electronic Arts' 4 Way Play, the mouse, the
+  Menacer and the Justifier.
+- Game Genie and Pro Action Replay codes, and work RAM for the app's own
+  cheats.
 
 ## Known gaps
 
-Everything else: no game plays. A 32X game in a Genesis folder isn't
-taken for a Genesis one, and isn't shown.
+- No game has been played to a save, and none of the cartridge chips or
+  the controllers beyond the pads has been tried with its game.
+- The Overdrive demo stops at a black picture after its loading screen.
+- Nothing has been measured on a handheld, and nobody has set the sound
+  beside a console's.
+- A light gun's aim has no correction for the game: it relies on the
+  game's own calibration.
+- *Super Skidmarks*' J-Cart, and other unlicensed boards.
+- The Master System's games, and the video chip's mode for them.
+- A 32X game in a Genesis folder isn't taken for a Genesis one, and
+  isn't shown.
 
 ## The library it was read against
 
@@ -96,24 +110,36 @@ What it says for the plan:
 
 ## Options
 
-None yet.
+| Setting | Choices | What it does |
+|---|---|---|
+| Region | Auto, Americas, Japan, Europe | The console the game runs on. Auto goes by the header |
+| Controllers | Auto, six-button, three-button, Sega tap, 4 Way Play, mouse, Menacer, Justifier | Auto is six-button pads, or three-button for ten games the later pad confuses |
+| Sound | First console, later console | The YM2612 with the first console's filter, or the YM3438 without one |
+| Start with the boot ROM | Off, on | Runs `bios_MD.bin` first, when it's there |
 
 ## Firmware
 
 | File | Needed? | What it adds |
 |---|---|---|
-| `bios_MD.bin` (or `tmss.md`, `tmss.bin`, `GEN_boot.md`), 2 KB | Optional | The license screen later consoles showed before a game. Not used yet |
+| `bios_MD.bin` (or `tmss.md`, `tmss.bin`, `GEN_boot.md`), 2 KB | Optional | The license screen later consoles showed before a game, with its setting on |
+| `sk2chip.bin`, 256 KB | Optional | *Sonic & Knuckles*' second ROM, which puts Knuckles in *Sonic the Hedgehog 2* |
 
 ## How it's built
 
-So far `systems/megadrive` is the header reader, the list of cartridges
-with a serial memory, and the constants the app needs: the buttons, the
-boot ROM, the clocks. The loader's part is in `crates/loader/src/lib.rs`
-(`SystemKind::Megadrive`, and `SystemKind::of` for a `.bin`).
+| File | What it is |
+|---|---|
+| `console.rs` | The console as the app sees it: settings, input, cheats, states |
+| `bus.rs` | The 68000's bus and the Z80's, and the time each cycle takes |
+| `vdp.rs` | The video chip, ported from BlastEm |
+| `ym2612.rs`, `psg.rs`, `sound.rs` | The two sound chips, and the mix |
+| `cart.rs`, `i2c.rs`, `svp.rs`, `boards.rs` | The cartridge: its memory, serial memory, *Virtua Racing*'s processor, and the lists of games |
+| `io.rs` | The controller ports and what plugs into them |
+| `header.rs`, `cheats.rs`, `retroarch.rs` | Headers, codes, and other emulators' saves |
 
 The tests come with `tools/fetch-megadrive-test-roms.sh`, into
 `test-roms/megadrive/`: the single-step tests for the 68000 (125 files)
-and the Z80 (1,604), about 1.5 GB unpacked.
+and the Z80 (1,604), about 1.5 GB unpacked, and the ROMs
+[the results](test-roms.md) name.
 
 ## Sources
 
@@ -121,6 +147,11 @@ and the Z80 (1,604), about 1.5 GB unpacked.
   [Plutiedev](https://plutiedev.com/rom-header)
 - The serial memories: [BlastEm](https://www.retrodev.com/blastem/)'s
   `rom.db` (GPL-3.0-or-later), set out as a table
+- *Virtua Racing*'s processor: Grazvydas Ignotas's SVP documentation,
+  and [ares](https://github.com/ares-emulator/ares) (ISC) where that
+  leaves a question open
+- The controllers and the odd cartridges: BlastEm's `rom.db`, ares, and
+  how Genesis Plus GX behaves (none of its code)
 - The tests: SingleStepTests'
   [680x0](https://github.com/SingleStepTests/680x0) (no license stated)
   and [z80](https://github.com/SingleStepTests/z80) (MIT)
