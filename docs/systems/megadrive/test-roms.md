@@ -38,10 +38,24 @@ at given frames and saves the last picture:
 
 | Test | Result | How |
 |---|---|---|
-| The FM chip against Nuked-OPN2's C | The same on every step and every read: 134,124,062 steps, 1,417,437 writes and 228,548 reads for each of the YM2612 and the YM3438 | Fourteen scripts from a generator with a fixed seed, run through the original built with gcc and through the port. The harness isn't in the repository; the port's `script` test runs one script |
+| The FM chip against Nuked-OPN2's C | The same on every step and every read: 134,124,062 steps, 1,417,437 writes and 228,548 reads for each of the YM2612 and the YM3438 | `tools/compare-megadrive-fm.sh`: fourteen scripts from a generator with a fixed seed, run through the original built from its C and through the port, a step at a time and again in whole samples. It fetches Nuked-OPN2's two files, which aren't kept here |
 | The PSG's noise | Comes round after 57,337 bits, as Sega's chip does | A unit test |
 
 No sound test has been set beside a recording of a console yet.
+
+## After a change that should change nothing
+
+Work on speed has two checks, neither run in CI:
+
+- `tools/compare-megadrive-fm.sh` for the FM chip, as above: 56
+  comparisons, all of which must say SAME. `bench` gives both speeds.
+- `tools/megadrive-frame-sums.sh` for everything else. It runs ten of the
+  tests above headless and sets a sum of each run's every frame (picture
+  and memory) and of its sound beside the ones kept in
+  `tools/megadrive-frame-sums.txt`. With `TESSERA_GENESIS_GAMES` naming a
+  folder of games it runs three of those too, whose sums stay on the
+  machine. `record` keeps new sums after a change that was meant. The
+  kept sums were made on Windows and haven't been tried elsewhere.
 
 ## What they settled
 

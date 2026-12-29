@@ -227,7 +227,8 @@ reasons, and a test ROM's picture matches its reference.
   the picture and memory and the whole of the sound for thirteen runs
   (the port test's every page, both sprite tests, Overdrive, three
   games) are the same, and the FM chip is still the original C's equal
-  on all 28 comparisons. Still to do: the mixer doesn't yet call the FM
+  on all 28 comparisons (both checks are scripts now:
+  `tools/megadrive-frame-sums.sh` and `tools/compare-megadrive-fm.sh`). Still to do: the mixer doesn't yet call the FM
   chip's new `clock_sample`, which runs a whole sample 4 times as fast
   as 24 steps and may be called only at the start of a sample with no
   port access inside it; the work on both chips was stopped partway, so
