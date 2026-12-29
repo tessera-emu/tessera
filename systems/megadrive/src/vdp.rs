@@ -898,6 +898,11 @@ impl Vdp {
         next
     }
 
+    /// Whether the counters stop where they are when a port asks.
+    pub fn holds_counters(&self) -> bool {
+        self.regs[REG_MODE_1] & BIT_HVC_LATCH != 0
+    }
+
     /// A controller port's TH line fell: latch the counters (they show
     /// while register 0's latch bit is set), and ask for the external
     /// interrupt if register 11 enables it.

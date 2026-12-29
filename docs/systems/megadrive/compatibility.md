@@ -81,7 +81,7 @@ use, and didn't get as far as a save:
 | J-Cart | *Micro Machines 2* races four cars; its extra pads weren't told apart |
 | Mouse | *Richard Scarry's Busytown*: the pointer follows |
 | Menacer | The six-game cartridge: the sight is on the aim, and shots count. *Body Count* starts |
-| Justifier | *Lethal Enforcers II* hits where it's aimed; the first game about 20 dots to the left, before its own calibration |
+| Justifier | *Lethal Enforcers II* hits where it's aimed; the first game within eight dots, as it reads the beam while it moves |
 
 *NBA Jam* sees one player with the 4 Way Play and four with the tap.
 

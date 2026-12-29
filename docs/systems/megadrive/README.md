@@ -58,8 +58,8 @@ is in [the guide](../../guide/genesis.md).
   its other half until the next frame.
 - Nobody has set the sound beside a console's.
 - A light gun's delay is set to what its games take off, not measured from
-  a gun. *Lethal Enforcers* hits about 20 dots left of the aim before its
-  own calibration.
+  a gun. *Lethal Enforcers* reads the beam as it moves, so its shots fall
+  up to eight dots either side of the aim.
 - *Super Skidmarks*' two extra ports, and unlicensed boards the library
   didn't have.
 - The Master System's games, and the video chip's mode for them.
