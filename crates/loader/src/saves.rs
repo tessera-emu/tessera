@@ -84,6 +84,8 @@ impl SystemKind {
             SystemKind::Nes => nes::Core::ALL.into_iter().map(Core::Nes).collect(),
             SystemKind::Gba => gba::Core::ALL.into_iter().map(Core::Gba).collect(),
             SystemKind::Snes => snes::Core::ALL.into_iter().map(Core::Snes).collect(),
+            // With its core.
+            SystemKind::Megadrive => Vec::new(),
         }
     }
 
@@ -101,6 +103,7 @@ impl SystemKind {
             SystemKind::Nes => Vec::new(),
             SystemKind::Gba => Vec::new(),
             SystemKind::Snes => Vec::new(),
+            SystemKind::Megadrive => Vec::new(),
         }
     }
 }

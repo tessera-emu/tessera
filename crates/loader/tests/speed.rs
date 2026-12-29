@@ -75,6 +75,7 @@ impl Disc for Blank {
 /// A system that keeps busy, made here.
 fn game(kind: SystemKind) -> Box<dyn System> {
     match kind {
+        SystemKind::Megadrive => unreachable!("no core yet"),
         SystemKind::GameBoy => {
             // The benchmark's: a loop that moves the background all through
             // every line.
@@ -144,6 +145,10 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 #[test]
 fn no_system_got_much_slower() {
     for kind in SystemKind::ALL {
+        // No core yet: it joins when it has one.
+        if kind == SystemKind::Megadrive {
+            continue;
+        }
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
         let mut system = game(kind);
         let input = InputState::default();

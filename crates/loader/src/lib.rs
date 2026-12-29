@@ -22,7 +22,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use sha1::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, NES, PLAYSTATION, SATELLAVIEW, SUPER_NINTENDO, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GameSystem, MEGA_DRIVE, NES, PLAYSTATION, SATELLAVIEW, SUPER_NINTENDO, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -38,6 +38,8 @@ pub enum SystemKind {
     /// The Super Nintendo: games with no chip in the cartridge play, and
     /// those with a Super FX.
     Snes,
+    /// The Genesis and Mega Drive: known to the library, with no core yet.
+    Megadrive,
 }
 
 impl SystemKind {
@@ -69,10 +71,11 @@ impl SystemKind {
             SystemKind::Nes => false,
             SystemKind::Gba => true,
             SystemKind::Snes => false,
+            SystemKind::Megadrive => false,
         }
     }
 
-    pub const ALL: [SystemKind; 5] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes];
+    pub const ALL: [SystemKind; 6] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -82,6 +85,7 @@ impl SystemKind {
             SystemKind::Nes => tessera_nes::Nes::without_game().info(),
             SystemKind::Gba => tessera_gba::INFO,
             SystemKind::Snes => tessera_snes::INFO,
+            SystemKind::Megadrive => tessera_megadrive::INFO,
         }
     }
 
@@ -103,6 +107,7 @@ impl SystemKind {
             SystemKind::Nes => "NES",
             SystemKind::Gba => "Game Boy Advance",
             SystemKind::Snes => "Super Nintendo",
+            SystemKind::Megadrive => "Genesis / Mega Drive",
         }
     }
 
@@ -114,6 +119,7 @@ impl SystemKind {
             SystemKind::Nes => tessera_nes::Nes::without_game().bios_files(),
             SystemKind::Gba => tessera_gba::BIOS,
             SystemKind::Snes => tessera_snes::BIOS,
+            SystemKind::Megadrive => tessera_megadrive::BIOS,
         }
     }
 
@@ -125,6 +131,7 @@ impl SystemKind {
             SystemKind::Nes => tessera_nes::Nes::without_game().settings(),
             SystemKind::Gba => tessera_gba::SETTINGS,
             SystemKind::Snes => tessera_snes::SETTINGS,
+            SystemKind::Megadrive => tessera_megadrive::SETTINGS,
         }
     }
 
@@ -142,6 +149,9 @@ impl SystemKind {
             // .smc, .swc and .fig = as the copiers of the 1990s wrote them;
             // .bs = a Satellaview download, as its memory pack held it.
             SystemKind::Snes => &["sfc", "smc", "swc", "fig", "bs"],
+            // .smd = as a copier of the 1990s wrote it. Many are `.bin`
+            // too, which says nothing: [`SystemKind::of`].
+            SystemKind::Megadrive => &["md", "gen", "smd"],
         }
     }
 
@@ -157,12 +167,40 @@ impl SystemKind {
         Self::ALL.into_iter().find(|k| k.extensions().contains(&ext.as_str()))
     }
 
+    /// The extensions its games' files have that say nothing of the
+    /// system, which a disc's track has too: such a file is its game only
+    /// by what it holds ([`SystemKind::of`]), and the library looks for
+    /// one only in the system's own folders.
+    pub fn nameless_extensions(self) -> &'static [&'static str] {
+        match self {
+            SystemKind::Megadrive => &["bin"],
+            _ => &[],
+        }
+    }
+
+    /// The system an unpacked file's game is for: by its name, or by what
+    /// it holds where the name says nothing (a Genesis game in a `.bin`).
+    pub fn of(file: &GameFile) -> Option<Self> {
+        Self::from_file_name(&file.name).or_else(|| (is_nameless(&file.name) && tessera_megadrive::is_cartridge(&file.data)).then_some(SystemKind::Megadrive))
+    }
+
     /// What its games are for until one has been read: the first of its
     /// systems.
     pub fn main_system(self) -> &'static GameSystem {
         SYSTEMS.into_iter().find(|s| s.kind == self).expect("every kind plays a system's games")
     }
 }
+
+/// Whether a file's name says nothing of its system, though a cartridge's
+/// game can be in it ([`SystemKind::nameless_extensions`]).
+pub fn is_nameless(name: &str) -> bool {
+    let Some(ext) = Path::new(name).extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase) else { return false };
+    SystemKind::ALL.iter().any(|k| k.nameless_extensions().contains(&ext.as_str()))
+}
+
+/// The longest a file with such a name can be and still be a cartridge:
+/// past this it's a disc's track, which isn't read whole.
+pub const MAX_NAMELESS_BYTES: u64 = (16 << 20) + 512;
 
 /// Whether a file is an archive a cartridge's game can be in, by its name.
 pub fn is_archive(name: &str) -> bool {
@@ -268,7 +306,8 @@ fn unpack_7z(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
     let mut entries: Vec<(String, u64)> =
         archive.archive().files.iter().filter(|f| f.has_stream() && !f.is_directory()).map(|f| (f.name().to_string(), f.size())).collect();
     entries.sort();
-    let Some((inner, size)) = entries.iter().find(|(n, _)| SystemKind::from_file_name(n).is_some()).cloned() else {
+    let named = entries.iter().find(|(n, _)| SystemKind::from_file_name(n).is_some());
+    let Some((inner, size)) = named.or_else(|| entries.iter().find(|(n, size)| is_nameless(n) && *size <= MAX_NAMELESS_BYTES)).cloned() else {
         return Err(LoadError::NoGameInArchive { entries: entries.into_iter().map(|e| e.0).collect() });
     };
     if size > MAX_ENTRY_BYTES {
@@ -307,13 +346,18 @@ pub fn unpack(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
     }
     entries.sort_by(|a, b| a.1.cmp(&b.1));
 
-    let Some((index, inner)) = entries.iter().find(|(_, n)| SystemKind::from_file_name(n).is_some()).cloned()
-    else {
+    let named = entries.iter().find(|(_, n)| SystemKind::from_file_name(n).is_some());
+    let Some((index, inner)) = named.or_else(|| entries.iter().find(|(_, n)| is_nameless(n))).cloned() else {
         return Err(LoadError::NoGameInArchive { entries: entries.into_iter().map(|e| e.1).collect() });
     };
 
     let file = zip.by_index(index).map_err(LoadError::Archive)?;
     let size = file.size();
+    // A disc's track isn't a cartridge, and isn't unpacked to find out.
+    if is_nameless(&inner) && size > MAX_NAMELESS_BYTES {
+        drop(file);
+        return Err(LoadError::NoGameInArchive { entries: entries.into_iter().map(|e| e.1).collect() });
+    }
     if size > MAX_ENTRY_BYTES {
         return Err(LoadError::EntryTooLarge { name: inner, size });
     }
@@ -374,10 +418,11 @@ fn is_pack(name: &str) -> bool {
 /// Unpack and identify a game file, reading its header and hashing it.
 pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     let file = unpack(name, data)?;
-    let kind = SystemKind::from_file_name(&file.name).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
+    let kind = SystemKind::of(&file).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
     // What DAT files hash: for the NES, the game without its iNES header;
     // for the Super Nintendo, without a copier's.
     let mut hashed: &[u8] = &file.data;
+    let in_order;
     let (system, also, header_title) = match kind {
         SystemKind::GameBoy => match tessera_gb::Header::parse(&file.data) {
             Some(h) if h.is_color_only() => (&GAME_BOY_COLOR, None, h.title),
@@ -417,6 +462,12 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             }
             (&SUPER_NINTENDO, None, header.map_or_else(String::new, |h| h.title))
         }
+        SystemKind::Megadrive => {
+            // A copier's file is hashed as the cartridge has it.
+            in_order = tessera_megadrive::plain(&file.data);
+            hashed = &in_order;
+            (&MEGA_DRIVE, None, tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title))
+        }
     };
     Ok(Identity {
         kind,
@@ -435,6 +486,22 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
 /// telling what's on it takes (a few sectors), a cartridge whole. A cue
 /// sheet's files are opened with `beside`.
 pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Result<Identity, LoadError> {
+    let mut file = file;
+    // A name that says nothing is a cartridge's if it's short enough to
+    // be one and holds one; otherwise it's read on as a disc's track.
+    if is_nameless(name) {
+        let len = file.seek(std::io::SeekFrom::End(0)).map_err(LoadError::Io)?;
+        file.seek(std::io::SeekFrom::Start(0)).map_err(LoadError::Io)?;
+        if len <= MAX_NAMELESS_BYTES {
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).map_err(LoadError::Io)?;
+            let game = GameFile { name: name.to_string(), data, archive: None };
+            if SystemKind::of(&game).is_some() {
+                return identify(name, game.data);
+            }
+            file.seek(std::io::SeekFrom::Start(0)).map_err(LoadError::Io)?;
+        }
+    }
     if !disc::is_disc(name) {
         let mut data = Vec::new();
         // No cartridge or zip of one comes near this.
@@ -444,7 +511,6 @@ pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -
         }
         return identify(name, data);
     }
-    let mut file = file;
     if name.to_ascii_lowercase().ends_with(".pbp") && !disc::pbp::is_playstation(file.as_mut()).map_err(LoadError::Disc)? {
         return Err(LoadError::NotAGameDisc { name: name.to_string() });
     }
@@ -532,7 +598,7 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ (SystemKind::Nes | SystemKind::Snes)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -585,7 +651,7 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
 /// Unpack, identify and build in one step.
 pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
     let file = unpack(name, data)?;
-    let kind = SystemKind::from_file_name(&file.name).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
+    let kind = SystemKind::of(&file).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
 
     let (system, title): (Box<dyn System>, String) = match kind {
         SystemKind::GameBoy => {
@@ -595,6 +661,8 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         }
         // Discs are read in pieces: `load_disc`.
         SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
+        // Known to the library before there is a core.
+        SystemKind::Megadrive => return Err(LoadError::NotPlayableYet { system: kind.label() }),
         SystemKind::Nes => {
             let cart = tessera_nes::Cartridge::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             // iNES headers have no title.
@@ -800,6 +868,61 @@ mod tests {
         rom[0x7FB2..0x7FB6].copy_from_slice(b"ASTJ");
         let mut plain = load("Plain (Japan).sfc", rom).unwrap();
         assert!(plain.system.slot().is_none() && plain.system.set_slot(None).is_err());
+    }
+
+    /// A Genesis game of 32 KB with a header, and the same as a copier
+    /// wrote it.
+    fn genesis_game() -> (Vec<u8>, Vec<u8>) {
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+        rom[0x120..0x180].fill(b' ');
+        rom[0x150..0x159].copy_from_slice(b"TEST GAME");
+        rom[0x1F0..0x1F3].copy_from_slice(b"U  ");
+        let mut smd = vec![0u8; tessera_megadrive::SMD_HEADER];
+        (smd[8], smd[9]) = (0xAA, 0xBB);
+        for block in rom.chunks(0x4000) {
+            smd.extend(block.iter().skip(1).step_by(2));
+            smd.extend(block.iter().step_by(2));
+        }
+        (rom, smd)
+    }
+
+    #[test]
+    fn a_genesis_game_is_known_and_cant_start_yet() {
+        let (rom, smd) = genesis_game();
+        let id = identify("Test Game (USA).md", rom.clone()).unwrap();
+        assert_eq!((id.kind, id.system.id, id.header_title.as_str()), (SystemKind::Megadrive, "megadrive", "TEST GAME"));
+        assert_eq!(id.crc32, Some(crc32fast::hash(&rom)));
+        // A copier's file is the same game: hashed as the cartridge has it.
+        let copied = identify("Test Game (USA).smd", smd).unwrap();
+        assert_eq!((copied.crc32, copied.sha1, copied.header_title.as_str()), (id.crc32, id.sha1, "TEST GAME"));
+        assert_eq!(SystemKind::from_file_name("game.GEN"), Some(SystemKind::Megadrive));
+        assert_eq!(GameSystem::by_folder("genesis").map(|s| s.id), Some("megadrive"));
+        assert_eq!(GameSystem::by_folder("Sega Mega Drive").map(|s| s.id), Some("megadrive"));
+        let Err(e) = load("Test Game (USA).md", rom) else { panic!("there is no core") };
+        assert_eq!(e.to_string(), "Genesis / Mega Drive games can't be played yet");
+    }
+
+    #[test]
+    fn a_bin_is_a_genesis_game_by_what_it_holds() {
+        let (rom, _) = genesis_game();
+        // The name says nothing, so only what's in it does.
+        assert_eq!(SystemKind::from_file_name("Test Game.bin"), None);
+        assert!(is_nameless("Test Game.BIN") && !is_nameless("Test Game.md"));
+        assert_eq!(identify("Test Game.bin", rom.clone()).unwrap().kind, SystemKind::Megadrive);
+        assert!(matches!(identify("Track 1.bin", vec![0u8; 0x8000]), Err(LoadError::UnknownFormat { .. })));
+        // In an archive too, behind a file whose name does say.
+        let zip = make_zip(&[("Test Game.bin", &rom), ("readme.txt", b"hello")]);
+        assert_eq!(identify("Test Game.zip", zip).unwrap().system.id, "megadrive");
+        let both = make_zip(&[("a.bin", &rom), ("b.gb", &[0u8; 0x8000])]);
+        assert_eq!(unpack("both.zip", both).unwrap().name, "b.gb");
+        // Read in pieces, as the library reads: a cartridge is found, and a
+        // disc's track still goes to the disc reader.
+        let mut none = |_: &str| -> std::io::Result<Box<dyn ReadSeek>> { Err(std::io::ErrorKind::NotFound.into()) };
+        let id = identify_file("Test Game.bin", Box::new(Cursor::new(rom)), &mut none).unwrap();
+        assert_eq!(id.kind, SystemKind::Megadrive);
+        let track = identify_file("Track 1.bin", Box::new(Cursor::new(vec![0u8; 2352 * 20])), &mut none);
+        assert!(matches!(track, Err(LoadError::NotAGameDisc { .. } | LoadError::Disc(_))), "{:?}", track.err());
     }
 
     #[test]

@@ -1,0 +1,275 @@
+# Genesis plan
+
+Agreed 2026-12-28.
+
+**Goal:** a Genesis and Mega Drive core that is accurate first: its
+processors pass the single-step tests with every bus access checked, its
+video chip passes the tests the best emulators are measured by, it plays
+the whole library, and it has everything the console's controllers and
+cartridges could do. Then the Master System, Game Gear and SG-1000 on
+the same parts, to the same standard.
+
+**Order:** fourth in [Phase 6](../../ROADMAP.md#phase-6-next-systems), right
+after the Super Nintendo it shares that place with. Its Z80, its second sound chip and one of its video
+chip's modes are the Master System's, so this work is most of that
+console's too.
+
+## What proves it
+
+| Question | Passes when |
+|---|---|
+| Are the processors right? | Every case of the single-step tests passes for the 68000 and the Z80, with every bus access checked, apart from cases known to be wrong in the tests, set aside and counted |
+| Is the timing right? | The shared test ROMs for the video chip's queue, DMA, the counters and interrupts pass, apart from a short list of failures each with its reason, as [the NES's](../nes/test-roms.md#known-failures) has. Both of Titan's Overdrive demos play through, which few emulators manage |
+| Is the sound right? | The FM chip is Nuked-OPN2's, made from pictures of the chip itself, and gives the same samples as the original on the same register writes |
+| Do games play? | Every game in a library of 1,141 starts and runs without the app, and a list of games played is kept, as the [Game Boy's](../gb/compatibility.md) is |
+| Is it fast enough? | Emulation plus drawing under 5 ms a frame on a handheld with a Snapdragon 865 (the roadmap's budget), with the exact FM chip |
+| Does everything work? | Each row of [Features](#features) is checked with a game that uses it |
+| Is it deterministic? | The session's `replay` example gives the same memory, picture and sound on every playback |
+
+## Decisions
+
+All thirteen decided 2026-12-28: the first three by choice, the rest as
+recommended.
+
+| # | Question | Decided |
+|---|---|---|
+| 1 | How much is in this plan? | The Genesis and Mega Drive first, then the Master System, Game Gear and SG-1000 as [step 9](#9-the-master-system-game-gear-and-sg-1000) . The Z80, the PSG and the video chip's Master System mode are written from the start so those need only their own memory, ports and older video modes. The Sega CD and 32X come after, with a plan of their own |
+| 2 | What is it called? | One system, `megadrive` (the crate and the id, as [Adding a system](../adding-a-system.md) has it), shown as "Genesis / Mega Drive". Its folders are `genesis`, `megadrive` and `megadrivejp` |
+| 3 | The FM chip: written here, or ported? | Ported from Nuked-OPN2 (LGPL-2.1-or-later, which the GPL allows), credited. It follows the chip gate by gate, and nothing written from the documents matches it. Both chips it knows: the YM2612 of the first model, with the step in its output that gives the console its sound, and the cleaner YM3438 of later ones, as a setting |
+| 4 | Interpreter or recompiler? | Interpreter only. The 68000 runs at 7.67 MHz; what costs is keeping it, the Z80, the video chip and the FM chip in step |
+| 5 | How exact are the processors? | By the cycle, with each read and write on the cycle the chip makes it. The single-step tests give those for both |
+| 6 | How exact is the picture? | By the video chip's slots: its four-entry queue, DMA's speed in and out of the picture, and a register change drawn from the dot it lands on. Games change the palette, scroll and width mid-line, and the demos that test emulators lean on the queue |
+| 7 | The boot ROM (TMSS)? | Not needed. Games start without it, as on the first consoles, which had none. If the file is in the [`bios` folder](../../guide/files.md) a setting runs it first |
+| 8 | Region? | From the cartridge's header: Americas, Japan or Europe, at 60 Hz or 50 Hz, with a setting to override. A game for several starts as Americas |
+| 9 | Which pad? | The six-button pad, with a setting per game for the three-button one, which a few early games need. The tap for four players, the mouse and the light guns get their own step |
+| 10 | File types? | `.md`, `.gen`, `.smd` and `.bin`. A copier's `.smd` is put back in order and hashed as No-Intro lists it. `.bin` is a disc's too, so it counts only in the system's folders |
+| 11 | Sonic & Knuckles' second cartridge? | The slot the Super Nintendo's memory pack uses (`System::slot`): a "Locked-on game" row while Sonic & Knuckles runs |
+| 12 | Cartridges with a chip? | Battery RAM and the bank switching Sega's large games use in the first games. The serial memory (EEPROM) of some forty games from a list, since the header doesn't say. Virtua Racing's processor (the SVP) in the cartridge step: one game, and it needs no file. Unlicensed boards after the licensed library plays |
+| 13 | Picture size and sound rate? | The picture is 320×224 or 256×224 as the game sets it, 240 high at 50 Hz, and twice as high only in the interlaced mode two games use. Sound leaves at the FM chip's own rate (53,267 Hz at 60 Hz), the PSG mixed in at the console's balance, through the first model's filter |
+
+## Parts
+
+| Part | Where | Notes |
+|---|---|---|
+| 68000 (7.67 MHz) | `crates/cpu/src/m68k.rs` | Every instruction and addressing mode with its cycles and bus accesses, the prefetch, exceptions (address error included, which games hit), interrupts by level. The Sega CD, Neo Geo and Saturn use it later |
+| Z80 (3.58 MHz) | `crates/cpu/src/z80.rs` | The whole chip, the undocumented instructions and flags included. The Master System's main processor later. The Game Boy's `sm83` is a cousin, not this |
+| Memory and the bus | `systems/megadrive` | The master clock at 53.693 MHz (60 Hz) or 53.203 MHz (50 Hz), the 68000's 64 KB and the Z80's 8 KB, the Z80's window into the cartridge, bus request and reset between the two, open bus, the version register |
+| Picture | `systems/megadrive` | The 315-5313: two scrolling planes and a window, 80 sprites with their limits per line, shadow and highlight, both widths, interlace, the counters, three interrupts, the queue, DMA (copy in, fill, copy within), the Master System's mode |
+| Sound | `systems/megadrive` | The YM2612 (six FM voices, the sixth also a sample player, two timers, its busy flag) and the SN76489 PSG (three tones and noise) |
+| Cartridges | `systems/megadrive` | Plain ROM to 4 MB, Sega's bank switching, battery RAM, EEPROMs, lock-on, the SVP, Codemasters' J-Cart with its two extra ports |
+| Controllers | `systems/megadrive` | Three ports of seven lines each; what's plugged in answers on them |
+| Saves | `systems/megadrive` | Battery RAM and EEPROM, as other emulators' `.srm` |
+
+## Features
+
+| Feature | How it's played | Checked with |
+|---|---|---|
+| Saves | As other emulators' `.srm`, so they move in and out | One game, and RetroArch's Genesis Plus GX, PicoDrive and BlastEm cores both ways |
+| Large cartridges | Nothing to set | Super Street Fighter II |
+| EEPROM saves | Nothing to set | NBA Jam, Wonder Boy in Monster World |
+| Lock-on | The "Locked-on game" row | Sonic 3 & Knuckles, Knuckles in Sonic 2 |
+| SVP | Nothing to set | Virtua Racing |
+| Six buttons | The default; three as a setting | Street Fighter II' Special Champion Edition |
+| Four players | The tap as a setting, per game; J-Cart games need nothing | Mega Bomberman, Micro Machines 2 |
+| Mouse | A mouse, a stick or touch | Fun 'n Games |
+| Light guns | A pointer or touch | Menacer 6-Game Cartridge, Lethal Enforcers |
+| Shadow and highlight | Nothing to set | Ecco the Dolphin, Vectorman |
+| Interlace | The picture changes size | Sonic 2's two-player mode |
+| All three regions | By the game, or a setting | A European game at 50 Hz, a Japanese-only game |
+| Both FM chips | A setting | A game with a sampled voice, heard both ways |
+| Cheats | Game Genie and Action Replay codes | A known code of each |
+| With every system | Save states, rewind, fast-forward, shaders, RetroAchievements' memory, the on-screen gamepad | The app |
+
+## Steps
+
+Each step ends with something that can be checked, and is its own pull
+request or a few.
+
+### 0. Groundwork
+
+- [x] `megadrive` in the loader: the system, its file types and folders,
+  `.smd` files put back in order, and the title, region, serial, RAM and
+  checksum read from the header (2026-12-28). A `.bin` is a Genesis game
+  by what it holds, and the library takes one only inside the system's
+  folders: all but 51 of the library's games are named that way
+- [x] The library read (2026-12-28): 1,177 files, 1,141 of them Genesis
+  games. [What it holds](README.md#the-library-it-was-read-against): a
+  third of the checksums are wrong, 57 games give no region, and one is
+  over 4 MB
+- [x] The list of games with an EEPROM, with each one's wiring, from
+  BlastEm's `rom.db` (2026-12-28): 29 rows, 25 of them games in the
+  library. Not yet: the boards a header can't name (the unlicensed
+  ones), which wait for step 6
+- [x] What the app knows before the core exists: the buttons, the boot
+  ROM by name and size, both frame rates (59.92 and 49.70), its icons
+  (2026-12-28)
+- [x] `tools/fetch-megadrive-test-roms.sh`, pinned by SHA-256 like the
+  others, and run once from its pins (2026-12-28): the single-step tests
+  for the 68000 (125 files, gzipped; no license stated) and the Z80
+  (1,604 files, MIT). Still to find, with a home that can be pinned and a
+  license: Nemesis's test ROM for the video chip's queue, built ROMs of
+  the 240p Test Suite and MDFourier (their GitHub releases hold the
+  sources and the analysis program, not the ROMs), both Overdrive demos,
+  and `zexdoc` and `zexall`
+
+**Done when:** Genesis games show in the library with their titles, and
+starting one says they can't be played yet.
+
+### 1. The processors
+
+- [ ] The 68000, against its single-step tests, with every bus access
+  checked by its cycle, address and value
+- [ ] The Z80, against its single-step tests the same way, and the older
+  instruction exercisers (`zexdoc`, `zexall`) as a second opinion
+- [ ] What the single steps don't reach, by unit tests from the manuals:
+  reset, interrupts by level and when each is seen, `STOP` and `HALT`,
+  the 68000's address and bus errors, the Z80's three interrupt modes
+
+**Done when:** every case of both passes, bus accesses included.
+
+### 2. Memory, timing and the first picture
+
+- [ ] The bus: the 68000's map, the Z80's, the window between them, bus
+  request and reset, the version register, open bus
+- [ ] The video chip's registers, counters and interrupts to the master
+  clock, in both widths and both frame rates
+- [ ] The picture: planes, window, sprites and their limits, priority,
+  shadow and highlight, drawn up to the dot where something changes
+- [ ] The queue and DMA, slot by slot, and the 68000 held while DMA runs
+- [ ] The test ROMs for all of the above, run headless and compared
+
+**Done when:** the video test ROMs pass apart from a short list with
+reasons, and a test ROM's picture matches its reference.
+
+### 3. Sound
+
+- [ ] Nuked-OPN2 ported to Rust, checked against the original on
+  recorded register writes, sample for sample
+- [ ] The PSG, with the noise the Sega version of the chip makes
+- [ ] The Z80 running sound drivers: its timing against the 68000 at
+  every shared access, the FM chip's timers and busy flag
+- [ ] Mixing, the first model's filter, and the speed on a handheld
+
+**Done when:** a sound test ROM's output matches its reference, and a
+game's music plays without the app at full speed on a handheld.
+
+### 4. First games
+
+- [ ] Plain cartridges, Sega's bank switching, battery RAM
+- [ ] Both pads, read the way games read them, the six-button pad's
+  timeout included
+- [ ] Region from the header, and the setting
+- [ ] Save states, versioned, and the determinism test
+- [ ] The first sweep of the library without the app
+
+**Done when:** a dozen well-known games play from start to a save and
+back, and the sweep's failures are listed.
+
+### 5. In the app
+
+- [ ] Everything in [Adding a system](../adding-a-system.md)'s wiring: the
+  loader, the library's folders, icons, skins' tokens, saves in and out
+- [ ] The speed check's made-up game, and the numbers on desktop and a
+  handheld
+- [ ] The documents: this folder's README, saves, test ROMs and
+  compatibility, and the player's page
+
+**Done when:** games play in the app on Windows and a handheld, wide and
+upright.
+
+### 6. Cartridges with a chip
+
+- [ ] EEPROMs, by the list
+- [ ] Lock-on, through the slot
+- [ ] The SVP
+- [ ] J-Cart
+- [ ] Unlicensed boards, as the library needs them
+
+**Done when:** each has a game played to a save.
+
+### 7. Controllers
+
+- [ ] Sega's tap and EA's, for four players
+- [ ] The mouse
+- [ ] The Menacer and the Justifier
+
+**Done when:** each row of Features that names one is checked.
+
+### 8. Compatibility
+
+- [ ] The whole library swept, and every failure fixed or listed
+- [ ] The hard cases: both Overdrive demos, and the games other
+  emulators list as needing exact timing
+- [ ] Saves to and from each RetroArch core, tried with a game
+- [ ] The roadmap and the player's roadmap say playable
+
+**Done when:** the pages are written and the roadmap says playable.
+
+### 9. The Master System, Game Gear and SG-1000
+
+Three systems in the library (`mastersystem`, `gamegear`, `sg-1000`; 811,
+324 and 101 files), on the Z80 and PSG of steps 1 and 3. Its details are
+written out when step 8 is done, from what the Genesis taught; the
+questions below are settled then.
+
+- [ ] The loader: the three systems, `.sms`, `.gg` and `.sg`, the header
+  where a game has one, and the library read
+- [ ] The Master System's video chip: its own mode as the Genesis has it,
+  the four older modes the SG-1000 uses, and the differences between the
+  chip's versions that games depend on
+- [ ] Memory and ports: Sega's bank switching, Codemasters' and the Korean
+  boards', battery RAM, the Pause button, region by a setting
+- [ ] The Game Gear: its smaller window on the picture, 4,096 colors,
+  stereo, Start, and Master System games sold on its cartridges
+- [ ] The FM unit Japanese consoles had (the YM2413), ported from
+  Nuked-OPLL (GPL-2.0-or-later) like the Genesis's chip, as a setting
+- [ ] Controllers: the pad, the Light Phaser, the paddle, the Sports Pad
+  and the 3-D glasses' two pictures
+- [ ] A Master System cartridge in the Genesis core, as the Power Base
+  Converter played it, if anything is gained by it
+- [ ] In the app, the documents, and each library swept
+
+To settle then: whether the consoles' boot ROMs are used when found (games
+start without them), which console a game with no region in its header
+starts as, and how the 3-D glasses' pictures are shown.
+
+**Done when:** each of the three is playable in the app, with its library
+swept and its pages written.
+
+## Not yet
+
+- The Sega CD and the 32X: after step 9, with a plan of their own.
+- The Game Genie and Action Replay as cartridges with their own ROM;
+  their codes work through the app's cheats.
+- Linking two consoles, and netplay: with the roadmap's netplay.
+- Widescreen, more sprites per line and other things the console didn't do.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| The exact FM chip is slow: it steps the chip's every clock | Measured in step 3 on a handheld before anything is built on it. If it doesn't fit the budget, the plan comes back for a decision; nothing faster is swapped in quietly |
+| Four chips kept in step by the cycle costs speed | Each catches up only when another touches it, as the other cores do. Measured in step 2 and again in step 3 |
+| The single-step tests for the 68000 have cases known to be wrong | They're set aside by name, counted, and the reason written beside each, as the 65C816's were |
+| The header doesn't say which games have an EEPROM or an odd board | A list, by serial and checksum, read in step 0 and checked against the library |
+| Test ROMs cover less of the video chip than games use | Where there's no test, BlastEm is run side by side on the case and its source read |
+
+## References
+
+- **Hardware:** Sega's Genesis software and technical manuals, the
+  [Plutiedev](https://plutiedev.com/) pages, and the SpritesMind forum's
+  threads on the video chip's timing
+- **Tests:** the single-step tests for the
+  [68000](https://github.com/SingleStepTests/680x0) and the
+  [Z80](https://github.com/SingleStepTests/z80) (MIT); Nemesis's test
+  ROM for the video chip's queue; the
+  [240p Test Suite](https://github.com/ArtemioUrbina/240pTestSuite) and
+  [MDFourier](https://github.com/ArtemioUrbina/MDFourier) (GPL); Titan's
+  two Overdrive demos. Each one's license is checked in step 0 before it
+  goes in the fetch script
+- **Code that may be ported, credited:**
+  [Nuked-OPN2](https://github.com/nukeykt/Nuked-OPN2) (LGPL-2.1-or-later),
+  [BlastEm](https://www.retrodev.com/blastem/) (GPL-3.0) and
+  [ares](https://github.com/ares-emulator/ares) (ISC). Genesis Plus GX
+  and PicoDrive forbid commercial use and aren't compatible with our
+  license: they're read for behavior only, and no code is taken

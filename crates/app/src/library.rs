@@ -1346,9 +1346,9 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "atomiswave", "bbcmicro", "c64", "cdimono1", "cdtv", "channelf", "coco", "colecovision",
     "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
     "electron", "fba", "fbneo", "fm7", "fmtowns", "gameandwatch", "gamecom",
-    "gamecube", "gamegear", "gc", "genesis", "gmaster", "gx4000", "intellivision",
+    "gamecube", "gamegear", "gc", "gmaster", "gx4000", "intellivision",
     "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "mastersystem", "megacd",
-    "megadrive", "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
+    "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
@@ -1374,7 +1374,12 @@ fn probe(file: FoundFile) -> Option<Entry> {
     let system = match SystemKind::from_file_name(&file.name) {
         // Its folder says which of the systems it plays, until it's read.
         Some(kind) => Some(folder.filter(|s| s.kind == kind).unwrap_or_else(|| kind.main_system())),
-        None if tessera_loader::disc::is_loose(&file.name) => Some(folder.filter(|s| s.kind.uses_discs() && file.size > 512 * 1024)?),
+        None if tessera_loader::disc::is_loose(&file.name) => Some(folder.filter(|s| {
+            // Or a cartridge under a name that says nothing, in the folder
+            // of a system that has those.
+            let ext = Path::new(&file.name).extension().and_then(|x| x.to_str()).unwrap_or_default().to_ascii_lowercase();
+            (s.kind.uses_discs() && file.size > 512 * 1024) || (s.kind.nameless_extensions().contains(&ext.as_str()) && file.size <= tessera_loader::MAX_NAMELESS_BYTES)
+        })?),
         None if !tessera_loader::is_archive(&file.name) => return None,
         None if folder.is_none() && !file.folder.is_empty() => return None,
         None => folder,
@@ -1400,6 +1405,23 @@ pub(crate) fn file_title(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bin_is_a_game_where_its_folder_says_so() {
+        let system = |folder: &str, name: &str, size: u64| {
+            let file = FoundFile { name: name.into(), folder: folder.into(), location: format!("/r/{folder}/{name}"), size, modified: 1 };
+            probe(file).map(|e| e.system.map(|s| s.id))
+        };
+        // A Genesis cartridge is often a `.bin`, of any size up to a cartridge's.
+        assert_eq!(system("genesis", "Game (USA).bin", 0x8_0000), Some(Some("megadrive")));
+        assert_eq!(system("megadrive", "Game (USA).md", 0x8_0000), Some(Some("megadrive")));
+        assert_eq!(system("genesis", "Track 1.bin", 700 << 20), None);
+        // A disc's track is one only in a disc system's folder, and a
+        // `.bin` anywhere else is nobody's.
+        assert_eq!(system("psx", "Game (USA).bin", 700 << 20), Some(Some("psx")));
+        assert_eq!(system("psx", "scph5501.bin", 0x8_0000), None);
+        assert_eq!(system("gb", "Game (USA).bin", 0x8_0000), None);
+    }
 
     #[test]
     fn a_game_on_several_discs_shows_once() {
@@ -1518,7 +1540,7 @@ mod tests {
                 "sgb/d.zip",
                 "Homebrew/whose.zip",
                 "Nintendo - Game Boy Color/b.zip",
-                "genesis/not mine.zip",
+                "gamegear/not mine.zip",
                 "arcade/neogeo.zip",
             ],
         );
@@ -1549,7 +1571,7 @@ mod tests {
         let dir = temp_dir("thread");
         make(
             &dir,
-            &["roms/gb/game.gb", "roms/gb/other.zip", "roms/genesis/no.zip"],
+            &["roms/gb/game.gb", "roms/gb/other.zip", "roms/gamegear/no.zip"],
         );
         let cache = Paths::new(&dir.join("config"), &dir.join("data"));
         assert!(cached(&cache).is_none());
@@ -1785,7 +1807,7 @@ mod tests {
 
     #[test]
     fn other_systems_folders_are_skipped() {
-        for name in ["genesis", "ZX Spectrum", "Sega 32X", "sg-1000", "PS2"] {
+        for name in ["gamegear", "ZX Spectrum", "Sega 32X", "sg-1000", "PS2"] {
             assert!(skipped_folder(name), "{name}");
         }
         for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "nes", "famicom", "Nintendo", "Homebrew", "roms"] {
@@ -1798,7 +1820,7 @@ mod tests {
         let dir = temp_dir("skip");
         make(
             &dir,
-            &["roms/gb/a.gb", "roms/genesis/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
+            &["roms/gb/a.gb", "roms/gamegear/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
         );
         let folders = DirFolders::new(vec![dir.join("roms")]);
         let mut names: Vec<String> = folders

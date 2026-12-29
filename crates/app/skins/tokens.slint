@@ -127,12 +127,13 @@ export global Theme {
     public pure function system-code(name: string) -> string {
         name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA"
             : name == "PlayStation" ? "PS1" : name == "NES" ? "NES" : name == "Famicom Disk System" ? "FDS"
-            : name == "Super Nintendo" ? "SNES" : name == "Satellaview" ? "BS-X" : name
+            : name == "Super Nintendo" ? "SNES" : name == "Satellaview" ? "BS-X"
+            : name == "Genesis / Mega Drive" ? "GEN" : name
     }
     public pure function system-maker(name: string) -> string {
         name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES"
             || name == "Famicom Disk System" || name == "Super Nintendo" || name == "Satellaview" ? "Nintendo"
-            : name == "PlayStation" ? "Sony" : ""
+            : name == "PlayStation" ? "Sony" : name == "Genesis / Mega Drive" ? "Sega" : ""
     }
 
     // One icon per system, in the order of SYSTEMS in library.rs: Tessera
@@ -150,6 +151,7 @@ export global Theme {
             : system == "GBA" || system == "Game Boy Advance" ? system-icons[5]
             : system == "SNES" || system == "Super Nintendo" ? system-icons[6]
             : system == "BS-X" || system == "Satellaview" ? system-icons[7]
+            : system == "GEN" || system == "Genesis / Mega Drive" ? system-icons[8]
             : @image-url("")
     }
 

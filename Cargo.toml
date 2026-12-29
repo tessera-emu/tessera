@@ -13,6 +13,7 @@ members = [
     "systems/nes",
     "systems/gba",
     "systems/snes",
+    "systems/megadrive",
     "crates/app",
     "frontends/desktop",
     "frontends/android",
@@ -43,6 +44,7 @@ tessera-psx = { path = "systems/psx" }
 tessera-nes = { path = "systems/nes" }
 tessera-gba = { path = "systems/gba" }
 tessera-snes = { path = "systems/snes" }
+tessera-megadrive = { path = "systems/megadrive" }
 tessera-loader = { path = "crates/loader" }
 tessera-session = { path = "crates/session" }
 tessera-app = { path = "crates/app" }
