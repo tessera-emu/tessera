@@ -180,7 +180,7 @@ ones doesn't play the Super Nintendo at full speed.
 
 ## Not there yet
 
-- The multitap, the mouse and the light guns haven't been played by hand
+- The multitap and the light guns haven't been played by hand
   yet: they're checked against bsnes by programs only, so expect problems
   and please report them.
 - Only one Justifier can be plugged in, not the second that chains to it.

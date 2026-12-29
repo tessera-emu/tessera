@@ -19,7 +19,8 @@ Super Nintendo games, the Satellaview, and a new look.
   BIOS folder, and say which when it's missing.
 - **Super Nintendo:** five players with the multitap, the mouse, and the
   Super Scope and Justifier, aimed with a mouse, a finger or the right
-  stick. These haven't been played by hand yet: expect problems.
+  stick. Five players and the light guns haven't been played by hand yet:
+  expect problems.
 - **Super Nintendo:** settings for the region and for cropping the
   picture of the few games that draw 239 lines.
 - **Satellaview:** the Super Famicom add-on's downloads (`.bs`) play, as a

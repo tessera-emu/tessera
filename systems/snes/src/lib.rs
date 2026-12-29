@@ -324,6 +324,16 @@ impl Snes {
                 if let (Some(now), Some(before)) = (at, self.pointed) {
                     self.bus.ports.moved.0 += now.0 as i32 - before.0 as i32;
                     self.bus.ports.moved.1 += now.1 as i32 - before.1 as i32;
+                    // The game's pointer may be elsewhere, with room left:
+                    // a stick held at the picture's edge goes on, about as
+                    // fast as it crosses the picture.
+                    let on = |at: f32, stick: f32| {
+                        let edge = at <= 0.0 && stick < 0.0 || at >= 0.999 && stick > 0.0;
+                        if edge { (stick * 3.5) as i32 } else { 0 }
+                    };
+                    let (share, stick) = (first.gun.at.unwrap_or_default(), first.right_stick);
+                    self.bus.ports.moved.0 += on(share.0, stick.0);
+                    self.bus.ports.moved.1 += on(share.1, stick.1);
                 }
                 self.pointed = at.or(self.pointed);
                 held.trigger = first.gun.trigger || first.is_pressed(Button::South);
@@ -409,6 +419,10 @@ impl System for Snes {
 
     fn light_gun(&self) -> bool {
         self.bus.ports.plugged.points()
+    }
+
+    fn own_pointer(&self) -> bool {
+        self.bus.ports.plugged == Plugged::Mouse
     }
 
     fn save_state(&self, w: &mut StateWriter) {
@@ -700,6 +714,25 @@ mod tests {
         snes.run_frame_with(&players);
         assert_eq!([joy(&mut snes, 1), joy(&mut snes, 3)], [0x4000, 0]);
         assert!(snes.apply_setting("controllers", "a keyboard").is_err());
+    }
+
+    #[test]
+    fn a_stick_held_at_the_edge_keeps_the_mouse_going() {
+        let mut snes = game(0);
+        snes.apply_setting("controllers", "mouse").unwrap();
+        assert!(snes.own_pointer());
+        let mut input = InputState::default();
+        input.gun.at = Some((0.0, 0.5));
+        input.right_stick = (-1.0, 0.0);
+        snes.run_frame(&input);
+        snes.run_frame(&input);
+        assert_eq!(snes.bus.ports.moved, (-3, 0));
+        // Let go, it stays.
+        input.right_stick = (0.0, 0.0);
+        snes.run_frame(&input);
+        assert_eq!(snes.bus.ports.moved, (-3, 0));
+        snes.apply_setting("controllers", "super_scope").unwrap();
+        assert!(!snes.own_pointer());
     }
 
     #[test]
