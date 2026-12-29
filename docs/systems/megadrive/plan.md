@@ -329,7 +329,10 @@ Three systems in the library (`mastersystem`, `gamegear`, `sg-1000`; 811,
 written out when step 8 is done, from what the Genesis taught; the
 questions below are settled then.
 
-- [ ] The loader: the three systems, `.sms`, `.gg` and `.sg`, the header
+- [x] The SG-1000's [core](../sg-1000/README.md), on its own chips, in the
+  loader and the app (2026-12-29)
+- [x] Its library [run through](../sg-1000/compatibility.md) (2026-12-29)
+- [ ] The loader: the other two systems, `.sms` and `.gg`, the header
   where a game has one, and the library read
 - [ ] The Master System's video chip: its own mode as the Genesis has it,
   the four older modes the SG-1000 uses, and the differences between the

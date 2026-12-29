@@ -120,9 +120,19 @@ pub static MEGA_DRIVE: GameSystem = GameSystem {
     folders: &["megadrive", "genesis", "megadrivejp", "segagenesis", "segamegadrive", "segamegadrivegenesis", "megadrivegenesis", "genesismegadrive"],
 };
 
+/// Sega's first console.
+pub static SG_1000: GameSystem = GameSystem {
+    id: "sg-1000",
+    name: "SG-1000",
+    code: "SG",
+    maker: "Sega",
+    kind: SystemKind::Sg1000,
+    folders: &["sg1000", "segasg1000"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 9] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE];
+pub static SYSTEMS: [&GameSystem; 10] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SG_1000];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {
@@ -153,7 +163,7 @@ mod tests {
     #[test]
     fn folders_name_one_system_each() {
         for (i, s) in SYSTEMS.iter().enumerate() {
-            assert!(s.folders.contains(&s.id), "{}: its ES-DE folder", s.id);
+            assert!(s.folders.contains(&folder_key(s.id).as_str()), "{}: its ES-DE folder", s.id);
             for f in s.folders {
                 assert_eq!(*f, folder_key(f), "{}: compared as folder_key has it", s.id);
                 assert_eq!(GameSystem::by_folder(f), Some(*s), "{f} is another system's too");

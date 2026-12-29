@@ -5589,6 +5589,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-chips"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
+]
+
+[[package]]
 name = "tessera-core"
 version = "0.1.0"
 
@@ -5684,6 +5691,7 @@ dependencies = [
  "tessera-megadrive",
  "tessera-nes",
  "tessera-psx",
+ "tessera-sg1000",
  "tessera-snes",
  "zip",
 ]
@@ -5692,6 +5700,7 @@ dependencies = [
 name = "tessera-megadrive"
 version = "0.1.0"
 dependencies = [
+ "tessera-chips",
  "tessera-core",
  "tessera-cpu",
 ]
@@ -5736,6 +5745,15 @@ dependencies = [
  "tessera-loader",
  "tessera-platform",
  "toml",
+]
+
+[[package]]
+name = "tessera-sg1000"
+version = "0.1.0"
+dependencies = [
+ "tessera-chips",
+ "tessera-core",
+ "tessera-cpu",
 ]
 
 [[package]]

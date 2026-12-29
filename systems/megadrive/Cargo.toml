@@ -7,5 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+tessera-chips.workspace = true
 tessera-core.workspace = true
 tessera-cpu.workspace = true

@@ -27,8 +27,9 @@ use tessera_loader::{SystemKind, load};
 /// the sound unit run while the processor spins, the same build and
 /// desktop, 2026-12-25). The Genesis measured 2.4 (every line drawn and
 /// both sound chips run while the processor spins, the same build, an
-/// M-series Mac, 2026-12-29).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0)];
+/// M-series Mac, 2026-12-29). The SG-1000 measured 0.85 (the same, with its
+/// one sound chip, 2026-12-29).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::Sg1000, 1.8)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -89,6 +90,14 @@ fn game(kind: SystemKind) -> Box<dyn System> {
                 rom[0x200 + i * 2..0x202 + i * 2].copy_from_slice(&word.to_be_bytes());
             }
             load("speed.md", rom).unwrap().system
+        }
+        SystemKind::Sg1000 => {
+            // The picture on, and a loop: every line is drawn and the
+            // sound chip runs while the processor spins.
+            let mut rom = vec![0u8; 0x8000];
+            // LD A,$C0; OUT ($BF),A; LD A,$81; OUT ($BF),A; JR to itself
+            rom[..10].copy_from_slice(&[0x3E, 0xC0, 0xD3, 0xBF, 0x3E, 0x81, 0xD3, 0xBF, 0x18, 0xFE]);
+            load("speed.sg", rom).unwrap().system
         }
         SystemKind::GameBoy => {
             // The benchmark's: a loop that moves the background all through

@@ -21,6 +21,8 @@ betas before 0.1.0 are on the
   the later console's sound.
 - The core is new, and few of its games have been played for long: expect
   one now and then that goes wrong.
+- **SG-1000:** games for Sega's first console play, with save states and
+  rewind. No BIOS is needed.
 
 ### Changed
 

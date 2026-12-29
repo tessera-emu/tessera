@@ -1,11 +1,9 @@
-//! The second sound chip: Sega's copy of the SN76489, inside the video
-//! chip. Three square waves and a noise, each with sixteen volumes.
+//! The SN76489: three square waves and a noise, each with sixteen
+//! volumes. Texas Instruments' own is in the SG-1000, and Sega's copy is
+//! inside the video chips of the consoles after it, the Genesis's too.
 //!
-//! Ported from BlastEm's `psg.c`, by Michael Pavone (GPL-3.0-or-later).
-//! Where Sega's chip parts from Texas Instruments', it is Sega's: the
-//! noise's shift register is 16 bits long and takes its new bit from bits
-//! 0 and 3, and a square wave with a period of 0 turns over on every
-//! step.
+//! Ported from BlastEm's `psg.c`, by Michael Pavone (GPL-3.0-or-later),
+//! which is Sega's; [`Maker`] says where the two part.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
@@ -13,8 +11,32 @@ use tessera_core::{StateError, StateReader, StateWriter};
 /// together fit sixteen bits; 15 is silence.
 const VOLUMES: [i16; 16] = [8191, 6507, 5168, 4105, 3261, 2590, 2057, 1642, 1298, 1031, 819, 650, 516, 410, 326, 0];
 
+/// Whose chip it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Maker {
+    /// The noise's shift register is 16 bits long and takes its new bit
+    /// from bits 0 and 3, and a square wave with a period of 0 turns over
+    /// on every step.
+    #[default]
+    Sega,
+    /// The register is 15 bits long and takes its new bit from bits 0 and
+    /// 1, and a period of 0 is the longest there is, 1,024.
+    TexasInstruments,
+}
+
+impl Maker {
+    /// The noise's register as it starts: its top bit alone.
+    fn top(self) -> u16 {
+        match self {
+            Maker::Sega => 0x8000,
+            Maker::TexasInstruments => 0x4000,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Psg {
+    maker: Maker,
     /// What each voice counts down from: a tone's 10 bits, or the noise's
     /// rate.
     period: [u16; 4],
@@ -35,9 +57,9 @@ pub struct Psg {
 }
 
 impl Psg {
-    pub fn new() -> Psg {
+    pub fn new(maker: Maker) -> Psg {
         // The chip comes up silent, and the noise's register with one bit.
-        Psg { volume: [15; 4], shift: 0x8000, period: [0, 0, 0, 0x10], ..Psg::default() }
+        Psg { maker, volume: [15; 4], shift: maker.top(), period: [0, 0, 0, 0x10], ..Psg::default() }
     }
 
     pub fn write(&mut self, value: u8) {
@@ -50,7 +72,7 @@ impl Psg {
                 self.follows = value & 3 == 3;
                 self.period[3] = if self.follows { self.period[2] } else { 0x10 << (value & 3) };
                 self.white = value & 4 != 0;
-                self.shift = 0x8000;
+                self.shift = self.maker.top();
             } else {
                 self.set_period(voice, self.period[voice] & 0x3F0 | u16::from(value & 0xF));
             }
@@ -77,14 +99,20 @@ impl Psg {
             if self.counter[i] != 0 {
                 continue;
             }
-            self.counter[i] = self.period[i];
+            self.counter[i] = match (self.maker, self.period[i]) {
+                (Maker::TexasInstruments, 0) => 0x400,
+                (_, period) => period,
+            };
             self.high[i] = !self.high[i];
             if i == 3 && self.high[3] {
                 self.noise = self.shift & 1 != 0;
-                self.shift = self.shift.rotate_right(1);
-                if self.white && self.shift & 4 != 0 {
-                    self.shift ^= 0x8000;
-                }
+                // The other bit the new one comes from, for white noise.
+                let tap = match self.maker {
+                    Maker::Sega => self.shift >> 3,
+                    Maker::TexasInstruments => self.shift >> 1,
+                };
+                let new = (self.shift ^ if self.white { tap } else { 0 }) & 1;
+                self.shift = (self.shift >> 1) | (new * self.maker.top());
             }
         }
     }
@@ -131,7 +159,7 @@ mod tests {
 
     #[test]
     fn it_comes_up_silent() {
-        let mut psg = Psg::new();
+        let mut psg = Psg::new(Maker::Sega);
         for _ in 0..100 {
             psg.step();
             assert_eq!(psg.output(), 0);
@@ -140,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_tone_turns_over_every_period() {
-        let mut psg = Psg::new();
+        let mut psg = Psg::new(Maker::Sega);
         // The first tone: period 0x0FE in two bytes, then full volume.
         psg.write(0x8E);
         psg.write(0x0F);
@@ -158,8 +186,13 @@ mod tests {
     }
 
     #[test]
-    fn white_noise_comes_round_after_57337_bits() {
-        let mut psg = Psg::new();
+    fn white_noise_comes_round() {
+        assert_eq!(noise_length(Maker::Sega), 57_337);
+        assert_eq!(noise_length(Maker::TexasInstruments), 32_767);
+    }
+
+    fn noise_length(maker: Maker) -> u32 {
+        let mut psg = Psg::new(maker);
         // White noise at the fastest rate.
         psg.write(0xE4);
         let start = psg.shift;
@@ -174,12 +207,28 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(bits, 57_337);
+        bits
+    }
+
+    #[test]
+    fn a_period_of_0_is_the_longest_on_texas_instruments_chip() {
+        for (maker, turns) in [(Maker::Sega, 0x2000), (Maker::TexasInstruments, 8)] {
+            let mut psg = Psg::new(maker);
+            psg.write(0x90);
+            let mut last = psg.output();
+            let mut turned = 0;
+            for _ in 0..0x2000 {
+                psg.step();
+                turned += u32::from(psg.output() != last);
+                last = psg.output();
+            }
+            assert_eq!(turned, turns, "{maker:?}");
+        }
     }
 
     #[test]
     fn the_noise_can_run_at_the_third_tones_rate() {
-        let mut psg = Psg::new();
+        let mut psg = Psg::new(Maker::Sega);
         psg.write(0xE7);
         psg.write(0xC5);
         psg.write(0x01);
@@ -188,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_state_saved_and_loaded_goes_on_the_same() {
-        let mut psg = Psg::new();
+        let mut psg = Psg::new(Maker::Sega);
         for byte in [0x85, 0x03, 0x92, 0xE5, 0xF1] {
             psg.write(byte);
         }
@@ -198,7 +247,7 @@ mod tests {
         let mut w = StateWriter::new();
         psg.save_state(&mut w);
         let bytes = w.into_bytes();
-        let mut copy = Psg::new();
+        let mut copy = Psg::new(Maker::Sega);
         copy.load_state(&mut StateReader::new(&bytes)).unwrap();
         for _ in 0..5000 {
             psg.step();
