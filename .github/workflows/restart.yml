@@ -1,0 +1,38 @@
+name: Restart
+
+# When GitHub has no machine free (Macs, mostly), it cancels the job after 15
+# minutes and CI fails without testing anything. This starts those jobs again.
+# If any job failed for another reason, it leaves the run as it is.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  restart:
+    # Five tries in all, then it's for a person to look at.
+    if: >-
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - run: |
+          jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          [ -n "$jobs" ] || exit 0
+          for job in $jobs; do
+            why=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
+            if ! grep -q 'not acquired by Runner' <<< "$why"; then
+              echo "Job $job had a machine: not restarting."
+              exit 0
+            fi
+          done
+          gh run rerun "$RUN" --failed
