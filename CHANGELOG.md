@@ -31,6 +31,8 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Game Boy Advance:** games take about a fifth less of the processor on a
+  computer and a third less on Android, with the same picture.
 - **Android:** most games take between a tenth and a quarter less of the
   processor, which helps slower devices the most.
 

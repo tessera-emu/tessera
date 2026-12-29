@@ -131,6 +131,26 @@ The app's own benchmark gains less, 4.71 to 4.41 ms (Game, p50): its
 made-up Game Boy game does one unusual thing over and over, and that time
 has the shader pass in it.
 
+### 2026-12-29, the Game Boy Advance's drawing
+
+Drawing was a third of *Pokémon Emerald*'s time. The picture is still
+worked out cycle by cycle where the game changes something, but between two
+such places tiles, sprites and dots are now done in runs. 1,500 frames of 82
+games have the same pictures, sound and states as before, and a test draws
+random scenes both ways. On the Retroid Pocket 5, both builds with their
+own recorded profile, milliseconds a frame:
+
+| Game | Fast cores | Slow cores |
+|---|--:|--:|
+| *Pokémon Emerald* | 3.7 → 2.8 | 18.7 → 14.1 |
+| *Metroid Fusion* | 3.1 → 1.9 | 10.6 → 6.5 |
+| *Mario Kart: Super Circuit* | 3.9 → 2.4 | 14.8 → 8.4 |
+| *Castlevania: Aria of Sorrow* | 3.3 → 2.0 | 18.1 → 12.3 |
+| *Golden Sun* | 3.0 → 1.8 | 12.9 → 8.1 |
+| *Rayman 3* | 4.5 → 2.9 | 18.5 → 12.8 |
+| *Yoshi's Island* | 4.8 → 3.4 | 21.7 → 15.6 |
+| *Doom* | 1.8 → 1.2 | 7.4 → 4.0 |
+
 ## Checks in CI
 
 Two tests fail when something gets much slower, on every pull request:
