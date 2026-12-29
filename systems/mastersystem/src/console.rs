@@ -561,11 +561,11 @@ impl Console {
                 let inside = |share: f32| (0.0..1.0).contains(&share);
                 let at = first.gun.at.filter(|&(x, y)| inside(x) && inside(y));
                 wires.plug.at = at.map(|(x, y)| ((x * 256.0) as u32, (y * height) as u32));
-                // The trigger is the first button's line, and nothing else
-                // is connected. The player's pad is in the second port:
-                // some games need both.
-                let trigger = first.gun.trigger || held & 0x10 != 0;
-                held = held & !0x3F | (held & 0x3F) << 6 | u16::from(trigger) << 4;
+                // The trigger is the first button's line. The player's pad
+                // is in the second port, for the games that use both, and
+                // answers on the first too: Laser Ghost goes by which one
+                // it hears from and then listens to that one alone.
+                held |= (held & 0x3F) << 6 | u16::from(first.gun.trigger) << 4;
             }
             Device::Paddle => {
                 if let Some((x, _)) = first.gun.at {
@@ -1099,6 +1099,21 @@ mod tests {
         // Two dots to a count, and GUN_LATE.
         assert!((80..=84).contains(&ram[1]), "{}", ram[1]);
         assert_eq!(ram[2] & 0x3F, 0x2F);
+    }
+
+    #[test]
+    fn with_the_light_phaser_the_pad_is_in_both_ports() {
+        let mut console = console(&[0x18, 0xFE]);
+        console.apply_setting("controllers", "phaser").unwrap();
+        console.run_frame(&held(&[Button::Left, Button::East]));
+        assert_eq!(
+            !u16::from_le_bytes(console.wires.pads) & 0xFFF,
+            0x24 | 0x24 << 6
+        );
+        let mut input = InputState::default();
+        input.gun.trigger = true;
+        console.run_frame(&input);
+        assert_eq!(!u16::from_le_bytes(console.wires.pads) & 0xFFF, 0x10);
     }
 
     #[test]

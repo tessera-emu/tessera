@@ -38,8 +38,10 @@ System › **Controllers**:
 | Paddle | A dial: it follows the mouse, finger or stick from side to side |
 | Sports Pad | A trackball: it rolls as far as the mouse, finger or stick moves |
 
-*Laser Ghost* asks which you have on its Caution screen: press 2 on the pad
-for the gun. Any other button, the trigger too, chooses the pad.
+*Laser Ghost* asks which you have on its Caution screen. Press a button on
+the pad for the gun: it then has no crosshair of its own, and you aim with the
+mouse, finger or stick. Pulling the trigger there chooses the pad, whose D-pad
+moves a crosshair.
 
 ## Settings
 
