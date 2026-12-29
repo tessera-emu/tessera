@@ -156,6 +156,7 @@ in, for every game or for one:
 - **Mouse,** for *Mario Paint* and the games that take one. It moves as far
   as whatever points at the picture does: a mouse, a finger or the right
   stick. B or a click is its left button and A its right.
+  A computer's mouse belongs to the game until you pause (Esc).
 - **Super Scope** and **Justifier:** aimed the same way. A click, a tap or
   R fires. On the Super Scope, L is Cursor, Select is Turbo and Start is
   Pause.
