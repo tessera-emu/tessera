@@ -9,8 +9,8 @@ played by hand, so expect one now and then that goes wrong.
 |---|---|
 | **Plays** | Master System and Mark III cartridges and cards, and Game Gear cartridges, from every region |
 | **Files** | `.sms` and `.gg`, in a `.zip` or `.7z` or not |
-| **BIOS** | None needed |
-| **Players** | Two on the Master System, one on the Game Gear |
+| **BIOS** | None needed. A boot ROM shows the console's logo first, if you have one and turn it on |
+| **Players** | Two on the Master System; two on the Game Gear with a link cable |
 
 ## Features
 
@@ -46,7 +46,7 @@ moves a crosshair.
 ## Settings
 
 In Settings › Systems, for every game or for one. The Game Gear has only the
-first.
+first and the last.
 
 - **Region:** Auto goes by the game. A European console runs at 50 frames a
   second and the others at 60, and some games change their language or name.
@@ -57,4 +57,13 @@ first.
 - **Video chip:** leave it on Auto, unless a game's picture is garbled. The
   Japanese *Ys* needs the first Master System's.
 
-Two Game Gears can't be linked with a cable yet.
+- **Start with the boot ROM:** shows the logo the console started with. It
+  needs `bios_U.sms`, `bios_E.sms` or `bios_J.sms` for the game's region, or
+  `bios.gg` for the Game Gear, in the [firmware folder](files.md). The
+  Master System's refuses a game whose header it doesn't like.
+
+## Two Game Gears
+
+Open the pause menu and choose **Link cable** to join a second Game Gear, with
+its own player, controller and save. Both screens show side by side. The game
+needs a mode for two consoles, and most call it Versus or 2 Players.

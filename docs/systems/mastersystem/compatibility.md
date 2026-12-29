@@ -25,6 +25,15 @@ the sound are quite those of a real console, and how a game feels to play.
 If you find a problem, please open an issue with the game and where it
 happens.
 
+## Two Game Gears
+
+Tried with scripted presses, both consoles playing the same game, on
+2026-12-29: *Puyo Puyo* played a match with the same boards on both screens,
+*Mortal Kombat II* got to its fighter select for two, *Sonic Drift 2*
+offered Versus and one player's choice took both in, and *Columns* started
+on both at once. *Baku Baku* and *Pete Sampras Tennis* run linked, but weren't
+taken as far as their two-console games.
+
 ## Not faults
 
 | Game | What happens |

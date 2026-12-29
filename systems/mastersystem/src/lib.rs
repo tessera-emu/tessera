@@ -10,15 +10,18 @@
 mod cart;
 mod cheats;
 mod console;
+mod ext;
 mod games;
 mod header;
+mod link;
 pub mod retroarch;
 pub mod vdp;
 
-pub use console::{Console, LoadError};
+pub use console::{Console, LoadError, bios_files};
 pub use header::Header;
+pub use link::Linked;
 
-use tessera_core::{Button, SettingDef, SettingKind, SystemInfo};
+use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};
 
 /// The processor's and the sound chips' clock.
 pub const CLOCK: f64 = 10_738_635.0 / 3.0;
@@ -39,6 +42,43 @@ const AUDIO_RATE_PAL: u32 = 49_262;
 /// A 50 Hz TV's square pixels go by at 7.375 MHz, and these at three
 /// halves of the clock.
 const PIXEL_ASPECT_PAL: f32 = 7.375 / 5.320_342_4;
+
+/// The consoles' own ROMs: they show Sega's logo, look a cartridge over
+/// before they start it, and some have a game of their own for when there's
+/// none. The last is the Game Gear's.
+const BIOS: &[BiosFile] = &[
+    BiosFile {
+        file_name: "bios_U.sms",
+        alt_names: &["[BIOS] Sega Master System (USA, Europe) (v1.3).sms"],
+        description: "Master System boot ROM, the Americas",
+        size: 0,
+        required: false,
+    },
+    BiosFile {
+        file_name: "bios_E.sms",
+        alt_names: &["[BIOS] Sega Master System (USA, Europe) (v2.0).sms"],
+        description: "Master System boot ROM, Europe",
+        size: 0,
+        required: false,
+    },
+    BiosFile {
+        file_name: "bios_J.sms",
+        alt_names: &["[BIOS] Sega Master System (Japan) (v2.1).sms"],
+        description: "Master System boot ROM, Japan",
+        size: 0,
+        required: false,
+    },
+    BiosFile {
+        file_name: "bios.gg",
+        alt_names: &[
+            "[BIOS] Sega Game Gear (USA).gg",
+            "[BIOS] Sega Game Gear (USA) (Majesco).gg",
+        ],
+        description: "Game Gear boot ROM (Majesco's later console)",
+        size: 0x400,
+        required: false,
+    },
+];
 
 /// Which video chip is in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,16 +183,32 @@ pub const SETTINGS: &[SettingDef] = &[
         ]),
         default: "auto",
     },
+    SettingDef {
+        key: "boot_rom",
+        label: "Start with the boot ROM",
+        description: "Show the logo the console started with. It needs that region's boot ROM (bios_U.sms, bios_E.sms or bios_J.sms) in the firmware folder, and stops a game whose header it doesn't like, as the console did. Reset the game after a change.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
 ];
 
-pub const GAME_GEAR_SETTINGS: &[SettingDef] = &[SettingDef {
-    key: "region",
-    label: "Region",
-    description: "Which Game Gear the game runs on. Auto goes by the game's header. Some games change language or name with it. Most look only as they start: reset the game after a change.",
-    kind: SettingKind::Choice(&[
-        ("auto", "Auto"),
-        ("americas", "Overseas"),
-        ("japan", "Japan"),
-    ]),
-    default: "auto",
-}];
+pub const GAME_GEAR_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "Which Game Gear the game runs on. Auto goes by the game's header. Some games change language or name with it. Most look only as they start: reset the game after a change.",
+        kind: SettingKind::Choice(&[
+            ("auto", "Auto"),
+            ("americas", "Overseas"),
+            ("japan", "Japan"),
+        ]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "boot_rom",
+        label: "Start with the boot ROM",
+        description: "Show the license screen Majesco's later Game Gear started with. It needs its boot ROM (bios.gg) in the firmware folder. Reset the game after a change.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+];

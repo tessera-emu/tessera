@@ -28,6 +28,10 @@ betas before 0.1.0 are on the
   is needed.
 - **Master System:** the FM sound of Japan's console, the Light Phaser, the
   paddle and the Sports Pad, and 3-D games without the flicker.
+- **Game Gear:** two of them side by side over a link cable, for the games
+  with a mode for it.
+- **Master System and Game Gear:** the console's boot ROM can run first, if
+  you have it.
 
 ### Changed
 

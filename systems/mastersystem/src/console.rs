@@ -5,19 +5,20 @@ use std::fmt;
 use tessera_chips::opll::{Kind, Opll};
 use tessera_chips::sn76489::{Maker, Psg};
 use tessera_core::{
-    Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, StateError,
+    BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, StateError,
     StateReader, StateWriter, System, SystemInfo,
 };
 use tessera_cpu::z80;
 
 use crate::cart::Cart;
 use crate::cheats::{self, Cheat};
+use crate::ext::Ext;
 use crate::games::{self, Device, Trait};
 use crate::header::{Header, without_copier};
 use crate::vdp::Vdp;
 use crate::{
-    AUDIO_RATE_PAL, CLOCKS_PER_LINE, FRAME_RATE_PAL, GAME_GEAR_INFO, GAME_GEAR_SETTINGS, INFO,
-    Model, PIXEL_ASPECT_PAL, SETTINGS,
+    AUDIO_RATE_PAL, BIOS, CLOCKS_PER_LINE, FRAME_RATE_PAL, GAME_GEAR_INFO, GAME_GEAR_SETTINGS,
+    INFO, Model, PIXEL_ASPECT_PAL, SETTINGS,
 };
 
 /// Clocks in a step of the sound chip, and in a sample.
@@ -73,8 +74,12 @@ struct Plug {
     asked: u8,
 }
 
-struct Wires {
+pub(crate) struct Wires {
     cart: Cart,
+    /// The console's own ROM, if the player has it, and which 16 KB of it
+    /// are in each third of the addresses.
+    boot: Vec<u8>,
+    boot_banks: [u8; 3],
     /// The console's 8 KB.
     ram: [u8; 0x2000],
     vdp: Vdp,
@@ -84,6 +89,7 @@ struct Wires {
     fm_heard: u8,
     /// A Game Gear's own ports are there.
     small: bool,
+    game_gear: bool,
     japan: bool,
     /// The two controller ports, a bit 0 while its button is down; and a
     /// Game Gear's Start button.
@@ -95,11 +101,14 @@ struct Wires {
     /// is on, as port $3E does.
     lines: u8,
     enabled: u8,
-    /// A Game Gear's cable ports, and which voices are left and right.
-    cable: [u8; 6],
+    /// A Game Gear's socket for the cable, and which voices are left and
+    /// right.
+    pub(crate) ext: Ext,
     stereo: u8,
     /// The 3-D glasses: whether only one eye's pictures are shown.
     glasses: bool,
+    /// Clocks since the power came on.
+    pub(crate) time: u64,
     to_line: u32,
     to_step: u32,
     to_sample: u32,
@@ -109,7 +118,7 @@ struct Wires {
     sum: [i32; 2],
     level: [f32; 2],
     out: Vec<f32>,
-    frame: bool,
+    pub(crate) frame: bool,
 }
 
 impl Wires {
@@ -121,6 +130,7 @@ impl Wires {
     /// Time goes by for the chips.
     #[inline]
     fn run(&mut self, mut clocks: u32) {
+        self.time += u64::from(clocks);
         while clocks > 0 {
             let until = clocks
                 .min(self.to_line)
@@ -207,8 +217,46 @@ impl Wires {
 
     // ----- memory ----------------------------------------------------------
 
+    /// What's below $C000 isn't the cartridge alone: the console has its
+    /// own ROM, which is on, or has the cartridge off.
+    fn booting(&self) -> bool {
+        !self.boot.is_empty() && self.enabled & if self.game_gear { 8 } else { 0x48 } != 8
+    }
+
+    /// What's there then: a Game Gear's first kilobyte is its own ROM, and
+    /// a Master System has whatever is switched on, both at once or
+    /// nothing if it comes to that.
+    #[cold]
+    fn read_boot(&mut self, addr: u16) -> u8 {
+        if self.game_gear {
+            return match self.boot.get(usize::from(addr)) {
+                Some(&value) => value,
+                None => self.cart.read(addr),
+            };
+        }
+        let bank = if addr < 0x400 {
+            0
+        } else {
+            self.boot_banks[usize::from(addr >> 14)]
+        };
+        let at = usize::from(bank) * 0x4000 + usize::from(addr & 0x3FFF);
+        let value = if self.enabled & 8 == 0 {
+            self.boot[at % self.boot.len()]
+        } else {
+            0xFF
+        };
+        if self.enabled & 0x40 == 0 {
+            value & self.cart.read(addr)
+        } else {
+            value
+        }
+    }
+
     fn read_memory(&mut self, addr: u16) -> u8 {
         if addr < 0xC000 {
+            if self.booting() {
+                return self.read_boot(addr);
+            }
             self.cart.read(addr)
         } else {
             self.ram[usize::from(addr) & 0x1FFF]
@@ -224,6 +272,11 @@ impl Wires {
         (self.lines & direction == 0).then_some((self.lines & level != 0) != self.japan)
     }
 
+    /// A Japanese console with no FM chip, which to a game is a Mark III.
+    fn mark_iii(&self) -> bool {
+        self.japan && self.fm.is_none()
+    }
+
     fn read_first(&mut self) -> u8 {
         let mut value = self.pads[0];
         match self.device {
@@ -237,6 +290,19 @@ impl Wires {
                         at >> 4 | 0x20
                     } else {
                         at & 0xF
+                    };
+            }
+            Device::SportsPad if self.mark_iii() => {
+                // It tells everything in turn, by itself, and which half of
+                // a number it is on the first button's line.
+                let [x, y] = self.plug.telling;
+                value = value & 0xC0
+                    | match self.time / SPORTS_TURN % 5 {
+                        0 => x >> 4,
+                        1 => 0x10 | x & 0xF,
+                        2 => y >> 4,
+                        3 => 0x10 | y & 0xF,
+                        _ => 0x3C | value >> 4 & 3,
                     };
             }
             Device::SportsPad => {
@@ -284,10 +350,10 @@ impl Wires {
         }
     }
 
-    fn read_small(&self, port: u8) -> u8 {
+    fn read_small(&mut self, port: u8) -> u8 {
         match port {
             0 => u8::from(!self.start) << 7 | u8::from(!self.japan) << 6,
-            1..=5 => self.cable[usize::from(port)],
+            1..=5 => self.ext.read(port),
             _ => 0xFF,
         }
     }
@@ -300,6 +366,9 @@ const GUN_DOTS: u32 = 64;
 const GUN_LATE: u32 = 32;
 /// Lines the trackball waits before it starts over.
 const SPORTS_WAIT: u8 = 8;
+/// Clocks a Japanese one gives each of its five numbers: MAME's guess, a
+/// 20,000th of a second.
+const SPORTS_TURN: u64 = 179;
 
 impl z80::Bus for Wires {
     fn fetch(&mut self, addr: u16, _refresh: u16) -> u8 {
@@ -314,7 +383,16 @@ impl z80::Bus for Wires {
 
     fn write(&mut self, addr: u16, value: u8) {
         self.run(3);
-        self.cart.write(addr, value);
+        if self.booting() && !self.game_gear {
+            if addr >= 0xFFFD && self.enabled & 8 == 0 {
+                self.boot_banks[usize::from(addr - 0xFFFD)] = value;
+            }
+            if self.enabled & 0x40 == 0 {
+                self.cart.write(addr, value);
+            }
+        } else {
+            self.cart.write(addr, value);
+        }
         if addr >= 0xC000 {
             self.ram[usize::from(addr) & 0x1FFF] = value;
             if self.glasses && (0xFFF8..=0xFFFB).contains(&addr) {
@@ -355,8 +433,8 @@ impl z80::Bus for Wires {
                 if port == 6 {
                     self.stereo = value;
                     self.mix();
-                } else if port != 0 && port != 4 {
-                    self.cable[usize::from(port)] = value;
+                } else {
+                    self.ext.write(port, value, self.time);
                 }
             }
             (0x00, 0) => self.enabled = value,
@@ -398,7 +476,11 @@ impl z80::Bus for Wires {
 /// A Master System or a Game Gear with a cartridge in it.
 pub struct Console {
     cpu: z80::Cpu,
-    wires: Wires,
+    pub(crate) wires: Wires,
+    /// The consoles' own ROMs the player has, by [`BIOS`]'s order.
+    /// They're used only if the player asks.
+    boots: [Vec<u8>; 4],
+    boot_first: bool,
     game_gear: bool,
     crc32: u32,
     header: Option<Header>,
@@ -415,7 +497,8 @@ pub struct Console {
     ram_cheats: Vec<(u16, u8)>,
 }
 
-const STATE_VERSION: u16 = 1;
+/// Version 1 had no boot ROM and no cable.
+const STATE_VERSION: u16 = 2;
 
 impl Console {
     /// A console with this game in it, switched on. `crc32` is that of the
@@ -433,6 +516,8 @@ impl Console {
         let mut console = Console {
             cpu: started(),
             wires: wires(Cart::new(rom, crc32)),
+            boots: Default::default(),
+            boot_first: false,
             game_gear,
             crc32,
             header,
@@ -474,12 +559,25 @@ impl Console {
     /// Switch on again.
     fn power(&mut self) {
         let cart = std::mem::replace(&mut self.wires.cart, Cart::new(&[], 0));
+        let ext = Ext::new(self.wires.ext.linked);
         self.wires = wires(cart);
         self.cpu = started();
         self.pause = false;
         self.pointed = None;
         let region = self.found_region();
+        // The Americas' and Europe's are the same: either will do.
+        let boots = match region {
+            _ if self.game_gear => [3, 3],
+            Region::Americas => [0, 1],
+            Region::Europe => [1, 0],
+            Region::Japan => [2, 2],
+        };
+        let boot = boots
+            .into_iter()
+            .find(|&i| self.boot_first && !self.boots[i].is_empty());
         let wires = &mut self.wires;
+        wires.ext = ext;
+        wires.game_gear = self.game_gear;
         wires.cart.power();
         wires.small = self.game_gear && !games::is(self.crc32, Trait::AsMasterSystem);
         let pal = region == Region::Europe && !self.game_gear;
@@ -489,8 +587,15 @@ impl Console {
         if region == Region::Japan && !self.game_gear {
             wires.ram.fill(0xF0);
         }
-        // What the console's own ROM leaves: which slot it started.
-        wires.ram[0] = wires.enabled;
+        if let Some(boot) = boot {
+            wires.boot = self.boots[boot].clone();
+            // Its own ROM, the memory and the controllers.
+            wires.enabled = 0xE3;
+            self.cpu = z80::Cpu::new();
+        } else {
+            // What the console's own ROM leaves: which slot it started.
+            wires.ram[0] = wires.enabled;
+        }
         self.fit();
     }
 
@@ -580,6 +685,13 @@ impl Console {
                     let rolled = &mut wires.plug.rolled;
                     rolled.0 += dots(before.0, 256.0) - dots(now.0, 256.0);
                     rolled.1 += dots(before.1, height) - dots(now.1, height);
+                    if wires.mark_iii() {
+                        // It says where it's got to, the other way round.
+                        let rolled = std::mem::take(&mut wires.plug.rolled);
+                        let [x, y] = &mut wires.plug.telling;
+                        *x = x.wrapping_sub(rolled.0 as u8);
+                        *y = y.wrapping_sub(rolled.1 as u8);
+                    }
                 }
                 self.pointed = now;
                 held |= u16::from(first.gun.trigger) << 4;
@@ -593,6 +705,26 @@ impl Console {
             self.cpu.nmi(wires);
         }
         self.pause = start;
+    }
+
+    /// What the player holds, and the cheats, before a frame's worth of
+    /// [`Console::step`]s.
+    pub(crate) fn begin(&mut self, inputs: &[Option<InputState>]) {
+        self.press(inputs);
+        for &(at, value) in &self.ram_cheats {
+            self.wires.ram[usize::from(at)] = value;
+        }
+    }
+
+    /// An instruction, or an interrupt.
+    #[inline]
+    pub(crate) fn step(&mut self) {
+        if !(self.wires.vdp.interrupts() && self.cpu.interrupt(&mut self.wires)) {
+            self.cpu.step(&mut self.wires);
+        }
+        if self.wires.small && self.wires.ext.interrupt(self.wires.time) {
+            self.cpu.nmi(&mut self.wires);
+        }
     }
 
     fn region(&self, id: &str) -> Option<&[u8]> {
@@ -613,16 +745,25 @@ fn started() -> z80::Cpu {
     }
 }
 
+/// The boot ROMs a Game Gear or a Master System can use.
+pub fn bios_files(game_gear: bool) -> &'static [BiosFile] {
+    let (theirs, small) = BIOS.split_at(3);
+    if game_gear { small } else { theirs }
+}
+
 /// A console with nothing decided: [`Console::power`] does.
 fn wires(cart: Cart) -> Wires {
     Wires {
         cart,
+        boot: Vec::new(),
+        boot_banks: [0, 1, 2],
         ram: [0; 0x2000],
         vdp: Vdp::new(Model::Later, false, false),
         psg: Psg::new(Maker::Sega),
         fm: None,
         fm_heard: 0,
         small: false,
+        game_gear: false,
         japan: false,
         pads: [0xFF; 2],
         start: false,
@@ -631,9 +772,10 @@ fn wires(cart: Cart) -> Wires {
         lines: 0xFF,
         // The cartridge, the memory and the controllers.
         enabled: 0xAB,
-        cable: [0, 0x7F, 0xFF, 0, 0xFF, 0],
+        ext: Ext::new(false),
         stereo: 0xFF,
         glasses: false,
+        time: 0,
         to_line: CLOCKS_PER_LINE,
         to_step: PSG_STEP,
         to_sample: SAMPLE,
@@ -681,15 +823,10 @@ impl System for Console {
     }
 
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
-        self.press(inputs);
-        for &(at, value) in &self.ram_cheats {
-            self.wires.ram[usize::from(at)] = value;
-        }
+        self.begin(inputs);
         self.wires.frame = false;
         while !self.wires.frame {
-            if !(self.wires.vdp.interrupts() && self.cpu.interrupt(&mut self.wires)) {
-                self.cpu.step(&mut self.wires);
-            }
+            self.step();
         }
     }
 
@@ -720,7 +857,9 @@ impl System for Console {
         }
         w.u8(wires.lines);
         w.u8(wires.enabled);
-        w.bytes(&wires.cable);
+        wires.ext.save_state(w);
+        w.bytes(&wires.boot_banks);
+        w.u64(wires.time);
         w.u8(wires.stereo);
         w.bytes(&wires.plug.telling);
         w.u32(wires.plug.rolled.0 as u32);
@@ -739,7 +878,7 @@ impl System for Console {
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let version = r.section(*b"SMS ")?;
-        if version != STATE_VERSION {
+        if !(1..=STATE_VERSION).contains(&version) {
             return Err(StateError::UnsupportedVersion {
                 section: *b"SMS ",
                 version,
@@ -758,7 +897,11 @@ impl System for Console {
         }
         wires.lines = r.u8()?;
         wires.enabled = r.u8()?;
-        r.bytes_into(&mut wires.cable)?;
+        wires.ext.load_state(r, version)?;
+        if version > 1 {
+            r.bytes_into(&mut wires.boot_banks)?;
+            wires.time = r.u64()?;
+        }
         wires.stereo = r.u8()?;
         r.bytes_into(&mut wires.plug.telling)?;
         wires.plug.rolled = (r.u32()? as i32, r.u32()? as i32);
@@ -882,6 +1025,31 @@ impl System for Console {
         Ok(())
     }
 
+    fn bios_files(&self) -> &'static [BiosFile] {
+        bios_files(self.game_gear)
+    }
+
+    fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
+        let Some(which) = BIOS.iter().position(|b| b.file_name == file_name) else {
+            return Err(format!(
+                "{file_name} is not a firmware file for this system"
+            ));
+        };
+        let right = if which == 3 {
+            data.len() == 0x400
+        } else {
+            (0x2000..=0x4_0000).contains(&data.len()) && data.len().is_power_of_two()
+        };
+        if !right {
+            return Err(format!("{file_name} isn't a boot ROM's size"));
+        }
+        self.boots[which] = data.to_vec();
+        if self.boot_first {
+            self.power();
+        }
+        Ok(())
+    }
+
     fn settings(&self) -> &'static [SettingDef] {
         if self.game_gear {
             GAME_GEAR_SETTINGS
@@ -899,6 +1067,13 @@ impl System for Console {
                     "americas" => Some(Region::Americas),
                     "japan" => Some(Region::Japan),
                     "europe" if !self.game_gear => Some(Region::Europe),
+                    _ => return Err(unknown()),
+                }
+            }
+            "boot_rom" => {
+                self.boot_first = match value {
+                    "true" => true,
+                    "false" => false,
                     _ => return Err(unknown()),
                 }
             }
@@ -936,7 +1111,11 @@ impl System for Console {
             _ => return Err(format!("unknown setting {key:?}")),
         }
         // Whatever hasn't begun starts on the console chosen.
-        self.fit();
+        if self.wires.time == 0 && (self.boot_first || key == "boot_rom") {
+            self.power();
+        } else {
+            self.fit();
+        }
         Ok(())
     }
 }
@@ -1161,5 +1340,89 @@ mod tests {
             assert!(console.apply_setting(def.key, "nothing").is_err());
             console.apply_setting(def.key, def.default).unwrap();
         }
+    }
+
+    /// A boot ROM that looks for a cartridge: it notes the first byte it
+    /// sees with the cartridge off and with it on, then starts the game.
+    fn boot_rom() -> Vec<u8> {
+        let mut boot = vec![0xFF; 0x2000];
+        // LD HL,$0100; LD DE,$C100; LD BC,$20; LDIR; JP $C100
+        boot[..14].copy_from_slice(&[
+            0x21, 0x00, 0x01, 0x11, 0x00, 0xC1, 0x01, 0x20, 0x00, 0xED, 0xB0, 0xC3, 0x00, 0xC1,
+        ]);
+        let search = [
+            // Everything off, then the cartridge alone, reading $0000.
+            0x3E, 0xEB, 0xD3, 0x3E, 0x3A, 0x00, 0x00, 0x32, 0x00, 0xC0, 0x3E, 0xAB, 0xD3, 0x3E,
+            0x3A, 0x00, 0x00, 0x32, 0x01, 0xC0, 0xC3, 0x00, 0x00,
+        ];
+        boot[0x100..0x100 + search.len()].copy_from_slice(&search);
+        boot
+    }
+
+    #[test]
+    fn the_boot_rom_runs_first_when_its_wanted() {
+        // INC C; JR -3, which the boot ROM never does.
+        let game = rom(&[0x0C, 0x18, 0xFD], false);
+        let boot = boot_rom();
+        for region in ["auto", "europe"] {
+            let mut console = Console::new(&game, 0, false).unwrap();
+            console.load_bios("bios_U.sms", &boot).unwrap();
+            assert_eq!(console.wires.boot.len(), 0, "not unless it's asked for");
+            console.apply_setting("region", region).unwrap();
+            console.apply_setting("boot_rom", "true").unwrap();
+            console.run_frame(&InputState::default());
+            assert_eq!(console.wires.ram[..2], [0xFF, 0x0C]);
+            assert!(console.cpu.pc < 3, "the game is running");
+        }
+        // Japan's console has another, and without it starts as before.
+        let mut console = Console::new(&game, 0, false).unwrap();
+        console.load_bios("bios_U.sms", &boot).unwrap();
+        console.apply_setting("boot_rom", "true").unwrap();
+        console.apply_setting("region", "japan").unwrap();
+        assert!(console.wires.boot.is_empty());
+        for (name, size) in [
+            ("bios_U.sms", 0x2001),
+            ("bios.gg", 0x2000),
+            ("else", 0x2000),
+        ] {
+            assert!(console.load_bios(name, &vec![0; size]).is_err());
+        }
+    }
+
+    #[test]
+    fn a_game_gears_boot_rom_is_its_first_kilobyte() {
+        let mut game = rom(&[0x0C, 0x18, 0xFD], false);
+        game[0x400] = 0x77;
+        // LD A,($0400); LD ($C000),A; LD A,$A8; and into the game from RAM.
+        let mut boot = vec![0; 0x400];
+        boot[..19].copy_from_slice(&[
+            0x3A, 0x00, 0x04, 0x32, 0x00, 0xC0, 0x21, 0xD3, 0x3E, 0x22, 0x10, 0xC0, 0x21, 0xC7,
+            0x00, 0x22, 0x12, 0xC0, 0x3E,
+        ]);
+        boot[19..23].copy_from_slice(&[0xA8, 0xC3, 0x10, 0xC0]);
+        let mut console = Console::new(&game, 0, true).unwrap();
+        console.load_bios("bios.gg", &boot).unwrap();
+        console.apply_setting("boot_rom", "true").unwrap();
+        console.run_frame(&InputState::default());
+        assert_eq!(console.wires.ram[0], 0x77);
+        assert!(console.cpu.pc < 3);
+    }
+
+    #[test]
+    fn a_mark_iiis_trackball_tells_by_itself() {
+        let mut console = Console::new(&rom(&[0x18, 0xFE], true), 0, false).unwrap();
+        console.apply_setting("controllers", "sports").unwrap();
+        console.apply_setting("fm", "off").unwrap();
+        let mut input = held(&[Button::South]);
+        for x in [0.5, 0.5 + 18.0 / 256.0] {
+            input.gun.at = Some((x, 0.5));
+            console.run_frame(&input);
+        }
+        let told = [0, 1, 2, 3, 4].map(|turn| {
+            console.wires.time = turn * SPORTS_TURN;
+            console.wires.read_first() & 0x3F
+        });
+        // 18 across, none down, and the first button held.
+        assert_eq!(told, [0x01, 0x12, 0x00, 0x10, 0x3E]);
     }
 }

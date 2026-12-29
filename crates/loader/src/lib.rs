@@ -76,8 +76,7 @@ impl SystemKind {
             SystemKind::Megadrive => false,
             SystemKind::Sg1000 => false,
             SystemKind::MasterSystem => false,
-            // ponytail: no Gear-to-Gear cable; add when linked games are wanted.
-            SystemKind::GameGear => false,
+            SystemKind::GameGear => true,
         }
     }
 
@@ -134,8 +133,8 @@ impl SystemKind {
             SystemKind::Megadrive => tessera_megadrive::BIOS,
             // It had none.
             SystemKind::Sg1000 => &[],
-            // Games start as theirs would have left them.
-            SystemKind::MasterSystem | SystemKind::GameGear => &[],
+            SystemKind::MasterSystem => tessera_mastersystem::bios_files(false),
+            SystemKind::GameGear => tessera_mastersystem::bios_files(true),
         }
     }
 
@@ -620,13 +619,15 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
     let mut files = Vec::new();
     let mut machines = Vec::new();
     let mut advances = Vec::new();
+    let mut gears = Vec::new();
     for (name, data) in games {
         let file = unpack(name, data)?;
         match SystemKind::from_file_name(&file.name) {
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::Sg1000 | SystemKind::MasterSystem | SystemKind::GameGear)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::Sg1000 | SystemKind::MasterSystem)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(SystemKind::GameGear) => gears.push(game_gear(&file)?),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
         files.push(file);
@@ -634,6 +635,15 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
     if machines.is_empty() && (2..=tessera_gba::link::MOST).contains(&advances.len()) {
         let joined = if wireless { tessera_gba::Linked::wireless(advances) } else { tessera_gba::Linked::new(advances) };
         return Ok(LoadedPair { system: Box::new(joined), kind: SystemKind::Gba, files });
+    }
+    if machines.is_empty() && advances.is_empty() && gears.len() == 2 {
+        let (Some(second), Some(first)) = (gears.pop(), gears.pop()) else { unreachable!("two games") };
+        let system = Box::new(tessera_mastersystem::Linked::new(first, second));
+        return Ok(LoadedPair { system, kind: SystemKind::GameGear, files });
+    }
+    if !gears.is_empty() {
+        let system = if machines.is_empty() && advances.is_empty() { "That many" } else { "A Game Gear and another system" };
+        return Err(LoadError::NoLinkCable { system });
     }
     // The two cables don't fit each other's machines, and a Game Boy's
     // joins two.
@@ -644,6 +654,11 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
     let (Some(second), Some(first)) = (machines.pop(), machines.pop()) else { unreachable!("two games") };
     let system = Box::new(tessera_gb::Linked::new(first, second));
     Ok(LoadedPair { system, kind: SystemKind::GameBoy, files })
+}
+
+fn game_gear(file: &GameFile) -> Result<tessera_mastersystem::Console, LoadError> {
+    let crc32 = crc32(tessera_mastersystem::Console::game(&file.data));
+    tessera_mastersystem::Console::new(&file.data, crc32, true).map_err(|e| LoadError::InvalidRom(Box::new(e)))
 }
 
 fn game_boy(file: &GameFile) -> Result<tessera_gb::GameBoy, LoadError> {
@@ -765,6 +780,11 @@ mod tests {
             let linked = load_linked(advance(n)).unwrap();
             assert_eq!((linked.kind, linked.files.len()), (SystemKind::Gba, n));
             assert!(linked.system.machine(n - 1).is_some() && linked.system.machine(n).is_none());
+        }
+        let gear = || ("Race.gg", vec![0u8; 0x8000]);
+        assert_eq!(load_linked(vec![gear(), gear()]).unwrap().kind, SystemKind::GameGear);
+        for wrong in [vec![gear()], vec![gear(), gear(), gear()], vec![gear(), ("Race.gba", vec![0u8; 0x200])]] {
+            assert!(matches!(load_linked(wrong), Err(LoadError::NoLinkCable { .. })));
         }
         assert!(matches!(load_linked(advance(5)), Err(LoadError::NoLinkCable { .. })));
         // One cartridge between them: the first has it.
