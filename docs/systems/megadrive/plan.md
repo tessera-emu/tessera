@@ -331,7 +331,7 @@ questions below are settled then.
 
 - [x] The SG-1000's [core](../sg-1000/README.md), on its own chips, in the
   loader and the app (2026-12-29)
-- [ ] Its library run through
+- [x] Its library [run through](../sg-1000/compatibility.md) (2026-12-29)
 - [ ] The loader: the other two systems, `.sms` and `.gg`, the header
   where a game has one, and the library read
 - [ ] The Master System's video chip: its own mode as the Genesis has it,

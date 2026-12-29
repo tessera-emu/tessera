@@ -54,6 +54,7 @@ checks the parts of it a script can, and CI runs it.
 | [Genesis compatibility](systems/megadrive/compatibility.md) | A library run through it, and what that found |
 | [Genesis saves](systems/megadrive/saves.md) | Its save files, and RetroArch's cores |
 | [SG-1000](systems/sg-1000/README.md) | The SG-1000 core: where it stands, and how it's built |
+| [SG-1000 compatibility](systems/sg-1000/compatibility.md) | A library run through it, and what that found |
 | [Genesis plan](systems/megadrive/plan.md) | How the Genesis core will be built, and the Master System, Game Gear and SG-1000 after it: what proves it, the decisions, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 

@@ -1,12 +1,11 @@
 # SG-1000
 
-Sega's first console (1983), and the SG-1000 II. The core is written and
-tested against its own programs; no game of a real library has been run
-through it yet.
+Sega's first console (1983), and the SG-1000 II. Every game of a library of
+90 [runs](compatibility.md); none has been played through.
 
 | | |
 |---|---|
-| **Status** | In progress (2026-12-29): waiting for a library to be run through it |
+| **Status** | Playable (2026-12-29) |
 | **Code** | `systems/sg-1000`, with the CPU in `crates/cpu/src/z80.rs` and the sound chip in `crates/chips/src/sn76489.rs` |
 | **Machines** | SG-1000 and SG-1000 II, 60 Hz and 50 Hz |
 | **Games** | `.sg` in the ES-DE folder `sg-1000`, in a `.zip` or `.7z` or not |
@@ -34,7 +33,6 @@ has its place among Sega's 8-bit consoles.
 
 ## Known gaps
 
-- **No game has been tried.** The core's tests are programs of its own.
 - **The SC-3000,** the same console as a computer: no keyboard, no tape and
   2 KB of memory instead of 1. Its `.sc` files don't open. *Home BASIC* and
   *Link World*, which are listed as SG-1000 cartridges, start but need its
