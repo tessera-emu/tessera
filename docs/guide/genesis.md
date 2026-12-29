@@ -31,7 +31,8 @@ played for long, so expect one now and then that goes wrong.
 
 A pad is set by itself: six buttons, or three for the few games the later
 pad confuses. Anything else is chosen in Settings › Systems › Genesis / Mega
-Drive › **Controllers**, for every game or for one:
+Drive › **Controllers**, for every game or for one. Most games look only as
+they start, so reset one that is already running:
 
 | Setting | For |
 |---|---|

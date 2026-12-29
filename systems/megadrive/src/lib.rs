@@ -107,7 +107,7 @@ pub const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "controllers",
         label: "Controllers",
-        description: "What's plugged in. Auto is two six-button pads, or three-button pads for the few games the later pad confuses. The Sega tap gives five players, and the 4 Way Play, for Electronic Arts' games, four. The mouse moves as far as whatever points at the picture does: a mouse, a finger, or the right stick; B is its left button, as a click or a tap is, and C its right. The Menacer and the Justifier are light guns, aimed the same way: a click, a tap or A fires.",
+        description: "What's plugged in. Most games look only as they start, so reset one already running. Auto is two six-button pads, or three-button pads for the few games the later pad confuses. The Sega tap gives five players, and the 4 Way Play, for Electronic Arts' games, four. The mouse moves as far as whatever points at the picture does: a mouse, a finger, or the right stick; B is its left button, as a click or a tap is, and C its right. The Menacer and the Justifier are light guns, aimed the same way: a click, a tap or A fires.",
         kind: SettingKind::Choice(&[
             ("auto", "Auto"),
             ("six", "Two six-button pads"),
