@@ -10,6 +10,8 @@
 //! Checked against SingleStepTests' Z80 set, every register and every
 //! T-state of every case (`crates/cpu/tests/z80.rs`).
 
+use tessera_core::{StateError, StateReader, StateWriter};
+
 /// What the processor is wired to. Each call is one machine cycle, of the
 /// length given, and the system counts those T-states.
 pub trait Bus {
@@ -1009,6 +1011,33 @@ impl Cpu {
     /// A halted processor's program counter is already past the HALT.
     fn wake(&mut self) {
         self.halted = false;
+    }
+}
+
+impl Cpu {
+    pub fn save_state(&self, w: &mut StateWriter) {
+        w.bytes(&[self.a, self.f, self.b, self.c, self.d, self.e, self.h, self.l, self.i, self.r, self.im, self.q]);
+        for v in [self.af_, self.bc_, self.de_, self.hl_, self.ix, self.iy, self.sp, self.pc, self.wz] {
+            w.u16(v);
+        }
+        for v in [self.iff1, self.iff2, self.halted, self.ei, self.p] {
+            w.bool(v);
+        }
+    }
+
+    pub fn load_state(r: &mut StateReader) -> Result<Cpu, StateError> {
+        let mut cpu = Cpu::new();
+        let mut bytes = [0; 12];
+        r.bytes_into(&mut bytes)?;
+        [cpu.a, cpu.f, cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l, cpu.i, cpu.r, cpu.im, cpu.q] = bytes;
+        cpu.im = cpu.im.min(2);
+        for v in [&mut cpu.af_, &mut cpu.bc_, &mut cpu.de_, &mut cpu.hl_, &mut cpu.ix, &mut cpu.iy, &mut cpu.sp, &mut cpu.pc, &mut cpu.wz] {
+            *v = r.u16()?;
+        }
+        for v in [&mut cpu.iff1, &mut cpu.iff2, &mut cpu.halted, &mut cpu.ei, &mut cpu.p] {
+            *v = r.bool()?;
+        }
+        Ok(cpu)
     }
 }
 

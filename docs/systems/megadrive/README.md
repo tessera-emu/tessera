@@ -1,13 +1,13 @@
 # Genesis and Mega Drive
 
 The Sega Genesis, the Mega Drive outside North America, Phase 6's fourth
-system with the Super Nintendo. There is no core yet: its games are found,
-named and shown in the library, and starting one says it can't be played
-yet. The core follows [the plan](plan.md), and is two steps in.
+system with the Super Nintendo. The core is being written: games are found, named and shown in the
+library, and they start and draw, without sound yet and without their
+saves. It follows [the plan](plan.md), and is three steps in.
 
 | | |
 |---|---|
-| **Status** | In progress (2026-12-28): steps 0 and 1 of [the plan](plan.md), the groundwork and both processors. Not playable |
+| **Status** | In progress (2026-12-28): steps 0 to 2 of [the plan](plan.md): both processors, the bus and the picture. Games start, without sound |
 | **Code** | `systems/megadrive`; the processors are `crates/cpu/src/m68k.rs` and `z80.rs` |
 | **Machines** | Genesis and Mega Drive, 60 Hz and 50 Hz |
 | **Games** | `.md`, `.gen`, `.smd` and `.bin` in the ES-DE folder `genesis`, `megadrive` or `megadrivejp`; in a `.zip` or `.7z` or not |
@@ -30,7 +30,11 @@ yet. The core follows [the plan](plan.md), and is two steps in.
   wiring (`systems/megadrive/src/boards.rs`).
 - Both processors, each passing its single-step tests with every bus
   cycle checked: the 68000 on 1,000,060 cases (10,692 of them where the
-  tests are wrong, checked against what the chip does) and the Z80 on 1,604,000. Nothing runs on them yet.
+  tests are wrong, checked against what the chip does) and the Z80 on
+  1,604,000.
+- The bus and the video chip, timed to the chip's slots. Nemesis's
+  test of its ports passes 122 of 122 and his sprite masking test 9 of
+  9; [the results](test-roms.md) have the rest.
 - The app knows the six-button pad, the boot ROM by name and size, and
   both frame rates (59.92 and 49.70).
 

@@ -51,6 +51,8 @@
 //! - DBcc, when the count runs out, still reads the word at the branch's
 //!   target before it reads on.
 
+use tessera_core::{StateError, StateReader, StateWriter};
+
 /// What the processor is wired to. Each call but `idle` is one bus cycle,
 /// and the system counts the clock cycles: four for a read or a write.
 /// Addresses are the 24 bits the chip has pins for, and a word's is even.
@@ -1989,6 +1991,35 @@ impl Cpu {
         self.fetch(bus)?;
         bus.idle(if size == Long { 4 } else { 2 } + 2 * count);
         Ok(())
+    }
+}
+
+impl Cpu {
+    /// Between instructions, which is the only time a system can save:
+    /// the details of an address error don't outlive the step it was in.
+    pub fn save_state(&self, w: &mut StateWriter) {
+        for v in self.d.iter().chain(&self.a).chain([&self.other_sp, &self.pc]) {
+            w.u32(*v);
+        }
+        w.u16(self.sr);
+        w.u16(self.prefetch[0]);
+        w.u16(self.prefetch[1]);
+        w.bool(self.stopped);
+        w.bool(self.halted);
+    }
+
+    pub fn load_state(r: &mut StateReader) -> Result<Cpu, StateError> {
+        let mut cpu = Cpu::default();
+        for v in cpu.d.iter_mut().chain(&mut cpu.a) {
+            *v = r.u32()?;
+        }
+        cpu.other_sp = r.u32()?;
+        cpu.pc = r.u32()?;
+        cpu.sr = r.u16()? & SR_BITS;
+        cpu.prefetch = [r.u16()?, r.u16()?];
+        cpu.stopped = r.bool()?;
+        cpu.halted = r.bool()?;
+        Ok(cpu)
     }
 }
 

@@ -172,14 +172,30 @@ starting one says they can't be played yet.
 
 ### 2. Memory, timing and the first picture
 
-- [ ] The bus: the 68000's map, the Z80's, the window between them, bus
-  request and reset, the version register, open bus
-- [ ] The video chip's registers, counters and interrupts to the master
-  clock, in both widths and both frame rates
-- [ ] The picture: planes, window, sprites and their limits, priority,
-  shadow and highlight, drawn up to the dot where something changes
-- [ ] The queue and DMA, slot by slot, and the 68000 held while DMA runs
-- [ ] The test ROMs for all of the above, run headless and compared
+- [x] The bus: the 68000's map, the Z80's, the window between them, bus
+  request and reset, the version register, open bus, and the waits
+  BlastEm measured: memory refresh, the Z80's side, the window
+  (`systems/megadrive/src/bus.rs`, 2026-12-28). The sound chips' places
+  are empty until step 3. Looser than BlastEm still: the Z80 isn't kept
+  off the bus while the 68000 waits on the video chip, and the Z80
+  lets go of its bus at the end of an instruction, not of a cycle
+- [x] The video chip's registers, counters and interrupts to the master
+  clock, in both widths and both frame rates (`vdp.rs`, with its slot
+  tables, queue and DMA ported from BlastEm's `vdp.c`, 2026-12-28)
+- [x] The picture: planes, window, sprites and their limits, priority,
+  shadow and highlight, drawn slot by slot, so a change shows from the
+  dot it was made at. Not here: the borders, the chip's debug register,
+  the extra line of an interlaced field, and the Master System's mode,
+  which is step 9
+- [x] The queue and DMA, slot by slot, and the 68000 held while DMA runs
+- [x] The test ROMs, run headless ([results](test-roms.md)): Nemesis's
+  port test 122 of 122, his sprite masking test 9 of 9 at each width,
+  jsgroth's fifteen basic tests all passing. Pinned in the fetch script
+  with the rest that were found, the two Overdrive demos and `zexdoc`
+  and `zexall` among them
+- [ ] The tests that are read by eye, against pictures from a console;
+  and the picture's speed, which is 2 ms a frame on a desktop, too slow
+  for a handheld
 
 **Done when:** the video test ROMs pass apart from a short list with
 reasons, and a test ROM's picture matches its reference.

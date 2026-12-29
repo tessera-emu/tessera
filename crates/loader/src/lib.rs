@@ -662,7 +662,11 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         // Discs are read in pieces: `load_disc`.
         SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
         // Known to the library before there is a core.
-        SystemKind::Megadrive => return Err(LoadError::NotPlayableYet { system: kind.label() }),
+        SystemKind::Megadrive => {
+            let console = tessera_megadrive::Genesis::new(&file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
+            (Box::new(console), title)
+        }
         SystemKind::Nes => {
             let cart = tessera_nes::Cartridge::from_bytes(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             // iNES headers have no title.
@@ -888,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    fn a_genesis_game_is_known_and_cant_start_yet() {
+    fn a_genesis_game_is_known_and_starts() {
         let (rom, smd) = genesis_game();
         let id = identify("Test Game (USA).md", rom.clone()).unwrap();
         assert_eq!((id.kind, id.system.id, id.header_title.as_str()), (SystemKind::Megadrive, "megadrive", "TEST GAME"));
@@ -899,8 +903,8 @@ mod tests {
         assert_eq!(SystemKind::from_file_name("game.GEN"), Some(SystemKind::Megadrive));
         assert_eq!(GameSystem::by_folder("genesis").map(|s| s.id), Some("megadrive"));
         assert_eq!(GameSystem::by_folder("Sega Mega Drive").map(|s| s.id), Some("megadrive"));
-        let Err(e) = load("Test Game (USA).md", rom) else { panic!("there is no core") };
-        assert_eq!(e.to_string(), "Genesis / Mega Drive games can't be played yet");
+        let loaded = load("Test Game (USA).md", rom).unwrap();
+        assert_eq!((loaded.kind, loaded.title.as_str()), (SystemKind::Megadrive, "TEST GAME"));
     }
 
     #[test]

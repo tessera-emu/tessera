@@ -6,8 +6,14 @@
 //! `docs/systems/megadrive/plan.md`.
 
 mod boards;
+mod bus;
+mod console;
 mod header;
+mod io;
+pub mod vdp;
 
+pub use console::{Genesis, LoadError, Region};
+pub use io::Device;
 pub use boards::{EEPROMS, Eeprom, Line, eeprom_of};
 pub use header::{Header, Ram, Regions, SMD_HEADER, is_cartridge, is_smd, plain};
 

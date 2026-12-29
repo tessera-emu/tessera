@@ -1,0 +1,656 @@
+//! What the two processors are wired to: the cartridge, the 68000's 64 KB
+//! and the Z80's 8 KB, the video chip, the controller ports, and the
+//! lines by which the 68000 stops and resets the Z80.
+//!
+//! Time is the master clock, counted from power-on. The 68000 takes 7 of
+//! its ticks for a cycle and the Z80 15. The 68000 leads: each of its bus
+//! cycles moves the clock, and the video chip and the Z80 are run up to it
+//! before the cycle is over, so nothing is ever more than one bus cycle
+//! apart.
+//!
+//! The waits here are BlastEm's, by Michael Pavone, which were measured on
+//! the console: the memory refresh that holds the 68000 two cycles in
+//! every 128 (but never in a cycle that reaches outside the cartridge and
+//! the memory), the cycle it waits for the Z80's side, and what the Z80's
+//! reads through its window cost both processors.
+
+use tessera_core::{StateError, StateReader, StateWriter};
+use tessera_cpu::{m68k, z80};
+
+use crate::io::{Device, Port};
+use crate::vdp::{DmaSource, Vdp};
+
+/// Master clocks in a cycle of the 68000.
+pub const M68K: u64 = 7;
+/// Master clocks in a cycle of the Z80.
+pub const Z80: u64 = 15;
+
+/// The 68000 is held for 2 of its cycles in every 128, while the console
+/// refreshes its memory.
+const REFRESH_EVERY: u64 = 128 * M68K;
+const REFRESH_HOLD: u64 = 2 * M68K;
+
+/// The cartridge's ROM and the 68000's memory: what a DMA reads from.
+pub struct Memory {
+    /// The cartridge, filled out to a power of two with ones.
+    pub rom: Vec<u8>,
+    /// The 68000's 64 KB.
+    pub ram: Box<[u8; 0x1_0000]>,
+}
+
+impl Memory {
+    fn new(cartridge: &[u8]) -> Memory {
+        let mut rom = cartridge.to_vec();
+        rom.resize(cartridge.len().next_power_of_two().max(2), 0xFF);
+        Memory { rom, ram: Box::new([0; 0x1_0000]) }
+    }
+
+    #[inline]
+    fn rom_byte(&self, addr: u32) -> u8 {
+        self.rom[addr as usize & (self.rom.len() - 1)]
+    }
+
+    #[inline]
+    fn rom_word(&self, addr: u32) -> u16 {
+        let at = addr as usize & (self.rom.len() - 1) & !1;
+        u16::from_be_bytes([self.rom[at], self.rom[at + 1]])
+    }
+
+    #[inline]
+    fn ram_word(&self, addr: u32) -> u16 {
+        let at = addr as usize & 0xFFFE;
+        u16::from_be_bytes([self.ram[at], self.ram[at + 1]])
+    }
+}
+
+impl DmaSource for Memory {
+    fn dma_read(&mut self, addr: u32) -> u16 {
+        match addr >> 16 & 0xFF {
+            0x00..=0x3F => self.rom_word(addr),
+            0xE0..=0xFF => self.ram_word(addr),
+            _ => 0xFFFF,
+        }
+    }
+}
+
+/// Everything but the Z80 itself, which runs against this.
+pub struct Wires {
+    /// The master clock the 68000 has reached.
+    pub clock: u64,
+    /// The master clock the Z80 has reached.
+    pub z80_clock: u64,
+    pub memory: Memory,
+    pub vdp: Vdp,
+    /// The Z80's 8 KB.
+    pub z80_ram: Box<[u8; 0x2000]>,
+    /// Which 32 KB of the 68000's side the Z80 sees in its upper half:
+    /// nine bits, shifted in one at a time.
+    bank: u32,
+    /// The 68000 is asking for the Z80's bus.
+    bus_request: bool,
+    /// The Z80's reset line is held.
+    z80_reset: bool,
+    /// When the Z80 has let go of its bus, once asked.
+    granted_at: u64,
+    pub ports: [Port; 3],
+    /// The version register: bit 7 for a console sold outside Japan, bit 6
+    /// for 50 Hz, bit 5 for nothing in the expansion port.
+    version: u8,
+    /// The last word on the 68000's data lines, which is what an address
+    /// nothing answers at reads as.
+    open: u16,
+    /// The level the video chip is asking the 68000 for.
+    pub interrupt: u8,
+    /// That level as the 68000 has it when an instruction ends: as it
+    /// stood a bus cycle before the instruction's last one began. An
+    /// interrupt that comes up later than that waits for one instruction
+    /// more, and a game that switches an interrupt on in the video chip
+    /// counts on the instruction after the write running first.
+    pub seen: u8,
+    /// The level as the last bus cycle began, which `seen` takes next.
+    looked: u8,
+    /// The Z80's interrupt line is low.
+    z80_interrupt: bool,
+    /// A frame's last line has been drawn since this was cleared.
+    pub frame: bool,
+    /// Master clocks since the memory was last refreshed.
+    refresh: u64,
+    /// The sound chip's address latch, until step 3 puts a chip behind it.
+    fm_address: [u8; 2],
+}
+
+/// The 68000's bus: [`Wires`] and the Z80 that shares them.
+pub struct Bus {
+    pub wires: Wires,
+    pub z80: z80::Cpu,
+}
+
+impl Wires {
+    /// Run the video chip up to the 68000's clock and take what its lines
+    /// say.
+    fn run_vdp(&mut self) {
+        self.vdp.run_to(self.clock, &mut self.memory);
+        self.lines();
+    }
+
+    /// A bus cycle of the 68000 begins.
+    #[inline]
+    fn look(&mut self) {
+        self.seen = self.looked;
+        self.looked = self.interrupt;
+    }
+
+    fn lines(&mut self) {
+        self.interrupt = self.vdp.interrupt();
+        self.z80_interrupt = self.vdp.z80_interrupt();
+        self.frame |= self.vdp.take_frame();
+    }
+
+    /// Whether the 68000 has the Z80's bus: it asked, and the Z80 has
+    /// finished what it was doing. A Z80 held in reset doesn't answer a
+    /// new request until it is let go, but one it had already answered
+    /// stays answered through a reset, as in BlastEm.
+    fn granted(&self) -> bool {
+        self.bus_request && self.clock >= self.granted_at
+    }
+
+    fn vdp_read(&mut self, addr: u32) -> u16 {
+        if addr & 0xE7_00E0 != 0xC0_0000 {
+            return self.open;
+        }
+        self.run_vdp();
+        let value = match addr & 0x1C {
+            0x00 => {
+                let value = self.vdp.read_data();
+                // The chip may not have the word yet, and holds the
+                // 68000 until it does.
+                let free = self.vdp.settle(self.clock, &mut self.memory);
+                self.refresh = (self.refresh + (free - self.clock)) % REFRESH_EVERY;
+                self.clock = free;
+                value
+            }
+            // The chip drives ten lines of its status; the rest stay as
+            // they were.
+            0x04 => self.vdp.read_control() | self.open & 0xFC00,
+            0x08 | 0x0C => self.vdp.read_hv(),
+            _ => self.open,
+        };
+        self.lines();
+        value
+    }
+
+    fn vdp_write(&mut self, addr: u32, value: u16) {
+        if addr & 0xE7_00E0 != 0xC0_0000 {
+            return;
+        }
+        match addr & 0x1C {
+            0x00 | 0x04 => {
+                self.run_vdp();
+                if addr & 4 == 0 {
+                    self.vdp.write_data(value);
+                } else {
+                    self.vdp.write_control(value);
+                }
+                // A full queue, or a DMA from the 68000's side, holds the
+                // 68000 until the chip is done, to a whole cycle.
+                let dma = self.vdp.dma_holds();
+                let free = self.vdp.settle(self.clock, &mut self.memory);
+                if free > self.clock {
+                    let held = (free - self.clock).div_ceil(M68K) * M68K;
+                    self.clock += held;
+                    // The refresh counter starts again after a DMA; a wait
+                    // for the queue only runs it on, with no hold.
+                    self.refresh = if dma { 0 } else { (self.refresh + held) % REFRESH_EVERY };
+                    self.vdp.run_to(self.clock, &mut self.memory);
+                }
+                self.lines();
+            }
+            // The other sound chip, on the low byte: step 3.
+            0x10 | 0x14 => {}
+            _ => {}
+        }
+    }
+
+    fn io_read(&mut self, addr: u32) -> u8 {
+        match addr >> 1 & 0xF {
+            0 => self.version,
+            n @ 1..=3 => self.ports[n as usize - 1].read(self.clock),
+            n @ 4..=6 => self.ports[n as usize - 4].control(),
+            n => self.ports[(n as usize - 7) / 3].serial((n as usize - 7) % 3),
+        }
+    }
+
+    fn io_write(&mut self, addr: u32, value: u8) {
+        let clock = self.clock;
+        let fell = match addr >> 1 & 0xF {
+            0 => false,
+            n @ 1..=3 => self.ports[n as usize - 1].write(value, clock),
+            n @ 4..=6 => self.ports[n as usize - 4].set_control(value, clock),
+            n => {
+                self.ports[(n as usize - 7) / 3].set_serial((n as usize - 7) % 3, value);
+                false
+            }
+        };
+        if fell {
+            self.run_vdp();
+            self.vdp.latch_hv();
+        }
+    }
+
+    /// The Z80's side as either processor reads it, below the window.
+    fn z80_side_read(&mut self, addr: u32) -> u8 {
+        match addr & 0x7FFF {
+            a @ 0x0000..=0x3FFF => self.z80_ram[a as usize & 0x1FFF],
+            // The sound chip's status: never busy, no timer run out, until
+            // step 3.
+            0x4000..=0x5FFF => 0,
+            _ => 0xFF,
+        }
+    }
+
+    fn z80_side_write(&mut self, addr: u32, value: u8) {
+        match addr & 0x7FFF {
+            a @ 0x0000..=0x3FFF => self.z80_ram[a as usize & 0x1FFF] = value,
+            a @ 0x4000..=0x5FFF => {
+                if a & 1 == 0 {
+                    self.fm_address[a as usize >> 1 & 1] = value;
+                }
+            }
+            0x6000..=0x60FF => self.bank = (self.bank >> 1 | u32::from(value & 1) << 8) & 0x1FF,
+            _ => {}
+        }
+    }
+
+    /// A byte for the 68000. The registers of the controller ports, and
+    /// the Z80's side, are a byte wide and answer on both halves.
+    fn read_byte(&mut self, addr: u32) -> u8 {
+        match addr >> 16 & 0xFF {
+            0x00..=0x3F => self.memory.rom_byte(addr),
+            0xA0 => {
+                self.clock += M68K;
+                self.refresh = (self.refresh + M68K) % REFRESH_EVERY;
+                if self.granted() { self.z80_side_read(addr) } else { (self.open >> 8) as u8 }
+            }
+            0xA1 => match addr & 0xFF00 {
+                0x0000 if addr & 0xE0 == 0 => self.io_read(addr),
+                0x1100 if addr & 1 == 0 => (self.open >> 8) as u8 & 0xFE | u8::from(!self.granted()),
+                _ => (if addr & 1 == 0 { self.open >> 8 } else { self.open }) as u8,
+            },
+            0xC0..=0xDF => {
+                let word = self.vdp_read(addr);
+                (if addr & 1 == 0 { word >> 8 } else { word }) as u8
+            }
+            0xE0..=0xFF => self.memory.ram[addr as usize & 0xFFFF],
+            _ => (if addr & 1 == 0 { self.open >> 8 } else { self.open }) as u8,
+        }
+    }
+
+    fn read_word(&mut self, addr: u32) -> u16 {
+        let value = match addr >> 16 & 0xFF {
+            0x00..=0x3F => self.memory.rom_word(addr),
+            0xA0 => {
+                let byte = u16::from(self.read_byte(addr));
+                byte << 8 | byte
+            }
+            0xA1 => match addr & 0xFF00 {
+                0x0000 if addr & 0xE0 == 0 => {
+                    let byte = u16::from(self.io_read(addr));
+                    byte << 8 | byte
+                }
+                0x1100 => self.open & 0xFEFF | u16::from(!self.granted()) << 8,
+                _ => self.open,
+            },
+            0xC0..=0xDF => self.vdp_read(addr),
+            0xE0..=0xFF => self.memory.ram_word(addr),
+            _ => self.open,
+        };
+        self.open = value;
+        value
+    }
+
+    /// A byte from the 68000, apart from the two lines to the Z80, which
+    /// [`Bus`] takes.
+    fn write_byte(&mut self, addr: u32, value: u8) {
+        match addr >> 16 & 0xFF {
+            0xA0 => {
+                self.clock += M68K;
+                self.refresh = (self.refresh + M68K) % REFRESH_EVERY;
+                if self.granted() {
+                    self.z80_side_write(addr, value);
+                }
+            }
+            0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value),
+            0xC0..=0xDF => self.vdp_write(addr, u16::from(value) << 8 | u16::from(value)),
+            0xE0..=0xFF => self.memory.ram[addr as usize & 0xFFFF] = value,
+            _ => {}
+        }
+    }
+
+    fn write_word(&mut self, addr: u32, value: u16) {
+        self.open = value;
+        match addr >> 16 & 0xFF {
+            // The Z80's side is a byte wide, on the upper half.
+            0xA0 => self.write_byte(addr, (value >> 8) as u8),
+            0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value as u8),
+            0xC0..=0xDF => self.vdp_write(addr, value),
+            0xE0..=0xFF => {
+                let at = addr as usize & 0xFFFE;
+                self.memory.ram[at..at + 2].copy_from_slice(&value.to_be_bytes());
+            }
+            _ => {}
+        }
+    }
+
+    /// The 68000's side as the Z80 reaches it through its window. It
+    /// costs the Z80 three cycles more and holds the 68000 for eight. The
+    /// 68000's own memory doesn't answer a read this way.
+    fn window(&mut self, addr: u16) -> u32 {
+        self.z80_clock += 3 * Z80;
+        self.clock += 8 * M68K;
+        self.bank << 15 | u32::from(addr & 0x7FFF)
+    }
+
+    fn z80_read(&mut self, addr: u16) -> u8 {
+        match addr {
+            0x0000..=0x5FFF => self.z80_side_read(u32::from(addr)),
+            0x7F00..=0x7F1F => {
+                let word = self.vdp_read(0xC0_0000 | u32::from(addr & 0x1F));
+                (if addr & 1 == 0 { word >> 8 } else { word }) as u8
+            }
+            0x8000..=0xFFFF => {
+                let at = self.window(addr);
+                match at >> 16 {
+                    0x00..=0x3F => self.memory.rom_byte(at),
+                    0xC0..=0xDF => {
+                        let word = self.vdp_read(at);
+                        (if at & 1 == 0 { word >> 8 } else { word }) as u8
+                    }
+                    _ => 0xFF,
+                }
+            }
+            _ => 0xFF,
+        }
+    }
+
+    fn z80_write(&mut self, addr: u16, value: u8) {
+        match addr {
+            0x0000..=0x60FF => self.z80_side_write(u32::from(addr), value),
+            0x7F00..=0x7F1F => self.vdp_write(0xC0_0000 | u32::from(addr & 0x1F), u16::from(value) << 8 | u16::from(value)),
+            0x8000..=0xFFFF => {
+                let at = self.window(addr);
+                match at >> 16 {
+                    0xC0..=0xDF => self.vdp_write(at, u16::from(value) << 8 | u16::from(value)),
+                    0xE0..=0xFF => self.memory.ram[at as usize & 0xFFFF] = value,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl z80::Bus for Wires {
+    fn fetch(&mut self, addr: u16, _refresh: u16) -> u8 {
+        let value = self.z80_read(addr);
+        self.z80_clock += 4 * Z80;
+        value
+    }
+
+    fn read(&mut self, addr: u16) -> u8 {
+        let value = self.z80_read(addr);
+        self.z80_clock += 3 * Z80;
+        value
+    }
+
+    fn write(&mut self, addr: u16, value: u8) {
+        self.z80_write(addr, value);
+        self.z80_clock += 3 * Z80;
+    }
+
+    // Nothing is wired to the Z80's ports.
+    fn input(&mut self, _port: u16) -> u8 {
+        self.z80_clock += 4 * Z80;
+        0xFF
+    }
+
+    fn output(&mut self, _port: u16, _value: u8) {
+        self.z80_clock += 4 * Z80;
+    }
+
+    fn idle(&mut self, t: u32) {
+        self.z80_clock += u64::from(t) * Z80;
+    }
+
+    fn acknowledge(&mut self, _refresh: u16) -> u8 {
+        self.z80_clock += 6 * Z80;
+        0xFF
+    }
+}
+
+impl Bus {
+    pub fn new(cartridge: &[u8], pal: bool, overseas: bool, pads: [Device; 2]) -> Bus {
+        let wires = Wires {
+            clock: 0,
+            z80_clock: 0,
+            memory: Memory::new(cartridge),
+            vdp: Vdp::new(pal),
+            z80_ram: Box::new([0; 0x2000]),
+            bank: 0,
+            bus_request: false,
+            // The Z80 is held in reset from power-on until the game lets it go.
+            z80_reset: true,
+            granted_at: 0,
+            ports: [Port::new(pads[0]), Port::new(pads[1]), Port::new(Device::Nothing)],
+            version: u8::from(overseas) << 7 | u8::from(pal) << 6 | 0x20,
+            open: 0,
+            interrupt: 0,
+            seen: 0,
+            looked: 0,
+            z80_interrupt: false,
+            frame: false,
+            refresh: 0,
+            fm_address: [0; 2],
+        };
+        Bus { wires, z80: z80::Cpu::new() }
+    }
+
+    /// The reset button, which the Z80 and the video chip are wired to as
+    /// well. Both memories keep what they held.
+    pub fn reset(&mut self) {
+        let w = &mut self.wires;
+        w.vdp.reset();
+        w.bank = 0;
+        w.bus_request = false;
+        w.z80_reset = true;
+        w.z80_clock = w.clock;
+        for port in &mut w.ports {
+            port.reset();
+        }
+        w.lines();
+        self.z80.reset();
+    }
+
+    /// Move the clock on, and bring the video chip and the Z80 up to it.
+    #[inline]
+    fn pass(&mut self, clocks: u64) {
+        self.pass_for(clocks, false);
+    }
+
+    /// A bus cycle at `addr`. One outside the cartridge and the memory
+    /// (the Z80's side, the controller ports, the video chip) runs the
+    /// refresh counter on but is never held by it: BlastEm's
+    /// `gen_update_refresh_free_access`.
+    #[inline]
+    fn access(&mut self, addr: u32) {
+        self.pass_for(4 * M68K, matches!(addr >> 16 & 0xFF, 0x80..=0xDF));
+    }
+
+    #[inline]
+    fn pass_for(&mut self, clocks: u64, free: bool) {
+        let w = &mut self.wires;
+        w.clock += clocks;
+        w.refresh += clocks;
+        if w.refresh >= REFRESH_EVERY {
+            if free {
+                w.refresh -= REFRESH_EVERY;
+            } else {
+                w.refresh -= REFRESH_EVERY - REFRESH_HOLD;
+                w.clock += REFRESH_HOLD;
+            }
+        }
+        if w.clock >= w.vdp.next_event() {
+            w.run_vdp();
+        }
+        self.run_z80();
+    }
+
+    /// Run the Z80 up to the 68000's clock, unless it is stopped.
+    fn run_z80(&mut self) {
+        let w = &mut self.wires;
+        let until = w.clock;
+        if w.z80_reset || w.bus_request {
+            w.z80_clock = w.z80_clock.max(until);
+            return;
+        }
+        while w.z80_clock < until {
+            if w.z80_interrupt {
+                self.z80.interrupt(w);
+            }
+            self.z80.step(w);
+        }
+    }
+
+    /// The two lines from the 68000 to the Z80, at 0xA11100 and 0xA11200:
+    /// bit 0 of the upper byte of each.
+    fn z80_lines(&mut self, addr: u32, high: bool) {
+        self.run_z80();
+        let w = &mut self.wires;
+        if addr & 0xFF00 == 0x1100 {
+            if high && !w.bus_request {
+                // The Z80 lets go when the instruction it is in is done;
+                // held in reset, not before the reset is over.
+                w.granted_at = if w.z80_reset { u64::MAX } else { w.z80_clock.max(w.clock) };
+            } else if !high && w.bus_request {
+                w.z80_clock = w.clock + M68K;
+            }
+            w.bus_request = high;
+        } else {
+            if high && w.z80_reset {
+                self.z80.reset();
+                w.z80_clock = w.clock;
+                if w.bus_request {
+                    w.granted_at = w.clock;
+                }
+            }
+            w.z80_reset = !high;
+        }
+    }
+
+    pub fn save_state(&self, w: &mut StateWriter) {
+        let s = &self.wires;
+        w.section(*b"MDBS", 1);
+        w.u64(s.clock);
+        w.u64(s.z80_clock);
+        w.bytes(&s.memory.ram[..]);
+        w.bytes(&s.z80_ram[..]);
+        w.u32(s.bank);
+        w.bool(s.bus_request);
+        w.bool(s.z80_reset);
+        w.u64(s.granted_at);
+        for port in &s.ports {
+            port.save_state(w);
+        }
+        w.u16(s.open);
+        w.u64(s.refresh);
+        w.bytes(&s.fm_address);
+        s.vdp.save_state(w);
+        self.z80.save_state(w);
+    }
+
+    pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        let s = &mut self.wires;
+        r.section(*b"MDBS")?;
+        s.clock = r.u64()?;
+        s.z80_clock = r.u64()?;
+        r.bytes_into(&mut s.memory.ram[..])?;
+        r.bytes_into(&mut s.z80_ram[..])?;
+        s.bank = r.u32()? & 0x1FF;
+        s.bus_request = r.bool()?;
+        s.z80_reset = r.bool()?;
+        s.granted_at = r.u64()?;
+        for port in &mut s.ports {
+            port.load_state(r)?;
+        }
+        s.open = r.u16()?;
+        s.refresh = r.u64()?;
+        r.bytes_into(&mut s.fm_address)?;
+        s.vdp.load_state(r)?;
+        s.frame = false;
+        s.lines();
+        self.z80 = z80::Cpu::load_state(r)?;
+        Ok(())
+    }
+}
+
+impl m68k::Bus for Bus {
+    fn read_word(&mut self, addr: u32, _fc: u8) -> u16 {
+        self.wires.look();
+        self.access(addr);
+        self.wires.read_word(addr)
+    }
+
+    fn read_byte(&mut self, addr: u32, _fc: u8) -> u8 {
+        self.wires.look();
+        self.access(addr);
+        self.wires.read_byte(addr)
+    }
+
+    fn write_word(&mut self, addr: u32, _fc: u8, value: u16) {
+        self.wires.look();
+        if addr & 0xFF_FF00 == 0xA1_1100 || addr & 0xFF_FF00 == 0xA1_1200 {
+            self.z80_lines(addr, value & 0x100 != 0);
+        }
+        self.access(addr);
+        self.wires.write_word(addr, value);
+    }
+
+    fn write_byte(&mut self, addr: u32, _fc: u8, value: u8) {
+        self.wires.look();
+        if (addr & 0xFF_FF01 == 0xA1_1100) || (addr & 0xFF_FF01 == 0xA1_1200) {
+            self.z80_lines(addr, value & 1 != 0);
+        }
+        self.access(addr);
+        self.wires.write_byte(addr, value);
+    }
+
+    fn test_and_set(&mut self, addr: u32, _fc: u8) -> u8 {
+        self.wires.look();
+        // The console doesn't let TAS's write through: the byte is read
+        // and stays as it was, which a few games count on.
+        let value = self.wires.read_byte(addr);
+        self.pass(10 * M68K);
+        value
+    }
+
+    fn idle(&mut self, cycles: u32) {
+        self.wires.look();
+        self.pass(u64::from(cycles) * M68K);
+    }
+
+    fn reset_devices(&mut self) {
+        // RESET's line reaches the controller ports and the sound chip,
+        // not the video chip or the Z80.
+        for port in &mut self.wires.ports {
+            port.reset();
+        }
+    }
+
+    fn acknowledge(&mut self, level: u8) -> Option<u8> {
+        let w = &mut self.wires;
+        w.run_vdp();
+        w.vdp.acknowledge(level);
+        w.lines();
+        self.pass(4 * M68K);
+        None
+    }
+}
