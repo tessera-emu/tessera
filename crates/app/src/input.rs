@@ -43,6 +43,9 @@ pub struct InputFrame {
     /// Where the mouse is, in the same pixels, and whether its left button
     /// is down (desktop).
     pub mouse: Option<(f32, f32, bool)>,
+    /// While the mouse is held ([`InputSource::hold_mouse`]), how far it
+    /// went since the last poll, in logical pixels.
+    pub mouse_moved: Option<(f32, f32)>,
 }
 
 /// A platform's keyboards and controllers.
@@ -53,6 +56,10 @@ pub trait InputSource {
 
     /// Everything held now. Called every few milliseconds.
     fn poll(&mut self) -> InputFrame;
+
+    /// Keep the mouse in the window, unseen, for a game that moves a pointer
+    /// of its own with it; or let it go. Called every poll.
+    fn hold_mouse(&mut self, _window: &slint::Window, _hold: bool) {}
 
     /// Drive controller motors (0 = off, 1 = full). Called every poll.
     fn set_rumble(&mut self, _strength: f32) {}

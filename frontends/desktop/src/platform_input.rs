@@ -10,8 +10,10 @@ use std::rc::Rc;
 use anyhow::Result;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use tessera_app::{InputFrame, InputSource};
+use winit::dpi::PhysicalPosition;
 use winit::event::{MouseButton, TouchPhase, WindowEvent};
 use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
+use winit::window::CursorGrabMode;
 
 use crate::input::SdlInput;
 
@@ -42,6 +44,10 @@ pub struct DesktopInput {
     events: sdl3::EventPump,
     pads: SdlInput,
     keys: Rc<RefCell<Keys>>,
+    /// The mouse is held in the window.
+    holding: bool,
+    /// The system wouldn't: not to be asked every poll.
+    cant_hold: bool,
     /// Until then, controllers that turn up were there at startup: no
     /// notice for those.
     quiet_until: std::time::Instant,
@@ -58,6 +64,8 @@ impl DesktopInput {
             events,
             pads,
             keys: Rc::default(),
+            holding: false,
+            cant_hold: false,
             quiet_until: std::time::Instant::now() + std::time::Duration::from_millis(1500),
             connected: Vec::new(),
             disconnected: Vec::new(),
@@ -146,6 +154,7 @@ impl InputSource for DesktopInput {
             }
         }
         let pads = self.pads.poll();
+        let moved = crate::window::MOUSE_MOVED.take();
         // The last one's sticks count for them all.
         let analog = pads.last().cloned().unwrap_or_default();
         let mut keys = self.keys.borrow_mut();
@@ -176,7 +185,40 @@ impl InputSource for DesktopInput {
             touches,
             touch_began,
             mouse,
+            mouse_moved: self.holding.then_some((moved.0 as f32, moved.1 as f32)),
         }
+    }
+
+    fn hold_mouse(&mut self, window: &slint::Window, hold: bool) {
+        if self.cant_hold || !hold && !self.holding {
+            return;
+        }
+        window.with_winit_window(|w| {
+            // Another program's turn: it needs the mouse.
+            let hold = hold && w.has_focus();
+            if hold == self.holding {
+                return;
+            }
+            let grabbed = if hold {
+                // Off the window's middle, a click could land elsewhere.
+                let size = w.inner_size();
+                let _ = w.set_cursor_position(PhysicalPosition::new(size.width / 2, size.height / 2));
+                w.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| w.set_cursor_grab(CursorGrabMode::Confined))
+            } else {
+                w.set_cursor_grab(CursorGrabMode::None)
+            };
+            if let Err(e) = grabbed {
+                log::warn!("holding the mouse ({hold}): {e}");
+                // It aims from where it is instead.
+                self.cant_hold = true;
+                if hold {
+                    return;
+                }
+            }
+            w.set_cursor_visible(!hold);
+            crate::window::MOUSE_MOVED.take();
+            self.holding = hold;
+        });
     }
 
     fn set_rumble(&mut self, strength: f32) {

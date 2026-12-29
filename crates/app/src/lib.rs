@@ -2619,6 +2619,7 @@ fn update_gun(
     let aim = gun::Aim {
         picture,
         mouse: frame.mouse.map(|(x, y, down)| (x / sf, y / sf, down)),
+        moved: frame.mouse_moved,
         fingers: &fingers,
         stick: pad.right_stick,
         button: pad.is_pressed(tessera_core::Button::R1),
@@ -2627,6 +2628,7 @@ fn update_gun(
     let shown = st.touch_visible;
     let gun = st.aiming.update(&aim, playing, |x, y| shown && touch::hit(controls, x, y).is_some(), now);
     let own = st.session.as_ref().is_some_and(|s| s.system().own_pointer());
+    st.input.hold_mouse(ui.window(), playing && own);
     let crosshair = st.aiming.crosshair().filter(|_| !own);
     skin::set_if_changed(ui, "crosshair-visible", Value::Bool(crosshair.is_some()));
     if let Some((x, y)) = crosshair {

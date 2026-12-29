@@ -20,6 +20,9 @@ pub struct Aim<'a> {
     pub picture: Rect,
     /// Where the mouse is, and whether its left button is down.
     pub mouse: Option<(f32, f32, bool)>,
+    /// How far the mouse went, while it's held for a game with a pointer of
+    /// its own.
+    pub moved: Option<(f32, f32)>,
     /// The fingers on the screen, by id.
     pub fingers: &'a [(u64, f32, f32)],
     pub stick: (f32, f32),
@@ -32,6 +35,9 @@ pub struct Aiming {
     at: Option<(f32, f32)>,
     /// The stick aims, so the player needs to see where.
     crosshair: bool,
+    /// Where the held mouse has gone, past the picture's edges too: only
+    /// the way from one place to the next counts. Kept through a pause.
+    held: Option<(f32, f32)>,
     mouse: Option<(f32, f32, bool)>,
     /// The mouse button or finger that's firing. One already down when the
     /// game starts, or on the on-screen gamepad, isn't.
@@ -64,6 +70,7 @@ impl Aiming {
         let button = std::mem::replace(&mut self.button, aim.button);
         if !playing || width <= 0.0 || height <= 0.0 {
             *self = Self {
+                held: self.held,
                 mouse: self.mouse,
                 fingers: std::mem::take(&mut self.fingers),
                 button: self.button,
@@ -79,7 +86,13 @@ impl Aiming {
             let pressed = down && !before.2;
             self.clicking = down && (self.clicking || pressed);
             fire |= pressed;
-            if pressed || (before.0, before.1) != (x, y) {
+            if let Some((right, down)) = aim.moved {
+                let (x, y) = self.held.unwrap_or((0.5, 0.5));
+                self.held = Some((x + right / width, y + down / height));
+                if pressed || (right, down) != (0.0, 0.0) || self.at.is_none() {
+                    (self.at, self.crosshair) = (self.held, false);
+                }
+            } else if pressed || (before.0, before.1) != (x, y) {
                 (self.at, self.crosshair) = (share(x, y), false);
             }
         }
@@ -115,7 +128,7 @@ impl Aiming {
 mod tests {
     use super::*;
 
-    const AIM: Aim = Aim { picture: (100.0, 0.0, 400.0, 200.0), mouse: None, fingers: &[], stick: (0.0, 0.0), button: false };
+    const AIM: Aim = Aim { picture: (100.0, 0.0, 400.0, 200.0), mouse: None, moved: None, fingers: &[], stick: (0.0, 0.0), button: false };
 
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
@@ -132,6 +145,16 @@ mod tests {
         // Beside the picture is off the screen.
         assert_eq!(go((50.0, 50.0, true), 90), Gun { at: None, trigger: true });
         assert_eq!(a.crosshair(), None);
+    }
+
+    #[test]
+    fn a_held_mouse_goes_past_the_edge_and_on_after_a_pause() {
+        let (mut a, t) = (Aiming::default(), Instant::now());
+        let mut go = |moved, playing, ms| a.update(&Aim { mouse: Some((0.0, 0.0, false)), moved: Some(moved), ..AIM }, playing, |_, _| false, at(t, ms)).at;
+        assert_eq!(go((0.0, 0.0), true, 0), Some((0.5, 0.5)));
+        assert_eq!(go((-400.0, 50.0), true, 5), Some((-0.5, 0.75)));
+        assert_eq!(go((0.0, 0.0), false, 10), None);
+        assert_eq!(go((40.0, 0.0), true, 15), Some((-0.4, 0.75)));
     }
 
     #[test]
