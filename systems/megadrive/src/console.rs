@@ -308,6 +308,9 @@ impl System for Genesis {
             }
             self.cpu.step(&mut self.bus);
         }
+        // A DMA can have held the 68000 since the Z80 was last run, and
+        // the sound chips mustn't get ahead of what the Z80 has to write.
+        self.bus.run_z80();
         let wires = &mut self.bus.wires;
         wires.sound.run_to(wires.clock);
     }
@@ -566,6 +569,34 @@ mod tests {
     }
 
     #[test]
+    fn a_dma_at_the_end_of_a_frame_doesnt_merge_the_z80s_writes() {
+        // LD IX,$4000; LD (IX),$27; LD (IX+1),$05: timer A on. Then for
+        // ever: LD A,($8000), which holds the 68000 as well; LD (IX),$27;
+        // LD (IX),$2A; LD (IX+1),$80. Were the last two to arrive
+        // together, the $80 would go to $27 and stop the timer.
+        let z80 = [
+            0xDD, 0x21, 0x00, 0x40, 0xDD, 0x36, 0, 0x27, 0xDD, 0x36, 1, 0x05, 0x3A, 0x00, 0x80, 0xDD, 0x36, 0, 0x27, 0xDD, 0x36, 0, 0x2A, 0xDD, 0x36, 1, 0x80, 0x18, 0xEF,
+        ];
+        // Take the Z80's bus, with its reset let go.
+        let mut code = vec![0x33FC, 0x0100, 0x00A1, 0x1100, 0x33FC, 0x0100, 0x00A1, 0x1200];
+        for (at, byte) in z80.into_iter().enumerate() {
+            code.extend([0x13FC, byte, 0x00A0, at as u16]);
+        }
+        code.extend([0x33FC, 0x0000, 0x00A1, 0x1200, 0x33FC, 0x0100, 0x00A1, 0x1200, 0x33FC, 0x0000, 0x00A1, 0x1100]);
+        // The picture and DMA on, $1000 words from the start of the ROM,
+        // over and over.
+        let again = code.len();
+        for register in [0x8154, 0x8F02, 0x9300, 0x9410, 0x9500, 0x9600, 0x9700, 0x4000, 0x0080] {
+            code.extend([0x33FC, register, 0x00C0, 0x0004]);
+        }
+        code.push(0x6000);
+        code.push(((again as i32 - code.len() as i32) * 2) as u16);
+        let mut console = started(&code);
+        run(&mut console, 120);
+        assert!(console.bus.wires.sound.fm.timer_a_runs());
+    }
+
+    #[test]
     fn a_state_goes_on_as_it_would_have() {
         // Count in memory for ever: ADDQ.L #1,$FF0000; BRA back.
         let mut console = started(&[0x52B9, 0x00FF, 0x0000, 0x60F8]);
@@ -583,6 +614,25 @@ mod tests {
         let mut old = StateWriter::new();
         old.section(*b"MD68", 1);
         assert!(matches!(other.load_state(&mut StateReader::new(&old.into_bytes())), Err(StateError::UnsupportedVersion { .. })));
+    }
+
+    #[test]
+    fn a_state_keeps_an_interrupt_on_its_way() {
+        // The vertical interrupt on, and a count of every length of
+        // instruction; the interrupt counts too. A frame ends as the
+        // interrupt comes up.
+        let mut rom = cartridge(&[0x33FC, 0x8164, 0x00C0, 0x0004, 0x46FC, 0x2000, 0x52B9, 0x00FF, 0x0000, 0x4E71, 0x60F6, 0x52B9, 0x00FF, 0x0004, 0x4E73]);
+        rom[0x78..0x7C].copy_from_slice(&0x216u32.to_be_bytes());
+        let start = || Genesis::new(&rom, Region::Auto).unwrap();
+        let mut console = start();
+        for _ in 0..50 {
+            let mut other = start();
+            other.load_state(&mut StateReader::new(&state(&console))).unwrap();
+            run(&mut console, 1);
+            run(&mut other, 1);
+            assert!(state(&other) == state(&console));
+        }
+        assert!(console.ram()[7] > 40);
     }
 
     #[test]

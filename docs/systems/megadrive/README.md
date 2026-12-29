@@ -49,7 +49,10 @@ is in [the guide](../../guide/genesis.md).
 
 - No game has been played to a save, and none of the cartridge chips or
   the controllers beyond the pads has been tried with its game.
-- The Overdrive demo stops at a black picture after its loading screen.
+- Both Overdrive demos play from start to finish, but their pictures
+  haven't been set beside a console's.
+- The first picture after loading a state in an interlaced game lacks
+  its other half until the next frame.
 - Nothing has been measured on a handheld, and nobody has set the sound
   beside a console's.
 - A light gun's aim has no correction for the game: it relies on the

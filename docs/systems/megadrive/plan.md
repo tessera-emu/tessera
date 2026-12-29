@@ -233,8 +233,9 @@ reasons, and a test ROM's picture matches its reference.
   (`clock_sample`, 2026-12-29), which a test holds to the single steps.
   Still to do: the work on both chips was stopped partway, so each
   wants reading through; Overdrive, which writes mid-line all the time,
-  gained least (3.2 ms a frame); and nothing has been measured on a
-  handheld
+  gained least (3.2 ms a frame then; 1.2 ms on an M-series Mac,
+  2026-12-29, as Overdrive 2 takes too); and nothing has been measured
+  on a handheld
 
 **Done when:** a sound test ROM's output matches its reference, and a
 game's music plays without the app at full speed on a handheld.
@@ -248,6 +249,7 @@ game's music plays without the app at full speed on a handheld.
 - [x] Region from the header, and the setting (2026-12-29)
 - [x] Save states, versioned: a state from before the cartridge was in it
   is refused (2026-12-29)
+- [x] The determinism test, on both demos (2026-12-29)
 - [ ] The determinism test, on games
 - [ ] The first sweep of the library without the app
 
@@ -299,7 +301,8 @@ All written 2026-12-29 and checked by unit tests only.
 ### 8. Compatibility
 
 - [ ] The whole library swept, and every failure fixed or listed
-- [ ] The hard cases: both Overdrive demos, and the games other
+- [x] Both Overdrive demos play to their ends (2026-12-29)
+- [ ] The hard cases: the games other
   emulators list as needing exact timing
 - [ ] Saves to and from each RetroArch core, tried with a game
 - [ ] The roadmap and the player's roadmap say playable

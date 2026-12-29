@@ -167,7 +167,8 @@ impl Wires {
         value
     }
 
-    fn vdp_write(&mut self, addr: u32, value: u16) {
+    /// `at` is the clock of the processor that is writing.
+    fn vdp_write(&mut self, addr: u32, value: u16, at: u64) {
         if addr & 0xE7_00E0 != 0xC0_0000 {
             return;
         }
@@ -194,9 +195,11 @@ impl Wires {
                 self.lines();
             }
             // The other sound chip, on the low byte. Either processor can
-            // be the one writing; the chip is run to whichever is ahead.
+            // be the one writing. Run to the 68000's clock while the Z80
+            // is behind it, the FM chip would take what the Z80 writes
+            // next all at once.
             0x10 | 0x14 => {
-                self.sound.run_to(self.clock.max(self.z80_clock));
+                self.sound.run_to(at);
                 self.sound.psg.write(value as u8);
             }
             _ => {}
@@ -363,7 +366,7 @@ impl Wires {
             0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value),
             // A byte is on both halves of the bus.
             0xA1 => self.other_write(addr, u16::from_be_bytes([value; 2])),
-            0xC0..=0xDF => self.vdp_write(addr, u16::from(value) << 8 | u16::from(value)),
+            0xC0..=0xDF => self.vdp_write(addr, u16::from(value) << 8 | u16::from(value), self.clock),
             0xE0..=0xFF => self.memory.ram[addr as usize & 0xFFFF] = value,
             _ => self.memory.cart.write_answer(addr, u16::from_be_bytes([value; 2])),
         }
@@ -377,7 +380,7 @@ impl Wires {
             0xA0 => self.write_byte(addr, (value >> 8) as u8),
             0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value as u8),
             0xA1 => self.other_write(addr, value),
-            0xC0..=0xDF => self.vdp_write(addr, value),
+            0xC0..=0xDF => self.vdp_write(addr, value, self.clock),
             0xE0..=0xFF => {
                 let at = addr as usize & 0xFFFE;
                 self.memory.ram[at..at + 2].copy_from_slice(&value.to_be_bytes());
@@ -420,12 +423,12 @@ impl Wires {
     fn z80_write(&mut self, addr: u16, value: u8) {
         match addr {
             0x0000..=0x60FF => self.z80_side_write(u32::from(addr), value, self.z80_clock),
-            0x7F00..=0x7F1F => self.vdp_write(0xC0_0000 | u32::from(addr & 0x1F), u16::from(value) << 8 | u16::from(value)),
+            0x7F00..=0x7F1F => self.vdp_write(0xC0_0000 | u32::from(addr & 0x1F), u16::from(value) << 8 | u16::from(value), self.z80_clock),
             0x8000..=0xFFFF => {
                 let at = self.window(addr);
                 match at >> 16 {
                     0x00..=0x3F => self.memory.cart.write_byte(at, value),
-                    0xC0..=0xDF => self.vdp_write(at, u16::from(value) << 8 | u16::from(value)),
+                    0xC0..=0xDF => self.vdp_write(at, u16::from(value) << 8 | u16::from(value), self.z80_clock),
                     0xE0..=0xFF => self.memory.ram[at as usize & 0xFFFF] = value,
                     _ => {}
                 }
@@ -556,15 +559,15 @@ impl Bus {
         self.run_z80();
     }
 
-    /// Run the Z80 up to the 68000's clock, unless it is stopped.
-    fn run_z80(&mut self) {
+    /// Run the Z80 up to the 68000's clock, unless it is stopped. What it
+    /// reads through its window moves that clock on as well.
+    pub fn run_z80(&mut self) {
         let w = &mut self.wires;
-        let until = w.clock;
         if w.z80_reset || w.bus_request {
-            w.z80_clock = w.z80_clock.max(until);
+            w.z80_clock = w.z80_clock.max(w.clock);
             return;
         }
-        while w.z80_clock < until {
+        while w.z80_clock < w.clock {
             if w.z80_interrupt {
                 self.z80.interrupt(w);
             }
@@ -618,6 +621,8 @@ impl Bus {
             port.save_state(w);
         }
         w.u16(s.open);
+        w.u8(s.seen);
+        w.u8(s.looked);
         w.u64(s.refresh);
         s.sound.save_state(w);
         s.vdp.save_state(w);
@@ -640,6 +645,8 @@ impl Bus {
             port.load_state(r)?;
         }
         s.open = r.u16()?;
+        s.seen = r.u8()?.min(7);
+        s.looked = r.u8()?.min(7);
         s.refresh = r.u64()?;
         s.sound.load_state(r)?;
         s.vdp.load_state(r)?;

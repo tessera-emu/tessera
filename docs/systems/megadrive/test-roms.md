@@ -5,7 +5,8 @@ aren't in the repository: `tools/fetch-megadrive-test-roms.sh` downloads
 them into `test-roms/megadrive/`, each pinned by SHA-256. They run on a
 developer's machine, not in CI.
 
-Last run: 2026-12-28.
+Last run: 2026-12-29, but for the port test, last run 2026-12-28: its
+home was refusing downloads.
 
 ## The processors
 
@@ -55,7 +56,9 @@ Work on speed has two checks, neither run in CI:
   `tools/megadrive-frame-sums.txt`. With `TESSERA_GENESIS_GAMES` naming a
   folder of games it runs three of those too, whose sums stay on the
   machine. `record` keeps new sums after a change that was meant. The
-  kept sums were made on Windows and haven't been tried elsewhere.
+  kept sums were made on a Mac (2026-12-29); the ones before them, made
+  on Windows, came out the same there. The port test's isn't among them
+  yet.
 
 ## What they settled
 
@@ -70,13 +73,20 @@ Work on speed has two checks, neither run in CI:
   that gap clears the vertical interrupt if it has come up meanwhile:
   the horizontal one is then handled twice and the vertical one not at
   all, as on a console.
+- The sound chips may never be run past the Z80's clock. A DMA holds the
+  68000 while the Z80 plays on, and what the Z80 reads through its window
+  moves the 68000's clock further. Run to that clock, the FM chip takes
+  the Z80's next address and its data in one step, and the data goes to
+  the register before: Overdrive's music stopped its own timer that way.
+- The level the 68000 saw a bus cycle ago is part of a saved state.
+  Without it, a frame's interrupt came an instruction late after a load.
 - A six-button pad left as an input reads its select line high.
 
 ## Not passing, or not yet judged
 
 | Test | What happens | Why |
 |---|---|---|
-| Titan's Overdrive | Loads, plays its music and goes into its first effects | Not watched through, so which effects are right isn't known |
-| Titan's Overdrive 2 | Not run | It is over 4 MB, with a bank switch that is step 6 |
+| Titan's Overdrive | Plays from its loading screen to its last (18,000 frames) | Looked at in twenty places, not set beside a console's pictures |
+| Titan's Overdrive 2 | Plays from its first screen to its last (24,000 frames), over its bank switch | As above |
 | The tests read by eye against a console (CRAM flicker, 1,536 colors, shadow and highlight, both window tests, Direct Color DMA, the line counter) | Not gone through | No reference pictures yet |
 | `zexdoc`, `zexall` | Not run | They are CP/M programs and need a small runner |

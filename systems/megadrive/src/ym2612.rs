@@ -1812,6 +1812,11 @@ impl Ym2612 {
         self.cycles == 23
     }
 
+    #[cfg(test)]
+    pub fn timer_a_runs(&self) -> bool {
+        self.timer_a_load != 0
+    }
+
     /// The interrupt pin, which either timer's flag holds: the C's `OPN2_ReadIRQPin`.
     #[inline]
     pub fn irq(&self) -> bool {
