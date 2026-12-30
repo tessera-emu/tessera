@@ -185,7 +185,9 @@ impl Wires {
                 // A full queue, or a DMA from the 68000's side, holds the
                 // 68000 until the chip is done, to a whole cycle.
                 let dma = self.vdp.dma_holds();
-                let free = self.vdp.settle(self.clock, &mut self.memory);
+                let mut never = u64::MAX;
+                let gun = if self.ports[1].aims() { &mut self.gun_at } else { &mut never };
+                let free = self.vdp.settle_with_gun(self.clock, &mut self.memory, gun);
                 if free > self.clock {
                     let held = (free - self.clock).div_ceil(M68K) * M68K;
                     self.clock += held;

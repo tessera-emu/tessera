@@ -163,6 +163,13 @@ impl Port {
         self.device
     }
 
+    /// Something else is plugged in while a game runs: what the console
+    /// has set the port to stays.
+    pub fn swap(&mut self, device: Device) {
+        self.device = device;
+        self.step = 0;
+    }
+
     /// The lines as what is plugged in sees them: high unless the console
     /// drives them low.
     fn driven(&self) -> u8 {
@@ -279,14 +286,18 @@ impl Port {
             Device::Mouse if changed & TH != 0 => {
                 self.step = u8::from(now & TH == 0);
                 if self.step == 1 {
-                    let (x, y) = std::mem::take(&mut self.gone);
-                    self.telling = (x as i16, y as i16);
+                    self.telling = (self.gone.0 as i16, self.gone.1 as i16);
                 }
-                self.busy = 2;
             }
             Device::Mouse if changed & TR != 0 => {
                 if (1..9).contains(&self.step) {
                     self.step += 1;
+                    // Told, and so done with. *Panic!* only asks who is
+                    // there, and hangs up, before it asks in earnest.
+                    if self.step == 6 {
+                        self.gone.0 -= i32::from(self.telling.0);
+                        self.gone.1 -= i32::from(self.telling.1);
+                    }
                 }
                 self.busy = 2;
             }
@@ -488,6 +499,14 @@ mod tests {
         port.buttons = 1;
         assert_eq!(converse(&mut port, 9), [0, 0xB, 0xF, 0xF, 1, 1, 0xF, 0xD, 0xF, 0xF]);
         assert_eq!(port.gone, (0, 0), "told once");
+        // One that only asks who is there, reading once, finds it ready
+        // and leaves it with what it had to tell.
+        port.gone = (5, 0);
+        assert_eq!(converse(&mut port, 1), [0, 0xB]);
+        port.write(TH | TR, 0);
+        port.write(TR, 0);
+        assert_eq!(port.read(0) & TL, TL);
+        assert_eq!(port.gone, (5, 0));
     }
 
     #[test]

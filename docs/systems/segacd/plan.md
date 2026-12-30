@@ -452,7 +452,10 @@ the special stage's demo.
 - PicoDrive in RetroArch keeps the console's 8 KB as its `.srm`, so the
   app's import and export take that. Genesis Plus GX writes `.brm` files of
   its own, which the app doesn't look for: one renamed to the game's save
-  loads. Neither has been tried against a file RetroArch wrote.
+  loads. An empty one that RetroArch wrote is the same, byte for byte, as
+  the memory here when new; one with a game's save in it hasn't been tried.
+  Its cartridge file is 512 KB where Sega's cartridge has 128, and is
+  refused.
 - Every game having the console's memory to itself means the BIOS, started
   alone, sees none of them: its page for saves shows its own, empty.
 
@@ -490,12 +493,27 @@ the special stage's demo.
   Shot Johnny Rock?* take the Menacer, whose timing for cartridges put their
   shots 20 to 45 dots to the right. With timing of their own they hit within
   about 6 dots, but for the right quarter of *Mad Dog McCree*, 10 to the
-  right, where the beam's counter jumps. *Mad Dog II* hits about 20 to the
-  left until its Calibrate option is used, which wasn't tried. *Corpse
-  Killer*'s crosshair follows the gun, but not closely, and why wasn't
-  found. The menus of *Mad Dog McCree* take only Start, Calibrate the
-  joypad's A, and with a Justifier it starts no gun game. None was tried with
-  a real mouse or finger. The mouse hasn't been tried with a Sega CD game.
+  right, where the beam's counter jumps. The timing is for American Laser
+  Games' discs alone, by their product codes: *Corpse Killer* goes by the
+  cartridges'. The menus of *Mad Dog McCree* take only Start, Calibrate the
+  joypad's A, and with a Justifier it starts no gun game.
+- *Mad Dog II* fell 15 dots left and 18 lines high of the aim until
+  calibrated, which no gun's timing accounts for, so the aim is moved for it.
+  Its Calibrate measures from a spot 12 dots left of the skull it draws and
+  11 above.
+- *Corpse Killer*'s crosshair went half as far as the aim. A gun's latch
+  waited for the 68000, and so for the end of a DMA, which that game runs
+  through most of the picture. The latch is now taken while the DMA runs, and
+  the crosshair is within 4 dots and 8 lines of the aim.
+- The mouse works in *Dungeon Master II*, *Eye of the Beholder*, *My Paint*,
+  *Panic!*, *Rise of the Dragon* and *The Secret of Monkey Island*. Three
+  things were in the way. It said it was busy when a game first called on it,
+  and *Monkey Island* took that for no mouse. It forgot how far it had gone
+  when a game only asked who was there, as *Panic!* does first. *My Paint*
+  wants it in the first port, where the BIOS wants a pad, so it goes there
+  once the BIOS has started the disc. *Links*, *Mansion of Hidden Souls* and
+  *Starblade* list a mouse in their headers, and weren't seen to ask for it.
+- All of this was measured without a screen, not with a real mouse or finger.
 - Cheats: codes for memory work as on the Genesis. A Game Genie code
   changes a cartridge, which a disc game hasn't got.
 - On a handheld, a game started from the library with its BIOS found on

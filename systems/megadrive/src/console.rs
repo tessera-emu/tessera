@@ -1,6 +1,7 @@
 //! The console: the 68000, and the bus with everything else on it.
 
 use tessera_core::{BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader, StateWriter, System, SystemInfo};
+use tessera_core::disc::{SECTOR_BYTES, user_data};
 use tessera_cpu::m68k;
 
 use crate::bus::Bus;
@@ -80,7 +81,9 @@ pub enum Controllers {
 const THREE_BUTTON: &[&str] = &["00001122", "00004016", "MK-1304", "T-103026", "T-113106", "T-119106", "T-48036", "T-49116", "T-49186", "T-83056"];
 /// Games that want the mouse in the first port, where the others have it
 /// in the second.
-const MOUSE_FIRST: &[&str] = &["MK-1552", "T-130016"];
+const MOUSE_FIRST: &[&str] = &["MK-1552", "T-130016", MY_PAINT];
+/// A disc, and the BIOS that starts it wants a pad there.
+const MY_PAINT: &str = "T-109015";
 /// Games that take half of what the mouse says each time they ask, and
 /// lose the odd one: a slow hand wouldn't move *Busytown*'s pointer at all.
 const MOUSE_HALVED: &[&str] = &["MK-1552"];
@@ -95,7 +98,7 @@ impl Controllers {
             Controllers::ThreeButton => [Device::ThreeButton; 2],
             Controllers::Tap => [Device::Tap, pad],
             Controllers::FourWay => [Device::FourWay, Device::FourWaySelect],
-            Controllers::Mouse if MOUSE_FIRST.contains(&product) => [Device::Mouse, pad],
+            Controllers::Mouse if MOUSE_FIRST.contains(&product) && product != MY_PAINT => [Device::Mouse, pad],
             Controllers::Mouse => [pad, Device::Mouse],
             Controllers::Menacer => [pad, Device::Menacer],
             Controllers::Justifier => [pad, Device::Justifier],
@@ -202,8 +205,18 @@ impl Genesis {
     /// as if the lid had been opened and shut. The one that was there is
     /// handed back. Without the drive, the disc comes straight back.
     pub fn insert_disc(&mut self, disc: Option<Box<dyn tessera_core::Disc>>) -> Option<Box<dyn tessera_core::Disc>> {
-        let cart = &mut self.bus.wires.memory.cart;
-        if cart.has_cd() { cart.insert_disc(disc) } else { disc }
+        if !self.bus.wires.memory.cart.has_cd() {
+            return disc;
+        }
+        let mut disc = disc;
+        if let Some(disc) = &mut disc {
+            let mut sector = [0; SECTOR_BYTES];
+            let start = disc.tracks().first().map_or(0, |t| t.start);
+            let read = disc.read_sector(start, &mut sector);
+            self.header = read.ok().and_then(|()| Header::parse(user_data(&sector)?));
+            self.plug(self.controllers);
+        }
+        self.bus.wires.memory.cart.insert_disc(disc)
     }
 
     /// The Sega CD's lid is opened and the disc taken out: the drive says
@@ -277,6 +290,17 @@ impl Genesis {
         self.power(Cart::new(&rom));
     }
 
+    /// *My Paint* has the mouse in the first port, once the BIOS, which
+    /// runs from its own ROM, has started it.
+    fn hand_over_mouse(&mut self) {
+        let started = self.cpu.pc & 0xFF_FFFF >= 0x20_0000;
+        let wires = &mut self.bus.wires;
+        if started && wires.ports[1].device() == Device::Mouse && self.header.as_ref().is_some_and(|h| h.product() == MY_PAINT) {
+            wires.ports[0].swap(Device::Mouse);
+            wires.ports[1].swap(Device::SixButton);
+        }
+    }
+
     /// Hand the ports what the players hold, before a frame.
     fn press(&mut self, inputs: &[Option<InputState>]) {
         let input = |n: usize| inputs.get(n).and_then(Option::as_ref);
@@ -329,9 +353,12 @@ impl Genesis {
                 Device::Menacer | Device::Justifier => {
                     port.buttons = held(Button::South) | (u8::from(first.gun.trigger) | held(Button::West)) << 1 | held(Button::East) << 2 | held(Button::Start) << 3;
                     let inside = |share: f32| (0.0..1.0).contains(&share);
+                    let product = self.header.as_ref().map_or("", Header::product);
+                    let off = if product == LOST_GOLD { LOST_GOLD_OFF } else { (0.0, 0.0) };
                     wires.gun_at = first.gun.at.filter(|&(x, y)| inside(x) && inside(y)).map_or(u64::MAX, |(x, y)| {
+                        let (x, y) = (x + off.0 / 320.0, y + off.1 / height);
                         let (delay, wide) = match port.device() {
-                            Device::Menacer if wires.memory.cart.has_cd() => MENACER_CD,
+                            Device::Menacer if product.starts_with(LASER_GAMES) => MENACER_LASER,
                             Device::Menacer => MENACER,
                             _ if wires.vdp.holds_counters() => JUSTIFIER,
                             _ if wires.memory.cart.has_cd() => JUSTIFIER_LIVE_CD,
@@ -365,9 +392,13 @@ impl Genesis {
 /// is at 12.
 const MENACER: (u64, f32) = (68 * 16, 8.0 / 9.0);
 /// American Laser Games' discs (*Mad Dog McCree*, *Crime Patrol*, *Who Shot
-/// Johnny Rock?*) take off less, and count the width whole. Sooner than
-/// that, *Mad Dog II* would be further off the other way.
-const MENACER_CD: (u64, f32) = (MENACER.0 - 360, 1.0);
+/// Johnny Rock?*) take off less, and count the width whole.
+const LASER_GAMES: &str = "T-111";
+const MENACER_LASER: (u64, f32) = (MENACER.0 - 360, 1.0);
+/// *Mad Dog II* takes off this many dots and lines more than they do until
+/// it is calibrated, by measure of where its shots fell.
+const LOST_GOLD: &str = "T-111065";
+const LOST_GOLD_OFF: (f32, f32) = (15.0, 18.0);
 const JUSTIFIER: (u64, f32) = (12 * 20, 1.0);
 /// *Lethal Enforcers*, the first, doesn't have the counters held: it reads
 /// them running, after a wait of its own, and leaves the rest to its
@@ -399,6 +430,7 @@ impl System for Genesis {
     }
 
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
+        self.hand_over_mouse();
         self.press(inputs);
         self.write_ram_cheats();
         self.bus.wires.frame = false;
@@ -453,6 +485,8 @@ impl System for Genesis {
         if version != STATE_VERSION {
             return Err(StateError::UnsupportedVersion { section: *b"MD68", version });
         }
+        // The mouse may have changed ports since.
+        self.plug(self.controllers);
         self.cpu = m68k::Cpu::load_state(r)?;
         self.bus.load_state(r)
     }
@@ -960,6 +994,27 @@ pub(crate) mod tests {
         // A game that reads the counters running gets it later still.
         let (held, live) = (look(0x8006, "justifier", 0.1, 0.5).2, look(0x8004, "justifier", 0.1, 0.5).2);
         assert_eq!(live - held, 9 * 20);
+    }
+
+    #[test]
+    fn a_light_gun_latches_the_beam_while_a_dma_holds_the_processor() {
+        // The same, with 4 KB sent to the video chip over and over, which
+        // takes most of a frame each time.
+        let mut console = started(&[
+            0x33FC, 0x8006, 0x00C0, 0x0004, 0x33FC, 0x8154, 0x00C0, 0x0004, 0x33FC, 0x8C81, 0x00C0, 0x0004, 0x33FC, 0x8F02, 0x00C0, 0x0004, // the video chip
+            0x13FC, 0x00A0, 0x00A1, 0x000B, // MOVE.B #$A0,$A1000B
+            0x23FC, 0x9300, 0x9408, 0x00C0, 0x0004, 0x23FC, 0x9500, 0x9600, 0x00C0, 0x0004, 0x33FC, 0x9700, 0x00C0, 0x0004, // how much, and from where
+            0x23FC, 0x4000, 0x0080, 0x00C0, 0x0004, // and go
+            0x33F9, 0x00C0, 0x0008, 0x00FF, 0x0000, 0x60CE,
+        ]);
+        console.apply_setting("controllers", "menacer").unwrap();
+        let mut input = InputState::default();
+        input.gun.at = Some((0.1, 0.5));
+        for _ in 0..8 {
+            console.run_frame(&input);
+        }
+        assert_eq!(console.ram()[0], 112);
+        assert_eq!(console.ram()[1], 12 + 68 + 14);
     }
 
     #[test]

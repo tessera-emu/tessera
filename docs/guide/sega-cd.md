@@ -59,7 +59,7 @@ would on a console. Take it out with **Memory cartridge** in the settings.
 The console's memory moves [to and from RetroArch](saves.md) as PicoDrive
 keeps it. Genesis Plus GX keeps the same 8 KB in a `.brm` file: copied to
 Tessera's saves folder under the game's name, ending `.sav`, it loads as it
-is.
+is. Its memory cartridge is larger than Sega's, and doesn't load.
 
 ## Games on several discs
 
@@ -87,8 +87,16 @@ play.
 
 The gun needs no lining up. To do it all the same, choose Options, then
 Calibrate, aim at the target with a tap or the right stick, and press the
-left button, which is the Genesis's A. *Mad Dog II* does want its Calibrate:
-its shots land to the left without it.
+left button, which is the Genesis's A. *Mad Dog II* needs none either. If you
+do calibrate it, shoot just above and to the left of the skull: the game
+measures from there.
+
+### Games for the mouse
+
+Set **Controllers** to Mouse for *Dungeon Master II*, *Eye of the Beholder*,
+*My Paint*, *Panic!*, *Rise of the Dragon* or *The Secret of Monkey Island*.
+The controller still works as the first player's. In *My Paint* it doesn't
+once the game has started: click to pass its title.
 
 ## What's missing
 
