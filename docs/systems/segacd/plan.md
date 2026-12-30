@@ -120,7 +120,8 @@ starting one says it can't be played yet. They do.
 - [x] The BIOS draws its opening and says there's no disc (2026-12-29): the
   first consoles' for each region, and the later ones'
 - [x] *mcd-verificator*'s memory tests (2026-12-29): everything it tries
-  passes but the two tests of the disc controller, which are step 2's
+  passes but the two tests of the disc controller, which were step 2's and
+  pass since it
 
 **Done when:** the BIOS draws its opening screen and says there's no disc, in
 all three regions, and the memory tests pass.
@@ -253,11 +254,77 @@ failed four of the tests that belong here.
 
 ### 2. The disc
 
-- [ ] The drive's commands and answers, seeking, and the table of contents
-- [ ] The controller, with its transfers to each place
-- [ ] CD audio and the fader
+- [x] The drive's commands and answers, seeking, and the table of contents
+  (2026-12-29), set against the logs of a real drive kept beside
+  *mcd-verificator*
+- [x] The controller, with its transfers to each place (2026-12-29): every
+  test *mcd-verificator* has of it passes, with a data disc in the drive
+- [x] CD audio and the fader (2026-12-29): the BIOS plays a disc of two
+  tones made for the purpose, at their pitch
+- [x] Games to their titles (2026-12-29): ten tried, from the United States
+  and Japan, on the first BIOS and a later one. All start, play their music
+  and run their openings or demos
 
 **Done when:** the BIOS plays a music CD, and games get to their titles.
+
+#### Notes for this step
+
+**How to run one.** `cargo run --release -p tessera-loader --example
+segacd_bios -- bios.bin u 3000 --disc game.chd --png out.png --wav out.wav`
+starts the BIOS with a disc in the drive. The BIOS starts a game disc by
+itself; a music disc wants `--press start@900` and `--press c@1200` to get
+into the player and play.
+
+**The drive**
+
+- It is asked and answers ten digits at a time, 75 times a second, the last
+  digit a check on the rest. What it says in each state, and how long it
+  takes to get from one to the next, is from the logs: about 70 frames to
+  start turning, more to read the table of contents, 13 frames of "stopped"
+  after a stop, and a seek that lands three sectors short of where it was
+  sent.
+- A drive with a disc comes ready by itself after it starts and after a
+  stop. One BIOS waits for that with no further word, and a game that stops
+  the drive and then asks it to resume waits on it too. Resume and pause
+  from rest send the head to where it last was. Neither of those is in the
+  logs: they are what *Lethal Enforcers* needed.
+- Each entry of the table of contents takes two frames to come, the first
+  twenty.
+
+**The controller**
+
+- A sector's header says it is new until the last of its state is read, and
+  the BIOS reads nothing that isn't. Leaving that out was the one thing
+  between the BIOS reading a disc and starting it.
+- Data moves into memory 128 bytes to a count of the gate array. The tests
+  put it under 511 bytes in 854 cycles of the second processor, and nothing
+  puts a floor under it.
+- A transfer into word memory waits while the console has it.
+
+**Sound from the disc**
+
+- 588 samples of each side from a sector, through the fader, which moves
+  one step a sample toward where it is sent, and into the console's sound at
+  its own rate. Two sectors are held before any is played.
+- It is mixed at half of full. That is a guess until step 3 sets the mix.
+
+**Memory for saves**
+
+- It starts as the BIOS leaves it once it has made it ready: empty, with
+  125 blocks free. A console comes that way, and *Sonic CD* stops with a
+  message on memory that isn't.
+
+**Still to settle**
+
+- How fast data moves, the fader's step, how long seeks take across a disc,
+  and how loud the disc is: none is measured.
+- Games that show nothing at all for a long while at their start are seen
+  here only by where the processors are. *Shining Force CD* and *Ecco the
+  Dolphin* were black at 50 seconds and had their openings at 90.
+- No European game has been run: the two in the library aren't games to
+  judge by.
+- With no disc, *mcd-verificator*'s first test of the controller fails, as
+  it has nothing to read.
 
 ### 3. Pictures and sound
 

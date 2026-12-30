@@ -9,6 +9,9 @@
 use tessera_core::{StateError, StateReader, StateWriter};
 use tessera_cpu::m68k;
 
+use super::cdc::{self, Cdc};
+use super::drive::Drive;
+
 /// The processor's own memory.
 pub const PROGRAM: usize = 0x8_0000;
 /// The memory both processors reach.
@@ -22,14 +25,27 @@ const DRIVE_EVERY: u16 = 434;
 /// The processor's cycles the graphics chip is taken to spend on a dot:
 /// not measured, and step 3's to get right.
 const DOT: u32 = 5;
-/// The drive's word for a tray with nothing in it.
-const NO_DISC: u8 = 0xB;
+/// Bytes the disc controller puts into memory in one count: a word in six
+/// of the processor's cycles. Not measured. *mcd-verificator* shows only
+/// that it is under 0.6 bytes a cycle, and fast enough for a sector in a
+/// frame of the picture.
+const MOVED: u32 = 128;
+/// The sound chip's memory, which the disc controller can fill. The chip
+/// itself is step 3's.
+const SOUND: usize = 0x1_0000;
+
+/// The end of the memory on the battery as the BIOS leaves it when it has
+/// made it ready for saves: empty, with 125 blocks free, counted four
+/// times over. A console comes this way, and games refuse to start on
+/// memory that isn't.
+const READY_FOR_SAVES: [u8; 64] = *b"___________\0\0\0\0\x40\0\x7D\0\x7D\0\x7D\0\x7D\0\0\0\0\0\0\0\0SEGA_CD_ROM\0\x01\0\0\0RAM_CARTRIDGE___";
 
 /// The interrupts, by level.
 const GRAPHICS: u8 = 1;
 pub const CONSOLE: u8 = 2;
 const TIMER: u8 = 3;
 const DRIVE: u8 = 4;
+const DISC: u8 = 5;
 
 #[derive(Clone)]
 pub struct Sub {
@@ -87,12 +103,13 @@ pub struct Sub {
     font_color: u8,
     font_bits: u16,
     lights: u8,
-    /// The drive: counts since it last answered, whether it is being
-    /// listened to, and ten digits each way.
+    /// The drive, and counts since it last answered.
+    pub drive: Drive,
     drive_count: u16,
-    listening: bool,
-    drive_says: [u8; 10],
-    drive_told: [u8; 10],
+    pub cdc: Cdc,
+    /// The sound chip's memory, and which 4 KB of it shows.
+    sound: Vec<u8>,
+    sound_bank: u8,
     /// Counts until the graphics chip says it is done with what it was
     /// started on: it draws nothing yet, but takes about as long. The BIOS
     /// looks for the console's word to stop only while it waits for this.
@@ -158,15 +175,17 @@ impl Sub {
             font_color: 0,
             font_bits: 0,
             lights: 0,
+            drive: Drive::new(),
             drive_count: 0,
-            listening: false,
-            drive_says: [0; 10],
-            drive_told: [0; 10],
+            cdc: Cdc::new(),
+            sound: vec![0; SOUND],
+            sound_bank: 0,
             drawing: 0,
             other: [0; 0x200],
             blocked: false,
         };
-        sub.drive_reset();
+        sub.other[0x34] = 0x40;
+        sub.backup[BACKUP - 64..].copy_from_slice(&READY_FOR_SAVES);
         sub
     }
 
@@ -203,25 +222,65 @@ impl Sub {
                 self.raise(GRAPHICS);
             }
         }
+        self.cdc.tick();
+        if self.cdc.moving() {
+            self.move_data();
+        }
         self.drive_count += 1;
         if self.drive_count >= DRIVE_EVERY {
             self.drive_count = 0;
-            if self.listening {
+            let sector = self.drive.frame();
+            self.cdc.decode(sector);
+            if self.drive.listening {
                 self.raise(DRIVE);
             }
         }
+        self.disc_interrupt();
     }
 
-    /// The drive is reset, and says it is stopped until it is told
-    /// something: the BIOS starts it over if it says anything else first.
-    fn drive_reset(&mut self) {
-        self.drive_says = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF];
+    /// The disc controller's interrupt, if its line has just gone up.
+    pub fn disc_interrupt(&mut self) {
+        if self.cdc.edge() {
+            self.raise(DISC);
+        }
     }
 
-    /// What the drive says, whatever it was told: there is no disc. The
-    /// tenth digit makes the ten add up to fifteen.
-    fn drive_answers(&mut self) {
-        self.drive_says = [NO_DISC, 0, 0, 0, 0, 0, 0, 0, 0, !NO_DISC & 0xF];
+    /// The disc controller puts a count's worth of data into memory. It
+    /// waits while the memory it is filling is the console's to use.
+    fn move_data(&mut self) {
+        let mut moved = 0;
+        while moved < MOVED && self.cdc.moving() {
+            let at = self.cdc.counter;
+            moved += match self.cdc.to {
+                cdc::TO_WORD if self.halves || self.own => {
+                    for i in 0..2 {
+                        let place = if self.halves { in_half(at & 0x1_FFFE | i, !self.second) } else { (at & 0x3_FFFE | i) as usize };
+                        self.word[place] = self.cdc.take();
+                    }
+                    2
+                }
+                // Even where the processor itself may not write.
+                cdc::TO_PROGRAM if !self.held => {
+                    for i in 0..2 {
+                        self.program[(at & 0x7_FFFE | i) as usize] = self.cdc.take();
+                    }
+                    2
+                }
+                // Here the count goes up by two for each byte.
+                cdc::TO_SOUND => {
+                    self.sound[usize::from(self.sound_bank) << 12 | (at >> 1 & 0xFFF) as usize] = self.cdc.take();
+                    1
+                }
+                _ => break,
+            };
+            self.cdc.counter = (at + 2) & 0x7_FFFF;
+        }
+    }
+
+    /// The sound chip's memory and the one register of it that is here:
+    /// which part of the memory shows.
+    fn sound_at(&self, addr: u32) -> Option<usize> {
+        (addr & 0x2000 != 0).then_some(usize::from(self.sound_bank) << 12 | (addr >> 1 & 0xFFF) as usize)
     }
 
     // ----- the shared memory, from each side ---------------------------------
@@ -297,9 +356,28 @@ impl Sub {
 
     // ----- the registers -----------------------------------------------------
 
-    fn register(&self, at: u32) -> u8 {
+    fn register(&mut self, at: u32) -> u8 {
         let at = at as usize;
         match at {
+            0x04 => self.cdc.flags(),
+            0x05 => self.cdc.select,
+            0x07 => {
+                let value = self.cdc.read();
+                self.disc_interrupt();
+                value
+            }
+            // The low half of the word is read last, and takes it.
+            0x08 => (self.cdc.waiting() >> 8) as u8,
+            0x09 => {
+                let value = self.cdc.waiting() as u8;
+                self.cdc.taken(cdc::TO_SUB);
+                self.disc_interrupt();
+                value
+            }
+            0x0A => (self.cdc.counter >> 11) as u8,
+            0x0B => (self.cdc.counter >> 3) as u8,
+            0x34 => u8::from(self.drive.fading()) << 7,
+            0x35 => 0,
             0x00 => self.lights,
             // The drive has done with being reset.
             0x01 => 1,
@@ -314,11 +392,10 @@ impl Sub {
             0x31 => self.timer,
             0x32 => 0,
             0x33 => self.mask,
-            // The disc in the drive is one of data, were there one.
-            0x36 => 1,
-            0x37 => u8::from(self.listening) << 2,
-            0x38..=0x41 => self.drive_says[at - 0x38],
-            0x42..=0x4B => self.drive_told[at - 0x42],
+            0x36 => u8::from(self.drive.data()),
+            0x37 => u8::from(self.drive.listening) << 2,
+            0x38..=0x41 => self.drive.says[at - 0x38],
+            0x42..=0x4B => self.drive.told[at - 0x42],
             0x4C => 0,
             0x4D => self.font_color,
             0x4E => (self.font_bits >> 8) as u8,
@@ -345,8 +422,34 @@ impl Sub {
             0x00 => self.lights = value & 3,
             0x01 => {
                 if value & 1 == 0 {
-                    self.drive_reset();
+                    self.drive.reset();
                 }
+            }
+            0x04 => self.cdc.send_to(value),
+            0x05 => self.cdc.select = value & 0x1F,
+            0x07 => {
+                self.cdc.write(value);
+                self.disc_interrupt();
+            }
+            // A write there takes the waiting word as a read does.
+            0x09 => {
+                self.cdc.taken(cdc::TO_SUB);
+                self.disc_interrupt();
+            }
+            // Where the data lands, in eights. A byte by itself is put in
+            // both halves.
+            0x0A | 0x0B => {
+                let was = (self.cdc.counter >> 3) as u16;
+                let now = match (alone, at) {
+                    (true, _) => u16::from(value) * 0x101,
+                    (false, 0x0A) => was & 0xFF | u16::from(value) << 8,
+                    _ => was & 0xFF00 | u16::from(value),
+                };
+                self.cdc.counter = u32::from(now) << 3;
+            }
+            0x34 | 0x35 => {
+                self.other[at] = value;
+                self.drive.fade_to(u16::from_be_bytes([self.other[0x34], self.other[0x35]]));
             }
             0x03 => self.arrange(value),
             0x0C | 0x0D => self.stopwatch = 0,
@@ -357,12 +460,12 @@ impl Sub {
                 self.timer_left = value;
             }
             0x33 => self.mask = value & 0x7E,
-            0x37 => self.listening = value & 4 != 0,
+            0x37 => self.drive.listening = value & 4 != 0,
             0x42..=0x4B => {
-                self.drive_told[at - 0x42] = value & 0xF;
+                self.drive.told[at - 0x42] = value & 0xF;
                 // The tenth digit sends them.
                 if at == 0x4B {
-                    self.drive_answers();
+                    self.drive.tell();
                 }
             }
             0x4D => self.font_color = value,
@@ -374,7 +477,7 @@ impl Sub {
                 let size = |at: usize, bits: u32| u32::from(u16::from_be_bytes([self.other[at], self.other[at + 1]])) & bits;
                 self.drawing = size(0x62, 0x1FF) * size(0x64, 0xFF) * DOT / TICK as u32 + 1;
             }
-            0x02 | 0x0E | 0x10..=0x1F | 0x30 | 0x32 | 0x36 | 0x38..=0x41 | 0x4C | 0x50..=0x57 => {}
+            0x02 | 0x06 | 0x08 | 0x0E | 0x10..=0x1F | 0x30 | 0x32 | 0x36 | 0x38..=0x41 | 0x4C | 0x50..=0x57 => {}
             _ => self.other[at] = value,
         }
     }
@@ -399,6 +502,7 @@ impl Sub {
             0x08..=0x0D => self.own_at(addr).map_or(0, |at| self.word[at]),
             0xFE => self.backup[(addr >> 1) as usize & (BACKUP - 1)],
             0xFF if addr & 0x8000 != 0 => self.register(addr & 0x1FF),
+            0xFF => self.sound_at(addr).map_or(0, |at| self.sound[at]),
             _ => 0,
         }
     }
@@ -423,6 +527,12 @@ impl Sub {
             }
             0xFE if addr & 1 != 0 => self.backup[(addr >> 1) as usize & (BACKUP - 1)] = value,
             0xFF if addr & 0x8000 != 0 => self.write_register(addr & 0x1FF, value, alone),
+            0xFF => match self.sound_at(addr) {
+                Some(at) => self.sound[at] = value,
+                // The chip's control, when it isn't choosing a voice.
+                None if addr >> 1 & 0x1F == 7 && value & 0x40 == 0 => self.sound_bank = value & 0xF,
+                None => {}
+            },
             _ => {}
         }
     }
@@ -435,10 +545,10 @@ impl Sub {
         w.bytes(&self.word);
         w.bytes(&self.backup);
         w.u32(self.drawing);
-        for flag in [self.running, self.held, self.reset_due, self.halves, self.own, self.second, self.swap, self.listening] {
+        for flag in [self.running, self.held, self.reset_due, self.halves, self.own, self.second, self.swap] {
             w.bool(flag);
         }
-        for byte in [self.protect, self.bank, self.priority, self.pending, self.mask, self.timer, self.timer_left, self.font_color, self.lights] {
+        for byte in [self.protect, self.bank, self.priority, self.pending, self.mask, self.timer, self.timer_left, self.font_color, self.lights, self.sound_bank] {
             w.u8(byte);
         }
         for word in [self.hint, self.stopwatch, self.font_bits, self.drive_count] {
@@ -447,9 +557,10 @@ impl Sub {
         w.bytes(&self.flags);
         w.bytes(&self.command);
         w.bytes(&self.status);
-        w.bytes(&self.drive_says);
-        w.bytes(&self.drive_told);
         w.bytes(&self.other);
+        w.bytes(&self.sound);
+        self.drive.save_state(w);
+        self.cdc.save_state(w);
     }
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -461,10 +572,10 @@ impl Sub {
         r.bytes_into(&mut self.word)?;
         r.bytes_into(&mut self.backup)?;
         self.drawing = r.u32()?.min(0x1FF * 0xFF * DOT);
-        for flag in [&mut self.running, &mut self.held, &mut self.reset_due, &mut self.halves, &mut self.own, &mut self.second, &mut self.swap, &mut self.listening] {
+        for flag in [&mut self.running, &mut self.held, &mut self.reset_due, &mut self.halves, &mut self.own, &mut self.second, &mut self.swap] {
             *flag = r.bool()?;
         }
-        for byte in [&mut self.protect, &mut self.bank, &mut self.priority, &mut self.pending, &mut self.mask, &mut self.timer, &mut self.timer_left, &mut self.font_color, &mut self.lights] {
+        for byte in [&mut self.protect, &mut self.bank, &mut self.priority, &mut self.pending, &mut self.mask, &mut self.timer, &mut self.timer_left, &mut self.font_color, &mut self.lights, &mut self.sound_bank] {
             *byte = r.u8()?;
         }
         for word in [&mut self.hint, &mut self.stopwatch, &mut self.font_bits, &mut self.drive_count] {
@@ -472,15 +583,17 @@ impl Sub {
         }
         self.bank &= 3;
         self.priority &= 3;
+        self.sound_bank &= 0xF;
         self.pending &= 0x7E;
         self.mask &= 0x7E;
         self.stopwatch &= 0xFFF;
         r.bytes_into(&mut self.flags)?;
         r.bytes_into(&mut self.command)?;
         r.bytes_into(&mut self.status)?;
-        r.bytes_into(&mut self.drive_says)?;
-        r.bytes_into(&mut self.drive_told)?;
         r.bytes_into(&mut self.other)?;
+        r.bytes_into(&mut self.sound)?;
+        self.drive.load_state(r)?;
+        self.cdc.load_state(r)?;
         self.blocked = false;
         Ok(())
     }
@@ -532,7 +645,123 @@ impl m68k::Bus for Sub {
 
 #[cfg(test)]
 mod tests {
+    use super::super::drive::tests::Made;
     use super::*;
+
+    /// A drive's frames worth of the gate array's counts.
+    fn frames(sub: &mut Sub, n: u32) {
+        for _ in 0..n * u32::from(DRIVE_EVERY) {
+            sub.tick();
+        }
+    }
+
+    /// Ten digits to the drive, the last of which sends them.
+    fn tell(sub: &mut Sub, digits: [u8; 8]) {
+        for (i, digit) in digits.into_iter().chain([0, 0]).enumerate() {
+            sub.write(0xFF_8042 + i as u32, digit, true);
+        }
+    }
+
+    /// With the disc of the drive's tests in, and the second sector of it
+    /// asked for with the disc controller writing what it decodes.
+    fn reading() -> Sub {
+        let mut sub = Sub::new();
+        sub.drive.insert(Some(Box::new(Made::new())));
+        sub.write(0xFF_8033, 1 << DISC, true);
+        for (register, value) in [(1, 0x62), (10, 0x84), (11, 0x40)] {
+            sub.write(0xFF_8005, register, true);
+            sub.write(0xFF_8007, value, true);
+        }
+        frames(&mut sub, 110);
+        tell(&mut sub, [3, 0, 0, 0, 0, 2, 0, 1]);
+        sub
+    }
+
+    #[test]
+    fn a_sector_goes_from_the_disc_into_the_shared_memory() {
+        let mut sub = reading();
+        sub.own = true;
+        // Each sector interrupts as it comes. The fourth is the one asked
+        // for: the drive starts three short of it.
+        let mut sectors = 0;
+        let mut head = [0; 4];
+        for _ in 0..200 {
+            frames(&mut sub, 1);
+            if sub.level() != DISC {
+                continue;
+            }
+            m68k::Bus::acknowledge(&mut sub, DISC);
+            sectors += 1;
+            sub.write(0xFF_8005, 4, true);
+            head = [(); 4].map(|_| sub.byte(0xFF_8007));
+            if head == [0x00, 0x02, 0x01, 0x01] {
+                break;
+            }
+        }
+        assert_eq!((sectors, head), (4, [0x00, 0x02, 0x01, 0x01]));
+        let at = [sub.byte(0xFF_8007), sub.byte(0xFF_8007)];
+        // The sector has been seen: until that is said, the end of the
+        // transfer couldn't interrupt.
+        sub.write(0xFF_8005, 15, true);
+        sub.byte(0xFF_8007);
+        // The header and twelve bytes of data, to 0x100 of the memory.
+        sub.write(0xFF_8004, cdc::TO_WORD, true);
+        sub.write(0xFF_800A, 0x00, false);
+        sub.write(0xFF_800B, 0x20, false);
+        sub.write(0xFF_8005, 2, true);
+        for value in [15, 0, at[0], at[1], 0, 0] {
+            sub.write(0xFF_8007, value, true);
+        }
+        assert_eq!(sub.byte(0xFF_8004), cdc::TO_WORD);
+        sub.tick();
+        assert_eq!(&sub.word[0x100..0x110], &[0x00, 0x02, 0x01, 0x01, 0, 0, 0, 1, b'S', b'E', b'G', b'A', 0, 0, 0, 0]);
+        assert_eq!((sub.byte(0xFF_8004), sub.level()), (0x80 | cdc::TO_WORD, DISC), "ended, with an interrupt");
+        assert_eq!([sub.byte(0xFF_800A), sub.byte(0xFF_800B)], [0x00, 0x22], "and the place has moved on");
+    }
+
+    #[test]
+    fn the_disc_controller_waits_for_memory_the_console_has() {
+        let mut sub = reading();
+        frames(&mut sub, 60);
+        sub.write(0xFF_8004, cdc::TO_WORD, true);
+        sub.write(0xFF_8005, 2, true);
+        for value in [15, 0, 0, 0, 0] {
+            sub.write(0xFF_8007, value, true);
+        }
+        sub.word[..16].fill(0xAA);
+        sub.tick();
+        assert_eq!((sub.word[0], sub.cdc.moving()), (0xAA, true));
+        sub.own = true;
+        sub.tick();
+        assert!(sub.word[..16] != [0xAA; 16] && !sub.cdc.moving());
+    }
+
+    #[test]
+    fn a_state_keeps_the_drive_and_what_it_was_playing() {
+        let mut sub = reading();
+        // 00:17:28, in the second track, which is sound.
+        tell(&mut sub, [3, 0, 0, 0, 1, 7, 2, 8]);
+        frames(&mut sub, 60);
+        assert!(!sub.drive.data());
+        let state = |sub: &Sub| {
+            let mut w = StateWriter::new();
+            sub.save_state(&mut w);
+            w.into_bytes()
+        };
+        let kept = state(&sub);
+        let mut other = Sub::new();
+        other.drive.insert(Some(Box::new(Made::new())));
+        other.load_state(&mut StateReader::new(&kept)).unwrap();
+        for sub in [&mut sub, &mut other] {
+            frames(sub, 20);
+        }
+        let (a, b) = (state(&sub), state(&other));
+        assert_eq!(a.iter().zip(&b).position(|(a, b)| a != b), None, "of {} and {}", a.len(), b.len());
+        let mut heard = [[0.0; 512]; 2];
+        sub.drive.mix(&mut heard[0], 1.0, 1.0);
+        other.drive.mix(&mut heard[1], 1.0, 1.0);
+        assert!(heard[0] == heard[1] && heard[0][0] != 0.0);
+    }
 
     #[test]
     fn the_halves_are_the_even_and_the_odd_words_of_the_whole() {

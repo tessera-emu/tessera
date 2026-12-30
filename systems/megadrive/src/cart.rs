@@ -276,6 +276,19 @@ impl Cart {
         self.runs && (self.svp.is_some() || Cd::hands_late(addr))
     }
 
+    /// A disc goes into the Sega CD's drive, or the one there comes out.
+    /// The one that was there is handed back.
+    pub fn insert_disc(&mut self, disc: Option<Box<dyn tessera_core::Disc>>) -> Option<Box<dyn tessera_core::Disc>> {
+        self.cd.as_mut().and_then(|cd| cd.insert(disc))
+    }
+
+    /// Add the disc's sound to these samples.
+    pub fn mix_disc(&mut self, out: &mut [f32]) {
+        if let Some(cd) = &mut self.cd {
+            cd.mix(out);
+        }
+    }
+
     /// The Sega CD's second processor, in a line for a developer.
     pub fn drive(&self) -> Option<String> {
         self.cd.as_ref().map(|cd| cd.describe())

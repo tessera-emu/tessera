@@ -1,9 +1,9 @@
 //! The Sega CD, in the console's expansion port: a second 68000 at
 //! 12.5 MHz with 512 KB of its own, 256 KB the two processors share, and
-//! the gate array between them. The drive, the graphics chip and the sound
-//! chip aren't here yet: the drive says there is no disc, and the graphics
-//! chip says it is done at once and draws nothing. The plan is in
-//! `docs/systems/segacd/plan.md`.
+//! the gate array between them, the drive and the disc controller. The
+//! graphics chip and the sound chip aren't here yet: the graphics chip
+//! draws nothing, and of the sound chip there is only its memory. The plan
+//! is in `docs/systems/segacd/plan.md`.
 //!
 //! The console leads. This side is run up to the console's clock whenever
 //! the console touches something both can see (the gate array, or shared
@@ -12,9 +12,11 @@
 //! this side's memory needs no catching up: it has it only while this
 //! processor is stopped.
 
+mod cdc;
+mod drive;
 mod sub;
 
-use tessera_core::{StateError, StateReader, StateWriter};
+use tessera_core::{Disc, StateError, StateReader, StateWriter};
 use tessera_cpu::m68k;
 
 use sub::Sub;
@@ -29,6 +31,14 @@ const LINE: u64 = 3420;
 const WINDOW: u32 = 0x2_0000;
 /// From here to 4 MB is the shared memory.
 const SHARED: u32 = 0x20_0000;
+/// The disc's samples in a second: 588 for each of the drive's frames,
+/// which the gate array counts off this side's clock.
+const DISC_RATE: f64 = CLOCK as f64 * 588.0 / (384.0 * 434.0);
+/// Master clocks to one of the console's samples of sound.
+const SAMPLE: f64 = 1008.0;
+/// How loud the disc is beside the console's own sound. Not measured:
+/// the mix is step 3's.
+const DISC_LEVEL: f32 = 0.5;
 
 #[derive(Clone)]
 pub struct Cd {
@@ -56,11 +66,27 @@ impl Cd {
         Cd { cpu: m68k::Cpu::default(), sub: Sub::new(), rate, now: 0, clock: 0, next: LINE, part: 0, target: 0, waiting: false }
     }
 
-    /// The power goes off and on. The memory on the battery stays.
+    /// The power goes off and on. The memory on the battery stays, and
+    /// the disc.
     pub fn power(&mut self) {
         let backup = std::mem::take(&mut self.sub.backup);
+        let disc = self.sub.drive.take();
         *self = Cd::new(self.rate);
         self.sub.backup = backup;
+        self.sub.drive.insert(disc);
+    }
+
+    /// A disc goes into the drive, or the one there comes out. The one
+    /// that was there is handed back.
+    pub fn insert(&mut self, disc: Option<Box<dyn Disc>>) -> Option<Box<dyn Disc>> {
+        self.catch_up();
+        self.sub.drive.insert(disc)
+    }
+
+    /// Add the disc's sound to the console's samples, pairs of left and
+    /// right.
+    pub fn mix(&mut self, out: &mut [f32]) {
+        self.sub.drive.mix(out, DISC_RATE * SAMPLE / self.rate as f64, DISC_LEVEL);
     }
 
     /// The console's clock has moved.
@@ -173,12 +199,20 @@ impl Cd {
     /// The registers at `0xA12000`.
     pub fn register(&mut self, addr: u32) -> u16 {
         self.catch_up();
-        let sub = &self.sub;
         let at = addr as usize & 0xFE;
+        if at == 0x08 {
+            // The disc controller's word, which reading takes.
+            let word = self.sub.cdc.waiting();
+            self.sub.cdc.taken(cdc::TO_CONSOLE);
+            self.sub.disc_interrupt();
+            return word;
+        }
+        let sub = &self.sub;
         let pair = |bytes: &[u8]| u16::from_be_bytes([bytes[at & 0xE], bytes[at & 0xE | 1]]);
         match at {
             0x00 => u16::from(sub.mask >> sub::CONSOLE & 1) << 15 | u16::from(sub.pending >> sub::CONSOLE & 1 != 0 || sub.answered > self.target) << 8 | u16::from(sub.held) << 1 | u16::from(sub.running),
             0x02 => u16::from(sub.protect) << 8 | u16::from(sub.bank) << 6 | u16::from(sub.halves) << 2 | u16::from(sub.given()) << 1 | u16::from(sub.returned()),
+            0x04 => u16::from(sub.cdc.flags()) << 8,
             0x06 => sub.hint,
             0x0C => sub.stopwatch,
             0x0E => u16::from_be_bytes(sub.flags),
@@ -228,6 +262,12 @@ impl Cd {
                 }
             }
             0x06 => self.sub.hint = self.sub.hint & !mask | value & mask,
+            // Writing over the disc controller's word takes it, as
+            // reading does.
+            0x08 => {
+                self.sub.cdc.taken(cdc::TO_CONSOLE);
+                self.sub.disc_interrupt();
+            }
             // One byte to write: it takes a byte on either half.
             0x0E => self.sub.flags[0] = if upper { high } else { low },
             0x10..=0x1E => {
@@ -257,11 +297,11 @@ impl Cd {
             (false, false) => "the console's",
             (false, true) => "its own",
         };
-        format!("second 68000: {:06X}{state}, shared memory {memory}, interrupts on {:02X}", self.cpu.pc, self.sub.mask)
+        format!("second 68000: {:06X}{state}, shared memory {memory}, interrupts on {:02X}, {}", self.cpu.pc, self.sub.mask, self.sub.drive.describe())
     }
 
     pub fn save_state(&self, w: &mut StateWriter) {
-        w.section(*b"MDCD", 1);
+        w.section(*b"MDCD", 2);
         self.cpu.save_state(w);
         self.sub.save_state(w);
         for word in [self.now, self.clock, self.next, self.part, self.target] {
@@ -272,7 +312,7 @@ impl Cd {
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let version = r.section(*b"MDCD")?;
-        if version != 1 {
+        if version != 2 {
             return Err(StateError::UnsupportedVersion { section: *b"MDCD", version });
         }
         self.cpu = m68k::Cpu::load_state(r)?;

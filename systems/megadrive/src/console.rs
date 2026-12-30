@@ -165,7 +165,7 @@ impl Genesis {
 
     /// A console with a Sega CD under it and no cartridge, switched on:
     /// it starts from `bios`, the drive's own, which is of one region as
-    /// the console must be. No disc can be put in yet.
+    /// the console must be. The drive is empty until a disc is put in.
     pub fn sega_cd(bios: &[u8], choice: Region) -> Result<Genesis, LoadError> {
         if bios.len() != SEGA_CD_BIOS_SIZE {
             return Err(LoadError::NotABios);
@@ -196,6 +196,14 @@ impl Genesis {
         console.plug(Controllers::Auto);
         console.cpu.reset(&mut console.bus);
         Ok(console)
+    }
+
+    /// A disc goes into the Sega CD's drive, or the one there comes out,
+    /// as if the lid had been opened and shut. The one that was there is
+    /// handed back. Without the drive, the disc comes straight back.
+    pub fn insert_disc(&mut self, disc: Option<Box<dyn tessera_core::Disc>>) -> Option<Box<dyn tessera_core::Disc>> {
+        let cart = &mut self.bus.wires.memory.cart;
+        if cart.has_cd() { cart.insert_disc(disc) } else { disc }
     }
 
     /// The console the game is being played on, once `Auto` is settled.
@@ -414,7 +422,9 @@ impl System for Genesis {
     fn drain_audio(&mut self, out: &mut Vec<f32>) {
         let wires = &mut self.bus.wires;
         wires.sound.run_to(wires.clock);
+        let from = out.len();
         wires.sound.drain(out);
+        wires.memory.cart.mix_disc(&mut out[from..]);
     }
 
     fn save_state(&self, w: &mut StateWriter) {
@@ -433,7 +443,8 @@ impl System for Genesis {
     }
 
     fn reset(&mut self) {
-        let cart = self.bus.wires.memory.cart.clone();
+        // Taken out and put back, not copied: a disc can't be in two.
+        let cart = std::mem::replace(&mut self.bus.wires.memory.cart, Cart::new(&[]));
         self.power(cart);
     }
 
