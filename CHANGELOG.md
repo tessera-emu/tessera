@@ -23,12 +23,24 @@ betas before 0.1.0 are on the
   one now and then that goes wrong.
 - **SG-1000:** games for Sega's first console play, with save states and
   rewind. No BIOS is needed.
+- **SG-1000:** programs for the SC-3000 (`.sc` files), the same console with
+  a keyboard. Type on your own, or on one on the screen.
+- **Master System and Game Gear:** games from every region play, with saves,
+  save states, rewind and cheats (Game Genie and Pro Action Replay). No BIOS
+  is needed.
+- **Master System:** the FM sound of Japan's console, the Light Phaser, the
+  paddle and the Sports Pad, and 3-D games without the flicker.
+- **Game Gear:** two of them side by side over a link cable, for the games
+  with a mode for it.
+- **Master System and Game Gear:** the console's boot ROM can run first, if
+  you have it.
 
 ### Changed
 
-- **Super Nintendo:** in a mouse game, your computer's mouse belongs to the
-  game until you pause, so there's one pointer and it can't leave the
-  window.
+- **Game Boy Advance:** games take about a fifth less of the processor on a
+  computer and a third less on Android, with the same picture.
+- **Android:** most games take between a tenth and a quarter less of the
+  processor, which helps slower devices the most.
 
 ## [0.4.0] - 2026-12-28
 

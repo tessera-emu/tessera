@@ -130,9 +130,28 @@ pub static SG_1000: GameSystem = GameSystem {
     folders: &["sg1000", "segasg1000"],
 };
 
+/// The console after it, in Japan first the Mark III.
+pub static MASTER_SYSTEM: GameSystem = GameSystem {
+    id: "mastersystem",
+    name: "Master System",
+    code: "SMS",
+    maker: "Sega",
+    kind: SystemKind::MasterSystem,
+    folders: &["mastersystem", "sms", "markiii", "mark3", "segamastersystem", "segamarkiii", "segamastersystemmarkiii"],
+};
+
+pub static GAME_GEAR: GameSystem = GameSystem {
+    id: "gamegear",
+    name: "Game Gear",
+    code: "GG",
+    maker: "Sega",
+    kind: SystemKind::GameGear,
+    folders: &["gamegear", "gg", "segagamegear"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 10] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SG_1000];
+pub static SYSTEMS: [&GameSystem; 12] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {

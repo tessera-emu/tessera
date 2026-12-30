@@ -34,7 +34,7 @@ const LINE: u32 = 1232;
 /// When sprites for the next line start, and `DISPCNT` is noted.
 const SPRITES_AT: u32 = 40;
 /// A color straight from video memory, not a place in the palette.
-const DIRECT: u32 = 0x8000_0000;
+const DIRECT: u16 = 0x8000;
 /// Layers, as the blend register numbers them.
 const OBJ: u8 = 4;
 const BACKDROP: u8 = 5;
@@ -148,7 +148,7 @@ struct Sprites {
 struct Merge {
     blank: bool,
     layers: [u8; 2],
-    second: u32,
+    second: u16,
     color: u16,
     force: bool,
     effects: bool,
@@ -202,7 +202,7 @@ pub struct Ppu {
     obj_mosaic_y: u8,
     /// Each background's dots for this line: a place in the palette, or a
     /// color with `DIRECT`; 0 is no dot.
-    bg_dots: Box<[[u32; 4]; WIDTH]>,
+    bg_dots: Box<[[u16; WIDTH]; 4]>,
     sprites: Sprites,
     /// The sprites' dots for this line, and for the next as it's drawn.
     obj_dots: Box<[ObjDot; WIDTH]>,
@@ -211,7 +211,7 @@ pub struct Ppu {
     /// Inside each window: across, down, and both for each dot.
     win_h: [bool; 2],
     win_v: [bool; 2],
-    win_dots: Box<[[bool; 2]; WIDTH]>,
+    win_dots: Box<[[bool; WIDTH]; 2]>,
     merge: Merge,
     /// When each kind of video memory was last read.
     read_at: [u64; 4],
@@ -220,6 +220,9 @@ pub struct Ppu {
     order: [u8; 4],
     order_len: usize,
     order_key: u32,
+    /// A background read from where there's no memory, and got what was
+    /// read last: whose read that was depends on their turns.
+    read_nothing: bool,
 }
 
 /// No read yet.
@@ -301,7 +304,7 @@ impl Ppu {
             bg_latch: 0,
             bg_mosaic_y: 0,
             obj_mosaic_y: 0,
-            bg_dots: Box::new([[0; 4]; WIDTH]),
+            bg_dots: Box::new([[0; WIDTH]; 4]),
             sprites: Sprites {
                 running: false,
                 cycle: 0,
@@ -321,12 +324,13 @@ impl Ppu {
             obj_held: NO_DOT,
             win_h: [false; 2],
             win_v: [false; 2],
-            win_dots: Box::new([[false; 2]; WIDTH]),
+            win_dots: Box::new([[false; WIDTH]; 2]),
             merge: Merge::default(),
             read_at: [NEVER; 4],
             order: [0; 4],
             order_len: 0,
             order_key: 0,
+            read_nothing: false,
         };
         ppu.frame.pixels.fill(255);
         ppu.begin_line(0, 0);
@@ -390,7 +394,7 @@ impl Ppu {
                 self.rotated[bg] = Rotated { x: self.current[bg][0], y: self.current[bg][1], outside: false, addr: 0 };
             }
             self.text = [Text::default(); 4];
-            self.bg_dots.fill([0; 4]);
+            self.bg_dots.fill([0; WIDTH]);
             self.merge.mosaic_x = [0; 2];
         }
     }
@@ -410,29 +414,12 @@ impl Ppu {
             if self.dispcnt & 0x1000 == 0 {
                 s.cycle = (s.cycle + (to - from)).min(s.limit);
             } else {
-                for c in from..to {
-                    let s = &mut self.sprites;
-                    if s.cycle >= s.limit {
-                        break;
-                    }
-                    if s.index >= 128 && !s.drawing {
-                        s.cycle = (s.cycle + (to - c)).min(s.limit);
-                        break;
-                    }
-                    s.cycle += 1;
-                    if s.cycle & 1 == 1 {
-                        let t = start + c as u64;
-                        self.draw_sprite(t);
-                        self.search(t);
-                    }
-                }
+                self.sprite_turns(from, to - from);
             }
         }
         let dots = from.div_ceil(4) as u16..to.min(1024).div_ceil(4) as u16;
         if self.dispcnt & 0x6000 != 0 {
-            for x in dots {
-                self.window(x);
-            }
+            self.windows(dots);
         } else {
             // With both windows off nobody looks at their dots: only
             // which side of its edges each ends up on matters.
@@ -451,7 +438,20 @@ impl Ppu {
             if first < to.min(1006) && !self.blanked() {
                 self.order_layers();
             }
-            for c in (first..to.min(1006)).step_by(2) {
+            let mut first = first;
+            let to = to.min(1006);
+            // All but the last whole dot at once: that one leaves behind
+            // what the next stretch goes on from.
+            let whole = (first - 46).div_ceil(4) as usize..(to.saturating_sub(45) / 4) as usize;
+            if whole.len() > 2 && self.dots_are_plain() {
+                if first & 2 == 0 {
+                    // The second half of the dot before.
+                    self.color(whole.start - 1, start + first as u64);
+                }
+                self.dots(whole.start..whole.end - 1);
+                first = 46 + 4 * (whole.end as u32 - 1);
+            }
+            for c in (first..to).step_by(2) {
                 let x = ((c - 46) >> 2) as usize;
                 if (c - 46) & 2 == 0 {
                     self.pick(x, start + c as u64);
@@ -523,6 +523,12 @@ impl Ppu {
                     _ => NONE,
                 };
             }
+            if !self.blanked() && self.backgrounds_apart(turns, mode, from, to) {
+                if to == LINE {
+                    self.line_ends(shown);
+                }
+                return;
+            }
             for c in from..to {
                 // Their cycles are counted from one.
                 let cycle = c + 1;
@@ -538,6 +544,148 @@ impl Ppu {
         if to == LINE {
             self.line_ends(shown);
         }
+    }
+
+    /// The same, one background after another, which is quicker. False,
+    /// with nothing done, if one of them got what another read.
+    fn backgrounds_apart(&mut self, turns: [u8; 4], mode: u16, from: u32, to: u32) -> bool {
+        const READ: usize = Memory::Backgrounds as usize;
+        let (text, latch, read_at) = (self.text, self.bg_latch, self.read_at[READ]);
+        // The last read of them all, and what it got.
+        let mut last = None;
+        let mut noted = |ppu: &mut Self| {
+            let read = std::mem::replace(&mut ppu.read_at[READ], NEVER);
+            if read != NEVER && last.is_none_or(|(t, _)| t < read) {
+                last = Some((read, ppu.bg_latch));
+            }
+        };
+        self.read_at[READ] = NEVER;
+        self.read_nothing = false;
+        for (bg, whose) in turns.into_iter().enumerate() {
+            if whose == bg as u8 {
+                self.text_turns(bg, from, to);
+                if self.read_nothing {
+                    (self.text, self.bg_latch, self.read_at[READ]) = (text, latch, read_at);
+                    return false;
+                }
+                noted(self);
+            }
+        }
+        for (turn, whose) in turns.into_iter().enumerate() {
+            match whose {
+                // A rotated background has two turns in a row, and what's
+                // done on the second needs the first.
+                4..6 if turn & 1 == 0 => {
+                    self.rotated_turns(whose as usize - 4, turn as u32, from, to);
+                    noted(self);
+                }
+                8 => {
+                    for cycle in ((from + 1) | 3..=to).step_by(4) {
+                        self.bitmap(mode, cycle, self.line_start + cycle as u64 - 1);
+                    }
+                    noted(self);
+                }
+                _ => {}
+            }
+        }
+        (self.read_at[READ], self.bg_latch) = last.unwrap_or((read_at, latch));
+        true
+    }
+
+    /// A tiled background's turns on cycles `from` to `to`, a whole tile at
+    /// a time where one starts and ends among them.
+    fn text_turns(&mut self, bg: usize, from: u32, to: u32) {
+        let cnt = self.bgcnt[bg];
+        let wide = cnt & 0x80 != 0;
+        let fetches = if wide { 4 } else { 2 };
+        let fine = (self.bghofs[bg] & 7) as u32;
+        let line = self.text_line(bg);
+        // Its turns are cycles 4k + bg.
+        let mut k = (from + 1).saturating_sub(bg as u32).div_ceil(4);
+        let end = (to + 4).saturating_sub(bg as u32) / 4;
+        while k < end && !self.read_nothing {
+            let s = self.text[bg];
+            let entry_cycle = 4 * (k + 7) + bg as u32;
+            let row = if s.flip { s.addr.wrapping_sub(fetches * 2 - 2) } else { s.addr };
+            if (k + fine) & 7 != 1
+                || k + 8 > end
+                || (s.fetches as u32, s.remaining) != (fetches, 0)
+                || entry_cycle >= 1004
+                || row > 0xFFF8
+            {
+                let cycle = 4 * k + bg as u32;
+                self.text(bg, cycle, self.line_start + cycle as u64 - 1);
+                k += 1;
+                continue;
+            }
+            let data: [u8; 8] = *self.vram[row as usize & !1..].first_chunk().unwrap();
+            let dots: [u16; 8] = if wide {
+                let data = u64::from_le_bytes(data);
+                let data = if s.flip { data.swap_bytes() } else { data };
+                data.to_le_bytes().map(u16::from)
+            } else {
+                let data = u64::from_le_bytes(data) as u32;
+                let data = if s.flip { (data & 0x0F0F_0F0F) << 4 | data >> 4 & 0x0F0F_0F0F } else { data };
+                let data = if s.flip { data.swap_bytes() } else { data };
+                let palette = (s.palette as u16) << 4;
+                std::array::from_fn(|i| match (data >> (4 * i)) as u16 & 15 {
+                    0 => 0,
+                    dot => dot | palette,
+                })
+            };
+            // The tile's first dot goes to `k - 9`, which can be off either
+            // side of the picture.
+            let out = &mut self.bg_dots[bg];
+            if let Some(out) = k.checked_sub(9).and_then(|x| out.get_mut(x as usize..x as usize + 8)) {
+                out.copy_from_slice(&dots);
+            } else {
+                for (x, dot) in (k as usize..).zip(dots) {
+                    if let Some(out) = x.checked_sub(9).and_then(|x| out.get_mut(x)) {
+                        *out = dot;
+                    }
+                }
+            }
+            let map = self.text_map(bg, k + 7 + fine, line);
+            let entry = self.bg_read(map, self.line_start + entry_cycle as u64 - 1);
+            self.text[bg] = self.text_tile(cnt, entry, line, 0);
+            k += 8;
+        }
+    }
+
+    /// The line of its map a tiled background shows.
+    fn text_line(&self, bg: usize) -> u32 {
+        let line = self.vcount as u32 + self.bgvofs[bg] as u32;
+        if self.bgcnt[bg] & 0x40 != 0 { line.wrapping_sub(self.bg_mosaic_y as u32) } else { line }
+    }
+
+    /// Where the map has the tile that starts after `step` dots.
+    fn text_map(&self, bg: usize, step: u32, line: u32) -> u32 {
+        let cnt = self.bgcnt[bg] as u32;
+        let grid_x = (self.bghofs[bg] as u32 >> 3) + (step >> 3) - 1;
+        let grid_y = line >> 3;
+        let (across, down) = (grid_x >> 5 & 1, grid_y >> 5 & 1);
+        let screen = match cnt >> 14 {
+            0 => 0,
+            1 => across,
+            2 => down,
+            _ => across + 2 * down,
+        };
+        ((cnt >> 8 & 31) + screen) * 0x800 + (grid_y & 31) * 64 + (grid_x & 31) * 2
+    }
+
+    /// A tile about to be read, from its entry in the map.
+    fn text_tile(&self, cnt: u16, entry: u16, line: u32, data: u16) -> Text {
+        let wide = cnt & 0x80 != 0;
+        let flip = entry & 0x400 != 0;
+        let row = if entry & 0x800 != 0 { 7 - (line & 7) } else { line & 7 };
+        let tiles = (cnt as u32 >> 2 & 3) * 0x4000;
+        let tile = entry as u32 & 0x3FF;
+        let addr = if wide {
+            tiles + tile * 64 + row * 8 + if flip { 6 } else { 0 }
+        } else {
+            tiles + tile * 32 + row * 4 + if flip { 2 } else { 0 }
+        };
+        Text { fetches: if wide { 4 } else { 2 }, addr, data, remaining: 0, palette: (entry >> 12) as u8, flip }
     }
 
     /// The last cycle of a line: the mosaic's count of lines moves on, and
@@ -573,6 +721,8 @@ impl Ppu {
         if at < end {
             self.bg_latch = u16::from_le_bytes([self.vram[at], self.vram[at + 1]]);
             self.read_at[Memory::Backgrounds as usize] = t;
+        } else {
+            self.read_nothing = true;
         }
         self.bg_latch
     }
@@ -615,39 +765,16 @@ impl Ppu {
             if dot != 0 { dot | (s.palette as u16) << 4 } else { 0 }
         };
         if let Some(x) = k.checked_sub(9).filter(|&x| (x as usize) < WIDTH) {
-            self.bg_dots[x as usize][bg] = dot as u32;
+            self.bg_dots[bg][x as usize] = dot;
         }
         let step = k + (self.bghofs[bg] & 7) as u32;
         if step & 7 == 0 && step >= 8 && cycle < 1007 {
-            let grid_x = (self.bghofs[bg] as u32 >> 3) + (step >> 3) - 1;
-            let mut line = self.vcount as u32 + self.bgvofs[bg] as u32;
-            if cnt & 0x40 != 0 {
-                line = line.wrapping_sub(self.bg_mosaic_y as u32);
-            }
-            let grid_y = line >> 3;
-            let (across, down) = (grid_x >> 5 & 1, grid_y >> 5 & 1);
-            let screen = match cnt >> 14 {
-                0 => 0,
-                1 => across,
-                2 => down,
-                _ => across + 2 * down,
-            };
-            let map = ((cnt as u32 >> 8 & 31) + screen) * 0x800 + (grid_y & 31) * 64 + (grid_x & 31) * 2;
-            let entry = self.bg_read(map, t) as u32;
+            let line = self.text_line(bg);
+            let entry = self.bg_read(self.text_map(bg, step, line), t);
             // Too late in the line, the entry is read and nothing drawn
             // from it.
             if cycle < 1004 {
-                let row = if entry & 0x800 != 0 { 7 - (line & 7) } else { line & 7 };
-                let tiles = (cnt as u32 >> 2 & 3) * 0x4000;
-                s.flip = entry & 0x400 != 0;
-                s.palette = (entry >> 12) as u8;
-                s.addr = if wide {
-                    tiles + (entry & 0x3FF) * 64 + row * 8 + if s.flip { 6 } else { 0 }
-                } else {
-                    tiles + (entry & 0x3FF) * 32 + row * 4 + if s.flip { 2 } else { 0 }
-                };
-                s.fetches = if wide { 4 } else { 2 };
-                s.remaining = 0;
+                s = self.text_tile(cnt, entry, line, s.data);
             }
         }
         self.text[bg] = s;
@@ -684,10 +811,57 @@ impl Ppu {
             let dot = if s.outside { 0 } else { self.bg_read8(s.addr, t) };
             let x = ((cycle - 32) >> 2) as usize;
             if x < WIDTH {
-                self.bg_dots[x][2 + id] = dot as u32;
+                self.bg_dots[2 + id][x] = dot as u16;
             }
         }
         self.rotated[id] = s;
+    }
+
+    /// A rotated background's turns on cycles `from` to `to`, two in a row
+    /// of every four, from `turn`.
+    fn rotated_turns(&mut self, id: usize, turn: u32, from: u32, to: u32) {
+        let cnt = self.bgcnt[2 + id] as u32;
+        let size = cnt >> 14;
+        let dots = 128i32 << size;
+        let repeats = cnt & 0x2000 != 0;
+        let map = (cnt >> 8 & 31) * 0x800;
+        let tiles = (cnt >> 2 & 3) * 0x4000;
+        let [pa, _, pc, _] = self.affine[id].map(i32::from);
+        let mut cycle = from + 1;
+        while cycle <= to {
+            if cycle & 2 != turn {
+                cycle += 1;
+                continue;
+            }
+            // One of the two on its own, or off the picture.
+            if cycle & 1 != 0 || cycle == to || !(32..32 + 4 * WIDTH as u32).contains(&cycle) {
+                self.rotated(id, cycle, self.line_start + cycle as u64 - 1);
+                cycle += 1;
+                continue;
+            }
+            let first = ((cycle - 32) / 4) as usize;
+            let count = (((to - 1 - cycle) / 4 + 1) as usize).min(WIDTH - first);
+            let mut s = self.rotated[id];
+            let read = |addr: u32| u16::from_le_bytes([self.vram[(addr & 0xFFFE) as usize], self.vram[(addr & 0xFFFE) as usize + 1]]);
+            for out in &mut self.bg_dots[2 + id][first..first + count] {
+                let (mut x, mut y) = (s.x >> 8, s.y >> 8);
+                s.x += pa;
+                s.y += pc;
+                s.outside = !repeats && (x | y) & -dots != 0;
+                if repeats {
+                    x &= dots - 1;
+                    y &= dots - 1;
+                }
+                let (x, y) = (x as u32, y as u32);
+                let at = map.wrapping_add((y >> 3) << (4 + size)).wrapping_add(x >> 3) & 0xFFFF;
+                s.addr = tiles + self.vram[at as usize] as u32 * 64 + (y & 7) * 8 + (x & 7);
+                *out = if s.outside { 0 } else { self.vram[(s.addr & 0xFFFF) as usize] as u16 };
+                self.bg_latch = read(if s.outside { at } else { s.addr });
+            }
+            self.rotated[id] = s;
+            cycle += 4 * count as u32;
+            self.read_at[Memory::Backgrounds as usize] = self.line_start + cycle as u64 - if s.outside { 5 } else { 4 };
+        }
     }
 
     /// The bitmap modes: a dot every four cycles, through background 2's
@@ -706,13 +880,13 @@ impl Ppu {
         let inside = (0..width).contains(&x) && (0..height).contains(&y);
         let at = (y.wrapping_mul(width).wrapping_add(x)) as u32;
         let dot = match mode {
-            3 => DIRECT | self.bg_read(at.wrapping_mul(2), t) as u32 & 0x7FFF,
-            4 => self.bg_read8(page.wrapping_add(at), t) as u32,
-            _ => DIRECT | self.bg_read(page.wrapping_add(at.wrapping_mul(2)), t) as u32 & 0x7FFF,
+            3 => DIRECT | self.bg_read(at.wrapping_mul(2), t),
+            4 => self.bg_read8(page.wrapping_add(at), t) as u16,
+            _ => DIRECT | self.bg_read(page.wrapping_add(at.wrapping_mul(2)), t),
         };
         let out = ((cycle - 32) >> 2) as usize;
         if out < WIDTH {
-            self.bg_dots[out][2] = if inside { dot } else { 0 };
+            self.bg_dots[2][out] = if inside { dot } else { 0 };
         }
     }
 
@@ -721,6 +895,105 @@ impl Ppu {
     fn oam16(&mut self, at: usize, t: u64) -> u16 {
         self.read_at[Memory::Oam as usize] = t;
         u16::from_le_bytes([self.oam[at & 0x3FF], self.oam[(at + 1) & 0x3FF]])
+    }
+
+    /// The next line's sprites over `cycles` cycles from cycle `from` of
+    /// this one: a turn every other cycle, to draw and to search.
+    fn sprite_turns(&mut self, from: u32, cycles: u32) {
+        let s = &mut self.sprites;
+        let cycles = cycles.min(s.limit.saturating_sub(s.cycle));
+        // Its turns are its odd cycles, counted from one.
+        let first = s.cycle & 1;
+        s.cycle += cycles;
+        let mut turns = cycles.saturating_sub(first).div_ceil(2);
+        let mut t = self.line_start + (from + first) as u64;
+        while turns > 0 {
+            let s = &mut self.sprites;
+            let searching = s.index < 128;
+            if !searching && !s.drawing {
+                break;
+            }
+            // While the search waits, or is over, there's only drawing.
+            let quiet = if !searching {
+                turns
+            } else if s.delay {
+                0
+            } else {
+                turns.min(s.wait.max(0) as u32)
+            };
+            let taken = if quiet == 0 {
+                if searching && !s.drawing && s.step == 0 && s.wait == 0 && self.pass_over(&mut turns, &mut t) {
+                    continue;
+                }
+                self.draw_sprite(t);
+                self.search(t);
+                1
+            } else {
+                let taken = if s.drawing { self.draw_sprite_turns(quiet, t) } else { quiet };
+                if searching {
+                    self.sprites.wait -= taken as i32;
+                }
+                taken
+            };
+            turns -= taken;
+            t += 2 * taken as u64;
+        }
+    }
+
+    /// The search goes past the sprites that aren't on the line, one a
+    /// turn. False if the first one is.
+    fn pass_over(&mut self, turns: &mut u32, t: &mut u64) -> bool {
+        let s = &mut self.sprites;
+        let mut passed = 0;
+        for sprite in self.oam.as_chunks::<8>().0[s.index as usize..].iter().take(*turns as usize) {
+            let [y, shape, _, size] = [sprite[0], sprite[1], sprite[2], sprite[3]];
+            let (rotated, double) = (shape & 1 != 0, shape & 2 != 0);
+            let height = OBJ_SIZES[(shape >> 6) as usize][(size >> 6) as usize].1 << (rotated && double) as i32;
+            let y = if y as usize >= HEIGHT { y as i32 - 256 } else { y as i32 };
+            let there = (rotated || !double) && shape >> 2 & 3 != 3 && (0..height).contains(&(s.line as i32 - y));
+            if there {
+                break;
+            }
+            passed += 1;
+        }
+        if passed == 0 {
+            return false;
+        }
+        s.index += passed as u8;
+        s.delay = false;
+        *turns -= passed;
+        *t += 2 * passed as u64;
+        self.read_at[Memory::Oam as usize] = *t - 2;
+        true
+    }
+
+    /// Up to `turns` turns of the sprite being drawn, with no search beside
+    /// it. Returns how many it took.
+    fn draw_sprite_turns(&mut self, turns: u32, t: u64) -> u32 {
+        let mut d = self.sprites.now;
+        if d.rotated || d.left <= 0 || self.dispcnt & 7 >= 3 {
+            for n in 0..turns {
+                self.draw_sprite(t + 2 * n as u64);
+                if !self.sprites.drawing {
+                    return n + 1;
+                }
+            }
+            return turns;
+        }
+        let taken = turns.min((d.left as u32).div_ceil(2));
+        for i in 0..2 * taken as i32 {
+            let x = d.tx + i;
+            let x = if d.hflip { d.width - 1 - x } else { x };
+            let color = self.sprite_dot(&d, x, d.ty, t);
+            self.plot(&d, d.x + i, color);
+        }
+        self.read_at[Memory::Sprites as usize] = t + 2 * (taken as u64 - 1);
+        d.tx += 2 * taken as i32;
+        d.x += 2 * taken as i32;
+        d.left -= 2 * taken as i32;
+        self.sprites.drawing = d.left > 0;
+        self.sprites.now = d;
+        taken
     }
 
     fn search(&mut self, t: u64) {
@@ -928,26 +1201,31 @@ impl Ppu {
 
     // ---- Windows ----
 
-    /// Dot `x` passes: each window's edges are met, left then right.
-    fn window(&mut self, x: u16) {
+    /// Dots pass: each window's edges are met, left then right.
+    fn windows(&mut self, dots: std::ops::Range<u16>) {
         for i in 0..2 {
-            if x == self.winh[i] >> 8 {
-                self.win_h[i] = true;
-            }
-            if x == self.winh[i] & 0xFF {
-                self.win_h[i] = false;
-            }
-            if (x as usize) < WIDTH {
-                self.win_dots[x as usize][i] = self.win_h[i] && self.win_v[i];
+            let edges = [self.winh[i] >> 8, self.winh[i] & 0xFF];
+            let mut x = dots.start;
+            while x < dots.end {
+                if x == edges[0] {
+                    self.win_h[i] = true;
+                }
+                if x == edges[1] {
+                    self.win_h[i] = false;
+                }
+                let next = edges.into_iter().filter(|&e| e > x).min().unwrap_or(dots.end).min(dots.end);
+                let (from, to) = ((x as usize).min(WIDTH), (next as usize).min(WIDTH));
+                self.win_dots[i][from..to].fill(self.win_h[i] && self.win_v[i]);
+                x = next;
             }
         }
     }
 
     // ---- Putting a dot together ----
 
-    fn palette_color(&mut self, color: u32, t: u64) -> u16 {
+    fn palette_color(&mut self, color: u16, t: u64) -> u16 {
         if color & DIRECT != 0 {
-            return color as u16;
+            return color & 0x7FFF;
         }
         self.read_at[Memory::Palette as usize] = t;
         let at = (color as usize & 0x1FF) * 2;
@@ -997,9 +1275,9 @@ impl Ppu {
         let obj_win = self.dispcnt & 0x8000 != 0 && sprites_on;
         let allowed = if !(win0 || win1 || obj_win) {
             0x3F
-        } else if win0 && self.win_dots[x][0] {
+        } else if win0 && self.win_dots[0][x] {
             self.winin & 0x3F
-        } else if win1 && self.win_dots[x][1] {
+        } else if win1 && self.win_dots[1][x] {
             self.winin >> 8
         } else if obj_win && here.window {
             self.winout >> 8
@@ -1008,7 +1286,7 @@ impl Ppu {
         };
         m.effects = allowed & 0x20 != 0;
         let mut layers = [BACKDROP; 2];
-        let mut colors = [0u32; 2];
+        let mut colors = [0u16; 2];
         let mut priorities = [4u8; 2];
         let mut found = 0;
         for &bg in &self.order[..self.order_len] {
@@ -1017,7 +1295,7 @@ impl Ppu {
                 continue;
             }
             let from = if cnt & 0x40 != 0 { x - (m.mosaic_x[0] as usize).min(x) } else { x };
-            let dot = self.bg_dots[from][bg as usize];
+            let dot = self.bg_dots[bg as usize][from];
             if dot != 0 {
                 (layers[found], colors[found], priorities[found]) = (bg, dot, (cnt & 3) as u8);
                 found += 1;
@@ -1035,7 +1313,7 @@ impl Ppu {
         let obj = self.obj_held;
         m.force = false;
         if obj.color != 0 && sprites_on && allowed & 0x10 != 0 {
-            let color = 0x100 | obj.color as u32;
+            let color = 0x100 | obj.color as u16;
             if obj.priority <= priorities[0] {
                 (layers[1], colors[1]) = (layers[0], colors[0]);
                 (layers[0], colors[0]) = (OBJ, color);
@@ -1048,6 +1326,99 @@ impl Ppu {
         m.second = colors[1];
         m.color = self.palette_color(colors[0], t);
         self.merge = m;
+    }
+
+    /// Whether dots can be put together one after another by
+    /// [`Self::dots`]: nothing is held from one to the next.
+    fn dots_are_plain(&self) -> bool {
+        !self.blanked() && self.mosaic & 0x0F0F == 0 && self.merge.mosaic_x == [0; 2] && self.greenswap & 1 == 0
+    }
+
+    /// Whole dots, as [`Self::pick`] and [`Self::color`] put them together.
+    fn dots(&mut self, xs: std::ops::Range<usize>) {
+        let shown = self.shown();
+        let sprites_on = shown & 0x1000 != 0;
+        let (win0, win1) = (self.dispcnt & 0x2000 != 0, self.dispcnt & 0x4000 != 0);
+        let obj_win = self.dispcnt & 0x8000 != 0 && sprites_on;
+        let windows = win0 || win1 || obj_win;
+        let (firsts, seconds) = (self.bldcnt, self.bldcnt >> 8);
+        let effect = self.bldcnt >> 6 & 3;
+        let (eva, evb) = ((self.bldalpha as u32 & 31).min(16), (self.bldalpha as u32 >> 8 & 31).min(16));
+        let evy = (self.bldy as u32 & 31).min(16);
+        // The backgrounds front to back, then what's behind them all.
+        let order = &self.order[..self.order_len];
+        let none = (BACKDROP, 0u16, 4u8);
+        let behind = |allowed: u16, x: usize, after: usize| {
+            for (n, &bg) in order.iter().enumerate().skip(after) {
+                let dot = self.bg_dots[bg as usize][x];
+                if dot != 0 && allowed & 1 << bg != 0 {
+                    return (n + 1, (bg, dot, (self.bgcnt[bg as usize] & 3) as u8));
+                }
+            }
+            (order.len(), none)
+        };
+        // When the palette was last read: with a dot's front color, or two
+        // cycles later with the one behind.
+        let mut read = None;
+        let palette = |color: u16, at: u64, read: &mut Option<u64>| {
+            if color & DIRECT != 0 {
+                return color & !DIRECT;
+            }
+            *read = Some(at);
+            let at = (color as usize & 0x1FF) * 2;
+            u16::from_le_bytes([self.palette[at], self.palette[at + 1]]) & 0x7FFF
+        };
+        let line = &mut self.frame.pixels.as_chunks_mut::<4>().0[self.vcount as usize * WIDTH..][..WIDTH];
+        for x in xs {
+            let here = if sprites_on { self.obj_dots[x] } else { NO_DOT };
+            let allowed = if !windows {
+                0x3F
+            } else if win0 && self.win_dots[0][x] {
+                self.winin & 0x3F
+            } else if win1 && self.win_dots[1][x] {
+                self.winin >> 8
+            } else if obj_win && here.window {
+                self.winout >> 8
+            } else {
+                self.winout & 0x3F
+            };
+            let obj = (OBJ, 0x100 | here.color as u16, here.priority);
+            let obj_there = here.color != 0 && allowed & 0x10 != 0;
+            let (after, back) = behind(allowed, x, 0);
+            let obj_first = obj_there && obj.2 <= back.2;
+            let front = if obj_first { obj } else { back };
+            // What's behind that is only looked for when it's needed.
+            let second = || {
+                if obj_first {
+                    return back;
+                }
+                let next = behind(allowed, x, after).1;
+                if obj_there && obj.2 <= next.2 { obj } else { next }
+            };
+            let t = 46 + 4 * x as u64;
+            let mut color = palette(front.1, t, &mut read);
+            let first = allowed & 0x20 != 0 && firsts >> front.0 & 1 != 0;
+            let forced = obj_first && here.alpha;
+            let mut mixed = false;
+            if forced || (first && effect == 1) {
+                let under = second();
+                if seconds >> under.0 & 1 != 0 {
+                    color = blend(color, palette(under.1, t + 2, &mut read), eva, evb);
+                    mixed = true;
+                }
+            }
+            if first && !mixed {
+                match effect {
+                    2 => color = brighten(color, evy),
+                    3 => color = darken(color, evy),
+                    _ => {}
+                }
+            }
+            line[x] = rgba(color);
+        }
+        if let Some(read) = read {
+            self.read_at[Memory::Palette as usize] = self.line_start + read;
+        }
     }
 
     /// Two cycles on: the blend, and the dot goes to the screen.
@@ -1089,6 +1460,15 @@ impl Ppu {
 }
 
 // ---- Save states ----
+
+/// A dot as states have it: 32 bits, with [`DIRECT`] the top one.
+fn widen(dot: u16) -> u32 {
+    (dot & !DIRECT) as u32 | ((dot & DIRECT) as u32) << 16
+}
+
+fn narrow(dot: u32) -> u16 {
+    dot as u16 & !DIRECT | (dot >> 16) as u16 & DIRECT
+}
 
 impl ObjDot {
     fn save(&self, w: &mut StateWriter) {
@@ -1195,8 +1575,10 @@ impl Ppu {
         w.u16(self.bg_latch);
         w.u8(self.bg_mosaic_y);
         w.u8(self.obj_mosaic_y);
-        for v in self.bg_dots.as_flattened() {
-            w.u32(*v);
+        for x in 0..WIDTH {
+            for dots in &self.bg_dots[..] {
+                w.u32(widen(dots[x]));
+            }
         }
         let s = &self.sprites;
         for v in [s.running, s.delay, s.drawing] {
@@ -1214,7 +1596,7 @@ impl Ppu {
         for dot in self.obj_dots.iter().chain(self.obj_next.iter()).chain([&self.obj_held]) {
             dot.save(w);
         }
-        for v in self.win_h.into_iter().chain(self.win_v).chain(self.win_dots.as_flattened().iter().copied()) {
+        for v in self.win_h.into_iter().chain(self.win_v).chain((0..WIDTH).flat_map(|x| [self.win_dots[0][x], self.win_dots[1][x]])) {
             w.bool(v);
         }
         let m = &self.merge;
@@ -1224,7 +1606,7 @@ impl Ppu {
         for v in m.layers.into_iter().chain(m.mosaic_x) {
             w.u8(v);
         }
-        w.u32(m.second);
+        w.u32(widen(m.second));
         w.u16(m.color);
         for v in self.read_at {
             w.u64(v);
@@ -1285,8 +1667,10 @@ impl Ppu {
         self.bg_latch = r.u16()?;
         self.bg_mosaic_y = r.u8()?;
         self.obj_mosaic_y = r.u8()?;
-        for v in self.bg_dots.as_flattened_mut() {
-            *v = r.u32()?;
+        for x in 0..WIDTH {
+            for dots in &mut self.bg_dots[..] {
+                dots[x] = narrow(r.u32()?);
+            }
         }
         let s = &mut self.sprites;
         for v in [&mut s.running, &mut s.delay, &mut s.drawing] {
@@ -1316,7 +1700,7 @@ impl Ppu {
             *v = r.u8()?;
         }
         m.layers = m.layers.map(|l| l.min(BACKDROP));
-        m.second = r.u32()?;
+        m.second = narrow(r.u32()?);
         m.color = r.u16()?;
         for v in &mut self.read_at {
             *v = r.u64()?;
@@ -1454,5 +1838,71 @@ mod tests {
         assert_eq!(dot(&ppu, 99, 10), [0, 255, 0]);
         assert_eq!(dot(&ppu, 100, 10), [0, 0, 0]);
         assert_eq!(dot(&ppu, 101, 10), [0, 255, 0]);
+    }
+
+    /// However the machine's syncs cut up a line, it's drawn the same:
+    /// a cycle at a time, nothing is done several dots at once.
+    #[test]
+    fn a_line_is_the_same_in_one_go_and_cycle_by_cycle() {
+        let mut seed = 0x2545_F491u32;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed >> 8
+        };
+        for scene in 0..150 {
+            let mut ppus = [Ppu::new(), Ppu::new()];
+            let mut bytes = vec![0u8; 0x18000 + 0x400 + 0x400];
+            // Some of it empty, as in a game.
+            for b in &mut bytes {
+                *b = if random() % 3 == 0 { 0 } else { random() as u8 };
+            }
+            let mut change = |ppus: &mut [Ppu; 2]| {
+                let v: [u16; 32] = std::array::from_fn(|_| random() as u16);
+                let rare = |n: usize, bits: u16| if v[n] % 4 == 0 { v[n + 1] & bits } else { 0 };
+                for ppu in ppus {
+                    // Modes 0 to 5, everything on more often than not.
+                    ppu.dispcnt = v[0] % 6 | (v[1] | v[2]) & 0x1F70 | rare(3, 0xE000) | rare(5, 0x80) & rare(6, 0x80);
+                    ppu.bgcnt = [v[8], v[9], v[10], v[11]].map(|c| if scene % 2 == 0 { c & !0x40 } else { c });
+                    ppu.bghofs = [v[12], v[13], v[14], v[15]].map(|o| o & 0x1FF);
+                    ppu.bgvofs = [v[16], v[17], v[18], v[19]].map(|o| o & 0x1FF);
+                    ppu.affine = [[v[20] as i16 >> 6, v[21] as i16 >> 6, v[22] as i16 >> 6, v[23] as i16 >> 6]; 2];
+                    (ppu.winh, ppu.winv) = ([v[24], v[25]], [v[26] & 0xFF, v[27]]);
+                    (ppu.winin, ppu.winout) = (v[28] & 0x3F3F, v[29] & 0x3F3F);
+                    ppu.mosaic = if scene % 2 == 0 { 0 } else { v[30] };
+                    (ppu.bldcnt, ppu.bldalpha, ppu.bldy) = (v[31] & 0x3FFF, v[7], v[4] & 31);
+                    ppu.greenswap = (scene % 16 == 0) as u16;
+                }
+            };
+            for ppu in &mut ppus {
+                ppu.vram.copy_from_slice(&bytes[..0x18000]);
+                ppu.palette.copy_from_slice(&bytes[0x18000..0x18400]);
+                ppu.oam.copy_from_slice(&bytes[0x18400..]);
+            }
+            change(&mut ppus);
+            for line in 0..12u64 {
+                let start = line * LINE as u64;
+                for ppu in &mut ppus {
+                    ppu.begin_line(start, line as u16);
+                }
+                let cut = start + 1 + (bytes[line as usize * 7] as u64 * 5) % (LINE as u64 - 1);
+                for until in [cut, start + LINE as u64] {
+                    ppus[0].sync(until);
+                    for now in start + 1..=until {
+                        ppus[1].sync(now);
+                    }
+                    let [quick, slow] = [&ppus[0], &ppus[1]].map(|ppu| {
+                        let mut w = StateWriter::new();
+                        ppu.save(&mut w);
+                        w.into_bytes()
+                    });
+                    assert!(quick == slow, "scene {scene}, line {line}, by cycle {}", until - start);
+                    if line % 3 == 1 {
+                        change(&mut ppus);
+                    }
+                }
+            }
+        }
     }
 }

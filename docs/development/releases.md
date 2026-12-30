@@ -203,7 +203,7 @@ KDE and the rest, on X11 and Wayland:
   | Linux x86_64 | `ubuntu-22.04` | AppImage + zsync, tar.gz, .deb, .rpm, Arch package |
   | Linux aarch64 | `ubuntu-22.04-arm` | AppImage + zsync, tar.gz, .deb, .rpm, Arch package |
   | Try Linux | containers | nothing: installs, starts and removes each package |
-  | Android | `windows-latest` (the build script drives the SDK's Windows tools) | APK |
+  | Android | `windows-latest` (the build script drives the SDK's Windows tools), with the Rust its [recorded profile](performance.md#the-recorded-profile-android) fits | APK |
 
 - **Publish** (one job, the only one allowed to write): download every
   file, write `SHA256SUMS`, add GitHub build attestations (provenance

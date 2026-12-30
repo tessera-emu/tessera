@@ -1,7 +1,11 @@
-//! VRC7's sound: a cut-down Yamaha YM2413 (OPLL), six voices of one sine
-//! wave bending another. The envelopes and rounding follow emu2413 (MIT,
-//! Mitsutaka Okazaki), and the fifteen built-in instruments are the ones
-//! Nuke.YKT read from the chip.
+//! Yamaha's YM2413 (OPLL): nine voices of one sine wave bending another,
+//! the last three of which can be five drums instead. It's the Master
+//! System's FM unit; Konami's VRC7, on NES cartridges, is the same with
+//! six voices, no drums and instruments of its own ([`Kind`]).
+//!
+//! The envelopes, the drums and the rounding follow emu2413 (MIT,
+//! Mitsutaka Okazaki), and the fifteen built-in instruments of each are
+//! the ones Nuke.YKT and others read from the chips.
 //!
 //! emu2413 is copyright (c) 2001-2019 Mitsutaka Okazaki, under the MIT
 //! license: "Permission is hereby granted, free of charge, to any person
@@ -16,15 +20,42 @@
 
 use std::sync::OnceLock;
 
-use tessera_core::StateError;
+use tessera_core::{StateError, StateReader, StateWriter};
 
-use super::chip::Io;
+/// Which of the family it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Ym2413,
+    Vrc7,
+}
 
-/// CPU cycles a sample takes: the chip's own crystal runs at twice the
-/// CPU's clock, and it needs 72 of its cycles.
+/// The YM2413's instruments, then what its drums are made with: the bass
+/// drum, the hi-hat and the snare, the tom and the cymbal.
+const YM2413: [[u8; 8]; 18] = [
+    [0x71, 0x61, 0x1E, 0x17, 0xD0, 0x78, 0x00, 0x17],
+    [0x13, 0x41, 0x1A, 0x0D, 0xD8, 0xF7, 0x23, 0x13],
+    [0x13, 0x01, 0x99, 0x00, 0xF2, 0xC4, 0x21, 0x23],
+    [0x11, 0x61, 0x0E, 0x07, 0x8D, 0x64, 0x70, 0x27],
+    [0x32, 0x21, 0x1E, 0x06, 0xE1, 0x76, 0x01, 0x28],
+    [0x31, 0x22, 0x16, 0x05, 0xE0, 0x71, 0x00, 0x18],
+    [0x21, 0x61, 0x1D, 0x07, 0x82, 0x81, 0x11, 0x07],
+    [0x33, 0x21, 0x2D, 0x13, 0xB0, 0x70, 0x00, 0x07],
+    [0x61, 0x61, 0x1B, 0x06, 0x64, 0x65, 0x10, 0x17],
+    [0x41, 0x61, 0x0B, 0x18, 0x85, 0xF0, 0x81, 0x07],
+    [0x33, 0x01, 0x83, 0x11, 0xEA, 0xEF, 0x10, 0x04],
+    [0x17, 0xC1, 0x24, 0x07, 0xF8, 0xF8, 0x22, 0x12],
+    [0x61, 0x50, 0x0C, 0x05, 0xD2, 0xF5, 0x40, 0x42],
+    [0x01, 0x01, 0x55, 0x03, 0xE9, 0x90, 0x03, 0x02],
+    [0x41, 0x41, 0x89, 0x03, 0xF1, 0xE4, 0xC0, 0x13],
+    [0x01, 0x01, 0x18, 0x0F, 0xDF, 0xF8, 0x6A, 0x6D],
+    [0x01, 0x01, 0x00, 0x00, 0xC8, 0xD8, 0xA7, 0x68],
+    [0x05, 0x01, 0x00, 0x00, 0xF8, 0xAA, 0x59, 0x55],
+];
+/// The VRC7's processor's cycles in a sample: the chip's own crystal runs
+/// at twice that clock, and it needs 72 of its cycles.
 const CYCLES: u8 = 36;
 
-const INSTRUMENTS: [[u8; 8]; 15] = [
+const VRC7: [[u8; 8]; 15] = [
     [0x03, 0x21, 0x05, 0x06, 0xE8, 0x81, 0x42, 0x27],
     [0x13, 0x41, 0x14, 0x0D, 0xD8, 0xF6, 0x23, 0x12],
     [0x11, 0x11, 0x08, 0x08, 0xFA, 0xB2, 0x20, 0x12],
@@ -166,6 +197,8 @@ struct Voice {
     sustain: bool,
     instrument: u8,
     volume: u8,
+    /// The keys of its two drums, while the drums are on.
+    held: [bool; 2],
     ops: [Operator; 2],
 }
 
@@ -182,10 +215,10 @@ impl Voice {
     }
 
     /// The rate now, as its upper and lower parts; `None` if it stands
-    /// still.
-    fn rate(&self, op: usize, patch: &Patch) -> (u8, u8) {
+    /// still. A `drum`'s operators are each a sound.
+    fn rate(&self, op: usize, patch: &Patch, drum: bool) -> (u8, u8) {
         // The modulator only moves with the key down.
-        if op == 0 && !self.key {
+        if op == 0 && !drum && !self.key {
             return (0, 0);
         }
         let rate = match self.ops[op].stage {
@@ -210,8 +243,8 @@ impl Voice {
         if patch.key_rate { note } else { note >> 2 }
     }
 
-    fn move_envelope(&mut self, op: usize, patch: &Patch, counter: u32) {
-        let (high, low) = self.rate(op, patch);
+    fn move_envelope(&mut self, op: usize, patch: &Patch, counter: u32, drum: Option<[bool; 2]>) {
+        let (high, low) = self.rate(op, patch, drum.is_some());
         let steps = &STEPS[low as usize];
         let shift = if (1..12).contains(&high) {
             13 - high
@@ -254,9 +287,15 @@ impl Voice {
                 } else {
                     o.stage = Stage::Attack;
                 }
-                if op == 1 {
-                    self.ops[0].phase = 0;
-                    self.ops[1].phase = 0;
+                match drum {
+                    // The hi-hat's and the cymbal's go on.
+                    Some(keeps) if keeps[op] => {}
+                    Some(_) => self.ops[op].phase = 0,
+                    None if op == 1 => {
+                        self.ops[0].phase = 0;
+                        self.ops[1].phase = 0;
+                    }
+                    None => {}
                 }
             }
             Stage::Attack if o.envelope == 0 => o.stage = Stage::Decay,
@@ -279,11 +318,16 @@ impl Voice {
     }
 
     fn output(&self, t: &Tables, op: usize, patch: &Patch, bend: i32, quiet: u32) -> i32 {
+        self.sound(t, op, patch, (self.ops[op].phase >> 9) as i32 + bend, quiet)
+    }
+
+    /// An operator's wave at a phase that may not be its own.
+    fn sound(&self, t: &Tables, op: usize, patch: &Patch, phase: i32, quiet: u32) -> i32 {
         let o = &self.ops[op];
         if o.envelope >= QUIET {
             return 0;
         }
-        let w = wave(t, (o.phase >> 9) as i32 + bend, patch.half_wave);
+        let w = wave(t, phase, patch.half_wave);
         let quiet = (o.envelope as u32 + quiet).min(MUTE as u32) << 4;
         let at = (w & !NEGATIVE) as u32 + quiet;
         let level = (t.exp[(at & 0xFF ^ 0xFF) as usize] as i32 + 1024) >> (at >> 8);
@@ -293,25 +337,36 @@ impl Voice {
 
 #[derive(Debug, Clone)]
 pub struct Opll {
+    kind: Kind,
     selected: u8,
     custom: [u8; 8],
-    voices: [Voice; 6],
+    voices: Vec<Voice>,
+    /// The drums' register: whether they're on, and a key for each.
+    drums: u8,
+    /// The noise the drums are made with.
+    noise: u32,
     /// Samples so far, which the envelopes, tremolo and vibrato go by.
     counter: u32,
     wait: u8,
     sum: i32,
 }
 
+/// The register's bit that turns the drums on.
+const DRUMS_ON: u8 = 0x20;
+
 impl Opll {
-    pub fn new() -> Self {
-        let mut voices: [Voice; 6] = Default::default();
+    pub fn new(kind: Kind) -> Self {
+        let mut voices = vec![Voice::default(); if kind == Kind::Vrc7 { 6 } else { 9 }];
         for op in voices.iter_mut().flat_map(|v| &mut v.ops) {
             op.envelope = MUTE;
         }
         Self {
+            kind,
             selected: 0,
             custom: [0; 8],
             voices,
+            drums: 0,
+            noise: 1,
             counter: 0,
             wait: CYCLES,
             sum: 0,
@@ -328,7 +383,13 @@ impl Opll {
             self.custom[reg as usize] = v;
             return;
         }
-        let Some(voice) = self.voices.get_mut(reg as usize & 0x0F) else {
+        if reg == 0x0E && self.kind == Kind::Ym2413 {
+            self.set_drums(v);
+            return;
+        }
+        let drums = self.drums & DRUMS_ON != 0;
+        let i = reg as usize & 0x0F;
+        let Some(voice) = self.voices.get_mut(i) else {
             return;
         };
         match reg >> 4 {
@@ -337,7 +398,11 @@ impl Opll {
                 voice.freq = voice.freq & 0x0FF | (v as u16 & 1) << 8;
                 voice.block = v >> 1 & 7;
                 voice.sustain = v & 0x20 != 0;
-                voice.set_key(v & 0x10 != 0);
+                if i < 6 || !drums {
+                    voice.set_key(v & 0x10 != 0);
+                } else {
+                    voice.key = v & 0x10 != 0;
+                }
             }
             3 => {
                 voice.instrument = v >> 4;
@@ -345,9 +410,47 @@ impl Opll {
             }
             _ => {}
         }
+        if drums && i >= 6 {
+            self.set_drums(self.drums);
+        }
     }
 
-    /// One CPU cycle.
+    /// The drums' keys: with the drums on, a drum sounds by its own key or
+    /// its voice's.
+    fn set_drums(&mut self, v: u8) {
+        let was = std::mem::replace(&mut self.drums, v & 0x3F);
+        if v & DRUMS_ON == 0 {
+            if was & DRUMS_ON != 0 {
+                for voice in &mut self.voices[6..] {
+                    voice.held = [false; 2];
+                    let key = std::mem::take(&mut voice.key);
+                    for op in &mut voice.ops {
+                        op.stage = Stage::Release;
+                    }
+                    voice.set_key(key);
+                }
+            }
+            return;
+        }
+        // Which bit is each operator's: the bass drum has two of them.
+        for (voice, bits) in
+            self.voices[6..]
+                .iter_mut()
+                .zip([[0x10, 0x10], [0x01, 0x08], [0x04, 0x02]])
+        {
+            for (op, bit) in bits.into_iter().enumerate() {
+                let key = v & bit != 0 || voice.key;
+                if key && !voice.held[op] {
+                    voice.ops[op].stage = Stage::Damp;
+                } else if !key && voice.held[op] && !(bit == 0x10 && op == 0) {
+                    voice.ops[op].stage = Stage::Release;
+                }
+                voice.held[op] = key;
+            }
+        }
+    }
+
+    /// One of the VRC7's processor's cycles.
     pub fn clock(&mut self) {
         self.wait -= 1;
         if self.wait == 0 {
@@ -356,7 +459,8 @@ impl Opll {
         }
     }
 
-    fn sample(&mut self) {
+    /// The next sample: one for every 72 of the chip's clocks.
+    pub fn sample(&mut self) {
         let t = tables();
         self.counter = self.counter.wrapping_add(1);
         let counter = self.counter;
@@ -366,13 +470,28 @@ impl Opll {
             104..107 => 13,
             _ => 12 - (step - 107) / 8,
         };
+        let drums = self.drums & DRUMS_ON != 0;
+        let instruments: &[[u8; 8]] = match self.kind {
+            Kind::Ym2413 => &YM2413,
+            Kind::Vrc7 => &VRC7,
+        };
         self.sum = 0;
-        for v in &mut self.voices {
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            let drum = drums && i >= 6;
             let instrument = match v.instrument {
+                _ if drum => &instruments[15 + i - 6],
                 0 => &self.custom,
-                n => &INSTRUMENTS[n as usize - 1],
+                n => &instruments[n as usize - 1],
             };
             let patches = [Patch::new(instrument, 0), Patch::new(instrument, 1)];
+            // The last two voices' operators are a drum each.
+            let single =
+                (drum && i > 6).then_some(if i == 7 { [true, false] } else { [false, true] });
+            // The bass drum's key is the drum's.
+            let key = v.key;
+            if drum {
+                v.key = v.held[1];
+            }
             for (op, patch) in patches.iter().enumerate() {
                 let bend = if patch.vibrato {
                     VIBRATO[v.freq as usize >> 6 & 7][(counter >> 10 & 7) as usize]
@@ -385,7 +504,11 @@ impl Opll {
                     .phase
                     .wrapping_add(((freq * patch.multiplier) << v.block) >> 2)
                     & 0x7_FFFF;
-                v.move_envelope(op, patch, counter);
+                v.move_envelope(op, patch, counter, single);
+            }
+            v.key = key;
+            if single.is_some() {
+                continue;
             }
             let quiet = |p: &Patch| if p.tremolo { tremolo } else { 0 };
             let feedback = match instrument[3] & 7 {
@@ -397,8 +520,68 @@ impl Opll {
             let bend = v.output(t, 0, modulator, feedback, level);
             v.ops[0].out = [bend, v.ops[0].out[0]];
             let level = v.attenuation(v.volume << 2, carrier.key_level) + quiet(carrier);
-            self.sum += v.output(t, 1, carrier, bend & !1, level) >> 1;
+            // Drums are twice as loud.
+            self.sum += v.output(t, 1, carrier, bend & !1, level) >> if drum { 0 } else { 1 };
         }
+        if drums {
+            self.sum += self.four_drums(t);
+        }
+    }
+
+    /// The four drums of one operator each. The hi-hat and the cymbal ring
+    /// by both their phases mixed, and all but the tom by the noise.
+    fn four_drums(&mut self, t: &Tables) -> i32 {
+        for _ in 0..18 {
+            if self.noise & 1 != 0 {
+                self.noise ^= 0x80_0200;
+            }
+            self.noise >>= 1;
+        }
+        let noise = self.noise & 1 != 0;
+        let (seven, eight) = (&self.voices[7], &self.voices[8]);
+        let hat = seven.ops[0].phase >> 9;
+        let cymbal = eight.ops[1].phase >> 9;
+        let bit = |v: u32, n: u32| v >> n & 1;
+        let ring = (bit(hat, 2) ^ bit(hat, 7))
+            | (bit(hat, 3) ^ bit(cymbal, 5))
+            | (bit(cymbal, 3) ^ bit(cymbal, 5))
+            != 0;
+        let hat_phase = match (ring, noise) {
+            (true, true) => 0x2D0,
+            (true, false) => 0x234,
+            (false, true) => 0x34,
+            (false, false) => 0xD0,
+        };
+        let snare_phase = match (bit(hat, 8) != 0, noise) {
+            (true, true) => 0x300,
+            (true, false) => 0x200,
+            (false, true) => 0x0,
+            (false, false) => 0x100,
+        };
+        let play = |v: &Voice, i: usize, op: usize, volume: u8, phase: i32| {
+            v.sound(
+                t,
+                op,
+                &Patch::new(&YM2413[15 + i - 6], op),
+                phase,
+                u32::from(volume) << 3,
+            )
+        };
+        play(seven, 7, 0, seven.instrument, hat_phase)
+            + play(seven, 7, 1, seven.volume, snare_phase)
+            + play(
+                eight,
+                8,
+                0,
+                eight.instrument,
+                (eight.ops[0].phase >> 9) as i32,
+            )
+            + play(eight, 8, 1, eight.volume, if ring { 0x300 } else { 0x100 })
+    }
+
+    /// What it puts out: a voice at full is about 2,047 either way.
+    pub fn output(&self) -> i32 {
+        self.sum
     }
 
     /// Calls of [`Self::clock`] before the next sample.
@@ -406,40 +589,73 @@ impl Opll {
         self.wait as u32 - 1
     }
 
-    /// The level now: a voice at full is about 0.3 either way.
+    /// The level now, for the VRC7: a voice at full is about 0.3 either way.
     pub fn level(&self) -> f32 {
         self.sum as f32 / 6818.0
     }
 
-    pub fn sync(&mut self, io: &mut Io) -> Result<(), StateError> {
-        io.u8s([&mut self.selected, &mut self.wait])?;
-        self.wait = self.wait.clamp(1, CYCLES);
-        io.bytes(&mut self.custom)?;
-        io.u32(&mut self.counter)?;
-        io.i32(&mut self.sum)?;
+    pub fn save_state(&self, w: &mut StateWriter) {
+        w.u8(self.selected);
+        w.u8(self.wait);
+        w.bytes(&self.custom);
+        w.u32(self.counter);
+        w.u32(self.sum as u32);
+        if self.kind == Kind::Ym2413 {
+            w.u8(self.drums);
+            w.u32(self.noise);
+        }
+        for v in &self.voices {
+            w.u16(v.freq);
+            w.u8(v.block);
+            w.u8(v.instrument);
+            w.u8(v.volume);
+            w.bool(v.key);
+            w.bool(v.sustain);
+            if self.kind == Kind::Ym2413 {
+                w.bool(v.held[0]);
+                w.bool(v.held[1]);
+            }
+            for o in &v.ops {
+                w.u32(o.phase);
+                w.u8(o.envelope);
+                w.u8(o.stage as u8);
+                w.u32(o.out[0] as u32);
+                w.u32(o.out[1] as u32);
+            }
+        }
+    }
+
+    pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        self.selected = r.u8()?;
+        self.wait = r.u8()?.clamp(1, CYCLES);
+        r.bytes_into(&mut self.custom)?;
+        self.counter = r.u32()?;
+        self.sum = r.u32()? as i32;
+        if self.kind == Kind::Ym2413 {
+            self.drums = r.u8()? & 0x3F;
+            self.noise = r.u32()? & 0xFF_FFFF;
+        }
         for v in &mut self.voices {
-            io.u16s([&mut v.freq])?;
-            v.freq &= 0x1FF;
-            io.u8s([&mut v.block, &mut v.instrument, &mut v.volume])?;
-            v.block &= 7;
-            v.instrument &= 15;
-            v.volume &= 15;
-            io.bools([&mut v.key, &mut v.sustain])?;
+            v.freq = r.u16()? & 0x1FF;
+            v.block = r.u8()? & 7;
+            v.instrument = r.u8()? & 15;
+            v.volume = r.u8()? & 15;
+            v.key = r.bool()?;
+            v.sustain = r.bool()?;
+            if self.kind == Kind::Ym2413 {
+                v.held = [r.bool()?, r.bool()?];
+            }
             for o in &mut v.ops {
-                io.u32(&mut o.phase)?;
-                let mut stage = o.stage as u8;
-                io.u8s([&mut o.envelope, &mut stage])?;
-                o.envelope = o.envelope.min(MUTE);
-                o.stage = match stage {
+                o.phase = r.u32()? & 0x7_FFFF;
+                o.envelope = r.u8()?.min(MUTE);
+                o.stage = match r.u8()? {
                     0 => Stage::Attack,
                     1 => Stage::Decay,
                     2 => Stage::Sustain,
                     3 => Stage::Release,
                     _ => Stage::Damp,
                 };
-                for out in &mut o.out {
-                    io.i32(out)?;
-                }
+                o.out = [r.u32()? as i32, r.u32()? as i32];
             }
         }
         Ok(())
@@ -448,11 +664,10 @@ impl Opll {
 
 #[cfg(test)]
 mod tests {
-    use super::super::chip::PULSE;
     use super::*;
 
     fn play(instrument: u8, samples: usize) -> Vec<i32> {
-        let mut fm = Opll::new();
+        let mut fm = Opll::new(Kind::Vrc7);
         // An A: 440 Hz is 291 in block 4 at 49,716 Hz.
         for (reg, v) in [(0x30, instrument << 4), (0x10, 0x22), (0x20, 0x19)] {
             fm.select(reg);
@@ -480,29 +695,56 @@ mod tests {
     }
 
     #[test]
-    fn as_loud_against_a_pulse_as_measured() {
-        // The nearest it has to a square wave, at full volume.
-        let mut fm = Opll::new();
-        let patch = [0x22, 0x21, 0x20, 0x07, 0xF0, 0xF0, 0x0F, 0x0F];
-        let regs = (0..)
-            .zip(patch)
-            .chain([(0x30, 0), (0x10, 0x22), (0x20, 0x19)]);
-        for (reg, v) in regs {
-            fm.select(reg);
-            fm.write(v);
+    fn the_drums_sound_by_their_own_keys_and_a_state_goes_on() {
+        // Each alone, at full volume, then let go.
+        for drum in [0x10, 0x08, 0x04, 0x02, 0x01] {
+            let mut fm = Opll::new(Kind::Ym2413);
+            for (reg, v) in [
+                (0x16, 0x20),
+                (0x17, 0x50),
+                (0x18, 0xC0),
+                (0x26, 0x05),
+                (0x27, 0x05),
+                (0x28, 0x01),
+                (0x0E, 0x20),
+                (0x0E, 0x20 | drum),
+            ] {
+                fm.select(reg);
+                fm.write(v);
+            }
+            let loud = |fm: &mut Opll| {
+                (0..5000)
+                    .map(|_| {
+                        fm.sample();
+                        fm.output().abs()
+                    })
+                    .max()
+                    .unwrap()
+            };
+            assert!(loud(&mut fm) > 500, "{drum:02X}");
+            let mut w = StateWriter::new();
+            fm.save_state(&mut w);
+            let mut other = Opll::new(Kind::Ym2413);
+            other
+                .load_state(&mut StateReader::new(&w.into_bytes()))
+                .unwrap();
+            for _ in 0..500 {
+                fm.sample();
+                other.sample();
+                assert_eq!(fm.output(), other.output());
+            }
+            fm.select(0x0E);
+            fm.write(0x20);
+            for _ in 0..200_000 {
+                fm.sample();
+            }
+            assert!(loud(&mut fm) < 50, "{drum:02X}");
         }
-        let mut power = 0.0;
-        for _ in 0..49_716 {
-            fm.sample();
-            power += fm.level() * fm.level();
-        }
-        let db = 20.0 * ((power / 49_716.0).sqrt() / (PULSE / 2.0)).log10();
-        assert!((db - 11.3).abs() < 0.3, "{db} dB");
     }
 
     #[test]
     fn nothing_plays_with_no_key_down() {
-        let mut fm = Opll::new();
+        let mut fm = Opll::new(Kind::Vrc7);
         for _ in 0..1000 {
             fm.sample();
             assert_eq!(fm.sum, 0);

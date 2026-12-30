@@ -24,7 +24,7 @@ pub mod video;
 pub use bus::Bus;
 pub use cheats::{CheatFormat, RamPatch};
 pub use disc::{Disc, DiscError, Track, TrackKind};
-pub use input::{Button, Gun, InputState};
+pub use input::{Button, Gun, InputState, Key};
 pub use memory::MemoryRegion;
 pub use retroarch::CoreSave;
 pub use scheduler::Scheduler;
@@ -76,6 +76,12 @@ pub trait System {
     /// ([`InputState::gun`]).
     fn light_gun(&self) -> bool {
         false
+    }
+
+    /// The keyboard the system has, in rows from the top, 64 keys at most;
+    /// none for a console.
+    fn keyboard(&self) -> &'static [&'static [Key]] {
+        &[]
     }
 
     /// Whether the game shows where the player points itself, as with a

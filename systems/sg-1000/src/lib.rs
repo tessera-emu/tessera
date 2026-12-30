@@ -1,4 +1,5 @@
-//! The Sega SG-1000, Sega's first console, and the SG-1000 II.
+//! The Sega SG-1000, Sega's first console, the SG-1000 II, and the SC-3000,
+//! the same machine as a computer.
 //!
 //! [`Sg1000`] is the console. Its processor is `tessera-cpu`'s Z80 and its
 //! sound chip `tessera-chips`' SN76489; the video chip, the cartridges and
@@ -7,6 +8,7 @@
 
 mod cart;
 mod console;
+mod keyboard;
 pub mod vdp;
 
 pub use cart::Board;
@@ -73,6 +75,13 @@ pub const SETTINGS: &[SettingDef] = &[
             ("type_b", "Adapter B (8 KB at $C000)"),
             ("castle", "Cartridge (8 KB at $8000)"),
         ]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "keyboard",
+        label: "SC-3000 keyboard",
+        description: "Run the game on an SC-3000, the same console with a keyboard. Auto does for the programs made for it (.sc files). The game starts again.",
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("on", "On"), ("off", "Off")]),
         default: "auto",
     },
 ];

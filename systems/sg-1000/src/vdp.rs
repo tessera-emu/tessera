@@ -167,10 +167,16 @@ impl Vdp {
         let backdrop = self.registers[7] & 0xF;
         let mut dots = [0u8; WIDTH];
         if self.registers[1] & 0x40 != 0 {
-            self.draw_background(line, &mut dots);
+            draw_background(&self.registers, &self.vram, line, &mut dots);
             // The mode with text has no sprites.
             if self.registers[1] & 0x10 == 0 {
-                self.draw_sprites(line, &mut dots);
+                draw_sprites(
+                    &self.registers,
+                    &self.vram,
+                    &mut self.status,
+                    line,
+                    &mut dots,
+                );
             }
         }
         let start = line * WIDTH * 4;
@@ -181,137 +187,6 @@ impl Vdp {
             .zip(dots)
         {
             pixel[..3].copy_from_slice(&COLORS[usize::from(if dot == 0 { backdrop } else { dot })]);
-        }
-    }
-
-    fn draw_background(&self, line: usize, dots: &mut [u8; WIDTH]) {
-        let r = self.registers.map(usize::from);
-        let vram = &self.vram[..];
-        let (row, fine) = (line / 8, line % 8);
-        let third = line / 64 * 0x100;
-        let names = r[2] << 10;
-        // Graphics II has a set of patterns and colors for each third of
-        // the picture, or shares them as the registers' low bits say.
-        let thirds = r[0] & 2 != 0;
-        let (patterns, pattern_mask) = if thirds {
-            ((r[4] & 4) << 11, (r[4] & 3) << 8 | 0xFF)
-        } else {
-            (r[4] << 11, 0xFF)
-        };
-        let pattern =
-            |name: u8| (usize::from(name) | if thirds { third } else { 0 }) & pattern_mask;
-        let (text, blocks) = (r[1] & 0x10 != 0, r[1] & 8 != 0);
-
-        if text {
-            let (ink, paper) = (self.registers[7] >> 4, 0);
-            for column in 0..40 {
-                let bits = if blocks {
-                    // Both at once is no mode: the chip shows bars.
-                    0xF0
-                } else {
-                    vram[patterns + pattern(vram[names + row * 40 + column]) * 8 + fine]
-                };
-                for i in 0..6 {
-                    dots[8 + column * 6 + i] = if bits << i & 0x80 != 0 { ink } else { paper };
-                }
-            }
-            return;
-        }
-        for (column, cell) in dots.as_chunks_mut::<8>().0.iter_mut().enumerate() {
-            let name = vram[names + row * 32 + column];
-            if blocks {
-                // Two blocks of four dots by four, a color each.
-                let colors = vram[patterns + pattern(name) * 8 + (line / 4) % 8];
-                cell[..4].fill(colors >> 4);
-                cell[4..].fill(colors & 0xF);
-                continue;
-            }
-            let at = pattern(name);
-            let bits = vram[patterns + at * 8 + fine];
-            let colors = if thirds {
-                let at = (usize::from(name) | third) * 8 + fine;
-                vram[(r[3] & 0x80) << 6 | at & ((r[3] & 0x7F) << 6 | 0x3F)]
-            } else {
-                vram[(r[3] << 6) + usize::from(name >> 3)]
-            };
-            for (i, dot) in cell.iter_mut().enumerate() {
-                *dot = if bits << i & 0x80 != 0 {
-                    colors >> 4
-                } else {
-                    colors & 0xF
-                };
-            }
-        }
-    }
-
-    fn draw_sprites(&mut self, line: usize, dots: &mut [u8; WIDTH]) {
-        let attributes = usize::from(self.registers[5]) << 7;
-        let patterns = usize::from(self.registers[6]) << 11;
-        let large = self.registers[1] & 2 != 0;
-        let magnified = usize::from(self.registers[1] & 1);
-        let size = if large { 16 } else { 8 };
-        // Which dots a sprite is on, seen or not, and which are drawn.
-        let mut taken = [false; WIDTH];
-        let mut drawn = [false; WIDTH];
-        let mut on_line = 0;
-        let mut last = 31;
-        for sprite in 0..32 {
-            let [y, x, name, color] =
-                std::array::from_fn(|i| self.vram[attributes + sprite * 4 + i]);
-            // This height ends the list.
-            if y == 0xD0 {
-                last = sprite;
-                break;
-            }
-            // The first line is 255's, and those a little less come in
-            // over the top.
-            let down = (line + 255 - usize::from(y)) & 0xFF;
-            if down >= size << magnified {
-                continue;
-            }
-            on_line += 1;
-            if on_line == 5 {
-                last = sprite;
-                if self.status & (FIFTH | FRAME) == 0 {
-                    self.status |= FIFTH;
-                    self.status = self.status & 0xE0 | sprite as u8;
-                }
-                break;
-            }
-            let down = down >> magnified;
-            let name = usize::from(if large { name & 0xFC } else { name });
-            let at = patterns + name * 8 + down;
-            // A large one's right half is two patterns on.
-            let bits = u16::from(self.vram[at]) << 8
-                | if large {
-                    u16::from(self.vram[at + 16])
-                } else {
-                    0
-                };
-            // The top bit of the color moves it left, to come in from there.
-            let left = i32::from(x) - i32::from(color >> 7) * 32;
-            for i in 0..size << magnified {
-                if bits << (i >> magnified) & 0x8000 == 0 {
-                    continue;
-                }
-                let Some(at) = usize::try_from(left + i as i32)
-                    .ok()
-                    .filter(|&at| at < WIDTH)
-                else {
-                    continue;
-                };
-                if std::mem::replace(&mut taken[at], true) {
-                    self.status |= TOUCHED;
-                }
-                // One with no color of its own hides nothing, but touches.
-                if color & 0xF != 0 && !std::mem::replace(&mut drawn[at], true) {
-                    dots[at] = color & 0xF;
-                }
-            }
-        }
-        // With no fifth to name, it's the last it looked at.
-        if self.status & (FIFTH | FRAME) == 0 {
-            self.status = self.status & 0xE0 | last as u8;
         }
     }
 
@@ -350,6 +225,144 @@ impl Vdp {
         self.lines = if r.u16()? == 313 { 313 } else { 262 };
         self.line = line % self.lines;
         Ok(())
+    }
+}
+
+/// A line's background in one of the chip's four modes, a color for each
+/// dot. The Master System's chip has these modes too.
+pub fn draw_background(
+    registers: &[u8; 8],
+    vram: &[u8; 0x4000],
+    line: usize,
+    dots: &mut [u8; WIDTH],
+) {
+    let r = registers.map(usize::from);
+    let (row, fine) = (line / 8, line % 8);
+    let third = line / 64 * 0x100;
+    let names = r[2] << 10;
+    // Graphics II has a set of patterns and colors for each third of
+    // the picture, or shares them as the registers' low bits say.
+    let thirds = r[0] & 2 != 0;
+    let (patterns, pattern_mask) = if thirds {
+        ((r[4] & 4) << 11, (r[4] & 3) << 8 | 0xFF)
+    } else {
+        (r[4] << 11, 0xFF)
+    };
+    let pattern = |name: u8| (usize::from(name) | if thirds { third } else { 0 }) & pattern_mask;
+    let (text, blocks) = (r[1] & 0x10 != 0, r[1] & 8 != 0);
+
+    if text {
+        let (ink, paper) = (registers[7] >> 4, 0);
+        for column in 0..40 {
+            let bits = if blocks {
+                // Both at once is no mode: the chip shows bars.
+                0xF0
+            } else {
+                vram[patterns + pattern(vram[names + row * 40 + column]) * 8 + fine]
+            };
+            for i in 0..6 {
+                dots[8 + column * 6 + i] = if bits << i & 0x80 != 0 { ink } else { paper };
+            }
+        }
+        return;
+    }
+    for (column, cell) in dots.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+        let name = vram[names + row * 32 + column];
+        if blocks {
+            // Two blocks of four dots by four, a color each.
+            let colors = vram[patterns + pattern(name) * 8 + (line / 4) % 8];
+            cell[..4].fill(colors >> 4);
+            cell[4..].fill(colors & 0xF);
+            continue;
+        }
+        let at = pattern(name);
+        let bits = vram[patterns + at * 8 + fine];
+        let colors = if thirds {
+            let at = (usize::from(name) | third) * 8 + fine;
+            vram[(r[3] & 0x80) << 6 | at & ((r[3] & 0x7F) << 6 | 0x3F)]
+        } else {
+            vram[(r[3] << 6) + usize::from(name >> 3)]
+        };
+        for (i, dot) in cell.iter_mut().enumerate() {
+            *dot = if bits << i & 0x80 != 0 {
+                colors >> 4
+            } else {
+                colors & 0xF
+            };
+        }
+    }
+}
+
+/// The sprites of a line over its background, and what the status says of
+/// them.
+pub fn draw_sprites(
+    registers: &[u8; 8],
+    vram: &[u8; 0x4000],
+    status: &mut u8,
+    line: usize,
+    dots: &mut [u8; WIDTH],
+) {
+    let attributes = usize::from(registers[5]) << 7;
+    let patterns = usize::from(registers[6]) << 11;
+    let large = registers[1] & 2 != 0;
+    let magnified = usize::from(registers[1] & 1);
+    let size = if large { 16 } else { 8 };
+    // Which dots a sprite is on, seen or not, and which are drawn.
+    let mut taken = [false; WIDTH];
+    let mut drawn = [false; WIDTH];
+    let mut on_line = 0;
+    let mut last = 31;
+    for sprite in 0..32 {
+        let [y, x, name, color] = std::array::from_fn(|i| vram[attributes + sprite * 4 + i]);
+        // This height ends the list.
+        if y == 0xD0 {
+            last = sprite;
+            break;
+        }
+        // The first line is 255's, and those a little less come in
+        // over the top.
+        let down = (line + 255 - usize::from(y)) & 0xFF;
+        if down >= size << magnified {
+            continue;
+        }
+        on_line += 1;
+        if on_line == 5 {
+            last = sprite;
+            if *status & (FIFTH | FRAME) == 0 {
+                *status |= FIFTH;
+                *status = *status & 0xE0 | sprite as u8;
+            }
+            break;
+        }
+        let down = down >> magnified;
+        let name = usize::from(if large { name & 0xFC } else { name });
+        let at = patterns + name * 8 + down;
+        // A large one's right half is two patterns on.
+        let bits = u16::from(vram[at]) << 8 | if large { u16::from(vram[at + 16]) } else { 0 };
+        // The top bit of the color moves it left, to come in from there.
+        let left = i32::from(x) - i32::from(color >> 7) * 32;
+        for i in 0..size << magnified {
+            if bits << (i >> magnified) & 0x8000 == 0 {
+                continue;
+            }
+            let Some(at) = usize::try_from(left + i as i32)
+                .ok()
+                .filter(|&at| at < WIDTH)
+            else {
+                continue;
+            };
+            if std::mem::replace(&mut taken[at], true) {
+                *status |= TOUCHED;
+            }
+            // One with no color of its own hides nothing, but touches.
+            if color & 0xF != 0 && !std::mem::replace(&mut drawn[at], true) {
+                dots[at] = color & 0xF;
+            }
+        }
+    }
+    // With no fifth to name, it's the last it looked at.
+    if *status & (FIFTH | FRAME) == 0 {
+        *status = *status & 0xE0 | last as u8;
     }
 }
 

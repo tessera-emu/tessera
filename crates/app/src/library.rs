@@ -1346,8 +1346,8 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "atomiswave", "bbcmicro", "c64", "cdimono1", "cdtv", "channelf", "coco", "colecovision",
     "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
     "electron", "fba", "fbneo", "fm7", "fmtowns", "gameandwatch", "gamecom",
-    "gamecube", "gamegear", "gc", "gmaster", "gx4000", "intellivision",
-    "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "mastersystem", "megacd",
+    "gamecube", "gc", "gmaster", "gx4000", "intellivision",
+    "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "megacd",
     "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
@@ -1540,7 +1540,7 @@ mod tests {
                 "sgb/d.zip",
                 "Homebrew/whose.zip",
                 "Nintendo - Game Boy Color/b.zip",
-                "gamegear/not mine.zip",
+                "saturn/not mine.zip",
                 "arcade/neogeo.zip",
             ],
         );
@@ -1571,7 +1571,7 @@ mod tests {
         let dir = temp_dir("thread");
         make(
             &dir,
-            &["roms/gb/game.gb", "roms/gb/other.zip", "roms/gamegear/no.zip"],
+            &["roms/gb/game.gb", "roms/gb/other.zip", "roms/saturn/no.zip"],
         );
         let cache = Paths::new(&dir.join("config"), &dir.join("data"));
         assert!(cached(&cache).is_none());
@@ -1807,10 +1807,10 @@ mod tests {
 
     #[test]
     fn other_systems_folders_are_skipped() {
-        for name in ["gamegear", "ZX Spectrum", "Sega 32X", "ColecoVision", "PS2"] {
+        for name in ["saturn", "ZX Spectrum", "Sega 32X", "ColecoVision", "PS2"] {
             assert!(skipped_folder(name), "{name}");
         }
-        for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "nes", "famicom", "sg-1000", "Nintendo", "Homebrew", "roms"] {
+        for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "nes", "famicom", "sg-1000", "gamegear", "Nintendo", "Homebrew", "roms"] {
             assert!(!skipped_folder(name), "{name}");
         }
     }
@@ -1820,7 +1820,7 @@ mod tests {
         let dir = temp_dir("skip");
         make(
             &dir,
-            &["roms/gb/a.gb", "roms/gamegear/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
+            &["roms/gb/a.gb", "roms/saturn/b.gb", "roms/Game Boy/c.zip", "roms/gb/notes.txt"],
         );
         let folders = DirFolders::new(vec![dir.join("roms")]);
         let mut names: Vec<String> = folders

@@ -83,12 +83,33 @@ $lib = 'libtessera_android.so'
 $profile = if ($Release) { 'release' } else { 'debug' }
 $out = "$repo\target\android-app"
 
+# A release build is arranged around the code games run most, as recorded by
+# tools/record-android-profile.sh (docs/development/performance.md). The
+# recording only fits the Rust it was made with.
+if ($Release) {
+    $rust = ((rustc --version) -split ' ')[1]
+    $recorded = "$here\pgo\$rust.profdata"
+    if (Test-Path $recorded) {
+        New-Item -ItemType Directory -Force "$repo\target" | Out-Null
+        rustc -O "$here\pgo\rustc-wrapper.rs" -o "$repo\target\rustc-wrapper.exe"
+        if ($LASTEXITCODE) { throw "rustc failed on rustc-wrapper.rs" }
+        $env:RUSTC_WRAPPER = "$repo\target\rustc-wrapper.exe"
+        $env:CARGO_ENCODED_RUSTFLAGS = "-Cprofile-use=$recorded"
+    } else {
+        Write-Host "== no recorded profile for Rust ${rust}: the games will run slower"
+    }
+}
+
 Write-Host "== cargo ndk ($profile)"
 $cargoArgs = @('ndk', '-t', 'arm64-v8a', '--platform', '29', 'build', '-p', 'tessera-android')
 if ($Release) { $cargoArgs += '--release' }
 Push-Location $repo
 try { cargo @cargoArgs; if ($LASTEXITCODE) { throw "cargo ndk failed ($LASTEXITCODE)" } }
-finally { Pop-Location }
+finally {
+    Pop-Location
+    # Not for the next build in this shell.
+    if ($Release) { Remove-Item Env:RUSTC_WRAPPER, Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue }
+}
 
 Write-Host "== package"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }

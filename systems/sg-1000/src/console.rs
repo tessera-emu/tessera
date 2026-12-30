@@ -2,12 +2,13 @@
 
 use tessera_chips::sn76489::{Maker, Psg};
 use tessera_core::{
-    Button, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader,
+    Button, Framebuffer, InputState, Key, MemoryRegion, SettingDef, StateError, StateReader,
     StateWriter, System, SystemInfo,
 };
 use tessera_cpu::z80;
 
 use crate::cart::{Board, Cart};
+use crate::keyboard::{self, Chooser};
 use crate::vdp::{self, Vdp};
 use crate::{CLOCKS_PER_LINE, FRAME_RATE_PAL, INFO, PIXEL_ASPECT_PAL, SETTINGS};
 
@@ -38,8 +39,13 @@ const HIGH_PASS: f32 = 0.002_25;
 /// Everything but the processor.
 struct Wires {
     cart: Cart,
-    /// The console's 1 KB.
-    ram: [u8; 0x400],
+    /// The console's 1 KB, or the computer's 2.
+    ram: [u8; 0x800],
+    /// It's an SC-3000, with a keyboard: its rows, and the chip they're
+    /// read through.
+    computer: bool,
+    keys: [u16; 7],
+    chooser: Chooser,
     vdp: Vdp,
     psg: Psg,
     /// What the two controllers hold, as the two ports have it: a bit is 0
@@ -61,7 +67,10 @@ impl Wires {
     fn new(cart: Cart, pal: bool) -> Wires {
         Wires {
             cart,
-            ram: [0; 0x400],
+            ram: [0; 0x800],
+            computer: false,
+            keys: [0xFFFF; 7],
+            chooser: Chooser::new(),
             vdp: Vdp::new(pal),
             psg: Psg::new(Maker::TexasInstruments),
             pads: [0xFF; 2],
@@ -109,10 +118,15 @@ impl Wires {
         }
     }
 
+    /// How much memory it has, which comes round again and again.
+    fn ram_size(&self) -> usize {
+        if self.computer { 0x800 } else { 0x400 }
+    }
+
     fn read_memory(&mut self, addr: u16) -> u8 {
         self.cart
             .read(addr)
-            .unwrap_or_else(|| self.ram[usize::from(addr) & 0x3FF])
+            .unwrap_or_else(|| self.ram[usize::from(addr) & (self.ram_size() - 1)])
     }
 }
 
@@ -130,7 +144,7 @@ impl z80::Bus for Wires {
     fn write(&mut self, addr: u16, value: u8) {
         self.run(3);
         if !self.cart.write(addr, value) && addr >= 0xC000 {
-            self.ram[usize::from(addr) & 0x3FF] = value;
+            self.ram[usize::from(addr) & (self.ram_size() - 1)] = value;
         }
     }
 
@@ -141,6 +155,10 @@ impl z80::Bus for Wires {
         match (port & 0xC0, port & 1) {
             (0x80, 0) => self.vdp.read_data(),
             (0x80, _) => self.vdp.read_status(),
+            (0xC0, _) if self.computer => match port & 0x20 {
+                0 => self.chooser.read(self.pads, &self.keys, port),
+                _ => 0xFF,
+            },
             (0xC0, which) => self.pads[usize::from(which)],
             _ => 0xFF,
         }
@@ -155,6 +173,7 @@ impl z80::Bus for Wires {
             }
             (0x80, 0) => self.vdp.write_data(value),
             (0x80, _) => self.vdp.write_control(value),
+            (0xC0, _) if self.computer && port & 0x20 == 0 => self.chooser.write(port, value),
             _ => {}
         }
     }
@@ -175,31 +194,40 @@ pub struct Sg1000 {
     wires: Wires,
     /// The board the game was sold on.
     own: Board,
+    /// Its file says it's for the SC-3000.
+    for_computer: bool,
     /// The Pause button is down, which counts as it goes down.
     pause: bool,
 }
 
-const STATE_VERSION: u16 = 1;
+/// Version 1 had no SC-3000.
+const STATE_VERSION: u16 = 2;
 
 impl Sg1000 {
     /// A console with this game in it, switched on. `crc32` is the file's,
     /// which a cartridge with more than ROM is known by.
-    pub fn new(rom: &[u8], crc32: u32) -> Result<Sg1000, LoadError> {
+    /// `for_computer`: its file says it's for the SC-3000, as `.sc` does.
+    pub fn new(rom: &[u8], crc32: u32, for_computer: bool) -> Result<Sg1000, LoadError> {
         if rom.is_empty() {
             return Err(LoadError::Empty);
         }
         let own = Board::of(rom, crc32);
+        let mut wires = Wires::new(Cart::new(rom, own), false);
+        wires.computer = for_computer;
         Ok(Sg1000 {
             cpu: started(),
-            wires: Wires::new(Cart::new(rom, own), false),
+            wires,
             own,
+            for_computer,
             pause: false,
         })
     }
 
     /// Switch on again with the cartridge on this board.
     fn power(&mut self, board: Board) {
+        let computer = self.wires.computer;
         self.wires = Wires::new(self.wires.cart.fresh(board), self.wires.vdp.pal());
+        self.wires.computer = computer;
         self.cpu = started();
         self.pause = false;
     }
@@ -224,7 +252,9 @@ impl Sg1000 {
         self.wires.pads = (!(bits(0) | bits(1) << 6)).to_le_bytes();
 
         let first = inputs.first().copied().flatten().unwrap_or_default();
-        let pause = first.is_pressed(Button::Start);
+        self.wires.keys = keyboard::rows(first.keys);
+        let pause =
+            first.is_pressed(Button::Start) || self.wires.computer && keyboard::reset(first.keys);
         if pause && !self.pause {
             self.cpu.nmi(&mut self.wires);
         }
@@ -243,7 +273,7 @@ impl Sg1000 {
     /// A region's bytes.
     fn region(&self, id: &str) -> Option<&[u8]> {
         match id {
-            "wram" => Some(&self.wires.ram),
+            "wram" => Some(&self.wires.ram[..self.wires.ram_size()]),
             "cartram" => Some(&self.wires.cart.ram),
             "vram" => Some(self.wires.vdp.vram()),
             _ => None,
@@ -291,6 +321,14 @@ impl System for Sg1000 {
         self.wires.cart.board == Board::Tablet
     }
 
+    fn keyboard(&self) -> &'static [&'static [Key]] {
+        if self.wires.computer {
+            keyboard::KEYS
+        } else {
+            &[]
+        }
+    }
+
     fn framebuffer(&self) -> &Framebuffer {
         self.wires.vdp.framebuffer()
     }
@@ -305,6 +343,7 @@ impl System for Sg1000 {
         self.cpu.save_state(w);
         w.bool(self.pause);
         w.bytes(&wires.ram);
+        w.u8(self.wires.chooser.row());
         w.u32(wires.to_line);
         w.u32(wires.to_step);
         w.u8(wires.step);
@@ -317,7 +356,7 @@ impl System for Sg1000 {
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let version = r.section(*b"SG1K")?;
-        if version != STATE_VERSION {
+        if !(1..=STATE_VERSION).contains(&version) {
             return Err(StateError::UnsupportedVersion {
                 section: *b"SG1K",
                 version,
@@ -326,7 +365,12 @@ impl System for Sg1000 {
         self.cpu = z80::Cpu::load_state(r)?;
         self.pause = r.bool()?;
         let wires = &mut self.wires;
-        r.bytes_into(&mut wires.ram)?;
+        if version == 1 {
+            r.bytes_into(&mut wires.ram[..0x400])?;
+        } else {
+            r.bytes_into(&mut wires.ram)?;
+            wires.chooser.set_row(r.u8()?);
+        }
         wires.to_line = r.u32()?.clamp(1, CLOCKS_PER_LINE);
         wires.to_step = r.u32()?.clamp(1, PSG_STEP);
         wires.step = r.u8()? % PSG_STEPS;
@@ -367,7 +411,7 @@ impl System for Sg1000 {
             MemoryRegion {
                 id: "wram",
                 name: "Work RAM",
-                size: 0x400,
+                size: self.wires.ram_size(),
                 guest_base: 0xC000,
                 writable: true,
             },
@@ -404,7 +448,10 @@ impl System for Sg1000 {
 
     fn write_memory(&mut self, region: &str, offset: usize, data: &[u8]) -> bool {
         let bytes = match region {
-            "wram" => &mut self.wires.ram[..],
+            "wram" => {
+                let size = self.wires.ram_size();
+                &mut self.wires.ram[..size]
+            }
             "cartram" => &mut self.wires.cart.ram[..],
             "vram" => self.wires.vdp.vram_mut(),
             _ => return false,
@@ -435,6 +482,17 @@ impl System for Sg1000 {
                     self.power(board);
                 }
             }
+            ("keyboard", "auto" | "on" | "off") => {
+                let computer = match value {
+                    "auto" => self.for_computer,
+                    _ => value == "on",
+                };
+                if computer != self.wires.computer {
+                    self.wires.computer = computer;
+                    self.power(self.wires.cart.board);
+                }
+            }
+            ("keyboard", _) => return Err(format!("keyboard is auto, on or off, not {value:?}")),
             ("tv", _) => return Err(format!("tv is 60 or 50, not {value:?}")),
             _ => return Err(format!("unknown setting {key:?}")),
         }
@@ -450,7 +508,7 @@ mod tests {
     fn console(program: &[u8]) -> Sg1000 {
         let mut rom = program.to_vec();
         rom.resize(0x8000, 0);
-        Sg1000::new(&rom, 0).unwrap()
+        Sg1000::new(&rom, 0, false).unwrap()
     }
 
     fn state(console: &Sg1000) -> Vec<u8> {
@@ -486,7 +544,7 @@ mod tests {
             0xD3, 0x7F, 0x3E, 0x90, 0xD3, 0x7F, 0xFB, 0x23, 0x22, 0x10, 0xC0, 0x18, 0xFA,
         ];
         rom[0x100..0x100 + main.len()].copy_from_slice(&main);
-        Sg1000::new(&rom, 0).unwrap()
+        Sg1000::new(&rom, 0, false).unwrap()
     }
 
     #[test]
@@ -652,12 +710,43 @@ mod tests {
             0x3A, 0x00, 0xA0, 0x32, 0x01, 0xC0, 0x18, 0xE9,
         ];
         rom[..code.len()].copy_from_slice(&code);
-        let mut console = Sg1000::new(&rom, 0xDD4A_661B).unwrap();
+        let mut console = Sg1000::new(&rom, 0xDD4A_661B, false).unwrap();
         assert!(console.light_gun());
         let mut input = InputState::default();
         input.gun.at = Some((0.5, 1.0));
         input.gun.trigger = true;
         console.run_frame(&input);
         assert_eq!(console.wires.ram[..2], [128, 191 + 0x20]);
+    }
+
+    #[test]
+    fn a_program_reads_the_keyboard() {
+        // LD A,$92; OUT ($DF),A; then LD A,1; OUT ($DE),A; IN A,($DC);
+        // LD ($C400),A; LD A,7; OUT ($DE),A; IN A,($DC); LD ($C001),A; back
+        let mut rom = vec![0; 0x2000];
+        let code = [
+            0x3E, 0x92, 0xD3, 0xDF, 0x3E, 1, 0xD3, 0xDE, 0xDB, 0xDC, 0x32, 0x00, 0xC4, 0x3E, 7,
+            0xD3, 0xDE, 0xDB, 0xDC, 0x32, 0x01, 0xC0, 0x18, 0xEC,
+        ];
+        rom[..code.len()].copy_from_slice(&code);
+        let mut console = Sg1000::new(&rom, 0, true).unwrap();
+        let keys = console.keyboard();
+        let space = keys
+            .iter()
+            .copied()
+            .flatten()
+            .position(|k| k.label == "SPACE");
+        let mut input = held(&[Button::Down]);
+        input.keys = 1 << space.unwrap();
+        console.run_frame(&input);
+        // Its second kilobyte isn't its first again.
+        let ram = &console.wires.ram;
+        assert_eq!([ram[0], ram[1], ram[0x400]], [0, 0xFD, 0xEF]);
+        let saved = state(&console);
+        let mut other = Sg1000::new(&rom, 0, true).unwrap();
+        other.load_state(&mut StateReader::new(&saved)).unwrap();
+        assert!(state(&other) == saved);
+        console.apply_setting("keyboard", "off").unwrap();
+        assert!(console.keyboard().is_empty());
     }
 }
