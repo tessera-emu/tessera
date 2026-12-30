@@ -27,6 +27,9 @@ betas before 0.1.0 are on the
   wrong.
 - **Genesis with a Sega CD:** cartridge games that play their music from a
   disc do so, with the disc beside the game under the same name.
+- **Library:** when finding your games takes more than a moment, a line at
+  the bottom of the screen says how far it is, and a notice says how many
+  new games were added.
 - **SG-1000:** games for Sega's first console play, with save states and
   rewind. No BIOS is needed.
 - **SG-1000:** programs for the SC-3000 (`.sc` files), the same console with

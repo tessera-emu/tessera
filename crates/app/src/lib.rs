@@ -835,7 +835,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     // The last listing shows at once; the window comes up while the
     // folders are listed again.
     let entries = library::cached(&platform.paths).unwrap_or_default();
-    let scan = library::Scan::start(folders.clone(), platform.paths.clone());
+    let scan = library::Scan::start(folders.clone(), platform.paths.clone(), &entries);
 
     // The design's fonts, before any skin draws text.
     fonts::register();
@@ -2259,6 +2259,9 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         pause(st, ui, now, &frame);
     }
     recordings::show_status(st, ui);
+    let (text, share) = st.scan.as_ref().and_then(library::Scan::status).unwrap_or_default();
+    skin::set_if_changed(ui, "scan-status", Value::String(text.into()));
+    skin::set_if_changed(ui, "scan-share", Value::Number(share.map_or(-1.0, f64::from)));
     players::count_time(st, st.screen == Screen::Playing);
     if st.screen != was {
         log::info!("screen: {was:?} -> {:?}", st.screen);
@@ -2873,6 +2876,7 @@ fn toast_icon(text: &str) -> &'static str {
         || text.starts_with("Screenshot saved")
         || text.starts_with("Deleted ")
         || text == "Recording saved"
+        || text.ends_with(" added")
     {
         "check"
     } else if text == "Paused" {
@@ -2892,10 +2896,16 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
     let on_folders = st.screen == Screen::Settings && current_page(st) == SettingsPage::Folders;
     if let Some(scan) = &st.scan {
         let (entries, done) = scan.poll();
+        let new = entries.as_ref().filter(|_| done).map_or(0, |e| scan.new_games(e));
         if done {
             st.scan = None;
         }
         let news = done || entries.is_some();
+        match new {
+            0 => {}
+            1 => toast(st, "1 new game added".into()),
+            n => toast(st, format!("{n} new games added")),
+        }
         match entries {
             Some(entries) => show_entries(st, ui, entries),
             // The status may say it's still looking.
@@ -2919,7 +2929,7 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
     } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
         st.folders_checked = now;
         if st.folders.changed() {
-            st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+            st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone(), &st.entries));
             st.folder_names = st.folders.names();
             st.folder_firmware = st.folders.firmware();
             use_saves_beside(st, ui);
@@ -6210,7 +6220,11 @@ fn rebuild_game_folders(st: &mut State) {
         let mut dirs = cli.clone();
         dirs.extend(st.config.paths.roms.iter().cloned());
         st.folders = Arc::new(DirFolders::new(dirs));
-        st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone()));
+        let (folders, paths) = (st.folders.clone(), st.paths.clone());
+        st.scan = Some(match st.scan.take() {
+            Some(scan) => scan.restart(folders, paths),
+            None => library::Scan::start(folders, paths, &st.entries),
+        });
     }
 }
 

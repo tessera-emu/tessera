@@ -41,7 +41,7 @@ pub const CONTRACT_VERSION: i32 = 3;
 /// contract, the structs, the shared files, the fonts): a skin made for a
 /// newer one may need something this build lacks. The coming version while
 /// it's being worked on. `tools/check-skins.py` checks both.
-pub const SKINS_CHANGED: (u32, u32) = (0, 4);
+pub const SKINS_CHANGED: (u32, u32) = (0, 5);
 
 /// The Tessera version that last broke skins: ones made for an older version
 /// may not work.
@@ -185,6 +185,8 @@ pub const CONTRACT: &[Item] = &[
     opt("tile-clicked", Kind::Callback),
     opt("menu-clicked", Kind::Callback),
     opt("library-status", STRING),
+    opt("scan-status", STRING),
+    opt("scan-share", NUMBER),
     opt("can-add-folders", BOOL),
     opt("add-folder-clicked", Kind::Callback),
     opt("can-open-files", BOOL),
@@ -1009,6 +1011,8 @@ mod tests {
                 "all-games-clicked",
                 "menu-clicked",
                 "library-status",
+                "scan-status",
+                "scan-share",
                 "can-add-folders",
                 "add-folder-clicked",
                 "can-open-files",

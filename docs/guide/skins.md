@@ -75,6 +75,8 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `crosshair-visible` | `bool` | no | A controller's stick is aiming a light gun: draw a crosshair over the game. With a mouse or a finger there's none, nor for a game that draws its own pointer. |
 | `crosshair-x`, `crosshair-y` | `length` | no | The middle of the crosshair, in the window's coordinates. |
 | `library-status` | `string` | no | What to tell the user when `games` is empty ("Looking for games…", "Choose the folder your games are in."); empty when there are games. |
+| `scan-status` | `string` | no | How far the look through the game folders is, once it has taken a second ("Looking for games · 412 found", "Reading games · 120 of 640"); empty otherwise. The built-in skin shows it at the bottom of the screen, everywhere but in a game. |
+| `scan-share` | `float` | no | The share of those games read, 0 to 1, for a progress bar; -1 while it isn't known. |
 | `can-add-folders` | `bool` | no | Tessera can ask the user for a game folder (Android's folder picker, the desktop's open dialog). Show a way to do it: A and Start do it while the library is empty, and Start does it from the library on Android. |
 | `can-open-files` | `bool` | no | The platform can ask the user for a game file to open (desktop). Show a way to do it: O does it from the library. |
 | `library-view` | `int` | no | How to show the library: `0` grid, `1` list. The user switches with Select (V on a keyboard), and Tessera remembers it. In list view, set `columns` to 1. |

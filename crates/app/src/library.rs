@@ -444,7 +444,7 @@ const READERS: usize = 4;
 /// twice (through overlapping folders) is listed once.
 pub fn scan(folders: &dyn GameFolders) -> Vec<Entry> {
     let mut last = Vec::new();
-    run(folders, None, &mut |entries, _| {
+    run(folders, None, &|_| {}, &mut |entries, _| {
         last = entries;
         true
     });
@@ -456,10 +456,12 @@ pub fn scan(folders: &dyn GameFolders) -> Vec<Entry> {
 /// seconds while reading, then once more when done (`true`). Stops when
 /// `send` returns false. With `paths`, the listing and what reading found
 /// are kept for [`cached`] and the next run, and DATs in `paths.dats` are
-/// used along with those in the game folders.
+/// used along with those in the game folders. `progress` hears how far it
+/// is, more often than `send`.
 fn run(
     folders: &dyn GameFolders,
     paths: Option<&Paths>,
+    progress: &dyn Fn(Progress),
     send: &mut dyn FnMut(Vec<Entry>, bool) -> bool,
 ) {
     let start = Instant::now();
@@ -477,6 +479,7 @@ fn run(
             return;
         }
         last_sent = Instant::now();
+        progress(Progress::Looking(games(so_far.to_vec()).len()));
         let both = so_far.iter().chain(&last).cloned().collect();
         stopped = !send(known_games(both, &known), false);
     });
@@ -554,6 +557,7 @@ fn run(
         let reading = Instant::now();
         let mut last_sent = Instant::now();
         let mut read = 0;
+        progress(Progress::Reading(0, todo.len()));
         // Several at once: through Android's document API, opening a file
         // takes longer than reading it.
         let jobs: Vec<(usize, String, String)> = todo
@@ -581,7 +585,8 @@ fn run(
                 });
             }
             drop(tx);
-            for (i, result) in rx {
+            for (n, (i, result)) in rx.into_iter().enumerate() {
+                progress(Progress::Reading(n + 1, todo.len()));
                 // Unreadable for now (gone since the listing?): next time.
                 let Some((mut game, bytes)) = result else {
                     continue;
@@ -631,6 +636,7 @@ fn run(
             save_ids(&p.library_ids, &known);
         }
     }
+    progress(Progress::Done);
     send(shown(&entries, &gone), true);
 }
 
@@ -1189,22 +1195,71 @@ fn known_games(files: Vec<FoundFile>, known: &HashMap<String, Known>) -> Vec<Ent
     entries
 }
 
+/// How far a scan is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    /// Listing the folders, with so many games found: 0 until it's known.
+    Looking(usize),
+    /// So many of the games not read before are read, of so many.
+    Reading(usize, usize),
+    Done,
+}
+
+/// How long a scan runs before it's worth telling the user: most find
+/// nothing new and are over sooner.
+const QUIET: Duration = Duration::from_secs(1);
+
 /// A [`scan`] running on its own thread.
-pub struct Scan(mpsc::Receiver<(Vec<Entry>, bool)>);
+pub struct Scan {
+    updates: mpsc::Receiver<(Vec<Entry>, bool)>,
+    progress: Arc<Mutex<Progress>>,
+    started: Instant,
+    /// Where the games shown before it are.
+    before: HashSet<String>,
+}
 
 impl Scan {
-    /// Scan `folders`, keeping what it finds in `paths`.
-    pub fn start(folders: Arc<dyn GameFolders>, paths: Paths) -> Self {
-        let (tx, rx) = mpsc::channel();
+    /// Scan `folders`, keeping what it finds in `paths`. `shown` are the
+    /// games already in the library.
+    pub fn start(folders: Arc<dyn GameFolders>, paths: Paths, shown: &[Entry]) -> Self {
+        let (tx, updates) = mpsc::channel();
+        let progress = Arc::new(Mutex::new(Progress::Looking(0)));
+        let shared = progress.clone();
         std::thread::Builder::new()
             .name("library scan".into())
             .spawn(move || {
-                run(folders.as_ref(), Some(&paths), &mut |entries, done| {
+                run(folders.as_ref(), Some(&paths), &|p| *shared.lock().unwrap() = p, &mut |entries, done| {
                     tx.send((entries, done)).is_ok()
                 });
             })
             .expect("starting the library scan");
-        Self(rx)
+        let before = shown.iter().map(|e| e.location.clone()).collect();
+        Self { updates, progress, started: Instant::now(), before }
+    }
+
+    /// Start over in other folders. What's new is still told from the games
+    /// shown before this scan.
+    pub fn restart(self, folders: Arc<dyn GameFolders>, paths: Paths) -> Self {
+        Self { before: self.before, ..Self::start(folders, paths, &[]) }
+    }
+
+    /// What to tell the user of a scan that takes a while, and the share
+    /// done where that's known.
+    pub fn status(&self) -> Option<(String, Option<f32>)> {
+        if self.started.elapsed() < QUIET {
+            return None;
+        }
+        match *self.progress.lock().unwrap() {
+            Progress::Looking(0) => Some(("Looking for games".into(), None)),
+            Progress::Looking(n) => Some((format!("Looking for games · {n} found"), None)),
+            Progress::Reading(n, of) => Some((format!("Reading games · {n} of {of}"), Some(n as f32 / of as f32))),
+            Progress::Done => None,
+        }
+    }
+
+    /// How many of `entries` weren't in the library before the scan.
+    pub fn new_games(&self, entries: &[Entry]) -> usize {
+        entries.iter().filter(|e| !self.before.contains(&e.location)).count()
     }
 
     /// The latest library the scan has sent since the last call, if any,
@@ -1212,7 +1267,7 @@ impl Scan {
     pub fn poll(&self) -> (Option<Vec<Entry>>, bool) {
         let mut latest = None;
         loop {
-            match self.0.try_recv() {
+            match self.updates.try_recv() {
                 Ok((entries, done)) => {
                     latest = Some(entries);
                     if done {
@@ -1618,7 +1673,7 @@ mod tests {
         let cache = Paths::new(&dir.join("config"), &dir.join("data"));
         assert!(cached(&cache).is_none());
         let folders = Arc::new(DirFolders::new(vec![dir.join("roms")]));
-        let scan = Scan::start(folders, cache.clone());
+        let scan = Scan::start(folders, cache.clone(), &[]);
         let mut entries = Vec::new();
         loop {
             let (update, done) = scan.poll();
@@ -1634,6 +1689,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let titles = |e: &[Entry]| e.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
         assert_eq!(titles(&entries), ["game", "other"]);
+        // Nothing to say of one so short, but both games are new, and stay
+        // so when it starts over.
+        assert_eq!((scan.status(), scan.new_games(&entries)), (None, 2));
+        let none = || Arc::new(DirFolders::new(Vec::new()));
+        let again = Scan::start(none(), cache.clone(), &entries[..1]).restart(none(), cache.clone());
+        assert_eq!(again.new_games(&entries), 1);
         assert_eq!(titles(&kept), titles(&entries));
         assert_eq!(kept[1].system_name(), "Game Boy");
     }
@@ -1747,7 +1808,7 @@ mod tests {
 
         // Kept between runs.
         let cache = Paths::new(&dir.join("config"), &dir.join("data"));
-        run(&folders, Some(&cache), &mut |_, _| true);
+        run(&folders, Some(&cache), &|_| {}, &mut |_, _| true);
         let known = load_ids(&cache.library_ids);
         let kept = known.values().find_map(|k| k.game.as_ref()).unwrap();
         assert_eq!((kept.0.id, &kept.1), ("psx", id));
@@ -1874,7 +1935,7 @@ mod tests {
         assert_eq!(names, ["a.gb", "c.zip", "notes.txt"]);
 
         let cache = Paths::new(&dir.join("config"), &dir.join("data"));
-        run(&folders, Some(&cache), &mut |_, _| true);
+        run(&folders, Some(&cache), &|_| {}, &mut |_, _| true);
         let mut kept: Vec<String> = load_list(&cache.library_cache)
             .unwrap()
             .into_iter()
@@ -1938,7 +1999,7 @@ mod tests {
         let folders = Arc::new(Picked(DirFolders::new(vec![dir.join("roms")]), AtomicBool::new(false), Mutex::default()));
         let mut paths = Paths::new(&dir.join("config"), &dir.join("data"));
         paths.firmware = Some(Arc::new(FirmwareIndex::new(folders.clone(), dir.join("firmware.tsv"))));
-        run(folders.as_ref(), Some(&paths), &mut |_, _| true);
+        run(folders.as_ref(), Some(&paths), &|_| {}, &mut |_, _| true);
         assert_eq!(*folders.2.lock().unwrap(), [true]);
         assert_eq!(paths.firmware.unwrap().find("bios_CD_U.bin").len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1955,7 +2016,7 @@ mod tests {
         let folders = DirFolders::new(vec![dir.clone()]);
         let mut first = None;
         let paths = Paths::new(&dir.join("config"), &dir.join("data"));
-        run(&folders, Some(&paths), &mut |entries, _| {
+        run(&folders, Some(&paths), &|_| {}, &mut |entries, _| {
             first.get_or_insert(entries);
             true
         });
@@ -1984,7 +2045,7 @@ mod tests {
         }
         std::fs::write(dir.join("genesis/music.bin"), vec![0; 2352 * 20]).unwrap();
         let mut last = Vec::new();
-        run(&DirFolders::new(vec![dir.clone()]), None, &mut |entries, _| {
+        run(&DirFolders::new(vec![dir.clone()]), None, &|_| {}, &mut |entries, _| {
             last = entries.iter().map(|e| e.name.clone()).collect();
             true
         });
@@ -2006,11 +2067,15 @@ mod tests {
         let folders = Counting(DirFolders::new(vec![dir.join("roms")]), Default::default());
 
         let mut sent = Vec::new();
-        run(&folders, Some(&cache), &mut |entries, done| {
+        let heard = Mutex::new(Vec::new());
+        run(&folders, Some(&cache), &|p| heard.lock().unwrap().push(p), &mut |entries, done| {
             sent.push((entries, done));
             true
         });
         assert_eq!(reads(&folders), 4);
+        let mut told: Vec<_> = (0..=4).map(|n| Progress::Reading(n, 4)).collect();
+        told.push(Progress::Done);
+        assert_eq!(heard.into_inner().unwrap(), told);
         // As listed (the photos are a zip at the top: maybe a game), then
         // as read.
         let names = |e: &[Entry]| {
@@ -2042,7 +2107,7 @@ mod tests {
         // reads nothing.
         assert_eq!(names(&cached(&cache).unwrap()), want);
         sent.clear();
-        run(&folders, Some(&cache), &mut |entries, done| {
+        run(&folders, Some(&cache), &|_| {}, &mut |entries, done| {
             sent.push((entries, done));
             true
         });
@@ -2052,7 +2117,7 @@ mod tests {
 
         // A changed file is read again.
         std::fs::write(dir.join("roms/gray.gb"), b"longer now").unwrap();
-        run(&folders, Some(&cache), &mut |_, _| true);
+        run(&folders, Some(&cache), &|_| {}, &mut |_, _| true);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(reads(&folders), 1);
     }
@@ -2092,7 +2157,7 @@ mod tests {
         let folders = DirFolders::new(vec![dir.join("roms")]);
         let titles = |paths: &Paths| {
             let mut last = Vec::new();
-            run(&folders, Some(paths), &mut |entries, _| {
+            run(&folders, Some(paths), &|_| {}, &mut |entries, _| {
                 last = entries.into_iter().map(|e| e.title).collect();
                 true
             });
@@ -2175,7 +2240,7 @@ mod tests {
         let cache = dir.join("data").join("firmware.tsv");
         paths.firmware = Some(Arc::new(FirmwareIndex::new(folders.clone(), cache.clone())));
         let mut titles = Vec::new();
-        run(folders.as_ref(), Some(&paths), &mut |entries, _| {
+        run(folders.as_ref(), Some(&paths), &|_| {}, &mut |entries, _| {
             titles = entries.into_iter().map(|e| e.title).collect();
             true
         });
