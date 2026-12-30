@@ -100,7 +100,7 @@ pub trait GameFolders: Send + Sync {
     /// The files in the folders of firmware, each in a [`FIRMWARE_FOLDER`];
     /// `None` if those folders haven't changed since they were last listed.
     /// Asked for after every [`list`](GameFolders::list), which leaves those
-    /// folders out.
+    /// folders out, and now and then while the games are read.
     fn list_firmware(&self) -> Option<Vec<FoundFile>> {
         None
     }
@@ -487,8 +487,14 @@ fn run(
         return;
     }
     let found = files.len();
+    let beside = Beside::new(&files);
+    let on_playlists = on_playlists(folders, &files, &beside);
+    let mut entries = games(files.clone());
+    entries.retain(|e| !on_playlists.contains(&e.location));
+    let of_games: HashSet<&str> = entries.iter().map(|e| e.location.as_str()).collect();
+    let kept: Vec<FoundFile> = files.iter().filter(|f| of_games.contains(f.location.as_str())).cloned().collect();
     if let Some(p) = paths
-        && let Err(e) = save_list(&p.library_cache, &files)
+        && let Err(e) = save_list(&p.library_cache, &kept)
     {
         log::warn!(
             "cannot save the library to {}: {e}",
@@ -500,8 +506,6 @@ fn run(
         index.set(FirmwareIn::GameFolders, files.iter().filter(|f| folder_key(&f.folder) == FIRMWARE_FOLDER).cloned().collect());
     }
     let dat_files: Vec<FoundFile> = files.iter().filter(|f| is_dat(&f.name)).cloned().collect();
-    let beside = Beside::new(&files);
-    let mut entries = games(files);
     let mut gone = vec![false; entries.len()];
     let mut todo = Vec::new();
     for (i, e) in entries.iter_mut().enumerate() {
@@ -520,6 +524,15 @@ fn run(
     if !send(shown(&entries, &gone), false) {
         return;
     }
+    // A folder picked for firmware is looked through once the library shows,
+    // since a collection for every system has thousands of files, and before
+    // the games are read, which can take minutes. One may be picked then.
+    let look_for_firmware = || {
+        if let (Some(index), Some(files)) = (index, folders.list_firmware()) {
+            index.set(FirmwareIn::Picked, files);
+        }
+    };
+    look_for_firmware();
 
     // Match what was read before against the DATs as they are now: one may
     // have been added or updated.
@@ -595,6 +608,7 @@ fn run(
                     if let Some(p) = paths {
                         save_ids(&p.library_ids, &known);
                     }
+                    look_for_firmware();
                     if !send(shown(&entries, &gone), false) {
                         stop.store(true, Ordering::Relaxed);
                         return false;
@@ -624,11 +638,6 @@ fn run(
     }
     progress(Progress::Done);
     send(shown(&entries, &gone), true);
-    // A folder picked for firmware is looked through last, with the library
-    // already shown: a collection for every system has thousands of files.
-    if let (Some(index), Some(files)) = (index, folders.list_firmware()) {
-        index.set(FirmwareIn::Picked, files);
-    }
 }
 
 /// The entries not `gone`, sorted by title (a DAT may have renamed some),
@@ -647,12 +656,14 @@ fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
 }
 
 /// A game on several discs shows once: as its `.m3u` playlist, which hides
-/// the discs named like it in its folder and below; else as its lowest
+/// the discs named like it in its folder and below (and any it lists:
+/// [`on_playlists`]); else as its lowest
 /// `(Disc N)` beside the others, titled without the number. Loading it
 /// finds the rest ([`tessera_loader::disc::open_set`]).
 fn one_per_set(entries: &mut Vec<Entry>) {
     use tessera_loader::disc::disc_number;
     without_named(entries);
+    without_music(entries);
     // The name's stem without its disc number: what a set's files share.
     let set = |name: &str| {
         let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
@@ -712,6 +723,17 @@ impl Beside {
         // and found where a path can find it.
         self.0.get(&(folder_of(location).to_string(), name.to_lowercase()))
     }
+}
+
+/// Where the discs are that an `.m3u` playlist beside them lists, whatever
+/// they're called: the playlist is the game. One that lists a disc that
+/// isn't there wouldn't start, so it hides nothing.
+fn on_playlists(folders: &dyn GameFolders, files: &[FoundFile], beside: &Beside) -> HashSet<String> {
+    let discs = |f: &FoundFile| -> Option<Vec<String>> {
+        let text = folders.read(&f.location).ok()?;
+        tessera_loader::disc::playlist(&String::from_utf8_lossy(&text)).iter().map(|name| beside.find(&f.location, name).cloned()).collect()
+    };
+    files.iter().filter(|f| f.name.to_ascii_lowercase().ends_with(".m3u")).filter_map(discs).flatten().collect()
 }
 
 /// Where the file `name` beside the one at `location` is, without a
@@ -902,6 +924,20 @@ fn without_named(entries: &mut Vec<Entry>) {
     entries.retain(|e| !is_loose(&e.name) || disc(e).is_none_or(|d| !sheets.contains(&d)));
 }
 
+/// Leaves out the discs of music that cartridges beside them play
+/// ([`tessera_loader::load_beside`]): ones no console starts.
+fn without_music(entries: &mut Vec<Entry>) {
+    let is = |e: &Entry, kind| e.system.is_some_and(|s| s.kind == kind);
+    let discs: HashSet<(String, String)> = entries
+        .iter()
+        .filter(|e| is(e, SystemKind::Megadrive))
+        .flat_map(|e| tessera_loader::disc_names(&e.name).into_iter().map(|n| (folder_of(&e.location).to_string(), n.to_lowercase())))
+        .collect();
+    entries.retain(|e| {
+        !is(e, SystemKind::SegaCd) || e.id.is_none() || !e.region().is_empty() || !discs.contains(&(folder_of(&e.location).to_string(), e.name.to_lowercase()))
+    });
+}
+
 fn is_dat(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".dat")
 }
@@ -1016,7 +1052,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 4";
+const IDS_VERSION: &str = "tessera library ids 5";
 
 /// A text field for a tab-separated line.
 fn field(s: &str) -> String {
@@ -1402,13 +1438,13 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
     "electron", "fba", "fbneo", "fm7", "fmtowns", "gameandwatch", "gamecom",
     "gamecube", "gc", "gmaster", "gx4000", "intellivision",
-    "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "megacd",
+    "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame",
     "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "pv1000", "samcoupe", "saturn", "scummvm",
-    "scv", "sega32x", "segacd", "solarus", "spectravideo", "stv",
+    "scv", "sega32x", "solarus", "spectravideo", "stv",
     "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
     "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",
     "wii", "wiiu", "wonderswan", "wonderswancolor", "x1", "x68000", "xbox", "xbox360",
@@ -1427,8 +1463,9 @@ fn probe(file: FoundFile) -> Option<Entry> {
     }
     let folder = GameSystem::by_folder(&file.folder);
     let system = match SystemKind::from_file_name(&file.name) {
-        // Its folder says which of the systems it plays, until it's read.
-        Some(kind) => Some(folder.filter(|s| s.kind == kind).unwrap_or_else(|| kind.main_system())),
+        // Its folder says which of the systems it could be for, until
+        // it's read: a disc image's name doesn't.
+        Some(kind) => Some(folder.filter(|s| s.kind == kind || (s.kind.uses_discs() && kind.uses_discs())).unwrap_or_else(|| kind.main_system())),
         None if tessera_loader::disc::is_loose(&file.name) => Some(folder.filter(|s| {
             // Or a cartridge under a name that says nothing, in the folder
             // of a system that has those.
@@ -1475,6 +1512,11 @@ mod tests {
         // `.bin` anywhere else is nobody's.
         assert_eq!(system("psx", "Game (USA).bin", 700 << 20), Some(Some("psx")));
         assert_eq!(system("psx", "scph5501.bin", 0x8_0000), None);
+        assert_eq!(system("segacd", "bios_CD_U.bin", 0x2_0000), None);
+        // Nor does a disc image's name say whose disc it is.
+        assert_eq!(system("segacd", "Game (USA).chd", 1), Some(Some("segacd")));
+        assert_eq!(system("Sega - Mega-CD - Sega CD", "Game (USA).m3u", 1), Some(Some("segacd")));
+        assert_eq!(system("roms", "Game (USA).chd", 1), Some(Some("psx")));
         assert_eq!(system("gb", "Game (USA).bin", 0x8_0000), None);
     }
 
@@ -1925,6 +1967,90 @@ mod tests {
 
     fn reads(folders: &Counting) -> usize {
         folders.1.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_firmware_folder_is_looked_through_before_the_games_are_read() {
+        /// Says on reading a game whether the firmware was listed by then.
+        struct Picked(DirFolders, AtomicBool, Mutex<Vec<bool>>);
+        impl GameFolders for Picked {
+            fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
+                self.0.list(progress)
+            }
+            fn list_firmware(&self) -> Option<Vec<FoundFile>> {
+                (!self.1.swap(true, Ordering::Relaxed)).then(|| {
+                    let name = "bios_CD_U.bin".to_string();
+                    vec![FoundFile { location: format!("/BIOS/{name}"), name, folder: FIRMWARE_FOLDER.into(), size: 1, modified: 0 }]
+                })
+            }
+            fn read(&self, location: &str) -> io::Result<Vec<u8>> {
+                self.2.lock().unwrap().push(self.1.load(Ordering::Relaxed));
+                self.0.read(location)
+            }
+            fn changed(&self) -> bool {
+                false
+            }
+            fn folder_count(&self) -> usize {
+                1
+            }
+        }
+        let dir = temp_dir("firmware-first");
+        make(&dir, &["roms/gb/a.gb"]);
+        let folders = Arc::new(Picked(DirFolders::new(vec![dir.join("roms")]), AtomicBool::new(false), Mutex::default()));
+        let mut paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        paths.firmware = Some(Arc::new(FirmwareIndex::new(folders.clone(), dir.join("firmware.tsv"))));
+        run(folders.as_ref(), Some(&paths), &|_| {}, &mut |_, _| true);
+        assert_eq!(*folders.2.lock().unwrap(), [true]);
+        assert_eq!(paths.firmware.unwrap().find("bios_CD_U.bin").len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_playlist_hides_the_discs_it_lists_whatever_they_are_called() {
+        let dir = temp_dir("playlists");
+        make(&dir, &["segacd/Loose A.cue", "segacd/Loose A.bin", "segacd/Loose B.cue", "segacd/Loose B.bin", "segacd/Show CD 1.chd", "segacd/Show CD 2.chd", "segacd/Trap (USA) (Disc 1).chd"]);
+        std::fs::write(dir.join("segacd/Show (Prototype).m3u"), "Show CD 1.chd\nshow cd 2.chd").unwrap();
+        std::fs::write(dir.join("segacd/Loose.m3u"), "Loose A.cue\nLoose B.cue\n").unwrap();
+        // Its second disc is missing, so the first is still a game.
+        std::fs::write(dir.join("segacd/Trap (NA).m3u"), "Trap (USA) (Disc 1).chd\nTrap (USA) (Disc 2).chd\n").unwrap();
+        let folders = DirFolders::new(vec![dir.clone()]);
+        let mut first = None;
+        let paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        run(&folders, Some(&paths), &|_| {}, &mut |entries, _| {
+            first.get_or_insert(entries);
+            true
+        });
+        let names = |entries: Vec<FoundFile>| {
+            let mut names: Vec<String> = entries.into_iter().map(|f| f.name).collect();
+            names.sort();
+            names
+        };
+        // Kept so for the next start too.
+        let kept = load_list(&paths.library_cache).unwrap();
+        let first = first.unwrap();
+        assert!(kept.len() == first.len() && first.iter().all(|e| kept.iter().any(|f| f.name == e.name)));
+        assert_eq!(names(kept), ["Loose.m3u", "Show (Prototype).m3u", "Trap (NA).m3u", "Trap (USA) (Disc 1).chd"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_disc_of_music_shows_as_the_cartridge_that_plays_it() {
+        let dir = temp_dir("mode-1");
+        make(&dir, &["genesis/.keep"]);
+        let mut rom = vec![0u8; 0x400];
+        rom[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+        std::fs::write(dir.join("genesis/Song.md"), &rom).unwrap();
+        for name in ["Song", "Lone"] {
+            std::fs::write(dir.join(format!("genesis/{name}.cue")), "FILE \"music.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n").unwrap();
+        }
+        std::fs::write(dir.join("genesis/music.bin"), vec![0; 2352 * 20]).unwrap();
+        let mut last = Vec::new();
+        run(&DirFolders::new(vec![dir.clone()]), None, &|_| {}, &mut |entries, _| {
+            last = entries.iter().map(|e| e.name.clone()).collect();
+            true
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(last, ["Lone.cue", "Song.md"]);
     }
 
     #[test]

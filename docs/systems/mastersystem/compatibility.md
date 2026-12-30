@@ -25,6 +25,15 @@ the sound are quite those of a real console, and how a game feels to play.
 If you find a problem, please open an issue with the game and where it
 happens.
 
+## Boot ROMs
+
+Tried on 2026-12-29, each with *Astro Warrior* and, but for Japan's, *Bubble
+Bobble*: the Americas' 1.0 and 1.3, Japan's 2.1, five that go by
+Europe's name, and Korea's. Each shows its logo and starts the game. So does the Game
+Gear's, with *Columns*. Sega's prototype of 1986 (M404) stays on its logo; it
+isn't known what it waits for. The ROM of the shops' display unit isn't a
+console's, and doesn't run.
+
 ## Two Game Gears
 
 Tried with scripted presses, both consoles playing the same game, on

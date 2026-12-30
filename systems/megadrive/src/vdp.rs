@@ -787,10 +787,22 @@ impl Vdp {
     /// can and return that clock; otherwise return `clock` unchanged. The
     /// caller rounds the result up to the 68000's own clock.
     pub fn settle<S: DmaSource>(&mut self, clock: u64, src: &mut S) -> u64 {
+        let mut never = u64::MAX;
+        self.settle_with_gun(clock, src, &mut never)
+    }
+
+    /// The same, with a light gun that sees the beam at `gun`: it latches
+    /// the counters then, though the 68000 is held, and `gun` becomes
+    /// never.
+    pub fn settle_with_gun<S: DmaSource>(&mut self, clock: u64, src: &mut S, gun: &mut u64) -> u64 {
         self.sync();
         if self.dma_from_bus() {
             while self.dma_from_bus() {
                 self.step(src);
+                if self.clock >= *gun {
+                    self.latch_hv();
+                    *gun = u64::MAX;
+                }
             }
             self.hold_until = self.hold_until.max(self.clock);
         }

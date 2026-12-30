@@ -7,18 +7,21 @@
 mod boards;
 mod bus;
 mod cart;
+mod cd;
 mod cheats;
 mod console;
 mod header;
 mod i2c;
 mod io;
 pub mod retroarch;
+mod segacd;
 mod sound;
 mod svp;
 pub mod vdp;
 pub mod ym2612;
 
 pub use console::{Controllers, Genesis, LoadError, Region};
+pub use segacd::SegaCd;
 pub use boards::{EEPROMS, Eeprom, Line, eeprom_of};
 pub use header::{Header, Ram, Regions, SMD_HEADER, is_cartridge, is_smd, plain};
 
@@ -71,6 +74,9 @@ pub const INFO: SystemInfo = SystemInfo {
     players: 2,
 };
 
+/// The Sega CD: the same console, with a disc drive under or beside it.
+pub const SEGA_CD_INFO: SystemInfo = SystemInfo { id: "segacd", name: "Sega CD / Mega-CD", ..INFO };
+
 /// How long the boot ROM is.
 pub const BOOT_ROM_SIZE: usize = 0x800;
 
@@ -94,6 +100,61 @@ pub const BIOS: &[BiosFile] = &[BiosFile {
     size: cart::PATCH_SIZE,
     required: false,
 }];
+
+/// The Sega CD's BIOS, one for each region, which shows the opening screen
+/// and drives the disc for every game. A game starts only with its own
+/// region's, and none without; no one of them is needed by every game.
+pub const SEGA_CD_BIOS: &[BiosFile] = &[
+    BiosFile {
+        file_name: "bios_CD_U.bin",
+        alt_names: &["us_scd1_9210.bin", "us_scd2_9306.bin", "us_scd2_9303.bin"],
+        description: "Sega CD BIOS (USA)",
+        size: SEGA_CD_BIOS_SIZE,
+        required: false,
+    },
+    BiosFile {
+        file_name: "bios_CD_E.bin",
+        alt_names: &["eu_mcd1_9210.bin", "eu_mcd2_9303.bin", "eu_mcd2_9306.bin"],
+        description: "Mega-CD BIOS (Europe)",
+        size: SEGA_CD_BIOS_SIZE,
+        required: false,
+    },
+    BiosFile {
+        file_name: "bios_CD_J.bin",
+        alt_names: &["jp_mcd1_9112.bin", "jp_mcd1_9111.bin", "jp_mcd2_921222.bin"],
+        description: "Mega-CD BIOS (Japan)",
+        size: SEGA_CD_BIOS_SIZE,
+        required: false,
+    },
+];
+
+/// What a cartridge that comes with a disc can use: the console's own, and
+/// the Sega CD's.
+pub(crate) const BIOS_WITH_CD: &[BiosFile] = &[BIOS[0], BIOS[1], SEGA_CD_BIOS[0], SEGA_CD_BIOS[1], SEGA_CD_BIOS[2]];
+
+/// How long a Sega CD's BIOS is.
+const SEGA_CD_BIOS_SIZE: usize = 0x2_0000;
+
+/// The Sega CD's: the console's, but for the boot ROM, which a console
+/// with the drive never starts from; and what goes in the slot.
+pub const SEGA_CD_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "The console the game runs on. Auto goes by the disc, which starts only on a console of its own region. Each region has its own BIOS file, and the game needs that one. A European console runs at 50 frames a second and the others at 60.",
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("americas", "Sega CD (Americas)"), ("japan", "Mega-CD (Japan)"), ("europe", "Mega-CD (Europe)")]),
+        default: "auto",
+    },
+    SETTINGS[1],
+    SETTINGS[2],
+    SettingDef {
+        key: "memory_cart",
+        label: "Memory cartridge",
+        description: "The Backup RAM Cart in the console's slot: sixteen times the room for saves the console has itself, which holds only a few games'. Games and the BIOS offer it where there is one. Each game has its own here, kept with its save.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+];
 
 pub const SETTINGS: &[SettingDef] = &[
     SettingDef {

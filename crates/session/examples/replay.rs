@@ -4,16 +4,22 @@
 //! on noting each frame's memory, rewind, and play the same buttons on
 //! from the frame it went back to, which must give the same memory.
 //!
-//!     cargo run --release -p tessera-session --example replay -- [--frames 3600] <file>...
+//!     cargo run --release -p tessera-session --example replay -- [--frames 3600] [--bios folder] <file>...
 //!
-//! Discs run on the bundled OpenBIOS (there's no BIOS in its empty home).
+//! PlayStation discs run on the bundled OpenBIOS (there's no BIOS in its
+//! empty home). `--bios` names a folder of firmware, which a Sega CD game
+//! can't start without. It says too how much memory rewind took.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use tessera_core::{Button, InputState};
 use tessera_platform::AudioOutput;
 use tessera_session::{Action, Config, Movie, Paths, Recording, Session, recording::checksum};
+
+/// A folder of firmware, if one was named.
+static BIOS: OnceLock<PathBuf> = OnceLock::new();
 
 /// Sums up the sound it's given.
 struct Listen(u32);
@@ -47,7 +53,13 @@ fn open(path: &Path, home: &Path) -> Result<Session, String> {
         tessera_loader::load(&name, data)
     }
     .map_err(|e| e.to_string())?;
-    Ok(Session::new(loaded, Paths::new(home, home), Config::default()))
+    let mut config = Config::default();
+    config.paths.bios.extend(BIOS.get().cloned());
+    let s = Session::new(loaded, Paths::new(home, home), config);
+    match s.missing_firmware() {
+        Some(what) => Err(format!("it needs {what}")),
+        None => Ok(s),
+    }
 }
 
 /// One frame, however the pacing counts it.
@@ -108,7 +120,7 @@ fn check(path: &Path, frames: u32) -> Result<String, String> {
             return Err(format!("two playbacks differ (picture, sound): {runs:X?}"));
         }
         let back = rewind(path, &home)?;
-        Ok(format!("{} KB; rewound {back} frames", size.div_ceil(1024)))
+        Ok(format!("{} KB; {back}", size.div_ceil(1024)))
     })();
     let _ = std::fs::remove_dir_all(&home);
     result
@@ -135,7 +147,7 @@ fn random_inputs(n: usize) -> Vec<InputState> {
 /// Play 1,500 frames noting each one's memory, rewind for 60 updates, find
 /// the frame that brought back, and play on from there with the same
 /// buttons: every frame's memory must match. How far back it went.
-fn rewind(path: &Path, home: &Path) -> Result<usize, String> {
+fn rewind(path: &Path, home: &Path) -> Result<String, String> {
     let mut s = open(path, home)?;
     let inputs = random_inputs(1500);
     let mut audio = Listen(0);
@@ -144,6 +156,7 @@ fn rewind(path: &Path, home: &Path) -> Result<usize, String> {
         step(&mut s, input, &mut audio);
         sums.push(checksum(s.system()));
     }
+    let (states, bytes) = s.rewind_memory();
     let frame = Duration::from_secs_f64(1.0 / s.info().frame_rate);
     s.hotkey(Action::Rewind, true);
     for _ in 0..60 {
@@ -158,7 +171,7 @@ fn rewind(path: &Path, home: &Path) -> Result<usize, String> {
             return Err(format!("memory differs {} frames after rewinding", i - at));
         }
     }
-    Ok(inputs.len() - 1 - at)
+    Ok(format!("rewound {} frames; {states} states kept in {} KB", inputs.len() - 1 - at, bytes.div_ceil(1024)))
 }
 
 fn main() {
@@ -166,6 +179,10 @@ fn main() {
     let mut frames = 3600;
     if args.first().is_some_and(|a| a == "--frames") {
         frames = args.get(1).and_then(|n| n.parse().ok()).expect("--frames <number>");
+        args.drain(..2);
+    }
+    if args.first().is_some_and(|a| a == "--bios") {
+        let _ = BIOS.set(PathBuf::from(args.get(1).expect("--bios <folder>")));
         args.drain(..2);
     }
     let mut failed = 0;

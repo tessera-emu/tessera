@@ -23,6 +23,8 @@ pub enum GameFrom {
     File(PathBuf),
     /// No game: a linked machine with no cartridge.
     Nothing,
+    /// No game: a system started on one of its firmware files.
+    Firmware(tessera_loader::SystemKind, usize),
 }
 
 impl GameFrom {
@@ -30,30 +32,32 @@ impl GameFrom {
         match self {
             GameFrom::Library(location) => st.folders.read(location),
             GameFrom::File(path) => std::fs::read(path),
-            GameFrom::Nothing => Ok(Vec::new()),
+            GameFrom::Nothing | GameFrom::Firmware(..) => Ok(Vec::new()),
         }
         .context("reading the file")
     }
 
-    /// A disc game, read in pieces; a cue sheet's files are beside it.
-    pub fn load_disc(&self, st: &State, name: &str) -> Result<tessera_loader::Loaded> {
-        let loaded = match self {
-            GameFrom::Library(location) => {
-                let file = st.folders.open(location).context("opening the disc")?;
-                let mut beside = |other: &str| st.folders.open(&library::beside(location, other));
-                tessera_loader::load_disc(name, file, &mut beside)
-            }
-            GameFrom::File(path) => {
-                let open = |p: &Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
-                    Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
-                };
-                let dir = path.parent().unwrap_or(Path::new(""));
-                let mut beside = |other: &str| open(&dir.join(other));
-                tessera_loader::load_disc(name, open(path).context("opening the disc")?, &mut beside)
-            }
-            GameFrom::Nothing => anyhow::bail!("no game"),
+    /// The game, named `name`. A disc is read in pieces, a cue sheet's
+    /// files from beside it; a cartridge is read whole, and may have a disc
+    /// beside it.
+    pub fn load(&self, st: &State, name: &str, disc: bool) -> Result<tessera_loader::Loaded> {
+        let open = |p: &Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
+            Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
         };
-        Ok(loaded?)
+        let mut beside = |other: &str| match self {
+            GameFrom::Library(location) => st.folders.open(&library::beside(location, other)),
+            GameFrom::File(path) => open(&path.with_file_name(other)),
+            GameFrom::Nothing | GameFrom::Firmware(..) => Err(std::io::ErrorKind::NotFound.into()),
+        };
+        if !disc {
+            return Ok(tessera_loader::load_beside(name, self.read(st)?, &mut beside)?);
+        }
+        let file = match self {
+            GameFrom::Library(location) => st.folders.open(location),
+            GameFrom::File(path) => open(path),
+            GameFrom::Nothing | GameFrom::Firmware(..) => anyhow::bail!("no game"),
+        };
+        Ok(tessera_loader::load_disc(name, file.context("opening the disc")?, &mut beside)?)
     }
 }
 

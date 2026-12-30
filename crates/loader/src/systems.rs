@@ -120,6 +120,17 @@ pub static MEGA_DRIVE: GameSystem = GameSystem {
     folders: &["megadrive", "genesis", "megadrivejp", "segagenesis", "segamegadrive", "segamegadrivegenesis", "megadrivegenesis", "genesismegadrive"],
 };
 
+/// The Genesis's disc drive, the Mega-CD outside North America: a
+/// console of its own here, as its games are.
+pub static SEGA_CD: GameSystem = GameSystem {
+    id: "segacd",
+    name: "Sega CD / Mega-CD",
+    code: "SCD",
+    maker: "Sega",
+    kind: SystemKind::SegaCd,
+    folders: &["segacd", "megacd", "megacdjp", "segamegacd", "segamegacdsegacd", "segacdmegacd", "megacdsegacd"],
+};
+
 /// Sega's first console.
 pub static SG_1000: GameSystem = GameSystem {
     id: "sg-1000",
@@ -151,7 +162,7 @@ pub static GAME_GEAR: GameSystem = GameSystem {
 
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 12] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR];
+pub static SYSTEMS: [&GameSystem; 13] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {

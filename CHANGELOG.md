@@ -21,6 +21,12 @@ betas before 0.1.0 are on the
   the later console's sound.
 - The core is new, and few of its games have been played for long: expect
   one now and then that goes wrong.
+- **Sega CD and Mega-CD:** games from the Americas, Japan and Europe play,
+  with saves, a memory cartridge, save states and rewind. They need the BIOS
+  of their region. The core is new: expect a game now and then that goes
+  wrong.
+- **Genesis with a Sega CD:** cartridge games that play their music from a
+  disc do so, with the disc beside the game under the same name.
 - **Library:** when finding your games takes more than a moment, a line at
   the bottom of the screen says how far it is, and a notice says how many
   new games were added.
@@ -40,6 +46,10 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Android:** the files in a BIOS folder are found before the games are read,
+  not after, which could take minutes in a large library.
+- **Library:** a game with an `.m3u` playlist shows once, whatever its discs
+  are called. Its saves go by the playlist's name.
 - **Game Boy Advance:** games take about a fifth less of the processor on a
   computer and a third less on Android, with the same picture.
 - **Android:** most games take between a tenth and a quarter less of the

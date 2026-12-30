@@ -49,6 +49,21 @@ to choose one: *Sonic the Hedgehog 3* makes *Sonic 3 & Knuckles*. Knuckles in
 `sk2chip.bin`, in the [`bios` folder](files.md). A file that already has
 both games joined plays as it is.
 
+## Music from a disc
+
+A few homebrew games and hacks play their music from a disc in a Sega CD
+attached to the console. Put the disc beside the game under the same name
+(`Game.md` with `Game.cue` or `Game.chd`), and a
+[Sega CD BIOS](sega-cd.md#bios) in the firmware folder: Tessera then starts
+the game with the drive attached. Without the BIOS, or a disc of its name,
+the game plays as it would with no drive.
+
+- A zipped game works; its disc can't be zipped. The game's file has to end
+  in `.md`, `.gen` or `.smd` (or `.zip`, `.7z`), not `.bin`.
+- The music has to be `.bin` or `.wav`, not `.mp3`, `.flac` or `.ogg`.
+- Only what the cartridge saves itself is kept, not what a game saves in the
+  Sega CD's memory.
+
 ## The boot ROM
 
 Later consoles showed a license screen before each game. With

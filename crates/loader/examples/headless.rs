@@ -4,7 +4,7 @@
 //!     cargo run --release -p tessera-loader --example headless -- <file> [frames]
 //!         [--png out.png] [--wav out.wav] [--bios file]... [--setting key=value]...
 //!         [--press [<player>:]<button>@<frame>]... [--cheat <line>+<line>]...
-//!         [--point <across>,<down>@<frame>]... [--fire <frame>]...
+//!         [--point <across>,<down>@<frame>]... [--fire <frame>]... [--disc <number>@<frame>]...
 //!
 //! Reports emulation speed, and what the system says about the machine (the
 //! Game Boy: its cartridge, serial output, and whether the CPU locked up).
@@ -14,6 +14,7 @@
 //! aims the first player's light gun, or whatever else points at the picture,
 //! from that frame on, at shares of the picture from its top left (`off@300`:
 //! away from it), and `--fire 320` pulls its trigger for 6 frames.
+//! `--disc 2@900` changes to the game's second disc at frame 900.
 //! `--type "SHIFT+2 A CR@300"` types on the system's own keyboard, by what
 //! its keys say, a key every 12 frames.
 //! `--pack` puts a file in the slot of the game's cartridge, for one that
@@ -31,7 +32,6 @@
 use std::time::Instant;
 
 use tessera_core::{Button, Framebuffer, InputState};
-use tessera_loader::load;
 
 fn parse_button(s: &str) -> Option<Button> {
     Some(match s.to_ascii_lowercase().as_str() {
@@ -123,6 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut typed: Vec<(Vec<String>, u32)> = Vec::new();
     let mut points: Vec<(Option<(f32, f32)>, u32)> = Vec::new();
     let mut fires: Vec<u32> = Vec::new();
+    let mut changes: Vec<(usize, u32)> = Vec::new();
 
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -166,6 +167,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 points.push((at, f.parse()?));
             }
             "--fire" => fires.push(args.next().ok_or("--fire needs a frame")?.parse()?),
+            "--disc" => {
+                let spec = args.next().ok_or("--disc needs <number>@<frame>")?;
+                let (n, at) = spec.split_once('@').ok_or("--disc needs <number>@<frame>")?;
+                changes.push((n.parse::<usize>()?.checked_sub(1).ok_or("discs count from 1")?, at.parse()?));
+            }
             _ if path.is_none() => path = Some(a),
             _ => frames = a.parse()?,
         }
@@ -173,16 +179,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = path.ok_or("usage: headless <file> [frames] [--png out.png] [--wav out.wav] [--press button@frame]")?;
 
     let name = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
+    let open = |p: &std::path::Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
+        Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
+    };
+    let dir = std::path::Path::new(&path).parent().unwrap_or(std::path::Path::new("")).to_path_buf();
+    let mut beside = |n: &str| open(&dir.join(n));
     let game = if tessera_loader::disc::is_disc(&name) {
         // A disc is read a sector at a time; a cue sheet's files beside it.
-        let open = |p: &std::path::Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
-            Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
-        };
-        let dir = std::path::Path::new(&path).parent().unwrap_or(std::path::Path::new("")).to_path_buf();
-        let mut beside = |n: &str| open(&dir.join(n));
         tessera_loader::load_disc(&name, open(std::path::Path::new(&path))?, &mut beside)?
     } else {
-        load(&name, std::fs::read(&path)?)?
+        tessera_loader::load_beside(&name, std::fs::read(&path)?, &mut beside)?
     };
     println!("file: {} ({} bytes)", game.file.name, game.file.data.len());
     let mut system = game.system;
@@ -233,6 +239,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let first = inputs[0].as_mut().unwrap();
         first.gun.at = points.iter().filter(|p| p.1 <= frame).max_by_key(|p| p.1).and_then(|p| p.0);
         first.gun.trigger = fires.iter().any(|&at| (at..at + 6).contains(&frame));
+        for &(disc, _) in changes.iter().filter(|c| c.1 == frame) {
+            system.change_disc(disc)?;
+        }
         system.run_frame_with(&inputs);
         if sums_out.is_some() {
             let ram = first_region(system.as_ref()).iter().fold(0xCBF2_9CE4_8422_2325u64, |sum, &b| (sum ^ b as u64).wrapping_mul(0x0100_0000_01B3));

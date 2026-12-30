@@ -1,6 +1,7 @@
 //! The console: the 68000, and the bus with everything else on it.
 
 use tessera_core::{BiosFile, Button, CheatFormat, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader, StateWriter, System, SystemInfo};
+use tessera_core::disc::{SECTOR_BYTES, user_data};
 use tessera_cpu::m68k;
 
 use crate::bus::Bus;
@@ -9,7 +10,7 @@ use crate::cheats::{self, Cheat};
 use crate::header::{Header, plain};
 use crate::io::{Device, Port};
 use crate::ym2612::Model;
-use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, PATCH_FILE, SETTINGS};
+use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, MASTER_CLOCK, MASTER_CLOCK_PAL, BIOS_WITH_CD, PATCH_FILE, SEGA_CD_BIOS_SIZE, SEGA_CD_INFO, SETTINGS};
 
 /// Which console a game is played on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -42,12 +43,15 @@ impl Region {
 pub enum LoadError {
     /// The file is too short to hold the 68000's first two vectors.
     TooShort,
+    /// The file isn't as long as a Sega CD's BIOS.
+    NotABios,
 }
 
 impl std::fmt::Display for LoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LoadError::TooShort => write!(f, "the file is too short to be a Genesis game"),
+            LoadError::NotABios => write!(f, "a Sega CD's BIOS is {} KB, and the file isn't", SEGA_CD_BIOS_SIZE / 1024),
         }
     }
 }
@@ -77,7 +81,9 @@ pub enum Controllers {
 const THREE_BUTTON: &[&str] = &["00001122", "00004016", "MK-1304", "T-103026", "T-113106", "T-119106", "T-48036", "T-49116", "T-49186", "T-83056"];
 /// Games that want the mouse in the first port, where the others have it
 /// in the second.
-const MOUSE_FIRST: &[&str] = &["MK-1552", "T-130016"];
+const MOUSE_FIRST: &[&str] = &["MK-1552", "T-130016", MY_PAINT];
+/// A disc, and the BIOS that starts it wants a pad there.
+const MY_PAINT: &str = "T-109015";
 /// Games that take half of what the mouse says each time they ask, and
 /// lose the odd one: a slow hand wouldn't move *Busytown*'s pointer at all.
 const MOUSE_HALVED: &[&str] = &["MK-1552"];
@@ -92,7 +98,7 @@ impl Controllers {
             Controllers::ThreeButton => [Device::ThreeButton; 2],
             Controllers::Tap => [Device::Tap, pad],
             Controllers::FourWay => [Device::FourWay, Device::FourWaySelect],
-            Controllers::Mouse if MOUSE_FIRST.contains(&product) => [Device::Mouse, pad],
+            Controllers::Mouse if MOUSE_FIRST.contains(&product) && product != MY_PAINT => [Device::Mouse, pad],
             Controllers::Mouse => [pad, Device::Mouse],
             Controllers::Menacer => [pad, Device::Menacer],
             Controllers::Justifier => [pad, Device::Justifier],
@@ -125,6 +131,9 @@ pub struct Genesis {
     patch: Option<Vec<u8>>,
     /// Cheats that keep something in the console's memory.
     ram_cheats: Vec<Cheat>,
+    /// The disc a cartridge came with, until there is a drive for it.
+    disc: Option<Box<dyn tessera_core::Disc>>,
+    comes_with_disc: bool,
     /// Where the mouse's player last pointed, as shares of the picture.
     pointed: Option<(f32, f32)>,
 }
@@ -153,11 +162,83 @@ impl Genesis {
             top: None,
             patch: None,
             ram_cheats: Vec::new(),
+            disc: None,
+            comes_with_disc: false,
             pointed: None,
         };
         console.plug(Controllers::Auto);
         console.cpu.reset(&mut console.bus);
         Ok(console)
+    }
+
+    /// A console with a Sega CD under it and no cartridge, switched on:
+    /// it starts from `bios`, the drive's own, which is of one region as
+    /// the console must be. The drive is empty until a disc is put in.
+    pub fn sega_cd(bios: &[u8], choice: Region) -> Result<Genesis, LoadError> {
+        if bios.len() != SEGA_CD_BIOS_SIZE {
+            return Err(LoadError::NotABios);
+        }
+        let mut bios = bios.to_vec();
+        // Some copies have each pair of bytes the other way round.
+        if &bios[0x100..0x104] == b"ESAG" {
+            bios.as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.swap(0, 1));
+        }
+        let region = choice.of(None);
+        let rate = if region == Region::Europe { MASTER_CLOCK_PAL } else { MASTER_CLOCK };
+        let mut console = Genesis {
+            cpu: m68k::Cpu::default(),
+            bus: Bus::new(Cart::sega_cd(&bios, rate as u64), region == Region::Europe, region != Region::Japan, [Device::Nothing; 2]),
+            choice,
+            region,
+            header: None,
+            controllers: Controllers::Auto,
+            later: false,
+            boot: None,
+            boot_first: false,
+            knuckles: None,
+            top: None,
+            patch: None,
+            ram_cheats: Vec::new(),
+            disc: None,
+            comes_with_disc: false,
+            pointed: None,
+        };
+        console.plug(Controllers::Auto);
+        console.cpu.reset(&mut console.bus);
+        Ok(console)
+    }
+
+    /// A disc goes into the Sega CD's drive, or the one there comes out,
+    /// as if the lid had been opened and shut. The one that was there is
+    /// handed back. Without the drive, the disc comes straight back.
+    pub fn insert_disc(&mut self, disc: Option<Box<dyn tessera_core::Disc>>) -> Option<Box<dyn tessera_core::Disc>> {
+        if !self.bus.wires.memory.cart.is_sega_cd() {
+            return disc;
+        }
+        let mut disc = disc;
+        if let Some(disc) = &mut disc {
+            let mut sector = [0; SECTOR_BYTES];
+            let start = disc.tracks().first().map_or(0, |t| t.start);
+            let read = disc.read_sector(start, &mut sector);
+            self.header = read.ok().and_then(|()| Header::parse(user_data(&sector)?));
+            self.plug(self.controllers);
+        }
+        self.bus.wires.memory.cart.insert_disc(disc)
+    }
+
+    /// This cartridge comes with a disc: once there is a Sega CD's BIOS,
+    /// the drive is beside it with the disc in ("Mode 1"). Without one the
+    /// console has no drive, which such a game is made to find.
+    pub fn with_disc(mut self, disc: Box<dyn tessera_core::Disc>) -> Genesis {
+        self.disc = Some(disc);
+        self.comes_with_disc = true;
+        self
+    }
+
+    /// The Sega CD's lid is opened and the disc taken out: the drive says
+    /// it is open until a disc goes in, or none does.
+    pub fn open_lid(&mut self) -> Option<Box<dyn tessera_core::Disc>> {
+        self.bus.wires.memory.cart.open_lid()
     }
 
     /// The console the game is being played on, once `Auto` is settled.
@@ -174,6 +255,7 @@ impl Genesis {
         let pal = self.region == Region::Europe;
         if wires.vdp.pal() != pal {
             wires.vdp.set_pal(pal);
+            wires.memory.cart.set_rate(if pal { MASTER_CLOCK_PAL } else { MASTER_CLOCK } as u64);
         }
     }
 
@@ -222,7 +304,20 @@ impl Genesis {
             Some(top) => Cart::locked_on(knuckles, top, self.patch.as_deref()),
             None => knuckles.clone(),
         };
-        self.power(Cart::new(&rom));
+        let mut cart = Cart::new(&rom);
+        cart.take_cd(&mut self.bus.wires.memory.cart);
+        self.power(cart);
+    }
+
+    /// *My Paint* has the mouse in the first port, once the BIOS, which
+    /// runs from its own ROM, has started it.
+    fn hand_over_mouse(&mut self) {
+        let started = self.cpu.pc & 0xFF_FFFF >= 0x20_0000;
+        let wires = &mut self.bus.wires;
+        if started && wires.ports[1].device() == Device::Mouse && self.header.as_ref().is_some_and(|h| h.product() == MY_PAINT) {
+            wires.ports[0].swap(Device::Mouse);
+            wires.ports[1].swap(Device::SixButton);
+        }
     }
 
     /// Hand the ports what the players hold, before a frame.
@@ -277,10 +372,15 @@ impl Genesis {
                 Device::Menacer | Device::Justifier => {
                     port.buttons = held(Button::South) | (u8::from(first.gun.trigger) | held(Button::West)) << 1 | held(Button::East) << 2 | held(Button::Start) << 3;
                     let inside = |share: f32| (0.0..1.0).contains(&share);
+                    let product = self.header.as_ref().map_or("", Header::product);
+                    let off = if product == LOST_GOLD { LOST_GOLD_OFF } else { (0.0, 0.0) };
                     wires.gun_at = first.gun.at.filter(|&(x, y)| inside(x) && inside(y)).map_or(u64::MAX, |(x, y)| {
+                        let (x, y) = (x + off.0 / 320.0, y + off.1 / height);
                         let (delay, wide) = match port.device() {
+                            Device::Menacer if product.starts_with(LASER_GAMES) => MENACER_LASER,
                             Device::Menacer => MENACER,
                             _ if wires.vdp.holds_counters() => JUSTIFIER,
+                            _ if wires.memory.cart.is_sega_cd() => JUSTIFIER_LIVE_CD,
                             _ => JUSTIFIER_LIVE,
                         };
                         wires.vdp.beam_at((y * height) as u64, x * wide) + delay
@@ -310,11 +410,22 @@ impl Genesis {
 /// each for nine; *Lethal Enforcers II* starts at 24. The picture's edge
 /// is at 12.
 const MENACER: (u64, f32) = (68 * 16, 8.0 / 9.0);
+/// American Laser Games' discs (*Mad Dog McCree*, *Crime Patrol*, *Who Shot
+/// Johnny Rock?*) take off less, and count the width whole.
+const LASER_GAMES: &str = "T-111";
+const MENACER_LASER: (u64, f32) = (MENACER.0 - 360, 1.0);
+/// *Mad Dog II* takes off this many dots and lines more than they do until
+/// it is calibrated, by measure of where its shots fell.
+const LOST_GOLD: &str = "T-111065";
+const LOST_GOLD_OFF: (f32, f32) = (15.0, 18.0);
 const JUSTIFIER: (u64, f32) = (12 * 20, 1.0);
 /// *Lethal Enforcers*, the first, doesn't have the counters held: it reads
 /// them running, after a wait of its own, and leaves the rest to its
 /// calibration screen. With this its shots fall around the aim without it.
 const JUSTIFIER_LIVE: (u64, f32) = (21 * 20, 1.0);
+/// The same game on a Sega CD gets there later by a jump of 12 processor
+/// cycles: the BIOS's interrupts go through one in RAM.
+const JUSTIFIER_LIVE_CD: (u64, f32) = (JUSTIFIER_LIVE.0 - 12 * 7, 1.0);
 
 /// 2 has the cartridge in it, and what is plugged in; 3 the clocks the Z80
 /// is owed.
@@ -329,7 +440,7 @@ impl System for Genesis {
             Controllers::Menacer | Controllers::Justifier => 1,
             _ => 2,
         };
-        let info = SystemInfo { players, ..INFO };
+        let info = SystemInfo { players, ..if self.bus.wires.memory.cart.is_sega_cd() { SEGA_CD_INFO } else { INFO } };
         if self.bus.wires.vdp.pal() { SystemInfo { frame_rate: FRAME_RATE_PAL, audio_sample_rate: AUDIO_RATE_PAL, ..info } } else { info }
     }
 
@@ -338,6 +449,7 @@ impl System for Genesis {
     }
 
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
+        self.hand_over_mouse();
         self.press(inputs);
         self.write_ram_cheats();
         self.bus.wires.frame = false;
@@ -376,7 +488,9 @@ impl System for Genesis {
     fn drain_audio(&mut self, out: &mut Vec<f32>) {
         let wires = &mut self.bus.wires;
         wires.sound.run_to(wires.clock);
+        let from = out.len();
         wires.sound.drain(out);
+        wires.memory.cart.mix_disc(&mut out[from..]);
     }
 
     fn save_state(&self, w: &mut StateWriter) {
@@ -390,12 +504,15 @@ impl System for Genesis {
         if version != STATE_VERSION {
             return Err(StateError::UnsupportedVersion { section: *b"MD68", version });
         }
+        // The mouse may have changed ports since.
+        self.plug(self.controllers);
         self.cpu = m68k::Cpu::load_state(r)?;
         self.bus.load_state(r)
     }
 
     fn reset(&mut self) {
-        let cart = self.bus.wires.memory.cart.clone();
+        // Taken out and put back, not copied: a disc can't be in two.
+        let cart = std::mem::replace(&mut self.bus.wires.memory.cart, Cart::new(&[]));
         self.power(cart);
     }
 
@@ -411,6 +528,9 @@ impl System for Genesis {
             format!("console: {:?}, {:?}", self.region, self.bus.wires.ports.map(|p| p.device())),
             format!("68000: {:06X}{}", self.cpu.pc, if self.cpu.halted { " (halted)" } else { "" }),
         ]
+        .into_iter()
+        .chain(self.bus.wires.memory.cart.drive())
+        .collect()
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
@@ -422,26 +542,37 @@ impl System for Genesis {
     }
 
     fn memory_regions(&self) -> Vec<MemoryRegion> {
-        vec![MemoryRegion { id: "wram", name: "Work RAM", size: 0x1_0000, guest_base: 0xFF_0000, writable: true }]
+        let mut regions = vec![MemoryRegion { id: "wram", name: "Work RAM", size: 0x1_0000, guest_base: 0xFF_0000, writable: true }];
+        // The Sega CD's, where its second processor has them.
+        let cart = &self.bus.wires.memory.cart;
+        for (id, name, guest_base) in [("prg", "Program RAM", 0), ("word", "Word RAM", 0x08_0000)] {
+            if let Some(memory) = cart.cd_memory(id) {
+                regions.push(MemoryRegion { id, name, size: memory.len(), guest_base, writable: true });
+            }
+        }
+        regions
     }
 
     fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {
-        match self.ram().get(offset..offset + buf.len()) {
-            Some(bytes) if region == "wram" => {
+        let memory = if region == "wram" { Some(self.ram()) } else { self.bus.wires.memory.cart.cd_memory(region) };
+        match memory.and_then(|m| m.get(offset..offset.checked_add(buf.len())?)) {
+            Some(bytes) => {
                 buf.copy_from_slice(bytes);
                 true
             }
-            _ => false,
+            None => false,
         }
     }
 
     fn write_memory(&mut self, region: &str, offset: usize, data: &[u8]) -> bool {
-        match self.bus.wires.memory.ram.get_mut(offset..offset + data.len()) {
-            Some(bytes) if region == "wram" => {
+        let memory = &mut self.bus.wires.memory;
+        let memory = if region == "wram" { Some(&mut memory.ram[..]) } else { memory.cart.cd_memory_mut(region) };
+        match memory.and_then(|m| m.get_mut(offset..offset.checked_add(data.len())?)) {
+            Some(bytes) => {
                 bytes.copy_from_slice(data);
                 true
             }
-            _ => false,
+            None => false,
         }
     }
 
@@ -500,17 +631,20 @@ impl System for Genesis {
                 }
             }
             ("boot_rom", _) => return Err(format!("boot_rom is true or false, not {value:?}")),
+            ("memory_cart", "true" | "false") if self.bus.wires.memory.cart.set_memory_cart(value == "true") => {}
+            ("memory_cart", "true" | "false") => return Err("only a Sega CD takes its memory cartridge".into()),
+            ("memory_cart", _) => return Err(format!("memory_cart is true or false, not {value:?}")),
             _ => return Err(format!("unknown setting {key:?}")),
         }
         Ok(())
     }
 
     fn bios_files(&self) -> &'static [BiosFile] {
-        BIOS
+        if self.comes_with_disc { BIOS_WITH_CD } else { BIOS }
     }
 
     fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
-        let wanted = BIOS.iter().find(|b| b.file_name == file_name).ok_or_else(|| format!("{file_name} is not a firmware file for this system"))?;
+        let wanted = self.bios_files().iter().find(|b| b.file_name == file_name).ok_or_else(|| format!("{file_name} is not a firmware file for this system"))?;
         if data.len() != wanted.size {
             return Err(format!("{file_name} is {} bytes, not {}", wanted.size, data.len()));
         }
@@ -518,6 +652,16 @@ impl System for Genesis {
             self.patch = Some(data.to_vec());
             if self.top.is_some() {
                 self.lock_on();
+            }
+        } else if wanted.size == SEGA_CD_BIOS_SIZE {
+            // The first will do: the drive goes by no region here, where
+            // the BIOS doesn't start the disc.
+            if let Some(disc) = self.disc.take() {
+                let rate = if self.region == Region::Europe { MASTER_CLOCK_PAL } else { MASTER_CLOCK };
+                let cart = &mut self.bus.wires.memory.cart;
+                cart.attach_cd(data, rate as u64);
+                cart.insert_disc(Some(disc));
+                self.reset();
             }
         } else {
             self.boot = Some(data.to_vec());
@@ -547,7 +691,7 @@ impl System for Genesis {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A cartridge of 1 MB with battery memory, whose program is `code`.
@@ -570,6 +714,30 @@ mod tests {
     fn run(console: &mut Genesis, frames: usize) {
         for _ in 0..frames {
             console.run_frame(&InputState::default());
+        }
+    }
+
+    #[test]
+    fn a_cartridge_finds_the_drive_beside_it() {
+        // Read the BIOS at $400100 and its interrupt vector, copy a word
+        // of the cartridge to the shared memory and back, and stay.
+        let code = [0x33F9, 0x0040, 0x0100, 0x00FF, 0x0000, 0x33F9, 0x0040, 0x0072, 0x00FF, 0x0002, 0x33F9, 0x0000, 0x0100, 0x0060, 0x0010, 0x33F9, 0x0060, 0x0010, 0x00FF, 0x0004, 0x60FE];
+        let mut bios = vec![0; SEGA_CD_BIOS_SIZE];
+        bios[0x100..0x102].copy_from_slice(b"CD");
+        let plain = started(&code);
+        assert!(plain.bios_files().iter().all(|b| b.size != SEGA_CD_BIOS_SIZE));
+        let mut c = started(&code).with_disc(Box::new(crate::cd::Made::new()));
+        run(&mut c, 2);
+        assert_ne!(c.bus.wires.memory.ram[..2], *b"CD", "no BIOS, no drive");
+        assert_eq!(c.info().id, plain.info().id);
+        c.load_bios("bios_CD_U.bin", &bios).unwrap();
+        for _ in 0..2 {
+            run(&mut c, 2);
+            assert_eq!(c.bus.wires.memory.ram[..6], *b"CD\xFF\xFFSE");
+            assert_eq!(c.info().id, plain.info().id, "still a Genesis game");
+            assert!(c.bus.wires.memory.cart.drive().is_some_and(|d| !d.contains("no disc")), "the disc is in");
+            assert_eq!(c.battery_save().map(|s| s.len()), plain.battery_save().map(|s| s.len()), "the cartridge's own save");
+            c.reset();
         }
     }
 
@@ -606,6 +774,65 @@ mod tests {
 
     /// A branch to itself.
     const STAY: u16 = 0x60FE;
+
+    /// A BIOS that stops the second processor, gives it a program that
+    /// sends 0x77 back, lets it go, and waits for the answer. It puts that
+    /// in the first byte of the console's memory and the version register
+    /// in the second.
+    pub(crate) fn bios() -> Vec<u8> {
+        let mut rom = vec![0; crate::SEGA_CD_BIOS_SIZE];
+        rom[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 2, 0]);
+        let code: &[u16] = &[
+            0x13FC, 0x0002, 0x00A1, 0x2001, // MOVE.B #2,$A12001
+            0x23FC, 0x0000, 0x1000, 0x0002, 0x0000, // MOVE.L #$1000,$020000
+            0x23FC, 0x0000, 0x0400, 0x0002, 0x0004, // MOVE.L #$400,$020004
+            0x23FC, 0x13FC, 0x0077, 0x0002, 0x0400, // MOVE.B #$77,$FF800F
+            0x23FC, 0x00FF, 0x800F, 0x0002, 0x0404,
+            0x33FC, STAY, 0x0002, 0x0408,
+            0x13FC, 0x0001, 0x00A1, 0x2001, // MOVE.B #1,$A12001
+            0x1039, 0x00A1, 0x200F, // MOVE.B $A1200F,D0
+            0x67F8, // BEQ back
+            0x13C0, 0x00FF, 0x0000, // MOVE.B D0,$FF0000
+            0x13F9, 0x00A1, 0x0001, 0x00FF, 0x0001, // MOVE.B $A10001,$FF0001
+            STAY,
+        ];
+        for (i, w) in code.iter().enumerate() {
+            rom[0x200 + i * 2..0x202 + i * 2].copy_from_slice(&w.to_be_bytes());
+        }
+        rom
+    }
+
+    #[test]
+    fn a_sega_cd_runs_two_processors_and_a_state_keeps_both() {
+        let mut console = Genesis::sega_cd(&bios(), Region::Americas).unwrap();
+        assert_eq!(console.info().id, "segacd");
+        run(&mut console, 2);
+        // The answer came, and the expansion port's bit says something is in it.
+        assert_eq!((console.ram()[0], console.ram()[1] & 0x20), (0x77, 0));
+        assert!(console.diagnostics().iter().any(|line| line.starts_with("second 68000: 000408")), "{:?}", console.diagnostics());
+        // The same BIOS with its bytes in pairs the other way round.
+        let mut swapped = bios();
+        swapped[0x100..0x104].copy_from_slice(b"ESAG");
+        swapped[0x200..0x300].as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.swap(0, 1));
+        swapped[..8].copy_from_slice(&[0xFF, 0, 0, 0, 0, 0, 0, 2]);
+        let mut other = Genesis::sega_cd(&swapped, Region::Japan).unwrap();
+        run(&mut other, 2);
+        assert_eq!(other.ram()[0], 0x77);
+        // A state taken part way goes on to the same place.
+        let mut first = Genesis::sega_cd(&bios(), Region::Europe).unwrap();
+        run(&mut first, 1);
+        let kept = state(&first);
+        let mut second = Genesis::sega_cd(&bios(), Region::Europe).unwrap();
+        second.load_state(&mut StateReader::new(&kept)).unwrap();
+        run(&mut first, 3);
+        run(&mut second, 3);
+        assert!(state(&first) == state(&second));
+        assert!(Genesis::sega_cd(&[0; 0x800], Region::Auto).is_err());
+        // With no drive, the bit is set.
+        let mut plain = started(&[0x13F9, 0x00A1, 0x0001, 0x00FF, 0x0001, STAY]);
+        run(&mut plain, 1);
+        assert_eq!(plain.ram()[1] & 0x20, 0x20);
+    }
 
     fn state(console: &Genesis) -> Vec<u8> {
         let mut w = StateWriter::new();
@@ -820,6 +1047,27 @@ mod tests {
         // A game that reads the counters running gets it later still.
         let (held, live) = (look(0x8006, "justifier", 0.1, 0.5).2, look(0x8004, "justifier", 0.1, 0.5).2);
         assert_eq!(live - held, 9 * 20);
+    }
+
+    #[test]
+    fn a_light_gun_latches_the_beam_while_a_dma_holds_the_processor() {
+        // The same, with 4 KB sent to the video chip over and over, which
+        // takes most of a frame each time.
+        let mut console = started(&[
+            0x33FC, 0x8006, 0x00C0, 0x0004, 0x33FC, 0x8154, 0x00C0, 0x0004, 0x33FC, 0x8C81, 0x00C0, 0x0004, 0x33FC, 0x8F02, 0x00C0, 0x0004, // the video chip
+            0x13FC, 0x00A0, 0x00A1, 0x000B, // MOVE.B #$A0,$A1000B
+            0x23FC, 0x9300, 0x9408, 0x00C0, 0x0004, 0x23FC, 0x9500, 0x9600, 0x00C0, 0x0004, 0x33FC, 0x9700, 0x00C0, 0x0004, // how much, and from where
+            0x23FC, 0x4000, 0x0080, 0x00C0, 0x0004, // and go
+            0x33F9, 0x00C0, 0x0008, 0x00FF, 0x0000, 0x60CE,
+        ]);
+        console.apply_setting("controllers", "menacer").unwrap();
+        let mut input = InputState::default();
+        input.gun.at = Some((0.1, 0.5));
+        for _ in 0..8 {
+            console.run_frame(&input);
+        }
+        assert_eq!(console.ram()[0], 112);
+        assert_eq!(console.ram()[1], 12 + 68 + 14);
     }
 
     #[test]

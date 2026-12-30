@@ -21,7 +21,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use tessera_core::hash::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -39,6 +39,8 @@ pub enum SystemKind {
     Snes,
     /// The Genesis and Mega Drive.
     Megadrive,
+    /// The Sega CD, on the Genesis's core with its drive.
+    SegaCd,
     Sg1000,
     MasterSystem,
     GameGear,
@@ -74,13 +76,14 @@ impl SystemKind {
             SystemKind::Gba => true,
             SystemKind::Snes => false,
             SystemKind::Megadrive => false,
+            SystemKind::SegaCd => false,
             SystemKind::Sg1000 => false,
             SystemKind::MasterSystem => false,
             SystemKind::GameGear => true,
         }
     }
 
-    pub const ALL: [SystemKind; 9] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear];
+    pub const ALL: [SystemKind; 10] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::SegaCd, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -91,6 +94,7 @@ impl SystemKind {
             SystemKind::Gba => tessera_gba::INFO,
             SystemKind::Snes => tessera_snes::INFO,
             SystemKind::Megadrive => tessera_megadrive::INFO,
+            SystemKind::SegaCd => tessera_megadrive::SEGA_CD_INFO,
             SystemKind::Sg1000 => tessera_sg1000::INFO,
             SystemKind::MasterSystem => tessera_mastersystem::INFO,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_INFO,
@@ -116,6 +120,7 @@ impl SystemKind {
             SystemKind::Gba => "Game Boy Advance",
             SystemKind::Snes => "Super Nintendo",
             SystemKind::Megadrive => "Genesis / Mega Drive",
+            SystemKind::SegaCd => "Sega CD / Mega-CD",
             SystemKind::Sg1000 => "SG-1000",
             SystemKind::MasterSystem => "Master System",
             SystemKind::GameGear => "Game Gear",
@@ -131,6 +136,7 @@ impl SystemKind {
             SystemKind::Gba => tessera_gba::BIOS,
             SystemKind::Snes => tessera_snes::BIOS,
             SystemKind::Megadrive => tessera_megadrive::BIOS,
+            SystemKind::SegaCd => tessera_megadrive::SEGA_CD_BIOS,
             // It had none.
             SystemKind::Sg1000 => &[],
             SystemKind::MasterSystem => tessera_mastersystem::bios_files(false),
@@ -147,6 +153,7 @@ impl SystemKind {
             SystemKind::Gba => tessera_gba::SETTINGS,
             SystemKind::Snes => tessera_snes::SETTINGS,
             SystemKind::Megadrive => tessera_megadrive::SETTINGS,
+            SystemKind::SegaCd => tessera_megadrive::SEGA_CD_SETTINGS,
             SystemKind::Sg1000 => tessera_sg1000::SETTINGS,
             SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
@@ -160,6 +167,8 @@ impl SystemKind {
             // .sgb = Super Game Boy-enhanced; plays as a regular Game Boy game.
             SystemKind::GameBoy => &["gb", "gbc", "sgb"],
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
+            // Not a PSP's way of packing one.
+            SystemKind::SegaCd => &["cue", "chd", "m3u", "ccd", "mds"],
             // .fds and .qd = a Famicom Disk System disk.
             SystemKind::Nes => &["nes", "fds", "qd"],
             // .mb = a game sent over the link cable, which starts in RAM.
@@ -177,13 +186,20 @@ impl SystemKind {
         }
     }
 
+    /// Whether its firmware does something by itself, with no game
+    /// ([`firmware_alone`]): the Sega CD's plays music and keeps the saves.
+    pub fn starts_alone(self) -> bool {
+        self == SystemKind::SegaCd
+    }
+
     /// Whether its games are on discs, which are read in pieces and never
     /// whole.
     pub fn uses_discs(self) -> bool {
-        self == SystemKind::PlayStation
+        matches!(self, SystemKind::PlayStation | SystemKind::SegaCd)
     }
 
-    /// Identify a system from a file name's extension.
+    /// Identify a system from a file name's extension: the first it could
+    /// be, as a disc image's name doesn't say which system's it is.
     pub fn from_file_name(name: &str) -> Option<Self> {
         let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
         Self::ALL.into_iter().find(|k| k.extensions().contains(&ext.as_str()))
@@ -452,7 +468,7 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             None => (&GAME_BOY, None, String::new()),
         },
         // Discs aren't read whole: `identify_file`.
-        SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::PlayStation | SystemKind::SegaCd => return Err(LoadError::UnknownFormat { name: file.name }),
         SystemKind::Nes if tessera_nes::is_disk(&file.data) => {
             // A disk's sides, without the header some files have.
             if file.data.starts_with(b"FDS\x1A") {
@@ -545,6 +561,19 @@ pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -
     let eboot = eboot_title(name, file.as_mut());
     let not_a_game = || LoadError::NotAGameDisc { name: name.to_string() };
     let mut d = disc::peek(name, file, beside).map_err(LoadError::Disc)?.ok_or_else(not_a_game)?;
+    if let Some(cd) = disc::sega_cd(d.as_mut()).map_err(LoadError::Disc)? {
+        return Ok(Identity {
+            kind: SystemKind::SegaCd,
+            file_name: disc::unpacked_name(name).to_string(),
+            system: &SEGA_CD,
+            also: None,
+            header_title: cd.title,
+            crc32: None,
+            sha1: None,
+            serial: cd.serial,
+            region: cd.region,
+        });
+    }
     let ps = disc::playstation(d.as_mut()).map_err(LoadError::Disc)?.ok_or_else(not_a_game)?;
     Ok(Identity {
         kind: SystemKind::PlayStation,
@@ -601,6 +630,29 @@ pub struct LoadedPair {
 /// ([`SystemKind::shares_a_cartridge`]).
 pub const NO_CARTRIDGE: &str = "No cartridge.gba";
 
+/// A system with no game in it, to start on firmware file `i` of its
+/// list: a Sega CD of that file's region with its drive empty. `None`
+/// for a system whose firmware shows nothing by itself. Its saves are
+/// its own, as each game's are.
+pub fn firmware_alone(kind: SystemKind, i: usize) -> Option<Loaded> {
+    use tessera_megadrive::Region;
+    if !kind.starts_alone() {
+        return None;
+    }
+    let (region, title) = match i {
+        0 => (Region::Americas, "Sega CD BIOS (USA)"),
+        1 => (Region::Europe, "Mega-CD BIOS (Europe)"),
+        2 => (Region::Japan, "Mega-CD BIOS (Japan)"),
+        _ => return None,
+    };
+    Some(Loaded {
+        system: Box::new(tessera_megadrive::SegaCd::new(Vec::new(), Vec::new(), 0, region)),
+        kind,
+        title: title.to_string(),
+        file: GameFile { name: format!("{title}.bin"), data: Vec::new(), archive: None },
+    })
+}
+
 /// [`load`] two games or more ([`SystemKind::most_linked`] at most) and
 /// join their machines with a link cable.
 pub fn load_linked(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError> {
@@ -627,7 +679,7 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::Sg1000 | SystemKind::MasterSystem)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::Sg1000 | SystemKind::MasterSystem)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             Some(SystemKind::GameGear) => gears.push(game_gear(&file)?),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
@@ -679,6 +731,21 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
     let mut file = file;
     let eboot = eboot_title(name, file.as_mut());
     let mut set = disc::open_set(name, file, beside).map_err(LoadError::Disc)?;
+    if let Some(cd) = disc::sega_cd(set.discs[set.first].as_mut()).map_err(LoadError::Disc)? {
+        let region = match cd.region {
+            "USA" => tessera_megadrive::Region::Americas,
+            "Europe" => tessera_megadrive::Region::Europe,
+            "Japan" => tessera_megadrive::Region::Japan,
+            _ => tessera_megadrive::Region::Auto,
+        };
+        let name = disc::unpacked_name(name);
+        return Ok(Loaded {
+            system: Box::new(tessera_megadrive::SegaCd::new(set.discs, set.names, set.first, region)),
+            kind: SystemKind::SegaCd,
+            title: file_title(name),
+            file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
+        });
+    }
     let own = eboot.and_then(|title| {
         let ps = disc::playstation(set.discs[set.first].as_mut()).ok().flatten();
         eboot_name(&title, &ps.map_or(String::new(), |p| p.serial))
@@ -690,6 +757,45 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
         title: file_title(name),
         file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
     })
+}
+
+/// The names a disc that comes with the cartridge file `name` can have: a
+/// Genesis game that plays its music from one, with a Sega CD attached.
+/// None for a file that isn't a Genesis cartridge's by its name, or one
+/// that could be the disc's own track (`.bin`).
+pub fn disc_names(name: &str) -> Vec<String> {
+    match name.rsplit_once('.') {
+        Some((stem, x)) if ["md", "gen", "smd", "zip", "7z"].iter().any(|e| x.eq_ignore_ascii_case(e)) => ["cue", "chd"].map(|x| format!("{stem}.{x}")).to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// [`load`], and for a Genesis cartridge the disc of the same name beside
+/// it ([`disc_names`]), if there is one.
+pub fn load_beside(name: &str, data: Vec<u8>, beside: &mut Beside) -> Result<Loaded, LoadError> {
+    let mut loaded = load(name, data)?;
+    if loaded.kind != SystemKind::Megadrive {
+        return Ok(loaded);
+    }
+    for disc in disc_names(name) {
+        let Ok(file) = beside(&disc) else { continue };
+        let mut opened = match disc::open(&disc, file, beside) {
+            Ok(d) => d,
+            // The cartridge plays without it.
+            Err(e) => {
+                log::warn!("{name} plays without its disc {disc}: {e}");
+                continue;
+            }
+        };
+        // One that starts by itself is another game of the same name.
+        if disc::sega_cd(opened.as_mut()).ok().flatten().is_some_and(|d| !d.region.is_empty()) {
+            continue;
+        }
+        let console = tessera_megadrive::Genesis::new(&loaded.file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+        loaded.system = Box::new(console.with_disc(opened));
+        break;
+    }
+    Ok(loaded)
 }
 
 /// Unpack, identify and build in one step.
@@ -704,7 +810,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             (Box::new(gb), title)
         }
         // Discs are read in pieces: `load_disc`.
-        SystemKind::PlayStation => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::PlayStation | SystemKind::SegaCd => return Err(LoadError::UnknownFormat { name: file.name }),
         SystemKind::Megadrive => {
             let console = tessera_megadrive::Genesis::new(&file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
@@ -1171,6 +1277,58 @@ mod tests {
         assert_eq!(l.kind, SystemKind::PlayStation);
         assert_eq!(l.title, "Game");
         assert_eq!(l.system.info().id, "psx");
+    }
+
+    #[test]
+    fn a_genesis_cartridge_takes_the_disc_of_its_name_beside_it() {
+        let mut rom = vec![0; 0x1000];
+        rom[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+        let takes = |name: &str, sheet: &str, data: Vec<u8>| {
+            let mut beside = |n: &str| -> std::io::Result<Box<dyn ReadSeek>> {
+                match n {
+                    "Game.cue" => Ok(Box::new(Cursor::new(sheet.as_bytes().to_vec()))),
+                    "Game.iso" => Ok(Box::new(Cursor::new(data.clone()))),
+                    _ => Err(std::io::ErrorKind::NotFound.into()),
+                }
+            };
+            let l = load_beside(name, rom.clone(), &mut beside).unwrap();
+            assert_eq!((l.kind, l.system.info().id), (SystemKind::Megadrive, "megadrive"));
+            l.system.bios_files().iter().any(|b| b.file_name == "bios_CD_U.bin")
+        };
+        let music = "FILE \"Game.iso\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n";
+        let data = "FILE \"Game.iso\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n";
+        assert!(takes("Game.md", music, vec![0; 2352 * 20]));
+        assert!(takes("Game.md", data, vec![0; 2048 * 20]));
+        assert!(!takes("Other.md", music, vec![0; 2352 * 20]));
+        assert!(!takes("Game.md", data, disc::tests::sega_cd_image(0x7A).concat()), "a game of its own");
+        assert!(!takes("Game.md", "not a sheet", Vec::new()), "plays without");
+    }
+
+    #[test]
+    fn a_sega_cd_disc_shows_and_starts_with_its_regions_bios() {
+        let mut beside = |_: &str| -> std::io::Result<Box<dyn ReadSeek>> { Ok(Box::new(Cursor::new(disc::tests::sega_cd_image(0x64).concat()))) };
+        let sheet = || Box::new(Cursor::new(b"FILE \"Game.iso\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n".to_vec()));
+        let id = identify_file("Game.cue", sheet(), &mut beside).unwrap();
+        assert_eq!((id.kind, id.system.id, id.header_title.as_str(), id.serial.as_str(), id.region), (SystemKind::SegaCd, "segacd", "TEST GAME", "T-93175", "Europe"));
+        let mut l = load_disc("Game (Europe).cue", sheet(), &mut beside).unwrap();
+        assert_eq!((l.kind, l.title.as_str(), l.system.info().id), (SystemKind::SegaCd, "Game", "segacd"));
+        // A European disc, on a 50 Hz console once its BIOS comes.
+        assert_eq!(l.system.missing_firmware(), Some("the Mega-CD BIOS for Europe"));
+        assert!(l.system.info().frame_rate < 51.0);
+        l.system.load_bios("bios_CD_E.bin", &vec![0; 0x2_0000]).unwrap();
+        assert_eq!(l.system.missing_firmware(), None);
+    }
+
+    #[test]
+    fn a_sega_cd_starts_on_its_bios_with_no_disc() {
+        for (i, what) in ["the Sega CD BIOS for the USA", "the Mega-CD BIOS for Europe", "the Mega-CD BIOS for Japan"].into_iter().enumerate() {
+            let mut l = firmware_alone(SystemKind::SegaCd, i).unwrap();
+            assert_eq!((l.kind, l.system.missing_firmware()), (SystemKind::SegaCd, Some(what)));
+            l.system.load_bios(SystemKind::SegaCd.bios_files()[i].file_name, &vec![0; 0x2_0000]).unwrap();
+            assert_eq!(l.system.missing_firmware(), None);
+        }
+        assert!(firmware_alone(SystemKind::SegaCd, 3).is_none());
+        assert!(firmware_alone(SystemKind::PlayStation, 0).is_none());
     }
 
     #[test]
