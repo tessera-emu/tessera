@@ -862,6 +862,12 @@ impl Sh7604 {
         self.cpu.step(&mut inside)
     }
 
+    /// Write to its registers as its own program would, before that
+    /// starts: a boot ROM's work for a machine without one.
+    pub fn write(&mut self, sys: &mut impl System, addr: u32, bytes: &[u8]) {
+        Inside { chip: &mut self.chip, sys }.write_inside(addr, bytes);
+    }
+
     /// A byte came in on the serial line.
     pub fn serial_in(&mut self, byte: u8) {
         if self.chip.regs[reg::SCR] & 0x10 == 0 {

@@ -1,7 +1,8 @@
 # 32X plan
 
-Started 2026-12-30. [Steps 0 and 1](#0-groundwork) are built; no game plays
-yet, and any of the [decisions](#decisions) can still change.
+Started 2026-12-30. [Steps 0 to 2](#0-groundwork) are built, but for the cost
+on the Retroid; games run, with no picture or sound of the 32X's yet, and any
+of the [decisions](#decisions) can still change.
 
 **Goal:** the 32X, accurate first, on the
 [Genesis core](../megadrive/README.md): two new processors that keep step
@@ -109,14 +110,52 @@ tests of their own.
 
 ### 2. Three processors
 
-- [ ] The adapter's registers and memory, on both sides
-- [ ] Starting a game with no boot ROM, and with them
-- [ ] Keeping step
-- [ ] What it costs, on the desk and on the Retroid, which settles
-  decision 7
+- [x] The adapter's registers and memory, on both sides (2026-12-30,
+  `systems/megadrive/src/s32x`)
+- [x] Starting a game with no boot ROM, and with them (2026-12-30). Ours
+  takes the 137 ms the real ones do, or *Motocross Championship* and
+  *Tough-Man Contest* stop at once. It leaves out what they add for the
+  cartridge's sum, up to a second
+- [x] Keeping step (2026-12-30): the two SH-2s take turns of 64 cycles, and
+  one that touches a register first runs the other up to the same cycle.
+  What they leave each other in memory can be a turn late
+- [x] What it costs on the desk (2026-12-30), [below](#what-it-costs)
+- [ ] What it costs on the Retroid, which settles decision 7
+
+All 65 files run for 25 seconds with no boot ROM, and what they leave in the
+frame memory was looked at as pictures: each game draws a title, a menu or
+play, a few of them only after 40 seconds or more. Four small programs stay
+blank: a text demo, a palette demo, one of the check programs, and a picture
+"for emulators" whose twin "for hardware" does draw. With the real boot ROMs
+all run too, but for the *Ecco* video demo, whose security code they turn
+down. Each goes on from a save state exactly as it would have. 123 Genesis
+games and three Sega CD ones give the same sound and end in the same state
+as before, in the same time.
+
+*NBA Jam* and *NFL Quarterback Club* stop at the start if their save memory
+isn't there, so theirs is in the list the Genesis's games have.
 
 **Done when:** a game's two SH-2s start, answer the Genesis and draw into
 the frame memory, and the cost is written here.
+
+#### What it costs
+
+Emulation of the whole console on an M-series Mac, one game at a time, with
+the 32X's picture not drawn yet. A Genesis game takes 0.7 ms.
+
+| Game | A frame | SH-2s waiting |
+|---|---|---|
+| Mortal Kombat II | 3.0 ms | 94% |
+| Knuckles' Chaotix | 3.3 ms | 25% |
+| Doom | 3.6 ms | 51% |
+| Virtua Fighter | 3.7 ms | 1% |
+| Virtua Racing Deluxe | 3.8 ms | 40% |
+| Darxide | 4.2 ms | 50% |
+
+"Waiting" is the part of the SH-2s' time asleep or going around a short
+loop that changes nothing. It's more than half for 45 of the 65 files, so
+step 6's skipping of those loops should help most games, but not all:
+*Virtua Fighter* has almost nothing to skip.
 
 ### 3. Picture and sound
 

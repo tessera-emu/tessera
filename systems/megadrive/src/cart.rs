@@ -12,15 +12,18 @@
 //! *Sonic & Knuckles* a place for another cartridge on top.
 //!
 //! A console with a Sega CD ([`crate::cd`]) and no cartridge is here too:
-//! the drive's BIOS and its memory are where a cartridge would be.
+//! the drive's BIOS and its memory are where a cartridge would be. So is
+//! the 32X ([`crate::s32x`]) a game for it plugs into, which moves the
+//! cartridge to 0x880000 once the game turns it on.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
-use crate::header::{Header, Ram, Width};
+use crate::header::{Header, Ram, Width, is_32x};
 use crate::cd::Cd;
 use crate::boards::{Eeprom, answers_in_quarters, answers_of, eeprom_of, is_j_cart, is_play_tv, ram_of};
 use crate::i2c::I2c;
 use crate::io::Pad;
+use crate::s32x::S32x;
 use crate::svp::Svp;
 
 /// The size of a place a bank goes in.
@@ -153,8 +156,12 @@ pub struct Cart {
     /// its BIOS is then kept apart from ("Mode 1").
     cd: Option<Box<Cd>>,
     bios: Option<Vec<u8>>,
-    /// There is a processor here to keep in step: the SVP's, or the Sega
-    /// CD's.
+    /// The 32X a game for it is in, and from where on, while that is off,
+    /// an address may be something other than ROM.
+    s32x: Option<Box<S32x>>,
+    home_from: u32,
+    /// There is a processor here to keep in step: the SVP's, the Sega CD's
+    /// or the 32X's.
     runs: bool,
     /// A J-Cart's two pads, and the select line they share.
     pub pads: Option<[Pad; 2]>,
@@ -210,7 +217,9 @@ impl Cart {
             boot: None,
             booting: false,
             patches: Vec::new(),
-            runs: svp.is_some(),
+            runs: svp.is_some() || is_32x(rom),
+            s32x: is_32x(rom).then(|| Box::new(S32x::new(false))),
+            home_from: other_from,
             cd: None,
             bios: None,
             svp,
@@ -242,6 +251,10 @@ impl Cart {
         if let Some(cd) = &mut self.cd {
             cd.power();
         }
+        if let Some(s32x) = &mut self.s32x {
+            s32x.power();
+        }
+        self.place_32x();
         for answer in self.answers.iter_mut().filter(|a| a.2) {
             answer.1 = 0;
         }
@@ -321,13 +334,19 @@ impl Cart {
         }
     }
 
-    /// The Sega CD's memory named `region`.
+    /// The Sega CD's memory named `region`, or the 32X's.
     pub fn cd_memory(&self, region: &str) -> Option<&[u8]> {
-        self.cd.as_ref()?.memory(region)
+        match &self.s32x {
+            Some(s32x) => s32x.memory(region),
+            None => self.cd.as_ref()?.memory(region),
+        }
     }
 
     pub fn cd_memory_mut(&mut self, region: &str) -> Option<&mut [u8]> {
-        self.cd.as_mut()?.memory_mut(region)
+        match &mut self.s32x {
+            Some(s32x) => s32x.memory_mut(region),
+            None => self.cd.as_mut()?.memory_mut(region),
+        }
     }
 
     /// The Sega CD's registers at `0xA12000`, the halves of the word in
@@ -341,7 +360,7 @@ impl Cart {
     /// Whether a DMA from this address gets each word one late.
     #[inline]
     pub fn hands_late(&self, addr: u32) -> bool {
-        self.runs && (self.svp.is_some() || self.bios.is_none() && Cd::hands_late(addr))
+        self.runs && (self.svp.is_some() || self.cd.is_some() && self.bios.is_none() && Cd::hands_late(addr))
     }
 
     /// A disc goes into the Sega CD's drive, or the one there comes out.
@@ -364,7 +383,7 @@ impl Cart {
 
     /// The Sega CD's second processor, in a line for a developer.
     pub fn drive(&self) -> Option<String> {
-        self.cd.as_ref().map(|cd| cd.describe())
+        self.cd.as_ref().map(|cd| cd.describe()).or_else(|| Some(self.s32x.as_ref()?.describe()))
     }
 
     /// Whether the cartridge has a place for another on top.
@@ -428,6 +447,18 @@ impl Cart {
 
     #[cold]
     fn other_word(&mut self, addr: u32) -> u16 {
+        if let Some(s32x) = self.s32x.as_ref().filter(|s| s.on()) {
+            return match addr {
+                0..0x100 => s32x.vector(addr),
+                _ if s32x.rom_to_vram() => self.slot_word(addr),
+                _ => 0xFFFF,
+            };
+        }
+        self.slot_word(addr)
+    }
+
+    /// The same of the cartridge itself, wherever the 32X has it.
+    fn slot_word(&mut self, addr: u32) -> u16 {
         if let Some(cd) = self.cd.as_mut().filter(|_| self.bios.is_none()) {
             // The horizontal interrupt's vector is the gate array's, not
             // the BIOS's.
@@ -464,6 +495,13 @@ impl Cart {
         if addr < self.other_from {
             return;
         }
+        if let Some(s32x) = self.s32x.as_mut().filter(|s| s.on() && !s.rom_to_vram()) {
+            return s32x.write_vector(addr, value);
+        }
+        self.write_slot(addr, value);
+    }
+
+    fn write_slot(&mut self, addr: u32, value: u8) {
         let half = if addr & 1 == 0 { 0xFF00 } else { 0xFF };
         if let Some(cd) = self.cd.as_mut().filter(|_| self.bios.is_none()) {
             cd.write_byte(addr, value);
@@ -482,7 +520,8 @@ impl Cart {
         if addr < self.other_from {
             return;
         }
-        if let Some(serial) = self.serial.as_mut().filter(|s| s.holds(addr, true)) {
+        let away = self.s32x.as_ref().is_some_and(|s| s.on() && !s.rom_to_vram());
+        if let Some(serial) = self.serial.as_mut().filter(|s| !away && s.holds(addr, true)) {
             // Both lines at once, not one and then the other.
             serial.write(addr, value, 0xFFFF);
         } else {
@@ -520,6 +559,9 @@ impl Cart {
 
     /// What the cartridge says past the ROM's space, if anything.
     pub fn answer(&mut self, addr: u32) -> Option<u16> {
+        if self.s32x.is_some() && addr & 0xE0_0000 == 0x80_0000 {
+            return self.read_moved(addr);
+        }
         if addr & 0xC0_0000 == 0x40_0000 {
             if self.bios.is_some() {
                 return self.beside(addr);
@@ -538,6 +580,13 @@ impl Cart {
 
     /// `low`: the write had the lower half of the bus, the odd byte.
     pub fn write_answer(&mut self, addr: u32, value: u16, low: bool) {
+        if self.s32x.is_some() && addr & 0xE0_0000 == 0x80_0000 {
+            return self.write_moved(addr, value, match (low, addr & 1) {
+                (true, 0) => 0xFFFF,
+                (true, _) => 0xFF,
+                _ => 0xFF00,
+            });
+        }
         if let Some(cd) = self.cd.as_mut().filter(|_| addr & 0xC0_0000 == 0x40_0000) {
             if self.bios.is_some() {
                 // The odd byte at an even address: a whole word.
@@ -554,6 +603,78 @@ impl Cart {
         }
         if let Some(answer) = self.answers.iter_mut().find(|a| a.2 && a.0 == addr & !1) {
             answer.1 = value;
+        }
+    }
+
+    // ----- the 32X ------------------------------------------------------------
+
+    pub fn has_32x(&self) -> bool {
+        self.s32x.is_some()
+    }
+
+    pub fn s32x_mut(&mut self) -> Option<&mut S32x> {
+        self.s32x.as_deref_mut()
+    }
+
+    /// Whether the 32X is on says where the cartridge is.
+    fn place_32x(&mut self) {
+        self.other_from = if self.s32x.as_ref().is_some_and(|s| s.on()) { 0 } else { self.home_from };
+    }
+
+    /// The reset button.
+    pub fn press_reset(&mut self) {
+        if let Some(s32x) = &mut self.s32x {
+            s32x.reset();
+        }
+        self.place_32x();
+    }
+
+    /// Its registers from 0xA15100 to 0xA153FF, and the four bytes that say
+    /// there is one.
+    pub fn read_32x(&mut self, addr: u32) -> Option<u16> {
+        let s32x = self.s32x.as_mut()?;
+        match addr & 0xFFFE {
+            0x30EC => Some(u16::from_be_bytes(*b"MA")),
+            0x30EE => Some(u16::from_be_bytes(*b"RS")),
+            0x5100..=0x53FE => s32x.read(addr, &self.rom),
+            _ => None,
+        }
+    }
+
+    pub fn write_32x(&mut self, addr: u32, value: u16, mask: u16) {
+        if let Some(s32x) = &mut self.s32x {
+            s32x.write(addr, value, mask, &self.rom);
+        }
+        self.place_32x();
+    }
+
+    /// What is from 0x800000 to 0x9FFFFF while the 32X is on: its frame
+    /// memory, and the cartridge.
+    fn read_moved(&mut self, addr: u32) -> Option<u16> {
+        let s32x = self.s32x.as_mut().filter(|s| s.on())?;
+        if let Some(at) = s32x.in_cartridge(addr) {
+            return Some(self.slot_word(at));
+        }
+        (0x84_0000..0x88_0000).contains(&addr).then(|| s32x.read_frame(addr, &self.rom))
+    }
+
+    fn write_moved(&mut self, addr: u32, value: u16, mask: u16) {
+        let Some(s32x) = self.s32x.as_mut().filter(|s| s.on()) else { return };
+        if (0x84_0000..0x88_0000).contains(&addr) {
+            return s32x.write_frame(addr, value, mask, &self.rom);
+        }
+        let Some(at) = s32x.in_cartridge(addr) else { return };
+        if at < self.home_from {
+            return;
+        }
+        if let Some(serial) = self.serial.as_mut().filter(|s| s.holds(at, true)) {
+            return serial.write(at, value, mask);
+        }
+        if mask & 0xFF00 != 0 {
+            self.write_slot(at & !1, (value >> 8) as u8);
+        }
+        if mask & 0xFF != 0 {
+            self.write_slot(at | 1, value as u8);
         }
     }
 
@@ -574,6 +695,8 @@ impl Cart {
             svp.run_to(clock, &self.rom);
         } else if let Some(cd) = &mut self.cd {
             cd.run_to(clock);
+        } else if let Some(s32x) = &mut self.s32x {
+            s32x.run_to(clock, &self.rom);
         }
     }
 
@@ -692,6 +815,9 @@ impl Cart {
         if let Some(cd) = &self.cd {
             cd.save_state(w);
         }
+        if let Some(s32x) = &self.s32x {
+            s32x.save_state(w);
+        }
     }
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -717,6 +843,10 @@ impl Cart {
         if let Some(cd) = &mut self.cd {
             cd.load_state(r)?;
         }
+        if let Some(s32x) = &mut self.s32x {
+            s32x.load_state(r)?;
+        }
+        self.place_32x();
         Ok(())
     }
 }

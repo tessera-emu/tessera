@@ -14,6 +14,7 @@ mod header;
 mod i2c;
 mod io;
 pub mod retroarch;
+mod s32x;
 mod segacd;
 mod sound;
 mod svp;
@@ -135,6 +136,15 @@ pub const SEGA_CD_BIOS: &[BiosFile] = &[
 /// What a cartridge that comes with a disc can use: the console's own, and
 /// the Sega CD's.
 pub(crate) const BIOS_WITH_CD: &[BiosFile] = &[BIOS[0], BIOS[1], SEGA_CD_BIOS[0], SEGA_CD_BIOS[1], SEGA_CD_BIOS[2]];
+
+/// The 32X's boot ROMs, one for each of its game's three processors, which
+/// check the cartridge and start the two SH-2s. A game starts without them,
+/// and is started by them if all three are there.
+pub const SEGA_32X_BIOS: &[BiosFile] = &[
+    BiosFile { file_name: "32X_G_BIOS.BIN", alt_names: &[], description: "32X boot ROM (68000)", size: 0x100, required: false },
+    BiosFile { file_name: "32X_M_BIOS.BIN", alt_names: &[], description: "32X boot ROM (master SH-2)", size: 0x800, required: false },
+    BiosFile { file_name: "32X_S_BIOS.BIN", alt_names: &[], description: "32X boot ROM (slave SH-2)", size: 0x400, required: false },
+];
 
 /// How long a Sega CD's BIOS is.
 const SEGA_CD_BIOS_SIZE: usize = 0x2_0000;

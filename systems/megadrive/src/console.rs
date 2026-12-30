@@ -10,7 +10,7 @@ use crate::cheats::{self, Cheat};
 use crate::header::{Header, plain};
 use crate::io::{Device, Port};
 use crate::ym2612::Model;
-use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, MASTER_CLOCK, MASTER_CLOCK_PAL, BIOS_WITH_CD, PATCH_FILE, SEGA_CD_BIOS_SIZE, SEGA_CD_INFO, SETTINGS};
+use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, MASTER_CLOCK, MASTER_CLOCK_PAL, BIOS_WITH_CD, PATCH_FILE, SEGA_32X_BIOS, SEGA_32X_INFO, SEGA_CD_BIOS_SIZE, SEGA_CD_INFO, SETTINGS};
 
 /// Which console a game is played on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -255,6 +255,9 @@ impl Genesis {
         let pal = self.region == Region::Europe;
         if wires.vdp.pal() != pal {
             wires.vdp.set_pal(pal);
+            if let Some(s32x) = wires.memory.cart.s32x_mut() {
+                s32x.set_pal(pal);
+            }
             wires.memory.cart.set_rate(if pal { MASTER_CLOCK_PAL } else { MASTER_CLOCK } as u64);
         }
     }
@@ -440,7 +443,7 @@ impl System for Genesis {
             Controllers::Menacer | Controllers::Justifier => 1,
             _ => 2,
         };
-        let info = SystemInfo { players, ..if self.bus.wires.memory.cart.is_sega_cd() { SEGA_CD_INFO } else { INFO } };
+        let info = SystemInfo { players, ..if self.bus.wires.memory.cart.is_sega_cd() { SEGA_CD_INFO } else if self.bus.wires.memory.cart.has_32x() { SEGA_32X_INFO } else { INFO } };
         if self.bus.wires.vdp.pal() { SystemInfo { frame_rate: FRAME_RATE_PAL, audio_sample_rate: AUDIO_RATE_PAL, ..info } } else { info }
     }
 
@@ -543,11 +546,11 @@ impl System for Genesis {
 
     fn memory_regions(&self) -> Vec<MemoryRegion> {
         let mut regions = vec![MemoryRegion { id: "wram", name: "Work RAM", size: 0x1_0000, guest_base: 0xFF_0000, writable: true }];
-        // The Sega CD's, where its second processor has them.
+        // The Sega CD's and the 32X's, where their own processors have them.
         let cart = &self.bus.wires.memory.cart;
-        for (id, name, guest_base) in [("prg", "Program RAM", 0), ("word", "Word RAM", 0x08_0000)] {
+        for (id, name, guest_base) in [("prg", "Program RAM", 0), ("word", "Word RAM", 0x08_0000), ("sdram", "32X RAM", 0x0600_0000), ("frame", "32X frames", 0x0400_0000)] {
             if let Some(memory) = cart.cd_memory(id) {
-                regions.push(MemoryRegion { id, name, size: memory.len(), guest_base, writable: true });
+                regions.push(MemoryRegion { id, name, size: memory.len(), guest_base, writable: id != "frame" });
             }
         }
         regions
@@ -640,7 +643,13 @@ impl System for Genesis {
     }
 
     fn bios_files(&self) -> &'static [BiosFile] {
-        if self.comes_with_disc { BIOS_WITH_CD } else { BIOS }
+        if self.bus.wires.memory.cart.has_32x() {
+            SEGA_32X_BIOS
+        } else if self.comes_with_disc {
+            BIOS_WITH_CD
+        } else {
+            BIOS
+        }
     }
 
     fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
@@ -648,7 +657,13 @@ impl System for Genesis {
         if data.len() != wanted.size {
             return Err(format!("{file_name} is {} bytes, not {}", wanted.size, data.len()));
         }
-        if file_name == PATCH_FILE {
+        if let Some(s32x) = self.bus.wires.memory.cart.s32x_mut() {
+            let which = SEGA_32X_BIOS.iter().position(|b| b.file_name == file_name).unwrap_or(0);
+            // They're used once all three are there.
+            if s32x.set_boot(which, data) {
+                self.reset();
+            }
+        } else if file_name == PATCH_FILE {
             self.patch = Some(data.to_vec());
             if self.top.is_some() {
                 self.lock_on();
@@ -739,6 +754,49 @@ pub(crate) mod tests {
             assert_eq!(c.battery_save().map(|s| s.len()), plain.battery_save().map(|s| s.len()), "the cartridge's own save");
             c.reset();
         }
+    }
+
+    #[test]
+    fn a_32x_starts_both_its_processors_and_answers() {
+        // Go on from memory, since the cartridge moves; switch the 32X on;
+        // wait for M_OK, leave a message, and keep the answer.
+        let mut code = vec![0x41F9, 0x0000, 0x021C, 0x43F9, 0x00FF, 0x0000, 0x303C, 0x003F, 0x32D8, 0x51C8, 0xFFFC, 0x4EF9, 0x00FF, 0x0000];
+        code.extend([0x33FC, 0x8003, 0x00A1, 0x5100, 0x0CB9, 0x4D5F, 0x4F4B, 0x00A1, 0x5120, 0x66F4, 0x33FC, 0x1234, 0x00A1, 0x5128]);
+        code.extend([0x3039, 0x00A1, 0x512A, 0x67F8, 0x33C0, 0x00FF, 0x0100, 0x60FE]);
+        let mut rom = cartridge(&code);
+        rom[0x3C0..0x3D0].copy_from_slice(b"MARS CHECK MODE ");
+        for (i, v) in [0x1000u32, 0, 0x200, 0x0600_0000, 0x0600_0100].into_iter().enumerate() {
+            rom[0x3D4 + i * 4..0x3D8 + i * 4].copy_from_slice(&v.to_be_bytes());
+        }
+        // The master adds one to the message, and answers with that and
+        // draws it; the slave passes the message on.
+        let master = [0xC514u16, 0x2008, 0x89FC, 0x7001, 0xC115, 0xD102, 0x2101, 0xAFFE, 0x0009, 0x0009, 0x2400, 0x0200];
+        let slave = [0xC514u16, 0x2008, 0x89FC, 0xC116, 0xAFFE, 0x0009];
+        for (at, program) in [(0x1000, &master[..]), (0x1100, &slave[..])] {
+            for (i, w) in program.iter().enumerate() {
+                rom[at + i * 2..at + i * 2 + 2].copy_from_slice(&w.to_be_bytes());
+            }
+        }
+        let mut c = Genesis::new(&rom, Region::Auto).unwrap();
+        assert_eq!(c.info().id, SEGA_32X_INFO.id);
+        run(&mut c, 5);
+        assert_eq!(c.bus.wires.memory.ram[0x100..0x102], [0, 0], "not started yet");
+        let mut again = Genesis::new(&rom, Region::Auto).unwrap();
+        let state = |c: &Genesis| {
+            let mut w = tessera_core::StateWriter::new();
+            c.save_state(&mut w);
+            w.into_bytes()
+        };
+        again.load_state(&mut tessera_core::StateReader::new(&state(&c))).unwrap();
+        for c in [&mut c, &mut again] {
+            run(c, 15);
+            assert_eq!(c.bus.wires.memory.ram[0x100..0x102], [0x12, 0x35]);
+            let mut frames = vec![0; 0x4_0000];
+            assert!(c.read_memory("frame", 0, &mut frames));
+            assert!([0x200, 0x2_0200].iter().any(|&at| frames[at..at + 2] == [0x12, 0x35]), "drawn");
+            assert!(c.diagnostics().iter().any(|l| l.contains("1234, 1235, 1234")), "both answered: {:?}", c.diagnostics());
+        }
+        assert!(state(&c) == state(&again), "a state goes on as the game would have");
     }
 
     #[test]
