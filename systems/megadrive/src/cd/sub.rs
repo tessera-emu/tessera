@@ -11,6 +11,8 @@ use tessera_cpu::m68k;
 
 use super::cdc::{self, Cdc};
 use super::drive::Drive;
+use super::pcm::Pcm;
+use super::stamps::Stamps;
 
 /// The processor's own memory.
 pub const PROGRAM: usize = 0x8_0000;
@@ -22,17 +24,11 @@ pub const BACKUP: usize = 0x2000;
 const TICK: u64 = 384;
 /// Counts between two answers of the drive: 75 a second.
 const DRIVE_EVERY: u16 = 434;
-/// The processor's cycles the graphics chip is taken to spend on a dot:
-/// not measured, and step 3's to get right.
-const DOT: u32 = 5;
 /// Bytes the disc controller puts into memory in one count: a word in six
 /// of the processor's cycles. Not measured. *mcd-verificator* shows only
 /// that it is under 0.6 bytes a cycle, and fast enough for a sector in a
 /// frame of the picture.
 const MOVED: u32 = 128;
-/// The sound chip's memory, which the disc controller can fill. The chip
-/// itself is step 3's.
-const SOUND: usize = 0x1_0000;
 
 /// The end of the memory on the battery as the BIOS leaves it when it has
 /// made it ready for saves: empty, with 125 blocks free, counted four
@@ -107,13 +103,10 @@ pub struct Sub {
     pub drive: Drive,
     drive_count: u16,
     pub cdc: Cdc,
-    /// The sound chip's memory, and which 4 KB of it shows.
-    sound: Vec<u8>,
-    sound_bank: u8,
-    /// Counts until the graphics chip says it is done with what it was
-    /// started on: it draws nothing yet, but takes about as long. The BIOS
-    /// looks for the console's word to stop only while it waits for this.
-    drawing: u32,
+    /// The sound chip, which makes a sample at every count, and the
+    /// graphics chip.
+    pub pcm: Pcm,
+    stamps: Stamps,
     /// The registers of what isn't here yet, kept as they were written.
     other: [u8; 0x200],
     /// The instruction now running reached for shared memory the console
@@ -178,9 +171,8 @@ impl Sub {
             drive: Drive::new(),
             drive_count: 0,
             cdc: Cdc::new(),
-            sound: vec![0; SOUND],
-            sound_bank: 0,
-            drawing: 0,
+            pcm: Pcm::new(),
+            stamps: Stamps::default(),
             other: [0; 0x200],
             blocked: false,
         };
@@ -216,12 +208,15 @@ impl Sub {
                 self.timer_left -= 1;
             }
         }
-        if self.drawing != 0 {
-            self.drawing -= 1;
-            if self.drawing == 0 {
+        // The graphics chip has the shared memory only when it is whole
+        // and this side's.
+        if self.stamps.drawing {
+            let word = (!self.halves && self.own).then_some(&mut self.word[..]);
+            if self.stamps.run(TICK as u32, word, self.priority) {
                 self.raise(GRAPHICS);
             }
         }
+        self.pcm.tick();
         self.cdc.tick();
         if self.cdc.moving() {
             self.move_data();
@@ -268,19 +263,14 @@ impl Sub {
                 }
                 // Here the count goes up by two for each byte.
                 cdc::TO_SOUND => {
-                    self.sound[usize::from(self.sound_bank) << 12 | (at >> 1 & 0xFFF) as usize] = self.cdc.take();
+                    let byte = self.cdc.take();
+                    self.pcm.put((at >> 1) as u16, byte);
                     1
                 }
                 _ => break,
             };
             self.cdc.counter = (at + 2) & 0x7_FFFF;
         }
-    }
-
-    /// The sound chip's memory and the one register of it that is here:
-    /// which part of the memory shows.
-    fn sound_at(&self, addr: u32) -> Option<usize> {
-        (addr & 0x2000 != 0).then_some(usize::from(self.sound_bank) << 12 | (addr >> 1 & 0xFFF) as usize)
     }
 
     // ----- the shared memory, from each side ---------------------------------
@@ -408,7 +398,7 @@ impl Sub {
                 let color = |set: u16| if set != 0 { self.font_color >> 4 } else { self.font_color & 0xF };
                 color(two & 2) << 4 | color(two & 1)
             }
-            0x58 => self.other[at] & 0x7F | u8::from(self.drawing != 0) << 7,
+            0x58..=0x67 => self.stamps.read(at),
             _ => self.other[at],
         }
     }
@@ -471,12 +461,7 @@ impl Sub {
             0x4D => self.font_color = value,
             0x4E => self.font_bits = self.font_bits & 0xFF | u16::from(value) << 8,
             0x4F => self.font_bits = self.font_bits & 0xFF00 | u16::from(value),
-            // The last register of a drawing starts it.
-            0x67 => {
-                self.other[at] = value;
-                let size = |at: usize, bits: u32| u32::from(u16::from_be_bytes([self.other[at], self.other[at + 1]])) & bits;
-                self.drawing = size(0x62, 0x1FF) * size(0x64, 0xFF) * DOT / TICK as u32 + 1;
-            }
+            0x58..=0x67 => self.stamps.write(at, value),
             0x02 | 0x06 | 0x08 | 0x0E | 0x10..=0x1F | 0x30 | 0x32 | 0x36 | 0x38..=0x41 | 0x4C | 0x50..=0x57 => {}
             _ => self.other[at] = value,
         }
@@ -502,7 +487,7 @@ impl Sub {
             0x08..=0x0D => self.own_at(addr).map_or(0, |at| self.word[at]),
             0xFE => self.backup[(addr >> 1) as usize & (BACKUP - 1)],
             0xFF if addr & 0x8000 != 0 => self.register(addr & 0x1FF),
-            0xFF => self.sound_at(addr).map_or(0, |at| self.sound[at]),
+            0xFF => self.pcm.read((addr >> 1) as u16 & 0x1FFF),
             _ => 0,
         }
     }
@@ -527,12 +512,8 @@ impl Sub {
             }
             0xFE if addr & 1 != 0 => self.backup[(addr >> 1) as usize & (BACKUP - 1)] = value,
             0xFF if addr & 0x8000 != 0 => self.write_register(addr & 0x1FF, value, alone),
-            0xFF => match self.sound_at(addr) {
-                Some(at) => self.sound[at] = value,
-                // The chip's control, when it isn't choosing a voice.
-                None if addr >> 1 & 0x1F == 7 && value & 0x40 == 0 => self.sound_bank = value & 0xF,
-                None => {}
-            },
+            // The sound chip is on the low half of the bus.
+            0xFF if addr & 1 != 0 => self.pcm.write((addr >> 1) as u16 & 0x1FFF, value),
             _ => {}
         }
     }
@@ -544,11 +525,10 @@ impl Sub {
         w.bytes(&self.program);
         w.bytes(&self.word);
         w.bytes(&self.backup);
-        w.u32(self.drawing);
         for flag in [self.running, self.held, self.reset_due, self.halves, self.own, self.second, self.swap] {
             w.bool(flag);
         }
-        for byte in [self.protect, self.bank, self.priority, self.pending, self.mask, self.timer, self.timer_left, self.font_color, self.lights, self.sound_bank] {
+        for byte in [self.protect, self.bank, self.priority, self.pending, self.mask, self.timer, self.timer_left, self.font_color, self.lights] {
             w.u8(byte);
         }
         for word in [self.hint, self.stopwatch, self.font_bits, self.drive_count] {
@@ -558,7 +538,8 @@ impl Sub {
         w.bytes(&self.command);
         w.bytes(&self.status);
         w.bytes(&self.other);
-        w.bytes(&self.sound);
+        self.pcm.save_state(w);
+        self.stamps.save_state(w);
         self.drive.save_state(w);
         self.cdc.save_state(w);
     }
@@ -571,11 +552,10 @@ impl Sub {
         r.bytes_into(&mut self.program)?;
         r.bytes_into(&mut self.word)?;
         r.bytes_into(&mut self.backup)?;
-        self.drawing = r.u32()?.min(0x1FF * 0xFF * DOT);
         for flag in [&mut self.running, &mut self.held, &mut self.reset_due, &mut self.halves, &mut self.own, &mut self.second, &mut self.swap] {
             *flag = r.bool()?;
         }
-        for byte in [&mut self.protect, &mut self.bank, &mut self.priority, &mut self.pending, &mut self.mask, &mut self.timer, &mut self.timer_left, &mut self.font_color, &mut self.lights, &mut self.sound_bank] {
+        for byte in [&mut self.protect, &mut self.bank, &mut self.priority, &mut self.pending, &mut self.mask, &mut self.timer, &mut self.timer_left, &mut self.font_color, &mut self.lights] {
             *byte = r.u8()?;
         }
         for word in [&mut self.hint, &mut self.stopwatch, &mut self.font_bits, &mut self.drive_count] {
@@ -583,7 +563,6 @@ impl Sub {
         }
         self.bank &= 3;
         self.priority &= 3;
-        self.sound_bank &= 0xF;
         self.pending &= 0x7E;
         self.mask &= 0x7E;
         self.stopwatch &= 0xFFF;
@@ -591,7 +570,8 @@ impl Sub {
         r.bytes_into(&mut self.command)?;
         r.bytes_into(&mut self.status)?;
         r.bytes_into(&mut self.other)?;
-        r.bytes_into(&mut self.sound)?;
+        self.pcm.load_state(r)?;
+        self.stamps.load_state(r)?;
         self.drive.load_state(r)?;
         self.cdc.load_state(r)?;
         self.blocked = false;
@@ -717,6 +697,40 @@ mod tests {
         assert_eq!(&sub.word[0x100..0x110], &[0x00, 0x02, 0x01, 0x01, 0, 0, 0, 1, b'S', b'E', b'G', b'A', 0, 0, 0, 0]);
         assert_eq!((sub.byte(0xFF_8004), sub.level()), (0x80 | cdc::TO_WORD, DISC), "ended, with an interrupt");
         assert_eq!([sub.byte(0xFF_800A), sub.byte(0xFF_800B)], [0x00, 0x22], "and the place has moved on");
+    }
+
+    #[test]
+    fn the_graphics_chip_takes_its_time_and_interrupts() {
+        let mut sub = Sub::new();
+        sub.write(0xFF_8033, 1 << GRAPHICS, true);
+        // Sixteen dots across and three lines: 148 cycles a line, and so
+        // done in the second count.
+        for (at, value) in [(0x63, 16), (0x65, 3), (0x66, 0x40), (0x67, 0x00)] {
+            sub.write(0xFF_8000 + at, value, false);
+        }
+        assert_eq!(sub.byte(0xFF_8058), 0x80, "drawing");
+        sub.tick();
+        assert_eq!((sub.byte(0xFF_8058), sub.byte(0xFF_8065), sub.level()), (0x80, 1, 0), "two lines in a count");
+        sub.tick();
+        assert_eq!((sub.byte(0xFF_8058), sub.byte(0xFF_8065), sub.level()), (0x00, 0, GRAPHICS));
+        // The place of the lines' starts has moved on with them.
+        assert_eq!([sub.byte(0xFF_8066), sub.byte(0xFF_8067)], [0x40, 0x06]);
+    }
+
+    #[test]
+    fn the_sound_chip_is_on_the_odd_bytes() {
+        let mut sub = Sub::new();
+        // The third bank, and a byte into it; the even byte beside it is
+        // nothing of the chip's.
+        sub.write(0xFF_000F, 0x03, true);
+        sub.write(0xFF_2000, 0x11, true);
+        sub.write(0xFF_2001, 0x55, true);
+        assert_eq!(sub.byte(0xFF_2001), 0x55);
+        sub.write(0xFF_000F, 0x02, true);
+        assert_eq!(sub.byte(0xFF_2001), 0x00);
+        // The disc controller's data lands in the bank that shows.
+        sub.pcm.put(1, 0x66);
+        assert_eq!(sub.byte(0xFF_2003), 0x66);
     }
 
     #[test]

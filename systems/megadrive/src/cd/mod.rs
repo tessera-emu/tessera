@@ -14,6 +14,8 @@
 
 mod cdc;
 mod drive;
+mod pcm;
+mod stamps;
 mod sub;
 
 use tessera_core::{Disc, StateError, StateReader, StateWriter};
@@ -39,6 +41,13 @@ const SAMPLE: f64 = 1008.0;
 /// How loud the disc is beside the console's own sound. Not measured:
 /// the mix is step 3's.
 const DISC_LEVEL: f32 = 0.5;
+/// The sound chip's samples in a second: one to a count of the gate array.
+const CHIP_RATE: f64 = CLOCK as f64 / 384.0;
+/// How loud the sound chip is, which isn't measured either, and how far
+/// its low-pass filter moves toward each of the console's samples: a
+/// corner near 8 kHz.
+const CHIP_LEVEL: f32 = 0.5;
+const CHIP_SMOOTH: f32 = 0.61;
 
 #[derive(Clone)]
 pub struct Cd {
@@ -87,6 +96,7 @@ impl Cd {
     /// right.
     pub fn mix(&mut self, out: &mut [f32]) {
         self.sub.drive.mix(out, DISC_RATE * SAMPLE / self.rate as f64, DISC_LEVEL);
+        self.sub.pcm.mix(out, CHIP_RATE * SAMPLE / self.rate as f64, CHIP_LEVEL, CHIP_SMOOTH);
     }
 
     /// The console's clock has moved.
@@ -301,7 +311,7 @@ impl Cd {
     }
 
     pub fn save_state(&self, w: &mut StateWriter) {
-        w.section(*b"MDCD", 2);
+        w.section(*b"MDCD", 3);
         self.cpu.save_state(w);
         self.sub.save_state(w);
         for word in [self.now, self.clock, self.next, self.part, self.target] {
@@ -312,7 +322,7 @@ impl Cd {
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let version = r.section(*b"MDCD")?;
-        if version != 2 {
+        if version != 3 {
             return Err(StateError::UnsupportedVersion { section: *b"MDCD", version });
         }
         self.cpu = m68k::Cpu::load_state(r)?;

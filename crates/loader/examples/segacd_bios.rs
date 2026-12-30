@@ -6,7 +6,8 @@
 //!
 //! Prints what the console says of itself every 60 frames, and the time a
 //! frame took. `--press start@300` holds a button for 6 frames (up down
-//! left right a b c start).
+//! left right a b c start), and `--press right@300-900` from one frame to
+//! another.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -66,7 +67,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "start" => Button::Start,
                     _ => return Err(usage.into()),
                 };
-                presses.push((button, frame.parse::<usize>()?));
+                let (from, to) = match frame.split_once('-') {
+                    Some((from, to)) => (from.parse::<usize>()?, to.parse::<usize>()?),
+                    None => (frame.parse::<usize>()?, frame.parse::<usize>()? + 6),
+                };
+                presses.push((button, from, to));
             }
             _ => frames = arg.parse()?,
         }
@@ -84,7 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let begun = Instant::now();
     for frame in 0..frames {
         let mut input = InputState::default();
-        for &(button, _) in presses.iter().filter(|p| (p.1..p.1 + 6).contains(&frame)) {
+        for &(button, ..) in presses.iter().filter(|p| (p.1..p.2).contains(&frame)) {
             input.set(button, true);
         }
         console.run_frame(&input);

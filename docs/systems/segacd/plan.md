@@ -189,7 +189,6 @@ failed four of the tests that belong here.
 - The tiled view of a half of word memory, which only its own test has
   tried.
 - The reset button: the second processor goes on as it was.
-- How long the graphics chip takes, which is step 3's to measure.
 
 **Where it plugs in**
 
@@ -283,11 +282,15 @@ into the player and play.
   start turning, more to read the table of contents, 13 frames of "stopped"
   after a stop, and a seek that lands three sectors short of where it was
   sent.
-- A drive with a disc comes ready by itself after it starts and after a
-  stop. One BIOS waits for that with no further word, and a game that stops
-  the drive and then asks it to resume waits on it too. Resume and pause
-  from rest send the head to where it last was. Neither of those is in the
-  logs: they are what *Lethal Enforcers* needed.
+- A drive with a disc comes ready by itself after it starts, and one BIOS
+  waits for that with no further word. Stopped, it stays stopped until it
+  is asked about the disc, as the logs have it. Resume and pause from rest
+  send the head to where it last was: that isn't in the logs, and is what
+  *Lethal Enforcers* needed.
+- It can be told to cross so many turns of the disc and pause there, which
+  the BIOS does before a seek with far to go. Step 3 found this one:
+  without it the BIOS waited out two ten-second limits, and *Sonic CD* took
+  23 seconds from its title to its first zone. It takes 7.
 - Each entry of the table of contents takes two frames to come, the first
   twenty.
 
@@ -328,12 +331,71 @@ into the player and play.
 
 ### 3. Pictures and sound
 
-- [ ] The graphics chip, at the speed the real one draws
-- [ ] The sound chip
-- [ ] The mix and its filters
+- [x] The graphics chip (2026-12-29), after BlastEm's, with the time
+  BlastEm gives a picture. *Sonic CD*'s special stage and *Batman Returns*'
+  road draw
+- [x] The sound chip (2026-12-29), after BlastEm's. The BIOS's opening,
+  *Final Fight CD*'s hits and the sound of *Sewer Shark*'s video come
+  from it
+- [ ] The mix and its filters: all three sounds are heard together, but at
+  levels nobody has measured, and the filter's corner is a guess
+- [ ] *Sonic CD* played through a zone and a special stage by hand. Run by
+  the example, it gets into the first zone and runs, and the special
+  stage's demo plays: nobody has held the controller yet
 
 **Done when:** *Sonic CD* plays through a zone and a special stage, with its
 sound.
+
+#### Notes for this step
+
+**How to play one.** The example takes `--press right@3000-6000` to hold a
+button from one frame to another. *Sonic CD*'s stage select is up, down,
+down, left, right, B on its title, and one step up from the first entry is
+the special stage's demo.
+
+**The graphics chip**
+
+- A line of the picture is drawn whole once the time for it has passed:
+  13 of the second processor's cycles, 2 for each dot the picture is
+  shifted, and 9 for each dot but one. That is BlastEm's reading of the
+  manual's figure, and nothing here has checked it against a console.
+  *md-mode1-mcd-asic-test* would, and needs a cartridge beside the drive,
+  which is step 6.
+- It draws only while the shared memory is whole and the second
+  processor's. Otherwise the time passes and nothing is drawn.
+- The lines left and the place of the next line's start count on as lines
+  are drawn, and can be read.
+
+**The sound chip**
+
+- One sample of all eight voices at every count of the gate array, 32,552
+  a second. When within those 384 cycles a write lands isn't kept.
+- The left side is the low half of a voice's balance, as Genesis Plus GX
+  and MAME have it. BlastEm has them the other way round.
+- A byte of `$FF` isn't played: the byte before it sounds once more while
+  the voice goes to its loop.
+- The chip's memory reads as `$FF` while the chip is sounding.
+
+**The mix**
+
+- The disc and the sound chip are each added at half of full, and the
+  sound chip goes through a low-pass filter with its corner near 8 kHz.
+  All three numbers are guesses.
+
+**Speed**
+
+- A Sega CD game takes 2.0 to 2.7 ms a frame on the desk, where step 1 had
+  2.0 to 2.2. Video is the slowest.
+- The two chips' work is kept out of the routine that calls them. Built
+  into it, a Genesis game with no drive at all ran 8% slower, though none
+  of this code runs for it.
+
+**Still to settle**
+
+- The levels and the filter, against a console or a recording of one.
+- The graphics chip's time, and what it does when the memory changes
+  hands under it.
+- Whether the sound chip's output keeps all sixteen bits.
 
 ### 4. In the app
 

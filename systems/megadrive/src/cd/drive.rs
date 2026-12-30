@@ -19,6 +19,8 @@ const SCANNING: u8 = 0x3;
 const PAUSED: u8 = 0x4;
 const OPEN: u8 = 0x5;
 const READY: u8 = 0x9;
+/// Crossing the disc by a count of its turns, not to a time.
+const SKIPPING: u8 = 0xA;
 const NO_DISC: u8 = 0xB;
 const AT_END: u8 = 0xC;
 
@@ -29,10 +31,8 @@ const NOTHING: u8 = 0xF;
 /// contents: the logs have 60 to 80 and 10 to 100.
 const SPIN_UP: u16 = 70;
 const READ_CONTENTS: u16 = 30;
-/// Frames before a drive told to stop says anything else, and before it
-/// is ready again.
+/// Frames before a drive told to stop says anything else.
 const STOPPING: u16 = 13;
-const STOP: u16 = 97;
 /// Frames to find a track's entry in the table of contents: the first
 /// time, with the head elsewhere, and after that.
 const FIND_ENTRY: u16 = 20;
@@ -44,6 +44,9 @@ const SEEK: u32 = 17;
 const SECTORS_A_FRAME: u32 = 2250;
 /// The drive calls a seek done three sectors before the one asked for.
 const SHORT: i32 = 3;
+/// Sectors in one turn of the disc, taken as the same everywhere: there
+/// are about 9 at the middle and 23 at the edge. As BlastEm has it.
+const TURN: i32 = 15;
 /// Sectors skipped in each frame of a fast play.
 const SCAN: i32 = 30;
 /// The loudest the fader goes.
@@ -214,7 +217,7 @@ impl Drive {
         match told[0] {
             0x1 => {
                 self.doing = STOPPED;
-                self.spinning = STOP;
+                self.spinning = 0;
                 self.seeking = 0;
                 self.at_contents = true;
                 self.report = NOTHING;
@@ -222,6 +225,10 @@ impl Drive {
             }
             0x2 => {
                 self.report = told[3];
+                // Asked about the disc, a stopped drive starts again.
+                if self.doing == STOPPED && self.spinning == 0 && self.report >= 3 {
+                    self.spinning = SPIN_UP;
+                }
                 if self.report == 5 {
                     // The entries are only in the table of contents, and
                     // going there for one stops whatever was playing.
@@ -243,6 +250,15 @@ impl Drive {
             0x6 | 0x7 if matches!(self.doing, STOPPED | READY) => {
                 let place = if self.at_contents { 0 } else { self.at } + SHORT;
                 self.seek(place, if told[0] == 0x6 { PAUSED } else { PLAYING });
+            }
+            // So many turns of the disc inward or outward, and then a
+            // pause where that comes to. The BIOS does this before a seek
+            // that has far to go.
+            0xA if matches!(self.doing, PLAYING | PAUSED | SCANNING | AT_END) => {
+                let turns = told[4..8].iter().fold(0, |sum, &digit| sum << 4 | i32::from(digit));
+                let by = if told[3] != 0 { -turns } else { turns } * TURN;
+                self.seek(self.at + by + SHORT, PAUSED);
+                self.doing = SKIPPING;
             }
             0x8 | 0x9 if matches!(self.doing, PLAYING | PAUSED | SCANNING) => {
                 self.doing = SCANNING;
@@ -267,7 +283,7 @@ impl Drive {
             frames += SEEK;
         }
         if self.doing == STOPPED {
-            frames += u32::from(self.spinning);
+            frames += u32::from(if self.spinning != 0 { self.spinning } else { SPIN_UP });
         }
         self.spinning = 0;
         self.knows = true;
@@ -295,7 +311,7 @@ impl Drive {
                 }
             }
         }
-        if self.doing == SEEKING {
+        if matches!(self.doing, SEEKING | SKIPPING) {
             self.seeking = self.seeking.saturating_sub(1);
             if self.seeking == 0 {
                 self.at = self.to - SHORT;
@@ -307,11 +323,17 @@ impl Drive {
             self.answer();
         }
         self.busy = self.busy.saturating_sub(1);
+        let was = self.heard.len();
         let read = match self.doing {
             PLAYING => self.play(1),
             SCANNING => self.play(if self.then == 0x9 { -SCAN } else { SCAN }),
             _ => false,
         };
+        // The fader goes on its way with nothing to play, too.
+        if self.heard.len() == was {
+            let step = (SAMPLES / 2) as u16;
+            self.loud_now = if self.loud_now < self.loud { (self.loud_now + step).min(self.loud) } else { self.loud_now.saturating_sub(step).max(self.loud) };
+        }
         read.then_some(&*self.sector)
     }
 
@@ -483,7 +505,7 @@ impl Drive {
         let doing = match self.doing {
             STOPPED => "stopped",
             PLAYING => "playing",
-            SEEKING => "seeking",
+            SEEKING | SKIPPING => "seeking",
             SCANNING => "playing fast",
             PAUSED => "paused",
             OPEN => "open",
@@ -678,6 +700,38 @@ pub mod tests {
         tell(&mut drive, "60.000000.09");
         assert!(drive.frame().is_none());
         assert_eq!(said(&drive), "40.000202.52");
+    }
+
+    #[test]
+    fn it_skips_by_turns_and_stays_stopped_once_stopped() {
+        let mut drive = Drive::new();
+        drive.insert(Some(Box::new(Made::new())));
+        frames(&mut drive, u32::from(SPIN_UP + READ_CONTENTS) + 1);
+        tell(&mut drive, "30.003000.00");
+        frames(&mut drive, 60);
+        assert_eq!(drive.doing, PLAYING);
+        // A hundred turns back, and paused where that comes to.
+        let at = drive.at;
+        tell(&mut drive, "A0.0F0064.00");
+        assert_eq!(drive.doing, SKIPPING);
+        drive.frame();
+        assert_eq!(&said(&drive)[..2], "AF");
+        while drive.doing == SKIPPING {
+            drive.frame();
+        }
+        assert_eq!((drive.doing, drive.at), (PAUSED, at - 100 * TURN));
+        // Stopped, it stays so until it is asked about the disc.
+        tell(&mut drive, "10.000000.00");
+        frames(&mut drive, 300);
+        assert_eq!(drive.doing, STOPPED);
+        tell(&mut drive, "20.030000.00");
+        frames(&mut drive, u32::from(SPIN_UP));
+        assert_eq!(drive.doing, READY);
+        // And the fader gets where it is sent with nothing playing.
+        drive.fade_to(if drive.loud == 0 { 0x400 << 4 } else { 0 });
+        assert!(drive.fading());
+        frames(&mut drive, 4);
+        assert!(!drive.fading());
     }
 
     #[test]
