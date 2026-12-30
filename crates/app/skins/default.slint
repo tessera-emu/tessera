@@ -1415,6 +1415,8 @@ export component App inherits Window {
     callback tile-clicked(int);
     callback menu-clicked(int);
     in property <string> library-status;  // what to do when there are no games
+    in property <string> scan-status;     // how far the look for games is, else ""
+    in property <float> scan-share: -1;   // the share of it done, -1 while unknown
     in property <bool> can-add-folders;
     callback add-folder-clicked;
     in property <bool> can-open-files;
@@ -2605,6 +2607,22 @@ export component App inherits Window {
         item: nav-icon;
         player: playing;
         go(i) => { root.place-clicked(i); }
+    }
+
+    // How far the look through the game folders is: over the hints, and out
+    // of the notices' way.
+    if scan-status != "" && (screen == 0 || screen == 5 || screen == 6 || (screen == 3 && !settings-over-game && !settings-preview)) : Rectangle {
+        x: rail + S.left;
+        y: page-h - S.hints-h - self.height - 12 * S.p;
+        width: scan-words.preferred-width + 32 * S.p;
+        height: 40 * S.p;
+        border-radius: 20 * S.p;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.line;
+        clip: true;
+        scan-words := Text { text: scan-status; color: Theme.text; font-family: Theme.body-font; font-size: 14 * S.p; font-weight: 600; }
+        if scan-share >= 0 : Rectangle { x: 0; y: parent.height - self.height; width: parent.width * scan-share; height: 3 * S.p; background: Theme.focus; }
     }
 
     // A game's options.
