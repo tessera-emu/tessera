@@ -50,9 +50,9 @@ impl Memory {
 impl DmaSource for Memory {
     fn dma_read(&mut self, addr: u32) -> u16 {
         match addr >> 16 & 0xFF {
-            // Its processor hands a DMA each word one late, and the game
-            // asks from one further on.
-            0x00..=0x3F if self.cart.has_svp() => self.cart.word(addr.wrapping_sub(2) & 0x3F_FFFF),
+            // The SVP hands a DMA each word one late, and the game asks
+            // from one further on. So does the Sega CD's shared memory.
+            0x00..=0x3F if self.cart.hands_late(addr) => self.cart.word(addr.wrapping_sub(2) & 0x3F_FFFF),
             0x00..=0x3F => self.cart.word(addr),
             0xE0..=0xFF => self.ram_word(addr),
             _ => 0xFFFF,
@@ -213,7 +213,7 @@ impl Wires {
             // Bit 7 for a console sold outside Japan, bit 6 for 50 Hz, bit
             // 5 for nothing in the expansion port, and bit 0 for one with
             // a boot ROM.
-            0 => u8::from(self.overseas) << 7 | u8::from(self.vdp.pal()) << 6 | 0x20 | u8::from(self.memory.cart.has_boot()),
+            0 => u8::from(self.overseas) << 7 | u8::from(self.vdp.pal()) << 6 | u8::from(!self.memory.cart.has_cd()) << 5 | u8::from(self.memory.cart.has_boot()),
             n @ 1..=3 => self.ports[n as usize - 1].read(self.clock),
             n @ 4..=6 => self.ports[n as usize - 4].control(),
             n => self.ports[(n as usize - 7) / 3].serial((n as usize - 7) % 3),
@@ -366,7 +366,9 @@ impl Wires {
                 }
             }
             0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value),
-            // A byte is on both halves of the bus.
+            // A byte is on both halves of the bus, and the Sega CD knows
+            // which half was meant.
+            0xA1 if addr & 0xFF00 == 0x2000 => self.memory.cart.write_cd(addr, u16::from_be_bytes([value; 2]), if addr & 1 == 0 { 0xFF00 } else { 0xFF }),
             0xA1 => self.other_write(addr, u16::from_be_bytes([value; 2])),
             0xC0..=0xDF => self.vdp_write(addr, u16::from(value) << 8 | u16::from(value), self.clock),
             0xE0..=0xFF => self.memory.ram[addr as usize & 0xFFFF] = value,
@@ -381,6 +383,7 @@ impl Wires {
             // The Z80's side is a byte wide, on the upper half.
             0xA0 => self.write_byte(addr, (value >> 8) as u8),
             0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value as u8),
+            0xA1 if addr & 0xFF00 == 0x2000 => self.memory.cart.write_cd(addr, value, 0xFFFF),
             0xA1 => self.other_write(addr, value),
             0xC0..=0xDF => self.vdp_write(addr, value, self.clock),
             0xE0..=0xFF => {

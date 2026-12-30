@@ -7,6 +7,7 @@
 mod boards;
 mod bus;
 mod cart;
+mod cd;
 mod cheats;
 mod console;
 mod header;

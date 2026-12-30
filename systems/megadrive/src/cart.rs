@@ -10,10 +10,14 @@
 //! A few cartridges have more: *Virtua Racing*'s a processor
 //! ([`crate::svp`]), Codemasters' two controller ports (the J-Cart), and
 //! *Sonic & Knuckles* a place for another cartridge on top.
+//!
+//! A console with a Sega CD ([`crate::cd`]) and no cartridge is here too:
+//! the drive's BIOS and its memory are where a cartridge would be.
 
 use tessera_core::{StateError, StateReader, StateWriter};
 
 use crate::header::{Header, Ram, Width};
+use crate::cd::Cd;
 use crate::boards::{Eeprom, answers_in_quarters, answers_of, eeprom_of, is_j_cart, is_play_tv, ram_of};
 use crate::i2c::I2c;
 use crate::io::Pad;
@@ -145,6 +149,11 @@ pub struct Cart {
     /// Words of the ROM a cheat has changed: where, and what was there.
     patches: Vec<(usize, u16)>,
     svp: Option<Box<Svp>>,
+    /// The Sega CD, with its BIOS as the ROM.
+    cd: Option<Box<Cd>>,
+    /// There is a processor here to keep in step: the SVP's, or the Sega
+    /// CD's.
+    runs: bool,
     /// A J-Cart's two pads, and the select line they share.
     pub pads: Option<[Pad; 2]>,
     select: bool,
@@ -199,6 +208,8 @@ impl Cart {
             boot: None,
             booting: false,
             patches: Vec::new(),
+            runs: svp.is_some(),
+            cd: None,
             svp,
             pads,
             select: true,
@@ -225,9 +236,49 @@ impl Cart {
         if let Some(svp) = &mut self.svp {
             **svp = Svp::new();
         }
+        if let Some(cd) = &mut self.cd {
+            cd.power();
+        }
         for answer in self.answers.iter_mut().filter(|a| a.2) {
             answer.1 = 0;
         }
+    }
+
+    /// No cartridge, and a Sega CD in the expansion port: its BIOS, of a
+    /// power of two bytes, is what the console starts from. `rate` is the
+    /// console's master clocks in a second.
+    pub fn sega_cd(bios: &[u8], rate: u64) -> Cart {
+        let mut cart = Cart::new(&[]);
+        cart.rom = bios.to_vec();
+        cart.rom.resize(bios.len().next_power_of_two().max(2), 0xFF);
+        cart.size = bios.len();
+        cart.other_from = 0;
+        cart.cd = Some(Box::new(Cd::new(rate)));
+        cart.runs = true;
+        cart
+    }
+
+    pub fn has_cd(&self) -> bool {
+        self.cd.is_some()
+    }
+
+    /// The Sega CD's registers at `0xA12000`, the halves of the word in
+    /// `mask`.
+    pub fn write_cd(&mut self, addr: u32, value: u16, mask: u16) {
+        if let Some(cd) = &mut self.cd {
+            cd.write_register(addr, value, mask);
+        }
+    }
+
+    /// Whether a DMA from this address gets each word one late.
+    #[inline]
+    pub fn hands_late(&self, addr: u32) -> bool {
+        self.runs && (self.svp.is_some() || Cd::hands_late(addr))
+    }
+
+    /// The Sega CD's second processor, in a line for a developer.
+    pub fn drive(&self) -> Option<String> {
+        self.cd.as_ref().map(|cd| cd.describe())
     }
 
     /// Whether the cartridge has a place for another on top.
@@ -270,7 +321,7 @@ impl Cart {
     }
 
     #[inline]
-    pub fn word(&self, addr: u32) -> u16 {
+    pub fn word(&mut self, addr: u32) -> u16 {
         if self.booting || addr >= self.other_from {
             return self.other_word(addr);
         }
@@ -284,13 +335,23 @@ impl Cart {
     }
 
     #[inline]
-    pub fn byte(&self, addr: u32) -> u8 {
+    pub fn byte(&mut self, addr: u32) -> u8 {
         let word = self.word(addr);
         (if addr & 1 == 0 { word >> 8 } else { word }) as u8
     }
 
     #[cold]
-    fn other_word(&self, addr: u32) -> u16 {
+    fn other_word(&mut self, addr: u32) -> u16 {
+        if let Some(cd) = &mut self.cd {
+            // The horizontal interrupt's vector is the gate array's, not
+            // the BIOS's.
+            return match (cd.word(addr), addr & 0x3F_FFFE) {
+                (Some(word), _) => word,
+                (None, 0x70) => 0xFFFF,
+                (None, 0x72) => cd.hint(),
+                (None, _) => self.rom_word(addr),
+            };
+        }
         if let Some(boot) = self.boot.as_ref().filter(|_| self.booting) {
             let at = addr as usize & (boot.len() - 1) & !1;
             return u16::from_be_bytes([boot[at], boot[at + 1]]);
@@ -318,7 +379,9 @@ impl Cart {
             return;
         }
         let half = if addr & 1 == 0 { 0xFF00 } else { 0xFF };
-        if let Some(svp) = &mut self.svp {
+        if let Some(cd) = &mut self.cd {
+            cd.write_byte(addr, value);
+        } else if let Some(svp) = &mut self.svp {
             svp.write(addr, u16::from_be_bytes([value; 2]), half);
         } else if self.pads.is_some() && J_PORTS.contains(&addr) {
             self.select = value & 1 != 0;
@@ -357,6 +420,9 @@ impl Cart {
     /// A read of the same registers, which is what moves the ROM of the
     /// Play TV consoles.
     pub fn read_register(&mut self, addr: u32) -> Option<u16> {
+        if let Some(cd) = self.cd.as_mut().filter(|_| addr & 0xFF00 == 0x2000) {
+            return Some(cd.register(addr));
+        }
         if self.play_tv && addr & 0xFF80 == 0x3000 {
             for (i, bank) in self.banks.iter_mut().enumerate() {
                 *bank = (i * BANK) as u32 + ((addr & 0x7E) << 15);
@@ -382,15 +448,21 @@ impl Cart {
 
     // ----- the processor some have ---------------------------------------------
 
-    pub fn has_svp(&self) -> bool {
-        self.svp.is_some()
-    }
-
     /// Run it up to the master clock.
     #[inline]
     pub fn run_to(&mut self, clock: u64) {
+        if self.runs {
+            self.run_chip(clock);
+        }
+    }
+
+    /// Kept out of the way of every bus cycle of a game that has neither.
+    #[inline(never)]
+    fn run_chip(&mut self, clock: u64) {
         if let Some(svp) = &mut self.svp {
             svp.run_to(clock, &self.rom);
+        } else if let Some(cd) = &mut self.cd {
+            cd.run_to(clock);
         }
     }
 
@@ -499,6 +571,9 @@ impl Cart {
         if let Some(svp) = &self.svp {
             svp.save_state(w);
         }
+        if let Some(cd) = &self.cd {
+            cd.save_state(w);
+        }
     }
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -520,6 +595,9 @@ impl Cart {
         }
         if let Some(svp) = &mut self.svp {
             svp.load_state(r)?;
+        }
+        if let Some(cd) = &mut self.cd {
+            cd.load_state(r)?;
         }
         Ok(())
     }

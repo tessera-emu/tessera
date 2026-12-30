@@ -107,12 +107,20 @@ starting one says it can't be played yet. They do.
 
 ### 1. Two processors
 
-- [ ] The Genesis core takes an expansion on its bus, at no cost to a
-  cartridge game: same pictures, sound and states as before, and no slower
-- [ ] The second 68000 with program memory, word memory in both layouts, the
-  messages, the interrupts and the timer
-- [ ] Keeping step, and how much it costs: measured on the Retroid here,
-  before anything is built on it
+- [x] The Genesis core takes an expansion on its bus, at no cost to a
+  cartridge game (2026-12-29): nine test runs, three games and *Virtua
+  Racing* give the same frames and sound as the build before, at the same
+  speed or a little better
+- [x] The second 68000 with program memory, word memory in both layouts, the
+  messages, the interrupts and the timer (2026-12-29), in
+  `systems/megadrive/src/cd`
+- [x] Keeping step, and how much it costs (2026-12-29): 2.0 to 2.2 ms a
+  frame on a handheld with a BIOS running and no disc, where a Genesis game
+  takes 1.5 to 1.8
+- [x] The BIOS draws its opening and says there's no disc (2026-12-29): the
+  first consoles' for each region, and the later ones'
+- [x] *mcd-verificator*'s memory tests (2026-12-29): everything it tries
+  passes but the two tests of the disc controller, which are step 2's
 
 **Done when:** the BIOS draws its opening screen and says there's no disc, in
 all three regions, and the memory tests pass.
@@ -120,7 +128,67 @@ all three regions, and the memory tests pass.
 #### Notes for this step
 
 Worked out on 2026-12-29 from the Genesis core, ares, jgenesis and
-*mcd-verificator*'s source. No code is written yet, so none of it is tested.
+*mcd-verificator*'s source, and written the same day, then set against
+*mcd-verificator* itself, which changed four things. They are under "What
+the tests showed".
+
+**What the BIOS showed**
+
+- `cargo run --release -p tessera-loader --example segacd_bios -- <bios>
+  <u|e|j> [frames] --png out.png --press start@700` starts one with no
+  disc. The first consoles' BIOS shows its opening and "Press RESET to open
+  the CD tray"; Start brings the CD player. The later ones' player says "NO
+  DISC".
+- The opening has no logo: that is the graphics chip's, step 3's. The chip
+  draws nothing, but it has to take about as long as drawing would before
+  it says it is done. The BIOS looks for the console's word to stop only
+  while it waits for the chip, and with a chip that is done at once it
+  misses the word and runs into word memory it has given away. The time
+  here is a guess, five of the processor's clocks a dot.
+- A drive that has been reset must say it is stopped until it is told
+  something. If its first word is "no disc", the BIOS resets it and starts
+  over, every two frames. After the first command, "no disc" to everything
+  is enough. That is all of the drive there is so far.
+- After Start the console takes word memory back. The second processor
+  must have stopped drawing into it by then, which is what the graphics
+  chip's time above is for. If it hasn't, it waits there for good and the
+  screen stays black.
+- The second processor's memory shows at `$020000` while that processor is
+  held in reset as well as while the console has its bus.
+- The memory on the battery is there, empty and not yet kept.
+
+**What the tests showed**
+
+`cargo run --release -p tessera-loader --example segacd_bios --
+test-roms/segacd/mcd-verificator.bin u 900 --png out.png` runs
+*mcd-verificator* in the BIOS's place and draws its list. The first run
+failed four of the tests that belong here.
+
+- **Word memory (error 20).** The second processor stops on a write to 2M
+  word memory the console has, as it does on a read. Nothing is kept for
+  later. An interrupt doesn't get it out either.
+- **Memory mode (error 25).** The gate array remembers who has the whole
+  memory while it is in halves. Going from halves to whole leaves it with
+  whoever had it whole last, unless the console gave it over in between.
+  In halves the two bits read as "a swap is asked for" and "the console
+  has the second half".
+- **Timer (error 07).** A timer of *n* asks every *n* + 1 counts.
+- **Interrupts (error 0D).** The console reads its request as still
+  waiting until the second processor acknowledges it, to the cycle. The
+  second processor runs whole instructions and so gets a little ahead, so
+  the time of the acknowledgment is kept and set against the console's.
+- **Left failing:** "CDC REGS" (error 01) and "CDC INIT" (error 02), the
+  disc controller's, for step 2.
+
+**Still to settle**
+
+- Whether the write protection holds for the console's writes too. Here it
+  is the second processor's alone, and the tests pass with that.
+- What the console reads from word memory the other side has. Here, `$FFFF`.
+- The tiled view of a half of word memory, which only its own test has
+  tried.
+- The reset button: the second processor goes on as it was.
+- How long the graphics chip takes, which is step 3's to measure.
 
 **Where it plugs in**
 
@@ -135,8 +203,9 @@ Worked out on 2026-12-29 from the Genesis core, ares, jgenesis and
   array at `$A12000` has to know which half was written.
 - The version register's bit 5 is clear with the drive there. A DMA from
   word memory gets each word one late, as the SVP's does.
-- `Genesis::sega_cd(bios, region)` starts one, with an example to run it and
-  a test that is skipped when *mcd-verificator* isn't there.
+- `Genesis::sega_cd(bios, region)` starts one, with an example to run it.
+  *mcd-verificator* is run with that example and read by eye: there is no
+  test that reads its screen yet.
 
 **Keeping step**
 
@@ -148,10 +217,10 @@ Worked out on 2026-12-29 from the Genesis core, ares, jgenesis and
 - The second's clock is 12.5 MHz against the master clock's 53.69 (53.20 in
   Europe). Add up the time gone and keep the remainder: the whole clock
   times 12,500,000 overflows 64 bits within hours.
-- The second waits when it reaches for 2M word memory it doesn't own.
-  Keep its writes until the memory comes over; for a read, put its registers
-  back and run the instruction again. The copy of the registers is only
-  needed while the first owns the memory.
+- The second waits when it reaches for 2M word memory it doesn't own, to
+  read or to write: put its registers back and run the instruction again
+  once the memory comes over. The copy of the registers is only needed
+  while the first owns the memory.
 - The timer, the stopwatch and the drive count once every 384 of its
   clocks. The drive's 75 a second is 434 of those.
 
@@ -160,10 +229,11 @@ Worked out on 2026-12-29 from the Genesis core, ares, jgenesis and
 - `$000070` to `$000073` read as `$FFFF` and then the word at `$A12006`.
 - `$020000` shows program memory only while the first has the second's bus.
   Otherwise the BIOS is there again.
-- Memory mode, written by the first: DMNA 1 gives 2M memory to the second;
-  DMNA 0 in 1M mode asks for a swap. By the second: RET 1 gives 2M memory to
-  the first, and a RET that changes clears the request. The first doesn't
-  see the priority bits.
+- Memory mode, written by the first: DMNA 1 gives 2M memory to the second,
+  in 1M mode too, where it counts once the memory is whole again; DMNA 0 in
+  1M mode asks for a swap. By the second: RET 1 gives 2M memory to the
+  first, and a RET that changes clears the request. The first doesn't see
+  the priority bits.
 - In 1M mode, bank 0 has the even words of the 2M layout and bank 1 the odd
   ones.
 - The first's request (level 2) is kept only if the second has that
@@ -173,9 +243,8 @@ Worked out on 2026-12-29 from the Genesis core, ares, jgenesis and
 
 **To watch for**
 
-- The BIOS's opening may wait for the graphics chip's interrupt, which is
-  step 3's. If it does, the chip needs to say it's done here, drawing
-  nothing.
+- The BIOS's opening waits for the graphics chip's interrupt, which is
+  step 3's. The chip says it's done here, drawing nothing.
 - Before changing the core, keep a build of `headless` from before, to
   compare pictures, sound, states and speed.
 

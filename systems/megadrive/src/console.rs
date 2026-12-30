@@ -9,7 +9,7 @@ use crate::cheats::{self, Cheat};
 use crate::header::{Header, plain};
 use crate::io::{Device, Port};
 use crate::ym2612::Model;
-use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, PATCH_FILE, SETTINGS};
+use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, MASTER_CLOCK, MASTER_CLOCK_PAL, PATCH_FILE, SEGA_CD_BIOS_SIZE, SEGA_CD_INFO, SETTINGS};
 
 /// Which console a game is played on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -42,12 +42,15 @@ impl Region {
 pub enum LoadError {
     /// The file is too short to hold the 68000's first two vectors.
     TooShort,
+    /// The file isn't as long as a Sega CD's BIOS.
+    NotABios,
 }
 
 impl std::fmt::Display for LoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LoadError::TooShort => write!(f, "the file is too short to be a Genesis game"),
+            LoadError::NotABios => write!(f, "a Sega CD's BIOS is {} KB, and the file isn't", SEGA_CD_BIOS_SIZE / 1024),
         }
     }
 }
@@ -150,6 +153,41 @@ impl Genesis {
             boot: None,
             boot_first: false,
             knuckles: Cart::is_knuckles(&rom).then(|| rom.to_vec()),
+            top: None,
+            patch: None,
+            ram_cheats: Vec::new(),
+            pointed: None,
+        };
+        console.plug(Controllers::Auto);
+        console.cpu.reset(&mut console.bus);
+        Ok(console)
+    }
+
+    /// A console with a Sega CD under it and no cartridge, switched on:
+    /// it starts from `bios`, the drive's own, which is of one region as
+    /// the console must be. No disc can be put in yet.
+    pub fn sega_cd(bios: &[u8], choice: Region) -> Result<Genesis, LoadError> {
+        if bios.len() != SEGA_CD_BIOS_SIZE {
+            return Err(LoadError::NotABios);
+        }
+        let mut bios = bios.to_vec();
+        // Some copies have each pair of bytes the other way round.
+        if &bios[0x100..0x104] == b"ESAG" {
+            bios.as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.swap(0, 1));
+        }
+        let region = choice.of(None);
+        let rate = if region == Region::Europe { MASTER_CLOCK_PAL } else { MASTER_CLOCK };
+        let mut console = Genesis {
+            cpu: m68k::Cpu::default(),
+            bus: Bus::new(Cart::sega_cd(&bios, rate as u64), region == Region::Europe, region != Region::Japan, [Device::Nothing; 2]),
+            choice,
+            region,
+            header: None,
+            controllers: Controllers::Auto,
+            later: false,
+            boot: None,
+            boot_first: false,
+            knuckles: None,
             top: None,
             patch: None,
             ram_cheats: Vec::new(),
@@ -329,7 +367,7 @@ impl System for Genesis {
             Controllers::Menacer | Controllers::Justifier => 1,
             _ => 2,
         };
-        let info = SystemInfo { players, ..INFO };
+        let info = SystemInfo { players, ..if self.bus.wires.memory.cart.has_cd() { SEGA_CD_INFO } else { INFO } };
         if self.bus.wires.vdp.pal() { SystemInfo { frame_rate: FRAME_RATE_PAL, audio_sample_rate: AUDIO_RATE_PAL, ..info } } else { info }
     }
 
@@ -411,6 +449,9 @@ impl System for Genesis {
             format!("console: {:?}, {:?}", self.region, self.bus.wires.ports.map(|p| p.device())),
             format!("68000: {:06X}{}", self.cpu.pc, if self.cpu.halted { " (halted)" } else { "" }),
         ]
+        .into_iter()
+        .chain(self.bus.wires.memory.cart.drive())
+        .collect()
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
@@ -606,6 +647,65 @@ mod tests {
 
     /// A branch to itself.
     const STAY: u16 = 0x60FE;
+
+    /// A BIOS that stops the second processor, gives it a program that
+    /// sends 0x77 back, lets it go, and waits for the answer. It puts that
+    /// in the first byte of the console's memory and the version register
+    /// in the second.
+    fn bios() -> Vec<u8> {
+        let mut rom = vec![0; crate::SEGA_CD_BIOS_SIZE];
+        rom[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 2, 0]);
+        let code: &[u16] = &[
+            0x13FC, 0x0002, 0x00A1, 0x2001, // MOVE.B #2,$A12001
+            0x23FC, 0x0000, 0x1000, 0x0002, 0x0000, // MOVE.L #$1000,$020000
+            0x23FC, 0x0000, 0x0400, 0x0002, 0x0004, // MOVE.L #$400,$020004
+            0x23FC, 0x13FC, 0x0077, 0x0002, 0x0400, // MOVE.B #$77,$FF800F
+            0x23FC, 0x00FF, 0x800F, 0x0002, 0x0404,
+            0x33FC, STAY, 0x0002, 0x0408,
+            0x13FC, 0x0001, 0x00A1, 0x2001, // MOVE.B #1,$A12001
+            0x1039, 0x00A1, 0x200F, // MOVE.B $A1200F,D0
+            0x67F8, // BEQ back
+            0x13C0, 0x00FF, 0x0000, // MOVE.B D0,$FF0000
+            0x13F9, 0x00A1, 0x0001, 0x00FF, 0x0001, // MOVE.B $A10001,$FF0001
+            STAY,
+        ];
+        for (i, w) in code.iter().enumerate() {
+            rom[0x200 + i * 2..0x202 + i * 2].copy_from_slice(&w.to_be_bytes());
+        }
+        rom
+    }
+
+    #[test]
+    fn a_sega_cd_runs_two_processors_and_a_state_keeps_both() {
+        let mut console = Genesis::sega_cd(&bios(), Region::Americas).unwrap();
+        assert_eq!(console.info().id, "segacd");
+        run(&mut console, 2);
+        // The answer came, and the expansion port's bit says something is in it.
+        assert_eq!((console.ram()[0], console.ram()[1] & 0x20), (0x77, 0));
+        assert!(console.diagnostics().iter().any(|line| line.starts_with("second 68000: 000408")), "{:?}", console.diagnostics());
+        // The same BIOS with its bytes in pairs the other way round.
+        let mut swapped = bios();
+        swapped[0x100..0x104].copy_from_slice(b"ESAG");
+        swapped[0x200..0x300].as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.swap(0, 1));
+        swapped[..8].copy_from_slice(&[0xFF, 0, 0, 0, 0, 0, 0, 2]);
+        let mut other = Genesis::sega_cd(&swapped, Region::Japan).unwrap();
+        run(&mut other, 2);
+        assert_eq!(other.ram()[0], 0x77);
+        // A state taken part way goes on to the same place.
+        let mut first = Genesis::sega_cd(&bios(), Region::Europe).unwrap();
+        run(&mut first, 1);
+        let kept = state(&first);
+        let mut second = Genesis::sega_cd(&bios(), Region::Europe).unwrap();
+        second.load_state(&mut StateReader::new(&kept)).unwrap();
+        run(&mut first, 3);
+        run(&mut second, 3);
+        assert!(state(&first) == state(&second));
+        assert!(Genesis::sega_cd(&[0; 0x800], Region::Auto).is_err());
+        // With no drive, the bit is set.
+        let mut plain = started(&[0x13F9, 0x00A1, 0x0001, 0x00FF, 0x0001, STAY]);
+        run(&mut plain, 1);
+        assert_eq!(plain.ram()[1] & 0x20, 0x20);
+    }
 
     fn state(console: &Genesis) -> Vec<u8> {
         let mut w = StateWriter::new();
