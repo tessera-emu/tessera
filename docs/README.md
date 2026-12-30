@@ -74,6 +74,7 @@ checks the parts of it a script can, and CI runs it.
 | [Performance](development/performance.md) | The benchmark, and its results over time |
 | [Binary size](development/binary-size.md) | What's in the binary, and what shrinks it |
 | [Releases](development/releases.md) | Channels, icons, packages and the release workflow |
+| [Folders and setup plan](development/folders.md) | One Tessera folder that moves between devices, and the setup page at the first start |
 | [Skins repository plan](development/skins-repo.md) | How people will make and share skins, and how each Tessera finds the ones that work on it |
 
 **[design/](design/): how it looks**
