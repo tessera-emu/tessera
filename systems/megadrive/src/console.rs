@@ -331,6 +331,7 @@ impl Genesis {
                     let inside = |share: f32| (0.0..1.0).contains(&share);
                     wires.gun_at = first.gun.at.filter(|&(x, y)| inside(x) && inside(y)).map_or(u64::MAX, |(x, y)| {
                         let (delay, wide) = match port.device() {
+                            Device::Menacer if wires.memory.cart.has_cd() => MENACER_CD,
                             Device::Menacer => MENACER,
                             _ if wires.vdp.holds_counters() => JUSTIFIER,
                             _ if wires.memory.cart.has_cd() => JUSTIFIER_LIVE_CD,
@@ -363,6 +364,10 @@ impl Genesis {
 /// each for nine; *Lethal Enforcers II* starts at 24. The picture's edge
 /// is at 12.
 const MENACER: (u64, f32) = (68 * 16, 8.0 / 9.0);
+/// American Laser Games' discs (*Mad Dog McCree*, *Crime Patrol*, *Who Shot
+/// Johnny Rock?*) take off less, and count the width whole. Sooner than
+/// that, *Mad Dog II* would be further off the other way.
+const MENACER_CD: (u64, f32) = (MENACER.0 - 360, 1.0);
 const JUSTIFIER: (u64, f32) = (12 * 20, 1.0);
 /// *Lethal Enforcers*, the first, doesn't have the counters held: it reads
 /// them running, after a wait of its own, and leaves the rest to its

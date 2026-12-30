@@ -80,18 +80,15 @@ In Settings › Systems › Sega CD / Mega-CD, for every game or for one.
 
 ### Mad Dog McCree
 
-It wants the Menacer, and its menus answer only to the D-pad and Start:
-nothing else chooses, the trigger included.
+It wants the Menacer: set **Controllers** to Menacer, and reset the game if
+it's running. Its menus answer only to the D-pad and Start; nothing else
+chooses, the trigger included. Press Start for the menu, and Start again to
+play.
 
-1. Set **Controllers** to Menacer, and reset the game if it's running.
-2. Press Start for the menu, go down to **Options** and press Start.
-3. Go up to **Calibrate** and press Start.
-4. Aim at the middle of the target with a tap or the right stick, then press
-   the left button, which is the Genesis's A. A shot at the target now hits
-   it.
-5. Press Start to go back to the menu, and Start again to play.
-
-Until it's lined up, shots land to the right of where you aim.
+The gun needs no lining up. To do it all the same, choose Options, then
+Calibrate, aim at the target with a tap or the right stick, and press the
+left button, which is the Genesis's A. *Mad Dog II* does want its Calibrate:
+its shots land to the left without it.
 
 ## What's missing
 

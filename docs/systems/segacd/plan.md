@@ -486,11 +486,15 @@ the special stage's demo.
   dots of the aim with the Justifier. The first reads where the beam is
   in its interrupt, which on a Sega CD comes 12 cycles later, through the
   BIOS's jump in memory, so its shots fell nine dots to the right until
-  that was allowed for. *Mad Dog McCree* takes the Menacer, and hits
-  about 20 dots to the right until its own Calibrate option is used. After it
-  shots hit within 5 dots from the middle rightward, and 14 to the right near
-  the left edge. Its menus take only Start, and Calibrate the joypad's A.
-  With a Justifier its menu starts no gun game. None was tried with
+  that was allowed for. *Mad Dog McCree*, *Crime Patrol* and *Who
+  Shot Johnny Rock?* take the Menacer, whose timing for cartridges put their
+  shots 20 to 45 dots to the right. With timing of their own they hit within
+  about 6 dots, but for the right quarter of *Mad Dog McCree*, 10 to the
+  right, where the beam's counter jumps. *Mad Dog II* hits about 20 to the
+  left until its Calibrate option is used, which wasn't tried. *Corpse
+  Killer*'s crosshair follows the gun, but not closely, and why wasn't
+  found. The menus of *Mad Dog McCree* take only Start, Calibrate the
+  joypad's A, and with a Justifier it starts no gun game. None was tried with
   a real mouse or finger. The mouse hasn't been tried with a Sega CD game.
 - Cheats: codes for memory work as on the Genesis. A Game Genie code
   changes a cartridge, which a disc game hasn't got.
