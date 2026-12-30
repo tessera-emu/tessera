@@ -49,6 +49,10 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Saves:** saves, states, screenshots, cheats and recordings are in a
+  folder for each system, so games of one name on two systems no longer
+  share a save, a favorite or their settings. Files you have are moved
+  there. An older Tessera won't find them after that.
 - **Android:** the files in a BIOS folder are found before the games are read,
   not after, which could take minutes in a large library.
 - **Library:** a game with an `.m3u` playlist shows once, whatever its discs

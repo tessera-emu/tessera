@@ -1,6 +1,6 @@
 //! What the user played and marked: when each game was last played, and
-//! their favorites. Kept by the name the game's saves use
-//! ([`Entry::files_stem`](crate::library::Entry::files_stem)), so it
+//! their favorites. Kept by the system and name the game's saves use
+//! ([`Entry::files_key`](crate::library::Entry::files_key)), so it
 //! follows a game whose folder moves (on Android, picking a folder again
 //! changes every game's location).
 
@@ -69,6 +69,37 @@ impl Played {
         }
         both.write(to)?;
         std::fs::remove_file(from)
+    }
+
+    /// Give the games kept by name alone, as they were before each system
+    /// had its own, the keys `keys` has for the name, if any. The first gets
+    /// the time played, and with `true` it's the only one that was. Whether
+    /// any had some.
+    pub fn give_systems(&mut self, keys: impl Fn(&str) -> (Vec<String>, bool)) -> bool {
+        let old: Vec<String> = self.games.keys().filter(|k| !k.contains('/')).cloned().collect();
+        let mut any = false;
+        for name in old {
+            let (keys, sure) = keys(&name);
+            if keys.is_empty() {
+                continue;
+            }
+            let r = self.games.remove(&name).unwrap_or_default();
+            for (i, key) in keys.into_iter().enumerate() {
+                let to = self.games.entry(key).or_default();
+                to.favorite |= r.favorite;
+                if i == 0 || !sure {
+                    to.last = to.last.max(r.last);
+                }
+                if i == 0 {
+                    to.time += r.time;
+                }
+            }
+            any = true;
+        }
+        if any {
+            self.save();
+        }
+        any
     }
 
     /// When the game was last started (milliseconds since 1970).

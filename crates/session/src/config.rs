@@ -23,8 +23,8 @@ pub struct Config {
     /// values come from each system's `SystemSettings` schema.
     pub systems: BTreeMap<String, BTreeMap<String, String>>,
     /// One game's own system settings, over its system's:
-    /// `[games."Tetris (World)"] palette = "gray"`, by the ROM file's name
-    /// without its extension (as saves are).
+    /// `[games."gb/Tetris (World)"] palette = "gray"`, by its system and the
+    /// ROM file's name without its extension (as saves are).
     pub games: BTreeMap<String, BTreeMap<String, String>>,
     /// How the player arranged the on-screen gamepad, per system and
     /// orientation: `[touch.gb-landscape] scale = 1.2`, and
@@ -410,7 +410,7 @@ impl Config {
     }
 
     /// The file to put in the slot of a game's cartridge, by its name in
-    /// the library: `[games."RPG Tsukuru 2 (Japan)"] memory_pack = "..."`.
+    /// the library: `[games."snes/RPG Tsukuru 2 (Japan)"] memory_pack = "..."`.
     pub fn slot_file(&self, game: &str) -> Option<&str> {
         self.games.get(game)?.get(SLOT).map(String::as_str).filter(|name| !name.is_empty())
     }

@@ -22,7 +22,7 @@ use std::path::Path;
 
 use tessera_core::{Gun, InputState, StateError, StateReader, StateWriter, System};
 
-const MAGIC: [u8; 4] = *b"TREC";
+pub(crate) const MAGIC: [u8; 4] = *b"TREC";
 const VERSION: u16 = 3;
 /// Frames between checksums of the machine's memory.
 const CHECK_INTERVAL: u32 = 60;

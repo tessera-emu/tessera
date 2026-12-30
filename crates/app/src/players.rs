@@ -188,7 +188,7 @@ fn now_millis() -> u64 {
 /// `with_game`, else just when.
 fn player_detail(st: &State, p: &Player, with_game: bool) -> String {
     let played = Played::load(&st.shared.for_player(p.id).played);
-    let Some((stem, last)) = played
+    let Some((key, last)) = played
         .most_recent()
         .and_then(|s| Some((s, played.last_played(s)?)))
     else {
@@ -201,8 +201,8 @@ fn player_detail(st: &State, p: &Player, with_game: bool) -> String {
     let title = st
         .entries
         .iter()
-        .find(|e| e.files_stem() == stem)
-        .map_or(stem, |e| e.title.as_str());
+        .find(|e| e.files_key() == key)
+        .map_or(tessera_session::storage::key_name(key), |e| e.title.as_str());
     let both = format!("Played {title} {when}");
     // A card has room for about this much: then the game matters more.
     if both.chars().count() > 26 {
@@ -235,11 +235,8 @@ struct Facts {
 fn facts(st: &State, id: u32) -> Facts {
     let paths = st.shared.for_player(id);
     let count = |dir: &Path, end: &str| {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(end))
+        library::in_systems(dir)
+            .filter(|(_, e)| e.file_name().to_string_lossy().ends_with(end))
             .count()
     };
     let played = Played::load(&paths.played);

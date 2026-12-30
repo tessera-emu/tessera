@@ -43,6 +43,8 @@ beside your `ROMs` folder, so they go where the card or drive goes:
                             recordings/, played.tsv, players/
 ```
 
+In each of the first five is [a folder for each system](saves.md#what-tessera-keeps).
+
 Switching it on moves what this device has there, and off moves it back;
 a file already there is kept, and the one it would replace stays where it
 was. On a device with no saves of its own, a `Tessera` folder another

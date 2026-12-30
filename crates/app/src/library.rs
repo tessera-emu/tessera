@@ -366,23 +366,21 @@ impl Entry {
         self.id.as_ref().is_some_and(|id| id.also == Some(&tessera_loader::GAME_BOY_COLOR))
     }
 
-    /// The stem the game's saves, states and screenshots are named with.
-    pub fn files_stem(&self) -> String {
+    /// What the game's saves, states and screenshots are named with: its
+    /// system and name (`GameFiles::key`).
+    pub fn files_key(&self) -> String {
         let name = self.id.as_ref().map_or(&self.name, |id| &id.file_name);
-        tessera_session::storage::GameFiles::new(name).stem
+        tessera_session::storage::GameFiles::new(self.system.map_or("", |s| s.id), name).key
     }
 }
 
-/// The newest picture of each game, by [`Entry::files_stem`]: the one saved
+/// The newest picture of each game, by [`Entry::files_key`]: the one saved
 /// with a save state (the automatic state's shows where the game was left)
 /// or a screenshot.
 pub fn pictures(paths: &Paths) -> HashMap<String, PathBuf> {
     let mut newest: HashMap<String, (SystemTime, PathBuf)> = HashMap::new();
     for dir in [&paths.states, &paths.screenshots] {
-        let Ok(read) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in read.flatten() {
+        for (system, entry) in in_systems(dir) {
             let name = entry.file_name();
             let Some(stem) = name
                 .to_str()
@@ -394,12 +392,20 @@ pub fn pictures(paths: &Paths) -> HashMap<String, PathBuf> {
                 .metadata()
                 .and_then(|m| m.modified())
                 .unwrap_or(UNIX_EPOCH);
-            if newest.get(stem).is_none_or(|(old, _)| t > *old) {
-                newest.insert(stem.to_string(), (t, entry.path()));
+            let key = if system.is_empty() { stem.to_string() } else { format!("{system}/{stem}") };
+            if newest.get(&key).is_none_or(|(old, _)| t > *old) {
+                newest.insert(key, (t, entry.path()));
             }
         }
     }
     newest.into_iter().map(|(s, (_, p))| (s, p)).collect()
+}
+
+/// What's in `dir` and in the folder there of each system, with that
+/// folder's name (empty for `dir` itself).
+pub fn in_systems(dir: &Path) -> impl Iterator<Item = (&'static str, std::fs::DirEntry)> + '_ {
+    let folders = std::iter::once("").chain(tessera_loader::SYSTEMS.iter().map(|s| s.id));
+    folders.flat_map(move |id| std::fs::read_dir(dir.join(id)).into_iter().flatten().flatten().map(move |e| (id, e)))
 }
 
 /// What reading a game found: its hashes and header.
@@ -2103,7 +2109,7 @@ mod tests {
             (zipped_id.sha1, zipped_id.file_name.as_str()),
             (color_id.sha1, "in.gbc")
         );
-        assert_eq!(sent[1].0[2].files_stem(), "in");
+        assert_eq!(sent[1].0[2].files_key(), "gb/in");
 
         // Kept: the next start shows it all at once, and the next scan
         // reads nothing.
@@ -2186,18 +2192,18 @@ mod tests {
     fn pictures_are_the_newest_of_each_game() {
         let dir = temp_dir("pictures");
         let paths = Paths::new(&dir.join("config"), &dir.join("data"));
-        std::fs::create_dir_all(&paths.states).unwrap();
-        std::fs::create_dir_all(&paths.screenshots).unwrap();
-        let files = tessera_session::storage::GameFiles::new("Tetris.gb");
+        std::fs::create_dir_all(paths.states.join("gb")).unwrap();
+        std::fs::create_dir_all(paths.screenshots.join("gb")).unwrap();
+        let files = tessera_session::storage::GameFiles::new("gb", "Tetris.gb");
         std::fs::write(files.next_screenshot(&paths), b"old").unwrap();
         std::thread::sleep(Duration::from_millis(20));
         let state = files.thumbnail(&paths, tessera_session::storage::Slot::Auto);
         std::fs::write(&state, b"new").unwrap();
-        std::fs::write(paths.states.join("Tetris.auto.state"), b"not a picture").unwrap();
+        std::fs::write(paths.states.join("gb/Tetris.auto.state"), b"not a picture").unwrap();
         let found = pictures(&paths);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found.len(), 1);
-        assert_eq!(found["Tetris"], state);
+        assert_eq!(found["gb/Tetris"], state);
     }
 
     /// Folders only reached through a listing, as Android's are.

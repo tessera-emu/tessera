@@ -37,6 +37,7 @@ pub mod bench;
 mod beside;
 mod bindings;
 mod browse;
+mod by_system;
 mod copy_save;
 mod fonts;
 mod link;
@@ -507,7 +508,7 @@ struct State {
     /// What the library shows: filter, search, and which games pass.
     browse: Browse,
     /// The newest picture of each game that has one, by
-    /// [`Entry::files_stem`]; loaded again when a game ends.
+    /// [`Entry::files_key`]; loaded again when a game ends.
     pictures: Option<HashMap<String, slint::Image>>,
     /// The picture a system's shaders are previewed on while none of its
     /// games has drawn one: its id, and the picture if there is any.
@@ -1070,6 +1071,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         // Silent until a game plays.
         st.audio.pause();
         st.places = places::on(&ui);
+        let _ = by_system::sort(&mut st);
         select_last_played(&mut st, &ui);
         players::show_players(&st, &ui);
         // Home is the systems, on the system played last, once it's known
@@ -1172,7 +1174,7 @@ fn select_last_played(st: &mut State, ui: &ComponentInstance) {
     let last = st
         .played
         .most_recent()
-        .and_then(|stem| st.entries.iter().find(|e| e.files_stem() == stem))
+        .and_then(|key| st.entries.iter().find(|e| e.files_key() == key))
         .map(|e| (e.location.clone(), e.system));
     let (keep, system) = last.unzip();
     refresh_library(st, ui, keep);
@@ -2912,6 +2914,9 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
             None if done => refresh_library(st, ui, selected_location(st)),
             None => {}
         }
+        if done && by_system::sort(st) {
+            refresh_library(st, ui, selected_location(st));
+        }
         // The systems and their counts follow the library; with none left
         // (the folders hold no games) the library says what to do.
         if st.screen == Screen::Systems {
@@ -2955,11 +2960,11 @@ fn filter_counts(st: &State) -> Vec<usize> {
             Filter::All => in_view.len(),
             Filter::Recent => in_view
                 .iter()
-                .filter(|e| st.played.last_played(&e.files_stem()).is_some())
+                .filter(|e| st.played.last_played(&e.files_key()).is_some())
                 .count(),
             Filter::Favorites => in_view
                 .iter()
-                .filter(|e| st.played.is_favorite(&e.files_stem()))
+                .filter(|e| st.played.is_favorite(&e.files_key()))
                 .count(),
             Filter::Kind(k) => in_view.iter().filter(|e| e.kind == k).count(),
             Filter::System(s) => in_view.iter().filter(|e| e.system == Some(s)).count(),
@@ -3017,9 +3022,9 @@ fn system_cards(st: &State) -> Vec<SystemCard> {
         };
         let card = &mut cards[at];
         card.count += 1;
-        let stem = e.files_stem();
-        if let Some(t) = st.played.last_played(&stem) {
-            card.recent.push(stem);
+        let key = e.files_key();
+        if let Some(t) = st.played.last_played(&key) {
+            card.recent.push(key);
             card.last = card.last.max(t);
         }
     }
@@ -3844,7 +3849,7 @@ fn recent_entries(st: &State) -> Vec<usize> {
         .entries
         .iter()
         .enumerate()
-        .filter_map(|(i, e)| st.played.last_played(&e.files_stem()).map(|t| (t, i)))
+        .filter_map(|(i, e)| st.played.last_played(&e.files_key()).map(|t| (t, i)))
         .collect();
     played.sort_by_key(|&(t, _)| std::cmp::Reverse(t));
     played.into_iter().take(12).map(|(_, i)| i).collect()
@@ -3864,10 +3869,10 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
         .iter()
         .map(|&i| {
             let e = &st.entries[i];
-            let stem = e.files_stem();
-            let thumb = pictures.get(&stem).cloned().unwrap_or_default();
-            let when = st.played.last_played(&stem).unwrap_or(now);
-            let saved = tessera_session::storage::GameFiles { stem: stem.clone() }
+            let key = e.files_key();
+            let thumb = pictures.get(&key).cloned().unwrap_or_default();
+            let when = st.played.last_played(&key).unwrap_or(now);
+            let saved = tessera_session::storage::GameFiles { key: key.clone() }
                 .last_slot(&st.paths)
                 .map(|(n, t)| (n, millis(t)));
             let mut detail = tv_meta(when, saved, now);
@@ -3881,7 +3886,7 @@ fn show_tv_home(st: &mut State, ui: &ComponentInstance) {
                 thumb,
                 &monogram(&e.title),
                 &detail,
-                st.played.is_favorite(&stem),
+                st.played.is_favorite(&key),
                 &played_when(Some(when), now, false),
             )
         })
@@ -5452,11 +5457,11 @@ fn slot_label(name: &str) -> &str {
 
 /// Put in the slot of a game's cartridge what its player chose for it.
 /// Said and gone without, if it can't be: the game starts all the same.
-fn fill_slot(st: &mut State, loaded: &mut tessera_loader::Loaded, stem: &str) {
+fn fill_slot(st: &mut State, loaded: &mut tessera_loader::Loaded, key: &str) {
     if loaded.system.slot().is_none() {
         return;
     }
-    let Some(name) = st.config.slot_file(stem).map(str::to_string) else {
+    let Some(name) = st.config.slot_file(key).map(str::to_string) else {
         return;
     };
     let location = slot_files(st).into_iter().find(|(n, _)| *n == name).map(|(_, location)| location);
@@ -6283,6 +6288,7 @@ fn use_game_data(st: &mut State, ui: &ComponentInstance, to: Paths) {
     st.shared = to;
     save_config(st);
     st.played = Played::load(&st.paths.played);
+    let _ = by_system::sort(st);
     // Pictures of states and screenshots come from the new folders.
     st.pictures = None;
     let keep = selected_location(st);
@@ -7138,7 +7144,7 @@ fn load_still(st: &mut State, system: &'static str) -> bool {
         let mut others: Vec<_> = st
             .entries
             .iter()
-            .filter_map(|e| Some((e.system?.id == system, pictures.get(&e.files_stem())?)))
+            .filter_map(|e| Some((e.system?.id == system, pictures.get(&e.files_key())?)))
             .collect();
         others.sort_by_cached_key(|(own, p)| std::cmp::Reverse((*own, std::fs::metadata(p).and_then(|m| m.modified()).ok())));
         let own = playing.and_then(|s| pictures.get(s.game()));
@@ -7996,8 +8002,8 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
         .iter()
         .map(|&i| {
             let e = &st.entries[i];
-            let stem = e.files_stem();
-            let thumb = pictures.get(&stem).cloned().unwrap_or_default();
+            let key = e.files_key();
+            let thumb = pictures.get(&key).cloned().unwrap_or_default();
             skin::game(
                 &e.title,
                 e.system_name(),
@@ -8005,8 +8011,8 @@ fn refresh_library(st: &mut State, ui: &ComponentInstance, keep: Option<String>)
                 thumb,
                 &monogram(&e.title),
                 e.region(),
-                st.played.is_favorite(&stem),
-                &played_when(st.played.last_played(&stem), now, short),
+                st.played.is_favorite(&key),
+                &played_when(st.played.last_played(&key), now, short),
             )
         })
         .collect();
@@ -8108,6 +8114,11 @@ fn open_file(st: &mut State, ui: &ComponentInstance, path: &Path) {
     start_game(st, ui, link::Game { title: String::new(), name, system: String::new(), from });
 }
 
+/// The key of an unpacked game's files ([`GameFiles::key`](tessera_session::storage::GameFiles::key)).
+fn key_of(kind: SystemKind, file: &tessera_loader::GameFile) -> String {
+    tessera_session::storage::GameFiles::new(kind.game_system(file).id, &file.name).key
+}
+
 /// Start a game (its title and system "" if unknown) in place of any
 /// running.
 fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
@@ -8139,9 +8150,10 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
         game.title = library::file_title(&loaded.file.name).unwrap_or_else(|| loaded.title.clone());
     }
     let link::Game { title, system, .. } = &game;
-    let stem = tessera_session::storage::GameFiles::new(&loaded.file.name).stem;
+    let key = key_of(loaded.kind, &loaded.file);
+    by_system::sort_one(st, &key);
     let mut loaded = loaded;
-    fill_slot(st, &mut loaded, &stem);
+    fill_slot(st, &mut loaded, &key);
     let session = Session::new(loaded, st.paths.clone(), st.config.clone());
     // Not started, rather than a black screen: Folders says where firmware
     // goes. Nothing of the session is kept.
@@ -8153,7 +8165,7 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
     players::count_time(st, false);
     link::forget_others(st);
     // Named as its saves are: after the game inside its zip, if any.
-    st.played.started(&stem);
+    st.played.started(&key);
     log::info!(
         "playing {:?} on {} @ {:.4} fps",
         session.title(),
@@ -8329,8 +8341,8 @@ fn load_pictures(paths: &Paths) -> HashMap<String, slint::Image> {
     let start = Instant::now();
     let pictures: HashMap<String, slint::Image> = library::pictures(paths)
         .into_iter()
-        .filter_map(|(stem, path)| match slint::Image::load_from_path(&path) {
-            Ok(image) => Some((stem, image)),
+        .filter_map(|(key, path)| match slint::Image::load_from_path(&path) {
+            Ok(image) => Some((key, image)),
             Err(_) => {
                 log::warn!("cannot load the picture {}", path.display());
                 None

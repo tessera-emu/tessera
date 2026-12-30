@@ -282,12 +282,16 @@ impl Slot {
 /// File names for one game.
 #[derive(Debug, Clone)]
 pub struct GameFiles {
-    /// ROM file name without extension, made safe for every filesystem.
-    pub stem: String,
+    /// The game's system and its ROM file's name without extension, made
+    /// safe for every filesystem: `gba/Tetris (World)`. A folder for each
+    /// system keeps games of one name apart. Only the name where the
+    /// system isn't known.
+    pub key: String,
 }
 
 impl GameFiles {
-    pub fn new(rom_file_name: &str) -> Self {
+    /// `system` is its ES-DE folder name (`GameSystem::id`), or "".
+    pub fn new(system: &str, rom_file_name: &str) -> Self {
         // Done by hand rather than with `Path`: on Windows `Path` would read
         // "a:b.gb" as drive `a:`. Archive entry names may contain anything.
         let name = rom_file_name.rsplit(['/', '\\']).next().unwrap_or(rom_file_name);
@@ -297,23 +301,29 @@ impl GameFiles {
         };
         let stem: String =
             stem.chars().map(|c| if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c }).collect();
-        Self { stem: if stem.trim().is_empty() { "game".into() } else { stem } }
+        let name = if stem.trim().is_empty() { "game" } else { &stem };
+        Self { key: if system.is_empty() { name.into() } else { format!("{system}/{name}") } }
+    }
+
+    /// The name without its system.
+    pub fn name(&self) -> &str {
+        key_name(&self.key)
     }
 
     pub fn battery(&self, paths: &Paths) -> PathBuf {
-        paths.saves.join(format!("{}.sav", self.stem))
+        paths.saves.join(format!("{}.sav", self.key))
     }
 
     pub fn cheats(&self, paths: &Paths) -> PathBuf {
-        paths.cheats.join(format!("{}.cht", self.stem))
+        paths.cheats.join(format!("{}.cht", self.key))
     }
 
     pub fn state(&self, paths: &Paths, slot: Slot) -> PathBuf {
-        paths.states.join(format!("{}.{}.state", self.stem, slot.suffix()))
+        paths.states.join(format!("{}.{}.state", self.key, slot.suffix()))
     }
 
     pub fn thumbnail(&self, paths: &Paths, slot: Slot) -> PathBuf {
-        paths.states.join(format!("{}.{}.png", self.stem, slot.suffix()))
+        paths.states.join(format!("{}.{}.png", self.key, slot.suffix()))
     }
 
     /// The numbered slot saved to last, and when: the newest of the slots'
@@ -327,19 +337,20 @@ impl GameFiles {
             .max_by_key(|&(_, saved)| saved)
     }
 
-    /// Next unused recording path, past every one so far: `<stem>-001.trec`.
+    /// Next unused recording path, past every one so far: `<key>-001.trec`.
     pub fn next_recording(&self, paths: &Paths) -> PathBuf {
         let last = self.recordings(paths).last().map_or(0, |(n, _)| *n);
-        paths.recordings.join(format!("{}-{:03}.trec", self.stem, last + 1))
+        paths.recordings.join(format!("{}-{:03}.trec", self.key, last + 1))
     }
 
     /// The game's recordings, with their numbers, oldest first.
     pub fn recordings(&self, paths: &Paths) -> Vec<(u32, PathBuf)> {
         let number = |p: &Path| {
             let name = p.file_name()?.to_str()?.strip_suffix(".trec")?;
-            name.strip_prefix(&self.stem)?.strip_prefix('-')?.parse().ok()
+            name.strip_prefix(self.name())?.strip_prefix('-')?.parse().ok()
         };
-        let mut found: Vec<_> = std::fs::read_dir(&paths.recordings)
+        let folder = self.key.rsplit_once('/').map_or_else(|| paths.recordings.clone(), |(system, _)| paths.recordings.join(system));
+        let mut found: Vec<_> = std::fs::read_dir(folder)
             .into_iter()
             .flatten()
             .flatten()
@@ -349,13 +360,18 @@ impl GameFiles {
         found
     }
 
-    /// Next unused screenshot path: `<stem>-001.png`, `<stem>-002.png`...
+    /// Next unused screenshot path: `<key>-001.png`, `<key>-002.png`...
     pub fn next_screenshot(&self, paths: &Paths) -> PathBuf {
         (1..)
-            .map(|n| paths.screenshots.join(format!("{}-{n:03}.png", self.stem)))
+            .map(|n| paths.screenshots.join(format!("{}-{n:03}.png", self.key)))
             .find(|p| !p.exists())
             .unwrap()
     }
+}
+
+/// A game's name out of its [`GameFiles::key`].
+pub fn key_name(key: &str) -> &str {
+    key.rsplit_once('/').map_or(key, |(_, name)| name)
 }
 
 /// The stem of the game a picture is of, from the picture's file name: a
@@ -476,6 +492,13 @@ pub fn wrap_state(system_id: &str, state: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The system a state or recording says it's of (`SystemInfo::id`), from
+/// its first bytes: both start alike.
+pub fn file_system(file: &[u8]) -> Option<&str> {
+    let id = file.strip_prefix(STATE_MAGIC).or_else(|| file.strip_prefix(&crate::recording::MAGIC))?.get(2..)?;
+    std::str::from_utf8(id.get(1..1 + *id.first()? as usize)?).ok()
+}
+
 /// Validate a state file's header and return the raw state.
 pub fn unwrap_state<'a>(system_id: &str, file: &'a [u8]) -> Result<&'a [u8], String> {
     let bad = || "not a Tessera save state".to_string();
@@ -511,8 +534,8 @@ mod tests {
     fn the_last_slot_is_the_newest_file() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path(), &dir.path().join("data"));
-        std::fs::create_dir_all(&paths.states).unwrap();
-        let files = GameFiles::new("Tetris.gb");
+        std::fs::create_dir_all(paths.states.join("gb")).unwrap();
+        let files = GameFiles::new("gb", "Tetris.gb");
         assert!(files.last_slot(&paths).is_none());
         let at = |n: u8, secs: u64| {
             let f = std::fs::File::create(files.state(&paths, Slot::Numbered(n))).unwrap();
@@ -530,7 +553,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sam = Paths::new(dir.path(), dir.path());
         let robin = sam.for_player(1);
-        let files = GameFiles::new("Red.gb");
+        let files = GameFiles::new("gb", "Red.gb");
         let read = |p: PathBuf| std::fs::read_to_string(p).ok();
         write_atomic(&files.battery(&sam), b"sam's").unwrap();
         write_atomic(&files.state(&sam, Slot::Numbered(2)), b"state").unwrap();
@@ -540,9 +563,9 @@ mod tests {
 
         copy_game(&files, &sam, &robin, true, &[(2, 1)]).unwrap();
         assert_eq!(read(files.battery(&robin)).unwrap(), "sam's");
-        assert_eq!(read(robin.saves.join("Red.sav.bak")).unwrap(), "robin's");
+        assert_eq!(read(robin.saves.join("gb/Red.sav.bak")).unwrap(), "robin's");
         assert!(!files.state(&robin, Slot::Auto).exists(), "it would hide the save");
-        assert_eq!(read(robin.states.join("Red.auto.state.bak")).unwrap(), "left off");
+        assert_eq!(read(robin.states.join("gb/Red.auto.state.bak")).unwrap(), "left off");
         assert_eq!(read(files.state(&robin, Slot::Numbered(1))).unwrap(), "state");
         assert_eq!(read(files.thumbnail(&robin, Slot::Numbered(1))).unwrap(), "png");
         assert_eq!(read(files.battery(&sam)).unwrap(), "sam's", "kept");
@@ -579,9 +602,9 @@ mod tests {
 
     #[test]
     fn file_names_are_sanitized() {
-        let g = GameFiles::new("Aladdin (U) [S][!].sgb");
-        assert_eq!(g.stem, "Aladdin (U) [S][!]");
-        assert_eq!(GameFiles::new("a:b?.gb").stem, "a_b_");
+        let g = GameFiles::new("gb", "Aladdin (U) [S][!].sgb");
+        assert_eq!((g.key.as_str(), g.name()), ("gb/Aladdin (U) [S][!]", "Aladdin (U) [S][!]"));
+        assert_eq!(GameFiles::new("", "a:b?.gb").key, "a_b_");
     }
 
     #[test]
@@ -596,7 +619,7 @@ mod tests {
     fn screenshots_get_sequential_names() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path(), dir.path());
-        let g = GameFiles::new("Game.gb");
+        let g = GameFiles::new("gb", "Game.gb");
         let first = g.next_screenshot(&paths);
         write_atomic(&first, b"x").unwrap();
         assert!(first.ends_with("Game-001.png"));
@@ -606,7 +629,7 @@ mod tests {
     #[test]
     fn pictures_name_their_game() {
         let paths = Paths::new(Path::new("c"), Path::new("d"));
-        let files = GameFiles::new("Tetris (World) (Rev 1).gb");
+        let files = GameFiles::new("gb", "Tetris (World) (Rev 1).gb");
         for path in [files.thumbnail(&paths, Slot::Auto), files.thumbnail(&paths, Slot::Numbered(3)), files.next_screenshot(&paths)] {
             let name = path.file_name().unwrap().to_str().unwrap();
             assert_eq!(picture_stem(name), Some("Tetris (World) (Rev 1)"), "{name}");

@@ -135,10 +135,10 @@ impl Session {
     /// Start a session for a loaded game: apply per-system settings, restore
     /// the battery save, and resume from the auto-save if enabled.
     pub fn new(loaded: Loaded, paths: Paths, config: Config) -> Self {
-        let Loaded { mut system, title, file, .. } = loaded;
-        let files = GameFiles::new(&file.name);
+        let Loaded { mut system, title, file, kind } = loaded;
+        let files = GameFiles::new(kind.game_system(&file).id, &file.name);
         set_up(system.as_mut(), &files, &config, &paths);
-        let title = if title.is_empty() { files.stem.clone() } else { title };
+        let title = if title.is_empty() { files.name().to_string() } else { title };
         let game_crc = tessera_loader::crc32(&file.data);
         let mut session = Self::with(system, title, files, game_crc, paths, config);
         session.load_battery();
@@ -165,9 +165,9 @@ impl Session {
     /// # Panics
     /// With fewer than two games, or not a seat for each.
     pub fn linked(pair: LoadedPair, seats: Vec<Seat>) -> Self {
-        let LoadedPair { mut system, files: games, .. } = pair;
+        let LoadedPair { mut system, files: games, kind } = pair;
         assert!(games.len() >= 2 && games.len() == seats.len(), "a seat for each of two games or more");
-        let all: Vec<GameFiles> = games.iter().map(|g| GameFiles::new(&g.name)).collect();
+        let all: Vec<GameFiles> = games.iter().map(|g| GameFiles::new(kind.game_system(g).id, &g.name)).collect();
         let mut warnings = Vec::new();
         for (i, (files, seat)) in all.iter().zip(&seats).enumerate() {
             let Some(machine) = system.machine_mut(i) else { continue };
@@ -177,16 +177,17 @@ impl Session {
                 continue;
             }
             if let Err(e) = carry_on(machine, files, seat) {
-                warnings.push(format!("{}: {e}", files.stem));
+                warnings.push(format!("{}: {e}", files.name()));
             }
         }
         let empty: Vec<bool> = games.iter().map(|g| g.data.is_empty()).collect();
-        let stems: Vec<&str> = all.iter().map(|f| f.stem.as_str()).collect();
-        let shared = GameFiles { stem: stems.join(" + ") };
+        // In the first game's system's folder.
+        let names: Vec<&str> = all.iter().enumerate().map(|(i, f)| if i == 0 { &f.key } else { f.name() }).collect();
+        let shared = GameFiles { key: names.join(" + ") };
         let game_crc = tessera_loader::crc32(&games[0].data);
         let mut sides = all.into_iter().zip(seats);
         let (files, mine) = sides.next().expect("two games or more");
-        let mut session = Self::with(system, files.stem.clone(), files, game_crc, mine.paths, mine.config);
+        let mut session = Self::with(system, files.name().to_string(), files, game_crc, mine.paths, mine.config);
         session.shared_files = shared;
         session.last_battery = session.machine(0).battery_save();
         for (i, (files, seat)) in sides.enumerate() {
@@ -255,9 +256,10 @@ impl Session {
 
     // ----- accessors ----------------------------------------------------------
 
-    /// The game's name in the config's `[games]` and in save files.
+    /// The game's system and name, in the config's `[games]` and as save
+    /// files have it ([`GameFiles::key`]).
     pub fn game(&self) -> &str {
-        &self.files.stem
+        &self.files.key
     }
 
     /// Change one of the system's settings while it runs.
@@ -1044,7 +1046,7 @@ impl Session {
 /// Give a machine its player's settings for the game, and their firmware.
 fn set_up(system: &mut dyn System, files: &GameFiles, config: &Config, paths: &Paths) {
     let id = system.info().id;
-    for (key, value) in &config.game_settings(id, &files.stem) {
+    for (key, value) in &config.game_settings(id, &files.key) {
         let valid = system.settings().iter().find(|d| d.key == key).map(|d| d.validate(value));
         match valid {
             Some(Ok(())) => {

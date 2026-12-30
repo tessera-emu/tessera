@@ -1,7 +1,7 @@
 # Folders and setup plan
 
-Draft, 2026-12-30. Nothing here is built yet, and any of the
-[decisions](#decisions) can still change.
+Started 2026-12-30. [Step 1](#1-a-folder-for-each-system) is built, and any of
+the [decisions](#decisions) for the rest can still change.
 
 **Goal:** everything of a player's in one `Tessera` folder that's easy to
 find your way around. It can sit on the device, a card or a network share.
@@ -56,15 +56,15 @@ What stays describes the one device: its screen, its speakers, its disk.
 the card is `/storage/4A21-0000` on one device and `E:\` on another. A
 folder somewhere else is written in full and kept on the device.
 
-## Names that clash today
+## Names that clashed
 
-A game's files go by its file name alone, for every system at once. On the
-test card 322 names are on more than one system (counted by file name,
+Until step 1 a game's files went by its file name alone, for every system at
+once. On the test card 322 names are on more than one system (counted by file name,
 2026-12-30): *Aero the Acro-Bat (USA)* is a GBA, a Genesis and a SNES game,
-with one save between them. None is there twice within one system.
+which had one save between them. None is there twice within one system.
 
-It isn't only saves. These go by the same name, and each needs the system
-too:
+It wasn't only saves. These went by the same name, and each has the system
+now:
 
 - states, screenshots, cheats and recordings
 - favorites and play time (`played.tsv`)
@@ -135,11 +135,17 @@ Moved the first time the new version starts:
 | File | Goes to |
 |---|---|
 | The name is on one system in the library | That system's folder |
-| A state, whatever its name | Its system's folder: the file says which core made it, and its picture goes with it. Three cores make one name for two systems (Game Boy and Color, NES and FDS, SNES and Satellaview), where the library says which; if both have the name, it's asked as for a battery save |
-| A battery save whose name is on several systems | It stays. The first time one of the games starts, the player is asked whether the save is that game's |
-| Screenshots, cheats and recordings whose name is on several | A recording says its system, as a state does. A copy of the others goes to each |
-| The name isn't in the library | It stays, and is moved when its game turns up |
-| Favorites, play time and a game's own settings | Every system with that name, since nothing says which was meant |
+| A state or recording | The folder of the system it says it's of. A state's picture goes with it |
+| A battery save whose name is on several systems | The system the game's automatic state is of, as the two are written together. Without one, each system gets a copy |
+| Screenshots and cheats whose name is on several | A copy to each |
+| The name isn't in the library, or one of its files hasn't been read | It stays, until the game is known or started |
+| Favorites | Every system with that name |
+| When and how long it was played | The one that has a save or state |
+| One game's own settings | Every system with that name |
+
+The first idea was to ask the player whose a save was. It isn't needed: where
+nothing says, each game has the save it had before, and from then on its own.
+Of two files the newer is used and the other kept as `.bak`.
 
 An older Tessera won't find files once they've moved: the release notes have
 to say so.
@@ -174,12 +180,21 @@ Each is usable without the next.
 ### 1. A folder for each system
 
 The system becomes part of every name listed under
-[Names that clash today](#names-that-clash-today), and existing files are
+[Names that clashed](#names-that-clashed), and existing files are
 moved.
 
 **Done when:** three games of one name on three systems keep their own save,
 state, cheats, favorite and settings, and a copy of the Retroid's real
 Tessera folder is moved with no file lost.
+
+**Built 2026-12-30** (`crates/app/src/by_system.rs`). The system is part of the
+name everything is kept by (`gba/Aero the Acro-Bat (USA)`), so files, favorites
+and settings followed from one change. On a copy of the Retroid's folder, with
+the card's file names for a library, 67 of 92 files moved and every one kept
+its contents. The rest were of games that list didn't have: 32X ones whose
+names are inside their zips, which the app itself then moved, and Genesis ones
+since replaced by files of another name. Not tried yet: two players, and
+linked games, with real files.
 
 ### 2. Settings in the folder
 

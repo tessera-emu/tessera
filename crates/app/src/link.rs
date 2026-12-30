@@ -259,9 +259,9 @@ pub fn plays(st: &State, id: u32) -> bool {
 
 /// Count the other players' time too.
 pub fn add_time(st: &State, seconds: u64) {
-    for (k, (_, stem)) in st.link.partners.iter().enumerate().filter(|(_, (_, stem))| !stem.is_empty()) {
+    for (k, (_, key)) in st.link.partners.iter().enumerate().filter(|(_, (_, key))| !key.is_empty()) {
         let ids: Vec<Option<u32>> = st.link.partners.iter().map(|(id, _)| *id).collect();
-        Played::load(&paths(st, &ids, k).played).add_time(stem, seconds);
+        Played::load(&paths(st, &ids, k).played).add_time(key, seconds);
     }
 }
 
@@ -372,7 +372,7 @@ fn games(st: &State) -> Vec<Entry> {
     let mut list: Vec<Entry> = Vec::new();
     let played = Played::load(&paths(st, &st.link.players, st.link.picking).played);
     let mut recent: Vec<_> = all()
-        .filter_map(|e| Some((played.last_played(&e.files_stem())?, e)))
+        .filter_map(|e| Some((played.last_played(&e.files_key())?, e)))
         .collect();
     recent.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
     list.extend(recent.into_iter().take(RECENT).map(|(_, e)| e.clone()));
@@ -524,12 +524,15 @@ fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
     let none: Vec<bool> = all.iter().map(|g| matches!(g.from, GameFrom::Nothing)).collect();
     let mut seats = vec![Seat { paths: st.paths.clone(), config: st.config.clone(), state: Some(session.own_state()) }];
     let mut partners = Vec::new();
+    for file in &pair.files {
+        by_system::sort_one(st, &key_of(pair.kind, file));
+    }
     for k in 0..their {
-        let (paths, stem) = (paths(st, &ids, k), tessera_session::storage::GameFiles::new(&pair.files[k + 1].name).stem);
+        let (paths, key) = (paths(st, &ids, k), key_of(pair.kind, &pair.files[k + 1]));
         // No game of their own: no time played, under no name.
-        let stem = if none[k + 1] { String::new() } else { stem };
+        let key = if none[k + 1] { String::new() } else { key };
         seats.push(Seat { paths, config: config(st, ids[k]), state: None });
-        partners.push((ids[k], stem));
+        partners.push((ids[k], key));
     }
     let linked = Session::linked(pair, seats);
     if let Some(what) = linked.missing_firmware() {
@@ -537,8 +540,8 @@ fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
         st.session = Some(session);
         anyhow::bail!("playing without a cartridge needs {what} (see Folders in Settings)");
     }
-    for (k, (_, stem)) in partners.iter().enumerate().filter(|(_, (_, stem))| !stem.is_empty()) {
-        Played::load(&paths(st, &ids, k).played).started(stem);
+    for (k, (_, key)) in partners.iter().enumerate().filter(|(_, (_, key))| !key.is_empty()) {
+        Played::load(&paths(st, &ids, k).played).started(key);
     }
     st.session = Some(linked);
     st.link.partners = partners;
@@ -572,7 +575,7 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
     let state = pair.own_state();
     // Those with a game of their own; one sent down the cable is gone.
     let who: Vec<String> =
-        st.link.partners.iter().enumerate().filter(|(_, (_, stem))| !stem.is_empty()).map(|(k, (id, _))| format!("{}'s", name(st, *id, k))).collect();
+        st.link.partners.iter().enumerate().filter(|(_, (_, key))| !key.is_empty()).map(|(k, (id, _))| format!("{}'s", name(st, *id, k))).collect();
     let said = match who.len() {
         0 => "Unplugged".to_string(),
         1 => format!("Unplugged: {} game is kept for them", who[0]),

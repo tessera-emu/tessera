@@ -240,6 +240,17 @@ impl SystemKind {
         kind
     }
 
+    /// The system an unpacked game of its is for: which of the two, where
+    /// it plays two systems' games.
+    pub fn game_system(self, file: &GameFile) -> &'static GameSystem {
+        match self {
+            SystemKind::GameBoy if tessera_gb::Header::parse(&file.data).is_some_and(|h| h.is_color_only()) => &GAME_BOY_COLOR,
+            SystemKind::Nes if tessera_nes::is_disk(&file.data) => &FAMICOM_DISK_SYSTEM,
+            SystemKind::Snes if is_pack(&file.name) => &SATELLAVIEW,
+            _ => self.main_system(),
+        }
+    }
+
     /// What its games are for until one has been read: the first of its
     /// systems.
     pub fn main_system(self) -> &'static GameSystem {
@@ -479,11 +490,11 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
     // for the Super Nintendo, without a copier's.
     let mut hashed: &[u8] = &file.data;
     let in_order;
-    let (system, also, header_title) = match kind {
+    let system = kind.game_system(&file);
+    let (also, header_title) = match kind {
         SystemKind::GameBoy => match tessera_gb::Header::parse(&file.data) {
-            Some(h) if h.is_color_only() => (&GAME_BOY_COLOR, None, h.title),
-            Some(h) => (&GAME_BOY, h.is_color().then_some(&GAME_BOY_COLOR), h.title),
-            None => (&GAME_BOY, None, String::new()),
+            Some(h) => ((h.is_color() && !h.is_color_only()).then_some(&GAME_BOY_COLOR), h.title),
+            None => (None, String::new()),
         },
         // Discs aren't read whole: `identify_file`.
         SystemKind::PlayStation | SystemKind::SegaCd => return Err(LoadError::UnknownFormat { name: file.name }),
@@ -492,22 +503,22 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             if file.data.starts_with(b"FDS\x1A") {
                 hashed = file.data.get(16..).unwrap_or_default();
             }
-            (&FAMICOM_DISK_SYSTEM, None, String::new())
+            (None, String::new())
         }
         SystemKind::Nes => {
             if let Ok(h) = tessera_nes::Header::parse(&file.data) {
                 hashed = file.data.get(h.data_offset()..).unwrap_or_default();
             }
             // iNES headers have no title.
-            (&NES, None, String::new())
+            (None, String::new())
         }
         SystemKind::Gba => {
             let title = tessera_gba::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
-            (&GAME_BOY_ADVANCE, None, title)
+            (None, title)
         }
         // A download has a header of its own, and no copier wrote one.
         SystemKind::Snes if is_pack(&file.name) => {
-            (&SATELLAVIEW, None, tessera_snes::PackHeader::parse(&file.data).map_or_else(String::new, |h| h.title))
+            (None, tessera_snes::PackHeader::parse(&file.data).map_or_else(String::new, |h| h.title))
         }
         SystemKind::Snes => {
             let header = tessera_snes::Header::parse(&file.data);
@@ -516,19 +527,19 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             if file.data.len() % 0x400 == tessera_snes::COPIER_HEADER {
                 hashed = &file.data[tessera_snes::COPIER_HEADER..];
             }
-            (&SUPER_NINTENDO, None, header.map_or_else(String::new, |h| h.title))
+            (None, header.map_or_else(String::new, |h| h.title))
         }
         SystemKind::Megadrive | SystemKind::Sega32x => {
             // A copier's file is hashed as the cartridge has it.
             in_order = tessera_megadrive::plain(&file.data);
             hashed = &in_order;
-            (if kind == SystemKind::Sega32x { &SEGA_32X } else { &MEGA_DRIVE }, None, tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title))
+            (None, tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title))
         }
         // Its games say nothing of themselves.
-        SystemKind::Sg1000 => (&SG_1000, None, String::new()),
+        SystemKind::Sg1000 => (None, String::new()),
         SystemKind::MasterSystem | SystemKind::GameGear => {
             hashed = tessera_mastersystem::Console::game(&file.data);
-            (if kind == SystemKind::GameGear { &GAME_GEAR } else { &MASTER_SYSTEM }, None, String::new())
+            (None, String::new())
         }
     };
     Ok(Identity {
