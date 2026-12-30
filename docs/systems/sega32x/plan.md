@@ -1,7 +1,7 @@
 # 32X plan
 
-Draft, 2026-12-30. Nothing here is built yet, and any of the
-[decisions](#decisions) can still change.
+Started 2026-12-30. [Steps 0 and 1](#0-groundwork) are built; no game plays
+yet, and any of the [decisions](#decisions) can still change.
 
 **Goal:** the 32X, accurate first, on the
 [Genesis core](../megadrive/README.md): two new processors that keep step
@@ -79,9 +79,10 @@ Each step ends with something that can be checked.
 
 ### 0. Groundwork
 
-- [ ] `sega32x` in the loader and the library, by decision 2
-- [ ] `tools/fetch-sega32x-test-roms.sh`: the processor's tests, only the
-  files for instructions the SH-2 has, pinned
+- [x] `sega32x` in the loader and the library, by decision 2 (2026-12-30)
+- [x] `tools/fetch-sega32x-test-roms.sh`: the processor's tests, only the
+  files for instructions the SH-2 has, pinned (2026-12-30; 140 files,
+  53 MB)
 - [ ] *testpico* has no build to download, only its source: whether to
   build it here is looked at in step 3
 
@@ -90,9 +91,18 @@ one says it can't be played yet.
 
 ### 1. The processor
 
-- [ ] The SH-2's instructions in `crates/cpu`, with their timing
-- [ ] Its interrupts and exceptions
-- [ ] The parts on the chip: cache, DMA, divider, timers and serial line
+- [x] The SH-2's instructions in `crates/cpu`, with their timing
+  (2026-12-30, `sh2.rs`). All 67,500 single steps pass. Left out of them
+  are the four instructions the SH-4 changed, and SLEEP, which the tests'
+  emulator runs over and over; those have tests of their own, with MAC.W
+  and MAC.L, which the set lacks
+- [x] Its interrupts and exceptions (2026-12-30)
+- [x] The parts on the chip: cache, DMA, divider, timers and serial line
+  (2026-12-30, `sh7604.rs`). Compared with jgenesis, ares and Mednafen,
+  whose notes settled where the other two differ. No program has run on
+  them yet
+- Not counted: the cycle lost when an instruction uses what the one before
+  it loaded, and when a memory access and a fetch meet
 
 **Done when:** the single-step tests pass, and the parts on the chip have
 tests of their own.
@@ -191,7 +201,8 @@ From jgenesis's change log and code, and ares's. To be tried early:
 - **Code that may be ported, credited:**
   [jgenesis](https://github.com/jsgroth/jgenesis) (GPL-3.0, in Rust), whose
   notes say what was checked on a console, and
-  [ares](https://github.com/ares-emulator/ares) (ISC)
+  [ares](https://github.com/ares-emulator/ares) (ISC). For the processor
+  also [Mednafen](https://mednafen.github.io) (GPL-2.0 or later)
 - **Code that can't:** [PicoDrive](https://github.com/irixxxx/picodrive),
   whose license forbids selling it
 - **Tests:** [SingleStepTests/sh4](https://github.com/SingleStepTests/sh4)

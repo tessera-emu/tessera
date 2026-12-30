@@ -12,7 +12,8 @@
 //! | `m68k`    | Genesis, Saturn (sub), Neo Geo                  | started |
 //! | `mips`    | PS1 (R3000A); later N64, PS2 (EE + IOP), PSP    | started |
 //! | `arm7tdmi`| GBA; later the DS (its second CPU)              | started |
-//! | `sh`      | Saturn (SH-2), Dreamcast (SH-4)                 | planned |
+//! | `sh2`     | 32X; later the Saturn, and Dreamcast (SH-4)     | started |
+//! | `sh7604`  | 32X; later the Saturn (the SH-2's own chip)     | started |
 //! | `ppc`     | GameCube, Wii, Wii U, Xbox 360, PS3 PPU         | planned |
 //! | `x86`     | Original Xbox                                   | planned |
 //!
@@ -23,6 +24,8 @@ pub mod arm7tdmi;
 pub mod m68k;
 pub mod mips;
 pub mod mos6502;
+pub mod sh2;
+pub mod sh7604;
 pub mod sm83;
 pub mod spc700;
 pub mod wdc65816;
