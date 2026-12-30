@@ -117,6 +117,71 @@ starting one says it can't be played yet. They do.
 **Done when:** the BIOS draws its opening screen and says there's no disc, in
 all three regions, and the memory tests pass.
 
+#### Notes for this step
+
+Worked out on 2026-12-29 from the Genesis core, ares, jgenesis and
+*mcd-verificator*'s source. No code is written yet, so none of it is tested.
+
+**Where it plugs in**
+
+- A new `systems/megadrive/src/cd/`, held by `Cart` as an
+  `Option<Box<Cd>>` with `other_from` at 0. Every read then takes the path
+  cartridges with something besides ROM already take, and a plain game's
+  reads are left as they are.
+- `Cart::run_to` is called on every bus cycle, so it keeps its one check: a
+  flag for "has a processor", the SVP's or this one. `word` and `byte` come
+  to need `&mut self`, to catch the second side up first.
+- `Wires::other_write` puts a byte on both halves of the word. The gate
+  array at `$A12000` has to know which half was written.
+- The version register's bit 5 is clear with the drive there. A DMA from
+  word memory gets each word one late, as the SVP's does.
+- `Genesis::sega_cd(bios, region)` starts one, with an example to run it and
+  a test that is skipped when *mcd-verificator* isn't there.
+
+**Keeping step**
+
+- The second side runs up to the first when the first touches the gate
+  array, or word memory that is in 1M mode or not its own, and once a line.
+  Program memory needs no catching up, since the first sees it only while
+  the second is stopped. Nor does 2M word memory the first owns: only the
+  first can give it away.
+- The second's clock is 12.5 MHz against the master clock's 53.69 (53.20 in
+  Europe). Add up the time gone and keep the remainder: the whole clock
+  times 12,500,000 overflows 64 bits within hours.
+- The second waits when it reaches for 2M word memory it doesn't own.
+  Keep its writes until the memory comes over; for a read, put its registers
+  back and run the instruction again. The copy of the registers is only
+  needed while the first owns the memory.
+- The timer, the stopwatch and the drive count once every 384 of its
+  clocks. The drive's 75 a second is 434 of those.
+
+**Memory and registers**
+
+- `$000070` to `$000073` read as `$FFFF` and then the word at `$A12006`.
+- `$020000` shows program memory only while the first has the second's bus.
+  Otherwise the BIOS is there again.
+- Memory mode, written by the first: DMNA 1 gives 2M memory to the second;
+  DMNA 0 in 1M mode asks for a swap. By the second: RET 1 gives 2M memory to
+  the first, and a RET that changes clears the request. The first doesn't
+  see the priority bits.
+- In 1M mode, bank 0 has the even words of the 2M layout and bank 1 the odd
+  ones.
+- The first's request (level 2) is kept only if the second has that
+  interrupt on when it comes.
+- These take a byte written to either half: the memory mode, both message
+  flags, the timer and the font's colors.
+
+**To watch for**
+
+- The BIOS's opening may wait for the graphics chip's interrupt, which is
+  step 3's. If it does, the chip needs to say it's done here, drawing
+  nothing.
+- Before changing the core, keep a build of `headless` from before, to
+  compare pictures, sound, states and speed.
+
+**To have at hand:** the three BIOS files, `tools/fetch-segacd-test-roms.sh`,
+`tools/fetch-megadrive-test-roms.sh`, and the Retroid for the measurement.
+
 ### 2. The disc
 
 - [ ] The drive's commands and answers, seeking, and the table of contents
