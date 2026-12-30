@@ -75,10 +75,10 @@ later.
 | Turned and scaled pictures | Nothing to set | Sonic CD's special stages, Batman Returns |
 | Video from the disc | Nothing to set | Night Trap, Sewer Shark |
 | Several discs | The Disc row in the pause menu | Night Trap, Slam City with Scottie Pippen |
-| Saves, in the console and on a cartridge | As other emulators' files | Shining Force CD, and RetroArch's Genesis Plus GX both ways |
+| Saves, in the console and on a cartridge | As other emulators' files | Shining Force CD, and RetroArch's PicoDrive both ways |
 | Three regions | By the disc, or a setting | A European game at 50 Hz, a Japanese-only game |
 | Light guns, mouse, six buttons | As on the Genesis | Lethal Enforcers |
-| The BIOS's own CD player | Start with no disc, or a music CD | An audio disc |
+| The BIOS's own CD player | Start with no disc, from the BIOS's row in Settings › Folders. A music CD later | An audio disc |
 | With every system | Save states, rewind, fast-forward, shaders, cheats, recordings | The app |
 
 ## Steps
@@ -399,12 +399,97 @@ the special stage's demo.
 
 ### 4. In the app
 
-- [ ] Icons, settings, its pages in the guide and here, saves, disc changes,
+- [x] Icons, settings, its pages in the guide and here, saves, disc changes,
   the pause menu, and starting the BIOS by itself
-- [ ] Save states and rewind: the second side alone holds about 860 KB
+- [x] Save states and rewind: the second side alone holds about 860 KB
   of memory, where a whole Genesis has 136, so rewind's length and cost are measured
+- [x] The memory cartridge, which decision 6 has on by default
+- [ ] Each row of [Features](#features) by hand in the app, on the desk and
+  on a handheld. So far they are checked from the command line only, as
+  the notes say
+- [ ] A music CD from the library
 
 **Done when:** each row of [Features](#features) but Mode 1 is checked.
+
+#### Notes for this step
+
+**How a game starts**
+
+- A Sega CD game is a system of its own to the app, `SegaCd` in
+  `systems/megadrive/src/segacd.rs`: the game's discs, the BIOS files found
+  so far, and a Genesis with the drive once the right BIOS is there. The
+  app hands firmware to a system after making it, so the console can't be
+  built with the game. Until it is, the system shows nothing and says which
+  BIOS is missing, and the app says so instead of starting.
+- The region is the disc's, read from its first sector, unless the setting
+  says otherwise. Choosing another builds another console, on that region's
+  BIOS, and the saves go with it.
+- The settings are the Genesis's without its boot ROM, with the memory
+  cartridge.
+- A disc change opens the lid: the drive says it is open for a second and a
+  half with nothing in it, then closes on the new disc and starts over, as
+  it does for a disc put in by hand. A state says which disc is in and how
+  long the lid has left.
+- With no discs at all, the same system is the console with its drive
+  empty. The app starts it from a found BIOS's row in Settings › Folders,
+  on that file's region. No other system starts on firmware alone yet.
+
+**Saves**
+
+- A game's save file is the console's 8 KB, then the memory cartridge's
+  128 KB, whether or not the cartridge is in the slot. A file of 8 KB alone
+  loads, and leaves the cartridge as it is: that is another emulator's.
+- The cartridge is Sega's own size, which says 4 at `0x400001`. It has
+  its memory on the odd bytes from `0x600000`, and takes writes once bit 0
+  of `0x7FFFFF` is set. It comes ready for saves, as the console's memory
+  does. The BIOS's page for saves finds it, with 2,045 blocks free.
+- With the drive attached, the console's slot is at `0x400000` to
+  `0x7FFFFF`. Before this step nothing answered there.
+- PicoDrive in RetroArch keeps the console's 8 KB as its `.srm`, so the
+  app's import and export take that. Genesis Plus GX writes `.brm` files of
+  its own, which the app doesn't look for: one renamed to the game's save
+  loads. Neither has been tried against a file RetroArch wrote.
+- Every game having the console's memory to itself means the BIOS, started
+  alone, sees none of them: its page for saves shows its own, empty.
+
+**States and rewind**
+
+- A state is 1,132 KB, where a Genesis game's is 143. Writing one takes
+  0.08 ms on the desk, beside a frame's 2.5.
+- Ten seconds of rewind, a state every frame, took 6 to 31 MB across seven
+  games, where a Genesis game took 1.1. The app keeps twenty seconds at a
+  state every other frame, and stops at 128 MB whatever the game, so
+  nothing was changed for it.
+- The session's `replay` example gives the same memory, picture and sound
+  twice over 1,800 frames of random buttons, and plays on the same after a
+  rewind, for *Sonic CD*, *Final Fight CD*, *Silpheed*, *Sewer Shark*,
+  *Snatcher*, *Shining Force CD* and *The Smurfs* (European, at 50 Hz). It
+  takes a folder of firmware now, and says what rewind kept.
+- The example's sum of memory was the console's 64 KB alone, which sits
+  still while the second processor works, so it matched a rewound state to
+  the wrong frame. The second processor's memory and the shared memory are
+  regions now, which cheats can search too.
+
+**Checked from the command line, and not yet by hand in the app**
+
+- Three regions: *The Smurfs* starts on the European BIOS at 50 Hz and
+  *Earnest Evans* on the Japanese one, each picked by its disc from the
+  three on offer.
+- Several discs: *Night Trap*'s `.m3u` loads, and a change to its second
+  disc opens the drive and starts it on the new one. No game has been
+  played to where it asks.
+- Light guns and the mouse haven't been tried with a Sega CD game.
+- Cheats: codes for memory work as on the Genesis. A Game Genie code
+  changes a cartridge, which a disc game hasn't got.
+- On a handheld, a game started from the library with its BIOS found on
+  the card, and ran at full speed: 4.5 ms a frame on average, 8.8 at
+  worst, through its opening screens. Nothing more was played there.
+- Saves and states are named after the game alone, so a Sega CD game and
+  a Genesis or Super Nintendo game of the same name share them. A state
+  for another system is refused, but a save would be written over. Many
+  games came out on both, so this wants settling for every system.
+- The speed test has a Sega CD beside the Genesis: 3.1 times its fixed
+  work a frame with both processors spinning, where the Genesis takes 2.1.
 
 ### 5. The library
 

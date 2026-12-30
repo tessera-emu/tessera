@@ -14,12 +14,14 @@ mod header;
 mod i2c;
 mod io;
 pub mod retroarch;
+mod segacd;
 mod sound;
 mod svp;
 pub mod vdp;
 pub mod ym2612;
 
 pub use console::{Controllers, Genesis, LoadError, Region};
+pub use segacd::SegaCd;
 pub use boards::{EEPROMS, Eeprom, Line, eeprom_of};
 pub use header::{Header, Ram, Regions, SMD_HEADER, is_cartridge, is_smd, plain};
 
@@ -128,6 +130,27 @@ pub const SEGA_CD_BIOS: &[BiosFile] = &[
 
 /// How long a Sega CD's BIOS is.
 const SEGA_CD_BIOS_SIZE: usize = 0x2_0000;
+
+/// The Sega CD's: the console's, but for the boot ROM, which a console
+/// with the drive never starts from; and what goes in the slot.
+pub const SEGA_CD_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "The console the game runs on. Auto goes by the disc, which starts only on a console of its own region. Each region has its own BIOS file, and the game needs that one. A European console runs at 50 frames a second and the others at 60.",
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("americas", "Sega CD (Americas)"), ("japan", "Mega-CD (Japan)"), ("europe", "Mega-CD (Europe)")]),
+        default: "auto",
+    },
+    SETTINGS[1],
+    SETTINGS[2],
+    SettingDef {
+        key: "memory_cart",
+        label: "Memory cartridge",
+        description: "The Backup RAM Cart in the console's slot: sixteen times the room for saves the console has itself, which holds only a few games'. Games and the BIOS offer it where there is one. Each game has its own here, kept with its save.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+];
 
 pub const SETTINGS: &[SettingDef] = &[
     SettingDef {

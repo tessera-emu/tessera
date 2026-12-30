@@ -23,6 +23,8 @@ pub enum GameFrom {
     File(PathBuf),
     /// No game: a linked machine with no cartridge.
     Nothing,
+    /// No game: a system started on one of its firmware files.
+    Firmware(tessera_loader::SystemKind, usize),
 }
 
 impl GameFrom {
@@ -30,7 +32,7 @@ impl GameFrom {
         match self {
             GameFrom::Library(location) => st.folders.read(location),
             GameFrom::File(path) => std::fs::read(path),
-            GameFrom::Nothing => Ok(Vec::new()),
+            GameFrom::Nothing | GameFrom::Firmware(..) => Ok(Vec::new()),
         }
         .context("reading the file")
     }
@@ -51,7 +53,7 @@ impl GameFrom {
                 let mut beside = |other: &str| open(&dir.join(other));
                 tessera_loader::load_disc(name, open(path).context("opening the disc")?, &mut beside)
             }
-            GameFrom::Nothing => anyhow::bail!("no game"),
+            GameFrom::Nothing | GameFrom::Firmware(..) => anyhow::bail!("no game"),
         };
         Ok(loaded?)
     }

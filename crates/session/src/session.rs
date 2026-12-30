@@ -575,6 +575,11 @@ impl Session {
         self.config.audio = audio;
     }
 
+    /// How many states rewind is keeping, and the memory they take.
+    pub fn rewind_memory(&self) -> (usize, usize) {
+        (self.rewind.len(), self.rewind.memory_bytes())
+    }
+
     /// Whether the game is running backwards.
     pub fn rewinding(&self) -> bool {
         self.rewinding

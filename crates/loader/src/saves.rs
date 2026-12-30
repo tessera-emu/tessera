@@ -22,6 +22,8 @@ pub enum Core {
     Gba(gba::Core),
     Snes(snes::Core),
     Megadrive(megadrive::Core),
+    /// The Genesis's core that keeps a Sega CD's memory as a save.
+    SegaCd(megadrive::Core),
     /// The Genesis's cores, for the Master System and the Game Gear.
     MasterSystem(megadrive::Core),
 }
@@ -35,7 +37,7 @@ impl Core {
             Core::Nes(c) => c.name(),
             Core::Gba(c) => c.name(),
             Core::Snes(c) => c.name(),
-            Core::Megadrive(c) | Core::MasterSystem(c) => c.name(),
+            Core::Megadrive(c) | Core::SegaCd(c) | Core::MasterSystem(c) => c.name(),
         }
     }
 
@@ -65,6 +67,7 @@ impl Core {
             Core::Gba(c) => Ok((gba::export(sav, c), Vec::new())),
             Core::Snes(c) => Ok((snes::export(c, sav), Vec::new())),
             Core::Megadrive(_) => Ok((megadrive::export(sav), Vec::new())),
+            Core::SegaCd(_) => Ok((megadrive::export_cd(sav), vec!["the memory cartridge's saves stay here".to_string()])),
             Core::MasterSystem(_) => Ok((mastersystem::export(sav), Vec::new())),
         }
     }
@@ -79,6 +82,7 @@ impl Core {
             Core::Gba(_) => gba::import(&rom, save),
             Core::Snes(c) => Ok((snes::import(c, save), Vec::new())),
             Core::Megadrive(_) => Ok((megadrive::import(save), Vec::new())),
+            Core::SegaCd(_) => Ok((megadrive::import_cd(save)?, Vec::new())),
             Core::MasterSystem(_) => Ok((mastersystem::import(save), Vec::new())),
         }
     }
@@ -95,8 +99,8 @@ impl SystemKind {
             SystemKind::Gba => gba::Core::ALL.into_iter().map(Core::Gba).collect(),
             SystemKind::Snes => snes::Core::ALL.into_iter().map(Core::Snes).collect(),
             SystemKind::Megadrive => megadrive::Core::ALL.into_iter().map(Core::Megadrive).collect(),
-            // None until its games play.
-            SystemKind::SegaCd => Vec::new(),
+            // Genesis Plus GX keeps a Sega CD's memory in files of its own.
+            SystemKind::SegaCd => vec![Core::SegaCd(megadrive::Core::PicoDrive)],
             // No game of its keeps anything.
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => [megadrive::Core::GenesisPlusGx, megadrive::Core::PicoDrive].map(Core::MasterSystem).to_vec(),

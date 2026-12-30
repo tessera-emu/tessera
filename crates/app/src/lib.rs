@@ -5825,6 +5825,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 (None, false) => "Not found",
             };
             let help = match &found {
+                Some(p) if kind.starts_alone() => format!("{} Found at {p}. Press A to start it with no disc.", bios.description),
                 Some(p) => format!("{} Found at {p}.", bios.description),
                 None => format!(
                     "{} Put {} in a BIOS folder.",
@@ -6090,6 +6091,18 @@ fn change_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
         FolderRow::ImportSaves => ask_save_folder(st, SaveDirection::Import),
         FolderRow::ExportSaves => ask_save_folder(st, SaveDirection::Export),
         FolderRow::ExportCore => step_export_core(st, true),
+        // Firmware that does something by itself starts, with no game.
+        FolderRow::Firmware(kind, i) if kind.starts_alone() => {
+            let found = tessera_session::find_firmware(&kind.bios_files()[i], kind.info().id, &st.config, &st.paths).is_some();
+            match tessera_loader::firmware_alone(kind, i) {
+                Some(_) if st.session.is_some() => toast(st, "Quit the game first".into()),
+                Some(alone) if found => {
+                    let game = link::Game { name: alone.file.name, title: alone.title, system: kind.label().to_string(), from: link::GameFrom::Firmware(kind, i) };
+                    start_game(st, ui, game);
+                }
+                _ => {}
+            }
+        }
         _ => {}
     }
 }
@@ -8082,7 +8095,9 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
     // But a name that says nothing (`.bin`) is a cartridge's when the
     // library found one in it.
     let cartridge = tessera_loader::is_nameless(name) && GameSystem::by_id(&game.system).is_some_and(|s| !s.kind.uses_discs());
-    let loaded = if tessera_loader::disc::is_disc(name) && !cartridge {
+    let loaded = if let link::GameFrom::Firmware(kind, i) = game.from {
+        tessera_loader::firmware_alone(kind, i).ok_or_else(|| anyhow::anyhow!("its firmware doesn't start by itself"))
+    } else if tessera_loader::disc::is_disc(name) && !cartridge {
         game.from.load_disc(st, name)
     } else {
         game.from.read(st).and_then(|d| Ok(tessera_loader::load(name, d)?))

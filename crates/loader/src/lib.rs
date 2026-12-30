@@ -39,7 +39,7 @@ pub enum SystemKind {
     Snes,
     /// The Genesis and Mega Drive.
     Megadrive,
-    /// The Sega CD: its games show in the library, and none plays yet.
+    /// The Sega CD, on the Genesis's core with its drive.
     SegaCd,
     Sg1000,
     MasterSystem,
@@ -153,7 +153,7 @@ impl SystemKind {
             SystemKind::Gba => tessera_gba::SETTINGS,
             SystemKind::Snes => tessera_snes::SETTINGS,
             SystemKind::Megadrive => tessera_megadrive::SETTINGS,
-            SystemKind::SegaCd => &[],
+            SystemKind::SegaCd => tessera_megadrive::SEGA_CD_SETTINGS,
             SystemKind::Sg1000 => tessera_sg1000::SETTINGS,
             SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
@@ -184,6 +184,12 @@ impl SystemKind {
             SystemKind::MasterSystem => &["sms"],
             SystemKind::GameGear => &["gg"],
         }
+    }
+
+    /// Whether its firmware does something by itself, with no game
+    /// ([`firmware_alone`]): the Sega CD's plays music and keeps the saves.
+    pub fn starts_alone(self) -> bool {
+        self == SystemKind::SegaCd
     }
 
     /// Whether its games are on discs, which are read in pieces and never
@@ -624,6 +630,29 @@ pub struct LoadedPair {
 /// ([`SystemKind::shares_a_cartridge`]).
 pub const NO_CARTRIDGE: &str = "No cartridge.gba";
 
+/// A system with no game in it, to start on firmware file `i` of its
+/// list: a Sega CD of that file's region with its drive empty. `None`
+/// for a system whose firmware shows nothing by itself. Its saves are
+/// its own, as each game's are.
+pub fn firmware_alone(kind: SystemKind, i: usize) -> Option<Loaded> {
+    use tessera_megadrive::Region;
+    if !kind.starts_alone() {
+        return None;
+    }
+    let (region, title) = match i {
+        0 => (Region::Americas, "Sega CD BIOS (USA)"),
+        1 => (Region::Europe, "Mega-CD BIOS (Europe)"),
+        2 => (Region::Japan, "Mega-CD BIOS (Japan)"),
+        _ => return None,
+    };
+    Some(Loaded {
+        system: Box::new(tessera_megadrive::SegaCd::new(Vec::new(), Vec::new(), 0, region)),
+        kind,
+        title: title.to_string(),
+        file: GameFile { name: format!("{title}.bin"), data: Vec::new(), archive: None },
+    })
+}
+
 /// [`load`] two games or more ([`SystemKind::most_linked`] at most) and
 /// join their machines with a link cable.
 pub fn load_linked(games: Vec<(&str, Vec<u8>)>) -> Result<LoadedPair, LoadError> {
@@ -702,8 +731,20 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
     let mut file = file;
     let eboot = eboot_title(name, file.as_mut());
     let mut set = disc::open_set(name, file, beside).map_err(LoadError::Disc)?;
-    if disc::sega_cd(set.discs[set.first].as_mut()).map_err(LoadError::Disc)?.is_some() {
-        return Err(LoadError::NotPlayableYet { system: SystemKind::SegaCd.label() });
+    if let Some(cd) = disc::sega_cd(set.discs[set.first].as_mut()).map_err(LoadError::Disc)? {
+        let region = match cd.region {
+            "USA" => tessera_megadrive::Region::Americas,
+            "Europe" => tessera_megadrive::Region::Europe,
+            "Japan" => tessera_megadrive::Region::Japan,
+            _ => tessera_megadrive::Region::Auto,
+        };
+        let name = disc::unpacked_name(name);
+        return Ok(Loaded {
+            system: Box::new(tessera_megadrive::SegaCd::new(set.discs, set.names, set.first, region)),
+            kind: SystemKind::SegaCd,
+            title: file_title(name),
+            file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
+        });
     }
     let own = eboot.and_then(|title| {
         let ps = disc::playstation(set.discs[set.first].as_mut()).ok().flatten();
@@ -1200,12 +1241,30 @@ mod tests {
     }
 
     #[test]
-    fn a_sega_cd_disc_shows_and_doesnt_play_yet() {
+    fn a_sega_cd_disc_shows_and_starts_with_its_regions_bios() {
         let mut beside = |_: &str| -> std::io::Result<Box<dyn ReadSeek>> { Ok(Box::new(Cursor::new(disc::tests::sega_cd_image(0x64).concat()))) };
         let sheet = || Box::new(Cursor::new(b"FILE \"Game.iso\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n".to_vec()));
         let id = identify_file("Game.cue", sheet(), &mut beside).unwrap();
         assert_eq!((id.kind, id.system.id, id.header_title.as_str(), id.serial.as_str(), id.region), (SystemKind::SegaCd, "segacd", "TEST GAME", "T-93175", "Europe"));
-        assert!(matches!(load_disc("Game.cue", sheet(), &mut beside), Err(LoadError::NotPlayableYet { system: "Sega CD / Mega-CD" })));
+        let mut l = load_disc("Game (Europe).cue", sheet(), &mut beside).unwrap();
+        assert_eq!((l.kind, l.title.as_str(), l.system.info().id), (SystemKind::SegaCd, "Game", "segacd"));
+        // A European disc, on a 50 Hz console once its BIOS comes.
+        assert_eq!(l.system.missing_firmware(), Some("the Mega-CD BIOS for Europe"));
+        assert!(l.system.info().frame_rate < 51.0);
+        l.system.load_bios("bios_CD_E.bin", &vec![0; 0x2_0000]).unwrap();
+        assert_eq!(l.system.missing_firmware(), None);
+    }
+
+    #[test]
+    fn a_sega_cd_starts_on_its_bios_with_no_disc() {
+        for (i, what) in ["the Sega CD BIOS for the USA", "the Mega-CD BIOS for Europe", "the Mega-CD BIOS for Japan"].into_iter().enumerate() {
+            let mut l = firmware_alone(SystemKind::SegaCd, i).unwrap();
+            assert_eq!((l.kind, l.system.missing_firmware()), (SystemKind::SegaCd, Some(what)));
+            l.system.load_bios(SystemKind::SegaCd.bios_files()[i].file_name, &vec![0; 0x2_0000]).unwrap();
+            assert_eq!(l.system.missing_firmware(), None);
+        }
+        assert!(firmware_alone(SystemKind::SegaCd, 3).is_none());
+        assert!(firmware_alone(SystemKind::PlayStation, 0).is_none());
     }
 
     #[test]

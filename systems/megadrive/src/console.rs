@@ -206,6 +206,12 @@ impl Genesis {
         if cart.has_cd() { cart.insert_disc(disc) } else { disc }
     }
 
+    /// The Sega CD's lid is opened and the disc taken out: the drive says
+    /// it is open until a disc goes in, or none does.
+    pub fn open_lid(&mut self) -> Option<Box<dyn tessera_core::Disc>> {
+        self.bus.wires.memory.cart.open_lid()
+    }
+
     /// The console the game is being played on, once `Auto` is settled.
     pub fn region(&self) -> Region {
         self.region
@@ -474,26 +480,37 @@ impl System for Genesis {
     }
 
     fn memory_regions(&self) -> Vec<MemoryRegion> {
-        vec![MemoryRegion { id: "wram", name: "Work RAM", size: 0x1_0000, guest_base: 0xFF_0000, writable: true }]
+        let mut regions = vec![MemoryRegion { id: "wram", name: "Work RAM", size: 0x1_0000, guest_base: 0xFF_0000, writable: true }];
+        // The Sega CD's, where its second processor has them.
+        let cart = &self.bus.wires.memory.cart;
+        for (id, name, guest_base) in [("prg", "Program RAM", 0), ("word", "Word RAM", 0x08_0000)] {
+            if let Some(memory) = cart.cd_memory(id) {
+                regions.push(MemoryRegion { id, name, size: memory.len(), guest_base, writable: true });
+            }
+        }
+        regions
     }
 
     fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {
-        match self.ram().get(offset..offset + buf.len()) {
-            Some(bytes) if region == "wram" => {
+        let memory = if region == "wram" { Some(self.ram()) } else { self.bus.wires.memory.cart.cd_memory(region) };
+        match memory.and_then(|m| m.get(offset..offset.checked_add(buf.len())?)) {
+            Some(bytes) => {
                 buf.copy_from_slice(bytes);
                 true
             }
-            _ => false,
+            None => false,
         }
     }
 
     fn write_memory(&mut self, region: &str, offset: usize, data: &[u8]) -> bool {
-        match self.bus.wires.memory.ram.get_mut(offset..offset + data.len()) {
-            Some(bytes) if region == "wram" => {
+        let memory = &mut self.bus.wires.memory;
+        let memory = if region == "wram" { Some(&mut memory.ram[..]) } else { memory.cart.cd_memory_mut(region) };
+        match memory.and_then(|m| m.get_mut(offset..offset.checked_add(data.len())?)) {
+            Some(bytes) => {
                 bytes.copy_from_slice(data);
                 true
             }
-            _ => false,
+            None => false,
         }
     }
 
@@ -552,6 +569,9 @@ impl System for Genesis {
                 }
             }
             ("boot_rom", _) => return Err(format!("boot_rom is true or false, not {value:?}")),
+            ("memory_cart", "true" | "false") if self.bus.wires.memory.cart.set_memory_cart(value == "true") => {}
+            ("memory_cart", "true" | "false") => return Err("only a Sega CD takes its memory cartridge".into()),
+            ("memory_cart", _) => return Err(format!("memory_cart is true or false, not {value:?}")),
             _ => return Err(format!("unknown setting {key:?}")),
         }
         Ok(())
@@ -599,7 +619,7 @@ impl System for Genesis {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A cartridge of 1 MB with battery memory, whose program is `code`.
@@ -663,7 +683,7 @@ mod tests {
     /// sends 0x77 back, lets it go, and waits for the answer. It puts that
     /// in the first byte of the console's memory and the version register
     /// in the second.
-    fn bios() -> Vec<u8> {
+    pub(crate) fn bios() -> Vec<u8> {
         let mut rom = vec![0; crate::SEGA_CD_BIOS_SIZE];
         rom[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 2, 0]);
         let code: &[u16] = &[

@@ -262,6 +262,27 @@ impl Cart {
         self.cd.is_some()
     }
 
+    /// Put the Sega CD's memory cartridge in, or take it out. Whether
+    /// there's a Sega CD for it.
+    pub fn set_memory_cart(&mut self, there: bool) -> bool {
+        match &mut self.cd {
+            Some(cd) => {
+                cd.set_memory_cart(there);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The Sega CD's memory named `region`.
+    pub fn cd_memory(&self, region: &str) -> Option<&[u8]> {
+        self.cd.as_ref()?.memory(region)
+    }
+
+    pub fn cd_memory_mut(&mut self, region: &str) -> Option<&mut [u8]> {
+        self.cd.as_mut()?.memory_mut(region)
+    }
+
     /// The Sega CD's registers at `0xA12000`, the halves of the word in
     /// `mask`.
     pub fn write_cd(&mut self, addr: u32, value: u16, mask: u16) {
@@ -280,6 +301,11 @@ impl Cart {
     /// The one that was there is handed back.
     pub fn insert_disc(&mut self, disc: Option<Box<dyn tessera_core::Disc>>) -> Option<Box<dyn tessera_core::Disc>> {
         self.cd.as_mut().and_then(|cd| cd.insert(disc))
+    }
+
+    /// The Sega CD's lid is opened, and the disc taken out.
+    pub fn open_lid(&mut self) -> Option<Box<dyn tessera_core::Disc>> {
+        self.cd.as_mut().and_then(|cd| cd.open_lid())
     }
 
     /// Add the disc's sound to these samples.
@@ -447,13 +473,25 @@ impl Cart {
 
     /// What the cartridge says past the ROM's space, if anything.
     pub fn answer(&self, addr: u32) -> Option<u16> {
+        // With the Sega CD on, the slot is here, and a memory cartridge
+        // may be in it.
+        if let Some(cd) = self.cd.as_ref().filter(|_| addr & 0xC0_0000 == 0x40_0000) {
+            return Some(cd.slot(addr));
+        }
         if self.quarters && addr >> 20 == 4 {
             return Some([0x5500, 0x0F00, 0xAA00, 0xF000][addr as usize >> 18 & 3]);
         }
         self.answers.iter().find(|a| a.0 == addr & !1).map(|a| a.1)
     }
 
-    pub fn write_answer(&mut self, addr: u32, value: u16) {
+    /// `low`: the write had the lower half of the bus, the odd byte.
+    pub fn write_answer(&mut self, addr: u32, value: u16, low: bool) {
+        if let Some(cd) = self.cd.as_mut().filter(|_| addr & 0xC0_0000 == 0x40_0000) {
+            if low {
+                cd.write_slot(addr, value as u8);
+            }
+            return;
+        }
         if let Some(answer) = self.answers.iter_mut().find(|a| a.2 && a.0 == addr & !1) {
             answer.1 = value;
         }
@@ -506,6 +544,9 @@ impl Cart {
     // ----- saves --------------------------------------------------------------
 
     pub fn battery_save(&self) -> Option<Vec<u8>> {
+        if let Some(cd) = &self.cd {
+            return Some(cd.saved());
+        }
         match (&self.serial, &self.sram) {
             (Some(serial), _) => Some(serial.chip.memory().to_vec()),
             (_, Some(ram)) => ram.battery.then(|| ram.data.clone()),
@@ -516,6 +557,10 @@ impl Cart {
     /// A save from here or from another emulator, some of which leave off
     /// the end of a file when nothing was written there.
     pub fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
+        // The drive's memory, as it is: a file of another length isn't one.
+        if let Some(cd) = &mut self.cd {
+            return cd.load_saved(data);
+        }
         let to = match (&mut self.serial, &mut self.sram) {
             (Some(serial), _) => serial.chip.memory_mut(),
             (_, Some(ram)) if ram.battery => &mut ram.data,

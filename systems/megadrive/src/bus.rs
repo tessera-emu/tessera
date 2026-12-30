@@ -372,7 +372,7 @@ impl Wires {
             0xA1 => self.other_write(addr, u16::from_be_bytes([value; 2])),
             0xC0..=0xDF => self.vdp_write(addr, u16::from(value) << 8 | u16::from(value), self.clock),
             0xE0..=0xFF => self.memory.ram[addr as usize & 0xFFFF] = value,
-            _ => self.memory.cart.write_answer(addr, u16::from_be_bytes([value; 2])),
+            _ => self.memory.cart.write_answer(addr, u16::from_be_bytes([value; 2]), addr & 1 != 0),
         }
     }
 
@@ -390,7 +390,7 @@ impl Wires {
                 let at = addr as usize & 0xFFFE;
                 self.memory.ram[at..at + 2].copy_from_slice(&value.to_be_bytes());
             }
-            _ => self.memory.cart.write_answer(addr, value),
+            _ => self.memory.cart.write_answer(addr, value, true),
         }
     }
 

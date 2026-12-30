@@ -22,6 +22,9 @@ use tessera_core::{Disc, StateError, StateReader, StateWriter};
 use tessera_cpu::m68k;
 
 use sub::Sub;
+pub use sub::BACKUP;
+#[cfg(test)]
+pub use drive::tests::Made;
 
 /// The second processor's clock.
 const CLOCK: u64 = 12_500_000;
@@ -33,6 +36,10 @@ const LINE: u64 = 3420;
 const WINDOW: u32 = 0x2_0000;
 /// From here to 4 MB is the shared memory.
 const SHARED: u32 = 0x20_0000;
+/// The memory cartridge Sega sold: 128 KB, which its size code says as
+/// 8 KB doubled four times.
+pub const MORE: usize = 0x2_0000;
+const MORE_CODE: u16 = 4;
 /// The disc's samples in a second: 588 for each of the drive's frames,
 /// which the gate array counts off this side's clock.
 const DISC_RATE: f64 = CLOCK as f64 * 588.0 / (384.0 * 434.0);
@@ -67,22 +74,102 @@ pub struct Cd {
     target: u64,
     /// The processor is waiting for shared memory the console has.
     waiting: bool,
+    /// The memory cartridge: what it holds, whether it is in the slot,
+    /// and whether it takes writes.
+    more: Vec<u8>,
+    more_in: bool,
+    more_open: bool,
 }
 
 impl Cd {
     /// Beside a console whose crystal gives `rate` master clocks a second.
     pub fn new(rate: u64) -> Cd {
-        Cd { cpu: m68k::Cpu::default(), sub: Sub::new(), rate, now: 0, clock: 0, next: LINE, part: 0, target: 0, waiting: false }
+        Cd { cpu: m68k::Cpu::default(), sub: Sub::new(), rate, now: 0, clock: 0, next: LINE, part: 0, target: 0, waiting: false, more: sub::ready_for_saves(MORE), more_in: true, more_open: false }
     }
 
     /// The power goes off and on. The memory on the battery stays, and
     /// the disc.
     pub fn power(&mut self) {
         let backup = std::mem::take(&mut self.sub.backup);
+        let more = std::mem::take(&mut self.more);
+        let more_in = self.more_in;
         let disc = self.sub.drive.take();
         *self = Cd::new(self.rate);
         self.sub.backup = backup;
+        (self.more, self.more_in) = (more, more_in);
         self.sub.drive.insert(disc);
+    }
+
+    /// The second processor's memory, by the name a memory region has:
+    /// its program's, or the memory the two processors share, as it is
+    /// kept.
+    pub fn memory(&self, region: &str) -> Option<&[u8]> {
+        match region {
+            "prg" => Some(&self.sub.program),
+            "word" => Some(&self.sub.word),
+            _ => None,
+        }
+    }
+
+    pub fn memory_mut(&mut self, region: &str) -> Option<&mut [u8]> {
+        match region {
+            "prg" => Some(&mut self.sub.program),
+            "word" => Some(&mut self.sub.word),
+            _ => None,
+        }
+    }
+
+    /// The memory on batteries: the console's, then the cartridge's,
+    /// which is kept whether or not it is in the slot.
+    pub fn saved(&self) -> Vec<u8> {
+        [&self.sub.backup[..], &self.more[..]].concat()
+    }
+
+    /// Take a file of both, or of the console's alone.
+    pub fn load_saved(&mut self, data: &[u8]) -> Result<(), String> {
+        if data.len() != BACKUP && data.len() != BACKUP + MORE {
+            return Err(format!("a Sega CD's save is {BACKUP} bytes, or {} with its cartridge's; the file is {}", BACKUP + MORE, data.len()));
+        }
+        let (backup, more) = data.split_at(BACKUP);
+        self.sub.backup.copy_from_slice(backup);
+        if !more.is_empty() {
+            self.more.copy_from_slice(more);
+        }
+        Ok(())
+    }
+
+    /// Put the memory cartridge in the slot, or take it out.
+    pub fn set_memory_cart(&mut self, there: bool) {
+        self.more_in = there;
+        self.more_open &= there;
+    }
+
+    /// The slot, read: the cartridge says its size in the first quarter,
+    /// has its memory on the odd bytes of the third, and says in the
+    /// fourth whether it takes writes.
+    pub fn slot(&self, addr: u32) -> u16 {
+        if !self.more_in {
+            return 0xFFFF;
+        }
+        0xFF00
+            | match addr >> 20 & 3 {
+                0 => MORE_CODE,
+                2 => u16::from(self.more[(addr >> 1) as usize & (MORE - 1)]),
+                3 => u16::from(self.more_open),
+                _ => 0xFF,
+            }
+    }
+
+    /// A write to the slot's odd byte.
+    pub fn write_slot(&mut self, addr: u32, value: u8) {
+        if !self.more_in {
+            return;
+        }
+        match addr >> 20 & 3 {
+            2 if self.more_open => self.more[(addr >> 1) as usize & (MORE - 1)] = value,
+            3 => self.more_open = value & 1 != 0,
+            _ => {}
+        }
     }
 
     /// A disc goes into the drive, or the one there comes out. The one
@@ -90,6 +177,12 @@ impl Cd {
     pub fn insert(&mut self, disc: Option<Box<dyn Disc>>) -> Option<Box<dyn Disc>> {
         self.catch_up();
         self.sub.drive.insert(disc)
+    }
+
+    /// The drive's lid is opened, and the disc taken out.
+    pub fn open_lid(&mut self) -> Option<Box<dyn Disc>> {
+        self.catch_up();
+        self.sub.drive.open()
     }
 
     /// Add the disc's sound to the console's samples, pairs of left and
@@ -311,18 +404,20 @@ impl Cd {
     }
 
     pub fn save_state(&self, w: &mut StateWriter) {
-        w.section(*b"MDCD", 3);
+        w.section(*b"MDCD", 4);
         self.cpu.save_state(w);
         self.sub.save_state(w);
         for word in [self.now, self.clock, self.next, self.part, self.target] {
             w.u64(word);
         }
         w.bool(self.waiting);
+        w.bool(self.more_open);
+        w.bytes(&self.more);
     }
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let version = r.section(*b"MDCD")?;
-        if version != 3 {
+        if version != 4 {
             return Err(StateError::UnsupportedVersion { section: *b"MDCD", version });
         }
         self.cpu = m68k::Cpu::load_state(r)?;
@@ -331,6 +426,8 @@ impl Cd {
             *word = r.u64()?;
         }
         self.waiting = r.bool()?;
+        self.more_open = r.bool()? && self.more_in;
+        r.bytes_into(&mut self.more)?;
         // A state that isn't ours mustn't have this side run for hours to
         // catch up.
         self.clock = self.clock.max(self.now.saturating_sub(LINE));
@@ -361,6 +458,38 @@ mod tests {
         }
         cd.write_register(0xA1_2000, 1, 0xFF);
         cd
+    }
+
+    #[test]
+    fn the_memory_cartridge_says_its_size_and_takes_writes_once_opened() {
+        let mut cd = Cd::new(RATE);
+        // 128 KB, ready for saves with 2,045 blocks free; nothing of the
+        // shared memory or the BIOS shows in the slot.
+        assert_eq!((cd.slot(0x40_0000), cd.slot(0x7F_FFFE), cd.slot(0x50_0000)), (0xFF04, 0xFF00, 0xFFFF));
+        assert_eq!((cd.slot(0x60_0000 + (MORE as u32 - 0x30) * 2), cd.slot(0x60_0000 + (MORE as u32 - 0x2F) * 2)), (0xFF07, 0xFFFD));
+        cd.write_slot(0x60_0021, 0x12);
+        assert_eq!(cd.slot(0x60_0020), 0xFF00);
+        cd.write_slot(0x7F_FFFF, 1);
+        cd.write_slot(0x60_0021, 0x12);
+        assert_eq!((cd.slot(0x60_0020), cd.slot(0x7F_FFFE), cd.sub.word[0x20]), (0xFF12, 0xFF01, 0));
+        // A state keeps it, and so does the save, after the console's own.
+        let mut w = StateWriter::new();
+        cd.save_state(&mut w);
+        let mut other = Cd::new(RATE);
+        other.load_state(&mut StateReader::new(&w.into_bytes())).unwrap();
+        assert_eq!((other.slot(0x60_0020), other.more_open), (0xFF12, true));
+        let saved = cd.saved();
+        assert_eq!((saved.len(), saved[BACKUP + 0x10]), (BACKUP + MORE, 0x12));
+        // The power off and on closes it and keeps what it holds. Out
+        // of the slot, nothing answers, and it is still saved.
+        cd.power();
+        assert_eq!((cd.slot(0x60_0020), cd.more_open), (0xFF12, false));
+        cd.set_memory_cart(false);
+        assert_eq!((cd.slot(0x40_0000), cd.slot(0x60_0020), cd.saved()[BACKUP + 0x10]), (0xFFFF, 0xFFFF, 0x12));
+        // A save of the console's memory alone leaves the cartridge's.
+        cd.load_saved(&[7; BACKUP]).unwrap();
+        assert_eq!((cd.saved()[0], cd.saved()[BACKUP + 0x10]), (7, 0x12));
+        assert!(cd.load_saved(&[7; 100]).is_err());
     }
 
     /// The console's clock goes on, without it looking here.

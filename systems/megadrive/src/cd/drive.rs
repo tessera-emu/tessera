@@ -158,6 +158,15 @@ impl Drive {
         was
     }
 
+    /// The lid is opened by hand: whatever the drive was doing ends, it
+    /// says it is open, and the disc comes out.
+    pub fn open(&mut self) -> Option<Box<dyn Disc>> {
+        let was = self.tray.0.take();
+        self.reset();
+        self.doing = OPEN;
+        was
+    }
+
     pub fn take(&mut self) -> Option<Box<dyn Disc>> {
         self.tray.0.take()
     }

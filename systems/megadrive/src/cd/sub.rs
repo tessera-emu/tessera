@@ -36,6 +36,20 @@ const MOVED: u32 = 128;
 /// memory that isn't.
 const READY_FOR_SAVES: [u8; 64] = *b"___________\0\0\0\0\x40\0\x7D\0\x7D\0\x7D\0\x7D\0\0\0\0\0\0\0\0SEGA_CD_ROM\0\x01\0\0\0RAM_CARTRIDGE___";
 
+/// Memory of `size` bytes as the BIOS leaves it ready for saves: the
+/// console's own, or a cartridge's. All but three of its blocks of 64
+/// bytes are free.
+pub fn ready_for_saves(size: usize) -> Vec<u8> {
+    let mut memory = vec![0; size];
+    let end = &mut memory[size - 64..];
+    end.copy_from_slice(&READY_FOR_SAVES);
+    let free = ((size / 64 - 3) as u16).to_be_bytes();
+    for count in end[0x10..0x18].as_chunks_mut::<2>().0 {
+        *count = free;
+    }
+    memory
+}
+
 /// The interrupts, by level.
 const GRAPHICS: u8 = 1;
 pub const CONSOLE: u8 = 2;
