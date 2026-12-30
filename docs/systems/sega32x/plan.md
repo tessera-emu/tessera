@@ -1,0 +1,199 @@
+# 32X plan
+
+Draft, 2026-12-30. Nothing here is built yet, and any of the
+[decisions](#decisions) can still change.
+
+**Goal:** the 32X, accurate first, on the
+[Genesis core](../megadrive/README.md): two new processors that keep step
+with the console's and with each other, every game of the library starts,
+and it stays within reach of a handheld.
+
+**Order:** eighth on the [roadmap](../../guide/roadmap.md), after the
+[Sega CD](../segacd/plan.md). Its processor, the SH-2, is the Saturn's and
+Capcom's CPS-3's too, so that part is written to be shared.
+
+## What's there already
+
+| Needed | Have |
+|---|---|
+| The Genesis | `systems/megadrive`: every 32X game runs on it, and uses its video, sound and controllers |
+| Something else in the cartridge's place | `Cart`, which already runs *Virtua Racing*'s processor and the Sega CD beside a game, at no cost to a plain cartridge |
+| Two processors in step | The Sega CD's way: catch up when one touches what the other can see |
+| A recompiler to grow from | `crates/jit`, with its own middle language and ARM64 and x86-64 behind it. It has the PlayStation's processor only |
+| Games to try | [65 files](#the-library) on the test card |
+| An icon | Made with the Sega CD's |
+
+## What's new
+
+| Part | What it is |
+|---|---|
+| Two SH-2s | 32-bit processors at 23 MHz, three times the Genesis's own clock, one the master and one the slave. Each has a 4 KB cache that a program can use half of as memory, two DMA channels, a divider, two timers and a serial line to the other |
+| The adapter's registers | Seen from both sides: who has the cartridge, 16 bytes of messages, the interrupts, and a small queue through which the Genesis hands data to an SH-2's DMA |
+| Memory | 256 KB for the two SH-2s, slow enough that the cache matters |
+| The picture | Two frames of 128 KB, one shown while the other is drawn. A line is 32,768 colors straight, 256 colors from a palette, or runs of one color. It has no sprites or shapes: the SH-2s draw everything. Each dot goes over or under the Genesis's picture |
+| The sound | Two channels fed one sample at a time by the processors (PWM), at a rate the game picks, on top of the Genesis's own |
+
+## What proves it
+
+| Question | Passes when |
+|---|---|
+| Is the processor right? | The single-step tests made for the SH-4 (MIT) pass for the instructions the SH-2 has, with a reason for each that doesn't. They came from an emulator and not a chip, and leave out the two longest multiplies, so those are tested by hand |
+| Is the hardware right? | Sega's own *Mars Check Program* passes, and *testpico* (public domain, checked by its author on a console), apart from a list of failures each with its reason |
+| Do games play? | Every game in the library starts and runs for 90 seconds, with a picture of each looked at, and a list of games played is kept |
+| Is it fast enough? | Emulation plus drawing under 5 ms a frame on a Snapdragon 865, the roadmap's budget. This is the part in doubt: see [Risks](#risks) |
+| Does everything work? | Each row of [Features](#features) is checked with a game that uses it |
+| Is it deterministic? | The session's `replay` example gives the same memory, picture and sound on every playback |
+
+## Decisions
+
+| # | Question | Recommended |
+|---|---|---|
+| 1 | Its own system, or part of the Genesis? | As the Sega CD: its own in the library, `sega32x`, shown as "32X", with the folders `sega32x`, `sega32xjp` and `sega32xna`. In the code, part of `systems/megadrive` |
+| 2 | How is a game known? | By the code Sega had every game carry, which has "MARS CHECK MODE" at `$3C0`, or "SEGA 32X" in the header. Neither is enough alone: 21 files of the library say only "SEGA MEGA DRIVE" or "SEGA GENESIS", and *Star Wars Arcade* lacks the first. So a 32X game in a Genesis folder is found too, whatever its file is called |
+| 3 | BIOS? | None needed. The three small boot ROMs only check the cartridge, copy the game's program to memory and start both processors, which we do ourselves from what the game's header says. The real ones are used if they're there, and the two ways are compared on every game |
+| 4 | Where does the SH-2 go? | `crates/cpu`, with the parts on its chip beside it, since the Saturn has the same chip |
+| 5 | How do three processors keep step? | Each runs a short stretch, and catches the others up when it touches something they can see. Exact where it matters: *Brutal* and *Chaotix* are known to hang if the two SH-2s drift, and the boundary is where jgenesis and ares both found trouble |
+| 6 | The cache? | Emulated. Programs use half of it as memory, some rely on what it still holds, and without it the processors run at the wrong speed |
+| 7 | An interpreter or a recompiler? | An interpreter first, which the other would be checked against in any case. Measured on the handheld in step 2, before the rest is built on it. A recompiler gets a step of its own if the numbers ask for it |
+| 8 | Colors? | As the Genesis's at first. On a console the 32X's brightest is brighter than the Genesis's; that's a setting later, if at all |
+| 9 | A faster SH-2, for games that slow down? | Not in this plan |
+| 10 | Saves? | As the Genesis's: a cartridge's memory is the same chip, and only the Genesis side can write it |
+| 11 | Games for the Sega CD and 32X together? | Last, as its own step. Six games, all of them video. The card's copies look by their names to be the plain Sega CD ones, so what's on the discs has to be read first |
+
+## Features
+
+| Feature | How it's played | Checked with |
+|---|---|---|
+| 32,768 colors | Nothing to set | A homebrew picture |
+| 256 colors, and runs | Nothing to set | Doom, and Sega's run length sample |
+| The 32X's picture over and under the Genesis's | Nothing to set | Knuckles' Chaotix, Space Harrier |
+| PWM sound | Nothing to set | After Burner Complete, Primal Rage |
+| Saves | As other emulators' files | Knuckles' Chaotix, NBA Jam Tournament Edition |
+| Three regions | By the game, or a setting | A European game at 50 Hz |
+| Six buttons, taps | As on the Genesis | Mortal Kombat II, WWF Raw |
+| With every system | Save states, rewind, fast-forward, shaders, cheats, recordings | The app |
+
+## Steps
+
+Each step ends with something that can be checked.
+
+### 0. Groundwork
+
+- [ ] `sega32x` in the loader and the library, by decision 2
+- [ ] `tools/fetch-sega32x-test-roms.sh`: the processor's tests, only the
+  files for instructions the SH-2 has, pinned
+- [ ] *testpico* has no build to download, only its source: whether to
+  build it here is looked at in step 3
+
+**Done when:** 32X games show in the library with their titles, and starting
+one says it can't be played yet.
+
+### 1. The processor
+
+- [ ] The SH-2's instructions in `crates/cpu`, with their timing
+- [ ] Its interrupts and exceptions
+- [ ] The parts on the chip: cache, DMA, divider, timers and serial line
+
+**Done when:** the single-step tests pass, and the parts on the chip have
+tests of their own.
+
+### 2. Three processors
+
+- [ ] The adapter's registers and memory, on both sides
+- [ ] Starting a game with no boot ROM, and with them
+- [ ] Keeping step
+- [ ] What it costs, on the desk and on the Retroid, which settles
+  decision 7
+
+**Done when:** a game's two SH-2s start, answer the Genesis and draw into
+the frame memory, and the cost is written here.
+
+### 3. Picture and sound
+
+- [ ] The three kinds of line, the palette, and the swap at the blank
+- [ ] Its picture with the Genesis's, dot by dot, in both widths
+- [ ] The fill, and its time
+- [ ] PWM sound
+- [ ] Sega's check program, and *testpico* if it can be built
+
+**Done when:** games get to their titles and into play, with sound.
+
+### 4. In the app
+
+- [ ] Saves, save states, rewind, cheats, settings, the guide page
+
+**Done when:** each row of Features is checked.
+
+### 5. The library
+
+- [ ] Every file run for 90 seconds, with a picture of each looked at
+- [ ] The games [known to be hard](#known-to-be-hard), further in
+
+**Done when:** none crashes, and each fault found is fixed or written down.
+
+### 6. Fast enough
+
+- [ ] Waiting loops skipped
+- [ ] A recompiler for the SH-2 in `crates/jit`, if step 2 or 5 asks for it
+
+**Done when:** the heaviest game stays at full speed on the Retroid.
+
+### 7. With the Sega CD
+
+- [ ] Both at once: a disc's game with the 32X there
+
+**Done when:** one of the six gets into play.
+
+## The library
+
+Read on 2026-12-30: 65 files, zipped or not, all with a header that
+could be read.
+
+- **Games:** 44 files of 34 games, ten of them there twice.
+- **Prototypes:** three: *Soulstar X*, *Virtua Hamster* and *X-Men*.
+- **Homebrew:** eleven small ones, most of them one picture shown in each of
+  the 32X's ways, which suits step 3.
+- **Sega's:** the check program twice, four samples and a video demo.
+- **Size:** up to 4 MB, and 5 MB for *Soulstar X*.
+- **Saves:** six games name memory for them: *36 Great Holes*, *Knuckles'
+  Chaotix*, *NBA Jam*, *NFL Quarterback Club*, *Romance of the Three
+  Kingdoms IV* and *World Series Baseball*.
+- **Names:** every one ends in `.32x` once unzipped.
+
+## Known to be hard
+
+From jgenesis's change log and code, and ares's. To be tried early:
+
+| Game | What it needs |
+|---|---|
+| Brutal | The two SH-2s in close step: one leaves two messages in a row, and the other has to see the first |
+| Knuckles' Chaotix | The same: it hangs on its opening or between levels |
+| Metal Head | The frame memory says it's busy at the start of each line, or the game stops after Sega's logo |
+| Mortal Kombat II | A fill takes as long as it does: finished sooner, the picture breaks |
+| Shadow Squadron | The fill's time as well |
+| Virtua Racing Deluxe | Words sent to the queue with no DMA going are dropped: it sends 65 for every 64 |
+| Primal Rage | The Genesis can't change the sound's interrupt rate |
+| NFL Quarterback Club | The Genesis's narrow picture, which doesn't line up with the 32X's |
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| Too slow for a handheld with an interpreter. A Genesis game takes 1.5 to 1.8 ms of the 5, and this adds two processors of up to 23 million instructions a second each. PicoDrive and ares both recompile, and jgenesis asks for a decent desktop | Measured in step 2, before the rest is built on it. Waiting loops first, since a processor with nothing to do spends its time in one; then the recompiler, which the Saturn will need as well |
+| Games depend on how the processors line up | Decision 5, with the hard games run at every step |
+| Changing the Genesis core breaks its games or the Sega CD's | Their pictures, sound and speed are compared before and after each step |
+| The single-step tests are an emulator's | Where one disagrees with Sega's or Hitachi's manual, the manual wins, and it's written down |
+
+## References
+
+- **Hardware:** Sega's 32X hardware manual and its supplement, and
+  Hitachi's SH7604 manual; not read yet
+- **Code that may be ported, credited:**
+  [jgenesis](https://github.com/jsgroth/jgenesis) (GPL-3.0, in Rust), whose
+  notes say what was checked on a console, and
+  [ares](https://github.com/ares-emulator/ares) (ISC)
+- **Code that can't:** [PicoDrive](https://github.com/irixxxx/picodrive),
+  whose license forbids selling it
+- **Tests:** [SingleStepTests/sh4](https://github.com/SingleStepTests/sh4)
+  (MIT); [testpico](https://github.com/notaz/megadrive/tree/master/testpico)
+  (public domain)
