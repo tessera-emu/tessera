@@ -25,6 +25,8 @@ console yet. Expect a game now and then that goes wrong.
 - **All three regions,** by the disc or chosen.
 - **The Genesis's controllers:** six buttons, the mouse and the light guns.
 - **The BIOS by itself,** to look at its page for saves.
+- **Music CDs** in the library open the BIOS's CD player, with the BIOS for
+  the Americas unless you choose another region.
 - With everything Tessera does for every system: save states, rewind,
   fast-forward, shaders and [more](getting-started.md).
 
@@ -78,5 +80,4 @@ In Settings › Systems › Sega CD / Mega-CD, for every game or for one.
 
 - Cartridge games that play music from a disc.
 - The six games that need a 32X as well.
-- Music CDs: the BIOS's CD player works, but the library shows only games.
 - Zipped discs, and `.cue` files whose music is `.mp3`, `.flac` or `.ogg`.

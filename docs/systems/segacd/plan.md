@@ -78,7 +78,7 @@ later.
 | Saves, in the console and on a cartridge | As other emulators' files | Shining Force CD, and RetroArch's PicoDrive both ways |
 | Three regions | By the disc, or a setting | A European game at 50 Hz, a Japanese-only game |
 | Light guns, mouse, six buttons | As on the Genesis | Lethal Enforcers |
-| The BIOS's own CD player | Start with no disc, from the BIOS's row in Settings › Folders. A music CD later | An audio disc |
+| The BIOS's own CD player | Start with no disc, from the BIOS's row in Settings › Folders, or with a music CD from the library | An audio disc |
 | With every system | Save states, rewind, fast-forward, shaders, cheats, recordings | The app |
 
 ## Steps
@@ -410,7 +410,8 @@ the special stage's demo.
 - [ ] Each row of [Features](#features) by hand in the app, on the desk and
   on a handheld. So far they are checked from the command line only, as
   the notes say
-- [ ] A music CD from the library
+- [x] A music CD from the library (2026-12-30): a disc whose first track is
+  music starts the BIOS, whose player reads it
 
 **Done when:** each row of [Features](#features) but Mode 1 is checked.
 

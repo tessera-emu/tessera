@@ -406,10 +406,13 @@ pub struct SegaCdDisc {
 }
 
 /// Whether `disc` is a Sega CD game's, and if so its title, product code
-/// and region. All of it is in the first sector.
+/// and region. All of it is in the first sector. A disc of music counts,
+/// and says nothing of itself: the BIOS has a player for it.
 pub fn sega_cd(disc: &mut dyn Disc) -> Result<Option<SegaCdDisc>, DiscError> {
-    if disc.tracks().first().is_none_or(|t| t.kind == TrackKind::Audio) {
-        return Ok(None);
+    match disc.tracks().first() {
+        None => return Ok(None),
+        Some(t) if t.kind == TrackKind::Audio => return Ok(Some(SegaCdDisc { title: String::new(), serial: String::new(), region: "" })),
+        Some(_) => {}
     }
     let mut sector = [0u8; SECTOR_BYTES];
     disc.read_sector(0, &mut sector)?;
@@ -531,7 +534,8 @@ pub(crate) mod tests {
             assert_eq!(playstation(&mut d).unwrap(), None);
         }
         assert_eq!(sega_cd(&mut disc(vec![vec![0; 2048]; 20], TrackKind::Mode2)).unwrap(), None);
-        assert_eq!(sega_cd(&mut disc(sega_cd_image(0x7A), TrackKind::Audio)).unwrap(), None);
+        // A music CD, for the BIOS's player.
+        assert_eq!(sega_cd(&mut disc(vec![vec![0; 2352]; 20], TrackKind::Audio)).unwrap(), Some(SegaCdDisc { title: String::new(), serial: String::new(), region: "" }));
         assert_eq!(sega_cd(&mut Image::new("Amer  ica", &[("SYSTEM.CNF", b"BOOT = cdrom:\\SLUS_005.94;1\r\n")])).unwrap(), None);
     }
 
