@@ -21,6 +21,10 @@ betas before 0.1.0 are on the
   the later console's sound.
 - The core is new, and few of its games have been played for long: expect
   one now and then that goes wrong.
+- **Sega CD and Mega-CD:** games from the Americas, Japan and Europe play,
+  with saves, a memory cartridge, save states and rewind. They need the BIOS
+  of their region. The core is new: expect a game now and then that goes
+  wrong.
 - **SG-1000:** games for Sega's first console play, with save states and
   rewind. No BIOS is needed.
 - **SG-1000:** programs for the SC-3000 (`.sc` files), the same console with

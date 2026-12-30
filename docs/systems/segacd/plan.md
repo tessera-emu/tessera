@@ -299,6 +299,9 @@ into the player and play.
 - A sector's header says it is new until the last of its state is read, and
   the BIOS reads nothing that isn't. Leaving that out was the one thing
   between the BIOS reading a disc and starting it.
+- It has a sector sixteen counts, about half a millisecond, after the drive
+  answers. BlastEm's source records both times from a Mega-CD 2. Step 5
+  found that the order matters, with *Radical Rex*.
 - Data moves into memory 128 bytes to a count of the gate array. The tests
   put it under 511 bytes in 854 cycles of the second processor, and nothing
   puts a floor under it.
@@ -499,6 +502,40 @@ the special stage's demo.
   *Time Gal*, *Jeopardy!*, *The Adventures of Batman & Robin*
 
 **Done when:** no game in the library has an unexplained fault.
+
+#### Notes for this step
+
+**How to run them all.** `cargo run --release -p tessera-loader --example
+snes_sweep -- <folder> --bios <folder> --frames 5400 --out <folder>
+--sheets` plays every disc for 90 seconds with Start, A and B pressed in
+turn, and puts the last pictures thirty to a sheet.
+
+**The first run** (2026-12-29), over 198 files: none crashed, failed to load
+or asked for a BIOS, and every save state replayed the same. Four games that
+stopped at their start were fixed after it:
+
+- *MegaRace* and *Dune*: a write by the second processor to a register the
+  console reads could be seen a few cycles early. It lands now when the
+  console's clock gets there, in the middle of the write's four cycles.
+- *Wild Woody*: the disc controller's "ended" flag stayed set when a new
+  transfer began.
+- *Radical Rex*: the sector came with the drive's answer, and not after it.
+  The game's own way of reading takes one sector of a long load, and its
+  way of trying again is broken. It starts only because every one of those
+  tries fails and the whole load is done again. It starts with a delay of
+  14 counts or more and not with 12, so the 16 here is close to the edge.
+
+*Third World War* only looked stopped: it gets to its title after the 90
+seconds.
+
+**Still to do**
+
+- The run again with those fixes in, and its pictures looked at.
+- *The Adventures of Batman & Robin* on this code: it got past where it
+  stopped after *Wild Woody*'s fix, and wasn't looked at since.
+- The games that ended on a picture of few colors: *Time Cop* (a European
+  beta), *The Terminator*, *Heart of the Alien* and *Star Wars: Rebel
+  Assault* among them.
 
 ### 6. A cartridge with the drive
 

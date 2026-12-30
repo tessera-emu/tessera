@@ -40,14 +40,14 @@ const DECODED_AFTER: u16 = 16;
 /// frame of the picture.
 const MOVED: u32 = 128;
 
-/// The end of the memory on the battery as the BIOS leaves it when it has
-/// made it ready for saves: empty, with 125 blocks free, counted four
-/// times over. A console comes this way, and games refuse to start on
-/// memory that isn't.
 /// The most writes that wait for the console at once: an instruction
 /// writes four bytes at most.
 const MOST_LATE: usize = 8;
 
+/// The end of the memory on the battery as the BIOS leaves it when it has
+/// made it ready for saves: empty, with 125 blocks free, counted four
+/// times over. A console comes this way, and games refuse to start on
+/// memory that isn't.
 const READY_FOR_SAVES: [u8; 64] = *b"___________\0\0\0\0\x40\0\x7D\0\x7D\0\x7D\0\x7D\0\0\0\0\0\0\0\0SEGA_CD_ROM\0\x01\0\0\0RAM_CARTRIDGE___";
 
 /// Memory of `size` bytes as the BIOS leaves it ready for saves: the
