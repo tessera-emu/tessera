@@ -95,6 +95,8 @@ impl SystemKind {
             SystemKind::Gba => gba::Core::ALL.into_iter().map(Core::Gba).collect(),
             SystemKind::Snes => snes::Core::ALL.into_iter().map(Core::Snes).collect(),
             SystemKind::Megadrive => megadrive::Core::ALL.into_iter().map(Core::Megadrive).collect(),
+            // None until its games play.
+            SystemKind::SegaCd => Vec::new(),
             // No game of its keeps anything.
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => [megadrive::Core::GenesisPlusGx, megadrive::Core::PicoDrive].map(Core::MasterSystem).to_vec(),
@@ -116,6 +118,7 @@ impl SystemKind {
             SystemKind::Gba => Vec::new(),
             SystemKind::Snes => Vec::new(),
             SystemKind::Megadrive => Vec::new(),
+            SystemKind::SegaCd => Vec::new(),
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => Vec::new(),
         }

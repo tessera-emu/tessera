@@ -88,18 +88,21 @@ request or a few.
 
 ### 0. Groundwork
 
-- [ ] `segacd` in the loader: a disc known by the `SEGADISCSYSTEM` in its
+- [x] `segacd` in the loader: a disc known by the `SEGADISCSYSTEM` in its
   first sector, so that a `.chd` in the wrong folder isn't taken for a
-  PlayStation game, with its title, region and serial
-- [ ] The BIOS files listed, and a game without one saying which it needs
-- [ ] The library read: how many of each region, tracks, discs, and which
-  images are damaged. The card has a few prototypes and home-made images
-- [ ] The test programs found, with a home that can be pinned and a license.
-  *mcd-verificator* isn't in Krikzz's public repositories under that name
-  today, so this one may need asking for
+  PlayStation game, with its title, region and serial (2026-12-29)
+- [x] The BIOS files listed in Settings (2026-12-29). A game without one
+  says which it needs from step 1, when one can start
+- [x] The library read (2026-12-29): [what's in it](#the-library)
+- [x] The test programs found, with a home that can be pinned (2026-12-29):
+  Krikzz took *mcd-verificator* out of their MEGA-PRO repository on
+  2026-05-10, but it's in its history, with its source and logs of what a
+  real drive and console say to each other
+- [ ] `tools/fetch-segacd-test-roms.sh`, with each one's SHA-256
+- [ ] An icon of its own: it has the Genesis's for now
 
 **Done when:** Sega CD games show in the library with their titles, and
-starting one says it can't be played yet.
+starting one says it can't be played yet. They do.
 
 ### 1. Two processors
 
@@ -154,13 +157,26 @@ sound.
 
 **Done when:** a homebrew game that plays its music from a disc does so.
 
+## The library
+
+Read on 2026-12-29: 189 images and 9 playlists, and the first sector of
+every one could be read. That says nothing of the sectors after it.
+
+- **Region:** the license program every disc starts with is its region's
+  own, and a console starts no other. By it, the images and playlists are
+  176 American, 14 Japanese and 8 European. The header's region letters
+  are wrong or missing on 12: *Snatcher* and *Prince of Persia* (USA) say Japan, and
+  *The Smurfs* (Europe) says America.
+- **Titles** in the headers are a poor guide ("DISK1", "OVERSEAS TITLE",
+  "SEGA SAMPLE PROGRAM"), so games go by their file names.
+- **Tracks:** one, with no CD audio, to 95 (*Championship Soccer '94*).
+
 ## Risks
 
 | Risk | What we do |
 |---|---|
 | Two 68000s in step cost too much for a handheld | Measured in step 1. Waiting loops are the first thing to skip, since each processor spends much of its time asking whether the other is done; the numbers go here before anything else is given up |
 | Games depend on when the drive answers, not just what | The drive's timing is a table in one place, with the game that showed each number. jgenesis's and Genesis Plus GX's change logs name most of the games |
-| The hardware tests can't be had | The BIOS and the library stand in, and this plan says so where a test would have been |
 | Changing the Genesis core breaks its games | The Genesis library's pictures, sound and states are compared before and after each step |
 | Later consoles' controllers differ | One is followed and named; the others only where a game asks |
 
@@ -176,6 +192,9 @@ sound.
   [BlastEm](https://www.retrodev.com/blastem/) (GPL-3.0)
 - **Read for behavior only:** Genesis Plus GX and PicoDrive (no commercial
   use) and clownmdemu (AGPL-3.0)
-- **Tests:** Krikzz's *mcd-verificator*,
+- **Tests:** Krikzz's *mcd-verificator*, at
+  [the last commit that had it](https://github.com/krikzz/MEGA-PRO/tree/20c883bc043da2cfed0a5c3a1c93275140283504/mcd-verificator)
+  (GPL-3.0 then; the repository is MIT now). It runs from a cartridge or in
+  the BIOS's place, for 60 Hz consoles only. Also
   [md-mode1-mcd-asic-test](https://github.com/jvisser/md-mode1-mcd-asic-test)
   (CC0-1.0), and the 240p Test Suite's Sega CD checks

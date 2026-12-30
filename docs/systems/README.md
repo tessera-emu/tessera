@@ -96,8 +96,8 @@ meant to come.
 | `mame` | Multiple Arcade Machine Emulator | mame, mame2010, mame2003_plus, mame2003, mame2000, hbmame, fbneo, fbalpha2012, geolith, flycast, kronos, dice, supermodel |  |
 | `mark3` | Sega Mark III | genesis_plus_gx, genesis_plus_gx_wide, smsplus, gearsystem, picodrive, blastem, mesen2 | Phase 6, fifth: with `mastersystem` |
 | `mastersystem` | Sega Master System | genesis_plus_gx, genesis_plus_gx_wide, smsplus, gearsystem, picodrive, blastem, mesen2 | Phase 6, fifth: playable (2026-12-29) ([its README](mastersystem/README.md)) |
-| `megacd` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
-| `megacdjp` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
+| `megacd` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, eighth: with `segacd` |
+| `megacdjp` | Sega Mega-CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, eighth: with `segacd` |
 | `megadrive` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth: playable (2026-12-29) ([its README](megadrive/README.md)) |
 | `megadrivejp` | Sega Mega Drive | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, fourth: with `megadrive` |
 | `megaduck` | Creatronic Mega Duck | sameduck, mame |  |
@@ -148,7 +148,7 @@ meant to come.
 | `sega32x` | Sega Mega Drive 32X | picodrive, blastem |  |
 | `sega32xjp` | Sega Super 32X | picodrive, blastem |  |
 | `sega32xna` | Sega Genesis 32X | picodrive, blastem |  |
-| `segacd` | Sega CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu |  |
+| `segacd` | Sega CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, eighth: its games show in the library, and none plays yet ([its plan](segacd/plan.md)) |
 | `sfc` | Nintendo SFC (Super Famicom) | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy, mednafen_supafaust, mesen-s, mesen2 |  |
 | `sg-1000` | Sega SG-1000 | genesis_plus_gx, genesis_plus_gx_wide, gearsystem, blastem, bluemsx | Phase 6, fifth: playable (2026-12-29) ([its README](sg-1000/README.md)) |
 | `sgb` | Nintendo Super Game Boy | mesen-s, mesen2, sameboy, mgba |  |

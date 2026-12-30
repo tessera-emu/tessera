@@ -71,6 +71,9 @@ pub const INFO: SystemInfo = SystemInfo {
     players: 2,
 };
 
+/// The Sega CD: the same console, with a disc drive under or beside it.
+pub const SEGA_CD_INFO: SystemInfo = SystemInfo { id: "segacd", name: "Sega CD / Mega-CD", ..INFO };
+
 /// How long the boot ROM is.
 pub const BOOT_ROM_SIZE: usize = 0x800;
 
@@ -94,6 +97,36 @@ pub const BIOS: &[BiosFile] = &[BiosFile {
     size: cart::PATCH_SIZE,
     required: false,
 }];
+
+/// The Sega CD's BIOS, one for each region, which shows the opening screen
+/// and drives the disc for every game. A game starts only with its own
+/// region's, and none without; no one of them is needed by every game.
+pub const SEGA_CD_BIOS: &[BiosFile] = &[
+    BiosFile {
+        file_name: "bios_CD_U.bin",
+        alt_names: &["us_scd1_9210.bin", "us_scd2_9306.bin", "us_scd2_9303.bin"],
+        description: "Sega CD BIOS (USA)",
+        size: SEGA_CD_BIOS_SIZE,
+        required: false,
+    },
+    BiosFile {
+        file_name: "bios_CD_E.bin",
+        alt_names: &["eu_mcd1_9210.bin", "eu_mcd2_9303.bin", "eu_mcd2_9306.bin"],
+        description: "Mega-CD BIOS (Europe)",
+        size: SEGA_CD_BIOS_SIZE,
+        required: false,
+    },
+    BiosFile {
+        file_name: "bios_CD_J.bin",
+        alt_names: &["jp_mcd1_9112.bin", "jp_mcd1_9111.bin", "jp_mcd2_921222.bin"],
+        description: "Mega-CD BIOS (Japan)",
+        size: SEGA_CD_BIOS_SIZE,
+        required: false,
+    },
+];
+
+/// How long a Sega CD's BIOS is.
+const SEGA_CD_BIOS_SIZE: usize = 0x2_0000;
 
 pub const SETTINGS: &[SettingDef] = &[
     SettingDef {

@@ -394,6 +394,44 @@ pub fn playstation(disc: &mut dyn Disc) -> Result<Option<PlayStationDisc>, DiscE
     Ok(Some(PlayStationDisc { serial, region }))
 }
 
+/// What a Sega CD disc says about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegaCdDisc {
+    /// The title in its header, which is laid out as a Genesis cartridge's.
+    pub title: String,
+    /// The product code: `T-93175`, `MK-4432`.
+    pub serial: String,
+    /// The region whose consoles start it; empty if none's would.
+    pub region: &'static str,
+}
+
+/// Whether `disc` is a Sega CD game's, and if so its title, product code
+/// and region. All of it is in the first sector.
+pub fn sega_cd(disc: &mut dyn Disc) -> Result<Option<SegaCdDisc>, DiscError> {
+    if disc.tracks().first().is_none_or(|t| t.kind == TrackKind::Audio) {
+        return Ok(None);
+    }
+    let mut sector = [0u8; SECTOR_BYTES];
+    disc.read_sector(0, &mut sector)?;
+    let Some(data) = disc::user_data(&sector).filter(|d| d.starts_with(b"SEGADISCSYSTEM")) else {
+        return Ok(None);
+    };
+    let Some(header) = tessera_megadrive::Header::parse(data) else {
+        return Ok(None);
+    };
+    // Every disc starts with the license screen's program, which is its
+    // region's own: a console compares it with the one in its BIOS and
+    // starts no other. This byte of it differs between the three. The
+    // header's own region letters are often wrong.
+    let region = match data[0x20B] {
+        0x7A => "USA",
+        0x64 => "Europe",
+        0xA1 => "Japan",
+        _ => "",
+    };
+    Ok(Some(SegaCdDisc { serial: header.product().to_string(), title: header.title, region }))
+}
+
 /// The serial in `SYSTEM.CNF`'s `BOOT = cdrom:\SLUS_005.94;1` line:
 /// `SLUS-00594`.
 fn boot_serial(cnf: &str) -> Option<String> {
@@ -463,6 +501,38 @@ pub(crate) mod tests {
             disc::cooked_sector(TrackKind::Mode2, sector, data, out);
             Ok(())
         }
+    }
+
+    /// A Sega CD disc's first sectors, with `region` as its license
+    /// program's telling byte.
+    pub fn sega_cd_image(region: u8) -> Vec<Vec<u8>> {
+        let mut s = vec![vec![0u8; 2048]; 20];
+        let mut put = |at: usize, text: &[u8]| s[0][at..at + text.len()].copy_from_slice(text);
+        put(0, b"SEGADISCSYSTEM  ");
+        put(0x100, b"SEGA GENESIS    ");
+        put(0x120, &[b' '; 0x60]);
+        put(0x150, b"TEST   GAME");
+        put(0x180, b"GM T-93175 -00");
+        put(0x1F0, b"J");
+        put(0x20B, &[region]);
+        s
+    }
+
+    #[test]
+    fn a_sega_cd_disc_says_what_it_is() {
+        let disc = |sectors: Vec<Vec<u8>>, kind| {
+            let track = Track { number: 1, kind, start: 0, pregap: 0, length: sectors.len() as u32 };
+            Image(sectors, vec![track])
+        };
+        // The license program, not the header's J, says the region.
+        for (byte, region) in [(0x7A, "USA"), (0x64, "Europe"), (0xA1, "Japan"), (0, "")] {
+            let mut d = disc(sega_cd_image(byte), TrackKind::Mode2);
+            assert_eq!(sega_cd(&mut d).unwrap(), Some(SegaCdDisc { title: "TEST GAME".into(), serial: "T-93175".into(), region }));
+            assert_eq!(playstation(&mut d).unwrap(), None);
+        }
+        assert_eq!(sega_cd(&mut disc(vec![vec![0; 2048]; 20], TrackKind::Mode2)).unwrap(), None);
+        assert_eq!(sega_cd(&mut disc(sega_cd_image(0x7A), TrackKind::Audio)).unwrap(), None);
+        assert_eq!(sega_cd(&mut Image::new("Amer  ica", &[("SYSTEM.CNF", b"BOOT = cdrom:\\SLUS_005.94;1\r\n")])).unwrap(), None);
     }
 
     /// Whole sectors of a PlayStation disc, as a `.bin` has them.

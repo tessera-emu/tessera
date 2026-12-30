@@ -3072,7 +3072,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 12] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 13] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -3117,6 +3117,12 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 12] = [
     ),
     (
         "megadrive",
+        include_bytes!("../systems/consoles/megadrive.svg"),
+        include_bytes!("../systems/controllers/megadrive.svg"),
+    ),
+    // The Genesis's, until it has a picture of its own; the pad is the same.
+    (
+        "segacd",
         include_bytes!("../systems/consoles/megadrive.svg"),
         include_bytes!("../systems/controllers/megadrive.svg"),
     ),

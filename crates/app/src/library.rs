@@ -1010,7 +1010,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 4";
+const IDS_VERSION: &str = "tessera library ids 5";
 
 /// A text field for a tab-separated line.
 fn field(s: &str) -> String {
@@ -1347,13 +1347,13 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "cps", "cps1", "cps2", "cps3", "daphne", "dos", "dragon32", "dreamcast", "easyrpg",
     "electron", "fba", "fbneo", "fm7", "fmtowns", "gameandwatch", "gamecom",
     "gamecube", "gc", "gmaster", "gx4000", "intellivision",
-    "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame", "megacd",
+    "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame",
     "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "pv1000", "samcoupe", "saturn", "scummvm",
-    "scv", "sega32x", "segacd", "solarus", "spectravideo", "stv",
+    "scv", "sega32x", "solarus", "spectravideo", "stv",
     "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
     "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",
     "wii", "wiiu", "wonderswan", "wonderswancolor", "x1", "x68000", "xbox", "xbox360",
@@ -1372,8 +1372,9 @@ fn probe(file: FoundFile) -> Option<Entry> {
     }
     let folder = GameSystem::by_folder(&file.folder);
     let system = match SystemKind::from_file_name(&file.name) {
-        // Its folder says which of the systems it plays, until it's read.
-        Some(kind) => Some(folder.filter(|s| s.kind == kind).unwrap_or_else(|| kind.main_system())),
+        // Its folder says which of the systems it could be for, until
+        // it's read: a disc image's name doesn't.
+        Some(kind) => Some(folder.filter(|s| s.kind == kind || (s.kind.uses_discs() && kind.uses_discs())).unwrap_or_else(|| kind.main_system())),
         None if tessera_loader::disc::is_loose(&file.name) => Some(folder.filter(|s| {
             // Or a cartridge under a name that says nothing, in the folder
             // of a system that has those.
@@ -1420,6 +1421,11 @@ mod tests {
         // `.bin` anywhere else is nobody's.
         assert_eq!(system("psx", "Game (USA).bin", 700 << 20), Some(Some("psx")));
         assert_eq!(system("psx", "scph5501.bin", 0x8_0000), None);
+        assert_eq!(system("segacd", "bios_CD_U.bin", 0x2_0000), None);
+        // Nor does a disc image's name say whose disc it is.
+        assert_eq!(system("segacd", "Game (USA).chd", 1), Some(Some("segacd")));
+        assert_eq!(system("Sega - Mega-CD - Sega CD", "Game (USA).m3u", 1), Some(Some("segacd")));
+        assert_eq!(system("roms", "Game (USA).chd", 1), Some(Some("psx")));
         assert_eq!(system("gb", "Game (USA).bin", 0x8_0000), None);
     }
 
