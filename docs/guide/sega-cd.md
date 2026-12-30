@@ -75,9 +75,23 @@ In Settings › Systems › Sega CD / Mega-CD, for every game or for one.
 - **Region:** Auto goes by the disc. Another region's console needs that
   region's BIOS, and most games refuse to start on it.
 - **Controllers** and **Sound:** as on the [Genesis](genesis.md). *Mad Dog
-  McCree* wants the Menacer: line it up first with Calibrate, in the game's
-  Options.
+  McCree* has [steps of its own](#mad-dog-mccree).
 - **Memory cartridge:** in the slot unless you turn it off.
+
+### Mad Dog McCree
+
+It wants the Menacer, and its menus answer only to the D-pad and Start:
+nothing else chooses, the trigger included.
+
+1. Set **Controllers** to Menacer, and reset the game if it's running.
+2. Press Start for the menu, go down to **Options** and press Start.
+3. Go up to **Calibrate** and press Start.
+4. Aim at the middle of the target with a tap or the right stick, then press
+   the left button, which is the Genesis's A. A shot at the target now hits
+   it.
+5. Press Start to go back to the menu, and Start again to play.
+
+Until it's lined up, shots land to the right of where you aim.
 
 ## What's missing
 
