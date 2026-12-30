@@ -259,6 +259,11 @@ impl Cdc {
         }
         // Into the sound chip's memory a byte at a time; elsewhere in
         // words, and into memory an odd byte at the end is left.
+        // What the last stretch left set is cleared: a game that starts
+        // two in a row waits for this one's end, not the last one's
+        // (*Wild Woody*, which takes two sectors in one frame).
+        self.ended = false;
+        self.ready = false;
         self.left = match self.to {
             TO_SOUND => u32::from(self.count) + 1,
             TO_CONSOLE | TO_SUB => (u32::from(self.count) + 2) & !1,

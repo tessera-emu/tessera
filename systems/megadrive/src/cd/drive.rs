@@ -346,6 +346,11 @@ impl Drive {
         read.then_some(&*self.sector)
     }
 
+    /// The sector the last frame read.
+    pub fn sector(&self) -> &[u8; SECTOR_BYTES] {
+        &self.sector
+    }
+
     /// The sector under the head is read, and the head moves on. Whether
     /// it was one of data.
     fn play(&mut self, step: i32) -> bool {

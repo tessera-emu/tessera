@@ -210,6 +210,7 @@ impl Cd {
         self.target += self.part / self.rate;
         self.part %= self.rate;
         let sub = &mut self.sub;
+        sub.console_at_time(self.target);
         while sub.now < self.target {
             if !sub.running || sub.held || self.waiting {
                 // Only the gate array's count goes on.
@@ -404,7 +405,7 @@ impl Cd {
     }
 
     pub fn save_state(&self, w: &mut StateWriter) {
-        w.section(*b"MDCD", 4);
+        w.section(*b"MDCD", 5);
         self.cpu.save_state(w);
         self.sub.save_state(w);
         for word in [self.now, self.clock, self.next, self.part, self.target] {
@@ -417,7 +418,7 @@ impl Cd {
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let version = r.section(*b"MDCD")?;
-        if version != 4 {
+        if version != 5 {
             return Err(StateError::UnsupportedVersion { section: *b"MDCD", version });
         }
         self.cpu = m68k::Cpu::load_state(r)?;

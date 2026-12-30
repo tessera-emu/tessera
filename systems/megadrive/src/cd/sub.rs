@@ -24,6 +24,16 @@ pub const BACKUP: usize = 0x2000;
 const TICK: u64 = 384;
 /// Counts between two answers of the drive: 75 a second.
 const DRIVE_EVERY: u16 = 434;
+/// Counts from the drive's answer to the disc controller having the
+/// sector: about half a thousandth of a second. BlastEm's authors measured
+/// the two interrupts on a Mega-CD 2 and its source gives the answer 125,912
+/// of the drive's clocks into a sector and the decoding 134,152. With both
+/// at once the BIOS hands a sector over before it has dealt with what the
+/// drive said. *Radical Rex* needs the order: its own reader takes one
+/// sector of a long load, the game's way of trying again is broken, and it
+/// starts only because every one of those tries fails and the whole load
+/// is done again.
+const DECODED_AFTER: u16 = 16;
 /// Bytes the disc controller puts into memory in one count: a word in six
 /// of the processor's cycles. Not measured. *mcd-verificator* shows only
 /// that it is under 0.6 bytes a cycle, and fast enough for a sector in a
@@ -34,6 +44,10 @@ const MOVED: u32 = 128;
 /// made it ready for saves: empty, with 125 blocks free, counted four
 /// times over. A console comes this way, and games refuse to start on
 /// memory that isn't.
+/// The most writes that wait for the console at once: an instruction
+/// writes four bytes at most.
+const MOST_LATE: usize = 8;
+
 const READY_FOR_SAVES: [u8; 64] = *b"___________\0\0\0\0\x40\0\x7D\0\x7D\0\x7D\0\x7D\0\0\0\0\0\0\0\0SEGA_CD_ROM\0\x01\0\0\0RAM_CARTRIDGE___";
 
 /// Memory of `size` bytes as the BIOS leaves it ready for saves: the
@@ -116,6 +130,8 @@ pub struct Sub {
     /// The drive, and counts since it last answered.
     pub drive: Drive,
     drive_count: u16,
+    /// Whether the drive read a sector with its last answer.
+    read: bool,
     pub cdc: Cdc,
     /// The sound chip, which makes a sample at every count, and the
     /// graphics chip.
@@ -127,6 +143,15 @@ pub struct Sub {
     /// has. Nothing more it does counts, and it runs again from its start
     /// once the memory comes over.
     pub blocked: bool,
+    /// How far the console has got, on this side's clock. An instruction
+    /// is run whole, so its last write can come after that.
+    pub until: u64,
+    /// Writes to what the console reads that came after its time: when,
+    /// where and what. They land once the console gets there, so it
+    /// never sees one early. *MegaRace* asks for the halves to be swapped
+    /// in a loop that goes round once more if the answer is early by a
+    /// few cycles, and then waits for a second answer that never comes.
+    late: Vec<(u64, u8, u8)>,
 }
 
 /// Where a byte of one half of the shared memory lies in the whole.
@@ -184,11 +209,14 @@ impl Sub {
             lights: 0,
             drive: Drive::new(),
             drive_count: 0,
+            read: false,
             cdc: Cdc::new(),
             pcm: Pcm::new(),
             stamps: Stamps::default(),
             other: [0; 0x200],
             blocked: false,
+            until: u64::MAX,
+            late: Vec::new(),
         };
         sub.other[0x34] = 0x40;
         sub.backup[BACKUP - 64..].copy_from_slice(&READY_FOR_SAVES);
@@ -238,11 +266,12 @@ impl Sub {
         self.drive_count += 1;
         if self.drive_count >= DRIVE_EVERY {
             self.drive_count = 0;
-            let sector = self.drive.frame();
-            self.cdc.decode(sector);
+            self.read = self.drive.frame().is_some();
             if self.drive.listening {
                 self.raise(DRIVE);
             }
+        } else if self.drive_count == DECODED_AFTER {
+            self.cdc.decode(self.read.then(|| self.drive.sector()));
         }
         self.disc_interrupt();
     }
@@ -422,6 +451,35 @@ impl Sub {
     /// either half.
     fn write_register(&mut self, at: u32, value: u8, alone: bool) {
         let at = if alone && matches!(at, 0x02 | 0x0E | 0x30 | 0x4C) { at | 1 } else { at } as usize;
+        // What the console reads, written after its time, waits for it.
+        // A write lands in the middle of its four cycles, as the console's
+        // do: with the end, *mcd-verificator* counts 70 turns of a loop
+        // where a console gives 71 to 73.
+        let when = self.now.saturating_sub(2);
+        if when > self.until && matches!(at, 0x03 | 0x0F | 0x20..=0x2F) && self.late.len() < MOST_LATE {
+            self.late.push((when, at as u8, value));
+            return;
+        }
+        self.set_register(at, value, alone);
+    }
+
+    /// The console has got to `until`: the writes it was behind for land.
+    pub fn console_at_time(&mut self, until: u64) {
+        self.until = until;
+        if self.late.is_empty() {
+            return;
+        }
+        let late = std::mem::take(&mut self.late);
+        for (when, at, value) in late {
+            if when <= until {
+                self.set_register(at as usize, value, false);
+            } else {
+                self.late.push((when, at, value));
+            }
+        }
+    }
+
+    fn set_register(&mut self, at: usize, value: u8, alone: bool) {
         match at {
             0x00 => self.lights = value & 3,
             0x01 => {
@@ -556,6 +614,13 @@ impl Sub {
         self.stamps.save_state(w);
         self.drive.save_state(w);
         self.cdc.save_state(w);
+        w.bool(self.read);
+        w.u8(self.late.len() as u8);
+        for (when, at, value) in &self.late {
+            w.u64(*when);
+            w.u8(*at);
+            w.u8(*value);
+        }
     }
 
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -588,6 +653,14 @@ impl Sub {
         self.stamps.load_state(r)?;
         self.drive.load_state(r)?;
         self.cdc.load_state(r)?;
+        self.read = r.bool()?;
+        self.late.clear();
+        for _ in 0..r.u8()? {
+            let late = (r.u64()?, r.u8()?, r.u8()?);
+            if self.late.len() < MOST_LATE && matches!(late.1, 0x03 | 0x0F | 0x20..=0x2F) {
+                self.late.push(late);
+            }
+        }
         self.blocked = false;
         Ok(())
     }
