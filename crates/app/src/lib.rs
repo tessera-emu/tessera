@@ -3120,10 +3120,10 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 13] = [
         include_bytes!("../systems/consoles/megadrive.svg"),
         include_bytes!("../systems/controllers/megadrive.svg"),
     ),
-    // The Genesis's, until it has a picture of its own; the pad is the same.
     (
         "segacd",
-        include_bytes!("../systems/consoles/megadrive.svg"),
+        include_bytes!("../systems/consoles/segacd.svg"),
+        // It's played with the Genesis's.
         include_bytes!("../systems/controllers/megadrive.svg"),
     ),
     (

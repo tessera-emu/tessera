@@ -98,8 +98,9 @@ request or a few.
   Krikzz took *mcd-verificator* out of their MEGA-PRO repository on
   2026-05-10, but it's in its history, with its source and logs of what a
   real drive and console say to each other
-- [ ] `tools/fetch-segacd-test-roms.sh`, with each one's SHA-256
-- [ ] An icon of its own: it has the Genesis's for now
+- [x] `tools/fetch-segacd-test-roms.sh`, with its SHA-256 (2026-12-29). The
+  graphics chip's test has no build to download, only its source
+- [x] An icon of its own, from the front (2026-12-29)
 
 **Done when:** Sega CD games show in the library with their titles, and
 starting one says it can't be played yet. They do.
