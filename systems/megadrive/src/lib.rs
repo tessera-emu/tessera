@@ -23,7 +23,7 @@ pub mod ym2612;
 pub use console::{Controllers, Genesis, LoadError, Region};
 pub use segacd::SegaCd;
 pub use boards::{EEPROMS, Eeprom, Line, eeprom_of};
-pub use header::{Header, Ram, Regions, SMD_HEADER, is_cartridge, is_smd, plain};
+pub use header::{Header, Ram, Regions, SMD_HEADER, is_32x, is_cartridge, is_smd, plain};
 
 use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};
 
@@ -76,6 +76,10 @@ pub const INFO: SystemInfo = SystemInfo {
 
 /// The Sega CD: the same console, with a disc drive under or beside it.
 pub const SEGA_CD_INFO: SystemInfo = SystemInfo { id: "segacd", name: "Sega CD / Mega-CD", ..INFO };
+
+/// The 32X: the same console, with two more processors in the slot under
+/// the cartridge.
+pub const SEGA_32X_INFO: SystemInfo = SystemInfo { id: "sega32x", name: "32X", ..INFO };
 
 /// How long the boot ROM is.
 pub const BOOT_ROM_SIZE: usize = 0x800;

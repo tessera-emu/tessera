@@ -269,11 +269,19 @@ pub fn is_cartridge(file: &[u8]) -> bool {
         || rom.len() > 16 << 20
         || rom.starts_with(b"SEGADISC")
         || rom.starts_with(b"SEGABOOT")
-        || rom[0x100..].starts_with(b"SEGA 32X")
+        || is_32x(&rom)
     {
         return false;
     }
     has_name(&rom) || starts(&rom)
+}
+
+/// Whether a cartridge is a 32X game's: by the code Sega had every one
+/// carry, which says what it is, or by the header's first words. Some have
+/// only the one, and *Star Wars Arcade* only the other.
+pub fn is_32x(file: &[u8]) -> bool {
+    let rom = plain(file);
+    rom.get(0x3C0..).is_some_and(|r| r.starts_with(b"MARS CHECK MODE")) || rom.get(0x100..).is_some_and(|r| r.starts_with(b"SEGA 32X"))
 }
 
 #[cfg(test)]
@@ -400,7 +408,7 @@ mod tests {
         assert!(!is_cartridge(&disc));
         let mut other = rom.clone();
         other[0x100..0x108].copy_from_slice(b"SEGA 32X");
-        assert!(!is_cartridge(&other));
+        assert!(!is_cartridge(&other) && is_32x(&other) && !is_32x(&rom) && !is_32x(b"short"));
         assert!(!is_cartridge(b"short"));
         // With no name it's one by how it starts, which a disc's track,
         // whose first bytes are its sync mark, doesn't.

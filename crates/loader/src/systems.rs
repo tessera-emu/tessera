@@ -131,6 +131,17 @@ pub static SEGA_CD: GameSystem = GameSystem {
     folders: &["segacd", "megacd", "megacdjp", "segamegacd", "segamegacdsegacd", "segacdmegacd", "megacdsegacd"],
 };
 
+/// The Genesis's other expansion, in the cartridge slot: a console of its
+/// own here, as its games are.
+pub static SEGA_32X: GameSystem = GameSystem {
+    id: "sega32x",
+    name: "32X",
+    code: "32X",
+    maker: "Sega",
+    kind: SystemKind::Sega32x,
+    folders: &["sega32x", "sega32xjp", "sega32xna", "32x", "segamegadrive32x", "segagenesis32x", "segasuper32x"],
+};
+
 /// Sega's first console.
 pub static SG_1000: GameSystem = GameSystem {
     id: "sg-1000",
@@ -162,7 +173,7 @@ pub static GAME_GEAR: GameSystem = GameSystem {
 
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 13] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR];
+pub static SYSTEMS: [&GameSystem; 14] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {
