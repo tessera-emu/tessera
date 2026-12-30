@@ -1,8 +1,8 @@
 # 32X plan
 
-Started 2026-12-30. [Steps 0 to 2](#0-groundwork) are built, but for the cost
-on the Retroid; games run, with no picture or sound of the 32X's yet, and any
-of the [decisions](#decisions) can still change.
+Started 2026-12-30. [Steps 0 to 2](#0-groundwork) are built; games run,
+with no picture or sound of the 32X's yet, and any of the
+[decisions](#decisions) can still change.
 
 **Goal:** the 32X, accurate first, on the
 [Genesis core](../megadrive/README.md): two new processors that keep step
@@ -55,7 +55,7 @@ Capcom's CPS-3's too, so that part is written to be shared.
 | 4 | Where does the SH-2 go? | `crates/cpu`, with the parts on its chip beside it, since the Saturn has the same chip |
 | 5 | How do three processors keep step? | Each runs a short stretch, and catches the others up when it touches something they can see. Exact where it matters: *Brutal* and *Chaotix* are known to hang if the two SH-2s drift, and the boundary is where jgenesis and ares both found trouble |
 | 6 | The cache? | Emulated. Programs use half of it as memory, some rely on what it still holds, and without it the processors run at the wrong speed |
-| 7 | An interpreter or a recompiler? | An interpreter first, which the other would be checked against in any case. Measured on the handheld in step 2, before the rest is built on it. A recompiler gets a step of its own if the numbers ask for it |
+| 7 | An interpreter or a recompiler? | An interpreter first, which the other would be checked against in any case. Measured on the handheld in step 2: 9 to 10 ms a frame, which is full speed but twice the budget ([what it costs](#what-it-costs)). So the interpreter carries steps 3 to 5, and step 6 adds the recompiler |
 | 8 | Colors? | As the Genesis's at first. On a console the 32X's brightest is brighter than the Genesis's; that's a setting later, if at all |
 | 9 | A faster SH-2, for games that slow down? | Not in this plan |
 | 10 | Saves? | As the Genesis's: a cartridge's memory is the same chip, and only the Genesis side can write it |
@@ -120,7 +120,7 @@ tests of their own.
   one that touches a register first runs the other up to the same cycle.
   What they leave each other in memory can be a turn late
 - [x] What it costs on the desk (2026-12-30), [below](#what-it-costs)
-- [ ] What it costs on the Retroid, which settles decision 7
+- [x] What it costs on the Retroid, which settles decision 7 (2026-12-30)
 
 All 65 files run for 25 seconds with no boot ROM, and what they leave in the
 frame memory was looked at as pictures: each game draws a title, a menu or
@@ -140,22 +140,29 @@ the frame memory, and the cost is written here.
 
 #### What it costs
 
-Emulation of the whole console on an M-series Mac, one game at a time, with
-the 32X's picture not drawn yet. A Genesis game takes 0.7 ms.
+Emulation of the whole console, one game at a time, with the 32X's picture
+not drawn yet, for 25 to 40 seconds from the start. The Mac is an M-series.
+The Retroid has the Snapdragon 865, and ran a command-line build on its
+fastest core, without the speed profile the app is built with. A Genesis
+game takes 0.7 ms on the Mac and 1.5 to 1.8 ms on the Retroid.
 
-| Game | A frame | SH-2s waiting |
-|---|---|---|
-| Mortal Kombat II | 3.0 ms | 94% |
-| Knuckles' Chaotix | 3.3 ms | 25% |
-| Doom | 3.6 ms | 51% |
-| Virtua Fighter | 3.7 ms | 1% |
-| Virtua Racing Deluxe | 3.8 ms | 40% |
-| Darxide | 4.2 ms | 50% |
+| Game | Mac | Retroid | Slowest there | SH-2s waiting |
+|---|---|---|---|---|
+| Mortal Kombat II | 3.0 ms | 8.7 ms | 10.6 ms | 94% |
+| Knuckles' Chaotix | 3.3 ms | 8.9 ms | 11.5 ms | 25% |
+| Doom | 3.6 ms | 9.4 ms | 10.7 ms | 51% |
+| Virtua Fighter | 3.7 ms | 9.8 ms | 11.7 ms | 1% |
+| Virtua Racing Deluxe | 3.8 ms | 10.1 ms | 11.6 ms | 40% |
+| Darxide | 4.2 ms | 9.6 ms | 11.8 ms | 50% |
+
+A frame lasts 16.7 ms, so these would play at full speed there, with about
+5 ms left for the picture and sound of step 3. The budget is 5 ms in all,
+though, for slower handhelds and for the battery.
 
 "Waiting" is the part of the SH-2s' time asleep or going around a short
 loop that changes nothing. It's more than half for 45 of the 65 files, so
 step 6's skipping of those loops should help most games, but not all:
-*Virtua Fighter* has almost nothing to skip.
+*Virtua Fighter* has almost nothing to skip, and needs the recompiler.
 
 ### 3. Picture and sound
 
@@ -183,7 +190,7 @@ step 6's skipping of those loops should help most games, but not all:
 ### 6. Fast enough
 
 - [ ] Waiting loops skipped
-- [ ] A recompiler for the SH-2 in `crates/jit`, if step 2 or 5 asks for it
+- [ ] A recompiler for the SH-2 in `crates/jit`, which step 2 asks for
 
 **Done when:** the heaviest game stays at full speed on the Retroid.
 
