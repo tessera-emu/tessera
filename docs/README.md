@@ -27,6 +27,7 @@ checks the parts of it a script can, and CI runs it.
 | [SG-1000](guide/sg-1000.md) | SG-1000 games: what works, and their settings |
 | [Master System and Game Gear](guide/master-system.md) | The same for both: their controllers, FM sound and 3-D games |
 | [Sega CD and Mega-CD](guide/sega-cd.md) | The same for the Sega CD: its BIOS files, saves and discs |
+| [32X](guide/32x.md) | The same for the 32X: its settings and boot ROMs |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |

@@ -11,7 +11,7 @@ use crate::cheats::{self, Cheat};
 use crate::header::{Header, plain};
 use crate::io::{Device, Port};
 use crate::ym2612::Model;
-use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, MASTER_CLOCK, MASTER_CLOCK_PAL, BIOS_WITH_CD, PATCH_FILE, SEGA_32X_BIOS, SEGA_32X_INFO, SEGA_CD_BIOS_SIZE, SEGA_CD_INFO, SETTINGS};
+use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, MASTER_CLOCK, MASTER_CLOCK_PAL, BIOS_WITH_CD, PATCH_FILE, SEGA_32X_BIOS, SEGA_32X_INFO, SEGA_32X_SETTINGS, SEGA_CD_BIOS_SIZE, SEGA_CD_INFO, SETTINGS};
 
 /// Which console a game is played on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -599,7 +599,7 @@ impl System for Genesis {
     }
 
     fn settings(&self) -> &'static [SettingDef] {
-        SETTINGS
+        if self.bus.wires.memory.cart.has_32x() { SEGA_32X_SETTINGS } else { SETTINGS }
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -759,6 +759,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_32x_game_with_a_cheat_in_it_still_finds_its_sum() {
+        // Go on from memory; switch the 32X on; stop there.
+        let code = [0x41F9, 0x0000, 0x021C, 0x43F9, 0x00FF, 0x0000, 0x303C, 0x003F, 0x32D8, 0x51C8, 0xFFFC, 0x4EF9, 0x00FF, 0x0000, 0x33FC, 0x8003, 0x00A1, 0x5100, 0x60FE];
+        let mut rom = cartridge(&code);
+        rom[0x3C0..0x3D0].copy_from_slice(b"MARS CHECK MODE ");
+        rom[0x18E..0x190].copy_from_slice(&[0xBE, 0xEF]);
+        let mut c = Genesis::new(&rom, Region::Auto).unwrap();
+        c.set_cheats(&["000800:1234".into()]).unwrap();
+        run(&mut c, 15);
+        assert!(c.diagnostics().iter().any(|l| l.contains("4D5F, 4F4B, 535F, 4F4B, BEEF")), "{:?}", c.diagnostics());
+    }
+
+    #[test]
     fn a_32x_starts_both_its_processors_and_answers() {
         // Go on from memory, since the cartridge moves; switch the 32X on;
         // wait for M_OK, leave a message, and keep the answer.
@@ -781,6 +794,7 @@ pub(crate) mod tests {
         }
         let mut c = Genesis::new(&rom, Region::Auto).unwrap();
         assert_eq!(c.info().id, SEGA_32X_INFO.id);
+        assert!(c.settings().iter().all(|s| s.key != "boot_rom"));
         run(&mut c, 5);
         assert_eq!(c.bus.wires.memory.ram[0x100..0x102], [0, 0], "not started yet");
         let mut again = Genesis::new(&rom, Region::Auto).unwrap();

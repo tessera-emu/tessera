@@ -1,8 +1,9 @@
 # 32X plan
 
-Started 2026-12-30. [Steps 0 to 3](#0-groundwork) are built: games play,
-with picture and sound, but [the app's side](#4-in-the-app) isn't done and
-any of the [decisions](#decisions) can still change.
+Started 2026-12-30. [Steps 0 to 4](#0-groundwork) are built: games play
+in the app, at full speed on a fast device. [Playing further](#5-the-library)
+and [being faster](#6-fast-enough) are left, and any of the
+[decisions](#decisions) can still change.
 
 **Goal:** the 32X, accurate first, on the
 [Genesis core](../megadrive/README.md): two new processors that keep step
@@ -194,7 +195,31 @@ the moment it starts.
 
 ### 4. In the app
 
-- [ ] Saves, save states, rewind, cheats, settings, the guide page
+- [x] Saves (2026-12-30), and to and from PicoDrive, the one of RetroArch's
+  Genesis cores listed here that plays the 32X. Tried with our own exports,
+  not with a save PicoDrive wrote
+- [x] Save states, rewind, and recordings (2026-12-30): the `replay` example
+  plays all 65 files back exactly, and rewinds them. Twenty seconds of rewind
+  takes 1 to 91 MB
+- [x] Cheats (2026-12-30), as the Genesis's. Without the boot ROMs a code in
+  the cartridge doesn't trip the game's checksum; with them it does. Of the
+  611 codes in libretro's 32X files all are taken but the few with digits
+  left to fill in and the empty ones
+- [x] Settings (2026-12-30): the Genesis's, without its boot ROM
+- [x] [The guide page](../../guide/32x.md) (2026-12-30)
+
+Checked with games, in the app or by a script that presses buttons:
+
+| Feature | With |
+|---|---|
+| Colors, runs, both pictures, sound | Sega's check program, and step 3's pictures |
+| Saves over a restart | *Knuckles' Chaotix*, *36 Great Holes*, *Romance of the Three Kingdoms IV*, *World Series Baseball* |
+| Regions | European *Doom* at 50 Hz, *Chaotix* at 60 |
+| Six buttons | *Mortal Kombat II*, once its options say so |
+| Taps | *WWF Raw*: three and four players can be chosen only with one |
+| Cheats | *Mortal Kombat II*'s clock, *Space Harrier*'s lives, *Virtua Fighter* |
+| Save states, the pause menu, settings | *Doom*, in the app |
+
 
 **Done when:** each row of Features is checked.
 

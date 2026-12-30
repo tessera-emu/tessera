@@ -170,6 +170,17 @@ pub const SEGA_CD_SETTINGS: &[SettingDef] = &[
     },
 ];
 
+/// The 32X's: the console's, but for its boot ROM, whose place the 32X's
+/// own takes.
+pub const SEGA_32X_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("americas", "Genesis 32X (Americas)"), ("japan", "Super 32X (Japan)"), ("europe", "Mega Drive 32X (Europe)")]),
+        ..SETTINGS[0]
+    },
+    SETTINGS[1],
+    SETTINGS[2],
+];
+
 pub const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "region",

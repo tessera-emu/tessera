@@ -101,8 +101,8 @@ impl SystemKind {
             SystemKind::Megadrive => megadrive::Core::ALL.into_iter().map(Core::Megadrive).collect(),
             // Genesis Plus GX keeps a Sega CD's memory in files of its own.
             SystemKind::SegaCd => vec![Core::SegaCd(megadrive::Core::PicoDrive)],
-            // The plan's step 4.
-            SystemKind::Sega32x => Vec::new(),
+            // The Genesis's cores that play it: a cartridge's memory is the same.
+            SystemKind::Sega32x => vec![Core::Megadrive(megadrive::Core::PicoDrive)],
             // No game of its keeps anything.
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => [megadrive::Core::GenesisPlusGx, megadrive::Core::PicoDrive].map(Core::MasterSystem).to_vec(),

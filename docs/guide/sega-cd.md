@@ -102,5 +102,5 @@ once the game has started: click to pass its title.
 
 ## What's missing
 
-- The six games that need a 32X as well.
+- The six games that need a [32X](32x.md) as well.
 - Zipped discs, and `.cue` files whose music is `.mp3`, `.flac` or `.ogg`.

@@ -30,6 +30,7 @@ fast forward, shaders and a higher resolution where the system has one.
 | **NES, Famicom, Disk System** | Any processor Tessera runs on, 2 GB of memory, any graphics Tessera runs on | The same |
 | **Game Boy Advance** | A processor with a fast core: Cortex-A75 at 2 GHz or better on ARM, any Core i3 or Ryzen 3 on a PC. 2 GB of memory | Cortex-A77 or better (Snapdragon 855 or 865 and later), any Core i5 or Ryzen 5 of the last ten years, any Apple silicon. 4 GB of memory |
 | **Super Nintendo** | The Game Boy Advance's | The Game Boy Advance's |
+| **32X** | The Game Boy Advance's recommended processor, and 3 GB of memory | Any Core i5 or Ryzen 5 of the last ten years, any Apple silicon. A handheld faster than a Snapdragon 865 |
 | **PlayStation** | The Game Boy Advance's, and 3 GB of memory | The Game Boy Advance's recommended processor, and 4 GB of memory on Android or 8 GB on a computer. For 3D at 4 times the resolution or more: Adreno 650 or better on Android; on a computer any graphics card, or the graphics built into a processor of the last six years or so |
 
 A phone or tablet whose cores are all small ones (Cortex-A53 or A55, as
@@ -57,6 +58,7 @@ aims for 5 ms or less of emulation on that handheld
 | Game Boy Advance | *Metroid Fusion*, *Pokémon Emerald* | 2.6 to 4.2 ms | 14.7 to 24.6 ms |
 | Super Nintendo, no chip | *Super Metroid*, *Chrono Trigger*, *Donkey Kong Country* | 3.1 to 3.4 ms | 15.7 to 17.5 ms |
 | Super Nintendo, with a chip | *Super Mario Kart*, *Kirby Super Star* | 2.9 to 5.0 ms | 15.0 to 26.5 ms |
+| 32X, before its picture and sound were added | *Doom*, *Virtua Racing Deluxe*, *Knuckles' Chaotix* and three more | 8.7 to 10.1 ms | not measured |
 | PlayStation, software renderer | *Rayman*, *Crash Bandicoot* | 2.0 to 4.1 ms | 10.6 to 21.5 ms |
 
 On the slow cores *Pokémon Emerald*, *Crash Bandicoot*, *Kirby Super Star*

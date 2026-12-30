@@ -14,7 +14,7 @@ play well.
 | 5 | [Super Nintendo](super-nintendo.md) | ✅ Playable |
 | 6 | [Genesis / Mega Drive](genesis.md) | ✅ Playable |
 | 7 | [Master System, Game Gear](master-system.md) and [SG-1000](sg-1000.md) | ✅ Playable |
-| 8 | [Sega CD / Mega-CD](sega-cd.md), then the 32X | ✅ The Sega CD is playable, and new; needs its BIOS |
+| 8 | [Sega CD / Mega-CD](sega-cd.md) and the [32X](32x.md) | ✅ Playable, and new; the Sega CD needs its BIOS, and the 32X a faster device |
 | 9 | [Famicom Disk System](nes.md#famicom-disk-system) | ✅ Playable, with the NES; needs its BIOS |
 | 10 | TurboGrafx-16 / PC Engine, its CD add-on, and SuperGrafx |  |
 | 11 | Neo Geo and Neo Geo CD |  |

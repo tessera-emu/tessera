@@ -41,7 +41,7 @@ pub enum SystemKind {
     Megadrive,
     /// The Sega CD, on the Genesis's core with its drive.
     SegaCd,
-    /// The 32X: its games show in the library, and none plays yet.
+    /// The 32X, which the Genesis core plays.
     Sega32x,
     Sg1000,
     MasterSystem,
@@ -160,7 +160,7 @@ impl SystemKind {
             SystemKind::Snes => tessera_snes::SETTINGS,
             SystemKind::Megadrive => tessera_megadrive::SETTINGS,
             SystemKind::SegaCd => tessera_megadrive::SEGA_CD_SETTINGS,
-            SystemKind::Sega32x => tessera_megadrive::SETTINGS,
+            SystemKind::Sega32x => tessera_megadrive::SEGA_32X_SETTINGS,
             SystemKind::Sg1000 => tessera_sg1000::SETTINGS,
             SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,

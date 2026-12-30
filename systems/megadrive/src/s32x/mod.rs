@@ -605,10 +605,10 @@ impl S32x {
                 self.board.sdram[to & !1..(to & !1) + 2].copy_from_slice(&word((from as usize & 0x3F_FFFF) + i).to_be_bytes());
             }
         }
-        // The game's own check wants the sum of all past the header, unless
-        // the header has none to go by.
-        let end = long(0x1A4).wrapping_sub(0x200) as usize >> 1 & 0x3F_FFFF;
-        self.board.adapter.messages[4] = if word(0x18E) == 0 { 0 } else { (0..=end).fold(0, |sum, i| sum.wrapping_add(word(0x200 + i * 2))) };
+        // The sum of all past the header, which the game's own check compares
+        // with the header's. That one is given, so that a cheat in the ROM
+        // doesn't stop the game.
+        self.board.adapter.messages[4] = word(0x18E);
         for (which, cpu) in self.cpus.iter_mut().enumerate() {
             let mut side = Side { which, board: &mut self.board, rom, now: 0, waits: 0, other: None };
             // How its memory is wired, and the cache on.
