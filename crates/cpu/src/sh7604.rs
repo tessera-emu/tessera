@@ -54,6 +54,24 @@ const ENTRIES: usize = 64;
 /// A tag's lowest bit: the line holds something.
 const VALID: u32 = 1;
 
+/// Of the cache's lines with one number, the one used last. Another use of
+/// it changes nothing, so whoever finds it here needn't look further. It's
+/// laid out for `tessera-jit`'s blocks to do so.
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub struct Last {
+    /// Its address's bits 31-10, or [`NO_LINE`].
+    pub tag: u32,
+    /// Where in the cache's data it is.
+    pub at: u32,
+    /// A number given to it when its bytes were compared with a block's,
+    /// which it has until anything about it changes; 0 for none.
+    pub mark: u32,
+    pub unused: u32,
+}
+
+const NO_LINE: Last = Last { tag: u32::MAX, at: 0, mark: 0, unused: 0 };
+
 /// Four ways of 64 lines of 16 bytes.
 #[derive(Debug, Clone)]
 struct Cache {
@@ -64,6 +82,12 @@ struct Cache {
     used: [u8; ENTRIES],
     /// CCR, without the bit that empties the cache.
     control: u8,
+    /// By line; not part of a saved state.
+    last: Box<[Last; ENTRIES]>,
+    marks: u32,
+    /// The program wrote one tag in two ways, which only a full search
+    /// gets right.
+    double: bool,
 }
 
 const CACHE_ON: u8 = 1;
@@ -73,7 +97,7 @@ const TWO_WAYS: u8 = 8;
 
 impl Cache {
     fn new() -> Self {
-        Cache { data: Box::new([0; 4096]), tags: Box::new([0; 4 * ENTRIES]), used: [0; ENTRIES], control: 0 }
+        Cache { data: Box::new([0; 4096]), tags: Box::new([0; 4 * ENTRIES]), used: [0; ENTRIES], control: 0, last: Box::new([NO_LINE; ENTRIES]), marks: 0, double: false }
     }
 
     fn on(&self) -> bool {
@@ -86,6 +110,10 @@ impl Cache {
     #[inline]
     fn find(&mut self, addr: u32) -> Option<usize> {
         let line = (addr >> 4) as usize % ENTRIES;
+        let last = &self.last[line];
+        if last.tag == addr >> 10 {
+            return Some(last.at as usize);
+        }
         let tag = addr & 0x1FFF_FC00 | VALID;
         let way = (0..4).rev().find(|w| self.tags[w * ENTRIES + line] == tag)?;
         self.touch(way, line);
@@ -97,6 +125,14 @@ impl Cache {
         // 1, 3 after 2.
         let (keep, set) = [(0b000111, 0), (0b111001, 0b100000), (0b111110, 0b010100), (0b111111, 0b001011)][way];
         self.used[line] = self.used[line] & keep | set;
+        let at = way * ENTRIES + line;
+        self.last[line] = if self.double { NO_LINE } else { Last { tag: self.tags[at] >> 10, at: at as u32 * 16, ..NO_LINE } };
+    }
+
+    /// The bytes at this place in `data` are about to change.
+    #[inline]
+    fn unmark(&mut self, at: usize) {
+        self.last[at >> 4 & (ENTRIES - 1)].mark = 0;
     }
 
     /// Put a line in place of the one used longest ago, and say where.
@@ -128,12 +164,15 @@ impl Cache {
         if v & 0x10 != 0 {
             self.tags.fill(0);
             self.used.fill(0);
+            self.last.fill(NO_LINE);
+            self.double = false;
         }
     }
 
     /// Forget one line, in whichever way it is.
     fn purge(&mut self, addr: u32) {
         let line = (addr >> 4) as usize % ENTRIES;
+        self.last[line] = NO_LINE;
         for way in 0..4 {
             let tag = &mut self.tags[way * ENTRIES + line];
             if *tag & !VALID == addr & 0x1FFF_FC00 {
@@ -153,6 +192,14 @@ impl Cache {
         let line = (addr >> 4) as usize % ENTRIES;
         self.tags[(self.control >> 6) as usize * ENTRIES + line] = addr & 0x1FFF_FC00 | addr >> 2 & VALID;
         self.used[line] = (value >> 4 & 0x3F) as u8;
+        self.last[line] = NO_LINE;
+        self.double |= self.doubled(line);
+    }
+
+    /// Whether two ways say they hold the same line.
+    fn doubled(&self, line: usize) -> bool {
+        let tag = |way: usize| self.tags[way * ENTRIES + line];
+        (0..4).any(|a| (0..a).any(|b| tag(a) == tag(b) && tag(a) & VALID != 0))
     }
 
     fn get<const N: usize>(&self, at: usize) -> [u8; N] {
@@ -235,6 +282,9 @@ struct Chip {
     dma_last: usize,
     /// The DMA gave the processor a turn.
     dma_yielded: bool,
+    /// Something in here was written or asked for the time since
+    /// [`Sh7604::watch`].
+    changed: bool,
 }
 
 impl Chip {
@@ -270,6 +320,7 @@ impl Chip {
             dma_on: false,
             dma_last: 1,
             dma_yielded: false,
+            changed: false,
         }
     }
 
@@ -421,15 +472,18 @@ impl Chip {
         }
         // It holds the processor up until it's done.
         let now = self.clock + u64::from(self.stalled);
+        self.changed |= self.divider_free > now;
         self.stalled += self.divider_free.saturating_sub(now) as u32;
         Some(if at >= 0x118 { at - 8 } else { at })
     }
 
     fn read_reg<const N: usize>(&mut self, addr: u32) -> [u8; N] {
         let Some(at) = self.place(addr) else { return [0; N] };
-        if at < 0x100 {
+        // The timers', which change by themselves and not only when
+        // they're due.
+        if matches!(at, 0x10..0x20 | 0x80..0x88) || at + N > 0x10 && at < 0x10 {
+            self.changed = true;
             self.sync();
-            self.refresh();
         }
         std::array::from_fn(|i| match at + i {
             0x12 => {
@@ -446,6 +500,13 @@ impl Chip {
 
     fn write_reg(&mut self, addr: u32, bytes: &[u8]) {
         let Some(at) = self.place(addr) else { return };
+        // The break controller's do nothing here, and *After Burner* keeps
+        // numbers in them.
+        if (0x140..0x180).contains(&at) {
+            self.regs[at..at + bytes.len()].copy_from_slice(bytes);
+            return;
+        }
+        self.changed = true;
         self.sync();
         for (i, &v) in bytes.iter().enumerate() {
             self.write_reg8(at + i, v);
@@ -563,22 +624,24 @@ impl Chip {
         self.divider_free = self.clock + u64::from(self.stalled) + time;
     }
 
+    /// A channel is on and has been asked for a transfer.
+    fn dma_ready(&self, sys: &mut impl System, c: usize) -> bool {
+        let control = self.long(reg::CHCR + c * 16);
+        let asked = match self.regs[0x71 + c] {
+            _ if control & 0x200 != 0 => true,
+            1 => self.regs[reg::SSR] & RDRF != 0,
+            2 => self.regs[reg::SSR] & TDRE != 0,
+            _ => sys.dma_request(c),
+        };
+        control & 3 == 1 && asked
+    }
+
     /// Make one of the DMA's transfers if it's time for one, and return
     /// the cycles it took. `Err` for an address that doesn't fit its unit.
     fn transfer<S: System>(&mut self, sys: &mut S) -> Option<Result<u32, ()>> {
-        let ready = |chip: &Self, sys: &mut S, c: usize| {
-            let control = chip.long(reg::CHCR + c * 16);
-            let asked = match chip.regs[0x71 + c] {
-                _ if control & 0x200 != 0 => true,
-                1 => chip.regs[reg::SSR] & RDRF != 0,
-                2 => chip.regs[reg::SSR] & TDRE != 0,
-                _ => sys.dma_request(c),
-            };
-            control & 3 == 1 && asked
-        };
         // Channel 0 goes first, or whichever didn't last.
         let first = if self.regs[reg::DMAOR] & 8 != 0 { self.dma_last ^ 1 } else { 0 };
-        let c = [first, first ^ 1].into_iter().find(|&c| ready(self, sys, c))?;
+        let c = [first, first ^ 1].into_iter().find(|&c| self.dma_ready(sys, c))?;
         let base = c * 16;
         let control = self.long(reg::CHCR + base);
         // Without a burst the processor has every other turn.
@@ -687,6 +750,7 @@ impl<S: System> Inside<'_, S> {
             // Reads do it too: *FIFA Soccer 96* counts on that, says
             // jgenesis.
             2 => {
+                self.chip.changed = true;
                 self.chip.cache.purge(addr);
                 0
             }
@@ -760,6 +824,7 @@ impl<S: System> Bus for Inside<'_, S> {
     #[inline]
     fn write32(&mut self, addr: u32, value: u32) {
         if addr >> 29 == 3 {
+            self.chip.changed = true;
             self.chip.cache.write_tag(addr, value);
         } else if !self.write_inside(addr, &value.to_be_bytes()) {
             self.sys.write32(addr & OUTSIDE, value);
@@ -787,14 +852,20 @@ impl<S> Inside<'_, S> {
                     && let Some(at) = self.chip.cache.find(addr)
                 {
                     let at = at + (addr & 15) as usize;
+                    self.chip.cache.unmark(at);
                     self.chip.cache.data[at..at + bytes.len()].copy_from_slice(bytes);
                 }
                 return false;
             }
             1 => return false,
-            2 => self.chip.cache.purge(addr),
+            2 => {
+                self.chip.changed = true;
+                self.chip.cache.purge(addr);
+            }
             6 => {
+                self.chip.changed = true;
                 let at = addr as usize & 0xFFF;
+                self.chip.cache.unmark(at);
                 self.chip.cache.data[at..at + bytes.len()].copy_from_slice(bytes);
             }
             7 => self.chip.write_reg(addr, bytes),
@@ -832,6 +903,13 @@ impl Sh7604 {
     pub fn step(&mut self, sys: &mut impl System) -> u32 {
         let cycles = self.act(sys) + sys.waits() + std::mem::take(&mut self.chip.stalled);
         self.chip.clock += u64::from(cycles);
+        self.look(sys);
+        cycles
+    }
+
+    /// Move the timers on if it's time to.
+    #[inline(always)]
+    fn look(&mut self, sys: &mut impl System) {
         if self.chip.clock >= self.chip.due {
             self.chip.sync();
             self.chip.refresh();
@@ -839,7 +917,6 @@ impl Sh7604 {
                 sys.serial_out(byte);
             }
         }
-        cycles
     }
 
     #[inline(always)]
@@ -882,10 +959,117 @@ impl Sh7604 {
         self.chip.refresh();
     }
 
+    // ----- for whoever skips a loop that only waits ---------------------------
+
+    /// Take note of what changes in here from now on.
+    pub fn watch(&mut self) {
+        self.chip.changed = false;
+    }
+
+    /// Something did, apart from the cache's lines, or depends on when it's
+    /// read.
+    pub fn changed(&self) -> bool {
+        self.chip.changed
+    }
+
+    /// Which way of each of the cache's lines was used later.
+    pub fn lines_used(&self) -> &[u8] {
+        &self.chip.cache.used
+    }
+
+    /// The two instructions fetched last, and where from.
+    pub fn fetched(&self) -> (u32, u32) {
+        self.chip.fetched
+    }
+
+    /// The cycles to go until something may happen in here, if the
+    /// processor only waits: none if there is an interrupt to take or a
+    /// transfer to make.
+    pub fn rest(&self, sys: &mut impl System) -> u64 {
+        let asked = u32::from(sys.interrupt().max(self.chip.request.0));
+        if asked > self.cpu.sr >> 4 & 15 || self.chip.dma_on && (0..2).any(|c| self.chip.dma_ready(sys, c)) {
+            return 0;
+        }
+        self.chip.due - self.chip.clock
+    }
+
+    /// So many cycles on, fewer than [`Sh7604::rest`], the processor is
+    /// like this.
+    pub fn pass(&mut self, cpu: &Cpu, fetched: (u32, u32), cycles: u64) {
+        self.cpu.clone_from(cpu);
+        self.chip.fetched = fetched;
+        self.chip.clock += cycles;
+    }
+
+    // ----- for the recompiler (`tessera_jit::sh2`) ----------------------------
+
+    /// Whether the next instruction is an ordinary one through the cache.
+    pub fn plain(&self) -> bool {
+        let c = &self.cpu;
+        self.chip.cache.on() && !self.chip.cache.double && c.pc >> 29 == 0 && c.pc & 1 == 0 && !(c.delay || c.asleep) && c.fault == 0
+    }
+
+    /// The cache's data and [`Last`] lines, which stay where they are.
+    pub fn cache(&mut self) -> (*mut u8, *mut Last) {
+        (self.chip.cache.data.as_mut_ptr(), self.chip.cache.last.as_mut_ptr())
+    }
+
+    /// The long the cache has at `addr`, without using it.
+    pub fn peek(&self, addr: u32) -> Option<u32> {
+        let cache = &self.chip.cache;
+        let line = (addr >> 4) as usize % ENTRIES;
+        let way = (0..4).rev().find(|w| cache.tags[w * ENTRIES + line] == addr & 0x1FFF_FC00 | VALID)?;
+        Some(u32::from_be_bytes(cache.get((way * ENTRIES + line) * 16 + (addr & 12) as usize)))
+    }
+
+    /// Use the line at `addr` as a fetch does, if the cache has it: its
+    /// bytes and its mark.
+    pub fn use_line(&mut self, addr: u32) -> Option<(u128, u32)> {
+        let cache = &mut self.chip.cache;
+        let at = cache.find(addr)?;
+        let last = &mut cache.last[(addr >> 4) as usize % ENTRIES];
+        if last.mark == 0 {
+            cache.marks = (cache.marks + 1) % (u32::MAX - 1);
+            last.mark = cache.marks + 1;
+        }
+        Some((u128::from_be_bytes(cache.data[at..at + 16].try_into().unwrap()), last.mark))
+    }
+
+    /// So many cycles on, with these two instructions fetched last, and
+    /// then what [`Sh7604::step`] does after one.
+    pub fn ran(&mut self, sys: &mut impl System, fetched: (u32, u32), cycles: u64) {
+        self.chip.fetched = fetched;
+        self.chip.clock += cycles;
+        self.look(sys);
+    }
+
+    /// Read `size` bytes of memory as an instruction does.
+    pub fn load(&mut self, sys: &mut impl System, addr: u32, size: usize) -> u32 {
+        let mut inside = Inside { chip: &mut self.chip, sys };
+        match size {
+            1 => inside.read8(addr).into(),
+            2 => inside.read16(addr).into(),
+            _ => inside.read32(addr),
+        }
+    }
+
+    /// Write them.
+    pub fn store(&mut self, sys: &mut impl System, addr: u32, size: usize, value: u32) {
+        let mut inside = Inside { chip: &mut self.chip, sys };
+        match size {
+            1 => inside.write8(addr, value as u8),
+            2 => inside.write16(addr, value as u16),
+            _ => inside.write32(addr, value),
+        }
+    }
+
     pub fn save_state(&self, w: &mut StateWriter) {
         w.section(*b"SH76", 1);
         self.cpu.save_state(w);
-        let c = &self.chip;
+        // The timers are moved on only when they're looked at, which must
+        // not show.
+        let mut c = self.chip.clone();
+        c.sync();
         w.bytes(&c.cache.data[..]);
         for &tag in c.cache.tags.iter() {
             w.u32(tag);
@@ -922,6 +1106,8 @@ impl Sh7604 {
         }
         r.bytes_into(&mut c.cache.used)?;
         c.cache.control = r.u8()?;
+        c.cache.last.fill(NO_LINE);
+        c.cache.double = (0..ENTRIES).any(|line| c.cache.doubled(line));
         c.fetched = (r.u32()?, r.u32()?);
         r.bytes_into(&mut c.regs[..])?;
         for v in [&mut c.clock, &mut c.synced, &mut c.divider_free, &mut c.frc_rest, &mut c.wdt_rest] {

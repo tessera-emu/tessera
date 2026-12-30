@@ -31,10 +31,10 @@ use tessera_loader::{SystemKind, load};
 /// one sound chip, 2026-12-29). The Master System measured 2.1 with its FM
 /// chip and the Game Gear 1.5 (the same, 2026-12-29). The Sega CD measured
 /// 3.1 beside a Genesis at 2.1 (both processors spinning, debug build, a
-/// Windows desktop, 2026-12-29). The 32X measured 13 (all three processors
+/// Windows desktop, 2026-12-29). The 32X measured 8.2 (all three processors
 /// spinning and both pictures drawn, debug build, an M-series Mac,
 /// 2026-12-30).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::SegaCd, 7.0), (SystemKind::Sega32x, 27.0), (SystemKind::Sg1000, 1.8), (SystemKind::MasterSystem, 4.2), (SystemKind::GameGear, 3.0)];
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::SegaCd, 7.0), (SystemKind::Sega32x, 17.0), (SystemKind::Sg1000, 1.8), (SystemKind::MasterSystem, 4.2), (SystemKind::GameGear, 3.0)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.

@@ -287,6 +287,14 @@ impl Video {
         }
     }
 
+    /// Whether the last register reads the same from one master clock to
+    /// another, if nothing is written.
+    pub fn steady(&self, from: u64, to: u64) -> bool {
+        let line = from + LINE - self.line_at;
+        let from_line = from - line % LINE;
+        from >= self.fill_done && ![START, END, END + REFRESH, LINE].iter().any(|&at| (from + 1..=to).contains(&(from_line + at)))
+    }
+
     pub fn write(&mut self, reg: u32, value: u16, now: u64) {
         match reg & 0xE {
             0x0 => self.mode = value & 0xC3,

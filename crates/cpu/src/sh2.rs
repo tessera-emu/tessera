@@ -65,12 +65,12 @@ pub struct Cpu {
     /// SLEEP ran: nothing happens until an interrupt.
     pub asleep: bool,
     /// The next instruction is in a delayed branch's slot.
-    delay: bool,
+    pub delay: bool,
     /// No interrupt is taken before the next instruction.
-    hold: bool,
+    pub hold: bool,
     /// The address error to take before the next instruction, by its
     /// vector; 0 for none.
-    fault: u8,
+    pub fault: u8,
 }
 
 /// The low byte of an instruction, with its sign.

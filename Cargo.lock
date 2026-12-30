@@ -5670,6 +5670,7 @@ version = "0.1.0"
 dependencies = [
  "dynasmrt",
  "libc",
+ "tessera-core",
  "tessera-cpu",
  "windows-sys 0.61.2",
 ]
@@ -5714,6 +5715,7 @@ dependencies = [
  "tessera-chips",
  "tessera-core",
  "tessera-cpu",
+ "tessera-jit",
 ]
 
 [[package]]

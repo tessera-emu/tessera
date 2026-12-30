@@ -122,6 +122,23 @@ pub enum Op {
     Load { size: u8, signed: bool, dst: Slot, ptr: u32, index: Slot, mask: u32 },
     /// `memory[index & mask] = value`, the low `size` bytes.
     Store { size: u8, ptr: u32, index: Slot, mask: u32, value: Src },
+    /// `dst = src` with its low `size` bytes (2 or 4) in the other order,
+    /// extended by sign if `signed`: guest memory may be big-endian.
+    Swap { size: u8, signed: bool, dst: Slot, src: Slot },
+    /// `dst` = the low half of `a * b`, and `high` the high one.
+    Mul { signed: bool, dst: Slot, high: Option<Slot>, a: Src, b: Src },
+    /// Jump to `to` when `(a & mask) == value` (`eq`) or isn't.
+    BranchMasked { a: Slot, mask: u32, value: u32, eq: bool, to: Label },
+    /// `dst` = where in the SH-2's cache the byte at `addr` is, if it's in
+    /// the line used last of those with its number (`tessera_cpu::sh7604::
+    /// Last`, 64 of them at the host pointer at `ptr` in the context);
+    /// jump to `miss` if not.
+    Lookup { ptr: u32, addr: Slot, dst: Slot, miss: Label },
+    /// Take the mark off the line with the number `addr` has.
+    Unmark { ptr: u32, addr: Slot },
+    /// Jump to `to` unless the word at `offset` from the host pointer at
+    /// `ptr` in the context is the one at the host address `cell`.
+    Same { ptr: u32, offset: u32, cell: usize, to: Label },
     /// Take `n` cycles from the countdown; at 0 or below, jump to `to`.
     Countdown { n: u32, to: Label },
     /// Call `f(context, arg)`, then jump to `to` when its result is 0
@@ -176,6 +193,11 @@ pub fn cached(block: &Block, max: usize) -> Vec<Slot> {
                 bytes.push(dst.0);
             }
             Op::Mov { src, .. } => read(src),
+            Op::Mul { a, b, .. } => {
+                read(a);
+                read(b);
+            }
+            Op::Swap { src: s, .. } | Op::BranchMasked { a: s, .. } | Op::Lookup { addr: s, .. } | Op::Unmark { addr: s, .. } => read(Src::Slot(s)),
             Op::Load { index, .. } => read(Src::Slot(index)),
             Op::Store { index, value, .. } => {
                 read(Src::Slot(index));
@@ -185,7 +207,7 @@ pub fn cached(block: &Block, max: usize) -> Vec<Slot> {
             Op::BranchByte { byte, .. } => bytes.push(byte.0),
             Op::Chain { byte, .. } => bytes.push(byte.0),
             Op::Countdown { .. } => read(Src::Slot(COUNTDOWN)),
-            Op::Jump(_) | Op::Label(_) | Op::Call { .. } | Op::Test { .. } | Op::Return => {}
+            Op::Jump(_) | Op::Label(_) | Op::Call { .. } | Op::Test { .. } | Op::Same { .. } | Op::Return => {}
         }
     }
     reads.retain(|&(s, n)| {

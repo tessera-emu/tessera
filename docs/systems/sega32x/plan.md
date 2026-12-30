@@ -1,8 +1,8 @@
 # 32X plan
 
-Started 2026-12-30. [Steps 0 to 5](#0-groundwork) are built, but for
+Started 2026-12-30. [Steps 0 to 6](#0-groundwork) are built, but for
 *testpico*: games play in the app, at full speed on a fast device.
-[Being faster](#6-fast-enough) is next, and any of the
+[The Sega CD beside it](#7-with-the-sega-cd) is next, and any of the
 [decisions](#decisions) can still change.
 
 **Goal:** the 32X, accurate first, on the
@@ -21,7 +21,7 @@ Capcom's CPS-3's too, so that part is written to be shared.
 | The Genesis | `systems/megadrive`: every 32X game runs on it, and uses its video, sound and controllers |
 | Something else in the cartridge's place | `Cart`, which already runs *Virtua Racing*'s processor and the Sega CD beside a game, at no cost to a plain cartridge |
 | Two processors in step | The Sega CD's way: catch up when one touches what the other can see |
-| A recompiler to grow from | `crates/jit`, with its own middle language and ARM64 and x86-64 behind it. It has the PlayStation's processor only |
+| A recompiler to grow from | `crates/jit`, with its own middle language and ARM64 and x86-64 behind it. It had the PlayStation's processor only |
 | Games to try | [65 files](#the-library) on the test card |
 | An icon | Made with the Sega CD's |
 
@@ -56,7 +56,7 @@ Capcom's CPS-3's too, so that part is written to be shared.
 | 4 | Where does the SH-2 go? | `crates/cpu`, with the parts on its chip beside it, since the Saturn has the same chip |
 | 5 | How do three processors keep step? | Each runs a short stretch, and catches the others up when it touches something they can see. Exact where it matters: *Brutal* and *Chaotix* are known to hang if the two SH-2s drift, and the boundary is where jgenesis and ares both found trouble |
 | 6 | The cache? | Emulated. Programs use half of it as memory, some rely on what it still holds, and without it the processors run at the wrong speed |
-| 7 | An interpreter or a recompiler? | An interpreter first, which the other would be checked against in any case. Measured on the handheld in step 2: 9 to 10 ms a frame, which is full speed but twice the budget ([what it costs](#what-it-costs)). So the interpreter carries steps 3 to 5, and step 6 adds the recompiler |
+| 7 | An interpreter or a recompiler? | An interpreter first, which the other would be checked against in any case. Measured on the handheld in step 2: 9 to 10 ms a frame, which is full speed but twice the budget ([what it costs](#what-it-costs)). So the interpreter carries steps 3 to 5, and step 6 added the recompiler |
 | 8 | Colors? | As the Genesis's at first. On a console the 32X's brightest is brighter than the Genesis's; that's a setting later, if at all |
 | 9 | A faster SH-2, for games that slow down? | Not in this plan |
 | 10 | Saves? | As the Genesis's: a cartridge's memory is the same chip, and only the Genesis side can write it |
@@ -265,8 +265,40 @@ What looked wrong and isn't Tessera's:
 
 ### 6. Fast enough
 
-- [ ] Waiting loops skipped
-- [ ] A recompiler for the SH-2 in `crates/jit`, which step 2 asks for
+- [x] Waiting loops skipped (2026-12-30, `s32x/wait.rs`): one turn of a
+  loop that only reads is written down, and where the SH-2 is at any later
+  cycle is worked out from it, for as long as what it reads stays the same.
+  Loops that only count down are skipped the same way
+- [x] A recompiler for the SH-2 in `crates/jit` (2026-12-30, `sh2.rs`), to
+  the cycle: it runs up to the same instruction as the interpreter, looks at
+  the cache wherever the processor would, and leaves the hard instructions
+  to the interpreter. A place is compiled once it has come up a hundred
+  times, and never many at once, so that a new scene doesn't stutter
+
+Neither changes anything a game can see. All 65 files give the same picture,
+sound and saved state as before after 1,200 frames, untouched and with
+buttons pressed, and random programs run the same on the recompiler and the
+interpreter (`crates/jit/tests/sh2_lockstep.rs`).
+
+The Retroid, measured as in [step 2](#what-it-costs) but with the picture and
+sound, for 700 frames with buttons pressed:
+
+| Game | Before | Now | Slowest frame before | Now |
+|---|---|---|---|---|
+| After Burner Complete | 11.9 ms | 9.1 ms | 13.2 ms | 12.1 ms |
+| Darxide | 10.1 ms | 9.0 ms | 12.0 ms | 12.2 ms |
+| Star Wars Arcade | 10.3 ms | 7.3 ms | 11.6 ms | 12.9 ms |
+| Knuckles' Chaotix | 9.3 ms | 6.0 ms | 11.2 ms | 9.5 ms |
+| Virtua Fighter | 10.1 ms | 5.6 ms | 12.1 ms | 7.7 ms |
+| Doom | 9.6 ms | 5.0 ms | 11.0 ms | 7.4 ms |
+| Metal Head | 10.2 ms | 4.9 ms | 14.1 ms | 14.6 ms |
+| Virtua Racing Deluxe | 10.2 ms | 4.8 ms | 12.0 ms | 13.2 ms |
+
+So every one of these stays under a frame's 16.7 ms. The slowest frames are
+where a game comes to something new, which the interpreter runs until it's
+compiled. Three of them meet the budget of 5 ms: *After Burner*
+and *Darxide* keep the two SH-2s busy with registers and the frame memory,
+which blocks leave to the machine.
 
 **Done when:** the heaviest game stays at full speed on the Retroid.
 

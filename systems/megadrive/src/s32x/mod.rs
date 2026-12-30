@@ -16,13 +16,16 @@
 mod adapter;
 mod pwm;
 mod video;
+mod wait;
 
 use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 use tessera_cpu::sh7604::{Sh7604, System};
+use tessera_jit::sh2::{JitBus, Ran};
 
 use adapter::Adapter;
 use pwm::Pwm;
 use video::{LINE, Video};
+use wait::Wait;
 
 /// How many cycles one SH-2 may be ahead of the other.
 const TURN: u64 = 64;
@@ -61,6 +64,9 @@ struct Board {
     /// Each that reached for the cartridge while it wasn't there, and
     /// waits for it.
     stalled: [bool; 2],
+    /// The cycle of the instruction that last wrote a register, or took a
+    /// word from the queue, while that is asked for.
+    touched: Option<u64>,
 }
 
 /// One SH-2's view of the board, while it runs.
@@ -71,8 +77,9 @@ struct Side<'a> {
     /// Its cycle as the instruction began, and what that has waited since.
     now: u64,
     waits: u32,
+    wait: &'a mut Wait,
     /// The other, unless this one is only being caught up.
-    other: Option<(&'a mut Sh7604, &'a mut u64)>,
+    other: Option<(&'a mut Sh7604, &'a mut u64, &'a mut Wait)>,
 }
 
 impl Side<'_> {
@@ -82,33 +89,134 @@ impl Side<'_> {
 
     /// Run the other up to here, before touching what it can see.
     fn meet(&mut self) {
-        let Some((cpu, time)) = self.other.take() else { return };
-        let until = self.cycle();
+        self.run_other(self.cycle(), false);
+    }
+
+    /// Run the other until a cycle, or only until it has touched something
+    /// this one can see: the cycle of the instruction that did.
+    fn run_other(&mut self, until: u64, heed: bool) -> Option<u64> {
+        let (cpu, time, wait) = self.other.take()?;
+        self.board.touched = None;
         if *time < until {
-            let mut side = Side { which: self.which ^ 1, board: self.board, rom: self.rom, now: 0, waits: 0, other: None };
-            side.run(cpu, time, until);
+            let mut side = Side { which: self.which ^ 1, board: self.board, rom: self.rom, now: 0, waits: 0, wait: &mut *wait, other: None };
+            side.run(cpu, time, until, heed);
         }
-        self.other = Some((cpu, time));
+        self.other = Some((cpu, time, wait));
+        self.board.touched
     }
 
     /// Run this SH-2 until a cycle.
     #[inline]
-    fn run(&mut self, cpu: &mut Sh7604, time: &mut u64, until: u64) {
+    fn run(&mut self, cpu: &mut Sh7604, time: &mut u64, until: u64, heed: bool) {
         if let Some(byte) = self.board.serial[self.which].take() {
             cpu.serial_in(byte);
+            self.wait.stop();
         }
+        let mut cold = false;
         while *time < until {
             if self.board.stalled[self.which] {
                 *time = until;
                 return;
             }
+            if self.wait.waiting() && self.skip(cpu, time, until) {
+                return;
+            }
+            if !cold
+                && self.wait.off()
+                && let Some(mut jit) = self.wait.jit.take()
+            {
+                let ran = jit.run(cpu, self, time, until);
+                self.wait.jit = Some(jit);
+                if ran == Ran::Some {
+                    if heed && self.board.touched.is_some() {
+                        return;
+                    }
+                    continue;
+                }
+                cold = ran == Ran::Cold;
+            }
+            let from = cpu.cpu.pc;
             self.now = *time;
             *time += u64::from(cpu.step(self));
+            cold &= cpu.cpu.pc == from.wrapping_add(2);
+            if !self.wait.off() {
+                self.wait.stepped(cpu, *time);
+            } else if from.wrapping_sub(cpu.cpu.pc) < wait::NEAR {
+                self.wait.back(cpu, *time);
+            }
+            if heed && self.board.touched.is_some() {
+                return;
+            }
         }
+    }
+
+    /// This SH-2 waits: put it where it is at a cycle, if it still waits
+    /// then. If not, it's where it reads something new, or where it was.
+    #[inline(never)]
+    fn skip(&mut self, cpu: &mut Sh7604, time: &mut u64, until: u64) -> bool {
+        let over = self.wait.nearly_over(*time);
+        if over <= *time {
+            self.wait.stop();
+            return false;
+        }
+        let (step, end) = self.wait.first_from(*time, until.min(over));
+        if self.board.adapter.rom_to_vram || end - *time >= cpu.rest(self) || !self.same(*time, end) {
+            self.wait.stop();
+            return false;
+        }
+        if self.wait.registers
+            && self.other.is_some()
+            && let Some(last) = self.wait.last_read(*time, end)
+            && let Some(touched) = self.run_other(last, true)
+        {
+            let (step, at) = self.wait.before_read(*time, touched);
+            if at > *time {
+                self.wait.go(cpu, step, at - *time);
+                *time = at;
+            }
+            self.wait.stop();
+            return false;
+        }
+        self.wait.go(cpu, step, end - *time);
+        *time = end;
+        if end < until {
+            self.wait.stop();
+        }
+        end >= until
+    }
+
+    /// Whether all that the loop reads is as it was, and stays so between
+    /// two cycles if the other SH-2 leaves it alone.
+    fn same(&mut self, from: u64, to: u64) -> bool {
+        self.now = from;
+        let reads = std::mem::take(&mut self.wait.reads);
+        let same = reads.iter().all(|r| {
+            let now = match quarter(r.addr) {
+                0 if r.addr & 0xFFFE == 0x410A && !self.board.video.steady(from * 7 / 3, to * 7 / 3) => return false,
+                0 => u32::from(self.register(r.addr)),
+                2 if !self.board.adapter.sh2_draws => 0xFFFF,
+                2 => u32::from(self.board.video.read_frame(r.addr)),
+                3 => match (in_sdram(r.addr), r.size) {
+                    (None, _) => 0,
+                    (Some(at), 1) => u32::from(self.board.sdram[at]),
+                    (Some(at), 2) => u32::from(u16::from_be_bytes([self.board.sdram[at], self.board.sdram[at + 1]])),
+                    (Some(at), _) => u32::from_be_bytes(self.board.sdram[at..at + 4].try_into().unwrap()),
+                },
+                _ => r.value,
+            };
+            now == r.value
+        });
+        self.waits = 0;
+        self.wait.reads = reads;
+        same
     }
 
     fn register(&mut self, addr: u32) -> u16 {
         let now = self.cycle() * 7 / 3;
+        if addr & 0xFFFE == 0x4012 {
+            self.board.touched = Some(self.now);
+            self.wait.spoil();
+        }
         let b = &mut *self.board;
         match addr & 0xFFFE {
             0x4000 => b.adapter.read_sh2(0, self.which) | u16::from(b.video.in_blank) << 7,
@@ -136,6 +244,7 @@ impl Side<'_> {
 
     fn set_register(&mut self, addr: u32, value: u16) {
         let cycle = self.cycle();
+        self.board.touched = Some(self.now);
         let b = &mut *self.board;
         match addr & 0xFFFE {
             0x4000 => {
@@ -194,8 +303,10 @@ impl System for Side<'_> {
                 self.rom[self.rom_at(addr)]
             }
             3 => {
+                let v = in_sdram(addr).map_or(0, |at| self.board.sdram[at]);
+                self.wait.note(addr, 1, v.into(), self.cycle());
                 self.waits += 9;
-                in_sdram(addr).map_or(0, |at| self.board.sdram[at])
+                v
             }
             _ => self.read16(addr & !1).to_be_bytes()[addr as usize & 1],
         }
@@ -205,7 +316,10 @@ impl System for Side<'_> {
         match quarter(addr) {
             0 => {
                 self.meet();
-                self.register(addr)
+                let at = self.cycle();
+                let v = self.register(addr);
+                self.wait.note(addr, 2, v.into(), at);
+                v
             }
             1 => {
                 self.waits += 7;
@@ -213,12 +327,16 @@ impl System for Side<'_> {
                 u16::from_be_bytes([self.rom[at], self.rom[at + 1]])
             }
             2 => {
+                let v = if self.board.adapter.sh2_draws { self.board.video.read_frame(addr) } else { 0xFFFF };
+                self.wait.note(addr, 2, v.into(), self.cycle());
                 self.waits += 4;
-                if self.board.adapter.sh2_draws { self.board.video.read_frame(addr) } else { 0xFFFF }
+                v
             }
             _ => {
+                let v = in_sdram(addr).map_or(0, |at| u16::from_be_bytes([self.board.sdram[at], self.board.sdram[at + 1]]));
+                self.wait.note(addr, 2, v.into(), self.cycle());
                 self.waits += 9;
-                in_sdram(addr).map_or(0, |at| u16::from_be_bytes([self.board.sdram[at], self.board.sdram[at + 1]]))
+                v
             }
         }
     }
@@ -226,8 +344,10 @@ impl System for Side<'_> {
     fn read32(&mut self, addr: u32) -> u32 {
         if quarter(addr) == 3 {
             // The whole of a line comes at once, wanted or not.
+            let v = in_sdram(addr).map_or(0, |at| u32::from_be_bytes(self.board.sdram[at..at + 4].try_into().unwrap()));
+            self.wait.note(addr, 4, v, self.cycle());
             self.waits += 9;
-            return in_sdram(addr).map_or(0, |at| u32::from_be_bytes(self.board.sdram[at..at + 4].try_into().unwrap()));
+            return v;
         }
         let high = self.read16(addr);
         self.waits += 1;
@@ -235,6 +355,7 @@ impl System for Side<'_> {
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
+        self.wait.spoil();
         match quarter(addr) {
             0 => {
                 self.meet();
@@ -264,6 +385,7 @@ impl System for Side<'_> {
     }
 
     fn write16(&mut self, addr: u32, value: u16) {
+        self.wait.spoil();
         match quarter(addr) {
             0 => {
                 self.meet();
@@ -285,6 +407,7 @@ impl System for Side<'_> {
     }
 
     fn write32(&mut self, addr: u32, value: u32) {
+        self.wait.spoil();
         if quarter(addr) == 3 {
             if let Some(at) = in_sdram(addr) {
                 self.board.sdram[at..at + 4].copy_from_slice(&value.to_be_bytes());
@@ -297,6 +420,7 @@ impl System for Side<'_> {
     }
 
     fn read_line(&mut self, addr: u32) -> [u32; 4] {
+        self.wait.spoil();
         if let (3, Some(at)) = (quarter(addr), in_sdram(addr)) {
             self.waits += 9;
             let line: &[u8; 16] = self.board.sdram[at..at + 16].try_into().unwrap();
@@ -318,13 +442,56 @@ impl System for Side<'_> {
     }
 
     fn dma_done(&mut self, channel: usize) {
+        self.wait.spoil();
         if channel == 1 {
             self.board.pwm.request = false;
         }
     }
 
     fn serial_out(&mut self, byte: u8) {
+        self.wait.spoil();
         self.board.serial[self.which ^ 1] = Some(byte);
+    }
+}
+
+impl JitBus for Side<'_> {
+    const MEMORY: (u32, u32) = (0x1FFC_0000, 0x0600_0000);
+    const MEMORY_SIZE: u32 = SDRAM as u32;
+    const MEMORY_READ: u32 = 9;
+
+    fn memory(&mut self) -> *mut u8 {
+        self.board.sdram.as_mut_ptr()
+    }
+
+    fn begin(&mut self, now: u64) {
+        self.now = now;
+        self.board.touched = None;
+    }
+
+    fn plain(&self, addr: u32) -> bool {
+        match quarter(addr) {
+            0 => false,
+            1 => !self.board.adapter.rom_to_vram,
+            _ => true,
+        }
+    }
+
+    fn code(&self, addr: u32) -> Option<u32> {
+        let long = |memory: &[u8], at: usize| Some(u32::from_be_bytes(memory.get(at..at + 4)?.try_into().unwrap()));
+        match quarter(addr) {
+            1 => long(self.rom, addr as usize & 0x3F_FFFF & (self.rom.len() - 1)),
+            3 => long(&self.board.sdram[..], in_sdram(addr)?),
+            _ => None,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.board.touched.is_some() || self.board.stalled[self.which]
+    }
+
+    fn turn(&mut self, cpu: &mut Sh7604, time: u64) -> bool {
+        self.wait.back(cpu, time);
+        !self.wait.off()
     }
 }
 
@@ -333,6 +500,7 @@ pub struct S32x {
     /// The master and the slave, and the cycle each has reached.
     cpus: [Sh7604; 2],
     times: [u64; 2],
+    waits: [Wait; 2],
     board: Board,
     /// The master clock the console is at, and the one this side is at.
     now: u64,
@@ -351,6 +519,7 @@ impl S32x {
         S32x {
             cpus: [Sh7604::new(false), Sh7604::new(true)],
             times: [0; 2],
+            waits: [0; 2].map(|_| Wait::new()),
             board: Board {
                 adapter: Adapter::new(),
                 video: Video::new(pal),
@@ -359,6 +528,7 @@ impl S32x {
                 boot: Default::default(),
                 serial: [None; 2],
                 stalled: [false; 2],
+                touched: None,
             },
             now: 0,
             ran: 0,
@@ -446,16 +616,17 @@ impl S32x {
         }
         let [master, slave] = &mut self.cpus;
         let [mt, st] = &mut self.times;
+        let [mw, sw] = &mut self.waits;
         loop {
             // Whichever is behind.
             let which = usize::from(*st < *mt);
-            let (cpu, time, other, theirs) = if which == 0 { (&mut *master, &mut *mt, &mut *slave, &mut *st) } else { (&mut *slave, &mut *st, &mut *master, &mut *mt) };
+            let (cpu, time, wait, other) = if which == 0 { (&mut *master, &mut *mt, &mut *mw, (&mut *slave, &mut *st, &mut *sw)) } else { (&mut *slave, &mut *st, &mut *sw, (&mut *master, &mut *mt, &mut *mw)) };
             if *time >= until {
                 return;
             }
-            let stop = until.min(*theirs + TURN);
-            let mut side = Side { which, board: &mut self.board, rom, now: 0, waits: 0, other: Some((other, theirs)) };
-            side.run(cpu, time, stop);
+            let stop = until.min(*other.1 + TURN);
+            let mut side = Side { which, board: &mut self.board, rom, now: 0, waits: 0, wait, other: Some(other) };
+            side.run(cpu, time, stop, false);
         }
     }
 
@@ -583,8 +754,9 @@ impl S32x {
     fn start(&mut self, rom: &[u8]) {
         self.times = [cycles(self.now); 2];
         self.board.serial = [None; 2];
+        self.waits.iter_mut().for_each(Wait::stop);
         for (which, cpu) in self.cpus.iter_mut().enumerate() {
-            let mut side = Side { which, board: &mut self.board, rom, now: 0, waits: 0, other: None };
+            let mut side = Side { which, board: &mut self.board, rom, now: 0, waits: 0, wait: &mut Wait::default(), other: None };
             cpu.reset(&mut side);
         }
         self.starts = self.board.adapter.on.then(|| self.times[0] + START_TIME).filter(|_| self.own_boot());
@@ -610,7 +782,7 @@ impl S32x {
         // doesn't stop the game.
         self.board.adapter.messages[4] = word(0x18E);
         for (which, cpu) in self.cpus.iter_mut().enumerate() {
-            let mut side = Side { which, board: &mut self.board, rom, now: 0, waits: 0, other: None };
+            let mut side = Side { which, board: &mut self.board, rom, now: 0, waits: 0, wait: &mut Wait::default(), other: None };
             // How its memory is wired, and the cache on.
             for (i, value) in [0x001, 0x0A8, 0x055, 0xAB8, 0x008, 0x000, 0x059].into_iter().enumerate() {
                 cpu.write(&mut side, 0xFFFF_FFE0 + i as u32 * 4, &(0xA55A_0000u32 | value).to_be_bytes());
@@ -680,6 +852,7 @@ impl S32x {
         self.now = r.u64()?;
         self.ran = r.u64()?;
         self.starts = Some(r.u64()?).filter(|&at| at != 0);
+        self.waits.iter_mut().for_each(Wait::stop);
         r.bytes_into(&mut self.vectors[0x70..0x74])?;
         let b = &mut self.board;
         b.adapter.load_state(r)?;
@@ -729,4 +902,53 @@ fn own_vectors() -> [u8; 0x100] {
         }
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The master lets time pass, sends a number and waits for it to come
+    /// back; the slave waits for one, keeps it and sends it back.
+    #[test]
+    fn waiting_and_compiled_code_change_nothing() {
+        let programs: [(u32, &[u16]); 2] = [
+            (0x400, &[0xE164, 0x4110, 0x8BFD, 0x7301, 0x2831, 0x6291, 0x3320, 0x8BFC, 0xAFF6, 0x0009]),
+            (0x500, &[0x6281, 0x3420, 0x89FC, 0x6423, 0x2A42, 0x6BA2, 0x2941, 0xAFF7, 0x0009]),
+        ];
+        let start = |plain: bool| {
+            let mut s = S32x::new(false);
+            s.board.adapter.running = true;
+            for (which, (at, code)) in programs.iter().enumerate() {
+                for (i, op) in code.iter().enumerate() {
+                    s.board.sdram[*at as usize + i * 2..][..2].copy_from_slice(&op.to_be_bytes());
+                }
+                let S32x { cpus, board, waits, .. } = &mut s;
+                let mut side = Side { which, board, rom: &[0; 4], now: 0, waits: 0, wait: &mut Wait::default(), other: None };
+                cpus[which].write(&mut side, 0xFFFF_FE92, &[0x11]);
+                let cpu = &mut cpus[which].cpu;
+                (cpu.pc, cpu.next, cpu.sr) = (0x0600_0000 + at, 0x0600_0002 + at, 0xF0);
+                cpu.r[8..11].copy_from_slice(&[0x2000_4020, 0x2000_4022, 0x2600_1000]);
+                if plain {
+                    (waits[which].jit, waits[which].never) = (None, true);
+                }
+            }
+            s
+        };
+        let state = |s: &S32x| {
+            let mut w = StateWriter::new();
+            s.cpus.iter().for_each(|c| c.save_state(&mut w));
+            (s.times, w.into_bytes(), s.board.sdram.clone())
+        };
+        let (mut fast, mut plain) = (start(false), start(true));
+        let mut waited = [false; 2];
+        for i in 1..=2000 {
+            fast.run(i * 487, &[0; 4]);
+            plain.run(i * 487, &[0; 4]);
+            assert!(state(&fast) == state(&plain), "by cycle {}", i * 487);
+            waited = [0, 1].map(|w| waited[w] || fast.waits[w].waiting());
+        }
+        assert_eq!(waited, [true; 2]);
+        assert!(plain.cpus[0].cpu.r[3] > 1000, "they talk: {:X?}", plain.cpus.map(|c| c.cpu.r));
+    }
 }
