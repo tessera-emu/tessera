@@ -145,7 +145,7 @@ meant to come.
 | `saturnjp` | Sega Saturn | mednafen_saturn, kronos, yabasanshiro, yabause |  |
 | `scummvm` | ScummVM Game Engine | scummvm |  |
 | `scv` | Epoch Super Cassette Vision | mame |  |
-| `sega32x` | Sega Mega Drive 32X | picodrive, blastem | Phase 6, eighth: shows in the library, doesn't play yet ([its plan](sega32x/plan.md)) |
+| `sega32x` | Sega Mega Drive 32X | picodrive, blastem | Phase 6, eighth: plays, not finished ([its plan](sega32x/plan.md)) |
 | `sega32xjp` | Sega Super 32X | picodrive, blastem | Phase 6, eighth: with `sega32x` |
 | `sega32xna` | Sega Genesis 32X | picodrive, blastem | Phase 6, eighth: with `sega32x` |
 | `segacd` | Sega CD | genesis_plus_gx, genesis_plus_gx_wide, picodrive, blastem, clownmdemu | Phase 6, eighth: playable (2026-12-29), and new ([its plan](segacd/plan.md)) |

@@ -142,8 +142,7 @@ impl SystemKind {
             SystemKind::Snes => tessera_snes::BIOS,
             SystemKind::Megadrive => tessera_megadrive::BIOS,
             SystemKind::SegaCd => tessera_megadrive::SEGA_CD_BIOS,
-            // None until its games play.
-            SystemKind::Sega32x => &[],
+            SystemKind::Sega32x => tessera_megadrive::SEGA_32X_BIOS,
             // It had none.
             SystemKind::Sg1000 => &[],
             SystemKind::MasterSystem => tessera_mastersystem::bios_files(false),
@@ -161,7 +160,7 @@ impl SystemKind {
             SystemKind::Snes => tessera_snes::SETTINGS,
             SystemKind::Megadrive => tessera_megadrive::SETTINGS,
             SystemKind::SegaCd => tessera_megadrive::SEGA_CD_SETTINGS,
-            SystemKind::Sega32x => &[],
+            SystemKind::Sega32x => tessera_megadrive::SETTINGS,
             SystemKind::Sg1000 => tessera_sg1000::SETTINGS,
             SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
@@ -830,8 +829,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         }
         // Discs are read in pieces: `load_disc`.
         SystemKind::PlayStation | SystemKind::SegaCd => return Err(LoadError::UnknownFormat { name: file.name }),
-        SystemKind::Sega32x => return Err(LoadError::NotPlayableYet { system: kind.label() }),
-        SystemKind::Megadrive => {
+        SystemKind::Megadrive | SystemKind::Sega32x => {
             let console = tessera_megadrive::Genesis::new(&file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(console), title)
@@ -1300,7 +1298,7 @@ mod tests {
     }
 
     #[test]
-    fn a_32x_game_is_known_by_what_it_holds_and_doesnt_play_yet() {
+    fn a_32x_game_is_known_by_what_it_holds() {
         let mut rom = vec![0; 0x1000];
         rom[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
         rom[0x150..0x155].copy_from_slice(b"RINGS");
@@ -1309,7 +1307,7 @@ mod tests {
         for name in ["Game.32x", "Game.md", "Game.bin"] {
             let id = identify(name, rom.clone()).unwrap();
             assert_eq!((id.kind, id.system.id, id.header_title.as_str(), id.crc32), (SystemKind::Sega32x, "sega32x", "RINGS", Some(crc32(&rom))), "{name}");
-            assert!(matches!(load(name, rom.clone()), Err(LoadError::NotPlayableYet { system: "32X" })));
+            assert_eq!(load(name, rom.clone()).unwrap().system.info().id, "sega32x");
         }
         assert_eq!(identify("Game.zip", make_zip(&[("Game.bin", &rom)])).unwrap().system.id, "sega32x");
     }

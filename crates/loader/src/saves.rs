@@ -101,7 +101,7 @@ impl SystemKind {
             SystemKind::Megadrive => megadrive::Core::ALL.into_iter().map(Core::Megadrive).collect(),
             // Genesis Plus GX keeps a Sega CD's memory in files of its own.
             SystemKind::SegaCd => vec![Core::SegaCd(megadrive::Core::PicoDrive)],
-            // None until its games play.
+            // The plan's step 4.
             SystemKind::Sega32x => Vec::new(),
             // No game of its keeps anything.
             SystemKind::Sg1000 => Vec::new(),

@@ -16,7 +16,7 @@
 //! the 32X ([`crate::s32x`]) a game for it plugs into, which moves the
 //! cartridge to 0x880000 once the game turns it on.
 
-use tessera_core::{StateError, StateReader, StateWriter};
+use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 
 use crate::header::{Header, Ram, Width, is_32x};
 use crate::cd::Cd;
@@ -374,10 +374,14 @@ impl Cart {
         self.cd.as_mut().and_then(|cd| cd.open_lid())
     }
 
-    /// Add the disc's sound to these samples.
-    pub fn mix_disc(&mut self, out: &mut [f32]) {
+    /// Add the disc's sound to these samples, or the 32X's up to this
+    /// clock, which is filtered as the console's is.
+    pub fn mix(&mut self, out: &mut [f32], filter: Option<f32>, clock: u64) {
         if let Some(cd) = &mut self.cd {
             cd.mix(out);
+        }
+        if let Some(s32x) = &mut self.s32x {
+            s32x.mix(out, filter, clock, &self.rom);
         }
     }
 
@@ -614,6 +618,18 @@ impl Cart {
 
     pub fn s32x_mut(&mut self) -> Option<&mut S32x> {
         self.s32x.as_deref_mut()
+    }
+
+    /// The 32X puts its picture together with the console's.
+    pub fn show_32x(&mut self, console: &Framebuffer, clock: u64, next: u64) {
+        if let Some(s32x) = &mut self.s32x {
+            s32x.frame(console, clock, next, &self.rom);
+        }
+    }
+
+    /// What the 32X shows.
+    pub fn picture(&self) -> Option<&Framebuffer> {
+        self.s32x.as_ref().map(|s| s.picture())
     }
 
     /// Whether the 32X is on says where the cartridge is.

@@ -29,7 +29,7 @@ const PSG_LEVEL: f32 = 223.0 / 8191.0;
 
 /// The first consoles' output is rolled off above about 3.4 kHz, which is
 /// a good part of how they sound. One pole, at the sample rate above.
-const LOW_PASS: f32 = 0.3296;
+pub const LOW_PASS: f32 = 0.3296;
 
 pub struct Sound {
     pub fm: Ym2612,

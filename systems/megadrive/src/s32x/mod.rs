@@ -17,7 +17,7 @@ mod adapter;
 mod pwm;
 mod video;
 
-use tessera_core::{StateError, StateReader, StateWriter};
+use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 use tessera_cpu::sh7604::{Sh7604, System};
 
 use adapter::Adapter;
@@ -402,11 +402,6 @@ impl S32x {
         self.board.adapter.reset();
     }
 
-    /// The console's picture starts its next frame at this clock.
-    pub fn follow(&mut self, clock: u64) {
-        self.board.video.follow(clock);
-    }
-
     // ----- keeping step ---------------------------------------------------------
 
     /// The console is at this clock. This side may be left behind.
@@ -429,7 +424,7 @@ impl S32x {
             if stop >= video {
                 self.board.video.pass(&mut self.board.adapter);
             }
-            if cycles(stop) >= sound && self.board.pwm.sample() {
+            if self.board.pwm.sample(cycles(stop)) {
                 self.board.adapter.sound_timer();
             }
         }
@@ -462,6 +457,29 @@ impl S32x {
             let mut side = Side { which, board: &mut self.board, rom, now: 0, waits: 0, other: Some((other, theirs)) };
             side.run(cpu, time, stop);
         }
+    }
+
+    // ----- the picture and the sound ----------------------------------------------
+
+    /// The console's picture is whole at this clock, and starts its next
+    /// frame at `next`.
+    pub fn frame(&mut self, console: &Framebuffer, clock: u64, next: u64, rom: &[u8]) {
+        self.now = clock;
+        self.catch_up(rom);
+        self.board.video.show(console);
+        self.board.video.follow(next);
+    }
+
+    pub fn picture(&self) -> &Framebuffer {
+        &self.board.video.picture
+    }
+
+    /// Add its sound up to this clock to the console's samples.
+    pub fn mix(&mut self, out: &mut [f32], filter: Option<f32>, clock: u64, rom: &[u8]) {
+        self.now = clock;
+        self.catch_up(rom);
+        self.board.pwm.play(cycles(clock));
+        self.board.pwm.mix(out, filter);
     }
 
     // ----- the console's side -----------------------------------------------------

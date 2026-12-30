@@ -1,8 +1,8 @@
 # 32X plan
 
-Started 2026-12-30. [Steps 0 to 2](#0-groundwork) are built; games run,
-with no picture or sound of the 32X's yet, and any of the
-[decisions](#decisions) can still change.
+Started 2026-12-30. [Steps 0 to 3](#0-groundwork) are built: games play,
+with picture and sound, but [the app's side](#4-in-the-app) isn't done and
+any of the [decisions](#decisions) can still change.
 
 **Goal:** the 32X, accurate first, on the
 [Genesis core](../megadrive/README.md): two new processors that keep step
@@ -84,8 +84,9 @@ Each step ends with something that can be checked.
 - [x] `tools/fetch-sega32x-test-roms.sh`: the processor's tests, only the
   files for instructions the SH-2 has, pinned (2026-12-30; 140 files,
   53 MB)
-- [ ] *testpico* has no build to download, only its source: whether to
-  build it here is looked at in step 3
+- [ ] *testpico* has no build to download, only its source, and building it
+  takes compilers for the 68000 and the SH-2 that aren't here. Left for
+  step 5
 
 **Done when:** 32X games show in the library with their titles, and starting
 one says it can't be played yet.
@@ -166,11 +167,28 @@ step 6's skipping of those loops should help most games, but not all:
 
 ### 3. Picture and sound
 
-- [ ] The three kinds of line, the palette, and the swap at the blank
-- [ ] Its picture with the Genesis's, dot by dot, in both widths
-- [ ] The fill, and its time
-- [ ] PWM sound
-- [ ] Sega's check program, and *testpico* if it can be built
+- [x] The three kinds of line, the palette, and the swap at the blank
+  (2026-12-30)
+- [x] Its picture with the Genesis's, dot by dot, in both widths
+  (2026-12-30). Beside the narrow one the picture is 1,280 dots wide, so
+  neither is stretched unevenly
+- [x] The fill, and its time (2026-12-30)
+- [x] PWM sound (2026-12-30), as loud beside the Genesis's as jgenesis has
+  it. Nobody has set it beside a console's
+- [x] Sega's check program (2026-12-30): set 1 passes all 161 checks and
+  says it finished normally. *testpico* isn't built ([step 0](#0-groundwork))
+
+All 65 files ran for 25 seconds, and 45 of them for 55 with buttons pressed,
+with pictures of each looked at: they get to their titles, and many into
+play. No sound is cut off at its loudest. Every file goes on from a save
+state exactly as it would have. 123 Genesis games and three Sega CD ones
+give the same picture and sound as before, in the same time. The 32X's
+picture and sound add about 0.1 ms a frame on the Mac; the Retroid hasn't
+been timed again.
+
+One small text demo shows a blue screen: it swaps the frames without waiting
+for the blank and never swaps again, so whether its text shows depends on
+the moment it starts.
 
 **Done when:** games get to their titles and into play, with sound.
 

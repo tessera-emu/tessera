@@ -140,8 +140,9 @@ impl Wires {
         self.z80_interrupt = self.vdp.z80_interrupt();
         if self.vdp.take_frame() {
             self.frame = true;
-            if let Some(s32x) = self.memory.cart.s32x_mut() {
-                s32x.follow(self.vdp.beam_at(0, 0.0));
+            if self.memory.cart.has_32x() {
+                let next = self.vdp.beam_at(0, 0.0);
+                self.memory.cart.show_32x(self.vdp.framebuffer(), self.clock, next);
             }
         }
     }
@@ -509,11 +510,13 @@ impl Bus {
         if let Some(s32x) = cart.s32x_mut() {
             s32x.set_pal(pal);
         }
+        let mut vdp = Vdp::new(pal);
+        vdp.beside = cart.has_32x();
         let wires = Wires {
             clock: 0,
             z80_clock: 0,
             memory: Memory { cart, ram: Box::new([0; 0x1_0000]) },
-            vdp: Vdp::new(pal),
+            vdp,
             z80_ram: Box::new([0; 0x2000]),
             bank: 0,
             bus_request: false,

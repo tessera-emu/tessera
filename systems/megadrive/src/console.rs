@@ -4,6 +4,7 @@ use tessera_core::{BiosFile, Button, CheatFormat, Framebuffer, InputState, Memor
 use tessera_core::disc::{SECTOR_BYTES, user_data};
 use tessera_cpu::m68k;
 
+use crate::sound::LOW_PASS;
 use crate::bus::Bus;
 use crate::cart::Cart;
 use crate::cheats::{self, Cheat};
@@ -479,7 +480,8 @@ impl System for Genesis {
     }
 
     fn framebuffer(&self) -> &Framebuffer {
-        self.bus.wires.vdp.framebuffer()
+        let wires = &self.bus.wires;
+        wires.memory.cart.picture().unwrap_or_else(|| wires.vdp.framebuffer())
     }
 
     fn pixel_aspect(&self) -> f32 {
@@ -493,7 +495,7 @@ impl System for Genesis {
         wires.sound.run_to(wires.clock);
         let from = out.len();
         wires.sound.drain(out);
-        wires.memory.cart.mix_disc(&mut out[from..]);
+        wires.memory.cart.mix(&mut out[from..], wires.sound.filter.then_some(LOW_PASS), wires.clock);
     }
 
     fn save_state(&self, w: &mut StateWriter) {

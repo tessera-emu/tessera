@@ -1,17 +1,22 @@
 //! The 32X's picture: two frames of memory, one shown while the other is
-//! drawn, its registers, its palette, and where the beam is. Nothing is
-//! drawn on the screen yet: that is the plan's step 3.
+//! drawn, its registers, its palette, where the beam is, and its dots put
+//! together with the console's.
 //!
-//! When things happen in a line, and which of it games count on, are from
-//! jgenesis, by jsgroth.
+//! When things happen in a line, which of it games count on, and how the
+//! two pictures line up are from jgenesis, by jsgroth.
 
-use tessera_core::{StateError, StateReader, StateWriter};
+use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 
 use super::adapter::Adapter;
 
 /// Master clocks in a line of the picture.
 pub const LINE: u64 = 3420;
 const FRAME: usize = 0x2_0000;
+const WIDTH: usize = 320;
+/// Beside the console's narrow picture, which doesn't line up with this
+/// one, each dot is four across and each of the console's five. This one
+/// starts so far in.
+const NARROW: usize = 13;
 
 /// What happens in a line, in order, by its master clock: the registers
 /// are taken for the line to come, its picture begins, it ends, and in the
@@ -35,7 +40,8 @@ pub struct Video {
     /// The one asked for, which waits for the blank.
     wanted: usize,
     palette: Box<[u8; 512]>,
-    /// The mode's register, and as the line took it.
+    /// The mode's register, and as the line took it, with the shift in
+    /// bit 8.
     mode: u16,
     latched: u16,
     shift: u16,
@@ -59,6 +65,13 @@ pub struct Video {
     pub every: u8,
     every_new: bool,
     pub in_blank: bool,
+    /// The dots of the lines drawn: a color, whose top bit says it goes
+    /// over the console's. Whether there was one in any of them. Not part
+    /// of a saved state.
+    dots: Box<[u16; WIDTH * 240]>,
+    drawn_any: bool,
+    /// Both pictures together.
+    pub picture: Framebuffer,
 }
 
 impl Video {
@@ -85,6 +98,9 @@ impl Video {
             every: 0,
             every_new: false,
             in_blank: false,
+            dots: Box::new([0; WIDTH * 240]),
+            drawn_any: false,
+            picture: Framebuffer::new(WIDTH as u32, 224),
         }
     }
 
@@ -117,7 +133,7 @@ impl Video {
         let last = self.lines() - 1;
         match self.event {
             0 => {
-                self.latched = self.mode;
+                self.latched = self.mode | self.shift << 8;
                 if self.latched & 3 == 0 {
                     self.shown = self.wanted;
                 }
@@ -126,6 +142,9 @@ impl Video {
                 if self.every_new && (self.in_blank || self.line <= height) {
                     self.lines_left = self.every;
                     self.every_new = false;
+                }
+                if self.line < height {
+                    self.draw_line();
                 }
             }
             2 => {
@@ -160,6 +179,92 @@ impl Video {
     pub fn set_every(&mut self, lines: u8) {
         self.every = lines;
         self.every_new = true;
+    }
+
+    // ----- the picture ----------------------------------------------------------
+
+    /// The line's dots, from the frame shown.
+    fn draw_line(&mut self) {
+        let line = self.line as usize;
+        let out = &mut self.dots[line * WIDTH..][..WIDTH];
+        let mode = self.latched & 3;
+        self.drawn_any = mode != 0 || line > 0 && self.drawn_any;
+        if mode == 0 {
+            return out.fill(0);
+        }
+        let (words, _) = self.frames[self.shown * FRAME..][..FRAME].as_chunks::<2>();
+        let word = |at: usize| u16::from_be_bytes(words[at & 0xFFFF]);
+        let color = |i: u8| u16::from_be_bytes([self.palette[i as usize * 2], self.palette[i as usize * 2 + 1]]);
+        // The other way round, the dots whose top bit is clear go over.
+        let turn = (self.latched & 0x80) << 8;
+        // The first word of all is where the line is. It starts a dot
+        // later if asked, but not from the last word of 256: so Sega's
+        // manual says, and so it is.
+        let start = word(line) as usize;
+        let late = usize::from(self.latched & 0x100 != 0 && start & 0xFF != 0xFF);
+        match mode {
+            1 => {
+                for (x, dot) in out.iter_mut().enumerate() {
+                    let x = x + late;
+                    *dot = color(word(start + x / 2).to_be_bytes()[x & 1]) ^ turn;
+                }
+            }
+            2 => {
+                for (x, dot) in out.iter_mut().enumerate() {
+                    *dot = word(start + x + late) ^ turn;
+                }
+            }
+            _ => {
+                let (mut at, mut x, mut late) = (start, 0, late);
+                while x < WIDTH {
+                    let [more, i] = word(at).to_be_bytes();
+                    let end = (x + more as usize + 1 - late).min(WIDTH);
+                    out[x..end].fill(color(i) ^ turn);
+                    (at, x, late) = (at + 1, end, 0);
+                }
+            }
+        }
+    }
+
+    /// Put these dots over and under the console's picture, whose backdrop
+    /// has no alpha.
+    pub fn show(&mut self, console: &Framebuffer) {
+        let (width, height) = (console.width as usize, console.height as usize);
+        // Interlaced, a line goes on two.
+        let twice = usize::from(height > 240);
+        let narrow = self.drawn_any && width < WIDTH;
+        let across = if narrow { WIDTH * 4 } else { width };
+        let picture = &mut self.picture;
+        if (picture.width as usize, picture.height as usize) != (across, height) {
+            *picture = Framebuffer::new(across as u32, height as u32);
+        }
+        let (out, _) = picture.pixels.as_chunks_mut::<4>();
+        let (console, _) = console.pixels.as_chunks::<4>();
+        for (y, (out, console)) in out.chunks_exact_mut(across).zip(console.chunks_exact(width)).enumerate() {
+            let dots = &self.dots[(y >> twice) * WIDTH..][..WIDTH];
+            let mix = |console: [u8; 4], dot: u16| {
+                if dot & 0x8000 != 0 || console[3] == 0 {
+                    let part = |shift: u16| {
+                        let v = (dot >> shift & 31) as u8;
+                        v << 3 | v >> 2
+                    };
+                    [part(0), part(5), part(10), 255]
+                } else {
+                    console
+                }
+            };
+            let alone = |c: [u8; 4]| [c[0], c[1], c[2], 255];
+            if !self.drawn_any {
+                out.iter_mut().zip(console).for_each(|(out, &c)| *out = alone(c));
+            } else if narrow {
+                for (x, out) in out.iter_mut().enumerate() {
+                    let c = console[x * width / across];
+                    *out = if x < NARROW { alone(c) } else { mix(c, dots[(x - NARROW) / 4]) };
+                }
+            } else {
+                out.iter_mut().zip(console).zip(dots).for_each(|((out, &c), &dot)| *out = mix(c, dot));
+            }
+        }
     }
 
     // ----- the registers and the palette --------------------------------------
@@ -351,6 +456,48 @@ mod tests {
         assert_eq!(v.line_at, 224 * LINE);
         to(&mut v, &mut a, 0, 0);
         assert_eq!((v.blank, v.line_at), (false, 262 * LINE));
+    }
+
+    #[test]
+    fn each_kind_of_line_goes_over_and_under_the_consoles() {
+        let (mut v, mut a) = (Video::new(false), Adapter::new());
+        let mut console = Framebuffer::new(320, 224);
+        // Its first dot shows, and the rest are backdrop.
+        console.pixels.fill(0);
+        console.pixels[..4].copy_from_slice(&[9, 9, 9, 255]);
+        let mut shown = |mode: u16, shift: u16, words: &[u16]| {
+            v.frames.fill(0);
+            for frame in 0..2 {
+                for (i, w) in [0x100].iter().chain(words).enumerate() {
+                    let at = frame * FRAME + if i == 0 { 0 } else { 0x200 + (i - 1) * 2 };
+                    v.frames[at..at + 2].copy_from_slice(&w.to_be_bytes());
+                }
+            }
+            v.write_palette(2, 0x001F);
+            v.write_palette(4, 0x8000 | 31 << 5);
+            v.write(0, mode, 0);
+            v.write(2, shift, 0);
+            to(&mut v, &mut a, 0, 0);
+            to(&mut v, &mut a, 200, 0);
+            v.show(&console);
+            [0, 1, 2].map(|x| [v.picture.pixels[x * 4], v.picture.pixels[x * 4 + 1], v.picture.pixels[x * 4 + 2]])
+        };
+        let (own, red, green, black) = ([9, 9, 9], [255, 0, 0], [0, 255, 0], [0, 0, 0]);
+        assert_eq!(shown(1, 0, &[0x0102, 0x0100]), [own, green, red]);
+        assert_eq!(shown(0x81, 0, &[0x0102, 0x0100]), [red, green, red], "the other way round");
+        assert_eq!(shown(1, 1, &[0x0102, 0x0100]), [green, red, black], "a dot late");
+        assert_eq!(shown(2, 0, &[0x801F, 0x001F, 0x7C00]), [red, red, [0, 0, 255]]);
+        assert_eq!(shown(3, 0, &[0x0101, 0x0002]), [own, red, green]);
+        assert_eq!(shown(0, 0, &[]), [own, black, black]);
+        // Beside the narrow picture both keep every dot.
+        console = Framebuffer::new(256, 224);
+        console.pixels.fill(0);
+        v.write(0, 2, 0);
+        to(&mut v, &mut a, 0, 0);
+        to(&mut v, &mut a, 200, 0);
+        v.frames[..].fill(0);
+        v.show(&console);
+        assert_eq!((v.picture.width, v.picture.height, v.picture.pixels.len()), (1280, 224, 1280 * 224 * 4));
     }
 
     #[test]

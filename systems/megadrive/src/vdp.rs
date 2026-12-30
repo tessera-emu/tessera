@@ -229,6 +229,9 @@ impl Default for SpriteDraw {
 
 pub struct Vdp {
     pal: bool,
+    /// A 32X puts its own picture under this one: a dot where nothing but
+    /// the backdrop shows has no alpha. Not part of a saved state.
+    pub beside: bool,
     /// The clock the chip has run to: the start of the slot `hslot`.
     clock: u64,
     /// The clock `run_to` was last asked for: the time of a port access.
@@ -353,6 +356,7 @@ impl Vdp {
         }
         let mut vdp = Vdp {
             pal,
+            beside: false,
             clock: 0,
             cpu_clock: 0,
             wake: 0,
@@ -1645,7 +1649,7 @@ impl Vdp {
                 (0, (self.buf_a_off as usize).wrapping_sub(self.hscroll_a_fine as usize), SCROLL_MASK)
             };
             let mut b_off = (self.buf_b_off as usize).wrapping_sub(self.hscroll_b_fine as usize);
-            let bg = self.regs[REG_BG_COLOR];
+            let bg = self.backdrop();
             let highlight = self.regs[REG_MODE_4] & BIT_HIGHLIGHT != 0;
             let mut start = 0;
             let at = BORDER_LEFT + col * 8;
@@ -1740,7 +1744,7 @@ impl Vdp {
             let index = if pixel & 0x3F != 0 { pixel } else { (pixel & 0xC0) | bg };
             let x = i.wrapping_sub(BORDER_LEFT);
             if x < 320 {
-                self.line_rgb[x] = self.colors[index as usize];
+                self.line_rgb[x] = self.over(self.colors[index as usize], pixel);
             }
         }
     }
@@ -1757,15 +1761,28 @@ impl Vdp {
                     self.done_composite = 0;
                     self.comp = [0; LINEBUF];
                 }
-                self.colors[index as usize]
+                self.over(self.colors[index as usize], pixel)
             } else {
-                bg_color
+                self.over(bg_color, 0)
             };
             let x = i.wrapping_sub(BORDER_LEFT);
             if x < 320 {
                 self.line_rgb[x] = color;
             }
         }
+    }
+
+    /// The color of a mixed dot, which the 32X's goes under if it's the
+    /// backdrop.
+    #[inline(always)]
+    fn over(&self, color: [u8; 4], pixel: u8) -> [u8; 4] {
+        if self.beside && pixel & 0x3F == 0 { [color[0], color[1], color[2], 0] } else { color }
+    }
+
+    /// What a dot with no plane and no sprite is mixed as.
+    #[inline(always)]
+    fn backdrop(&self) -> u8 {
+        if self.beside { 0 } else { self.regs[REG_BG_COLOR] }
     }
 
     /// Give the picture a new size, black. The buffer was made big enough
@@ -2339,6 +2356,13 @@ impl Vdp {
                 let index = if pixel & 0x3F != 0 { pixel } else { (pixel & 0xC0) | bg };
                 *out = self.colors[index as usize];
             }
+            if self.beside {
+                for (out, &pixel) in out.iter_mut().zip(&self.comp[first..past]) {
+                    if pixel & 0x3F == 0 {
+                        out[3] = 0;
+                    }
+                }
+            }
         }
         let column = ((slot - 1) / 8) as u16 * 2 + 2;
         self.read_map_scroll(column, false);
@@ -2410,7 +2434,7 @@ impl Vdp {
         };
         let plane_b = sixteen(&self.tmp_buf_b, b_off);
         let sprites: &[u8; 16] = self.linebuf[col * 8..col * 8 + 16].try_into().unwrap();
-        let bg = self.regs[REG_BG_COLOR];
+        let bg = self.backdrop();
         let highlight = self.regs[REG_MODE_4] & BIT_HIGHLIGHT != 0;
         let at = BORDER_LEFT + col * 8;
         // All sixteen are mixed, also when the first eight are not shown:
@@ -2536,6 +2560,7 @@ impl Vdp {
     /// of a line that shows nothing.
     fn backdrop_dots(&mut self, first: u8, past: u8, color: [u8; 4]) {
         let x = |slot: u8| ((slot - BG_START_SLOT) as usize * 2).min(LINEBUF).saturating_sub(BORDER_LEFT).min(320);
+        let color = self.over(color, 0);
         self.line_rgb[x(first)..x(past)].fill(color);
     }
 
