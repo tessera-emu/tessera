@@ -138,6 +138,10 @@ impl Cd {
         Ok(())
     }
 
+    pub fn set_rate(&mut self, rate: u64) {
+        self.rate = rate;
+    }
+
     /// Put the memory cartridge in the slot, or take it out.
     pub fn set_memory_cart(&mut self, there: bool) {
         self.more_in = there;

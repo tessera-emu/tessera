@@ -55,6 +55,7 @@ impl DmaSource for Memory {
             0x00..=0x3F if self.cart.hands_late(addr) => self.cart.word(addr.wrapping_sub(2) & 0x3F_FFFF),
             0x00..=0x3F => self.cart.word(addr),
             0xE0..=0xFF => self.ram_word(addr),
+            0x40..=0x7F => self.cart.beside_for_dma(addr).unwrap_or(0xFFFF),
             _ => 0xFFFF,
         }
     }

@@ -149,8 +149,10 @@ pub struct Cart {
     /// Words of the ROM a cheat has changed: where, and what was there.
     patches: Vec<(usize, u16)>,
     svp: Option<Box<Svp>>,
-    /// The Sega CD, with its BIOS as the ROM.
+    /// The Sega CD, with its BIOS as the ROM; or beside a cartridge, which
+    /// its BIOS is then kept apart from ("Mode 1").
     cd: Option<Box<Cd>>,
+    bios: Option<Vec<u8>>,
     /// There is a processor here to keep in step: the SVP's, or the Sega
     /// CD's.
     runs: bool,
@@ -210,6 +212,7 @@ impl Cart {
             patches: Vec::new(),
             runs: svp.is_some(),
             cd: None,
+            bios: None,
             svp,
             pads,
             select: true,
@@ -262,6 +265,50 @@ impl Cart {
         self.cd.is_some()
     }
 
+    /// Whether the console starts from the Sega CD, with no cartridge in.
+    pub fn is_sega_cd(&self) -> bool {
+        self.cd.is_some() && self.bios.is_none()
+    }
+
+    /// Put a Sega CD in the expansion port beside this cartridge, which the
+    /// console still starts from.
+    pub fn attach_cd(&mut self, bios: &[u8], rate: u64) {
+        self.cd = Some(Box::new(Cd::new(rate)));
+        self.bios = Some(bios.to_vec());
+        self.runs = true;
+    }
+
+    /// Take the Sega CD that is beside another cartridge.
+    pub fn take_cd(&mut self, from: &mut Cart) {
+        if from.bios.is_some() {
+            (self.cd, self.bios, self.runs) = (from.cd.take(), from.bios.take(), true);
+        }
+    }
+
+    /// The console's master clocks in a second are now these.
+    pub fn set_rate(&mut self, rate: u64) {
+        if let Some(cd) = &mut self.cd {
+            cd.set_rate(rate);
+        }
+    }
+
+    /// A word of the Sega CD beside a cartridge, which is in the upper half
+    /// of the first 8 MB.
+    pub fn beside(&mut self, addr: u32) -> Option<u16> {
+        let (cd, bios) = (self.cd.as_mut()?, self.bios.as_ref()?);
+        Some(cd.word(addr).unwrap_or_else(|| match addr as usize & (bios.len() - 1) & !1 {
+            // The BIOS's own vector is the gate array's here too.
+            0x70 => 0xFFFF,
+            0x72 => cd.hint(),
+            at => u16::from_be_bytes([bios[at], bios[at + 1]]),
+        }))
+    }
+
+    /// The same for a DMA, which gets the shared memory a word late.
+    pub fn beside_for_dma(&mut self, addr: u32) -> Option<u16> {
+        self.beside(if Cd::hands_late(addr) { addr.wrapping_sub(2) & 0x3F_FFFF | SPACE } else { addr })
+    }
+
     /// Put the Sega CD's memory cartridge in, or take it out. Whether
     /// there's a Sega CD for it.
     pub fn set_memory_cart(&mut self, there: bool) -> bool {
@@ -294,7 +341,7 @@ impl Cart {
     /// Whether a DMA from this address gets each word one late.
     #[inline]
     pub fn hands_late(&self, addr: u32) -> bool {
-        self.runs && (self.svp.is_some() || Cd::hands_late(addr))
+        self.runs && (self.svp.is_some() || self.bios.is_none() && Cd::hands_late(addr))
     }
 
     /// A disc goes into the Sega CD's drive, or the one there comes out.
@@ -381,7 +428,7 @@ impl Cart {
 
     #[cold]
     fn other_word(&mut self, addr: u32) -> u16 {
-        if let Some(cd) = &mut self.cd {
+        if let Some(cd) = self.cd.as_mut().filter(|_| self.bios.is_none()) {
             // The horizontal interrupt's vector is the gate array's, not
             // the BIOS's.
             return match (cd.word(addr), addr & 0x3F_FFFE) {
@@ -418,7 +465,7 @@ impl Cart {
             return;
         }
         let half = if addr & 1 == 0 { 0xFF00 } else { 0xFF };
-        if let Some(cd) = &mut self.cd {
+        if let Some(cd) = self.cd.as_mut().filter(|_| self.bios.is_none()) {
             cd.write_byte(addr, value);
         } else if let Some(svp) = &mut self.svp {
             svp.write(addr, u16::from_be_bytes([value; 2]), half);
@@ -472,11 +519,16 @@ impl Cart {
     }
 
     /// What the cartridge says past the ROM's space, if anything.
-    pub fn answer(&self, addr: u32) -> Option<u16> {
-        // With the Sega CD on, the slot is here, and a memory cartridge
-        // may be in it.
-        if let Some(cd) = self.cd.as_ref().filter(|_| addr & 0xC0_0000 == 0x40_0000) {
-            return Some(cd.slot(addr));
+    pub fn answer(&mut self, addr: u32) -> Option<u16> {
+        if addr & 0xC0_0000 == 0x40_0000 {
+            if self.bios.is_some() {
+                return self.beside(addr);
+            }
+            // With the Sega CD on, the slot is here, and a memory cartridge
+            // may be in it.
+            if let Some(cd) = &self.cd {
+                return Some(cd.slot(addr));
+            }
         }
         if self.quarters && addr >> 20 == 4 {
             return Some([0x5500, 0x0F00, 0xAA00, 0xF000][addr as usize >> 18 & 3]);
@@ -487,7 +539,15 @@ impl Cart {
     /// `low`: the write had the lower half of the bus, the odd byte.
     pub fn write_answer(&mut self, addr: u32, value: u16, low: bool) {
         if let Some(cd) = self.cd.as_mut().filter(|_| addr & 0xC0_0000 == 0x40_0000) {
-            if low {
+            if self.bios.is_some() {
+                // The odd byte at an even address: a whole word.
+                if low && addr & 1 == 0 {
+                    cd.write_byte(addr, (value >> 8) as u8);
+                    cd.write_byte(addr | 1, value as u8);
+                } else {
+                    cd.write_byte(addr, value as u8);
+                }
+            } else if low {
                 cd.write_slot(addr, value as u8);
             }
             return;
@@ -544,7 +604,7 @@ impl Cart {
     // ----- saves --------------------------------------------------------------
 
     pub fn battery_save(&self) -> Option<Vec<u8>> {
-        if let Some(cd) = &self.cd {
+        if let Some(cd) = self.cd.as_ref().filter(|_| self.bios.is_none()) {
             return Some(cd.saved());
         }
         match (&self.serial, &self.sram) {
@@ -558,7 +618,7 @@ impl Cart {
     /// the end of a file when nothing was written there.
     pub fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
         // The drive's memory, as it is: a file of another length isn't one.
-        if let Some(cd) = &mut self.cd {
+        if let Some(cd) = self.cd.as_mut().filter(|_| self.bios.is_none()) {
             return cd.load_saved(data);
         }
         let to = match (&mut self.serial, &mut self.sram) {
@@ -600,7 +660,7 @@ impl Cart {
 
     /// What the cartridge is, in a line for a developer.
     pub fn describe(&self) -> String {
-        let more = [(self.svp.is_some(), ", an SVP"), (self.pads.is_some(), ", two controller ports")].into_iter().filter(|m| m.0).map(|m| m.1).collect::<String>();
+        let more = [(self.svp.is_some(), ", an SVP"), (self.pads.is_some(), ", two controller ports"), (self.bios.is_some(), ", a Sega CD beside it")].into_iter().filter(|m| m.0).map(|m| m.1).collect::<String>();
         let memory = match (&self.serial, &self.sram) {
             (Some(s), _) => format!(", serial memory of {} bytes ({})", s.lines.size, s.lines.name),
             (_, Some(r)) => format!(", RAM at {:06X} to {:06X}{}", r.start, r.end, if r.battery { " on a battery" } else { "" }),

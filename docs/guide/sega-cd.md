@@ -28,6 +28,8 @@ console yet. Expect a game now and then that goes wrong.
 - **The BIOS by itself,** to look at its page for saves.
 - **Music CDs** in the library open the BIOS's CD player, with the BIOS for
   the Americas unless you choose another region.
+- **Cartridges that play music from a disc:** see
+  [Genesis](genesis.md#music-from-a-disc).
 - With everything Tessera does for every system: save states, rewind,
   fast-forward, shaders and [more](getting-started.md).
 
@@ -100,6 +102,5 @@ once the game has started: click to pass its title.
 
 ## What's missing
 
-- Cartridge games that play music from a disc.
 - The six games that need a 32X as well.
 - Zipped discs, and `.cue` files whose music is `.mp3`, `.flac` or `.ogg`.

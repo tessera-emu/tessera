@@ -8100,10 +8100,8 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
     let cartridge = tessera_loader::is_nameless(name) && GameSystem::by_id(&game.system).is_some_and(|s| !s.kind.uses_discs());
     let loaded = if let link::GameFrom::Firmware(kind, i) = game.from {
         tessera_loader::firmware_alone(kind, i).ok_or_else(|| anyhow::anyhow!("its firmware doesn't start by itself"))
-    } else if tessera_loader::disc::is_disc(name) && !cartridge {
-        game.from.load_disc(st, name)
     } else {
-        game.from.read(st).and_then(|d| Ok(tessera_loader::load(name, d)?))
+        game.from.load(st, name, tessera_loader::disc::is_disc(name) && !cartridge)
     };
     let loaded = match loaded {
         Ok(l) => l,

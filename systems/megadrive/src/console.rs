@@ -10,7 +10,7 @@ use crate::cheats::{self, Cheat};
 use crate::header::{Header, plain};
 use crate::io::{Device, Port};
 use crate::ym2612::Model;
-use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, MASTER_CLOCK, MASTER_CLOCK_PAL, PATCH_FILE, SEGA_CD_BIOS_SIZE, SEGA_CD_INFO, SETTINGS};
+use crate::{AUDIO_RATE_PAL, BIOS, FRAME_RATE_PAL, INFO, MASTER_CLOCK, MASTER_CLOCK_PAL, BIOS_WITH_CD, PATCH_FILE, SEGA_CD_BIOS_SIZE, SEGA_CD_INFO, SETTINGS};
 
 /// Which console a game is played on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -131,6 +131,9 @@ pub struct Genesis {
     patch: Option<Vec<u8>>,
     /// Cheats that keep something in the console's memory.
     ram_cheats: Vec<Cheat>,
+    /// The disc a cartridge came with, until there is a drive for it.
+    disc: Option<Box<dyn tessera_core::Disc>>,
+    comes_with_disc: bool,
     /// Where the mouse's player last pointed, as shares of the picture.
     pointed: Option<(f32, f32)>,
 }
@@ -159,6 +162,8 @@ impl Genesis {
             top: None,
             patch: None,
             ram_cheats: Vec::new(),
+            disc: None,
+            comes_with_disc: false,
             pointed: None,
         };
         console.plug(Controllers::Auto);
@@ -194,6 +199,8 @@ impl Genesis {
             top: None,
             patch: None,
             ram_cheats: Vec::new(),
+            disc: None,
+            comes_with_disc: false,
             pointed: None,
         };
         console.plug(Controllers::Auto);
@@ -205,7 +212,7 @@ impl Genesis {
     /// as if the lid had been opened and shut. The one that was there is
     /// handed back. Without the drive, the disc comes straight back.
     pub fn insert_disc(&mut self, disc: Option<Box<dyn tessera_core::Disc>>) -> Option<Box<dyn tessera_core::Disc>> {
-        if !self.bus.wires.memory.cart.has_cd() {
+        if !self.bus.wires.memory.cart.is_sega_cd() {
             return disc;
         }
         let mut disc = disc;
@@ -217,6 +224,15 @@ impl Genesis {
             self.plug(self.controllers);
         }
         self.bus.wires.memory.cart.insert_disc(disc)
+    }
+
+    /// This cartridge comes with a disc: once there is a Sega CD's BIOS,
+    /// the drive is beside it with the disc in ("Mode 1"). Without one the
+    /// console has no drive, which such a game is made to find.
+    pub fn with_disc(mut self, disc: Box<dyn tessera_core::Disc>) -> Genesis {
+        self.disc = Some(disc);
+        self.comes_with_disc = true;
+        self
     }
 
     /// The Sega CD's lid is opened and the disc taken out: the drive says
@@ -239,6 +255,7 @@ impl Genesis {
         let pal = self.region == Region::Europe;
         if wires.vdp.pal() != pal {
             wires.vdp.set_pal(pal);
+            wires.memory.cart.set_rate(if pal { MASTER_CLOCK_PAL } else { MASTER_CLOCK } as u64);
         }
     }
 
@@ -287,7 +304,9 @@ impl Genesis {
             Some(top) => Cart::locked_on(knuckles, top, self.patch.as_deref()),
             None => knuckles.clone(),
         };
-        self.power(Cart::new(&rom));
+        let mut cart = Cart::new(&rom);
+        cart.take_cd(&mut self.bus.wires.memory.cart);
+        self.power(cart);
     }
 
     /// *My Paint* has the mouse in the first port, once the BIOS, which
@@ -361,7 +380,7 @@ impl Genesis {
                             Device::Menacer if product.starts_with(LASER_GAMES) => MENACER_LASER,
                             Device::Menacer => MENACER,
                             _ if wires.vdp.holds_counters() => JUSTIFIER,
-                            _ if wires.memory.cart.has_cd() => JUSTIFIER_LIVE_CD,
+                            _ if wires.memory.cart.is_sega_cd() => JUSTIFIER_LIVE_CD,
                             _ => JUSTIFIER_LIVE,
                         };
                         wires.vdp.beam_at((y * height) as u64, x * wide) + delay
@@ -421,7 +440,7 @@ impl System for Genesis {
             Controllers::Menacer | Controllers::Justifier => 1,
             _ => 2,
         };
-        let info = SystemInfo { players, ..if self.bus.wires.memory.cart.has_cd() { SEGA_CD_INFO } else { INFO } };
+        let info = SystemInfo { players, ..if self.bus.wires.memory.cart.is_sega_cd() { SEGA_CD_INFO } else { INFO } };
         if self.bus.wires.vdp.pal() { SystemInfo { frame_rate: FRAME_RATE_PAL, audio_sample_rate: AUDIO_RATE_PAL, ..info } } else { info }
     }
 
@@ -621,11 +640,11 @@ impl System for Genesis {
     }
 
     fn bios_files(&self) -> &'static [BiosFile] {
-        BIOS
+        if self.comes_with_disc { BIOS_WITH_CD } else { BIOS }
     }
 
     fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
-        let wanted = BIOS.iter().find(|b| b.file_name == file_name).ok_or_else(|| format!("{file_name} is not a firmware file for this system"))?;
+        let wanted = self.bios_files().iter().find(|b| b.file_name == file_name).ok_or_else(|| format!("{file_name} is not a firmware file for this system"))?;
         if data.len() != wanted.size {
             return Err(format!("{file_name} is {} bytes, not {}", wanted.size, data.len()));
         }
@@ -633,6 +652,16 @@ impl System for Genesis {
             self.patch = Some(data.to_vec());
             if self.top.is_some() {
                 self.lock_on();
+            }
+        } else if wanted.size == SEGA_CD_BIOS_SIZE {
+            // The first will do: the drive goes by no region here, where
+            // the BIOS doesn't start the disc.
+            if let Some(disc) = self.disc.take() {
+                let rate = if self.region == Region::Europe { MASTER_CLOCK_PAL } else { MASTER_CLOCK };
+                let cart = &mut self.bus.wires.memory.cart;
+                cart.attach_cd(data, rate as u64);
+                cart.insert_disc(Some(disc));
+                self.reset();
             }
         } else {
             self.boot = Some(data.to_vec());
@@ -685,6 +714,30 @@ pub(crate) mod tests {
     fn run(console: &mut Genesis, frames: usize) {
         for _ in 0..frames {
             console.run_frame(&InputState::default());
+        }
+    }
+
+    #[test]
+    fn a_cartridge_finds_the_drive_beside_it() {
+        // Read the BIOS at $400100 and its interrupt vector, copy a word
+        // of the cartridge to the shared memory and back, and stay.
+        let code = [0x33F9, 0x0040, 0x0100, 0x00FF, 0x0000, 0x33F9, 0x0040, 0x0072, 0x00FF, 0x0002, 0x33F9, 0x0000, 0x0100, 0x0060, 0x0010, 0x33F9, 0x0060, 0x0010, 0x00FF, 0x0004, 0x60FE];
+        let mut bios = vec![0; SEGA_CD_BIOS_SIZE];
+        bios[0x100..0x102].copy_from_slice(b"CD");
+        let plain = started(&code);
+        assert!(plain.bios_files().iter().all(|b| b.size != SEGA_CD_BIOS_SIZE));
+        let mut c = started(&code).with_disc(Box::new(crate::cd::Made::new()));
+        run(&mut c, 2);
+        assert_ne!(c.bus.wires.memory.ram[..2], *b"CD", "no BIOS, no drive");
+        assert_eq!(c.info().id, plain.info().id);
+        c.load_bios("bios_CD_U.bin", &bios).unwrap();
+        for _ in 0..2 {
+            run(&mut c, 2);
+            assert_eq!(c.bus.wires.memory.ram[..6], *b"CD\xFF\xFFSE");
+            assert_eq!(c.info().id, plain.info().id, "still a Genesis game");
+            assert!(c.bus.wires.memory.cart.drive().is_some_and(|d| !d.contains("no disc")), "the disc is in");
+            assert_eq!(c.battery_save().map(|s| s.len()), plain.battery_save().map(|s| s.len()), "the cartridge's own save");
+            c.reset();
         }
     }
 

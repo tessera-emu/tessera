@@ -759,6 +759,45 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
     })
 }
 
+/// The names a disc that comes with the cartridge file `name` can have: a
+/// Genesis game that plays its music from one, with a Sega CD attached.
+/// None for a file that isn't a Genesis cartridge's by its name, or one
+/// that could be the disc's own track (`.bin`).
+pub fn disc_names(name: &str) -> Vec<String> {
+    match name.rsplit_once('.') {
+        Some((stem, x)) if ["md", "gen", "smd", "zip", "7z"].iter().any(|e| x.eq_ignore_ascii_case(e)) => ["cue", "chd"].map(|x| format!("{stem}.{x}")).to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// [`load`], and for a Genesis cartridge the disc of the same name beside
+/// it ([`disc_names`]), if there is one.
+pub fn load_beside(name: &str, data: Vec<u8>, beside: &mut Beside) -> Result<Loaded, LoadError> {
+    let mut loaded = load(name, data)?;
+    if loaded.kind != SystemKind::Megadrive {
+        return Ok(loaded);
+    }
+    for disc in disc_names(name) {
+        let Ok(file) = beside(&disc) else { continue };
+        let mut opened = match disc::open(&disc, file, beside) {
+            Ok(d) => d,
+            // The cartridge plays without it.
+            Err(e) => {
+                log::warn!("{name} plays without its disc {disc}: {e}");
+                continue;
+            }
+        };
+        // One that starts by itself is another game of the same name.
+        if disc::sega_cd(opened.as_mut()).ok().flatten().is_some_and(|d| !d.region.is_empty()) {
+            continue;
+        }
+        let console = tessera_megadrive::Genesis::new(&loaded.file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+        loaded.system = Box::new(console.with_disc(opened));
+        break;
+    }
+    Ok(loaded)
+}
+
 /// Unpack, identify and build in one step.
 pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
     let file = unpack(name, data)?;
@@ -1238,6 +1277,31 @@ mod tests {
         assert_eq!(l.kind, SystemKind::PlayStation);
         assert_eq!(l.title, "Game");
         assert_eq!(l.system.info().id, "psx");
+    }
+
+    #[test]
+    fn a_genesis_cartridge_takes_the_disc_of_its_name_beside_it() {
+        let mut rom = vec![0; 0x1000];
+        rom[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+        let takes = |name: &str, sheet: &str, data: Vec<u8>| {
+            let mut beside = |n: &str| -> std::io::Result<Box<dyn ReadSeek>> {
+                match n {
+                    "Game.cue" => Ok(Box::new(Cursor::new(sheet.as_bytes().to_vec()))),
+                    "Game.iso" => Ok(Box::new(Cursor::new(data.clone()))),
+                    _ => Err(std::io::ErrorKind::NotFound.into()),
+                }
+            };
+            let l = load_beside(name, rom.clone(), &mut beside).unwrap();
+            assert_eq!((l.kind, l.system.info().id), (SystemKind::Megadrive, "megadrive"));
+            l.system.bios_files().iter().any(|b| b.file_name == "bios_CD_U.bin")
+        };
+        let music = "FILE \"Game.iso\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n";
+        let data = "FILE \"Game.iso\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n";
+        assert!(takes("Game.md", music, vec![0; 2352 * 20]));
+        assert!(takes("Game.md", data, vec![0; 2048 * 20]));
+        assert!(!takes("Other.md", music, vec![0; 2352 * 20]));
+        assert!(!takes("Game.md", data, disc::tests::sega_cd_image(0x7A).concat()), "a game of its own");
+        assert!(!takes("Game.md", "not a sheet", Vec::new()), "plays without");
     }
 
     #[test]

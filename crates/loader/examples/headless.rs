@@ -32,7 +32,6 @@
 use std::time::Instant;
 
 use tessera_core::{Button, Framebuffer, InputState};
-use tessera_loader::load;
 
 fn parse_button(s: &str) -> Option<Button> {
     Some(match s.to_ascii_lowercase().as_str() {
@@ -180,16 +179,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = path.ok_or("usage: headless <file> [frames] [--png out.png] [--wav out.wav] [--press button@frame]")?;
 
     let name = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
+    let open = |p: &std::path::Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
+        Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
+    };
+    let dir = std::path::Path::new(&path).parent().unwrap_or(std::path::Path::new("")).to_path_buf();
+    let mut beside = |n: &str| open(&dir.join(n));
     let game = if tessera_loader::disc::is_disc(&name) {
         // A disc is read a sector at a time; a cue sheet's files beside it.
-        let open = |p: &std::path::Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
-            Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
-        };
-        let dir = std::path::Path::new(&path).parent().unwrap_or(std::path::Path::new("")).to_path_buf();
-        let mut beside = |n: &str| open(&dir.join(n));
         tessera_loader::load_disc(&name, open(std::path::Path::new(&path))?, &mut beside)?
     } else {
-        load(&name, std::fs::read(&path)?)?
+        tessera_loader::load_beside(&name, std::fs::read(&path)?, &mut beside)?
     };
     println!("file: {} ({} bytes)", game.file.name, game.file.data.len());
     let mut system = game.system;

@@ -657,6 +657,7 @@ fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
 fn one_per_set(entries: &mut Vec<Entry>) {
     use tessera_loader::disc::disc_number;
     without_named(entries);
+    without_music(entries);
     // The name's stem without its disc number: what a set's files share.
     let set = |name: &str| {
         let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
@@ -915,6 +916,20 @@ fn without_named(entries: &mut Vec<Entry>) {
     };
     let sheets: HashSet<(String, String)> = entries.iter().filter(|e| sheet_rank(&e.name).is_some()).filter_map(disc).collect();
     entries.retain(|e| !is_loose(&e.name) || disc(e).is_none_or(|d| !sheets.contains(&d)));
+}
+
+/// Leaves out the discs of music that cartridges beside them play
+/// ([`tessera_loader::load_beside`]): ones no console starts.
+fn without_music(entries: &mut Vec<Entry>) {
+    let is = |e: &Entry, kind| e.system.is_some_and(|s| s.kind == kind);
+    let discs: HashSet<(String, String)> = entries
+        .iter()
+        .filter(|e| is(e, SystemKind::Megadrive))
+        .flat_map(|e| tessera_loader::disc_names(&e.name).into_iter().map(|n| (folder_of(&e.location).to_string(), n.to_lowercase())))
+        .collect();
+    entries.retain(|e| {
+        !is(e, SystemKind::SegaCd) || e.id.is_none() || !e.region().is_empty() || !discs.contains(&(folder_of(&e.location).to_string(), e.name.to_lowercase()))
+    });
 }
 
 fn is_dat(name: &str) -> bool {
@@ -1955,6 +1970,26 @@ mod tests {
         assert!(kept.len() == first.len() && first.iter().all(|e| kept.iter().any(|f| f.name == e.name)));
         assert_eq!(names(kept), ["Loose.m3u", "Show (Prototype).m3u", "Trap (NA).m3u", "Trap (USA) (Disc 1).chd"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_disc_of_music_shows_as_the_cartridge_that_plays_it() {
+        let dir = temp_dir("mode-1");
+        make(&dir, &["genesis/.keep"]);
+        let mut rom = vec![0u8; 0x400];
+        rom[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+        std::fs::write(dir.join("genesis/Song.md"), &rom).unwrap();
+        for name in ["Song", "Lone"] {
+            std::fs::write(dir.join(format!("genesis/{name}.cue")), "FILE \"music.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n").unwrap();
+        }
+        std::fs::write(dir.join("genesis/music.bin"), vec![0; 2352 * 20]).unwrap();
+        let mut last = Vec::new();
+        run(&DirFolders::new(vec![dir.clone()]), None, &mut |entries, _| {
+            last = entries.iter().map(|e| e.name.clone()).collect();
+            true
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(last, ["Lone.cue", "Song.md"]);
     }
 
     #[test]

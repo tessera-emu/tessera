@@ -128,6 +128,10 @@ pub const SEGA_CD_BIOS: &[BiosFile] = &[
     },
 ];
 
+/// What a cartridge that comes with a disc can use: the console's own, and
+/// the Sega CD's.
+pub(crate) const BIOS_WITH_CD: &[BiosFile] = &[BIOS[0], BIOS[1], SEGA_CD_BIOS[0], SEGA_CD_BIOS[1], SEGA_CD_BIOS[2]];
+
 /// How long a Sega CD's BIOS is.
 const SEGA_CD_BIOS_SIZE: usize = 0x2_0000;
 

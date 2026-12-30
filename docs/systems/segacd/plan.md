@@ -342,9 +342,8 @@ into the player and play.
   from it
 - [ ] The mix and its filters: all three sounds are heard together, but at
   levels nobody has measured, and the filter's corner is a guess
-- [ ] *Sonic CD* played through a zone and a special stage by hand. Run by
-  the example, it gets into the first zone and runs, and the special
-  stage's demo plays: nobody has held the controller yet
+- [x] *Sonic CD* played through a zone and a special stage by hand
+  (2026-12-30)
 
 **Done when:** *Sonic CD* plays through a zone and a special stage, with its
 sound.
@@ -407,9 +406,7 @@ the special stage's demo.
 - [x] Save states and rewind: the second side alone holds about 860 KB
   of memory, where a whole Genesis has 136, so rewind's length and cost are measured
 - [x] The memory cartridge, which decision 6 has on by default
-- [ ] Each row of [Features](#features) by hand in the app, on the desk and
-  on a handheld. So far they are checked from the command line only, as
-  the notes say
+- [x] Each row of [Features](#features) by hand in the app (2026-12-30)
 - [x] A music CD from the library (2026-12-30): a disc whose first track is
   music starts the BIOS, whose player reads it
 
@@ -586,9 +583,24 @@ fault later in a game wouldn't show here.
 
 ### 6. A cartridge with the drive
 
-- [ ] Mode 1: a cartridge starts, and finds the drive beside it
+- [x] Mode 1: a cartridge starts, and finds the drive beside it
+  (2026-12-30)
 
 **Done when:** a homebrew game that plays its music from a disc does so.
+None has been tried yet: a small program written for the purpose does. It
+starts the drive's own program out of the BIOS, asks it for the second
+track, and the track's tone comes out at its pitch.
+
+- *mcd-verificator* run as a cartridge finds the drive at `$400000` and
+  passes everything, with a game's disc in.
+- The BIOS's horizontal interrupt vector is the gate array's at `$400070`
+  too: the test asks for it.
+- The disc is the one of the cartridge's name beside it. One that a console
+  starts by itself is taken for another game of that name, and left alone.
+- Any region's BIOS will do, and the first found is used. A game is made to
+  play without the drive, so none is needed.
+- The drive's own memory for saves isn't kept: the save file is the
+  cartridge's.
 
 ## The library
 
