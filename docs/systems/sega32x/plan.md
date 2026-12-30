@@ -1,8 +1,8 @@
 # 32X plan
 
-Started 2026-12-30. [Steps 0 to 4](#0-groundwork) are built: games play
-in the app, at full speed on a fast device. [Playing further](#5-the-library)
-and [being faster](#6-fast-enough) are left, and any of the
+Started 2026-12-30. [Steps 0 to 5](#0-groundwork) are built, but for
+*testpico*: games play in the app, at full speed on a fast device.
+[Being faster](#6-fast-enough) is next, and any of the
 [decisions](#decisions) can still change.
 
 **Goal:** the 32X, accurate first, on the
@@ -87,7 +87,7 @@ Each step ends with something that can be checked.
   53 MB)
 - [ ] *testpico* has no build to download, only its source, and building it
   takes compilers for the 68000 and the SH-2 that aren't here. Left for
-  step 5
+  [step 5](#5-the-library)
 
 **Done when:** 32X games show in the library with their titles, and starting
 one says it can't be played yet.
@@ -225,8 +225,41 @@ Checked with games, in the app or by a script that presses buttons:
 
 ### 5. The library
 
-- [ ] Every file run for 90 seconds, with a picture of each looked at
-- [ ] The games [known to be hard](#known-to-be-hard), further in
+- [x] Every file run for 90 seconds, with a picture of each looked at
+  (2026-12-30), once untouched and once with buttons pressed, nine pictures
+  of each run
+- [x] The games [known to be hard](#known-to-be-hard), further in
+  (2026-12-30)
+- [ ] *testpico*, left over from [step 0](#0-groundwork): it needs compilers
+  for the 68000 and the SH-2, and an assembler for the Z80
+
+Nothing crashed in Tessera, and no fault of its own was found. The buttons
+were pressed by a script, so nobody has played these games through:
+
+| Game | How far |
+|---|---|
+| Brutal | Five minutes of its own demos, and fights |
+| Knuckles' Chaotix | Five minutes of its demos, through several levels; the opening stage finished, the training skipped, the next stage begun, and back to the title after losing. No later stage was finished |
+| Metal Head | The first mission finished, into the shop; and in another run lost, to its game over screen |
+| Mortal Kombat II | Five minutes of demos, and several fights, won and lost |
+| Shadow Squadron | Five minutes of demos, and three minutes of the first mission |
+| Virtua Racing Deluxe | Five minutes of demos over several courses, and races until the time ran out |
+| Primal Rage | Five minutes of demos, and fights until the game was over |
+| NFL Quarterback Club | Through every menu to the coin toss, with the two pictures in line. No play was run |
+
+The other games ran for over three minutes twice, with buttons pressed; some
+of that was spent in a menu or paused.
+
+What looked wrong and isn't Tessera's:
+
+- The *X-Men* prototype can stop on its own error screen in the first level.
+  With enough on screen it writes past the end of a buffer into the list
+  beside it, and then follows an address that isn't one.
+- Two of the homebrew pictures are scrambled. They differ from the right one
+  in a single byte, the picture's mode, and show the same data in the wrong
+  one.
+- The homebrew picture "for Emulators" stays dark: it draws where a console
+  has no frame memory. The one "for Hardware" shows.
 
 **Done when:** none crashes, and each fault found is fixed or written down.
 
