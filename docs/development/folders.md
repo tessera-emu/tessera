@@ -189,11 +189,10 @@ Tessera folder is moved with no file lost.
 
 **Built 2026-12-30** (`crates/app/src/by_system.rs`). The system is part of the
 name everything is kept by (`gba/Aero the Acro-Bat (USA)`), so files, favorites
-and settings followed from one change. On a copy of the Retroid's folder, with
-the card's file names for a library, 67 of 92 files moved and every one kept
-its contents. The rest were of games that list didn't have: 32X ones whose
-names are inside their zips, which the app itself then moved, and Genesis ones
-since replaced by files of another name. Not tried yet: two players, and
+and settings followed from one change. On the Retroid, 77 of its 92
+files moved and every one kept its contents. The other 15 are of seven Genesis
+games whose files have since been replaced by ones of another name, so they
+had no game before either. Not tried yet: two players, and
 linked games, with real files.
 
 ### 2. Settings in the folder
