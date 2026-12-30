@@ -27,6 +27,7 @@ checks the parts of it a script can, and CI runs it.
 | [SG-1000](guide/sg-1000.md) | SG-1000 games: what works, and their settings |
 | [Master System and Game Gear](guide/master-system.md) | The same for both: their controllers, FM sound and 3-D games |
 | [Sega CD and Mega-CD](guide/sega-cd.md) | The same for the Sega CD: its BIOS files, saves and discs |
+| [32X](guide/32x.md) | The same for the 32X: its settings and boot ROMs |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
@@ -61,6 +62,7 @@ checks the parts of it a script can, and CI runs it.
 | [Master System compatibility](systems/mastersystem/compatibility.md) | Both libraries run through it, and what that found |
 | [Master System saves](systems/mastersystem/saves.md) | Their save files, and RetroArch's cores |
 | [Sega CD plan](systems/segacd/plan.md) | How the Sega CD core is being built on the Genesis one: what proves it, the decisions, and the steps |
+| [32X plan](systems/sega32x/plan.md) | How the 32X is to be built on the Genesis core: what proves it, the decisions, and the steps |
 | [Genesis plan](systems/megadrive/plan.md) | How the Genesis core will be built, and the Master System, Game Gear and SG-1000 after it: what proves it, the decisions, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 

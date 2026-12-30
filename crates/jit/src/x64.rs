@@ -250,6 +250,72 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                     _ => return Err(format!("no {size}-byte stores")),
                 }
             }
+            Op::Swap { size, signed, dst, src } => {
+                get(&mut a, k, EAX, Src::Slot(src));
+                x64!(a; bswap eax);
+                match (size, signed) {
+                    (2, true) => x64!(a; sar eax, 16),
+                    (2, false) => x64!(a; shr eax, 16),
+                    (4, _) => {}
+                    _ => return Err(format!("no {size}-byte swaps")),
+                }
+                put(&mut a, k, dst);
+            }
+            Op::Mul { signed, dst, high, a: x, b } => {
+                get(&mut a, k, EAX, x);
+                get(&mut a, k, ECX, b);
+                if signed {
+                    x64!(a; imul ecx);
+                } else {
+                    x64!(a; mul ecx);
+                }
+                put(&mut a, k, dst);
+                if let Some(high) = high {
+                    x64!(a; mov eax, edx);
+                    put(&mut a, k, high);
+                }
+            }
+            Op::BranchMasked { a: x, mask, value, eq, to } => {
+                let l = labels[to.0 as usize];
+                get(&mut a, k, EAX, Src::Slot(x));
+                x64!(a; and eax, mask as i32 ; cmp eax, value as i32);
+                if eq {
+                    x64!(a; je =>l);
+                } else {
+                    x64!(a; jne =>l);
+                }
+            }
+            Op::Lookup { ptr, addr, dst, miss } => {
+                let l = labels[miss.0 as usize];
+                get(&mut a, k, EAX, Src::Slot(addr));
+                x64!(a
+                    ; mov rcx, [rbx + ptr as i32]
+                    ; mov edx, eax
+                    ; and edx, 0x3F0
+                    ; add rcx, rdx
+                    ; mov edx, eax
+                    ; shr edx, 10
+                    ; cmp edx, [rcx]
+                    ; jne =>l
+                    ; and eax, 15
+                    ; or eax, [rcx + 4]
+                );
+                put(&mut a, k, dst);
+            }
+            Op::Unmark { ptr, addr } => {
+                get(&mut a, k, EAX, Src::Slot(addr));
+                x64!(a; mov rcx, [rbx + ptr as i32] ; and eax, 0x3F0 ; mov DWORD [rcx + rax + 8], 0);
+            }
+            Op::Same { ptr, offset, cell, to } => {
+                let l = labels[to.0 as usize];
+                x64!(a
+                    ; mov rcx, [rbx + ptr as i32]
+                    ; mov eax, [rcx + offset as i32]
+                    ; mov rcx, QWORD cell as i64
+                    ; cmp eax, [rcx]
+                    ; jne =>l
+                );
+            }
             Op::Countdown { n, to } => {
                 let l = labels[to.0 as usize];
                 match kept(k, ir::COUNTDOWN) {

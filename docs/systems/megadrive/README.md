@@ -66,8 +66,8 @@ is in [the guide](../../guide/genesis.md).
 - *Super Skidmarks*' two extra ports, and unlicensed boards the library
   didn't have.
 - The Master System's games, and the video chip's mode for them.
-- A 32X game in a Genesis folder isn't taken for a Genesis one, and
-  isn't shown.
+- A 32X game in a Genesis folder shows as a 32X game, and plays as one
+  ([its plan](../sega32x/plan.md)).
 
 ## The library it was read against
 

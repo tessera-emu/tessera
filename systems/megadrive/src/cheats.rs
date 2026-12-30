@@ -52,6 +52,9 @@ pub fn parse(code: &str) -> Result<Cheat, String> {
 }
 
 fn place(addr: u32, value: u16, byte: bool) -> Result<Cheat, String> {
+    // Many are written for a byte with a word's digits, as other emulators
+    // take them.
+    let byte = byte || addr & 1 != 0 && addr >= 0xE0_0000 && value <= 0xFF;
     if !byte && addr & 1 != 0 {
         return Err(format!("This code changes a word at ${addr:06X}, and words are at even addresses"));
     }
@@ -73,6 +76,7 @@ mod tests {
         assert_eq!(parse("FFFE12:0063"), Ok(Cheat::Word(0xFE12, 0x63)));
         assert_eq!(parse("fffe1200 63"), Ok(Cheat::Word(0xFE12, 0x63)));
         assert_eq!(parse("FFFE13:63"), Ok(Cheat::Byte(0xFE13, 0x63)));
+        assert_eq!(parse("FFFE13:0063"), Ok(Cheat::Byte(0xFE13, 0x63)));
         assert_eq!(parse("00334A:6002"), Ok(Cheat::Rom(0x334A, 0x6002)));
     }
 
@@ -91,7 +95,7 @@ mod tests {
 
     #[test]
     fn other_text_is_refused() {
-        for bad in ["", "FFFE1", "FFFE12:00G3", "RFA-A6VR", "OOOO-OOOO", "FFFE13:0063", "A10000:0000", "FFFE12:+063"] {
+        for bad in ["", "FFFE1", "FFFE12:00G3", "RFA-A6VR", "OOOO-OOOO", "FFFE13:0163", "A10000:0000", "FFFE12:+063"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

@@ -2,9 +2,9 @@
 //! system that needs one.
 //!
 //! 1. A CPU front end decodes a guest block and lowers it into the IR
-//!    ([`ir`]). The first is the PS1's R3000A ([`mips`]); it lives here, not
-//!    in `tessera-cpu`, which stays the interpreter the recompiler checks
-//!    itself against.
+//!    ([`ir`]). There are two, the PS1's R3000A ([`mips`]) and the 32X's
+//!    SH-2 ([`sh2`]); they live here, not in `tessera-cpu`, which stays the
+//!    interpreter the recompiler checks itself against.
 //! 2. Shared passes on the IR come next: register allocation first, then
 //!    constant folding and dead-flag elimination as later guests need them.
 //! 3. dynasm-rs emits host code from the IR, one lowering for x86-64
@@ -25,6 +25,7 @@ pub mod aarch64;
 pub mod exec;
 pub mod ir;
 pub mod mips;
+pub mod sh2;
 pub mod spike;
 #[cfg(target_arch = "x86_64")]
 pub mod x64;

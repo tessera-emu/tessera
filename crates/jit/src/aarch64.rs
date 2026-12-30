@@ -104,6 +104,29 @@ fn get(a: &mut Asm, k: &Kept, r: u8, src: Src) -> Result<(), String> {
     Ok(())
 }
 
+/// The register src is kept in, or `r` with it.
+fn read(a: &mut Asm, k: &Kept, r: u8, src: Src) -> Result<u8, String> {
+    if let Src::Slot(s) = src
+        && let Some(h) = kept(k, s)
+    {
+        return Ok(h);
+    }
+    get(a, k, r, src)?;
+    Ok(r)
+}
+
+/// The register to work a slot out in: its own, or w9.
+fn into(k: &Kept, s: Slot) -> u8 {
+    kept(k, s).unwrap_or(W9)
+}
+
+/// Write a slot's register ([`into`]) to memory.
+fn store(a: &mut Asm, s: Slot, r: u8) -> Result<(), String> {
+    let (b, o) = place(s)?;
+    a64!(a; str W(r), [X(b), o]);
+    Ok(())
+}
+
 /// slot = w9.
 fn put(a: &mut Asm, k: &Kept, s: Slot) -> Result<(), String> {
     let (b, o) = place(s)?;
@@ -116,19 +139,14 @@ fn put(a: &mut Asm, k: &Kept, s: Slot) -> Result<(), String> {
 
 /// The flags of `x - b`, with x in w9.
 fn compare(a: &mut Asm, k: &Kept, x: Src, b: Src) -> Result<(), String> {
-    get(a, k, W9, x)?;
+    let x = read(a, k, W9, x)?;
     match b {
-        Src::Imm(v) if v < 1 << 12 => a64!(a; cmp w9, v),
-        Src::Slot(s) => match kept(k, s) {
-            Some(h) => a64!(a; cmp w9, W(h)),
-            None => {
-                get(a, k, W10, b)?;
-                a64!(a; cmp w9, w10);
-            }
-        },
-        Src::Imm(_) => {
-            get(a, k, W10, b)?;
-            a64!(a; cmp w9, w10);
+        // An immediate's register is of the stack pointer's family in
+        // dynasm's encoding.
+        Src::Imm(v) if v < 1 << 12 => a64!(a; cmp WSP(x), v),
+        _ => {
+            let b = read(a, k, W10, b)?;
+            a64!(a; cmp W(x), W(b));
         }
     }
     Ok(())
@@ -174,8 +192,11 @@ fn address(a: &mut Asm, k: &Kept, ptr: u32, index: Slot, mask: u32) -> Result<()
             a64!(a; ldr w12, [X(b), o]);
         }
     }
+    if mask == u32::MAX {
+        return Ok(());
+    }
     // Low ones are a logical immediate; anything else goes through w13.
-    if mask != 0 && mask != u32::MAX && mask & mask.wrapping_add(1) == 0 {
+    if mask != 0 && mask & mask.wrapping_add(1) == 0 {
         a64!(a; and w12, w12, mask);
     } else {
         imm(a, 13, mask);
@@ -218,40 +239,42 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
     for op in &block.ops {
         match *op {
             Op::Alu { op, dst, a: x, b } => {
-                get(&mut a, k, W9, x)?;
+                let x = read(&mut a, k, W9, x)?;
+                let d = into(k, dst);
                 match (op, b) {
                     (Alu::Shl | Alu::Shr | Alu::Sar, Src::Imm(n)) => {
                         let n = n & 31;
                         match op {
-                            Alu::Shl => a64!(a; lsl w9, w9, n),
-                            Alu::Shr => a64!(a; lsr w9, w9, n),
-                            _ => a64!(a; asr w9, w9, n),
+                            Alu::Shl => a64!(a; lsl W(d), W(x), n),
+                            Alu::Shr => a64!(a; lsr W(d), W(x), n),
+                            _ => a64!(a; asr W(d), W(x), n),
                         }
                     }
-                    (Alu::Add, Src::Imm(v)) if v < 1 << 12 => a64!(a; add w9, w9, v),
-                    (Alu::Sub, Src::Imm(v)) if v < 1 << 12 => a64!(a; sub w9, w9, v),
+                    (Alu::Add, Src::Imm(v)) if v < 1 << 12 => a64!(a; add WSP(d), WSP(x), v),
+                    (Alu::Sub, Src::Imm(v)) if v < 1 << 12 => a64!(a; sub WSP(d), WSP(x), v),
                     (_, b) => {
-                        get(&mut a, k, W10, b)?;
+                        let b = read(&mut a, k, W10, b)?;
                         // The register shifts take the amount modulo 32,
                         // as the IR says.
                         match op {
-                            Alu::Add => a64!(a; add w9, w9, w10),
-                            Alu::Sub => a64!(a; sub w9, w9, w10),
-                            Alu::And => a64!(a; and w9, w9, w10),
-                            Alu::Or => a64!(a; orr w9, w9, w10),
-                            Alu::Xor => a64!(a; eor w9, w9, w10),
-                            Alu::Nor => a64!(a; orr w9, w9, w10 ; mvn w9, w9),
-                            Alu::Shl => a64!(a; lsl w9, w9, w10),
-                            Alu::Shr => a64!(a; lsr w9, w9, w10),
-                            Alu::Sar => a64!(a; asr w9, w9, w10),
+                            Alu::Add => a64!(a; add W(d), W(x), W(b)),
+                            Alu::Sub => a64!(a; sub W(d), W(x), W(b)),
+                            Alu::And => a64!(a; and W(d), W(x), W(b)),
+                            Alu::Or => a64!(a; orr W(d), W(x), W(b)),
+                            Alu::Xor => a64!(a; eor W(d), W(x), W(b)),
+                            Alu::Nor => a64!(a; orr W(d), W(x), W(b) ; mvn W(d), W(d)),
+                            Alu::Shl => a64!(a; lsl W(d), W(x), W(b)),
+                            Alu::Shr => a64!(a; lsr W(d), W(x), W(b)),
+                            Alu::Sar => a64!(a; asr W(d), W(x), W(b)),
                         }
                     }
                 }
-                put(&mut a, k, dst)?;
+                store(&mut a, dst, d)?;
             }
             Op::Mov { dst, src } => {
-                get(&mut a, k, W9, src)?;
-                put(&mut a, k, dst)?;
+                let d = into(k, dst);
+                get(&mut a, k, d, src)?;
+                store(&mut a, dst, d)?;
             }
             Op::Set { cond, dst, a: x, b } => {
                 compare(&mut a, k, x, b)?;
@@ -307,6 +330,76 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                     _ => return Err(format!("no {size}-byte stores")),
                 }
             }
+            Op::Swap { size, signed, dst, src } => {
+                let (x, d) = (read(&mut a, k, W9, Src::Slot(src))?, into(k, dst));
+                match (size, signed) {
+                    (2, false) => a64!(a; rev W(d), W(x) ; lsr W(d), W(d), 16),
+                    (2, true) => a64!(a; rev W(d), W(x) ; asr W(d), W(d), 16),
+                    (4, _) => a64!(a; rev W(d), W(x)),
+                    _ => return Err(format!("no {size}-byte swaps")),
+                }
+                store(&mut a, dst, d)?;
+            }
+            Op::Mul { signed, dst, high, a: x, b } => {
+                let (x, y) = (read(&mut a, k, W9, x)?, read(&mut a, k, W10, b)?);
+                if signed {
+                    a64!(a; smull x9, W(x), W(y));
+                } else {
+                    a64!(a; umull x9, W(x), W(y));
+                }
+                if let Some(high) = high {
+                    a64!(a; lsr x11, x9, 32);
+                    put(&mut a, k, dst)?;
+                    a64!(a; mov w9, w11);
+                    put(&mut a, k, high)?;
+                } else {
+                    put(&mut a, k, dst)?;
+                }
+            }
+            Op::BranchMasked { a: x, mask, value, eq, to } => {
+                let l = labels[to.0 as usize];
+                let x = read(&mut a, k, W9, Src::Slot(x))?;
+                match (mask, value) {
+                    // One bit, or a few from the lowest up.
+                    (_, 0) if mask.is_power_of_two() && eq => a64!(a; tbz W(x), mask.trailing_zeros(), =>l),
+                    (_, 0) if mask.is_power_of_two() => a64!(a; tbnz W(x), mask.trailing_zeros(), =>l),
+                    _ => {
+                        imm(&mut a, W10, mask);
+                        a64!(a; and w9, W(x), w10);
+                        if value < 1 << 12 {
+                            a64!(a; cmp w9, value);
+                        } else {
+                            imm(&mut a, W10, value);
+                            a64!(a; cmp w9, w10);
+                        }
+                        jump_if(&mut a, if eq { Cond::Eq } else { Cond::Ne }, l);
+                    }
+                }
+            }
+            Op::Lookup { ptr, addr, dst, miss } => {
+                let l = labels[miss.0 as usize];
+                let (x, d) = (read(&mut a, k, W9, Src::Slot(addr))?, into(k, dst));
+                a64!(a
+                    ; ldr x11, [x20, ptr]
+                    ; and w12, W(x), 0x3F0
+                    ; add x11, x11, x12
+                    ; ldp w12, w13, [x11]
+                    ; cmp w12, W(x), lsr 10
+                    ; b.ne =>l
+                    ; and w12, W(x), 15
+                    ; orr W(d), w13, w12
+                );
+                store(&mut a, dst, d)?;
+            }
+            Op::Unmark { ptr, addr } => {
+                let x = read(&mut a, k, W9, Src::Slot(addr))?;
+                a64!(a; ldr x11, [x20, ptr] ; and w12, W(x), 0x3F0 ; add x11, x11, x12 ; str wzr, [x11, 8]);
+            }
+            Op::Same { ptr, offset, cell, to } => {
+                let l = labels[to.0 as usize];
+                imm64(&mut a, 12, cell as u64);
+                a64!(a; ldr x11, [x20, ptr] ; ldr w9, [x11, offset] ; ldr w10, [x12] ; cmp w9, w10 ; b.ne =>l);
+            }
             Op::Countdown { n, to } => {
                 // The countdown is the context's first word. The flags of
                 // the subtraction decide, as `sub` and `jle` do on x86-64.
@@ -320,8 +413,6 @@ pub fn lower(block: &Block) -> Result<(Vec<u8>, usize), String> {
                     }
                 };
                 if n < 1 << 12 {
-                    // An immediate's source register is of the stack
-                    // pointer's family in dynasm's encoding.
                     a64!(a; subs W(r), WSP(r), n);
                 } else {
                     imm(&mut a, W10, n);

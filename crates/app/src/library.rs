@@ -1052,7 +1052,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 5";
+const IDS_VERSION: &str = "tessera library ids 6";
 
 /// A text field for a tab-separated line.
 fn field(s: &str) -> String {
@@ -1444,7 +1444,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "pv1000", "samcoupe", "saturn", "scummvm",
-    "scv", "sega32x", "solarus", "spectravideo", "stv",
+    "scv", "solarus", "spectravideo", "stv",
     "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
     "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",
     "wii", "wiiu", "wonderswan", "wonderswancolor", "x1", "x68000", "xbox", "xbox360",
@@ -1506,6 +1506,8 @@ mod tests {
         };
         // A Genesis cartridge is often a `.bin`, of any size up to a cartridge's.
         assert_eq!(system("genesis", "Game (USA).bin", 0x8_0000), Some(Some("megadrive")));
+        assert_eq!(system("Sega 32X", "Game (USA).zip", 0x8_0000), Some(Some("sega32x")));
+        assert_eq!(system("roms", "Game (USA).32x", 0x8_0000), Some(Some("sega32x")));
         assert_eq!(system("megadrive", "Game (USA).md", 0x8_0000), Some(Some("megadrive")));
         assert_eq!(system("genesis", "Track 1.bin", 700 << 20), None);
         // A disc's track is one only in a disc system's folder, and a
@@ -1910,7 +1912,7 @@ mod tests {
 
     #[test]
     fn other_systems_folders_are_skipped() {
-        for name in ["saturn", "ZX Spectrum", "Sega 32X", "ColecoVision", "PS2"] {
+        for name in ["saturn", "ZX Spectrum", "ColecoVision", "PS2"] {
             assert!(skipped_folder(name), "{name}");
         }
         for name in ["gb", "gbc", "Game Boy", "sgb", "PSX", "nes", "famicom", "sg-1000", "gamegear", "Nintendo", "Homebrew", "roms"] {

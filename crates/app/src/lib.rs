@@ -3085,7 +3085,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 13] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 14] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -3137,6 +3137,11 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 13] = [
         "segacd",
         include_bytes!("../systems/consoles/segacd.svg"),
         // It's played with the Genesis's.
+        include_bytes!("../systems/controllers/megadrive.svg"),
+    ),
+    (
+        "sega32x",
+        include_bytes!("../systems/consoles/sega32x.svg"),
         include_bytes!("../systems/controllers/megadrive.svg"),
     ),
     (

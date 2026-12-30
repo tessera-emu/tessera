@@ -14,6 +14,7 @@ mod header;
 mod i2c;
 mod io;
 pub mod retroarch;
+mod s32x;
 mod segacd;
 mod sound;
 mod svp;
@@ -23,7 +24,7 @@ pub mod ym2612;
 pub use console::{Controllers, Genesis, LoadError, Region};
 pub use segacd::SegaCd;
 pub use boards::{EEPROMS, Eeprom, Line, eeprom_of};
-pub use header::{Header, Ram, Regions, SMD_HEADER, is_cartridge, is_smd, plain};
+pub use header::{Header, Ram, Regions, SMD_HEADER, is_32x, is_cartridge, is_smd, plain};
 
 use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};
 
@@ -76,6 +77,10 @@ pub const INFO: SystemInfo = SystemInfo {
 
 /// The Sega CD: the same console, with a disc drive under or beside it.
 pub const SEGA_CD_INFO: SystemInfo = SystemInfo { id: "segacd", name: "Sega CD / Mega-CD", ..INFO };
+
+/// The 32X: the same console, with two more processors in the slot under
+/// the cartridge.
+pub const SEGA_32X_INFO: SystemInfo = SystemInfo { id: "sega32x", name: "32X", ..INFO };
 
 /// How long the boot ROM is.
 pub const BOOT_ROM_SIZE: usize = 0x800;
@@ -132,6 +137,15 @@ pub const SEGA_CD_BIOS: &[BiosFile] = &[
 /// the Sega CD's.
 pub(crate) const BIOS_WITH_CD: &[BiosFile] = &[BIOS[0], BIOS[1], SEGA_CD_BIOS[0], SEGA_CD_BIOS[1], SEGA_CD_BIOS[2]];
 
+/// The 32X's boot ROMs, one for each of its game's three processors, which
+/// check the cartridge and start the two SH-2s. A game starts without them,
+/// and is started by them if all three are there.
+pub const SEGA_32X_BIOS: &[BiosFile] = &[
+    BiosFile { file_name: "32X_G_BIOS.BIN", alt_names: &[], description: "32X boot ROM (68000)", size: 0x100, required: false },
+    BiosFile { file_name: "32X_M_BIOS.BIN", alt_names: &[], description: "32X boot ROM (master SH-2)", size: 0x800, required: false },
+    BiosFile { file_name: "32X_S_BIOS.BIN", alt_names: &[], description: "32X boot ROM (slave SH-2)", size: 0x400, required: false },
+];
+
 /// How long a Sega CD's BIOS is.
 const SEGA_CD_BIOS_SIZE: usize = 0x2_0000;
 
@@ -151,6 +165,24 @@ pub const SEGA_CD_SETTINGS: &[SettingDef] = &[
         key: "memory_cart",
         label: "Memory cartridge",
         description: "The Backup RAM Cart in the console's slot: sixteen times the room for saves the console has itself, which holds only a few games'. Games and the BIOS offer it where there is one. Each game has its own here, kept with its save.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
+];
+
+/// The 32X's: the console's, but for its boot ROM, whose place the 32X's
+/// own takes, and how its processors are run.
+pub const SEGA_32X_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        kind: SettingKind::Choice(&[("auto", "Auto"), ("americas", "Genesis 32X (Americas)"), ("japan", "Super 32X (Japan)"), ("europe", "Mega Drive 32X (Europe)")]),
+        ..SETTINGS[0]
+    },
+    SETTINGS[1],
+    SETTINGS[2],
+    SettingDef {
+        key: "recompiler",
+        label: "Recompiler",
+        description: "Run the code for the 32X's two processors compiled for this device's: faster, with the same results. Off runs it an instruction at a time, which is slower.",
         kind: SettingKind::Toggle,
         default: "true",
     },

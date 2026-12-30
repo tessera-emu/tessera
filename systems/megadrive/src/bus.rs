@@ -32,6 +32,9 @@ pub const Z80: u64 = 15;
 const REFRESH_EVERY: u64 = 128 * M68K;
 const REFRESH_HOLD: u64 = 2 * M68K;
 
+/// The 32X's registers, from 0xA10000.
+const S32X: std::ops::Range<u32> = 0x5100..0x5400;
+
 /// The cartridge and the 68000's memory: what a DMA reads from.
 pub struct Memory {
     pub cart: Cart,
@@ -56,6 +59,7 @@ impl DmaSource for Memory {
             0x00..=0x3F => self.cart.word(addr),
             0xE0..=0xFF => self.ram_word(addr),
             0x40..=0x7F => self.cart.beside_for_dma(addr).unwrap_or(0xFFFF),
+            0x80..=0x9F => self.cart.answer(addr).unwrap_or(0xFFFF),
             _ => 0xFFFF,
         }
     }
@@ -134,7 +138,13 @@ impl Wires {
     fn lines(&mut self) {
         self.interrupt = self.vdp.interrupt();
         self.z80_interrupt = self.vdp.z80_interrupt();
-        self.frame |= self.vdp.take_frame();
+        if self.vdp.take_frame() {
+            self.frame = true;
+            if self.memory.cart.has_32x() {
+                let next = self.vdp.beam_at(0, 0.0);
+                self.memory.cart.show_32x(self.vdp.framebuffer(), self.clock, next);
+            }
+        }
     }
 
     /// Whether the 68000 has the Z80's bus: it asked, and the Z80 has
@@ -251,7 +261,7 @@ impl Wires {
             self.memory.cart.run_to(self.clock);
             return self.memory.cart.read_svp(addr).unwrap_or(self.open);
         }
-        self.memory.cart.read_register(addr).unwrap_or(self.open)
+        self.memory.cart.read_32x(addr).or_else(|| self.memory.cart.read_register(addr)).unwrap_or(self.open)
     }
 
     fn other_write(&mut self, addr: u32, value: u16) {
@@ -372,6 +382,7 @@ impl Wires {
             // A byte is on both halves of the bus, and the Sega CD knows
             // which half was meant.
             0xA1 if addr & 0xFF00 == 0x2000 => self.memory.cart.write_cd(addr, u16::from_be_bytes([value; 2]), if addr & 1 == 0 { 0xFF00 } else { 0xFF }),
+            0xA1 if S32X.contains(&(addr & 0xFFFF)) => self.memory.cart.write_32x(addr, u16::from_be_bytes([value; 2]), if addr & 1 == 0 { 0xFF00 } else { 0xFF }),
             0xA1 => self.other_write(addr, u16::from_be_bytes([value; 2])),
             0xC0..=0xDF => self.vdp_write(addr, u16::from(value) << 8 | u16::from(value), self.clock),
             0xE0..=0xFF => self.memory.ram[addr as usize & 0xFFFF] = value,
@@ -387,6 +398,7 @@ impl Wires {
             0xA0 => self.write_byte(addr, (value >> 8) as u8),
             0xA1 if addr & 0xFFE0 == 0 => self.io_write(addr, value as u8),
             0xA1 if addr & 0xFF00 == 0x2000 => self.memory.cart.write_cd(addr, value, 0xFFFF),
+            0xA1 if S32X.contains(&(addr & 0xFFFF)) => self.memory.cart.write_32x(addr, value, 0xFFFF),
             0xA1 => self.other_write(addr, value),
             0xC0..=0xDF => self.vdp_write(addr, value, self.clock),
             0xE0..=0xFF => {
@@ -417,6 +429,13 @@ impl Wires {
                 let at = self.window(addr);
                 match at >> 16 {
                     0x00..=0x3F => self.memory.cart.byte(at),
+                    // The 32X's: the cartridge, where it moves that to,
+                    // and its registers.
+                    0x80..=0x9F | 0xA1 if self.memory.cart.has_32x() => {
+                        let cart = &mut self.memory.cart;
+                        let word = if at >> 16 == 0xA1 { cart.read_32x(at) } else { cart.answer(at) };
+                        word.map_or(0xFF, |w| w.to_be_bytes()[at as usize & 1])
+                    }
                     0xC0..=0xDF => {
                         let word = self.vdp_read(at);
                         (if at & 1 == 0 { word >> 8 } else { word }) as u8
@@ -436,6 +455,8 @@ impl Wires {
                 let at = self.window(addr);
                 match at >> 16 {
                     0x00..=0x3F => self.memory.cart.write_byte(at, value),
+                    0x80..=0x9F if self.memory.cart.has_32x() => self.memory.cart.write_answer(at, u16::from_be_bytes([value; 2]), at & 1 != 0),
+                    0xA1 if S32X.contains(&(at & 0xFFFF)) => self.memory.cart.write_32x(at, u16::from_be_bytes([value; 2]), if at & 1 == 0 { 0xFF00 } else { 0xFF }),
                     0xC0..=0xDF => self.vdp_write(at, u16::from(value) << 8 | u16::from(value), self.z80_clock),
                     0xE0..=0xFF => self.memory.ram[at as usize & 0xFFFF] = value,
                     _ => {}
@@ -485,12 +506,17 @@ impl z80::Bus for Wires {
 }
 
 impl Bus {
-    pub fn new(cart: Cart, pal: bool, overseas: bool, pads: [Device; 2]) -> Bus {
+    pub fn new(mut cart: Cart, pal: bool, overseas: bool, pads: [Device; 2]) -> Bus {
+        if let Some(s32x) = cart.s32x_mut() {
+            s32x.set_pal(pal);
+        }
+        let mut vdp = Vdp::new(pal);
+        vdp.beside = cart.has_32x();
         let wires = Wires {
             clock: 0,
             z80_clock: 0,
             memory: Memory { cart, ram: Box::new([0; 0x1_0000]) },
-            vdp: Vdp::new(pal),
+            vdp,
             z80_ram: Box::new([0; 0x2000]),
             bank: 0,
             bus_request: false,
@@ -518,6 +544,7 @@ impl Bus {
     pub fn reset(&mut self) {
         let w = &mut self.wires;
         w.vdp.reset();
+        w.memory.cart.press_reset();
         w.bank = 0;
         w.sound.reset_fm(w.clock);
         w.bus_request = false;

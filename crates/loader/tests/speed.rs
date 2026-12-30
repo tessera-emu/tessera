@@ -31,8 +31,10 @@ use tessera_loader::{SystemKind, load};
 /// one sound chip, 2026-12-29). The Master System measured 2.1 with its FM
 /// chip and the Game Gear 1.5 (the same, 2026-12-29). The Sega CD measured
 /// 3.1 beside a Genesis at 2.1 (both processors spinning, debug build, a
-/// Windows desktop, 2026-12-29).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::SegaCd, 7.0), (SystemKind::Sg1000, 1.8), (SystemKind::MasterSystem, 4.2), (SystemKind::GameGear, 3.0)];
+/// Windows desktop, 2026-12-29). The 32X measured 8.2 (all three processors
+/// spinning and both pictures drawn, debug build, an M-series Mac,
+/// 2026-12-30).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::SegaCd, 7.0), (SystemKind::Sega32x, 17.0), (SystemKind::Sg1000, 1.8), (SystemKind::MasterSystem, 4.2), (SystemKind::GameGear, 3.0)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -81,6 +83,38 @@ impl Disc for Blank {
 /// A system that keeps busy, made here.
 fn game(kind: SystemKind) -> Box<dyn System> {
     match kind {
+        SystemKind::Sega32x => {
+            // Both pictures on, and three loops: the 68000's in its
+            // memory, since the 32X moves the cartridge, and the SH-2s' in
+            // theirs.
+            let mut rom = vec![0u8; 0x1_0000];
+            rom[..8].copy_from_slice(&[0, 0xFF, 0, 0, 0, 0, 2, 0]);
+            rom[0x100..0x110].copy_from_slice(b"SEGA 32X        ");
+            rom[0x3C0..0x3D0].copy_from_slice(b"MARS CHECK MODE ");
+            // From 0x1000, 16 bytes to the memory's start, where both begin.
+            for (i, value) in [0x1000u32, 0, 0x10, 0x0600_0000, 0x0600_0000].into_iter().enumerate() {
+                rom[0x3D4 + i * 4..0x3D8 + i * 4].copy_from_slice(&value.to_be_bytes());
+            }
+            // ADD #1,R0; BRA to that; NOP
+            rom[0x1000..0x1006].copy_from_slice(&[0x70, 0x01, 0xAF, 0xFD, 0x00, 0x09]);
+            let code: &[u16] = &[
+                0x41F9, 0x0000, 0x021C, // LEA $21C,A0
+                0x43F9, 0x00FF, 0x0000, // LEA $FF0000,A1
+                0x303C, 0x003F, // MOVE.W #63,D0
+                0x32D8, // MOVE.W (A0)+,(A1)+
+                0x51C8, 0xFFFC, // DBRA D0 to that
+                0x4EF9, 0x00FF, 0x0000, // JMP $FF0000
+                0x33FC, 0x8144, 0x00C0, 0x0004, // MOVE.W #$8144,$C00004
+                0x33FC, 0x8C81, 0x00C0, 0x0004, // MOVE.W #$8C81,$C00004
+                0x33FC, 0x0003, 0x00A1, 0x5100, // MOVE.W #3,$A15100
+                0x33FC, 0x0001, 0x00A1, 0x5180, // MOVE.W #1,$A15180
+                0x60FE, // BRA to itself
+            ];
+            for (i, word) in code.iter().enumerate() {
+                rom[0x200 + i * 2..0x202 + i * 2].copy_from_slice(&word.to_be_bytes());
+            }
+            load("speed.32x", rom).unwrap().system
+        }
         SystemKind::SegaCd => {
             // A BIOS made here: the picture on, the second processor
             // given a loop of its own and let go, and a loop. Both

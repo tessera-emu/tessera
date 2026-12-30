@@ -21,7 +21,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use tessera_core::hash::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SYSTEMS, folder_key};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -41,6 +41,8 @@ pub enum SystemKind {
     Megadrive,
     /// The Sega CD, on the Genesis's core with its drive.
     SegaCd,
+    /// The 32X, which the Genesis core plays.
+    Sega32x,
     Sg1000,
     MasterSystem,
     GameGear,
@@ -77,13 +79,14 @@ impl SystemKind {
             SystemKind::Snes => false,
             SystemKind::Megadrive => false,
             SystemKind::SegaCd => false,
+            SystemKind::Sega32x => false,
             SystemKind::Sg1000 => false,
             SystemKind::MasterSystem => false,
             SystemKind::GameGear => true,
         }
     }
 
-    pub const ALL: [SystemKind; 10] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::SegaCd, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear];
+    pub const ALL: [SystemKind; 11] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::SegaCd, SystemKind::Sega32x, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -95,6 +98,7 @@ impl SystemKind {
             SystemKind::Snes => tessera_snes::INFO,
             SystemKind::Megadrive => tessera_megadrive::INFO,
             SystemKind::SegaCd => tessera_megadrive::SEGA_CD_INFO,
+            SystemKind::Sega32x => tessera_megadrive::SEGA_32X_INFO,
             SystemKind::Sg1000 => tessera_sg1000::INFO,
             SystemKind::MasterSystem => tessera_mastersystem::INFO,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_INFO,
@@ -121,6 +125,7 @@ impl SystemKind {
             SystemKind::Snes => "Super Nintendo",
             SystemKind::Megadrive => "Genesis / Mega Drive",
             SystemKind::SegaCd => "Sega CD / Mega-CD",
+            SystemKind::Sega32x => "32X",
             SystemKind::Sg1000 => "SG-1000",
             SystemKind::MasterSystem => "Master System",
             SystemKind::GameGear => "Game Gear",
@@ -137,6 +142,7 @@ impl SystemKind {
             SystemKind::Snes => tessera_snes::BIOS,
             SystemKind::Megadrive => tessera_megadrive::BIOS,
             SystemKind::SegaCd => tessera_megadrive::SEGA_CD_BIOS,
+            SystemKind::Sega32x => tessera_megadrive::SEGA_32X_BIOS,
             // It had none.
             SystemKind::Sg1000 => &[],
             SystemKind::MasterSystem => tessera_mastersystem::bios_files(false),
@@ -154,6 +160,7 @@ impl SystemKind {
             SystemKind::Snes => tessera_snes::SETTINGS,
             SystemKind::Megadrive => tessera_megadrive::SETTINGS,
             SystemKind::SegaCd => tessera_megadrive::SEGA_CD_SETTINGS,
+            SystemKind::Sega32x => tessera_megadrive::SEGA_32X_SETTINGS,
             SystemKind::Sg1000 => tessera_sg1000::SETTINGS,
             SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
@@ -179,6 +186,8 @@ impl SystemKind {
             // .smd = as a copier of the 1990s wrote it. Many are `.bin`
             // too, which says nothing: [`SystemKind::of`].
             SystemKind::Megadrive => &["md", "gen", "smd"],
+            // Many are named as a Genesis game: [`SystemKind::of`].
+            SystemKind::Sega32x => &["32x"],
             // .sc = for the SC-3000, the same machine with a keyboard.
             SystemKind::Sg1000 => &["sg", "sc"],
             SystemKind::MasterSystem => &["sms"],
@@ -218,8 +227,17 @@ impl SystemKind {
 
     /// The system an unpacked file's game is for: by its name, or by what
     /// it holds where the name says nothing (a Genesis game in a `.bin`).
+    /// A 32X game is often called what a Genesis game is, and is known by
+    /// what it holds too.
     pub fn of(file: &GameFile) -> Option<Self> {
-        Self::from_file_name(&file.name).or_else(|| (is_nameless(&file.name) && tessera_megadrive::is_cartridge(&file.data)).then_some(SystemKind::Megadrive))
+        let kind = Self::from_file_name(&file.name);
+        if kind == Some(SystemKind::Megadrive) || (kind.is_none() && is_nameless(&file.name)) {
+            if tessera_megadrive::is_32x(&file.data) {
+                return Some(SystemKind::Sega32x);
+            }
+            return kind.or_else(|| tessera_megadrive::is_cartridge(&file.data).then_some(SystemKind::Megadrive));
+        }
+        kind
     }
 
     /// What its games are for until one has been read: the first of its
@@ -500,11 +518,11 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             }
             (&SUPER_NINTENDO, None, header.map_or_else(String::new, |h| h.title))
         }
-        SystemKind::Megadrive => {
+        SystemKind::Megadrive | SystemKind::Sega32x => {
             // A copier's file is hashed as the cartridge has it.
             in_order = tessera_megadrive::plain(&file.data);
             hashed = &in_order;
-            (&MEGA_DRIVE, None, tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title))
+            (if kind == SystemKind::Sega32x { &SEGA_32X } else { &MEGA_DRIVE }, None, tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title))
         }
         // Its games say nothing of themselves.
         SystemKind::Sg1000 => (&SG_1000, None, String::new()),
@@ -679,7 +697,7 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::Sg1000 | SystemKind::MasterSystem)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::Sega32x | SystemKind::Sg1000 | SystemKind::MasterSystem)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             Some(SystemKind::GameGear) => gears.push(game_gear(&file)?),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
@@ -811,7 +829,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         }
         // Discs are read in pieces: `load_disc`.
         SystemKind::PlayStation | SystemKind::SegaCd => return Err(LoadError::UnknownFormat { name: file.name }),
-        SystemKind::Megadrive => {
+        SystemKind::Megadrive | SystemKind::Sega32x => {
             let console = tessera_megadrive::Genesis::new(&file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(console), title)
@@ -1277,6 +1295,21 @@ mod tests {
         assert_eq!(l.kind, SystemKind::PlayStation);
         assert_eq!(l.title, "Game");
         assert_eq!(l.system.info().id, "psx");
+    }
+
+    #[test]
+    fn a_32x_game_is_known_by_what_it_holds() {
+        let mut rom = vec![0; 0x1000];
+        rom[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+        rom[0x150..0x155].copy_from_slice(b"RINGS");
+        assert_eq!(identify("Game.md", rom.clone()).unwrap().system.id, "megadrive");
+        rom[0x3C0..0x3D0].copy_from_slice(b"MARS CHECK MODE ");
+        for name in ["Game.32x", "Game.md", "Game.bin"] {
+            let id = identify(name, rom.clone()).unwrap();
+            assert_eq!((id.kind, id.system.id, id.header_title.as_str(), id.crc32), (SystemKind::Sega32x, "sega32x", "RINGS", Some(crc32(&rom))), "{name}");
+            assert_eq!(load(name, rom.clone()).unwrap().system.info().id, "sega32x");
+        }
+        assert_eq!(identify("Game.zip", make_zip(&[("Game.bin", &rom)])).unwrap().system.id, "sega32x");
     }
 
     #[test]

@@ -27,6 +27,9 @@ betas before 0.1.0 are on the
   wrong.
 - **Genesis with a Sega CD:** cartridge games that play their music from a
   disc do so, with the disc beside the game under the same name.
+- **32X:** games from the Americas, Japan and Europe play, with saves, save
+  states, rewind and cheats. No BIOS is needed. The core is new, and needs a
+  faster device than the Genesis does.
 - **Library:** when finding your games takes more than a moment, a line at
   the bottom of the screen says how far it is, and a notice says how many
   new games were added.
@@ -52,6 +55,8 @@ betas before 0.1.0 are on the
   are called. Its saves go by the playlist's name.
 - **Game Boy Advance:** games take about a fifth less of the processor on a
   computer and a third less on Android, with the same picture.
+- **Genesis and Sega CD:** a Pro Action Replay code for a byte works with
+  four digits after the colon too, as many are written.
 - **Android:** most games take between a tenth and a quarter less of the
   processor, which helps slower devices the most.
 
