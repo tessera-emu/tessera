@@ -42,9 +42,9 @@ has its place among Sega's consoles.
 
 ## Known gaps
 
-- **The boot ROMs** haven't been tried with a real one, only with test
-  programs: none was at hand. A game built into one can't be started
-  without a cartridge.
+- **Games built into a boot ROM** can't be started without a cartridge. Ten
+  boot ROMs [start the game](compatibility.md#boot-roms); a prototype's
+  doesn't.
 - **The Japanese Sports Pad**'s own speed isn't known, nor by MAME, whose
   20,000 numbers a second this uses.
 - **The SC-3000's** `.sc` files run as the [SG-1000](../sg-1000/README.md)'s;

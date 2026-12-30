@@ -1,0 +1,181 @@
+# Sega CD plan
+
+Begun 2026-12-29, on the [decisions](#decisions) as recommended; any can
+still change.
+
+**Goal:** the Sega CD and Mega-CD, accurate first, on the
+[Genesis core](../megadrive/README.md): the second processor and the
+console's keep step as they did, the disc drive answers as the real one
+did, every game of the library starts, and it stays within reach of a
+handheld.
+
+**Order:** eighth on the [roadmap](../../guide/roadmap.md), then the 32X,
+with a plan of its own. The Sega CD goes first because more of it exists
+already: the 68000, the disc images and all of the Genesis. The 32X needs a
+new processor (the SH-2, twice), which the Saturn and Capcom's CPS-3 use
+later.
+
+## What's there already
+
+| Needed | Have |
+|---|---|
+| A second 68000, at 12.5 MHz | `crates/cpu/src/m68k.rs`, checked against the single-step tests. It runs against a `Bus`, so a second one needs only its own memory |
+| The Genesis | `systems/megadrive`: video, sound, controllers, saves, settings, all of it in use by Sega CD games |
+| Disc images | `crates/loader/src/disc`: `.chd`, `.cue`, `.ccd`, `.mds`, `.iso`, `.m3u`, audio tracks included, one `Disc` interface |
+| Changing discs | The pause menu's Disc row, from the PlayStation |
+| CD audio and a drive that seeks | The PlayStation's, to learn from: the drives have little else in common |
+| Games to try | 201 entries on the test card, 189 of them `.chd` and 9 playlists. By name, 158 are American, 14 Japanese and 4 European |
+| BIOS files | One for each region on the same card, and four later American ones |
+
+## What's new
+
+| Part | What it is |
+|---|---|
+| The gate array | The registers both processors see: who has which memory, 16 bytes of messages each way, the interrupts, a timer, a stopwatch, and a small aid that colors a font's dots |
+| Program memory | 512 KB, the second 68000's. The first sees 128 KB of it at a time, and only while the second is stopped |
+| Word memory | 256 KB between them: all of it to one at a time, or half each, swapped at once. In halves, the console sees it a second way, rearranged for tiles, and the second processor sees a dot in each byte |
+| The graphics chip | Draws a turned and scaled picture out of a map of 16- or 32-dot stamps into word memory, a line at a time while the processor goes on. *Sonic CD*'s special stages, *Batman Returns*' roads |
+| The sound chip (RF5C164) | Eight sampled voices from 64 KB of its own, at 32.55 kHz |
+| The disc controller (LC8951) | Puts sectors in 16 KB of its own and hands them on, to either processor, program memory, word memory or the sound chip |
+| The drive | A small computer of its own that takes commands and answers 75 times a second: play, seek, pause, the table of contents, and the CD audio's fader |
+| Saves | 8 KB in the console that every game shares, and a cartridge with more (Sega's had 128 KB) |
+
+## What proves it
+
+| Question | Passes when |
+|---|---|
+| Is the hardware right? | Krikzz's *mcd-verificator* passes, apart from a list of failures each with its reason. Genesis Plus GX, BlastEm and Helios were all corrected with it. Its CD controller tests expect one chip version, so real consoles fail some of them too: which version we follow is written down |
+| Is the graphics chip right, and as fast? | jvisser's *md-mode1-mcd-asic-test* (CC0-1.0) gives the right picture. Its times are compared with a console's if someone has them |
+| Do games play? | Every game in the library starts and runs without the app past its first loading, with a picture of each looked at, and a list of games played is kept |
+| Is it fast enough? | Emulation plus drawing under 5 ms a frame on a Snapdragon 865, the roadmap's budget. A Genesis game takes [1.5 to 1.8 ms](../megadrive/compatibility.md#on-a-handheld), and this adds a processor 60% faster than the Genesis's |
+| Does everything work? | Each row of [Features](#features) is checked with a game that uses it |
+| Is it deterministic? | The session's `replay` example gives the same memory, picture and sound on every playback |
+
+## Decisions
+
+| # | Question | Recommended |
+|---|---|---|
+| 1 | Its own system, or part of the Genesis? | Its own in the library, `segacd`, shown as "Sega CD / Mega-CD", with the folders `segacd`, `megacd` and `megacdjp`: that's how players and ES-DE have it. In the code, part of `systems/megadrive`: it's the same console with something plugged in, and a copy would drift |
+| 2 | BIOS? | Required, one for each region, by RetroArch's names (`bios_CD_U.bin`, `bios_CD_E.bin`, `bios_CD_J.bin`), found by content too. Games call it all the time, so there's no doing without. No free replacement is known |
+| 3 | Which console? | The first model's drive and controller. Where a game needs a later one, that's a setting |
+| 4 | How do the two processors keep step? | The second catches up whenever the first touches something they share, and at the end of each line. When the second waits on the first, it runs no further than the first has. Exact where they can see each other, and cheap where they can't |
+| 5 | How fast is the drive? | As the real one, loading times included: video and music are timed by it. A faster drive as a setting later, if at all |
+| 6 | Where do saves go? | A file for each game, holding the console's 8 KB as it is, which other emulators can take, and so that one game can't fill another's. The cartridge's memory the same way, on by default: some games need more room |
+| 7 | Region? | From the disc, which carries it in its first sector, with a setting to override |
+| 8 | Sound? | The FM chip, the sampled voices and the CD mixed at the console's balance. The low-pass filter on the sampled voices as the console has it. No smoothing of samples at first |
+| 9 | Playing cartridges with a disc ("Mode 1")? | Last, as its own step: a few homebrew games and the sound-replacing hacks use it, and so do the hardware tests, which run from a cartridge |
+| 10 | Games for the Sega CD and 32X together? | Six, all of them video. After the 32X |
+| 11 | The LaserActive? | Not planned |
+
+## Features
+
+| Feature | How it's played | Checked with |
+|---|---|---|
+| CD audio and its fader | Nothing to set | Sonic CD |
+| Turned and scaled pictures | Nothing to set | Sonic CD's special stages, Batman Returns |
+| Video from the disc | Nothing to set | Night Trap, Sewer Shark |
+| Several discs | The Disc row in the pause menu | Night Trap, Slam City with Scottie Pippen |
+| Saves, in the console and on a cartridge | As other emulators' files | Shining Force CD, and RetroArch's Genesis Plus GX both ways |
+| Three regions | By the disc, or a setting | A European game at 50 Hz, a Japanese-only game |
+| Light guns, mouse, six buttons | As on the Genesis | Lethal Enforcers |
+| The BIOS's own CD player | Start with no disc, or a music CD | An audio disc |
+| With every system | Save states, rewind, fast-forward, shaders, cheats, recordings | The app |
+
+## Steps
+
+Each step ends with something that can be checked, and is its own pull
+request or a few.
+
+### 0. Groundwork
+
+- [ ] `segacd` in the loader: a disc known by the `SEGADISCSYSTEM` in its
+  first sector, so that a `.chd` in the wrong folder isn't taken for a
+  PlayStation game, with its title, region and serial
+- [ ] The BIOS files listed, and a game without one saying which it needs
+- [ ] The library read: how many of each region, tracks, discs, and which
+  images are damaged. The card has a few prototypes and home-made images
+- [ ] The test programs found, with a home that can be pinned and a license.
+  *mcd-verificator* isn't in Krikzz's public repositories under that name
+  today, so this one may need asking for
+
+**Done when:** Sega CD games show in the library with their titles, and
+starting one says it can't be played yet.
+
+### 1. Two processors
+
+- [ ] The Genesis core takes an expansion on its bus, at no cost to a
+  cartridge game: same pictures, sound and states as before, and no slower
+- [ ] The second 68000 with program memory, word memory in both layouts, the
+  messages, the interrupts and the timer
+- [ ] Keeping step, and how much it costs: measured on the Retroid here,
+  before anything is built on it
+
+**Done when:** the BIOS draws its opening screen and says there's no disc, in
+all three regions, and the memory tests pass.
+
+### 2. The disc
+
+- [ ] The drive's commands and answers, seeking, and the table of contents
+- [ ] The controller, with its transfers to each place
+- [ ] CD audio and the fader
+
+**Done when:** the BIOS plays a music CD, and games get to their titles.
+
+### 3. Pictures and sound
+
+- [ ] The graphics chip, at the speed the real one draws
+- [ ] The sound chip
+- [ ] The mix and its filters
+
+**Done when:** *Sonic CD* plays through a zone and a special stage, with its
+sound.
+
+### 4. In the app
+
+- [ ] Icons, settings, its pages in the guide and here, saves, disc changes,
+  the pause menu, and starting the BIOS by itself
+- [ ] Save states and rewind: the second side alone holds about 860 KB
+  of memory, where a whole Genesis has 136, so rewind's length and cost are measured
+
+**Done when:** each row of [Features](#features) but Mode 1 is checked.
+
+### 5. The library
+
+- [ ] Every game run, and a picture of each looked at
+- [ ] The ones other emulators had trouble with, by hand: *Radical Rex*,
+  *Snatcher*, *Batman Returns*, *Popful Mail*, *Soul Star*,
+  *Time Gal*, *Jeopardy!*, *The Adventures of Batman & Robin*
+
+**Done when:** no game in the library has an unexplained fault.
+
+### 6. A cartridge with the drive
+
+- [ ] Mode 1: a cartridge starts, and finds the drive beside it
+
+**Done when:** a homebrew game that plays its music from a disc does so.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| Two 68000s in step cost too much for a handheld | Measured in step 1. Waiting loops are the first thing to skip, since each processor spends much of its time asking whether the other is done; the numbers go here before anything else is given up |
+| Games depend on when the drive answers, not just what | The drive's timing is a table in one place, with the game that showed each number. jgenesis's and Genesis Plus GX's change logs name most of the games |
+| The hardware tests can't be had | The BIOS and the library stand in, and this plan says so where a test would have been |
+| Changing the Genesis core breaks its games | The Genesis library's pictures, sound and states are compared before and after each step |
+| Later consoles' controllers differ | One is followed and named; the others only where a game asks |
+
+## References
+
+- **Hardware:** Sega's Mega-CD hardware, software and BIOS manuals, and
+  Sanyo's LC8950 and LC8951 data sheet, all on Sega Retro; not read yet
+- **Code that may be ported, credited:**
+  [ares](https://github.com/ares-emulator/ares) (ISC), which the sizes and
+  speeds above are from;
+  [jgenesis](https://github.com/jsgroth/jgenesis) (GPL-3.0, in Rust), whose
+  change log says what broke which game;
+  [BlastEm](https://www.retrodev.com/blastem/) (GPL-3.0)
+- **Read for behavior only:** Genesis Plus GX and PicoDrive (no commercial
+  use) and clownmdemu (AGPL-3.0)
+- **Tests:** Krikzz's *mcd-verificator*,
+  [md-mode1-mcd-asic-test](https://github.com/jvisser/md-mode1-mcd-asic-test)
+  (CC0-1.0), and the 240p Test Suite's Sega CD checks
