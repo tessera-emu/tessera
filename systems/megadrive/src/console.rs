@@ -636,6 +636,11 @@ impl System for Genesis {
                 }
             }
             ("boot_rom", _) => return Err(format!("boot_rom is true or false, not {value:?}")),
+            ("recompiler", "true" | "false") => match self.bus.wires.memory.cart.s32x_mut() {
+                Some(s32x) => s32x.use_recompiler(value == "true"),
+                None => return Err("only a 32X has a recompiler".into()),
+            },
+            ("recompiler", _) => return Err(format!("recompiler is true or false, not {value:?}")),
             ("memory_cart", "true" | "false") if self.bus.wires.memory.cart.set_memory_cart(value == "true") => {}
             ("memory_cart", "true" | "false") => return Err("only a Sega CD takes its memory cartridge".into()),
             ("memory_cart", _) => return Err(format!("memory_cart is true or false, not {value:?}")),

@@ -541,7 +541,9 @@ impl S32x {
     /// Switched off and on again, with the same boot ROMs.
     pub fn power(&mut self) {
         let roms = std::mem::take(&mut self.roms);
+        let compiles = self.compiles();
         *self = S32x::new(self.board.video.pal);
+        self.use_recompiler(compiles);
         if roms.iter().all(|r| !r.is_empty()) {
             self.vectors.copy_from_slice(&roms[0]);
             // The horizontal interrupt's is memory, and starts at nothing.
@@ -557,6 +559,15 @@ impl S32x {
     pub fn set_boot(&mut self, which: usize, rom: &[u8]) -> bool {
         self.roms[which] = rom.to_vec();
         self.roms.iter().all(|r| !r.is_empty())
+    }
+
+    /// Run the SH-2s' code compiled, or not.
+    pub fn use_recompiler(&mut self, on: bool) {
+        self.waits.iter_mut().for_each(|w| w.use_recompiler(on));
+    }
+
+    fn compiles(&self) -> bool {
+        self.waits[0].jit.is_some()
     }
 
     pub fn set_pal(&mut self, pal: bool) {
@@ -907,6 +918,18 @@ fn own_vectors() -> [u8; 0x100] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recompiler_stays_off() {
+        let mut s = S32x::new(false);
+        let can = s.compiles();
+        s.use_recompiler(false);
+        assert!(!s.compiles() && !s.clone().compiles());
+        s.power();
+        assert!(!s.compiles());
+        s.use_recompiler(true);
+        assert_eq!(s.compiles(), can);
+    }
 
     /// The master lets time pass, sends a number and waits for it to come
     /// back; the slave waits for one, keeps it and sends it back.

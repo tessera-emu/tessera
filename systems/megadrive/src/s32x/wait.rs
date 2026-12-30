@@ -87,18 +87,27 @@ fn counted(was: &Cpu, is: &Cpu) -> Option<usize> {
     (one_less == *is).then_some(n)
 }
 
-/// A copy starts over.
+/// A copy starts over, with a recompiler if this has one.
 impl Clone for Wait {
     fn clone(&self) -> Wait {
-        Wait::new()
+        let mut wait = Wait::default();
+        wait.use_recompiler(self.jit.is_some());
+        wait
     }
 }
 
 impl Wait {
-    /// With a recompiler where there can be one: the interpreter does
-    /// without.
     pub fn new() -> Wait {
-        Wait { jit: Jit::new().ok().map(Box::new), ..Wait::default() }
+        let mut wait = Wait::default();
+        wait.use_recompiler(true);
+        wait
+    }
+
+    /// Where there can't be one, the interpreter does without.
+    pub fn use_recompiler(&mut self, on: bool) {
+        if on != self.jit.is_some() {
+            self.jit = if on { Jit::new().ok().map(Box::new) } else { None };
+        }
     }
 
     pub fn waiting(&self) -> bool {

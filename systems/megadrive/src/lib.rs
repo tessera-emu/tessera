@@ -171,7 +171,7 @@ pub const SEGA_CD_SETTINGS: &[SettingDef] = &[
 ];
 
 /// The 32X's: the console's, but for its boot ROM, whose place the 32X's
-/// own takes.
+/// own takes, and how its processors are run.
 pub const SEGA_32X_SETTINGS: &[SettingDef] = &[
     SettingDef {
         kind: SettingKind::Choice(&[("auto", "Auto"), ("americas", "Genesis 32X (Americas)"), ("japan", "Super 32X (Japan)"), ("europe", "Mega Drive 32X (Europe)")]),
@@ -179,6 +179,13 @@ pub const SEGA_32X_SETTINGS: &[SettingDef] = &[
     },
     SETTINGS[1],
     SETTINGS[2],
+    SettingDef {
+        key: "recompiler",
+        label: "Recompiler",
+        description: "Run the code for the 32X's two processors compiled for this device's: faster, with the same results. Off runs it an instruction at a time, which is slower.",
+        kind: SettingKind::Toggle,
+        default: "true",
+    },
 ];
 
 pub const SETTINGS: &[SettingDef] = &[

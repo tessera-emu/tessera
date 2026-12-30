@@ -24,6 +24,11 @@ What to try when something doesn't work, and how to report it.
 - Turn off **Recompiler** in Settings › Systems › PlayStation for that game.
   If that helps, please report it.
 
+## A 32X game goes wrong
+
+Turn off **Recompiler** in Settings › Systems › 32X for that game. If that
+helps, please report it.
+
 ## A PlayStation game has no music
 
 A `.bin`, `.img` or `.iso` alone doesn't say where its music is. Keep the
