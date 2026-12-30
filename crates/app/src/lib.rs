@@ -2895,6 +2895,7 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         if done {
             st.scan = None;
         }
+        let news = done || entries.is_some();
         match entries {
             Some(entries) => show_entries(st, ui, entries),
             // The status may say it's still looking.
@@ -2909,8 +2910,10 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         if st.screen == Screen::TvHome {
             show_tv_home(st, ui);
         }
-        // A finished scan may have found firmware (Android copies it then).
-        if done && on_folders {
+        // The scan may have found firmware, in a folder picked as it ran.
+        if news && on_folders {
+            st.folder_names = st.folders.names();
+            st.folder_firmware = st.folders.firmware();
             show_settings(st, ui);
         }
     } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {

@@ -41,6 +41,8 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Android:** the files in a BIOS folder are found before the games are read,
+  not after, which could take minutes in a large library.
 - **Library:** a game with an `.m3u` playlist shows once, whatever its discs
   are called. Its saves go by the playlist's name.
 - **Game Boy Advance:** games take about a fifth less of the processor on a

@@ -100,7 +100,7 @@ pub trait GameFolders: Send + Sync {
     /// The files in the folders of firmware, each in a [`FIRMWARE_FOLDER`];
     /// `None` if those folders haven't changed since they were last listed.
     /// Asked for after every [`list`](GameFolders::list), which leaves those
-    /// folders out.
+    /// folders out, and now and then while the games are read.
     fn list_firmware(&self) -> Option<Vec<FoundFile>> {
         None
     }
@@ -521,6 +521,15 @@ fn run(
     if !send(shown(&entries, &gone), false) {
         return;
     }
+    // A folder picked for firmware is looked through once the library shows,
+    // since a collection for every system has thousands of files, and before
+    // the games are read, which can take minutes. One may be picked then.
+    let look_for_firmware = || {
+        if let (Some(index), Some(files)) = (index, folders.list_firmware()) {
+            index.set(FirmwareIn::Picked, files);
+        }
+    };
+    look_for_firmware();
 
     // Match what was read before against the DATs as they are now: one may
     // have been added or updated.
@@ -594,6 +603,7 @@ fn run(
                     if let Some(p) = paths {
                         save_ids(&p.library_ids, &known);
                     }
+                    look_for_firmware();
                     if !send(shown(&entries, &gone), false) {
                         stop.store(true, Ordering::Relaxed);
                         return false;
@@ -622,11 +632,6 @@ fn run(
         }
     }
     send(shown(&entries, &gone), true);
-    // A folder picked for firmware is looked through last, with the library
-    // already shown: a collection for every system has thousands of files.
-    if let (Some(index), Some(files)) = (index, folders.list_firmware()) {
-        index.set(FirmwareIn::Picked, files);
-    }
 }
 
 /// The entries not `gone`, sorted by title (a DAT may have renamed some),
@@ -1886,6 +1891,42 @@ mod tests {
 
     fn reads(folders: &Counting) -> usize {
         folders.1.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_firmware_folder_is_looked_through_before_the_games_are_read() {
+        /// Says on reading a game whether the firmware was listed by then.
+        struct Picked(DirFolders, AtomicBool, Mutex<Vec<bool>>);
+        impl GameFolders for Picked {
+            fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
+                self.0.list(progress)
+            }
+            fn list_firmware(&self) -> Option<Vec<FoundFile>> {
+                (!self.1.swap(true, Ordering::Relaxed)).then(|| {
+                    let name = "bios_CD_U.bin".to_string();
+                    vec![FoundFile { location: format!("/BIOS/{name}"), name, folder: FIRMWARE_FOLDER.into(), size: 1, modified: 0 }]
+                })
+            }
+            fn read(&self, location: &str) -> io::Result<Vec<u8>> {
+                self.2.lock().unwrap().push(self.1.load(Ordering::Relaxed));
+                self.0.read(location)
+            }
+            fn changed(&self) -> bool {
+                false
+            }
+            fn folder_count(&self) -> usize {
+                1
+            }
+        }
+        let dir = temp_dir("firmware-first");
+        make(&dir, &["roms/gb/a.gb"]);
+        let folders = Arc::new(Picked(DirFolders::new(vec![dir.join("roms")]), AtomicBool::new(false), Mutex::default()));
+        let mut paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        paths.firmware = Some(Arc::new(FirmwareIndex::new(folders.clone(), dir.join("firmware.tsv"))));
+        run(folders.as_ref(), Some(&paths), &mut |_, _| true);
+        assert_eq!(*folders.2.lock().unwrap(), [true]);
+        assert_eq!(paths.firmware.unwrap().find("bios_CD_U.bin").len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
