@@ -1,8 +1,9 @@
 # Sega CD and Mega-CD
 
 What Tessera does with Sega CD and Mega-CD games, and the settings worth
-knowing. The core is new, built on the [Genesis](genesis.md) one: a dozen
-games have been started and none played through, and how loud the disc's
+knowing. The core is new, built on the [Genesis](genesis.md) one: close to
+200 discs have been run for a minute and a half each with no fault found,
+but none has been played through, and how loud the disc's
 music is beside the console's own sound hasn't been measured against a
 console yet. Expect a game now and then that goes wrong.
 
@@ -73,7 +74,9 @@ In Settings › Systems › Sega CD / Mega-CD, for every game or for one.
 
 - **Region:** Auto goes by the disc. Another region's console needs that
   region's BIOS, and most games refuse to start on it.
-- **Controllers** and **Sound:** as on the [Genesis](genesis.md).
+- **Controllers** and **Sound:** as on the [Genesis](genesis.md). *Mad Dog
+  McCree* wants the Menacer: line it up first with Calibrate, in the game's
+  Options.
 - **Memory cartridge:** in the slot unless you turn it off.
 
 ## What's missing

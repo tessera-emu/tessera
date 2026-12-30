@@ -484,8 +484,14 @@ fn run(
         return;
     }
     let found = files.len();
+    let beside = Beside::new(&files);
+    let on_playlists = on_playlists(folders, &files, &beside);
+    let mut entries = games(files.clone());
+    entries.retain(|e| !on_playlists.contains(&e.location));
+    let of_games: HashSet<&str> = entries.iter().map(|e| e.location.as_str()).collect();
+    let kept: Vec<FoundFile> = files.iter().filter(|f| of_games.contains(f.location.as_str())).cloned().collect();
     if let Some(p) = paths
-        && let Err(e) = save_list(&p.library_cache, &files)
+        && let Err(e) = save_list(&p.library_cache, &kept)
     {
         log::warn!(
             "cannot save the library to {}: {e}",
@@ -497,8 +503,6 @@ fn run(
         index.set(FirmwareIn::GameFolders, files.iter().filter(|f| folder_key(&f.folder) == FIRMWARE_FOLDER).cloned().collect());
     }
     let dat_files: Vec<FoundFile> = files.iter().filter(|f| is_dat(&f.name)).cloned().collect();
-    let beside = Beside::new(&files);
-    let mut entries = games(files);
     let mut gone = vec![false; entries.len()];
     let mut todo = Vec::new();
     for (i, e) in entries.iter_mut().enumerate() {
@@ -641,7 +645,8 @@ fn shown(entries: &[Entry], gone: &[bool]) -> Vec<Entry> {
 }
 
 /// A game on several discs shows once: as its `.m3u` playlist, which hides
-/// the discs named like it in its folder and below; else as its lowest
+/// the discs named like it in its folder and below (and any it lists:
+/// [`on_playlists`]); else as its lowest
 /// `(Disc N)` beside the others, titled without the number. Loading it
 /// finds the rest ([`tessera_loader::disc::open_set`]).
 fn one_per_set(entries: &mut Vec<Entry>) {
@@ -706,6 +711,17 @@ impl Beside {
         // and found where a path can find it.
         self.0.get(&(folder_of(location).to_string(), name.to_lowercase()))
     }
+}
+
+/// Where the discs are that an `.m3u` playlist beside them lists, whatever
+/// they're called: the playlist is the game. One that lists a disc that
+/// isn't there wouldn't start, so it hides nothing.
+fn on_playlists(folders: &dyn GameFolders, files: &[FoundFile], beside: &Beside) -> HashSet<String> {
+    let discs = |f: &FoundFile| -> Option<Vec<String>> {
+        let text = folders.read(&f.location).ok()?;
+        tessera_loader::disc::playlist(&String::from_utf8_lossy(&text)).iter().map(|name| beside.find(&f.location, name).cloned()).collect()
+    };
+    files.iter().filter(|f| f.name.to_ascii_lowercase().ends_with(".m3u")).filter_map(discs).flatten().collect()
 }
 
 /// Where the file `name` beside the one at `location` is, without a
@@ -1870,6 +1886,34 @@ mod tests {
 
     fn reads(folders: &Counting) -> usize {
         folders.1.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_playlist_hides_the_discs_it_lists_whatever_they_are_called() {
+        let dir = temp_dir("playlists");
+        make(&dir, &["segacd/Loose A.cue", "segacd/Loose A.bin", "segacd/Loose B.cue", "segacd/Loose B.bin", "segacd/Show CD 1.chd", "segacd/Show CD 2.chd", "segacd/Trap (USA) (Disc 1).chd"]);
+        std::fs::write(dir.join("segacd/Show (Prototype).m3u"), "Show CD 1.chd\nshow cd 2.chd").unwrap();
+        std::fs::write(dir.join("segacd/Loose.m3u"), "Loose A.cue\nLoose B.cue\n").unwrap();
+        // Its second disc is missing, so the first is still a game.
+        std::fs::write(dir.join("segacd/Trap (NA).m3u"), "Trap (USA) (Disc 1).chd\nTrap (USA) (Disc 2).chd\n").unwrap();
+        let folders = DirFolders::new(vec![dir.clone()]);
+        let mut first = None;
+        let paths = Paths::new(&dir.join("config"), &dir.join("data"));
+        run(&folders, Some(&paths), &mut |entries, _| {
+            first.get_or_insert(entries);
+            true
+        });
+        let names = |entries: Vec<FoundFile>| {
+            let mut names: Vec<String> = entries.into_iter().map(|f| f.name).collect();
+            names.sort();
+            names
+        };
+        // Kept so for the next start too.
+        let kept = load_list(&paths.library_cache).unwrap();
+        let first = first.unwrap();
+        assert!(kept.len() == first.len() && first.iter().all(|e| kept.iter().any(|f| f.name == e.name)));
+        assert_eq!(names(kept), ["Loose.m3u", "Show (Prototype).m3u", "Trap (NA).m3u", "Trap (USA) (Disc 1).chd"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

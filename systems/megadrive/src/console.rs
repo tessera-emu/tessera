@@ -333,6 +333,7 @@ impl Genesis {
                         let (delay, wide) = match port.device() {
                             Device::Menacer => MENACER,
                             _ if wires.vdp.holds_counters() => JUSTIFIER,
+                            _ if wires.memory.cart.has_cd() => JUSTIFIER_LIVE_CD,
                             _ => JUSTIFIER_LIVE,
                         };
                         wires.vdp.beam_at((y * height) as u64, x * wide) + delay
@@ -367,6 +368,9 @@ const JUSTIFIER: (u64, f32) = (12 * 20, 1.0);
 /// them running, after a wait of its own, and leaves the rest to its
 /// calibration screen. With this its shots fall around the aim without it.
 const JUSTIFIER_LIVE: (u64, f32) = (21 * 20, 1.0);
+/// The same game on a Sega CD gets there later by a jump of 12 processor
+/// cycles: the BIOS's interrupts go through one in RAM.
+const JUSTIFIER_LIVE_CD: (u64, f32) = (JUSTIFIER_LIVE.0 - 12 * 7, 1.0);
 
 /// 2 has the cartridge in it, and what is plugged in; 3 the clocks the Z80
 /// is owed.

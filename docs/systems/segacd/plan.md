@@ -474,15 +474,22 @@ the special stage's demo.
   the wrong frame. The second processor's memory and the shared memory are
   regions now, which cheats can search too.
 
-**Checked from the command line, and not yet by hand in the app**
+**Checked from the command line, or as it says**
 
 - Three regions: *The Smurfs* starts on the European BIOS at 50 Hz and
   *Earnest Evans* on the Japanese one, each picked by its disc from the
   three on offer.
-- Several discs: *Night Trap*'s `.m3u` loads, and a change to its second
-  disc opens the drive and starts it on the new one. No game has been
-  played to where it asks.
-- Light guns and the mouse haven't been tried with a Sega CD game.
+- Several discs, in the app: *Penn & Teller's Smoke and Mirrors* played to
+  where it asks for its second disc, and went on with it once the Disc row
+  had put it in and a button was pressed.
+- Light guns: *Lethal Enforcers* and *Lethal Enforcers II* hit within two
+  dots of the aim with the Justifier. The first reads where the beam is
+  in its interrupt, which on a Sega CD comes 12 cycles later, through the
+  BIOS's jump in memory, so its shots fell nine dots to the right until
+  that was allowed for. *Mad Dog McCree* takes the Menacer, and hits about
+  23 dots to the right until its own Calibrate option is used, which wasn't
+  tried; with a Justifier its menu starts no gun game. None was tried with
+  a real mouse or finger. The mouse hasn't been tried with a Sega CD game.
 - Cheats: codes for memory work as on the Genesis. A Game Genie code
   changes a cartridge, which a disc game hasn't got.
 - On a handheld, a game started from the library with its BIOS found on
@@ -497,10 +504,11 @@ the special stage's demo.
 
 ### 5. The library
 
-- [ ] Every game run, and a picture of each looked at
-- [ ] The ones other emulators had trouble with, by hand: *Radical Rex*,
+- [x] Every game run, and a picture of each looked at (2026-12-30)
+- [x] The ones other emulators had trouble with, by hand: *Radical Rex*,
   *Snatcher*, *Batman Returns*, *Popful Mail*, *Soul Star*,
-  *Time Gal*, *Jeopardy!*, *The Adventures of Batman & Robin*
+  *Time Gal*, *Jeopardy!*, *The Adventures of Batman & Robin* (2026-12-30,
+  with buttons sent from the command line)
 
 **Done when:** no game in the library has an unexplained fault.
 
@@ -529,14 +537,28 @@ stopped at their start were fixed after it:
 *Third World War* only looked stopped: it gets to its title after the 90
 seconds.
 
-**Still to do**
+**The second run** (2026-12-30), with those fixes in, on the handheld: again
+none crashed, failed to load or asked for a BIOS, every save state replayed
+the same, and with eight at once the slowest ran at 166 frames a second.
+Every picture was looked at, and each game that ended on a black or odd one
+was followed further. **No fault was found that is the emulator's.** What
+looked like one:
 
-- The run again with those fixes in, and its pictures looked at.
-- *The Adventures of Batman & Robin* on this code: it got past where it
-  stopped after *Wild Woody*'s fix, and wasn't looked at since.
-- The games that ended on a picture of few colors: *Time Cop* (a European
-  beta), *The Terminator*, *Heart of the Alien* and *Star Wars: Rebel
-  Assault* among them.
+- *Dragon's Lair*, *Space Ace*, *Flashback* and *Midnight Raiders* are
+  paused or skipped along by the run's constant presses, and play without
+  them.
+- The second discs of *Ground Zero Texas*, *Night Trap* and *Penn & Teller*
+  ask for the first.
+- *Citizen X*, *Cliffhanger*, *Kids on Site*, *Masked Rider*, *NHL '94* and
+  *Wheel of Fortune* play when followed further.
+- *Time Cop* (a European beta with dull colors), *The Terminator* and *Heart
+  of the Alien* ended on few colors, and play when followed further.
+- *ESPN Baseball* shows the same logo twice, which looks like both teams'
+  league and wasn't compared with another emulator.
+
+The games other emulators had trouble with were followed for five minutes
+each, and all of them get into play. None has been played further, and a
+fault later in a game wouldn't show here.
 
 ### 6. A cartridge with the drive
 
