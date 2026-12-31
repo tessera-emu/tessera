@@ -1743,14 +1743,15 @@ export component App inherits Window {
         property <bool> roomy: !S.small && (Theme.glyphs != "keyboard" || self.width > 1300 * S.p);   // for every hint: the keys' names are longer
         property <length> ends: end-row.preferred-width + 12 * S.p;
         chips := Flickable {
-            x: 0;
+            // From where the games start, also once it scrolls.
+            x: S.left;
             y: 0;
-            width: parent.width - parent.ends - S.right;
+            width: parent.width - self.x - parent.ends - S.right;
             height: parent.bar-h;
             property <int> which: system-filter;
-            content-width: max(self.width, S.left + chip-row.preferred-width + 8 * S.p);
+            content-width: max(self.width, chip-row.preferred-width);
             chip-row := HorizontalLayout {
-                x: S.left - 6 * S.p;
+                x: 0;
                 y: (parent.height - self.height) / 2 + (S.small ? 0 : 6) * S.p;
                 height: 44 * S.p;
                 spacing: 2 * S.p;
@@ -1765,12 +1766,16 @@ export component App inherits Window {
                     // Into view when chosen, however it was.
                     function show-me() {
                         if self.chosen && chips.width > 0 {
-                            let left = chip-row.x + self.x;
-                            chips.content-x = -clamp(-chips.content-x, max(0px, left + self.width + 40 * S.p - chips.width), max(0px, left - 60 * S.p));
+                            // With some of the next one, if there is one.
+                            chips.content-x = -clamp(-chips.content-x, max(0px, min(self.x + self.width + 40 * S.p, chip-row.preferred-width) - chips.width), max(0px, self.x - 60 * S.p));
                         }
                     }
                     changed chosen => { self.show-me(); }
                     changed x => { self.show-me(); }
+                    // The buttons beside the row can come after it, and take
+                    // some of its room.
+                    property <length> ends-at: self.width + chips.width;
+                    changed ends-at => { self.show-me(); }
                     chip-text := Text { text: system; color: chosen ? Theme.text : Theme.muted; font-family: Theme.body-font; font-size: 16 * S.p; font-weight: chosen ? 600 : 500; }
                     Ring { on: nav-row == 1 && nav-icon == 0 && chosen; radius: 22 * S.p; inside: true; }
                     chip-touch := TouchArea { clicked => { root.system-clicked(i); } }

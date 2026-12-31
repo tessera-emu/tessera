@@ -55,6 +55,8 @@ betas before 0.1.0 are on the
   there.
 - **Button hints:** the bottom of each screen shows more of what the buttons
   do, such as jumping by letter, favorites and settings.
+- **Library:** the row of systems starts where the games do, and always shows
+  the chosen system in full.
 - **Settings:** Folders is a page in the list now, and BIOS files has one of
   its own. Long pages have headings.
 - **Saves:** saves, states, screenshots, cheats and recordings are in a
