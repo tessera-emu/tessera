@@ -42,6 +42,9 @@ joins that way; a second and third at once have `players/guest 2` and
 The save states made while linked hold every game, and are the first
 player's, under all the games' names. Loading one puts them all back.
 
+**To another device:** [Moving to another device](moving.md) takes everything
+along, or shares it between several.
+
 ## Saves from 0.4.0 and before
 
 There, all systems shared one folder. Tessera moves those files to their

@@ -26,6 +26,9 @@ that one instead.
 
 ## Moving the Tessera folder
 
+To take it to another handheld or computer, follow [Moving to another
+device](moving.md). This is what each choice does.
+
 Saves, states, screenshots, cheats, recordings, play history (favorites too),
 players, settings, shaders and skins are in one folder. At first it's
 Tessera's own on this device. Settings → Folders → **Tessera folder** moves it:
@@ -66,8 +69,8 @@ they are.
 
 On a device with no saves of its own, a `Tessera` folder another device left
 beside the games is used without asking (on Android, once Tessera has the
-access below), and setup offers one on any card. Its settings are used, and the device's are kept as
-`settings.toml.bak`. Game and BIOS folders on the same card are written from
+access below), and setup offers one on any card. Its settings are used, and
+the device's are kept as `settings.toml.bak`. Game and BIOS folders on the same card are written from
 the `Tessera` folder (`../ROMs`), so another device finds them whatever it
 calls the card.
 

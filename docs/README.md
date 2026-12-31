@@ -29,6 +29,7 @@ checks the parts of it a script can, and CI runs it.
 | [Sega CD and Mega-CD](guide/sega-cd.md) | The same for the Sega CD: its BIOS files, saves and discs |
 | [32X](guide/32x.md) | The same for the 32X: its settings and boot ROMs |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
+| [Moving to another device](guide/moving.md) | Taking saves, controls and settings along, or sharing them between devices |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
 | [Troubleshooting](guide/troubleshooting.md) | What to try, and how to report a problem |
