@@ -3510,8 +3510,8 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     let held = st.held.clone();
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !held.contains(code);
     let mut typed: Option<usize> = st.search_key_clicked.take();
-    // Enter on the scope button comes from the field as well.
-    if st.nav_row == ROW_TABS && st.keyboard_last && typed == Some(KEY_DONE) {
+    // Enter on the scope button or a game comes from the field as well.
+    if (st.nav_row == ROW_TABS || st.search_result.is_some()) && st.keyboard_last && typed == Some(KEY_DONE) {
         typed = None;
     }
     // A tapped key brings the focus back to the keys.

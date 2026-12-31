@@ -1215,6 +1215,20 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
 const IDS_VERSION: &str = "tessera library ids 6";
+/// 0.4.0's. Its lines are the same, and so is what's found in the games of
+/// the systems it had ([`still_right`]).
+const IDS_VERSION_0_4: &str = "tessera library ids 4";
+
+/// Whether a file is still what 0.4.0 found it to be. One that was no game
+/// may be a Genesis one, and a disc without a PlayStation's serial a Sega
+/// CD's.
+fn still_right(k: &Known) -> bool {
+    k.game.as_ref().is_some_and(|(system, id)| match system.id {
+        "gb" | "gbc" | "gba" | "nes" | "fds" | "snes" | "satellaview" => true,
+        "psx" => !id.serial.is_empty(),
+        _ => false,
+    })
+}
 
 /// A text field for a tab-separated line.
 fn field(s: &str) -> String {
@@ -1260,10 +1274,12 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
         return HashMap::new();
     };
     let mut lines = text.lines();
-    // Another version: read everything again.
-    if lines.next() != Some(IDS_VERSION) {
-        return HashMap::new();
-    }
+    let keep: fn(&Known) -> bool = match lines.next() {
+        Some(IDS_VERSION) => |_| true,
+        Some(IDS_VERSION_0_4) => still_right,
+        // Another version: read everything again.
+        _ => return HashMap::new(),
+    };
     lines
         .filter_map(|line| {
             let f: Vec<&str> = line.split('\t').collect();
@@ -1306,6 +1322,7 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
             };
             Some((loc.to_string(), k))
         })
+        .filter(|(_, k)| keep(k))
         .collect()
 }
 
@@ -1661,6 +1678,25 @@ pub(crate) fn file_title(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_0_4_0_read_is_kept_where_it_still_holds() {
+        let path = std::env::temp_dir().join(format!("tessera-ids-{}", std::process::id()));
+        let lines = "/a.gb\t1\t2\tgb\t0000000a\t\ta.gb\tA\t\tgbc\t\t\n\
+                     /b.chd\t1\t2\tpsx\t\t\tb.chd\t\t\t\tSLUS-00001\tUSA\n\
+                     /c.chd\t1\t2\tpsx\t\t\tc.chd\t\t\t\t\t\n\
+                     /d.zip\t1\t2\t-\t\t\t\t\t\t\t\t\n";
+        let loaded = |version: &str| {
+            std::fs::write(&path, format!("{version}\n{lines}")).unwrap();
+            let mut all: Vec<String> = load_ids(&path).into_keys().collect();
+            all.sort();
+            all
+        };
+        assert_eq!(loaded(IDS_VERSION).len(), 4);
+        assert_eq!(loaded(IDS_VERSION_0_4), ["/a.gb", "/b.chd"]);
+        assert_eq!(loaded("tessera library ids 5").len(), 0);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn a_bin_is_a_game_where_its_folder_says_so() {
