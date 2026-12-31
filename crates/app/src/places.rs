@@ -284,8 +284,6 @@ pub fn home_input(
         _ => None,
     };
     let play = |st: &mut State, i: usize| {
-        show_in_library(st, ui, i);
-        st.screen = Screen::TvHome;
         let entry = st.entries[i].clone();
         start_game(st, ui, link::Game::entry(&entry));
     };
@@ -395,6 +393,8 @@ pub fn library_input(
         let last_row = shown == 0 || st.selected / columns == (shown - 1) / columns;
         match a {
             NavAction::Up if st.selected < columns => set_nav_row(st, ui, ROW_TABS),
+            // B goes to the top first, then Home.
+            NavAction::Back if st.selected >= columns => st.selected = 0,
             NavAction::Left if !upright && st.selected.is_multiple_of(columns) => to_places(st, ui),
             NavAction::Down if upright && last_row => to_places(st, ui),
             // Along a row, not round its ends.
@@ -559,19 +559,6 @@ pub fn leave_search(st: &mut State, ui: &ComponentInstance) {
     if let Some((filter, kind)) = st.search_filter.take() {
         st.browse.pick(filter);
         st.browse.kind = kind;
-    }
-}
-
-/// Show the game at `entry` in the Library, among every game if what it
-/// showed leaves it out: where to come back to after playing it.
-pub fn show_in_library(st: &mut State, ui: &ComponentInstance, entry: usize) {
-    let location = st.entries[entry].location.clone();
-    leave_search(st, ui);
-    st.screen = Screen::Library;
-    refresh_library(st, ui, Some(location.clone()));
-    if selected_location(st).as_deref() != Some(&location) {
-        st.browse.pick(Filter::All);
-        refresh_library(st, ui, Some(location));
     }
 }
 
@@ -768,7 +755,13 @@ pub fn options_input(
             _ => refresh_library(st, ui, Some(location)),
         };
     }
-    show_in_library(st, ui, entry);
+    // Back to this game after it, if it wasn't the one the caret was on.
+    let at = st.browse.shown.iter().position(|&e| e == entry);
+    match st.screen {
+        Screen::Library => st.selected = at.unwrap_or(st.selected),
+        Screen::Search => st.search_result = at,
+        _ => {}
+    }
     let game = link::Game::entry(&st.entries[entry]);
     start_game(st, ui, game);
     st.nav.swallow(frame.codes.iter().map(String::as_str), now);

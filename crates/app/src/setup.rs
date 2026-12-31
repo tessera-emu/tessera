@@ -148,7 +148,7 @@ fn volume_name(v: &Path) -> String {
 }
 
 fn rows(st: &State, s: &Setup) -> Vec<Row> {
-    let of_folders = |want: fn(&FolderRow) -> bool| folder_rows(st).into_iter().filter(want).map(Row::Folder).collect::<Vec<_>>();
+    let of_folders = |want: fn(&FolderRow) -> bool| folder_rows(st).into_iter().chain(bios_rows(st)).filter(want).map(Row::Folder).collect::<Vec<_>>();
     let mut rows = Vec::new();
     match s.page {
         Page::Folder if st.moving.is_some() => {}
@@ -249,7 +249,7 @@ fn shown(st: &State, s: &Setup, row: &Row, selected: bool) -> (String, String, S
         Row::Pick if st.pick_folder.is_none() => new("Pick a folder", format!("Any folder on your card or in the internal storage, or a new one.{access}")),
         Row::Pick => new("Pick a folder", "Any folder: on a drive, one that syncs, or a network share.".into()),
         Row::Skip if s.again => new("Close", String::new()),
-        Row::Skip => new("Skip setup", "Tessera is ready as it is. All of this is in Settings › Folders too.".into()),
+        Row::Skip => new("Skip setup", "Tessera is ready as it is. All of this is in Settings too, under Folders and BIOS files.".into()),
         Row::Folder(r) => {
             let (label, value, help) = folder_row_shown(st, *r, selected);
             let path = match r {

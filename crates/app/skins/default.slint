@@ -1475,6 +1475,8 @@ export component App inherits Window {
     in property <[SettingRow]> settings-rows;   // the page's settings and their values
     in property <int> settings-item;
     in property <string> settings-help;         // what the selected setting does
+    in property <[string]> settings-headings;   // over the rows that start a group; "" on the others
+    in property <bool> settings-can-remove;     // X removes the folder on this row
     in property <bool> settings-preview;        // the selected setting changes the game's picture (a shader): show the game, with just that setting over it
     callback settings-clicked;                  // open the settings (from the library)
     callback settings-page-clicked(int);
@@ -1509,7 +1511,7 @@ export component App inherits Window {
     callback game-options-clicked(int);         // a game's three dots, numbered as in the screen's list
     in property <bool> menu-more;               // the pause menu shows what's under More
     in property <bool> settings-over-game;      // the settings opened from the pause menu
-    in property <string> about-action;          // what A does on About's row ("Add"), or ""
+    in property <string> about-action;          // what A does on the row of About, Folders and BIOS files ("Add"), or ""
     in property <string> theme;                 // "dark", "light" or "system"
     // --------------------------------------------------------------------
 
@@ -1723,6 +1725,10 @@ export component App inherits Window {
             if tv-games.length > 0 || system-cards.length > 0 || nav-row == 2 : Hint { button: "A"; label: nav-row == 2 || home-row == 2 || (home-row == 0 && home-item == 1) ? "Open" : home-row == 0 && home-resumes ? "Resume" : "Play"; }
             if nav-row == 0 && home-row < 2 && tv-games.length > 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
             if nav-row == 0 && home-row < 2 && tv-games.length > 0 : Hint { button: "X"; key: "Space"; label: "Favorite"; }
+            if nav-row == 2 : Hint { button: "B"; label: "Back"; }
+            if Theme.glyphs == "keyboard" && !S.small : Hint { button: "/"; label: "Search"; }
+            if player-current >= 0 && !S.small : Hint { button: "Select"; label: "Switch player"; }
+            Hint { button: "Start"; key: "S"; label: "Settings"; }
         }
     }
 
@@ -1734,6 +1740,7 @@ export component App inherits Window {
         width: page-w;
         height: page-h;
         property <length> bar-h: (S.small ? 64 : 84) * S.p;
+        property <bool> roomy: !S.small && (Theme.glyphs != "keyboard" || self.width > 1300 * S.p);   // for every hint: the keys' names are longer
         property <length> ends: end-row.preferred-width + 12 * S.p;
         chips := Flickable {
             x: 0;
@@ -1811,10 +1818,15 @@ export component App inherits Window {
         Hints {
             if nav-row == 0 && games.length > 0 : Hint { button: "A"; label: "Play"; }
             if nav-row == 0 && games.length > 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
+            if nav-row == 0 && games.length > 0 && !S.small : Hint { button: "X"; key: "Space"; label: "Favorite"; }
             if nav-row != 0 : Hint { button: "A"; label: "Open"; }
             if nav-row == 0 && games.length == 0 && can-add-folders && library-status != "No games match." : Hint { button: "A"; label: "Add games"; }
+            if nav-row == 0 && games.length > 0 : Hint { button: "L2 / R2"; label: "Letter"; }
             if systems.length > 1 : Hint { button: "LB / RB"; label: "System"; }
-            if games-in-color : HorizontalLayout {
+            Hint { button: "B"; label: nav-row != 0 ? "Back" : selected >= columns ? "Top" : "Home"; }
+            if roomy && !games-in-color : Hint { button: "Select"; label: library-view == 1 ? "Grid" : "List"; }
+            if roomy && !games-in-color : Hint { button: "Start"; key: "S"; label: "Settings"; }
+            if games-in-color && !S.small : HorizontalLayout {
                 spacing: 8 * S.p;
                 VerticalLayout { alignment: center; ColorMark { } }
                 Words { text: "Also in color"; color: Theme.muted; font-size: 14 * S.p; }
@@ -1906,10 +1918,12 @@ export component App inherits Window {
         Hints {
             if search-result >= 0 : Hint { button: "A"; label: "Play"; }
             if search-result >= 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
+            if search-result >= 0 : Hint { button: "X"; label: "Favorite"; }
             if search-result < 0 && keys : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
             if search-result < 0 && keys : Hint { button: "Y"; key: "Space"; label: "Space"; }
             if typing : Hint { button: "Start"; key: "Enter"; label: "Done"; }
             if !typing && search-result < 0 : Hint { button: "LB / RB"; label: "Where"; }
+            Hint { button: "B"; label: typing ? "Cancel" : "Back"; }
         }
     }
 
@@ -2039,7 +2053,14 @@ export component App inherits Window {
                             clicked => { root.settings-step(i, true); }
                         }
                     }
-                    for row[i] in page.pads ? [] : settings-rows : line := SettingLine {
+                    for row[i] in page.pads ? [] : settings-rows : group := VerticalLayout {
+                      if i < settings-headings.length && settings-headings[i] != "" : HorizontalLayout {
+                        height: (i == 0 ? 26 : S.small ? 44 : 50) * S.p;
+                        padding-left: 16 * S.p;
+                        padding-bottom: 6 * S.p;
+                        Text { text: settings-headings[i]; color: Theme.muted; font-family: Theme.body-font; font-weight: 600; font-size: 14 * S.p; vertical-alignment: bottom; }
+                      }
+                      line := SettingLine {
                         setting: row;
                         selected: i == settings-item && (S.caret ? nav-row == 0 || deeper || !listed : true);
                         focused: true;
@@ -2055,7 +2076,8 @@ export component App inherits Window {
                         property <length> tall-as: self.height;
                         function show-me() {
                             if i == settings-item && rows.height > 0 {
-                                rows.content-y = -clamp(-rows.content-y, max(0px, self.y + self.height + 12 * S.p - rows.height), max(0px, self.y - 12 * S.p));
+                                // With the heading over it, if it has one.
+                                rows.content-y = -clamp(-rows.content-y, max(0px, group.y + group.height + 12 * S.p - rows.height), i == 0 ? 0px : max(0px, group.y - 12 * S.p));
                             }
                         }
                         changed selected => { self.show-me(); }
@@ -2070,6 +2092,7 @@ export component App inherits Window {
                         }
                         step(forward) => { root.settings-step(i, forward); }
                         set(v) => { root.settings-set(i, v); }
+                      }
                     }
                 }
             }
@@ -2087,12 +2110,16 @@ export component App inherits Window {
             visible: S.hints && remove-player < 0;   // the dialog has its own
             property <bool> in-rows: nav-row == 0 || deeper || !listed;
             if !in-rows : Hint { button: "A"; label: "Open"; }
-            if in-rows && (tab != "About" || about-action != "") : Hint { button: "A"; label: tab == "About" ? about-action : tab == "Systems" ? "Open" : settings-title == "Recordings" ? (settings-item > 0 ? "Play" : movie != "" ? "Stop" : "Record") : settings-title == "Link cable" && settings-item > 0 ? (settings-item == 1 ? "Pick" : "Connect") : settings-title == "Their game" ? (settings-item == 0 ? "Find" : "Pick") : tab == "Players" ? (settings-item < players.length ? "Edit" : settings-item == players.length ? "Add" : "Change") : tab == "Button names" ? "Choose" : "Change"; }
+            // The page says what A does on each of its rows, if anything.
+            property <bool> says: listed && settings-title == "" && (tab == "About" || tab == "Folders" || tab == "BIOS files");
+            if in-rows && (!says || about-action != "") : Hint { button: "A"; label: says ? about-action : tab == "Systems" ? "Open" : settings-title == "Recordings" ? (settings-item > 0 ? "Play" : movie != "" ? "Stop" : "Record") : settings-title == "Link cable" && settings-item > 0 ? (settings-item == 1 ? "Pick" : "Connect") : settings-title == "Their game" ? (settings-item == 0 ? "Find" : "Pick") : tab == "Players" ? (settings-item < players.length ? "Edit" : settings-item == players.length ? "Add" : "Change") : tab == "Button names" ? "Choose" : "Change"; }
             if in-rows && (settings-bind-count > 0 || Theme.system-icon(settings-title).width > 0 || tab == "General" || tab == "Video" || tab == "Audio" || tab == "Button names") : Hint { button: "X"; key: "Delete"; label: "Default"; }
             // Not the first player, whose saves are Tessera's own folders;
             // nor Add a cheat, which is last, or a recording's first row.
             if in-rows && ((tab == "Players" && settings-item > 0 && settings-item < players.length) || (!listed && (settings-title == "Recordings" ? settings-item > 0 : settings-title == "Cheats" && settings-item < settings-rows.length - 1))) : Hint { button: "X"; key: "Delete"; label: "Remove"; }
+            if in-rows && says && settings-can-remove : Hint { button: "X"; key: "Delete"; label: "Remove"; }
             if in-rows && tab == "Players" && settings-item < players.length && player-current >= 0 : Hint { button: "Y"; key: "Tab"; label: "Play as"; }
+            if listed && !S.small : Hint { button: "LB / RB"; label: "Page"; }
             if in-rows : Hint { button: "B"; label: "Back"; }
         }
     }
@@ -2480,7 +2507,7 @@ export component App inherits Window {
             Hint { button: "A"; label: saving ? "Save" : "Load"; }
             Hint { button: "LB / RB"; label: "Save or load"; }
             if can-copy : Hint { button: "X"; key: "C"; label: "Copy"; }
-            if !can-copy : Hint { button: "B"; label: "Back"; }
+            Hint { button: "B"; label: "Back"; }
         }
     }
 

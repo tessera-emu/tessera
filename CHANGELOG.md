@@ -49,6 +49,14 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Quitting a game** goes back to where you started it: Home, the library or
+  your search, on the same game.
+- **Library:** B (Esc) goes to the top of the list first, and to Home from
+  there.
+- **Button hints:** the bottom of each screen shows more of what the buttons
+  do, such as jumping by letter, favorites and settings.
+- **Settings:** Folders is a page in the list now, and BIOS files has one of
+  its own. Long pages have headings.
 - **Saves:** saves, states, screenshots, cheats and recordings are in a
   folder for each system, so games of one name on two systems no longer
   share a save, a favorite or their settings. Files you have are moved

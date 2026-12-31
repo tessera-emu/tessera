@@ -58,7 +58,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `games-in-color` | `bool` | no | A game in `games` has `color` set: show a key to the color mark (the built-in skin puts "Also in color" in the hint bar). |
 | `frame` | `image` | yes | The game picture, already scaled and with effects applied. |
 | `frame-x`, `frame-y`, `frame-width`, `frame-height` | `length` | yes | Where to draw `frame`, in the window's coordinates. Draw it exactly there and at exactly that size (`image-fit: fill`): Tessera has sized it for the user's Scaling setting (a whole-pixel scale unless they chose Fit or Stretch), and any other size scales it twice. |
-| `menu` | `[MenuEntry]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit to library (and Window size on desktop; on TV and 4:3, Picture with the scaling, "Integer", instead). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead (no Borderless on TV). |
+| `menu` | `[MenuEntry]` | yes | The pause menu's items: Resume, Save state, Load state, Settings, Reset, Quit game (and Window size on desktop; on TV and 4:3, Picture with the scaling, "Integer", instead). A skin without `slots` gets no Save state or Load state; one without `settings-rows` gets no Settings, and Fullscreen and Borderless instead (no Borderless on TV). |
 | `menu-item` | `int` | yes | Index of the highlighted menu item. |
 | `game-title` | `string` | no | The running game's title. |
 | `toasts` | `[Toast]` | no | Short notices, oldest first: "Saved to slot 2", "Xbox Wireless Controller connected", "Resumed where you left off". Each stays about 3 seconds; problems with the skin itself stay 10. |
@@ -87,11 +87,13 @@ callbacks at its root. Names may be written with `-` or `_`.
 | `slots` | `[SaveSlot]` | no | The 10 save slots, while the user picks one to save to or load from (Save state or Load state in the pause menu). Lay them out five across and two down: Up, Down, Left and Right move that way. Empty otherwise. |
 | `slot-item` | `int` | no | Index of the highlighted slot. It starts on the slot used last. |
 | `slot-action` | `string` | no | `"save"` or `"load"` while the slots show, else empty. Show the slots over the pause menu while it isn't empty. A saves to or loads from the highlighted slot; B goes back to the menu. Loading carries on with the game. |
-| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Players", "Hotkeys", "Button names"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
+| `settings-pages` | `[string]` | no | The settings screen's page titles ("General", "Video", "Audio", "Systems", "Folders", "BIOS files", "Players", "Hotkeys", "Button names", "About"), while `screen` is 3. The shoulder buttons (Page Up and Page Down on a keyboard) switch pages. A skin without `settings-rows` has no settings screen. |
 | `settings-page` | `int` | no | Index of the page shown, or -1 on the Cheats, Recordings and Link cable pages, which open from the pause menu and aren't among them: hide the tabs. X removes a cheat (not the last row, Add a cheat) or a recording (not the first, which starts and stops one). |
 | `settings-rows` | `[SettingRow]` | no | The page's rows: settings, each with its value as the user reads it ("On", "Integer", "64 ms"), or bindings ("Z · Pad South") on the Controls and Hotkeys pages. Up and Down pick one. Left and Right (or A) change a setting a step, wrapping round a list of choices; A on a binding waits for the new key or button (the row's value says "Press…" meanwhile), and X puts it back to its default. Show the rows in a list that scrolls to keep `settings-item` in view: pages can be longer than a handheld's screen. |
 | `settings-item` | `int` | no | Index of the selected row. |
 | `settings-help` | `string` | no | A sentence on what the selected setting does. |
+| `settings-headings` | `[string]` | no | One for each row: the heading to show over it when it starts a group ("Game folders"), or "". |
+| `settings-can-remove` | `bool` | no | On the Folders and BIOS files pages, whether X removes the current row's folder. |
 | `settings-preview` | `bool` | no | The selected setting changes how the game looks (a shader or one of its parameters): show the game being played, or else the last picture of one of the system's games, or of any game (`frame`), with just the selected row and its help over it, so the change can be seen as it's made. |
 
 `Game` is a struct the skin declares with exactly these fields (Slint
@@ -277,10 +279,10 @@ to slot 2"), `pause` for "Paused", or empty.
 | `all-games-clicked` | callback | no | "All games" was tapped: every game, in the library. |
 | `search-key-clicked(int)` | callback | no | An on-screen key was tapped (numbered as `search-key`); also Enter in the field (43, Done). |
 | `settings-choice(int, int)` | callback | no | Choice `.1` of row `.0` was tapped. |
-| `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Folders"); "" on the tabs' own pages. |
+| `settings-title` | `string` | no | The title of a settings page opened from a row ("Game Boy", "Get shaders"); "" on the tabs' own pages. |
 | `settings-subtitle` | `string` | no | Under or beside the title: "Settings · playing Tetris" on a system's page while one of its games plays. |
 | `settings-back-label` | `string` | no | What Back goes back to: the parent page ("Systems", "General") or "Back". |
-| `about-action` | `string` | no | What A does on the About page's current row ("Add", "Remove" or "Use this one" on an AppImage's App menu row), or "" when it does nothing. |
+| `about-action` | `string` | no | What A does on the About page's current row ("Add", "Remove" or "Use this one" on an AppImage's App menu row), or of the Folders and BIOS files pages ("Add", "Change", "Start"), or "" when it does nothing. |
 | `settings-section` | `int` | no | On a system's page, `0` while its options show and `1` while its controls do; `-1` elsewhere. Y (Tab) switches. |
 | `settings-section-clicked(int)` | callback | no | The Options (0) / Controls (1) switch was tapped. |
 | `settings-set(int, float)` | callback | no | A `"slider"` row's track was tapped or dragged: set it near that value (0-100); Tessera rounds it to the setting's step. |

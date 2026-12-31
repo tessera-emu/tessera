@@ -93,11 +93,13 @@ this device** stops looking for the folder.
 
 ## Game and firmware folders
 
-Settings → Folders lists the game folders and the BIOS folders, adds and
-removes them (Android: through its own folder picker), and says whether
-each system's firmware is found. **Go through setup** asks where everything
-is, as at the first start. It also moves [the Tessera
-folder](#moving-the-tessera-folder).
+Settings → Folders lists the game folders, and adds and removes them
+(Android: through its own folder picker). It also moves [the Tessera
+folder](#moving-the-tessera-folder), and **Go through setup** asks where
+everything is, as at the first start.
+
+Settings → BIOS files does the same for the BIOS folders, and lists each
+system's files: found, missing, or optional.
 
 The game and BIOS folders on a card are kept in its `Tessera` folder on Android
 too. A card in another handheld needs nothing picked again, once Tessera has

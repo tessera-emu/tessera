@@ -69,6 +69,16 @@ pub fn hotkey_rows(desktop: bool) -> Vec<Row> {
         .collect()
 }
 
+/// The heading a hotkey goes under.
+pub fn hotkey_group(action: Action) -> &'static str {
+    match action {
+        Action::Quit => "",
+        Action::SaveState | Action::LoadState | Action::NextSlot | Action::PrevSlot => "Save states",
+        Action::Rewind | Action::FastForward | Action::FastForwardToggle => "Speed",
+        _ => "While playing",
+    }
+}
+
 /// What a hotkey does, for its help.
 pub fn hotkey_help(action: Action) -> &'static str {
     match action {
