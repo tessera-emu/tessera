@@ -30,7 +30,7 @@ fn folder() -> PathBuf {
 
 fn run(path: &std::path::Path) -> Vec<String> {
     let file = std::fs::read(path).unwrap();
-    let mut console = PcEngine::new(&file).unwrap();
+    let mut console = PcEngine::new(&file, 0).unwrap();
     let mut ram = vec![0; 0x2000];
     for _ in 0..20_000 {
         console.run_frame(&InputState::default());
@@ -131,7 +131,7 @@ fn sum(console: &PcEngine, middle: i32) -> u64 {
 fn turbo_tests_pictures() {
     let load = |name: &str| {
         let file = std::fs::read(folder().join("visual").join(name)).ok()?;
-        Some(PcEngine::new(&file).unwrap())
+        Some(PcEngine::new(&file, 0).unwrap())
     };
     let input = InputState::default();
     if let Some(mut console) = load("visual.pce") {

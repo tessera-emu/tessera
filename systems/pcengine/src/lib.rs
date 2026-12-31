@@ -8,12 +8,15 @@
 mod card;
 mod console;
 mod dots;
+mod pads;
+mod psg;
+mod state;
 mod vdc;
 mod video;
 
 pub use console::{LoadError, PcEngine};
 
-use tessera_core::{BiosFile, Button, SystemInfo};
+use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};
 
 /// The console's crystal, six times the color burst.
 pub const CLOCK: f64 = 315_000_000.0 / 88.0 * 6.0;
@@ -22,7 +25,8 @@ pub const CLOCKS_PER_LINE: u32 = 1365;
 /// Pictures a second, with the 263 lines most games ask for.
 pub const FRAME_RATE: f64 = CLOCK / (CLOCKS_PER_LINE as f64 * 263.0);
 
-const BUTTONS: &[(Button, &str)] = &[
+/// The six-button pad's, and the mouse's.
+const ALL_BUTTONS: &[(Button, &str)] = &[
     (Button::Up, "Up"),
     (Button::Down, "Down"),
     (Button::Left, "Left"),
@@ -31,16 +35,23 @@ const BUTTONS: &[(Button, &str)] = &[
     (Button::South, "II"),
     (Button::Select, "Select"),
     (Button::Start, "Run"),
+    (Button::West, "III"),
+    (Button::L1, "IV"),
+    (Button::North, "V"),
+    (Button::R1, "VI"),
 ];
+/// Those of the pad most games know.
+const BUTTONS: &[(Button, &str)] = ALL_BUTTONS.split_at(8).0;
+const THREE_BUTTONS: &[(Button, &str)] = ALL_BUTTONS.split_at(9).0;
 
 pub const INFO: SystemInfo = SystemInfo {
     id: "pcengine",
     name: "TurboGrafx-16",
     frame_rate: FRAME_RATE,
-    audio_sample_rate: 48_000,
+    audio_sample_rate: psg::RATE,
     // At the narrowest of its three pictures, whose dots are the NES's.
     pixel_aspect: 8.0 / 7.0,
-    buttons: BUTTONS,
+    buttons: ALL_BUTTONS,
     players: 5,
 };
 
@@ -49,6 +60,21 @@ pub const CD_INFO: SystemInfo = SystemInfo {
     name: "TurboGrafx-CD",
     ..INFO
 };
+
+pub const SETTINGS: &[SettingDef] = &[SettingDef {
+    key: "controllers",
+    label: "Controllers",
+    description: "What the players hold. Auto knows the games for more than two buttons: Street Fighter II' takes the pad with six, and some shooters the one whose third button is another Select or Run. With another game, six buttons can read as directions held. The mouse is for the few games that know it: it moves as far as whatever points at the picture does, and I or a click is its left button.",
+    kind: SettingKind::Choice(&[
+        ("auto", "Auto"),
+        ("two", "Two buttons"),
+        ("select", "Three buttons (III is Select)"),
+        ("run", "Three buttons (III is Run)"),
+        ("six", "Six buttons"),
+        ("mouse", "Mouse"),
+    ]),
+    default: "auto",
+}];
 
 /// The cards the CD add-on starts from, which hold its program. None runs
 /// every game, but the newest comes close.

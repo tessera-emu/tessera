@@ -175,7 +175,8 @@ impl SystemKind {
             SystemKind::Sg1000 => tessera_sg1000::SETTINGS,
             SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
-            SystemKind::PcEngine | SystemKind::PcEngineCd => &[],
+            SystemKind::PcEngine => tessera_pcengine::SETTINGS,
+            SystemKind::PcEngineCd => &[],
         }
     }
 
@@ -884,7 +885,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
         }
         SystemKind::PcEngine if kind.game_system(&file).id != tessera_pcengine::INFO.id => return Err(LoadError::NotPlayableYet { system: kind.game_system(&file).shown_name() }),
         SystemKind::PcEngine => {
-            let console = tessera_pcengine::PcEngine::new(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            let console = tessera_pcengine::PcEngine::new(&file.data, crc32(tessera_pcengine::card(&file.data))).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())
         }
         SystemKind::Sg1000 => {

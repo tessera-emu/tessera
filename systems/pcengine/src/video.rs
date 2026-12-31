@@ -2,10 +2,11 @@
 //! the dots, lines and frames for the picture chip, whose pixels it turns
 //! into colors.
 
-use tessera_core::Framebuffer;
+use tessera_core::{Framebuffer, StateReader, StateWriter};
 
 use crate::CLOCKS_PER_LINE;
 use crate::dots::Dots;
+use crate::state::{Done, Io};
 use crate::vdc::{DELAY, Vdc};
 
 const LINE: i32 = CLOCKS_PER_LINE as i32;
@@ -31,12 +32,28 @@ struct Line {
     border: u16,
 }
 
-#[derive(Clone)]
+impl Line {
+    fn fields(&mut self, io: &mut Io) -> Done {
+        io.i32(&mut self.start)?;
+        io.place(&mut self.width, STRIDE)?;
+        io.i32(&mut self.length)?;
+        io.u16(&mut self.border)?;
+        self.start = self.start.clamp(0, 2 * LINE);
+        // An empty line has none.
+        if self.width > 0 {
+            self.length = self.length.clamp(2, 4);
+        }
+        Ok(())
+    }
+}
+
 pub struct Video {
     pub vdc: Vdc,
     dots: Dots,
     /// The clock, from the start of the line's sync.
     pub now: i32,
+    /// The clock the line started at, from the power's start.
+    since: u32,
     /// When something happens next. Until then only [`Video::now`] has to
     /// be kept.
     pub next: i32,
@@ -59,6 +76,8 @@ pub struct Video {
     /// one's is.
     base: i32,
     offset: usize,
+    /// The first line that isn't in the framebuffer yet.
+    top: usize,
     /// The frame is done, and is in the framebuffer.
     pub frame: bool,
     pub framebuffer: Framebuffer,
@@ -73,6 +92,7 @@ impl Video {
             vdc: Vdc::new(&dots),
             dots,
             now: 0,
+            since: 0,
             next: 0,
             line: 0,
             lines: 262,
@@ -86,12 +106,83 @@ impl Video {
             shown: [Line::default(); LINES],
             base: 0,
             offset: 0,
+            top: 0,
             frame: false,
             framebuffer: Framebuffer::new(256, 224),
             pixel_clocks: 4,
         };
         video.find_next();
         video
+    }
+
+    /// The console's clock, from the power's start.
+    pub fn clock(&self) -> u32 {
+        self.since.wrapping_add_signed(self.now)
+    }
+
+    pub fn save_state(&self, w: &mut StateWriter) {
+        // All but the pictures, which are large.
+        let mut fields = Video {
+            vdc: self.vdc.clone(),
+            dots: self.dots.clone(),
+            picture: Vec::new(),
+            framebuffer: Framebuffer::new(0, 0),
+            ..*self
+        };
+        // Writing never fails.
+        let _ = fields.fields(&mut Io::Save(w));
+        for line in self.begun() {
+            let mut l = self.shown[line];
+            let _ = l.fields(&mut Io::Save(w));
+            let at = line * STRIDE;
+            for p in &self.picture[at..at + l.width] {
+                w.u16(*p);
+            }
+        }
+    }
+
+    /// The picture on the screen stays, until the next is done.
+    pub fn load_state(&mut self, r: &mut StateReader) -> Done {
+        self.fields(&mut Io::Load(r))?;
+        self.shown.fill(Line::default());
+        for line in self.begun() {
+            let mut l = Line::default();
+            l.fields(&mut Io::Load(r))?;
+            let at = line * STRIDE;
+            for p in &mut self.picture[at..at + l.width] {
+                *p = r.u16()?;
+            }
+            self.shown[line] = l;
+        }
+        self.frame = false;
+        self.find_next();
+        Ok(())
+    }
+
+    /// The lines of the frame that's begun: few, between two frames.
+    fn begun(&self) -> impl Iterator<Item = usize> + use<> {
+        let (top, line, lines) = (self.top, self.line, self.lines);
+        let count = (line + lines - top) % lines + 1;
+        (top..top + count).map(move |l| l % lines)
+    }
+
+    fn fields(&mut self, io: &mut Io) -> Done {
+        self.vdc.fields(io)?;
+        self.dots.fields(io)?;
+        io.when(&mut self.now)?;
+        io.u32(&mut self.since)?;
+        io.one_of(&mut self.lines, &[262, 263, 264])?;
+        io.place(&mut self.line, self.lines - 1)?;
+        io.place(&mut self.top, self.lines - 1)?;
+        io.when(&mut self.look_at)?;
+        io.bool(&mut self.long)?;
+        io.words(&mut self.palette)?;
+        self.palette.iter_mut().for_each(|c| *c &= 0x1FF);
+        io.place(&mut self.index, 511)?;
+        io.place(&mut self.colored, STRIDE)?;
+        io.u16(&mut self.held)?;
+        io.when(&mut self.base)?;
+        io.place(&mut self.offset, STRIDE)
     }
 
     fn find_next(&mut self) {
@@ -139,9 +230,9 @@ impl Video {
             line.start = self.dots.start(row.dot + DELAY) + [6, 11, 14][line.length as usize - 2];
         }
         // A line cut into narrow pictures has several.
-        self.offset = (row.dot - self.base) as usize;
+        self.offset = (row.dot - self.base).clamp(0, STRIDE as i32) as usize;
         let at = self.line * STRIDE;
-        let end = (self.offset + row.width as usize).min(STRIDE);
+        let end = (self.offset + row.width as usize).clamp(line.width, STRIDE);
         self.picture[at + line.width..at + end].fill(self.held);
         line.width = end;
     }
@@ -152,6 +243,7 @@ impl Video {
         }
         self.shown[self.line].border = self.palette[BORDER];
         self.now -= LINE;
+        self.since = self.since.wrapping_add(LINE as u32);
         self.line += 1;
         if self.line == self.lines {
             self.line = 0;
@@ -162,6 +254,7 @@ impl Video {
         if self.line == self.lines - 3 {
             self.vdc.next_frame();
             self.show();
+            self.top = self.line;
             self.frame = true;
         }
         self.shown[self.line] = Line::default();

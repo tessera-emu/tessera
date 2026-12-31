@@ -1,5 +1,7 @@
 //! The game's card, as the processor sees it: the bus's first megabyte.
 
+use tessera_core::{StateError, StateReader, StateWriter};
+
 use crate::card;
 
 const BANK: usize = 0x2000;
@@ -12,7 +14,15 @@ pub struct Card {
     /// A card larger than the bus can hold, with registers of its own that
     /// choose the second half: Street Fighter II'.
     large: bool,
+    /// The half it chose.
+    half: u8,
+    /// Where memory on the card starts in `data`, after the game: Populous's.
+    ram: usize,
 }
+
+/// The memory's banks on the bus, and its size.
+const RAM_BANKS: std::ops::Range<usize> = 0x40..0x60;
+const RAM: usize = 0x8000;
 
 impl Card {
     /// `None` for a file with nothing in it.
@@ -41,13 +51,52 @@ impl Card {
                 }
             }
         });
-        let large = data.len() > 128 * BANK;
-        Some(Card { data, banks, large })
+        let mut card = Card {
+            large: data.len() > 128 * BANK,
+            half: 0,
+            ram: data.len(),
+            data,
+            banks,
+        };
+        // Only the Japanese one has memory, and only it has its name there.
+        if card.data[0x1F26..].starts_with(b"POPULOUS") {
+            card.data.resize(card.ram + RAM, 0);
+            for i in RAM_BANKS {
+                card.banks[i] = card.ram + (i * BANK) % RAM;
+            }
+        }
+        Some(card)
     }
 
     /// As it is when the power comes on.
     pub fn reset(&mut self) {
-        self.write(0x1FF0, 0);
+        self.choose(0);
+        self.data[self.ram..].fill(0);
+    }
+
+    /// Street Fighter II', which came with a pad of six buttons.
+    pub fn is_large(&self) -> bool {
+        self.data.len() == 320 * BANK
+    }
+
+    fn choose(&mut self, half: u8) {
+        self.half = half & 3;
+        if self.large {
+            for i in 0..64 {
+                let bank = 64 * (1 + usize::from(self.half)) + i;
+                self.banks[64 + i] = BANK * (bank % (self.data.len() / BANK));
+            }
+        }
+    }
+
+    pub fn save_state(&self, w: &mut StateWriter) {
+        w.u8(self.half);
+        w.bytes(&self.data[self.ram..]);
+    }
+
+    pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        self.choose(r.u8()?);
+        r.bytes_into(&mut self.data[self.ram..])
     }
 
     #[inline]
@@ -55,12 +104,13 @@ impl Card {
         self.data[self.banks[(addr >> 13) as usize & 0x7F] + (addr as usize & 0x1FFF)]
     }
 
-    pub fn write(&mut self, addr: u32, _value: u8) {
+    pub fn write(&mut self, addr: u32, value: u8) {
         if self.large && addr & 0x1F_FFFC == 0x1FF0 {
-            for i in 0..64 {
-                let bank = 64 * (1 + (addr as usize & 3)) + i;
-                self.banks[64 + i] = BANK * (bank % (self.data.len() / BANK));
-            }
+            self.choose(addr as u8);
+        }
+        let bank = (addr >> 13) as usize & 0x7F;
+        if self.ram < self.data.len() && RAM_BANKS.contains(&bank) {
+            self.data[self.banks[bank] + (addr as usize & 0x1FFF)] = value;
         }
     }
 }
@@ -108,6 +158,21 @@ mod tests {
         c.write(0x1FF2, 0);
         assert_eq!([63, 64, 65].map(|i| bank(&c, i)), [63, 192, 193]);
         assert!(Card::new(&[]).is_none());
+    }
+
+    #[test]
+    fn populous_has_memory() {
+        let mut data = vec![0xFF; 64 * BANK];
+        data[0x1F26..0x1F2E].copy_from_slice(b"POPULOUS");
+        let mut c = Card::new(&data).unwrap();
+        c.write(0x3F << 13, 1);
+        c.write(0x41 << 13, 2);
+        assert_eq!(
+            [0x3F, 0x40, 0x41, 0x45].map(|i| c.read(i << 13)),
+            [0xFF, 0, 2, 2]
+        );
+        c.reset();
+        assert_eq!(c.read(0x41 << 13), 0);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! one near the sync so the next line's dots fall in the same place.
 
 use crate::CLOCKS_PER_LINE;
+use crate::state::{Done, Io};
 
 const LINE: i32 = CLOCKS_PER_LINE as i32;
 
@@ -88,6 +89,20 @@ impl Dots {
         self.origin = clock - n * self.length;
         // One that starts with the next sync is still this line's.
         self.total = (LINE - self.origin).div_euclid(self.length) + 1;
+    }
+
+    pub fn fields(&mut self, io: &mut Io) -> Done {
+        io.u8(&mut self.choice)?;
+        self.first.iter_mut().try_for_each(|v| io.i32(v))?;
+        io.i32(&mut self.origin)?;
+        io.i32(&mut self.count)?;
+        io.i32(&mut self.left)?;
+        self.choice &= 3;
+        self.first.iter_mut().for_each(|v| *v = (*v).clamp(0, 32));
+        self.count = self.count.clamp(0, 3);
+        self.left = self.left.clamp(0, 7);
+        self.settle(0, self.origin.clamp(-32, 64));
+        Ok(())
     }
 
     /// The next line starts.

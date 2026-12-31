@@ -15,6 +15,7 @@
 //! dot is counted from there too.
 
 use crate::dots::Dots;
+use crate::state::{Done, Io};
 
 /// The status, and what each asks the processor's attention for.
 const HIT: u8 = 0x01;
@@ -184,6 +185,29 @@ impl Sprites {
         }
     }
 
+    fn fields(&mut self, io: &mut Io) -> Done {
+        io.bool(&mut self.any)?;
+        io.bool(&mut self.touched)?;
+        io.bool(&mut self.overflow)?;
+        // Only what's there: a blank one is found blank again.
+        if io.loads() {
+            self.pixels.fill(0);
+            self.touches.fill(0);
+        }
+        if self.any {
+            io.words(&mut self.pixels)?;
+        }
+        if self.touched {
+            for t in &mut self.touches {
+                let mut halves = [*t as u32, (*t >> 32) as u32];
+                io.u32(&mut halves[0])?;
+                io.u32(&mut halves[1])?;
+                *t = u64::from(halves[0]) | u64::from(halves[1]) << 32;
+            }
+        }
+        Ok(())
+    }
+
     fn clear(&mut self) {
         if self.any {
             self.pixels.fill(0);
@@ -238,6 +262,36 @@ pub struct Row {
 }
 
 impl Row {
+    fn fields(&mut self, io: &mut Io) -> Done {
+        io.bool(&mut self.on)?;
+        io.u8(&mut self.planes)?;
+        // The rest is found as the next one starts.
+        if !self.on {
+            return Ok(());
+        }
+        io.when(&mut self.dot)?;
+        io.i32(&mut self.width)?;
+        for v in [
+            &mut self.layers,
+            &mut self.y,
+            &mut self.column,
+            &mut self.fine,
+        ] {
+            io.u16(v)?;
+        }
+        io.bool(&mut self.burst)?;
+        io.u8(&mut self.size)?;
+        for v in [&mut self.maps, &mut self.lows, &mut self.highs] {
+            io.i32(v)?;
+            *v = (*v).clamp(0, self.map.len() as i32);
+        }
+        self.width = self.width.clamp(0, WIDEST as i32);
+        self.fine &= 7;
+        io.words(&mut self.map)?;
+        io.words(&mut self.low)?;
+        io.bytes(&mut self.pixels)
+    }
+
     fn columns(&self) -> i32 {
         (self.width + i32::from(self.fine) + 7) / 8
     }
@@ -468,6 +522,149 @@ impl Vdc {
         };
         vdc.start_line(dots, 0);
         vdc
+    }
+
+    /// All of it, but for what [`Vdc::next`] is found from.
+    pub fn fields(&mut self, io: &mut Io) -> Done {
+        io.words(&mut self.vram[..])?;
+        io.words(&mut self.table)?;
+        io.u8(&mut self.select)?;
+        io.u8(&mut self.low)?;
+        for v in [
+            &mut self.write_to,
+            &mut self.read_from,
+            &mut self.buffer,
+            &mut self.control,
+            &mut self.compare,
+            &mut self.scroll_x,
+            &mut self.scroll_y,
+            &mut self.mode,
+            &mut self.hsr,
+            &mut self.hdr,
+            &mut self.vsr,
+            &mut self.vdr,
+            &mut self.vcr,
+            &mut self.copies,
+            &mut self.source,
+            &mut self.target,
+            &mut self.length,
+            &mut self.table_from,
+            &mut self.lines,
+            &mut self.frame_mode,
+            &mut self.number,
+            &mut self.layers,
+            &mut self.y,
+            &mut self.column,
+            &mut self.request_at,
+            &mut self.request_data,
+            &mut self.copy_word.0,
+            &mut self.copy_word.1,
+            &mut self.copy_word.2,
+            &mut self.copy_data,
+        ] {
+            io.u16(v)?;
+        }
+        for v in [
+            &mut self.short,
+            &mut self.sync,
+            &mut self.row_line,
+            &mut self.was_row,
+            &mut self.first,
+            &mut self.burst,
+            &mut self.restart,
+            &mut self.advanced,
+            &mut self.matched,
+            &mut self.reload,
+            &mut self.reloading,
+            &mut self.reading,
+            &mut self.table_asked,
+            &mut self.copy_last,
+            &mut self.copy_open,
+            &mut self.copy_lost,
+        ] {
+            io.bool(v)?;
+        }
+        for v in [
+            &mut self.from,
+            &mut self.to,
+            &mut self.match_until,
+            &mut self.touch_from,
+            &mut self.background.0,
+            &mut self.background.1,
+            &mut self.sprites_busy.0,
+            &mut self.sprites_busy.1,
+            &mut self.done_until,
+        ]
+        .into_iter()
+        .chain(&mut self.since)
+        {
+            io.when(v)?;
+        }
+        io.u8(&mut self.flags)?;
+        self.flags &= 0x3F;
+        io.u8(&mut self.compare_step)?;
+        io.u8(&mut self.after_step)?;
+        io.u8(&mut self.table_step)?;
+        const PARTS: [Part; 4] = [Part::Sync, Part::Start, Part::Display, Part::End];
+        io.one_of(&mut self.part, &PARTS)?;
+        io.one_of(&mut self.vertical, &PARTS)?;
+        for e in &mut self.events {
+            io.when(&mut e.dot)?;
+            const EDGES: [Edge; 5] = [
+                Edge::None,
+                Edge::Control,
+                Edge::Pixel,
+                Edge::Copy,
+                Edge::CopyPixel,
+            ];
+            io.one_of(&mut e.edge, &EDGES)?;
+            io.when(&mut e.off)?;
+            io.when(&mut e.at)?;
+        }
+        io.maybe(&mut self.table_busy)?;
+        io.maybe(&mut self.copy_busy)?;
+        let mut words = self.copy_words.map(i32::from);
+        io.maybe(&mut words)?;
+        self.copy_words = words.map(|n| n as u8);
+        // What it's doing, and the step or the clock.
+        let (mut what, mut at) = match self.request {
+            Request::None => (0, 0),
+            Request::Waits(at) => (1, at),
+            Request::Runs => (2, 0),
+        };
+        io.u8(&mut what)?;
+        io.when(&mut at)?;
+        self.request = match what {
+            1 => Request::Waits(at),
+            2 => Request::Runs,
+            _ => Request::None,
+        };
+        let (mut what, mut step) = match self.copying {
+            Copying::Idle => (0, 0),
+            Copying::Waits => (1, 0),
+            Copying::Runs(step) => (2, step),
+        };
+        io.u8(&mut what)?;
+        io.u8(&mut step)?;
+        self.copying = match what {
+            1 => Copying::Waits,
+            2 => Copying::Runs(step),
+            _ => Copying::Idle,
+        };
+        for c in &mut self.cells {
+            io.bool(&mut c.first)?;
+            io.bool(&mut c.high)?;
+            io.u16(&mut c.x)?;
+            io.u16(&mut c.addr)?;
+            io.u16(&mut c.look)?;
+            c.x = c.x.min(0x40F);
+        }
+        io.place(&mut self.cell_count, 16)?;
+        self.row.fields(io)?;
+        self.sprites.fields(io)?;
+        self.next_sprites.fields(io)?;
+        self.find_next();
+        Ok(())
     }
 
     /// Whether the next event starts a row.
@@ -778,7 +975,8 @@ impl Vdc {
         // Too short a time without a picture leaves the background where
         // it was, but for the pixel within its first tile.
         if self.short {
-            self.column += (dots.total - dots.left) as u16 / 8;
+            let on = (dots.total - dots.left) as u16 / 8;
+            self.column = self.column.wrapping_add(on);
         } else {
             self.column = self.scroll_x >> 3;
             if self.first {
@@ -795,7 +993,7 @@ impl Vdc {
         let row = &mut self.row;
         row.on = true;
         row.dot = dot;
-        row.width = (self.to - dot).min(WIDEST as i32);
+        row.width = (self.to - dot).clamp(0, WIDEST as i32);
         row.layers = self.layers;
         row.burst = self.burst;
         row.y = self.y;
