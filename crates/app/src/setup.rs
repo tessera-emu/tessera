@@ -83,6 +83,7 @@ pub fn open(st: &mut State, ui: &ComponentInstance, again: bool) {
     st.setup_clicked = None;
     st.back_clicked = false;
     (st.move_found, st.move_large) = (None, None);
+    *st.bios_seen.get_mut() = None;
     note_folders(st);
     st.setup = Some(Setup {
         page: Page::Folder,
@@ -289,7 +290,7 @@ fn shown(st: &State, s: &Setup, row: &Row, selected: bool) -> (String, String, S
 
 /// The systems with a BIOS file.
 fn firmware_found(st: &State) -> Vec<&'static str> {
-    let found = |k: &SystemKind| k.bios_files().iter().any(|b| tessera_session::find_firmware(b, k.info().id, &st.config, &st.paths).is_some());
+    let found = |k: &SystemKind| k.bios_files().iter().any(|b| crate::firmware_place(st, *k, b).is_some());
     SystemKind::ALL.into_iter().filter(found).map(|k| k.label()).collect()
 }
 
@@ -462,6 +463,7 @@ fn poll(st: &mut State, ui: &ComponentInstance) {
 }
 
 fn go(st: &mut State, page: Page) {
+    *st.bios_seen.get_mut() = None;
     st.confirm_delete = false;
     if let Some(s) = &mut st.setup {
         (s.page, s.item, s.moved) = (page, 0, false);

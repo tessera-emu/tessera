@@ -1,6 +1,7 @@
 //! End-to-end session tests against the real Game Boy core, using a
 //! synthetic battery-backed cartridge and a temporary data directory.
 
+use std::path::Path;
 use std::time::Duration;
 
 use tessera_core::{Button, InputState};
@@ -286,6 +287,43 @@ fn boot_rom_is_found_in_an_existing_collection() {
         assert!(s.system().read_memory("wram", 0, &mut b));
         assert_eq!(b[0], 0x42, "the boot ROM from {from} ran");
     }
+}
+
+#[test]
+fn bios_folders_are_listed_once_however_many_files_are_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(&dir.path().join("home"), &dir.path().join("home"));
+    let mut cfg = no_resume();
+    cfg.paths.bios = vec![dir.path().join("library")];
+    let put = |place: &str, size: usize| {
+        let p = dir.path().join("library").join(place);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, vec![0; size]).unwrap();
+    };
+    let files = tessera_loader::SystemKind::GameBoy.bios_files();
+    let find = |folders: &tessera_session::BiosFolders, name: &str| {
+        let bios = files.iter().find(|b| b.file_name == name).unwrap();
+        let found = tessera_session::find_firmware(bios, "gb", folders, &paths)?;
+        Some(Path::new(&found).strip_prefix(dir.path().join("library")).unwrap().to_str().unwrap().replace('\\', "/"))
+    };
+    put("A/dmg_boot.bin", 256);
+    put("A/B/CGB_BOOT.BIN", 2304);
+    // Three levels down is too far.
+    put("A/B/C/sgb2_boot.bin", 256);
+    let first = tessera_session::BiosFolders::new(&cfg, &paths);
+    assert_eq!(find(&first, "dmg_boot.bin").as_deref(), Some("A/dmg_boot.bin"));
+    assert_eq!(find(&first, "cgb_boot.bin").as_deref(), Some("A/B/CGB_BOOT.BIN"));
+    assert_eq!(find(&first, "sgb2_boot.bin"), None);
+    // The root goes before the folders in it, and the system's own before both.
+    put("dmg_boot.bin", 256);
+    put("sgb2_boot.bin", 256);
+    assert_eq!(find(&first, "sgb2_boot.bin"), None, "what was listed isn't listed again");
+    let again = tessera_session::BiosFolders::new(&cfg, &paths);
+    assert_eq!(find(&again, "sgb2_boot.bin").as_deref(), Some("sgb2_boot.bin"));
+    assert_eq!(find(&again, "dmg_boot.bin").as_deref(), Some("dmg_boot.bin"));
+    put("GB/dmg_boot.bin", 256);
+    let own = tessera_session::BiosFolders::new(&cfg, &paths);
+    assert_eq!(find(&own, "dmg_boot.bin").as_deref(), Some("GB/dmg_boot.bin"));
 }
 
 #[test]

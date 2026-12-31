@@ -1,6 +1,10 @@
 //! The emulation session: one loaded game plus everything around it.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tessera_core::{Framebuffer, InputState, RamPatch, StateReader, StateWriter, System, SystemInfo};
@@ -1166,7 +1170,7 @@ fn set_up(system: &mut dyn System, files: &GameFiles, config: &Config, paths: &P
             None => log::warn!("[systems.{id}] unknown setting {key:?}"),
         }
     }
-    load_bios(system, id, &bios_roots(config, paths), paths);
+    load_bios(system, id, &BiosFolders::new(config, paths), paths);
 }
 
 /// Put a machine where its player is in the game: the state given, or else
@@ -1235,52 +1239,122 @@ fn write_left_off(files: &GameFiles, paths: &Paths, state: &[u8], picture: Resul
     Ok(others)
 }
 
-/// Folders to search for firmware under one collection root, best first:
-/// `<root>/<system id>`, `<root>`, then every folder up to two levels deep
-/// (sorted, so the choice is stable). Collections are organized every way
-/// imaginable ("Nintendo - Gameboy", "gb", flat), so names decide, not
-/// folder layout.
-fn bios_search_dirs(root: &Path, system_id: &str) -> Vec<PathBuf> {
-    let subdirs = |dir: &Path| -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        v.sort();
-        v
-    };
-    let mut dirs = vec![root.join(system_id), root.to_path_buf()];
-    for level1 in subdirs(root) {
-        let level2 = subdirs(&level1);
-        dirs.push(level1);
-        dirs.extend(level2);
-    }
-    let mut seen = std::collections::HashSet::new();
-    dirs.retain(|d| seen.insert(d.clone()));
-    dirs
+/// A folder firmware is looked for in, listed the first time that's needed
+/// and only then: a collection can have thousands of folders, on a network.
+#[derive(Debug)]
+struct BiosFolder {
+    path: PathBuf,
+    listed: OnceLock<Listed>,
 }
 
-/// Where `bios` would be found in `roots`: the first file under one of its
-/// names with the right size. The roots are searched as [`load_bios`] does.
-pub fn find_bios(bios: &tessera_core::BiosFile, system_id: &str, roots: &[PathBuf]) -> Option<PathBuf> {
-    let names: Vec<&str> = std::iter::once(bios.file_name).chain(bios.alt_names.iter().copied()).collect();
-    roots
-        .iter()
-        .filter(|r| r.is_dir())
-        .flat_map(|r| bios_search_dirs(r, system_id))
-        .flat_map(|dir| names.iter().map(move |n| dir.join(n)).collect::<Vec<_>>())
-        // A size of 0 means any size (a picture, say).
-        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && (bios.size == 0 || m.len() == bios.size as u64)))
+/// A folder's files by name in lower case, and its folders in order.
+type Listed = (HashMap<String, Vec<PathBuf>>, Vec<BiosFolder>);
+
+impl BiosFolder {
+    fn new(path: PathBuf) -> BiosFolder {
+        BiosFolder { path, listed: OnceLock::new() }
+    }
+
+    fn listed(&self) -> &Listed {
+        self.listed.get_or_init(|| {
+            let mut entries: Vec<_> = std::fs::read_dir(&self.path).into_iter().flatten().flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            let (mut files, mut dirs) = (HashMap::<_, Vec<_>>::new(), Vec::new());
+            for e in entries {
+                // The listing says which it is; only a link has to be followed.
+                let Ok(kind) = e.file_type() else { continue };
+                let path = e.path();
+                if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
+                    dirs.push(BiosFolder::new(path));
+                } else {
+                    files.entry(e.file_name().to_string_lossy().to_ascii_lowercase()).or_default().push(path);
+                }
+            }
+            (files, dirs)
+        })
+    }
+
+    /// List these, several at a time: on a network that's nearly all waiting.
+    fn list(folders: &[&BiosFolder]) {
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..folders.len().min(16) {
+                s.spawn(|| {
+                    while let Some(f) = folders.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        f.listed();
+                    }
+                });
+            }
+        });
+    }
+
+    /// Every folder up to two levels down, in order.
+    fn below(&self) -> &[BiosFolder] {
+        let inside = &self.listed().1;
+        if inside.iter().any(|f| f.listed.get().is_none()) {
+            BiosFolder::list(&inside.iter().collect::<Vec<_>>());
+            BiosFolder::list(&inside.iter().flat_map(|f| &f.listed().1).collect::<Vec<_>>());
+        }
+        inside
+    }
+
+    /// The folders to search under this root, best first: the one named for
+    /// the system, the root, then every folder up to two levels deep (sorted,
+    /// so the choice is stable). Collections are organized every way
+    /// imaginable ("Nintendo - Gameboy", "gb", flat), so names decide, not
+    /// folder layout.
+    fn search<'a>(&'a self, system_id: &'a str) -> impl Iterator<Item = &'a BiosFolder> {
+        let own = move |f: &&BiosFolder| f.path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(system_id));
+        let first = std::iter::once_with(move || self.listed().1.iter().find(own)).flatten();
+        let rest = std::iter::once_with(|| self.below()).flatten();
+        let rest = rest.flat_map(move |f| Some(f).filter(|f| !own(f)).into_iter().chain(&f.listed().1));
+        first.chain(std::iter::once(self)).chain(rest)
+    }
+}
+
+/// The folders firmware is looked for in, each listed once however many files
+/// are asked for. What's put in them later isn't seen: make another.
+#[derive(Debug)]
+pub struct BiosFolders {
+    roots: Vec<BiosFolder>,
+    /// What [`BiosFolders::find`] answered, by system and name.
+    found: RefCell<HashMap<(String, &'static str), Option<PathBuf>>>,
+}
+
+impl BiosFolders {
+    pub fn new(config: &Config, paths: &Paths) -> BiosFolders {
+        let roots = bios_roots(config, paths).into_iter().map(BiosFolder::new).collect();
+        BiosFolders { roots, found: RefCell::default() }
+    }
+
+    /// The files under one of `bios`'s names, best first.
+    fn named<'a>(&'a self, bios: &'static tessera_core::BiosFile, system_id: &'a str) -> impl Iterator<Item = &'a PathBuf> {
+        let names: Vec<String> = std::iter::once(bios.file_name).chain(bios.alt_names.iter().copied()).map(str::to_ascii_lowercase).collect();
+        self.roots.iter().flat_map(move |r| r.search(system_id)).flat_map(move |dir| {
+            let files = &dir.listed().0;
+            names.iter().filter_map(|n| files.get(n)).flatten().collect::<Vec<_>>()
+        })
+    }
+
+    /// Where `bios` is: the first file under one of its names with the right
+    /// size.
+    fn find(&self, bios: &'static tessera_core::BiosFile, system_id: &str) -> Option<PathBuf> {
+        let look = || {
+            self.named(bios, system_id)
+                // A size of 0 means any size (a picture, say).
+                .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && (bios.size == 0 || m.len() == bios.size as u64)))
+                .cloned()
+        };
+        self.found.borrow_mut().entry((system_id.to_string(), bios.file_name)).or_insert_with(look).clone()
+    }
 }
 
 /// Where `bios` is, as people know the place: in the folders paths reach
 /// ([`bios_roots`]), or else in those that are read another way
 /// ([`FirmwareSource`]).
-pub fn find_firmware(bios: &tessera_core::BiosFile, system_id: &str, config: &Config, paths: &Paths) -> Option<String> {
-    find_bios(bios, system_id, &bios_roots(config, paths))
+pub fn find_firmware(bios: &'static tessera_core::BiosFile, system_id: &str, folders: &BiosFolders, paths: &Paths) -> Option<String> {
+    folders
+        .find(bios, system_id)
         .map(|p| p.display().to_string())
         .or_else(|| elsewhere(bios, paths).into_iter().next().map(|f| f.shown))
 }
@@ -1320,21 +1394,14 @@ pub fn bios_roots(config: &Config, paths: &Paths) -> Vec<PathBuf> {
 }
 
 /// Install every firmware file the system lists, from the first matching
-/// file in `roots` that the system accepts. A file under a known name with
+/// file in `folders` that the system accepts. A file under a known name with
 /// the wrong size or contents is skipped with a warning, and the search
 /// continues, and goes on to the folders no path reaches ([`elsewhere`]).
-fn load_bios(system: &mut dyn System, system_id: &str, roots: &[PathBuf], paths: &Paths) {
+fn load_bios(system: &mut dyn System, system_id: &str, folders: &BiosFolders, paths: &Paths) {
     for bios in system.bios_files() {
-        let names: Vec<&str> = std::iter::once(bios.file_name).chain(bios.alt_names.iter().copied()).collect();
-        let candidates = roots
-            .iter()
-            .filter(|r| r.is_dir())
-            .flat_map(|r| bios_search_dirs(r, system_id))
-            .flat_map(|dir| names.iter().map(move |n| dir.join(n)).collect::<Vec<_>>())
-            .filter(|p| p.is_file());
         let mut found = false;
-        for path in candidates {
-            match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|d| system.load_bios(bios.file_name, &d)) {
+        for path in folders.named(bios, system_id) {
+            match std::fs::read(path).map_err(|e| e.to_string()).and_then(|d| system.load_bios(bios.file_name, &d)) {
                 Ok(()) => {
                     log::info!("firmware: {}", path.display());
                     found = true;

@@ -7,11 +7,12 @@
 #
 # The folder is the device's, with a folder of games for each system. The
 # games below are the ones recorded; one that isn't there is left out, but
-# every system needs one. Takes about two minutes. Needs what build-apk.sh
+# every system needs one. The Sega CD's BIOS (bios_CD_U.bin) is looked for in
+# a BIOS folder beside the games'. Takes about two minutes. Needs what build-apk.sh
 # needs, and an llvm-profdata as new as rustc's LLVM: rustup's
 # llvm-tools component, or the one in LLVM_PROFDATA.
 set -euo pipefail
-[ $# = 1 ] || { sed -n '2,15p' "$0" >&2; exit 2; }
+[ $# = 1 ] || { sed -n '2,16p' "$0" >&2; exit 2; }
 games=$1
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,6 +45,7 @@ presses=
 for f in 60 260 460 660 860 1060; do presses="$presses --press start@$f --press b@$((f + 100))"; done
 for f in $(seq 1100 12 1600); do presses="$presses --press right@$f"; done
 missing=
+extra=
 games=$1
 play() {
     system=$1; shift
@@ -51,7 +53,7 @@ play() {
     for name in "$@"; do
         for file in "$games/$system/$name"*; do
             [ -f "$file" ] || { echo "not here: $system/$name"; break; }
-            ./headless "$file" 1600 $presses </dev/null >"out-$system" 2>&1 && any=1 && grep fps "out-$system" | sed "s|^|$name: |" || { echo "didn't run: $file"; tail -2 "out-$system"; }
+            ./headless "$file" 1600 $presses $extra </dev/null >"out-$system" 2>&1 && any=1 && grep fps "out-$system" | sed "s|^|$name: |" || { echo "didn't run: $file"; tail -2 "out-$system"; }
             break
         done
     done
@@ -68,6 +70,12 @@ play() {
 {
     play gba "Advance Wars" "Castlevania - Aria of Sorrow" "Pokemon - Emerald"
     play genesis "Streets of Rage 2" "Ristar" "Sonic The Hedgehog 2" "Virtua Racing"
+    [ -z "$missing" ] || echo "NONE:$missing"
+} &
+{
+    play sega32x "Doom" "Virtua Racing Deluxe" "Knuckles"
+    extra="--bios ${games%/*}/BIOS/bios_CD_U.bin"
+    play segacd "Sonic CD" "Final Fight CD" "Silpheed"
     [ -z "$missing" ] || echo "NONE:$missing"
 } &
 {

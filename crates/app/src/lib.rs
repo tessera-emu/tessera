@@ -495,6 +495,8 @@ struct State {
     folder_names: Vec<String>,
     /// Which of `folder_names` hold firmware ([`GameFolders::firmware`]).
     folder_firmware: Vec<bool>,
+    /// The BIOS folders as last looked at, for [`firmware_place`].
+    bios_seen: RefCell<Option<(BiosPlaces, tessera_session::BiosFolders)>>,
     /// The same folders as paths ([`GameFolders::picked`]).
     folder_paths: Vec<(PathBuf, bool)>,
     /// Android's own folders, which `folders` has along with the settings'.
@@ -940,6 +942,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     let state = Rc::new(RefCell::new(State {
         mapper: InputMapper::new(&config.input.bindings),
         folder_names: folders.names(),
+        bios_seen: RefCell::default(),
         folder_firmware: folders.firmware(),
         folder_paths: folders.picked(),
         picked_folders,
@@ -3510,8 +3513,8 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
     let held = st.held.clone();
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !held.contains(code);
     let mut typed: Option<usize> = st.search_key_clicked.take();
-    // Enter on the scope button comes from the field as well.
-    if st.nav_row == ROW_TABS && st.keyboard_last && typed == Some(KEY_DONE) {
+    // Enter on the scope button or a game comes from the field as well.
+    if (st.nav_row == ROW_TABS || st.search_result.is_some()) && st.keyboard_last && typed == Some(KEY_DONE) {
         typed = None;
     }
     // A tapped key brings the focus back to the keys.
@@ -5717,6 +5720,24 @@ fn bios_rows(st: &State) -> Vec<FolderRow> {
     rows
 }
 
+/// What decides which folders firmware is looked for in: the config's BIOS
+/// and game folders, and Tessera's own.
+type BiosPlaces = (Vec<PathBuf>, Vec<PathBuf>, PathBuf, bool);
+
+/// Where a system's firmware file is. The folders are only gone through again
+/// when others are used, or the page is opened again (`bios_seen` is emptied):
+/// they can be large, and on a network.
+fn firmware_place(st: &State, kind: SystemKind, bios: &'static tessera_core::BiosFile) -> Option<String> {
+    let (config, paths) = (&st.config, &st.paths);
+    let places = (config.paths.bios.clone(), config.paths.roms.clone(), paths.bios.clone(), paths.bios_listed);
+    let mut seen = st.bios_seen.borrow_mut();
+    if seen.as_ref().is_none_or(|(of, _)| *of != places) {
+        *seen = Some((places, tessera_session::BiosFolders::new(config, paths)));
+    }
+    let (_, folders) = seen.as_ref()?;
+    tessera_session::find_firmware(bios, kind.info().id, folders, paths)
+}
+
 /// Whether the Folders or BIOS files page is shown.
 fn on_folder_page(st: &State) -> bool {
     matches!(current_page(st), SettingsPage::Folders | SettingsPage::Bios)
@@ -5735,7 +5756,7 @@ fn folder_row_action(st: &State, row: FolderRow) -> (&'static str, bool) {
         FolderRow::OwnBios => ("", false),
         FolderRow::Firmware(kind, i) => {
             let starts = st.session.is_none() && kind.starts_alone() && tessera_loader::firmware_alone(kind, i).is_some();
-            let found = starts && tessera_session::find_firmware(&kind.bios_files()[i], kind.info().id, &st.config, &st.paths).is_some();
+            let found = starts && firmware_place(st, kind, &kind.bios_files()[i]).is_some();
             (if found { "Start" } else { "" }, false)
         }
         FolderRow::Tessera if st.session.is_some() || st.moving.is_some() => ("", false),
@@ -6042,8 +6063,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         ),
         FolderRow::Firmware(kind, i) => {
             let bios = &kind.bios_files()[i];
-            let info = kind.info();
-            let found = tessera_session::find_firmware(bios, info.id, &st.config, &st.paths);
+            let found = firmware_place(st, kind, bios);
             let value = match (&found, bios.required) {
                 (Some(_), _) => "Found",
                 (None, true) => "Missing",
@@ -6368,7 +6388,7 @@ fn change_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
         FolderRow::ExportCore => step_export_core(st, true),
         // Firmware that does something by itself starts, with no game.
         FolderRow::Firmware(kind, i) if kind.starts_alone() => {
-            let found = tessera_session::find_firmware(&kind.bios_files()[i], kind.info().id, &st.config, &st.paths).is_some();
+            let found = firmware_place(st, kind, &kind.bios_files()[i]).is_some();
             match tessera_loader::firmware_alone(kind, i) {
                 Some(_) if st.session.is_some() => toast(st, "Quit the game first".into()),
                 Some(alone) if found => {
@@ -6869,6 +6889,7 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_events.clear();
     (st.move_found, st.move_large) = (None, None);
     st.still = None;
+    *st.bios_seen.get_mut() = None;
     if st.places {
         set_nav_row(st, ui, ROW_TABS);
     }
@@ -7113,6 +7134,9 @@ fn bind_row_label(row: &BindRow) -> String {
 
 /// Put the page, its rows and the selected one's help in the skin.
 fn show_settings(st: &mut State, ui: &ComponentInstance) {
+    if current_page(st) != SettingsPage::Bios {
+        *st.bios_seen.get_mut() = None;
+    }
     let folders = if on_folder_page(st) { folder_page_rows(st) } else { Vec::new() };
     let (mut rows, mut help): (Vec<Value>, String) = match binding_page(st) {
         Some(page) => {
