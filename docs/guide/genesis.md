@@ -27,12 +27,17 @@ played for long, so expect one now and then that goes wrong.
 - With everything Tessera does for every system: save states, rewind,
   fast-forward, shaders and [more](getting-started.md).
 
+## Genesis or Mega Drive
+
+Tessera says Genesis and Sega CD. For Mega Drive and Mega-CD, change
+Settings › General › **Sega consoles**. Only the names change.
+
 ## Controllers
 
 A pad is set by itself: six buttons, or three for the few games the later
-pad confuses. Anything else is chosen in Settings › Systems › Genesis / Mega
-Drive › **Controllers**, for every game or for one. Most games look only as
-they start, so reset one that is already running:
+pad confuses. Anything else is chosen in Settings › Systems › Genesis ›
+**Controllers**, for every game or for one. Most games look only as they
+start, so reset one that is already running:
 
 | Setting | For |
 |---|---|

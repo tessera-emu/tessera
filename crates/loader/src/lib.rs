@@ -21,7 +21,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use tessera_core::hash::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SUPERGRAFX, SYSTEMS, TURBOGRAFX_16, TURBOGRAFX_CD, folder_key, use_pc_engine_names};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SUPERGRAFX, SYSTEMS, TURBOGRAFX_16, TURBOGRAFX_CD, folder_key, use_names};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -102,8 +102,8 @@ impl SystemKind {
             SystemKind::Nes => tessera_nes::Nes::without_game().info(),
             SystemKind::Gba => tessera_gba::INFO,
             SystemKind::Snes => tessera_snes::INFO,
-            SystemKind::Megadrive => tessera_megadrive::INFO,
-            SystemKind::SegaCd => tessera_megadrive::SEGA_CD_INFO,
+            SystemKind::Megadrive => SystemInfo { name: self.label(), ..tessera_megadrive::INFO },
+            SystemKind::SegaCd => SystemInfo { name: self.label(), ..tessera_megadrive::SEGA_CD_INFO },
             SystemKind::Sega32x => tessera_megadrive::SEGA_32X_INFO,
             SystemKind::Sg1000 => tessera_sg1000::INFO,
             SystemKind::MasterSystem => tessera_mastersystem::INFO,
@@ -131,13 +131,12 @@ impl SystemKind {
             SystemKind::Nes => "NES",
             SystemKind::Gba => "Game Boy Advance",
             SystemKind::Snes => "Super Nintendo",
-            SystemKind::Megadrive => "Genesis / Mega Drive",
-            SystemKind::SegaCd => "Sega CD / Mega-CD",
             SystemKind::Sega32x => "32X",
             SystemKind::Sg1000 => "SG-1000",
             SystemKind::MasterSystem => "Master System",
             SystemKind::GameGear => "Game Gear",
-            SystemKind::PcEngine | SystemKind::PcEngineCd => self.main_system().shown_name(),
+            // Sold under two names.
+            SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::PcEngine | SystemKind::PcEngineCd => self.main_system().shown_name(),
         }
     }
 

@@ -72,7 +72,7 @@ for a moment and closes on the new one.
 
 ## Settings
 
-In Settings › Systems › Sega CD / Mega-CD, for every game or for one.
+In Settings › Systems › Sega CD, for every game or for one.
 
 - **Region:** Auto goes by the disc. Another region's console needs that
   region's BIOS, and most games refuse to start on it.

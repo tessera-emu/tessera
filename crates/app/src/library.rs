@@ -2544,7 +2544,7 @@ mod tests {
             let called = if s.code == s.name { format!("system == \"{}\"", s.name) } else { format!("system == \"{}\" || system == \"{}\"", s.code, s.name) };
             has("function system-icon", format!("{called} ? system-icons[{i}]"));
             has("function system-hue", format!("code == \"{}\"", s.code));
-            if let Some((name, code)) = s.pc_engine_name() {
+            if let Some((name, code, _)) = s.other_name() {
                 has("function system-code", format!("name == \"{name}\" ? \"{code}\""));
                 has("function system-maker", format!("name == \"{name}\""));
                 has("function system-icon", format!("system == \"{code}\" || system == \"{name}\" ? system-icons[{i}]"));

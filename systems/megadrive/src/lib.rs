@@ -66,7 +66,7 @@ const BUTTONS: &[(Button, &str)] = &[
 
 pub const INFO: SystemInfo = SystemInfo {
     id: "megadrive",
-    name: "Genesis / Mega Drive",
+    name: "Genesis",
     frame_rate: FRAME_RATE,
     audio_sample_rate: AUDIO_RATE,
     // 320 pixels across a 4:3 screen 224 lines high.
@@ -76,7 +76,7 @@ pub const INFO: SystemInfo = SystemInfo {
 };
 
 /// The Sega CD: the same console, with a disc drive under or beside it.
-pub const SEGA_CD_INFO: SystemInfo = SystemInfo { id: "segacd", name: "Sega CD / Mega-CD", ..INFO };
+pub const SEGA_CD_INFO: SystemInfo = SystemInfo { id: "segacd", name: "Sega CD", ..INFO };
 
 /// The 32X: the same console, with two more processors in the slot under
 /// the cartridge.

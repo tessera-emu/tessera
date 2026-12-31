@@ -58,7 +58,7 @@ fn flag(value: &str) -> bool {
 pub fn group(key: &str) -> &'static str {
     match key {
         "auto_resume" | "touch_speed_buttons" => "Playing",
-        "theme" | "skin" | "library_view" | "system_icons" | "pc_engine" => "Look",
+        "theme" | "skin" | "library_view" | "system_icons" | "sega_names" | "pc_engine" => "Look",
         "search_keyboard" | "check_updates" => "Other",
         _ => "",
     }
@@ -159,6 +159,17 @@ const GENERAL: &[Entry] = &[
                 SystemIcons::Consoles
             }
         },
+    },
+    Entry {
+        key: "sega_names",
+        label: "Sega consoles",
+        help: "Name them as sold in North America (Genesis, Sega CD) or everywhere else (Mega Drive, Mega-CD). The games are the same.",
+        kind: SettingKind::Choice(&[("genesis", "Genesis"), ("megadrive", "Mega Drive")]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| if c.general.mega_drive { "megadrive" } else { "genesis" }.into(),
+        set: |c, v| c.general.mega_drive = v == "megadrive",
     },
     Entry {
         key: "pc_engine",

@@ -116,7 +116,7 @@ pub static SATELLAVIEW: GameSystem = GameSystem {
 /// everywhere else.
 pub static MEGA_DRIVE: GameSystem = GameSystem {
     id: "megadrive",
-    name: "Genesis / Mega Drive",
+    name: "Genesis",
     code: "GEN",
     maker: "Sega",
     kind: SystemKind::Megadrive,
@@ -127,7 +127,7 @@ pub static MEGA_DRIVE: GameSystem = GameSystem {
 /// console of its own here, as its games are.
 pub static SEGA_CD: GameSystem = GameSystem {
     id: "segacd",
-    name: "Sega CD / Mega-CD",
+    name: "Sega CD",
     code: "SCD",
     maker: "Sega",
     kind: SystemKind::SegaCd,
@@ -210,30 +210,39 @@ pub static TURBOGRAFX_CD: GameSystem = GameSystem {
 /// (`Theme.system-icons`).
 pub static SYSTEMS: [&GameSystem; 17] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR, &TURBOGRAFX_16, &SUPERGRAFX, &TURBOGRAFX_CD];
 
-/// Whether NEC's consoles go by their Japanese names.
+/// Whether NEC's and Sega's consoles go by their other names.
 static PC_ENGINE_NAMES: AtomicBool = AtomicBool::new(false);
+static MEGA_DRIVE_NAMES: AtomicBool = AtomicBool::new(false);
 
-/// Call NEC's consoles PC Engine from now on, or TurboGrafx: what the
-/// player chose, for the whole app.
-pub fn use_pc_engine_names(on: bool) {
-    PC_ENGINE_NAMES.store(on, Ordering::Relaxed);
+/// Which names the player goes by, from now on and for the whole app: PC
+/// Engine or TurboGrafx, and Mega Drive or Genesis.
+pub fn use_names(pc_engine: bool, mega_drive: bool) {
+    PC_ENGINE_NAMES.store(pc_engine, Ordering::Relaxed);
+    MEGA_DRIVE_NAMES.store(mega_drive, Ordering::Relaxed);
 }
 
 impl GameSystem {
-    /// The Japanese name and code of one of NEC's that has its own.
-    pub fn pc_engine_name(&self) -> Option<(&'static str, &'static str)> {
-        match self.id {
-            "pcengine" => Some(("PC Engine", "PCE")),
-            "pcenginecd" => Some(("PC Engine CD", "PCECD")),
-            _ => None,
-        }
+    /// The other name and code of one that was sold under two, and whether
+    /// the player goes by it.
+    pub fn other_name(&self) -> Option<(&'static str, &'static str, bool)> {
+        let (name, code, chosen) = match self.id {
+            "pcengine" => ("PC Engine", "PCE", &PC_ENGINE_NAMES),
+            "pcenginecd" => ("PC Engine CD", "PCECD", &PC_ENGINE_NAMES),
+            "megadrive" => ("Mega Drive", "MD", &MEGA_DRIVE_NAMES),
+            "segacd" => ("Mega-CD", "MCD", &MEGA_DRIVE_NAMES),
+            _ => return None,
+        };
+        Some((name, code, chosen.load(Ordering::Relaxed)))
     }
 
     fn shown(&self) -> (&'static str, &'static str) {
-        self.pc_engine_name().filter(|_| PC_ENGINE_NAMES.load(Ordering::Relaxed)).unwrap_or((self.name, self.code))
+        match self.other_name() {
+            Some((name, code, true)) => (name, code),
+            _ => (self.name, self.code),
+        }
     }
 
-    /// The name to show, as the player calls it ([`use_pc_engine_names`]).
+    /// The name to show, as the player calls it ([`use_names`]).
     pub fn shown_name(&self) -> &'static str {
         self.shown().0
     }

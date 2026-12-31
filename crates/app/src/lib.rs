@@ -860,7 +860,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     log::info!("saves: in {}", shared.game_data_folder().display());
     let players = tessera_session::Players::load(&shared.players);
     let Loaded { mut config, saved: config_saved, ok: config_ok } = stored::load(&shared, players.current);
-    tessera_loader::use_pc_engine_names(config.general.pc_engine);
+    tessera_loader::use_names(config.general.pc_engine, config.general.mega_drive);
     // Until it's done, whatever this start is for.
     config.general.setup_pending |= first;
     tessera_folder::copy_to_device(&shared, &device_paths, players.current);
@@ -8291,8 +8291,8 @@ fn setting_changed(st: &mut State, ui: &ComponentInstance, entry: &settings::Ent
                 s.set_audio(st.config.audio.clone());
             }
         }
-        "pc_engine" => {
-            tessera_loader::use_pc_engine_names(st.config.general.pc_engine);
+        "pc_engine" | "sega_names" => {
+            tessera_loader::use_names(st.config.general.pc_engine, st.config.general.mega_drive);
             skin::set(ui, "library-system", Value::String(st.browse.system.map_or("", |s| s.shown_name()).into()));
             refresh_library(st, ui, selected_location(st));
             show_systems(st, ui);
