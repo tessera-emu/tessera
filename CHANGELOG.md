@@ -58,7 +58,7 @@ betas before 0.1.0 are on the
 - **Library:** the row of systems starts where the games do, and always shows
   the chosen system in full.
 - **Settings:** Folders is a page in the list now, and BIOS files has one of
-  its own. Long pages have headings.
+  its own. Every page has an icon, and its rows are in groups with headings.
 - **Saves:** saves, states, screenshots, cheats and recordings are in a
   folder for each system, so games of one name on two systems no longer
   share a save, a favorite or their settings. Files you have are moved

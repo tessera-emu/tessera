@@ -5735,10 +5735,14 @@ fn folder_row_action(st: &State, row: FolderRow) -> (&'static str, bool) {
 
 /// The heading over each row of the page that starts a group, "" on the
 /// others. As many as there are rows, or none on a page without groups.
-fn settings_headings(st: &State) -> Vec<String> {
+///
+/// `folders` is [`folder_page_rows`], which asks the system about the
+/// folders: too slow on Android to read again for each row.
+fn settings_headings(st: &State, folders: &[FolderRow]) -> Vec<String> {
+    let page = current_page(st);
     let group = |i: usize| -> &'static str {
-        match current_page(st) {
-            SettingsPage::Folders | SettingsPage::Bios => match folder_page_rows(st).get(i) {
+        match page {
+            SettingsPage::Folders | SettingsPage::Bios => match folders.get(i) {
                 Some(FolderRow::Firmware(kind, _)) => kind.label(),
                 Some(FolderRow::Games(GameFolder::Platform(i))) if platform_firmware(st, *i) => "BIOS folders",
                 Some(FolderRow::Bios(_) | FolderRow::OwnBios | FolderRow::AddBios) => "BIOS folders",
@@ -5760,7 +5764,8 @@ fn settings_headings(st: &State) -> Vec<String> {
             _ => "",
         }
     };
-    let groups: Vec<_> = (0..settings_rows_len(st)).map(group).collect();
+    let len = if folders.is_empty() { settings_rows_len(st) } else { folders.len() };
+    let groups: Vec<_> = (0..len).map(group).collect();
     first_of_each(&groups)
 }
 
@@ -5977,12 +5982,13 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 }
                 GameFolder::Platform(i) if platform_firmware(st, i) => {
                     let name = st.folder_names[i].clone();
+                    let (label, place) = name_and_place(Path::new(&name));
                     let help = removable(format!("{name}. Firmware is found by name, here and two levels of folders inside"), "the files");
-                    return (name, "BIOS folder".into(), help);
+                    return (label, place, help);
                 }
                 GameFolder::Platform(i) => {
                     let name = st.folder_names[i].clone();
-                    ((name.clone(), "Game folder".into()), removable(name, "the games"))
+                    (name_and_place(Path::new(&name)), removable(name, "the games"))
                 }
             };
             (label, value, help)
@@ -6005,7 +6011,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
             };
             (
                 "Tessera's own BIOS folder".into(),
-                name_and_place(&st.paths.bios).1,
+                "This device".into(),
                 format!(
                     "{}. {how}",
                     st.paths.bios.display().to_string().replace("/storage/emulated/0/", "Internal storage/")
@@ -7089,6 +7095,7 @@ fn bind_row_label(row: &BindRow) -> String {
 
 /// Put the page, its rows and the selected one's help in the skin.
 fn show_settings(st: &mut State, ui: &ComponentInstance) {
+    let folders = if on_folder_page(st) { folder_page_rows(st) } else { Vec::new() };
     let (mut rows, mut help): (Vec<Value>, String) = match binding_page(st) {
         Some(page) => {
             let now = Instant::now();
@@ -7106,8 +7113,9 @@ fn show_settings(st: &mut State, ui: &ComponentInstance) {
         }
         None if on_folder_page(st) => {
             let mut help = String::new();
-            let rows = folder_page_rows(st)
-                .into_iter()
+            let rows = folders
+                .iter()
+                .copied()
                 .enumerate()
                 .map(|(i, row)| {
                     let selected = i == st.settings_item;
@@ -7191,12 +7199,12 @@ fn show_settings(st: &mut State, ui: &ComponentInstance) {
     let (chips, bind_start, bind_count) =
         bind_layout(st, binding_page(st).as_ref(), &rows, &mut kinds);
     let rows = fold_kinds(rows, &kinds, &choices, chips);
-    let on = folder_page_rows(st).get(st.settings_item).copied().filter(|_| on_folder_page(st));
+    let on = folders.get(st.settings_item).copied();
     let (action, removes) = on.map_or((about_action(st), false), |row| folder_row_action(st, row));
     skin::set(ui, "about-action", Value::String(action.into()));
     skin::set(ui, "settings-can-remove", Value::Bool(removes));
     // Before the rows, which show them.
-    skin::set(ui, "settings-headings", skin::strings(&settings_headings(st)));
+    skin::set(ui, "settings-headings", skin::strings(&settings_headings(st, &folders)));
     skin::set(ui, "settings-bind-start", Value::Number(bind_start as f64));
     skin::set(ui, "settings-bind-count", Value::Number(bind_count as f64));
     // A system's page shows its options and controls side by side: the

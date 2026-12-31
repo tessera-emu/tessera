@@ -41,6 +41,12 @@ export struct SystemCard { name: string, code: string, maker: string, count: str
 
 // The sizes every screen shares, from the window's shape.
 global S {
+    out property <color> ok: Theme.light ? #1B8A56 : Theme.ok;
+    // A settings page's icon.
+    public pure function page-icon(page: string) -> string {
+        page == "General" ? "gear" : page == "Video" ? "monitor" : page == "Audio" ? "speaker" : page == "Systems" ? "console" : page == "Folders" ? "folder"
+        : page == "BIOS files" ? "chip" : page == "Players" ? "person" : page == "Hotkeys" ? "bolt" : page == "Button names" ? "pad" : page == "About" ? "info" : ""
+    }
     // The design's pixel: `15 * S.p` is 15 px of it.
     in-out property <length> p: 1px;
     in-out property <bool> tall;       // upright: the places are at the bottom
@@ -938,6 +944,8 @@ component SettingLine inherits Rectangle {
     in property <[StatLine]> facts;
     in property <bool> opens;             // a chevron, for a row that leads on
     in property <image> preview;          // the game, on Video's Scaling
+    in property <bool> carded;            // on its group's card, as is its caret
+    in property <string> state;           // "ok" or "alert": a mark by the value
     callback select;
     callback step(bool);
     callback set(float);
@@ -946,7 +954,7 @@ component SettingLine inherits Rectangle {
     property <bool> long: setting.kind == "binding" && (S.tall || S.small) && setting.chips.length > 3;
     vertical-stretch: 0;
     border-radius: 14 * S.p;
-    background: selected || line.has-hover ? Theme.surface : transparent;
+    background: selected || line.has-hover ? (carded ? Theme.raised.with-alpha(0.5) : Theme.surface) : transparent;
     line := TouchArea {
         clicked => {
             if setting.kind == "toggle" || (root.selected && root.steps) { root.step(true); } else { root.select(); }
@@ -987,7 +995,8 @@ component SettingLine inherits Rectangle {
                 Words { text: setting.value; color: root.selected ? Theme.text : Theme.muted; font-size: 16 * S.p; min-width: 48 * S.p; horizontal-alignment: right; }
             }
             if setting.kind == "binding" && !root.long : Chips { chips: setting.chips; }
-            if setting.kind == "" || setting.kind == "button" : Words { text: setting.value; color: Theme.muted; font-size: 16 * S.p; horizontal-stretch: 0; max-width: (S.tall ? 170 : S.small ? 200 : 320) * S.p; }
+            if root.state != "" : Icon { name: root.state == "ok" ? "check" : "alert"; size: 18 * S.p; tint: root.state == "ok" ? S.ok : Theme.focus; y: (parent.height - self.height) / 2; }
+            if setting.kind == "" || setting.kind == "button" : Words { text: setting.value; color: root.state == "alert" ? Theme.text : Theme.muted; font-size: 16 * S.p; horizontal-stretch: 0; max-width: (S.tall ? 170 : S.small ? 200 : 320) * S.p; }
             if root.opens : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
         }
         if root.long : HorizontalLayout {
@@ -1992,6 +2001,8 @@ export component App inherits Window {
                     HorizontalLayout {
                         padding-left: 14 * S.p;
                         padding-right: 14 * S.p;
+                        spacing: (S.small ? 10 : 12) * S.p;
+                        Icon { name: S.page-icon(page); size: (S.small ? 18 : 20) * S.p; tint: chosen ? Theme.text : Theme.muted; y: (parent.height - self.height) / 2; }
                         Words { horizontal-stretch: 1; text: page; font-size: (S.small ? 15 : 16) * S.p; font-weight: chosen ? 600 : 500; color: chosen || S.tall ? Theme.text : Theme.muted; }
                         if S.tall : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
                     }
@@ -2011,7 +2022,7 @@ export component App inherits Window {
             property <bool> back: deeper || S.tall || !listed;
             property <bool> pads: settings-rows.length > 0 && settings-rows[0].kind == "pad";
             HorizontalLayout {
-                x: parent.margin + (parent.back ? 0px : 16 * S.p);
+                x: parent.margin + (parent.back ? 0px : 4 * S.p);
                 y: S.top;
                 width: parent.width - self.x - S.right;
                 height: 44 * S.p;
@@ -2034,10 +2045,9 @@ export component App inherits Window {
                     width: page.rows-w;
                     height: self.preferred-height;
                     alignment: start;
-                    spacing: 2 * S.p;
                     // Button names: its controllers, two by two.
                     if page.pads : VerticalLayout {
-                        padding-left: page.back ? 0px : 16 * S.p;
+                        padding-left: page.back ? 0px : 4 * S.p;
                         padding-bottom: 14 * S.p;
                         Words { text: settings-help; color: Theme.muted; font-size: 14 * S.p; wrap: word-wrap; overflow: clip; }
                     }
@@ -2064,13 +2074,29 @@ export component App inherits Window {
                         }
                     }
                     for row[i] in page.pads ? [] : settings-rows : group := VerticalLayout {
-                      if i < settings-headings.length && settings-headings[i] != "" : HorizontalLayout {
-                        height: (i == 0 ? 26 : S.small ? 44 : 50) * S.p;
-                        padding-left: 16 * S.p;
-                        padding-bottom: 6 * S.p;
-                        Text { text: settings-headings[i]; color: Theme.muted; font-family: Theme.body-font; font-weight: 600; font-size: 14 * S.p; vertical-alignment: bottom; }
+                      property <string> heading: i < settings-headings.length ? settings-headings[i] : "";
+                      // Where its group's card starts and ends.
+                      property <bool> first: i == 0 || heading != "";
+                      property <bool> last: i == settings-rows.length - 1 || (i + 1 < settings-headings.length && settings-headings[i + 1] != "");
+                      if heading != "" : HorizontalLayout {
+                        height: (i == 0 ? 34 : S.small ? 56 : 68) * S.p;
+                        padding-left: 4 * S.p;
+                        padding-bottom: 10 * S.p;
+                        spacing: 10 * S.p;
+                        if tab == "BIOS files" && Theme.system-icon(heading).width > 0 : SystemIcon { system: heading; size: 24 * S.p; y: parent.height - self.height - 10 * S.p; }
+                        Title { text: heading; font-size: (S.small ? 17 : 19) * S.p; vertical-alignment: bottom; }
                       }
+                      Rectangle {
+                       background: Theme.surface;
+                       border-top-left-radius: first ? 16 * S.p : 0px;
+                       border-top-right-radius: self.border-top-left-radius;
+                       border-bottom-left-radius: last ? 16 * S.p : 0px;
+                       border-bottom-right-radius: self.border-bottom-left-radius;
+                       if !last : Rectangle { x: 16 * S.p; y: parent.height - self.height; width: parent.width - 32 * S.p; height: max(1px, S.p); background: Theme.rule; }
+                       VerticalLayout {
                       line := SettingLine {
+                        carded: true;
+                        state: tab != "BIOS files" || deeper ? "" : row.value == "Found" ? "ok" : row.value == "Missing" ? "alert" : "";
                         setting: row;
                         selected: i == settings-item && (S.caret ? nav-row == 0 || deeper || !listed : true);
                         focused: true;
@@ -2102,6 +2128,8 @@ export component App inherits Window {
                         }
                         step(forward) => { root.settings-step(i, forward); }
                         set(v) => { root.settings-set(i, v); }
+                      }
+                       }
                       }
                     }
                 }
