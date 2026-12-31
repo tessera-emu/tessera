@@ -58,7 +58,7 @@ fn flag(value: &str) -> bool {
 pub fn group(key: &str) -> &'static str {
     match key {
         "auto_resume" | "touch_speed_buttons" => "Playing",
-        "theme" | "skin" | "library_view" | "system_icons" => "Look",
+        "theme" | "skin" | "library_view" | "system_icons" | "pc_engine" => "Look",
         "search_keyboard" | "check_updates" => "Other",
         _ => "",
     }
@@ -159,6 +159,17 @@ const GENERAL: &[Entry] = &[
                 SystemIcons::Consoles
             }
         },
+    },
+    Entry {
+        key: "pc_engine",
+        label: "NEC consoles",
+        help: "Name and draw them as sold in America (TurboGrafx) or in Japan (PC Engine). The games are the same.",
+        kind: SettingKind::Choice(&[("turbografx", "TurboGrafx"), ("pcengine", "PC Engine")]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| if c.general.pc_engine { "pcengine" } else { "turbografx" }.into(),
+        set: |c, v| c.general.pc_engine = v == "pcengine",
     },
     Entry {
         key: "search_keyboard",

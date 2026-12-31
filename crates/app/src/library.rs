@@ -505,7 +505,7 @@ pub struct Entry {
 impl Entry {
     /// Its system's name, as skins have it; empty if it isn't known.
     pub fn system_name(&self) -> &'static str {
-        self.system.map_or("", |s| s.name)
+        self.system.map_or("", |s| s.shown_name())
     }
 
     /// Where its disc was sold, as the disc says (`USA`); empty for a
@@ -2544,6 +2544,12 @@ mod tests {
             let called = if s.code == s.name { format!("system == \"{}\"", s.name) } else { format!("system == \"{}\" || system == \"{}\"", s.code, s.name) };
             has("function system-icon", format!("{called} ? system-icons[{i}]"));
             has("function system-hue", format!("code == \"{}\"", s.code));
+            if let Some((name, code)) = s.pc_engine_name() {
+                has("function system-code", format!("name == \"{name}\" ? \"{code}\""));
+                has("function system-maker", format!("name == \"{name}\""));
+                has("function system-icon", format!("system == \"{code}\" || system == \"{name}\" ? system-icons[{i}]"));
+                has("function system-hue", format!("code == \"{code}\""));
+            }
         }
     }
 }

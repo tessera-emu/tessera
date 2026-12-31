@@ -3,6 +3,8 @@
 //! One emulator ([`SystemKind`]) can play several: the Game Boy core plays
 //! Game Boy and Game Boy Color games, and a library keeps them apart.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::SystemKind;
 
 /// A system games are for, as the library and the skins show it. Two are
@@ -12,7 +14,8 @@ pub struct GameSystem {
     /// Its ES-DE folder name (`gbc`), which its icon goes by too. What's
     /// kept in files is this, so the names can change.
     pub id: &'static str,
-    /// The name shown ("Game Boy Color"). Skins look systems up by it.
+    /// The name shown ("Game Boy Color"), unless the player goes by its
+    /// other one ([`GameSystem::shown_name`]). Skins look systems up by it.
     pub name: &'static str,
     /// The short code on badges ("GBC").
     pub code: &'static str,
@@ -207,7 +210,39 @@ pub static TURBOGRAFX_CD: GameSystem = GameSystem {
 /// (`Theme.system-icons`).
 pub static SYSTEMS: [&GameSystem; 17] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR, &TURBOGRAFX_16, &SUPERGRAFX, &TURBOGRAFX_CD];
 
+/// Whether NEC's consoles go by their Japanese names.
+static PC_ENGINE_NAMES: AtomicBool = AtomicBool::new(false);
+
+/// Call NEC's consoles PC Engine from now on, or TurboGrafx: what the
+/// player chose, for the whole app.
+pub fn use_pc_engine_names(on: bool) {
+    PC_ENGINE_NAMES.store(on, Ordering::Relaxed);
+}
+
 impl GameSystem {
+    /// The Japanese name and code of one of NEC's that has its own.
+    pub fn pc_engine_name(&self) -> Option<(&'static str, &'static str)> {
+        match self.id {
+            "pcengine" => Some(("PC Engine", "PCE")),
+            "pcenginecd" => Some(("PC Engine CD", "PCECD")),
+            _ => None,
+        }
+    }
+
+    fn shown(&self) -> (&'static str, &'static str) {
+        self.pc_engine_name().filter(|_| PC_ENGINE_NAMES.load(Ordering::Relaxed)).unwrap_or((self.name, self.code))
+    }
+
+    /// The name to show, as the player calls it ([`use_pc_engine_names`]).
+    pub fn shown_name(&self) -> &'static str {
+        self.shown().0
+    }
+
+    /// The short code to show with it.
+    pub fn shown_code(&self) -> &'static str {
+        self.shown().1
+    }
+
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {
         SYSTEMS.into_iter().find(|s| s.id == id)
     }

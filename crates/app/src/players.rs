@@ -104,6 +104,7 @@ pub fn load_player(st: &mut State) {
     let id = st.players.current;
     st.paths = st.shared.for_player(id);
     Loaded { config: st.config, saved: st.config_saved, ok: st.config_ok } = stored::load(&st.shared, id);
+    tessera_loader::use_pc_engine_names(st.config.general.pc_engine);
     st.played = Played::load(&st.paths.played);
     st.pictures = None;
     st.touch_laid_out_for = None;

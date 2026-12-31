@@ -21,7 +21,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use tessera_core::hash::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SUPERGRAFX, SYSTEMS, TURBOGRAFX_16, TURBOGRAFX_CD, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SUPERGRAFX, SYSTEMS, TURBOGRAFX_16, TURBOGRAFX_CD, folder_key, use_pc_engine_names};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -108,8 +108,8 @@ impl SystemKind {
             SystemKind::Sg1000 => tessera_sg1000::INFO,
             SystemKind::MasterSystem => tessera_mastersystem::INFO,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_INFO,
-            SystemKind::PcEngine => tessera_pcengine::INFO,
-            SystemKind::PcEngineCd => tessera_pcengine::CD_INFO,
+            SystemKind::PcEngine => SystemInfo { name: self.label(), ..tessera_pcengine::INFO },
+            SystemKind::PcEngineCd => SystemInfo { name: self.label(), ..tessera_pcengine::CD_INFO },
         }
     }
 
@@ -137,8 +137,7 @@ impl SystemKind {
             SystemKind::Sg1000 => "SG-1000",
             SystemKind::MasterSystem => "Master System",
             SystemKind::GameGear => "Game Gear",
-            SystemKind::PcEngine => "TurboGrafx-16",
-            SystemKind::PcEngineCd => "TurboGrafx-CD",
+            SystemKind::PcEngine | SystemKind::PcEngineCd => self.main_system().shown_name(),
         }
     }
 
@@ -884,7 +883,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(console), title)
         }
-        SystemKind::PcEngine => return Err(LoadError::NotPlayableYet { system: kind.game_system(&file).name }),
+        SystemKind::PcEngine => return Err(LoadError::NotPlayableYet { system: kind.game_system(&file).shown_name() }),
         SystemKind::Sg1000 => {
             let console = tessera_sg1000::Sg1000::new(&file.data, crc32(&file.data), file.name.to_ascii_lowercase().ends_with(".sc")).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())

@@ -50,7 +50,7 @@ CD, and each can be released on its own.
 | # | Question | Recommended |
 |---|---|---|
 | 1 | How many systems in the library? | Three, as ES-DE has them: `pcengine` ("TurboGrafx-16", with the folders `pcengine` and `tg16`), `pcenginecd` ("TurboGrafx-CD", with `pcenginecd` and `tg-cd`) and `supergrafx`. In the code, one core: `systems/pcengine` |
-| 2 | Which name? | TurboGrafx-16, as we say Genesis. The names in Settings and the guide say PC Engine too: most of the games are Japanese |
+| 2 | Which name? | TurboGrafx-16, as we say Genesis, or PC Engine, if the player says so in Settings › General › NEC consoles: the names and the consoles drawn. Most of the games are Japanese |
 | 3 | BIOS? | None for cards. A CD game needs a System Card, which holds the drive's program: `syscard3.pce` runs nearly all of them, with `syscard2.pce`, `syscard1.pce` and `gexpress.pce` for a few. RetroArch's names |
 | 4 | How close is the timing? | The picture chip catches up on every access the processor makes to it, and a line is drawn up to the beam before anything changes it. The processor's waits for its memory are counted. As the Master System's core |
 | 5 | Region? | None to set. An American card has its data lines the other way round, which is found from the card, and the consoles differ in one bit that a few games read |
@@ -89,8 +89,9 @@ first pull request, 5 the second, and 6 to 8 the third.
   nothing of it has to run. `clktest`, for the processor's speeds, isn't in it
 - [x] `pcengine`, `supergrafx` and `pcenginecd` in the loader and the library
 - [x] The library read: [what's in it](README.md#the-library-its-built-against)
-- [x] Three icons, from the front or the top, and the pad's. Drawn without a
-  photo, so they may change
+- [x] Three icons, from the front or the top, and two pads.
+  The PC Engine has its own, with its CD
+- [x] A switch between the names, in Settings › General › NEC consoles
 
 **Done when:** the games show in the library, and starting one says it can't
 be played yet.

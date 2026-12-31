@@ -399,7 +399,8 @@ glyphs (and `Glyphs.name-for(glyphs, button, key)` for a given style) (the PlayS
 `"ps-circle"`, `"ps-square"`, `"ps-triangle"`).
 
 It sets `Theme.system-icons` to an icon for each system, the console or its
-controller as chosen in Settings › General › System icons;
+controller as chosen in Settings › General › System icons, and NEC's as
+TurboGrafx or PC Engine consoles by General › NEC consoles;
 `Theme.system-icon(name)` gives one by the system's name or code, or an
 empty image for a system without one. Icons are one-color SVGs drawn on a
 48-unit grid, tinted with the system's hue (`colorize`). Where many are on

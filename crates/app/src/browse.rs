@@ -31,7 +31,7 @@ impl Filter {
             Filter::Recent => RECENT,
             Filter::Favorites => "Favorites",
             Filter::Kind(k) => k.plural(),
-            Filter::System(s) => s.name,
+            Filter::System(s) => s.shown_name(),
             Filter::Other => "Other",
         }
     }
@@ -113,7 +113,7 @@ impl Browse {
                 filters.push(Filter::Favorites);
             }
             let mut systems: Vec<&'static GameSystem> = entries.iter().filter_map(|e| e.system).collect();
-            systems.sort_by_key(|s| s.name);
+            systems.sort_by_key(|s| s.shown_name());
             systems.dedup();
             filters.extend(systems.into_iter().map(Filter::System));
             if entries.iter().any(|e| e.system.is_none()) {
