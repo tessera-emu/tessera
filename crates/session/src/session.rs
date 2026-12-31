@@ -1191,9 +1191,12 @@ fn elsewhere(bios: &tessera_core::BiosFile, paths: &Paths) -> Vec<storage::Firmw
 /// the systems', or beside it, as handhelds' cards have `ROMs` and `BIOS`
 /// side by side; or the game folder itself, if it's named so.
 pub fn bios_roots(config: &Config, paths: &Paths) -> Vec<PathBuf> {
-    let mut roots = config.paths.bios.clone();
+    let mut roots = if paths.bios_listed { Vec::new() } else { config.paths.bios.clone() };
     roots.push(paths.bios.clone());
     roots.extend(paths.portable.as_ref().map(|dir| dir.join("bios")));
+    if paths.bios_listed {
+        return roots;
+    }
     let names = ["bios", "BIOS", "Bios"];
     let named = |dir: &Path| names.iter().map(|n| dir.join(n)).find(|p| p.is_dir());
     for r in &config.paths.roms {

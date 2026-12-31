@@ -73,6 +73,10 @@ pub struct Paths {
     pub shaders: PathBuf,
     /// Firmware that isn't under a path, if the platform has any.
     pub firmware: Option<std::sync::Arc<dyn FirmwareSource>>,
+    /// The game and BIOS folders in the settings are looked through by
+    /// [`firmware`](Self::firmware) too, not each time a file is wanted:
+    /// that takes seconds on Android.
+    pub bios_listed: bool,
 }
 
 impl Paths {
@@ -96,6 +100,7 @@ impl Paths {
             played: data_dir.join("played.tsv"),
             players: data_dir.join("players.toml"),
             firmware: None,
+            bios_listed: false,
         }
     }
 }

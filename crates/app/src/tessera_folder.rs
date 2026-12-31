@@ -75,7 +75,7 @@ pub fn picked(dir: &Path) -> PathBuf {
 
 /// Whether Tessera has kept anything in `dir`: a folder that's only called
 /// `Tessera` could be anything.
-fn has_data(dir: &Path) -> bool {
+pub fn has_data(dir: &Path) -> bool {
     has_saves(dir) || dir.join("settings.toml").is_file()
 }
 
@@ -196,9 +196,10 @@ fn shared_dirs(from: &Paths, to: &Paths) -> Vec<(PathBuf, PathBuf)> {
     [(&from.shaders, &to.shaders), (&from.skins, &to.skins), (&from.dats, &to.dats)].map(|(a, b)| (a.clone(), b.clone())).to_vec()
 }
 
-/// The game and BIOS folders someone may have in the Tessera folder.
-fn large_dirs(p: &Paths) -> [PathBuf; 2] {
-    let dir = p.portable.clone().unwrap_or_else(|| p.game_data_folder());
+/// The game and BIOS folders someone may have in the Tessera folder. On the
+/// device they're where people can reach them.
+pub fn large_dirs(p: &Paths) -> [PathBuf; 2] {
+    let dir = p.portable.clone().or_else(|| p.bios.parent().map(Path::to_path_buf)).unwrap_or_default();
     let named = |key: &str| {
         let there = std::fs::read_dir(&dir).into_iter().flatten().flatten().find(|e| folder_key(&e.file_name().to_string_lossy()) == key);
         there.map_or(dir.join(key), |e| e.path())

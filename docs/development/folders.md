@@ -1,8 +1,8 @@
 # Folders and setup plan
 
-Started 2026-12-30. Steps [1](#1-a-folder-for-each-system) and
-[2](#2-settings-in-the-folder) are built, and any of the
-[decisions](#decisions) for the rest can still change.
+Started 2026-12-30. Steps [1](#1-a-folder-for-each-system) to [4](#4-setup)
+are built, and any of the [decisions](#decisions) for the rest can still
+change.
 
 **Goal:** everything of a player's in one `Tessera` folder that's easy to
 find your way around. It can sit on the device, a card or a network share.
@@ -98,8 +98,8 @@ Setup isn't shown when:
 - a game was given to start with, as launchers do. It's shown at the next
   start without one
 
-Settings are written when setup ends, so closing it halfway shows it again.
-Today the config file is written at the first start, which has to change.
+The device's own settings keep a mark (`setup_pending`) from the first start
+until setup ends, so closing it halfway shows it again.
 
 ## Moving it later
 
@@ -252,6 +252,16 @@ skin's.
 **Done when:** a new install on macOS, Windows, Linux and Android gets to a
 playing game with only a controller, and a card from another device needs only
 page 1.
+
+**Built 2026-12-30** (`crates/app/src/setup.rs`). Tried on a Mac, with the
+keyboard's version of a controller's moves: a new install with a card, the same
+card on two more "devices", one of them without its games folder, and a skin
+without the pages. Not tried yet: a real new install on Windows, Linux or
+Android.
+
+On Android a picked folder only counts on the device it was picked on. So with
+"All files access" its path is written in the settings too, and folders in the
+settings that weren't picked are read by path.
 
 ### 5. Away and shared
 

@@ -64,7 +64,7 @@ they are.
 
 On a device with no saves of its own, a `Tessera` folder another device left
 beside the games is used without asking (on Android, once Tessera has the
-access below). Its settings are used, and the device's are kept as
+access below), and setup offers one on any card. Its settings are used, and the device's are kept as
 `settings.toml.bak`. Game and BIOS folders on the same card are written from
 the `Tessera` folder (`../ROMs`), so another device finds them whatever it
 calls the card. Two devices can use one folder: each writes only the settings
@@ -81,8 +81,13 @@ folder.
 
 Settings → Folders lists the game folders and the BIOS folders, adds and
 removes them (Android: through its own folder picker), and says whether
-each system's firmware is found. It also moves [the Tessera
+each system's firmware is found. **Go through setup** asks where everything
+is, as at the first start. It also moves [the Tessera
 folder](#moving-the-tessera-folder).
+
+With "All files access", the game and BIOS folders on a card are kept in the
+`Tessera` folder on Android too, so a card in another handheld needs nothing
+picked again.
 
 On Android, **Add a BIOS folder** opens the folder picker at the `BIOS`
 folder beside your games, if there is one (a handheld's card often has

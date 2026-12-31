@@ -138,7 +138,7 @@ fn read(path: &Path) -> Result<Option<(Table, Config)>, ()> {
 fn parts(config: &Config, paths: &Paths, id: u32) -> Result<Saved, toml::ser::Error> {
     let mut folder = Table::try_from(config)?;
     let mut device = Table::new();
-    for (table, keys) in [("general", &["check_updates"][..]), ("audio", &["device", "latency_ms"])] {
+    for (table, keys) in [("general", &["check_updates", "setup_pending"][..]), ("audio", &["device", "latency_ms"])] {
         if let Some(Value::Table(from)) = folder.get_mut(table) {
             let own = keys.iter().filter_map(|k| from.remove_entry(*k)).collect();
             device.insert(table.into(), Value::Table(own));

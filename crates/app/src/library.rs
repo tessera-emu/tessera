@@ -122,6 +122,37 @@ pub trait GameFolders: Send + Sync {
         Vec::new()
     }
 
+    /// The folders the platform keeps as paths, where they can be told, and
+    /// whether each is of firmware.
+    fn picked(&self) -> Vec<(PathBuf, bool)> {
+        Vec::new()
+    }
+
+    /// The firmware in the folders the settings have, where that takes too
+    /// long to look for each time; `None` if it's been listed.
+    fn list_firmware_by_path(&self) -> Option<Vec<FoundFile>> {
+        None
+    }
+
+    /// The cards, drives and shares there are, as paths. Finding them can
+    /// take a while.
+    fn volumes(&self) -> Vec<PathBuf> {
+        let within = |dir: &Path| -> Vec<PathBuf> { std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !p.is_symlink()).collect() };
+        if cfg!(windows) {
+            ('D'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))).filter(|p| p.is_dir()).collect()
+        } else if cfg!(target_os = "macos") {
+            within(Path::new("/Volumes"))
+        } else {
+            // `/media/<card>` or `/media/<user>/<card>`.
+            let mut all = within(Path::new("/mnt"));
+            for dir in ["/media", "/run/media"].iter().flat_map(|d| within(Path::new(d))) {
+                all.extend(within(&dir));
+                all.push(dir);
+            }
+            all
+        }
+    }
+
     /// Whether files can be written beside the folders.
     fn storage(&self) -> StorageAccess {
         StorageAccess::Granted
@@ -247,6 +278,128 @@ impl GameFolders for DirFolders {
 
     fn paths(&self) -> Vec<PathBuf> {
         self.roots.clone()
+    }
+}
+
+/// The folders picked in the platform's picker, and those in the settings
+/// that weren't: a card from another device names its own.
+pub struct PickedAndPaths {
+    picked: Arc<dyn GameFolders>,
+    dirs: DirFolders,
+    bios: Vec<PathBuf>,
+    bios_listed: AtomicBool,
+}
+
+impl PickedAndPaths {
+    pub fn new(picked: Arc<dyn GameFolders>, roms: &[PathBuf], bios: &[PathBuf]) -> Self {
+        let there = picked.picked();
+        let others = |all: &[PathBuf], firmware: bool| -> Vec<PathBuf> {
+            all.iter().filter(|p| !there.iter().any(|(q, f)| *f == firmware && p.starts_with(q))).cloned().collect()
+        };
+        // Not as often as on a computer, for the battery.
+        let dirs = DirFolders::watched_every(others(roms, false), Duration::from_secs(10));
+        Self { dirs, bios: others(bios, true), picked, bios_listed: AtomicBool::new(false) }
+    }
+
+    fn for_file(&self, location: &str) -> &dyn GameFolders {
+        if location.starts_with("content:") { &*self.picked } else { &self.dirs }
+    }
+}
+
+impl GameFolders for PickedAndPaths {
+    fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
+        let mut files = self.picked.list(progress);
+        files.extend(self.dirs.list(&mut |_| {}));
+        files
+    }
+
+    fn read(&self, location: &str) -> io::Result<Vec<u8>> {
+        self.for_file(location).read(location)
+    }
+
+    fn open(&self, location: &str) -> io::Result<Box<dyn ReadSeek>> {
+        self.for_file(location).open(location)
+    }
+
+    fn changed(&self) -> bool {
+        self.picked.changed() || self.dirs.changed()
+    }
+
+    fn folder_count(&self) -> usize {
+        self.picked.folder_count() + self.dirs.folder_count()
+    }
+
+    fn can_add(&self) -> bool {
+        self.picked.can_add()
+    }
+
+    fn add_folder(&self) {
+        self.picked.add_folder();
+    }
+
+    fn can_add_firmware(&self) -> bool {
+        self.picked.can_add_firmware()
+    }
+
+    fn add_firmware_folder(&self) {
+        self.picked.add_firmware_folder();
+    }
+
+    fn list_firmware(&self) -> Option<Vec<FoundFile>> {
+        self.picked.list_firmware()
+    }
+
+    fn firmware(&self) -> Vec<bool> {
+        self.picked.firmware()
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.picked.names()
+    }
+
+    fn paths(&self) -> Vec<PathBuf> {
+        let mut all = self.picked.paths();
+        all.extend(self.dirs.paths());
+        all
+    }
+
+    fn picked(&self) -> Vec<(PathBuf, bool)> {
+        self.picked.picked()
+    }
+
+    fn list_firmware_by_path(&self) -> Option<Vec<FoundFile>> {
+        fn walk(dir: &Path, depth: usize, files: &mut Vec<FoundFile>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let (Ok(meta), Ok(name)) = (e.metadata(), e.file_name().into_string()) else { continue };
+                let path = e.path();
+                if meta.is_file() {
+                    files.push(FoundFile { name, folder: FIRMWARE_FOLDER.into(), location: path.to_string_lossy().into_owned(), size: meta.len(), modified: 0 });
+                } else if meta.is_dir() && depth > 0 {
+                    walk(&path, depth - 1, files);
+                }
+            }
+        }
+        (!self.bios_listed.swap(true, Ordering::Relaxed)).then(|| {
+            let mut files = Vec::new();
+            self.bios.iter().for_each(|dir| walk(dir, DEPTH, &mut files));
+            files
+        })
+    }
+
+    fn volumes(&self) -> Vec<PathBuf> {
+        self.picked.volumes()
+    }
+
+    fn storage(&self) -> StorageAccess {
+        self.picked.storage()
+    }
+
+    fn ask_storage(&self) {
+        self.picked.ask_storage();
+    }
+
+    fn remove(&self, index: usize) {
+        self.picked.remove(index);
     }
 }
 
@@ -536,6 +689,9 @@ fn run(
     let look_for_firmware = || {
         if let (Some(index), Some(files)) = (index, folders.list_firmware()) {
             index.set(FirmwareIn::Picked, files);
+        }
+        if let (Some(index), Some(files)) = (index, folders.list_firmware_by_path()) {
+            index.set(FirmwareIn::ByPath, files);
         }
     };
     look_for_firmware();
@@ -1298,6 +1454,8 @@ enum FirmwareIn {
     GameFolders = 0,
     /// A folder picked for firmware ([`GameFolders::list_firmware`]).
     Picked = 1,
+    /// One in the settings ([`GameFolders::list_firmware_by_path`]).
+    ByPath = 2,
 }
 
 /// Where the firmware files are in folders no path reaches (Android's picked
@@ -1307,7 +1465,7 @@ enum FirmwareIn {
 pub struct FirmwareIndex {
     folders: Arc<dyn GameFolders>,
     cache: PathBuf,
-    files: Mutex<[Vec<FoundFile>; 2]>,
+    files: Mutex<[Vec<FoundFile>; 3]>,
 }
 
 impl std::fmt::Debug for FirmwareIndex {
@@ -1319,7 +1477,7 @@ impl std::fmt::Debug for FirmwareIndex {
 impl FirmwareIndex {
     /// The index of `folders`' firmware, as `cache` has it from last time.
     pub fn new(folders: Arc<dyn GameFolders>, cache: PathBuf) -> Self {
-        let mut files = [Vec::new(), Vec::new()];
+        let mut files = [const { Vec::new() }; 3];
         for line in std::fs::read_to_string(&cache).unwrap_or_default().lines() {
             let mut fields = line.split('\t');
             let file = (|| {
@@ -1328,7 +1486,7 @@ impl FirmwareIndex {
                 let size = fields.next()?.parse().ok()?;
                 Some((which, FoundFile { name, folder: FIRMWARE_FOLDER.into(), location, size, modified: 0 }))
             })();
-            if let Some((which, file)) = file.filter(|(which, _)| *which < 2) {
+            if let Some((which, file)) = file.filter(|(which, _)| *which < 3) {
                 files[which].push(file);
             }
         }
@@ -1369,9 +1527,9 @@ impl FirmwareSource for FirmwareIndex {
         let files = self.files.lock().unwrap();
         // A folder picked for firmware before one that happens to be in
         // a game folder.
-        [&files[FirmwareIn::Picked as usize], &files[FirmwareIn::GameFolders as usize]]
+        [FirmwareIn::Picked, FirmwareIn::ByPath, FirmwareIn::GameFolders]
             .into_iter()
-            .flatten()
+            .flat_map(|which| &files[which as usize])
             .filter(|f| f.name.eq_ignore_ascii_case(name))
             .map(|f| FirmwareFile { shown: shown_location(&f.location), location: f.location.clone(), size: f.size })
             .collect()
@@ -2010,6 +2168,49 @@ mod tests {
         run(folders.as_ref(), Some(&paths), &|_| {}, &mut |_, _| true);
         assert_eq!(*folders.2.lock().unwrap(), [true]);
         assert_eq!(paths.firmware.unwrap().find("bios_CD_U.bin").len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn folders_the_settings_name_are_read_along_with_the_picked_ones() {
+        struct Picked(DirFolders);
+        impl GameFolders for Picked {
+            fn list(&self, progress: &mut dyn FnMut(&[FoundFile])) -> Vec<FoundFile> {
+                self.0.list(progress)
+            }
+            fn read(&self, location: &str) -> io::Result<Vec<u8>> {
+                self.0.read(location)
+            }
+            fn open(&self, location: &str) -> io::Result<Box<dyn ReadSeek>> {
+                self.0.open(location)
+            }
+            fn changed(&self) -> bool {
+                self.0.changed()
+            }
+            fn folder_count(&self) -> usize {
+                self.0.folder_count()
+            }
+            fn picked(&self) -> Vec<(PathBuf, bool)> {
+                self.0.paths().into_iter().map(|p| (p, false)).collect()
+            }
+        }
+        let dir = temp_dir("picked-and-paths");
+        make(&dir, &["a/gb/one.gb", "b/gb/two.gb", "BIOS/gb/cgb_boot.bin"]);
+        let at = |p: &str| dir.join(p);
+        let picked = Arc::new(Picked(DirFolders::new(vec![at("a")])));
+        // `a/gb` is in a picked folder; the BIOS folder in no picked one for BIOS.
+        let folders = Arc::new(PickedAndPaths::new(picked, &[at("a/gb"), at("b")], &[at("BIOS"), at("gone")]));
+        assert_eq!(folders.folder_count(), 2);
+        let mut paths = Paths::new(&at("config"), &at("data"));
+        paths.firmware = Some(Arc::new(FirmwareIndex::new(folders.clone(), at("firmware.tsv"))));
+        paths.bios_listed = true;
+        let mut names = Vec::new();
+        run(folders.as_ref(), Some(&paths), &|_| {}, &mut |entries, _| {
+            names = entries.into_iter().map(|e| e.title).collect();
+            true
+        });
+        assert_eq!(names, ["one", "two"]);
+        assert_eq!(paths.firmware.unwrap().find("CGB_BOOT.BIN").len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

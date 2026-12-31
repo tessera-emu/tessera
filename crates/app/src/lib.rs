@@ -56,6 +56,7 @@ mod players;
 mod recordings;
 mod settings;
 pub mod shader_get;
+mod setup;
 mod shaders;
 mod stats;
 pub mod skin;
@@ -187,6 +188,8 @@ enum Screen {
     Players = 8,
     /// Adding or changing a player.
     EditPlayer = 9,
+    /// Where things go, at the first start ([`setup`]).
+    Setup = 10,
 }
 
 /// The pause menu's items. Settings come with milestone 3.4.
@@ -483,6 +486,14 @@ struct State {
     folder_names: Vec<String>,
     /// Which of `folder_names` hold firmware ([`GameFolders::firmware`]).
     folder_firmware: Vec<bool>,
+    /// The same folders as paths ([`GameFolders::picked`]).
+    folder_paths: Vec<(PathBuf, bool)>,
+    /// Android's own folders, which `folders` has along with the settings'.
+    picked_folders: Option<Arc<dyn GameFolders>>,
+    setup: Option<setup::Setup>,
+    setup_clicked: Option<usize>,
+    /// What setup's page showed last.
+    setup_seen: (usize, usize, bool, bool),
     /// Everyone's paths with the game data in Tessera's own storage, where
     /// it is unless the config moves it.
     device_paths: Paths,
@@ -824,18 +835,20 @@ pub fn run(mut platform: Platform) -> Result<()> {
         Folders::Dirs(dirs) => dirs.iter().cloned().chain(stored::on_device(&device_paths).paths.roms).collect(),
         Folders::Platform(f) => f.paths(),
     };
+    // Before anything is written.
+    let first = bench.is_none() && setup::is_first(&device_paths);
     let (shared, at) = tessera_folder::open(&device_paths, &roots);
     log::info!("saves: in {}", shared.game_data_folder().display());
     let players = tessera_session::Players::load(&shared.players);
-    let Loaded { config, saved: config_saved, ok: config_ok } = stored::load(&shared, players.current);
+    let Loaded { mut config, saved: config_saved, ok: config_ok } = stored::load(&shared, players.current);
+    // Until it's done, whatever this start is for.
+    config.general.setup_pending |= first;
     tessera_folder::copy_to_device(&shared, &device_paths, players.current);
-    let folders: Arc<dyn GameFolders> = match platform.folders {
-        Folders::Dirs(mut dirs) => {
-            dirs.extend(config.paths.roms.iter().cloned());
-            Arc::new(DirFolders::new(dirs))
-        }
-        Folders::Platform(f) => Arc::from(f),
+    let picked_folders: Option<Arc<dyn GameFolders>> = match platform.folders {
+        Folders::Dirs(_) => None,
+        Folders::Platform(f) => Some(Arc::from(f)),
     };
+    let folders = game_folders(&picked_folders, cli_dirs.as_deref().unwrap_or_default(), &config.paths);
     // The rest of the paths are the player's own.
     platform.paths = shared.for_player(players.current);
     // Firmware in folders only the platform's own reader reaches.
@@ -911,6 +924,11 @@ pub fn run(mut platform: Platform) -> Result<()> {
         mapper: InputMapper::new(&config.input.bindings),
         folder_names: folders.names(),
         folder_firmware: folders.firmware(),
+        folder_paths: folders.picked(),
+        picked_folders,
+        setup: None,
+        setup_clicked: None,
+        setup_seen: Default::default(),
         folders,
         cli_dirs,
         device_paths,
@@ -1084,6 +1102,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         // Silent until a game plays.
         st.audio.pause();
         st.places = places::on(&ui);
+        keep_picked(&mut st);
         let _ = by_system::sort(&mut st);
         select_last_played(&mut st, &ui);
         players::show_players(&st, &ui);
@@ -1093,8 +1112,14 @@ pub fn run(mut platform: Platform) -> Result<()> {
         if st.autostart.is_none() {
             let size = ui.window().size().to_logical(ui.window().scale_factor());
             st.compact = small_four_three((size.width, size.height));
-            if players::asks(&st.players, &ui) && st.open_at_start.is_none() && st.bench.is_none() {
-                players::open_picker(&mut st, &ui);
+            let alone = st.open_at_start.is_none() && st.bench.is_none();
+            if first {
+                save_config(&mut st);
+            }
+            if alone && st.config.general.setup_pending {
+                setup::open(&mut st, &ui, false);
+            } else if alone {
+                go_home(&mut st, &ui);
             } else {
                 show_tv_home_screen(&mut st, &ui);
             }
@@ -1361,6 +1386,13 @@ fn wire(state: &Rc<RefCell<State>>, ui: &ComponentInstance) {
     let _ = ui.set_callback("copy-clicked", move |args| {
         if let Some(Value::Number(i)) = args.first() {
             st.borrow_mut().copy_clicked = Some(*i as usize);
+        }
+        Value::Void
+    });
+    let st = state.clone();
+    let _ = ui.set_callback("setup-clicked", move |args| {
+        if let Some(Value::Number(i)) = args.first() {
+            st.borrow_mut().setup_clicked = Some(*i as usize);
         }
         Value::Void
     });
@@ -1696,6 +1728,7 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
         Screen::Settings => st.screen = st.settings_from,
         Screen::Typing => show_typing(st, ui),
         Screen::EditPlayer => players::show_editor(st, ui),
+        Screen::Setup => setup::show(st, ui),
         _ => {}
     }
     skin::set(ui, "screen", Value::Number(shown_screen(st, ui) as i32 as f64));
@@ -2178,6 +2211,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         Screen::TvHome => tv_home_input(st, ui, &actions, &frame, now),
         Screen::Players => players::picker_input(st, ui, &actions, &frame, now),
         Screen::EditPlayer => players::editor_input(st, ui, &actions, &frame),
+        Screen::Setup => setup::input(st, ui, &actions, &frame, now),
         Screen::Playing => {
             let mut open_menu = actions.contains(&NavAction::Menu) || their_menu;
             let mut show_fps = false;
@@ -2943,16 +2977,19 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         }
         // The scan may have found firmware, in a folder picked as it ran.
         if news && on_folders {
-            st.folder_names = st.folders.names();
-            st.folder_firmware = st.folders.firmware();
+            note_folders(st);
             show_settings(st, ui);
         }
     } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
         st.folders_checked = now;
         if st.folders.changed() {
+            keep_picked(st);
+            if st.picked_folders.is_some() {
+                // One read by its path may be picked now.
+                st.folders = game_folders(&st.picked_folders, &[], &st.config.paths);
+            }
             st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone(), &st.entries));
-            st.folder_names = st.folders.names();
-            st.folder_firmware = st.folders.firmware();
+            note_folders(st);
             use_saves_beside(st, ui);
             if on_folders {
                 show_settings(st, ui);
@@ -3942,6 +3979,15 @@ fn tv_meta(played: u64, saved: Option<(u8, u64)>, now: u64) -> String {
 
 /// Go to the TV home. With nothing played yet it says so, and A goes to
 /// the systems; with no games at all, the library says how to add some.
+/// Where Tessera opens: who's playing, if that's asked, or Home.
+fn go_home(st: &mut State, ui: &ComponentInstance) {
+    if players::asks(&st.players, ui) {
+        players::open_picker(st, ui);
+    } else {
+        show_tv_home_screen(st, ui);
+    }
+}
+
 fn show_tv_home_screen(st: &mut State, ui: &ComponentInstance) {
     // A skin whose home is the library has no other: it would show the TV
     // home at start and never lead back to it.
@@ -5069,7 +5115,7 @@ fn tap_acts(st: &State, i: usize) -> bool {
                 | FolderRow::ImportSaves
                 | FolderRow::ExportSaves,
             ) => true,
-            Some(FolderRow::Leave) => true,
+            Some(FolderRow::Leave | FolderRow::SetUp) => true,
             Some(FolderRow::Tessera | FolderRow::ToGames | FolderRow::ToDevice | FolderRow::UseThere | FolderRow::Combine | FolderRow::BringLarge | FolderRow::LeaveLarge) => again,
             _ => false,
         },
@@ -5569,6 +5615,8 @@ enum FolderRow {
     BringLarge,
     LeaveLarge,
     Leave,
+    /// Go through setup again.
+    SetUp,
     /// Bring in RetroArch's saves.
     ImportSaves,
     /// The core exported saves are for.
@@ -5586,6 +5634,9 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
     } else if st.moving.is_none() {
         rows.extend(place_beside(st).map(|_| FolderRow::ToGames));
         rows.extend(st.shared.portable.as_ref().map(|_| FolderRow::ToDevice));
+        if st.session.is_none() {
+            rows.push(FolderRow::SetUp);
+        }
     }
     match &st.cli_dirs {
         Some(cli) => {
@@ -5604,6 +5655,8 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
                     .map(|i| FolderRow::Games(GameFolder::Platform(i)))
             };
             rows.extend(platform(false));
+            let roms = st.config.paths.roms.iter().enumerate().filter(|(_, p)| !is_picked(st, p, false));
+            rows.extend(roms.map(|(i, _)| FolderRow::Games(GameFolder::Config(i))));
             if st.folders.can_add() {
                 rows.push(FolderRow::AddGames);
             }
@@ -5611,7 +5664,8 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
             rows.extend(platform(true));
         }
     }
-    rows.extend((0..st.config.paths.bios.len()).map(FolderRow::Bios));
+    let bios = st.config.paths.bios.iter().enumerate().filter(|(_, p)| !is_picked(st, p, true));
+    rows.extend(bios.map(|(i, _)| FolderRow::Bios(i)));
     rows.push(FolderRow::OwnBios);
     if st.pick_folder.is_some() || st.folders.can_add_firmware() {
         rows.push(FolderRow::AddBios);
@@ -5818,7 +5872,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 }
                 GameFolder::Config(i) => {
                     let p = &st.config.paths.roms[i];
-                    (short_path(p, 60), removable(p.display().to_string(), "the games"))
+                    (short_path(Path::new(&shown_path(p)), 60), removable(shown_path(p), "the games"))
                 }
                 GameFolder::Platform(i) if platform_firmware(st, i) => {
                     let name = st.folder_names[i].clone();
@@ -5840,9 +5894,9 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
             (
-                short_path(p, 60),
+                short_path(Path::new(&shown_path(p)), 60),
                 "BIOS folder".into(),
-                removable(p.display().to_string(), "the files"),
+                removable(shown_path(p), "the files"),
             )
         }
         FolderRow::OwnBios => {
@@ -5940,11 +5994,10 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         FolderRow::BringLarge => {
             let size = st.move_large.as_ref().map_or(0, |(_, n)| *n);
             let size = if size >= 1_000_000_000 { format!("{:.1} GB", size as f64 / 1e9) } else { format!("{} MB", size.div_ceil(1_000_000)) };
-            // Android's picker gave access to the games where they are.
-            let again = if st.cli_dirs.is_none() { " Add a game folder again if its games were in it." } else { "" };
-            ("Bring its games and BIOS files".into(), size, format!("They're in the Tessera folder too. Copying them can take a while.{again}"))
+            ("Bring its games and BIOS files".into(), size, "They're in the Tessera folder too. Copying them can take a while.".into())
         }
         FolderRow::LeaveLarge => ("Leave its games and BIOS files".into(), String::new(), "Moves the rest. Tessera goes on using them where they are.".into()),
+        FolderRow::SetUp => ("Go through setup".into(), String::new(), "Asks where your Tessera folder, games and BIOS files are, as at the first start.".into()),
         FolderRow::Leave => ("Don't move it".into(), String::new(), "Everything stays as it is.".into()),
         FolderRow::ImportSaves => {
             let help = if st.session.is_some() {
@@ -6168,6 +6221,7 @@ fn change_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
             }
         }
         FolderRow::Leave => (st.move_found, st.move_large) = (None, None),
+        FolderRow::SetUp if can_move_folder(st) => setup::open(st, ui, true),
         FolderRow::AddGames if st.cli_dirs.is_some() => st.want_folder = Some(FolderFor::Games),
         FolderRow::AddGames => {
             log::info!("asking for a game folder");
@@ -6218,14 +6272,21 @@ fn reset_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
         }
         FolderRow::Games(GameFolder::Platform(i)) => {
             let name = st.folder_names.get(i).cloned().unwrap_or_default();
+            let before = std::mem::take(&mut st.folder_paths);
             st.folders.remove(i);
-            st.folder_names = st.folders.names();
-            st.folder_firmware = st.folders.firmware();
+            note_folders(st);
+            // The settings have it too ([`keep_picked`]).
+            for (gone, firmware) in before.iter().filter(|p| !st.folder_paths.contains(p)) {
+                let list = if *firmware { &mut st.config.paths.bios } else { &mut st.config.paths.roms };
+                list.retain(|p| p != gone);
+            }
+            save_config(st);
             toast(st, format!("Removed {name}"));
         }
         FolderRow::Bios(i) => {
             let gone = st.config.paths.bios.remove(i);
             save_config(st);
+            bios_changed(st);
             toast(st, format!("Removed {}", gone.display()));
         }
         FolderRow::Tessera if st.shared.portable.is_some() && st.moving.is_none() => move_folder(st, ui, At::Device),
@@ -6244,15 +6305,17 @@ fn folder_picked(st: &mut State, ui: &ComponentInstance, what: FolderFor, path: 
                 rebuild_game_folders(st);
                 use_saves_beside(st, ui);
             }
-            toast(st, format!("Added {}", path.display()));
+            toast(st, format!("Added {}", short_path(Path::new(&shown_path(&path)), 48)));
         }
         FolderFor::Bios => {
             if !st.config.paths.bios.contains(&path) {
                 st.config.paths.bios.push(path.clone());
                 save_config(st);
+                bios_changed(st);
             }
-            toast(st, format!("Added {}", path.display()));
+            toast(st, format!("Added {}", short_path(Path::new(&shown_path(&path)), 48)));
         }
+        FolderFor::Tessera if st.screen == Screen::Setup => setup::move_to(st, ui, At::Folder(tessera_folder::picked(&path))),
         FolderFor::Tessera => move_folder(st, ui, At::Folder(tessera_folder::picked(&path))),
         FolderFor::ImportSaves => start_transfer(st, SaveDirection::Import, Box::new(save_transfer::DirSaveFolder(path.clone()))),
         FolderFor::ExportSaves => start_transfer(st, SaveDirection::Export, Box::new(save_transfer::DirSaveFolder(path.clone()))),
@@ -6283,18 +6346,62 @@ fn folder_picked(st: &mut State, ui: &ComponentInstance, what: FolderFor, path: 
     }
 }
 
-/// Desktop: list the command line's folders and the config's again.
-fn rebuild_game_folders(st: &mut State) {
-    if let Some(cli) = &st.cli_dirs {
-        let mut dirs = cli.clone();
-        dirs.extend(st.config.paths.roms.iter().cloned());
-        st.folders = Arc::new(DirFolders::new(dirs));
-        let (folders, paths) = (st.folders.clone(), st.paths.clone());
-        st.scan = Some(match st.scan.take() {
-            Some(scan) => scan.restart(folders, paths),
-            None => library::Scan::start(folders, paths, &st.entries),
-        });
+/// The game folders: Android's own (`picked`) with those in the settings, or
+/// the command line's (`cli`) with them.
+fn game_folders(picked: &Option<Arc<dyn GameFolders>>, cli: &[PathBuf], settings: &PathSettings) -> Arc<dyn GameFolders> {
+    match picked {
+        Some(picked) => Arc::new(library::PickedAndPaths::new(picked.clone(), &settings.roms, &settings.bios)),
+        None => Arc::new(DirFolders::new(cli.iter().chain(&settings.roms).cloned().collect())),
     }
+}
+
+/// List the folders again: the settings' have changed.
+fn rebuild_game_folders(st: &mut State) {
+    st.folders = game_folders(&st.picked_folders, st.cli_dirs.as_deref().unwrap_or_default(), &st.config.paths);
+    note_folders(st);
+    let (folders, paths) = (st.folders.clone(), st.paths.clone());
+    st.scan = Some(match st.scan.take() {
+        Some(scan) => scan.restart(folders, paths),
+        None => library::Scan::start(folders, paths, &st.entries),
+    });
+}
+
+/// Android lists the BIOS files along with the games.
+fn bios_changed(st: &mut State) {
+    if st.picked_folders.is_some() {
+        rebuild_game_folders(st);
+    }
+}
+
+/// The platform's folders, for the settings and setup to show.
+fn note_folders(st: &mut State) {
+    st.folder_names = st.folders.names();
+    st.folder_firmware = st.folders.firmware();
+    st.folder_paths = st.folders.picked();
+}
+
+/// Write the folders picked on Android in the settings too, so that the card
+/// says where they are on another device.
+fn keep_picked(st: &mut State) {
+    note_folders(st);
+    if st.folders.storage() == library::StorageAccess::Granted {
+        let before = st.config.paths.clone();
+        for (path, firmware) in &st.folder_paths {
+            let list = if *firmware { &mut st.config.paths.bios } else { &mut st.config.paths.roms };
+            if !list.contains(path) && path.is_dir() {
+                list.push(path.clone());
+            }
+        }
+        if st.config.paths != before {
+            save_config(st);
+        }
+    }
+}
+
+/// Whether a folder in the settings is one Android's picker gave, which has
+/// a row already.
+fn is_picked(st: &State, path: &Path, firmware: bool) -> bool {
+    st.folder_paths.iter().any(|(p, f)| *f == firmware && path.starts_with(p))
 }
 
 const MOVING: &str = "Wait: your Tessera folder is being moved";
@@ -6421,7 +6528,10 @@ fn poll_move(st: &mut State, ui: &ComponentInstance) -> bool {
             let place = if to.portable.is_some() { shown_path(&to.folder()) } else { "this device".into() };
             log::info!("moved {n} files to {place}");
             use_folder(st, ui, to);
-            toast_for(st, format!("Moved {n} files to {}", short_path(Path::new(&place), 32)), Duration::from_secs(6));
+            // Setup goes on to its next page.
+            if st.screen != Screen::Setup {
+                toast_for(st, format!("Moved {n} files to {}", short_path(Path::new(&place), 32)), Duration::from_secs(6));
+            }
         }
         Err(e) => {
             log::error!("moving the Tessera folder: {e}");
@@ -6469,6 +6579,10 @@ fn use_folder(st: &mut State, ui: &ComponentInstance, to: Paths) {
     }
     if st.config.paths.roms != roms {
         rebuild_game_folders(st);
+    }
+    // Setup is in a skin that has it, till it's done.
+    if st.screen == Screen::Setup {
+        st.skin_wanted = None;
     }
     let _ = by_system::sort(st);
     let keep = selected_location(st);
@@ -6541,8 +6655,7 @@ fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.confirm_delete = false;
     st.audio_devices = st.audio.devices();
     st.skins = skin::find(&st.paths.skins);
-    st.folder_names = st.folders.names();
-    st.folder_firmware = st.folders.firmware();
+    note_folders(st);
     st.skin_names = st.skins.iter().map(|(n, _)| n.clone()).collect();
     st.shader_names = shaders::find(&st.paths.shaders);
     st.shader_params.borrow_mut().clear();

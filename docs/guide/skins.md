@@ -51,7 +51,7 @@ callbacks at its root. Names may be written with `-` or `_`.
 
 | Name | Type | Required | Meaning |
 |---|---|---|---|
-| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`), `7` typing a cheat or a player's name (`text-title`, `text-help`, and the search's field and keyboard), `8` who's playing (`players`), `9` adding or changing a player (`edit-player`). |
+| `screen` | `int` | yes | What to show: `0` library (every game, or one system's games when `library-system` is set), `1` playing, `2` paused (the menu over the game), `3` settings, `4` the systems (the home screen), `5` search (the field, the first of `games`, and an on-screen keyboard), `6` the TV home (`tv-games`), `7` typing a cheat or a player's name (`text-title`, `text-help`, and the search's field and keyboard), `8` who's playing (`players`), `9` adding or changing a player (`edit-player`), `10` setup (`setup-rows`). |
 | `games` | `[Game]` | yes | The library, in display order. |
 | `selected` | `int` | yes | Index of the selected game in `games`. |
 | `game-labels` | `[string]` | no | What each of `games` is besides its title, in the same order: "Hack", "Translation · English", "Homebrew", "Prototype" or "Demo", then what tells it from another game of the same title ("USA · Rev 1"); empty for most. |
@@ -227,6 +227,13 @@ to slot 2"), `pause` for "Paused", or empty.
 | `menu-more` | `bool` | no | The pause menu shows what's under More. |
 | `settings-over-game` | `bool` | no | The settings were opened from the pause menu. |
 | `search-columns`, `system-columns`, `slot-columns` | `int` | no | Read: how many search results, systems on Home and save slots fit side by side, so the D-pad moves as they're drawn. |
+| `setup-rows` | `[SettingRow]` | no | Setup's answers, at the first start and from Settings › Folders: rows to choose, `value` empty on those that lead on. A skin without `setup-rows` gets the built-in skin's setup, and comes back after it. |
+| `setup-item` | `int` | no | The selected row of `setup-rows`. |
+| `setup-title`, `setup-text` | `string` | no | The question, and what to know about it (may be empty). |
+| `setup-help` | `string` | no | About the selected row; may be empty. |
+| `setup-page` | `int` | no | Which of setup's four pages it is, from 0. |
+| `setup-back` | `bool` | no | There's a page to go back to: call `back-clicked`. |
+| `setup-clicked` | `callback(int)` | no | Call with a row's index to choose it. |
 | `players` | `[Player]` | no | Who plays on this device: `struct Player { name: string, detail: string, color: int, picture: int }` (exactly these fields), with `detail` "Played yesterday" and the color and picture as `PlayerPicture` in design.slint numbers them. A skin without `players` is never asked who's playing. |
 | `player-item` | `int` | no | The picker (`screen` 8): the player in focus, or one past the last for Add a player. Left and Right move, A plays as them, X edits, B carries on as whoever played last. Tessera opens on it with more than one player, unless Settings › Players turns that off; Select on Home and the systems goes to it. |
 | `player-current` | `int` | no | Who's playing, to show in the bar of Home, Systems and All games; -1 with one player. |

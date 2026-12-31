@@ -58,6 +58,14 @@ betas before 0.1.0 are on the
   another device, with players, shaders and skins. The
   window and the sound device stay on each. An older Tessera starts with
   its usual settings after that; yours are in `config.toml.bak`.
+- **Setup at the first start:** asks where you want your Tessera folder, where
+  your games are and where your BIOS files are. It works with a controller,
+  touch, or a mouse and keyboard, and any page can be skipped. A card with a
+  Tessera folder from another device is offered first, and usually needs
+  nothing more. Settings › Folders › **Go through setup** asks again.
+- **Android:** the game and BIOS folders on a card go with its Tessera folder,
+  so another handheld finds them without picking them again. Needs "All files
+  access".
 - **Tessera folder:** one row in Settings › Folders says where your saves and
   settings are, and moves them beside your games, to any folder on a computer,
   or back. It replaces "Keep saves with the games" and the folder for saves;

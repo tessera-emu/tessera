@@ -63,6 +63,10 @@ pub struct General {
     /// Ask GitHub at start whether a newer release of the channel is out
     /// (General › Check for updates). Dev builds never ask.
     pub check_updates: bool,
+    /// Setup hasn't been gone through on this device: it's shown at the
+    /// next start.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub setup_pending: bool,
 }
 
 /// General > Theme.
@@ -296,7 +300,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true }
+        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true, setup_pending: false }
     }
 }
 
@@ -339,6 +343,7 @@ impl Config {
         self.audio.device = main.audio.device.clone();
         self.audio.latency_ms = main.audio.latency_ms;
         self.general.check_updates = main.general.check_updates;
+        self.general.setup_pending = main.general.setup_pending;
     }
 
     /// Settings saved before Tessera moved to US spelling: the Game Boy's
