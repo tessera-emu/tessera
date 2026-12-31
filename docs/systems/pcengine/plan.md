@@ -39,7 +39,7 @@ CD, and each can be released on its own.
 | Question | Passes when |
 |---|---|
 | Is the processor right? | The single-step tests for it (MIT) pass, bus accesses included. They came from an emulator, Mesen, and not a chip, and their author says so: where one disagrees with Hudson's manual or a console, that wins and it's written down |
-| Is the picture's timing right? | John Brandwood's test cards, made to compare emulators with consoles: how long the picture chip's copies take, when it reads its scroll registers, and how long the processor waits for its memory. They show numbers and don't judge them. A console's numbers have to be found, or else ours are compared with Mesen's and Geargrafx's |
+| Is the picture's timing right? | [Turbo Tests](https://github.com/drhelius/turbo-tests), whose right answers were measured on three consoles: `systems/pcengine/tests/turbo.rs` runs its 14 programs for cards. John Brandwood's test cards measure the same things, but show numbers and don't judge them |
 | Do games play? | Every game in the library runs without the app, with a picture of each looked at, and a list of games played is kept |
 | Is it fast enough? | Emulation plus drawing under 5 ms a frame on a Snapdragon 865, the roadmap's budget. This should need well under half of it |
 | Does everything work? | Each row of [Features](#features) is checked with a game that uses it |
@@ -112,14 +112,21 @@ reason.
 
 ### 2. The picture
 
-- [ ] The picture chip: background, sprites, their limits, collisions, the
+- [x] The picture chip: background, sprites, their limits, collisions, the
   copies within its memory, its interrupts
-- [ ] The color chip, the three widths, and a picture that changes width
-- [ ] The processor's waits
-- [ ] The headless example runs a card
+- [x] The color chip, the three widths, and a picture that changes width
+- [x] The processor's waits
+- [x] The headless example runs a card
+- [x] Turbo Tests: all 228 tests in its 12 programs for the processor and
+  the picture pass, and the two whose picture is compared match its own,
+  pixel for pixel. HuC's test cards run; they have no numbers of a console's
+  to compare with
+- [x] The library's 391 clean cards, 22 seconds each: all show a picture.
+  352 of them had more than 224 lines then, so the picture is 240 lines high
+  while a game draws more than 224, and 224 otherwise
 
-**Done when:** the test cards give the numbers they should, and a handful of
-games show their openings right.
+**Done when:** Turbo Tests agrees, and a handful of games show their openings
+right.
 
 ### 3. The sound and the buttons
 
@@ -135,6 +142,8 @@ by hand.
 - [ ] The options, controls, saves to and from RetroArch's cores, the
   guide's page and the rest of [the checklist](../adding-a-system.md)
 - [ ] Every card in the library run, and the problems looked into
+- [ ] An archive with several copies of a game starts a good one: now it's the
+  first by name, and `[b1]`, a bad copy, sorts before the plain name
 - [ ] Speed on the Retroid, and the check in `speed.rs`
 
 **Done when:** every card starts, or has its reason on a list.

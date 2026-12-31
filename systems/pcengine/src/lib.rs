@@ -1,9 +1,17 @@
 //! NEC's PC Engine, the TurboGrafx-16 in North America, with the
 //! SuperGrafx and the CD add-on.
 //!
-//! Only what the library needs is here so far: what the systems are, and
-//! telling their games apart. The rest follows
-//! `docs/systems/pcengine/plan.md`.
+//! [`PcEngine`] is the console. Its processor is `tessera-cpu`'s HuC6280;
+//! the picture chip, the color chip and the cards are here. The sound, the
+//! SuperGrafx and the CD follow `docs/systems/pcengine/plan.md`.
+
+mod card;
+mod console;
+mod dots;
+mod vdc;
+mod video;
+
+pub use console::{LoadError, PcEngine};
 
 use tessera_core::{BiosFile, Button, SystemInfo};
 

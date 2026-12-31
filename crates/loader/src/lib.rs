@@ -882,7 +882,11 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(console), title)
         }
-        SystemKind::PcEngine => return Err(LoadError::NotPlayableYet { system: kind.game_system(&file).shown_name() }),
+        SystemKind::PcEngine if kind.game_system(&file).id != tessera_pcengine::INFO.id => return Err(LoadError::NotPlayableYet { system: kind.game_system(&file).shown_name() }),
+        SystemKind::PcEngine => {
+            let console = tessera_pcengine::PcEngine::new(&file.data).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            (Box::new(console), String::new())
+        }
         SystemKind::Sg1000 => {
             let console = tessera_sg1000::Sg1000::new(&file.data, crc32(&file.data), file.name.to_ascii_lowercase().ends_with(".sc")).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())
@@ -1387,13 +1391,13 @@ mod tests {
     }
 
     #[test]
-    fn turbografx_games_show_and_dont_play_yet() {
+    fn turbografx_games_are_known() {
         let mut copied = vec![0; 512];
         copied.resize(512 + 0x4000, 7);
         for (name, system) in [("Game.pce", "pcengine"), ("Game.sgx", "supergrafx")] {
             let id = identify(name, copied.clone()).unwrap();
             assert_eq!((id.kind, id.system.id, id.crc32), (SystemKind::PcEngine, system, Some(crc32(&copied[512..]))));
-            assert!(matches!(load(name, copied.clone()), Err(LoadError::NotPlayableYet { .. })));
+            assert_eq!(load(name, copied.clone()).is_ok(), system == "pcengine", "SuperGrafx games don't play yet");
         }
         // A disc starts with music, a warning for CD players, as a Sega
         // CD's soundtrack does.

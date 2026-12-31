@@ -72,6 +72,9 @@ pub trait Bus {
     fn interrupts(&self) -> u8;
     /// Cycles are fast from now on (7.16 MHz), or slow (1.79 MHz).
     fn set_speed(&mut self, fast: bool);
+    /// A block move starts moving, or has moved its last. Its accesses hold
+    /// the color chip longer than others.
+    fn block_move(&mut self, _on: bool) {}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -546,6 +549,7 @@ impl Cpu {
         let mut length = self.fetch_word(bus);
         self.idle(bus);
         let mut odd = 0;
+        bus.block_move(true);
         loop {
             self.idle(bus);
             let io = B::REGISTERS && IO.contains(&self.on_bus(src));
@@ -563,6 +567,7 @@ impl Cpu {
                 break;
             }
         }
+        bus.block_move(false);
         self.idle(bus);
         self.x = self.pop(bus);
         self.a = self.pop(bus);
