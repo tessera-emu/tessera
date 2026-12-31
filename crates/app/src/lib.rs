@@ -6384,17 +6384,15 @@ fn note_folders(st: &mut State) {
 /// says where they are on another device.
 fn keep_picked(st: &mut State) {
     note_folders(st);
-    if st.folders.storage() == library::StorageAccess::Granted {
-        let before = st.config.paths.clone();
-        for (path, firmware) in &st.folder_paths {
-            let list = if *firmware { &mut st.config.paths.bios } else { &mut st.config.paths.roms };
-            if !list.contains(path) && path.is_dir() {
-                list.push(path.clone());
-            }
+    let before = st.config.paths.clone();
+    for (path, firmware) in &st.folder_paths {
+        let list = if *firmware { &mut st.config.paths.bios } else { &mut st.config.paths.roms };
+        if !list.contains(path) && path.is_dir() {
+            list.push(path.clone());
         }
-        if st.config.paths != before {
-            save_config(st);
-        }
+    }
+    if st.config.paths != before {
+        save_config(st);
     }
 }
 

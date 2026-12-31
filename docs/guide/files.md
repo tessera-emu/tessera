@@ -85,9 +85,9 @@ each system's firmware is found. **Go through setup** asks where everything
 is, as at the first start. It also moves [the Tessera
 folder](#moving-the-tessera-folder).
 
-With "All files access", the game and BIOS folders on a card are kept in the
-`Tessera` folder on Android too, so a card in another handheld needs nothing
-picked again.
+The game and BIOS folders on a card are kept in its `Tessera` folder on Android
+too. A card in another handheld needs nothing picked again, once Tessera has
+"All files access" there.
 
 On Android, **Add a BIOS folder** opens the folder picker at the `BIOS`
 folder beside your games, if there is one (a handheld's card often has

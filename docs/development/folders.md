@@ -259,9 +259,9 @@ card on two more "devices", one of them without its games folder, and a skin
 without the pages. Not tried yet: a real new install on Windows, Linux or
 Android.
 
-On Android a picked folder only counts on the device it was picked on. So with
-"All files access" its path is written in the settings too, and folders in the
-settings that weren't picked are read by path.
+On Android a picked folder only counts on the device it was picked on. So its
+path is written in the settings too, and folders in the settings that weren't
+picked are read by path, which needs "All files access".
 
 ### 5. Away and shared
 
