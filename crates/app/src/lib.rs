@@ -6850,8 +6850,8 @@ fn has_settings(ui: &ComponentInstance) -> bool {
 /// Show the settings, coming back to `from` when they close.
 fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_from = from;
-    st.settings_item = 0;
     st.settings_sub.clear();
+    st.settings_item = first_row(st);
     st.settings_for_game = false;
     st.settings_direct = false;
     st.settings_events.clear();
@@ -6931,6 +6931,12 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
         | SettingsPage::LinkGames
         | SettingsPage::Cheats => None,
     }
+}
+
+/// The row a page of the list starts on: on Systems, the one being played.
+fn first_row(st: &State) -> usize {
+    let playing = st.session.as_ref().filter(|_| current_page(st) == SettingsPage::Systems);
+    playing.and_then(|s| SystemKind::ALL.iter().position(|k| k.info().id == s.info().id)).unwrap_or(0)
 }
 
 fn settings_rows_len(st: &State) -> usize {
@@ -7876,7 +7882,7 @@ fn settings_input(
             SettingsEvent::Page(p) => {
                 st.settings_page = p.min(pages - 1);
                 st.settings_sub.clear();
-                st.settings_item = 0;
+                st.settings_item = first_row(st);
                 st.confirm_delete = false;
             }
             SettingsEvent::Step(i, _) if let Some(page) = settings_sub_page(st, i) => {

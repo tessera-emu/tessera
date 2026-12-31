@@ -65,7 +65,7 @@ pub fn go(st: &mut State, ui: &ComponentInstance, place: u8) {
         };
         if place == SETTINGS {
             st.settings_sub.clear();
-            st.settings_item = 0;
+            st.settings_item = first_row(st);
             show_settings(st, ui);
         }
         set_nav_row(st, ui, row);
@@ -606,7 +606,7 @@ pub fn settings_input(
         _ => return None,
     };
     st.settings_page = page;
-    st.settings_item = 0;
+    st.settings_item = first_row(st);
     show_settings(st, ui);
     Some(false)
 }
