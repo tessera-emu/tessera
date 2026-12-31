@@ -10,15 +10,21 @@
 //! Moving it copies everything, checks each copy, uses the new folder and
 //! only then removes the originals. Stopped anywhere before that, the old
 //! folder is as it was and still the one in use.
+//!
+//! While it can't be reached, play goes on with the files on the device.
+//! What was there before is noted ([`Left`]), so that only what's new is
+//! brought to the folder when it's back.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use tessera_loader::folder_key;
 use tessera_session::config::PathSettings;
 use tessera_session::players::FIRST;
-use tessera_session::storage::write_atomic;
+use tessera_session::storage::{free_bak, write_atomic};
 use tessera_session::{Paths, Players, stored};
 
 use crate::Played;
@@ -104,7 +110,9 @@ pub fn usable(dir: &Path) -> bool {
 pub fn decide(settings: &PathSettings, roots: &[PathBuf], device: &Paths) -> At {
     let at = |dir: Option<PathBuf>| dir.filter(|d| usable(d)).map_or(At::Missing, At::Folder);
     match settings {
-        PathSettings { folder: Some(dir), .. } if usable(dir) => At::Folder(dir.clone()),
+        // One that was in use and isn't there isn't made again: where a share
+        // is mounted, that would be a folder on the device.
+        PathSettings { folder: Some(dir), .. } if dir.is_dir() && usable(dir) => At::Folder(dir.clone()),
         // The card may be somewhere else now.
         PathSettings { folder: Some(_), .. } => at(beside_games(roots).filter(|d| has_data(d))),
         // The two settings there were up to 0.4.0.
@@ -123,7 +131,10 @@ pub fn decide(settings: &PathSettings, roots: &[PathBuf], device: &Paths) -> At 
 pub fn paths(device: &Paths, settings: &PathSettings, at: &At) -> Paths {
     let mut paths = device.clone();
     match at {
-        At::Folder(dir) => paths.use_portable_folder(dir),
+        At::Folder(dir) => {
+            paths.use_portable_folder(dir);
+            paths.away = Some(Box::new(Paths { portable: Some(dir.clone()), ..device.clone() }));
+        }
         // Named from there still.
         At::Missing => paths.portable = settings.folder.clone().or(settings.game_data.clone()),
         At::Device => {}
@@ -132,12 +143,23 @@ pub fn paths(device: &Paths, settings: &PathSettings, at: &At) -> Paths {
 }
 
 /// The Tessera folder to start with, ready to use: with this device's
-/// settings, shaders and skins, if it had none.
-pub fn open(device: &Paths, roots: &[PathBuf]) -> (Paths, At) {
+/// settings, shaders and skins, if it had none. And how many files were
+/// brought to it that were made while it couldn't be reached.
+pub fn open(device: &Paths, roots: &[PathBuf]) -> (Paths, At, usize) {
     let here = stored::on_device(device).paths;
     let at = decide(&here, roots, device);
     let to = paths(device, &here, &at);
+    let mut brought = 0;
     if let At::Folder(dir) = &at {
+        let back = Move::back(device, &to);
+        match back.copy().and_then(|c| back.finish(c)) {
+            Ok(n) => brought = n,
+            // What's on the device isn't lost sight of.
+            Err(e) => {
+                log::error!("bringing what's on the device to {}: {e}", dir.display());
+                return (paths(device, &here, &At::Missing), At::Missing, 0);
+            }
+        }
         if here.folder.is_some() {
             log::info!("the Tessera folder is {}", dir.display());
             bring(device, &to, false);
@@ -145,7 +167,102 @@ pub fn open(device: &Paths, roots: &[PathBuf]) -> (Paths, At) {
             adopt(device, &to);
         }
     }
-    (to, at)
+    if at != At::Missing {
+        remember(&to, device);
+    } else if !Left::file(device).exists() {
+        Left::of(device).save(device);
+    }
+    (to, at, brought)
+}
+
+/// Where the folder is, once it's back.
+pub fn look(device: &Paths, roots: &[PathBuf]) -> Option<Paths> {
+    let here = stored::on_device(device).paths;
+    let at = decide(&here, roots, device);
+    matches!(at, At::Folder(_)).then(|| paths(device, &here, &at))
+}
+
+/// What was on this device when the Tessera folder was last in use: of
+/// anything else, the device has the only copy.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Left {
+    /// The saves, states and so on: each one's size and time.
+    files: BTreeMap<PathBuf, (u64, u64)>,
+    /// The settings, players and play history, which are brought by what
+    /// changed in them.
+    text: BTreeMap<PathBuf, String>,
+}
+
+impl Left {
+    fn file(device: &Paths) -> PathBuf {
+        device.config_file.with_file_name("left-on-device.json")
+    }
+
+    fn of(device: &Paths) -> Self {
+        let ids: Vec<(u32, u32)> = Players::load(&device.players).players.iter().map(|p| (p.id, p.id)).collect();
+        let mut left = Self::default();
+        for (p, _) in everyone(device, device, &ids) {
+            for f in game_dirs(&p).iter().flat_map(|d| files_under(d)) {
+                left.files.insert(f.clone(), stamp(&f));
+            }
+            left.note(&p.played);
+            left.note(&p.settings);
+        }
+        left.note(&device.players);
+        left
+    }
+
+    fn note(&mut self, path: &Path) {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            self.text.insert(path.to_path_buf(), text);
+        }
+    }
+
+    /// Without one nothing's known to be new.
+    fn load(device: &Paths) -> Self {
+        let read = std::fs::read(Self::file(device)).ok().and_then(|d| serde_json::from_slice(&d).ok());
+        read.unwrap_or_else(|| Self::of(device))
+    }
+
+    fn save(&self, device: &Paths) {
+        let done = serde_json::to_vec(self).map_err(io::Error::other).and_then(|d| write_atomic(&Self::file(device), &d));
+        if let Err(e) = done {
+            log::warn!("noting what's on the device: {e}");
+        }
+    }
+
+    fn is_new(&self, path: &Path) -> bool {
+        self.files.get(path) != Some(&stamp(path))
+    }
+
+    fn text(&self, path: &Path) -> &str {
+        self.text.get(path).map_or("", String::as_str)
+    }
+}
+
+fn stamp(path: &Path) -> (u64, u64) {
+    let size = std::fs::metadata(path).map_or(0, |m| m.len());
+    (size, time(path).duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64))
+}
+
+/// Copy everyone's settings to the device from `shared`, which is in use,
+/// and note what's there.
+pub fn remember(shared: &Paths, device: &Paths) {
+    if shared.settings == device.settings {
+        // It's there from now on, or it's still away.
+        if shared.portable.is_none() {
+            let _ = remove(&Left::file(device));
+        }
+        return;
+    }
+    for p in Players::load(&shared.players).players {
+        copy_to_device(shared, device, p.id);
+    }
+    Left::of(device).save(device);
+}
+
+fn game_dirs(p: &Paths) -> [PathBuf; 5] {
+    [&p.saves, &p.states, &p.screenshots, &p.cheats, &p.recordings].map(Clone::clone)
 }
 
 /// Use `to`, which wasn't chosen on this device or is from before 0.5.0,
@@ -168,7 +285,7 @@ fn bring(device: &Paths, to: &Paths, played: bool) {
             log::warn!("bringing the play history to {}: {e}", to.played.display());
         }
     }
-    let done = copy(&shared_dirs(device, to)).and_then(|mut c| {
+    let done = copy(&shared_dirs(device, to), |_| true).and_then(|mut c| {
         c.commit()?;
         c.remove_originals();
         Ok(())
@@ -242,13 +359,19 @@ pub fn copy_to_device(shared: &Paths, device: &Paths, id: u32) {
     if shared.settings == device.settings {
         return;
     }
+    let mut left = None;
     for (from, to) in [(shared.for_player(id).settings, device.for_player(id).settings), (shared.players.clone(), device.players.clone())] {
         if let Ok(data) = std::fs::read(&from)
             && std::fs::read(&to).ok().as_ref() != Some(&data)
-            && let Err(e) = write_atomic(&to, &data)
         {
-            log::warn!("copying {} to the device: {e}", from.display());
+            match write_atomic(&to, &data) {
+                Ok(()) => left.get_or_insert_with(|| Left::load(device)).note(&to),
+                Err(e) => log::warn!("copying {} to the device: {e}", from.display()),
+            }
         }
+    }
+    if let Some(left) = left.filter(|_| Left::file(device).exists()) {
+        left.save(device);
     }
 }
 
@@ -333,6 +456,8 @@ pub struct Move {
     players: Players,
     /// Each player's number here and there.
     ids: Vec<(u32, u32)>,
+    /// Only what's new since, for a folder that's back.
+    since: Option<std::sync::Arc<Left>>,
 }
 
 impl Move {
@@ -347,19 +472,56 @@ impl Move {
             let there = there.map(|q| q.id);
             ids.push((p.id, there.unwrap_or_else(|| players.add(p.name.clone(), p.color, p.picture))));
         }
-        Self { from: from.clone(), to: to.clone(), large: false, before, players, ids }
+        Self { from: from.clone(), to: to.clone(), large: false, before, players, ids, since: None }
+    }
+
+    /// Bring what was made on the device while the folder `to` couldn't be
+    /// reached.
+    pub fn back(device: &Paths, to: &Paths) -> Self {
+        let left = Left::load(device);
+        let before = Players::load(&device.players);
+        let was = Players::read(left.text(&device.players)).unwrap_or_default();
+        let mut players = if to.players.exists() { Players::load(&to.players) } else { before.clone() };
+        let mut ids = Vec::new();
+        for p in &before.players {
+            let there = players.players.iter_mut().find(|q| q.id == p.id);
+            match (was.get(p.id), there) {
+                (Some(old), Some(q)) => {
+                    if old != p {
+                        *q = p.clone();
+                    }
+                    ids.push((p.id, p.id));
+                }
+                // Another device removed them.
+                (Some(_), None) => {}
+                // New, or one another device added too.
+                (None, _) => {
+                    let same = players.players.iter().find(|q| q.name == p.name).map(|q| q.id);
+                    ids.push((p.id, same.unwrap_or_else(|| players.add(p.name.clone(), p.color, p.picture))));
+                }
+            }
+        }
+        if before.ask != was.ask {
+            players.ask = before.ask;
+        }
+        Self { from: device.clone(), to: to.clone(), large: false, before, players, ids, since: Some(left.into()) }
+    }
+
+    /// Whether it's a folder that's back, not one being moved.
+    pub fn is_back(&self) -> bool {
+        self.since.is_some()
     }
 
     /// Copy the large part, which can take a while: on a thread of its own.
     pub fn copy(&self) -> io::Result<Copied> {
-        let mut dirs = shared_dirs(&self.from, &self.to);
+        let mut dirs = if self.is_back() { Vec::new() } else { shared_dirs(&self.from, &self.to) };
         if self.large {
             dirs.extend(large_dirs(&self.from).into_iter().zip(large_dirs(&self.to)));
         }
         for (a, b) in everyone(&self.from, &self.to, &self.ids) {
-            dirs.extend([(a.saves, b.saves), (a.states, b.states), (a.screenshots, b.screenshots), (a.cheats, b.cheats), (a.recordings, b.recordings)]);
+            dirs.extend(game_dirs(&a).into_iter().zip(game_dirs(&b)));
         }
-        copy(&dirs)
+        copy(&dirs, |f| self.since.as_ref().is_none_or(|left| left.is_new(f)))
     }
 
     /// Bring the small files too, use the new folder, and only then remove
@@ -368,6 +530,9 @@ impl Move {
         if Players::load(&self.from.players).players != self.before.players {
             copied.undo();
             return Err(io::Error::other("the players changed meanwhile"));
+        }
+        if let Some(left) = self.since.clone() {
+            return self.finish_back(&left, copied);
         }
         let lists = Lists::of(&self.from, &self.to, self.large);
         copied.commit()?;
@@ -397,6 +562,37 @@ impl Move {
                 let _ = std::fs::remove_dir(own);
             }
         }
+        Ok(copied.originals.len())
+    }
+}
+
+impl Move {
+    fn finish_back(self, left: &Left, mut copied: Copied) -> io::Result<usize> {
+        copied.commit()?;
+        for (from, to) in everyone(&self.from, &self.to, &self.ids) {
+            Played::add_since(left.text(&from.played), &from.played, &to.played)?;
+            // As it was, so that it isn't added again.
+            match left.text(&from.played) {
+                "" => remove(&from.played)?,
+                was => write_atomic(&from.played, was.as_bytes())?,
+            }
+        }
+        for &(a, b) in &self.ids {
+            let (from, to) = (self.from.for_player(a).settings, self.to.for_player(b).settings);
+            // One this device had no copy of has nothing changed in it.
+            if from.exists() && (left.text.contains_key(&from) || !to.exists()) {
+                stored::bring(left.text(&from), &from, &to)?;
+            }
+        }
+        if self.from.players.exists() && left.text(&self.from.players) != std::fs::read_to_string(&self.from.players)? {
+            let mut players = self.players;
+            if let Some((_, id)) = self.ids.iter().find(|(a, _)| *a == self.before.current) {
+                players.current = *id;
+            }
+            players.save(&self.to.players)?;
+        }
+        copied.remove_originals();
+        remember(&self.to, &self.from);
         Ok(copied.originals.len())
     }
 }
@@ -442,13 +638,13 @@ impl Copied {
     }
 }
 
-/// Copy what's in each first folder to the second, and check it. If one
-/// fails, the copies are removed again.
-fn copy(dirs: &[(PathBuf, PathBuf)]) -> io::Result<Copied> {
+/// Copy what's in each first folder to the second, if it's `wanted`, and
+/// check it. If one fails, the copies are removed again.
+fn copy(dirs: &[(PathBuf, PathBuf)], wanted: impl Fn(&Path) -> bool) -> io::Result<Copied> {
     let mut done = Copied::default();
     for (from, to) in dirs.iter().filter(|(from, to)| from != to) {
         done.dirs.push(from.clone());
-        for src in files_under(from) {
+        for src in files_under(from).into_iter().filter(|f| wanted(f)) {
             let Ok(rel) = src.strip_prefix(from) else { continue };
             if let Err(e) = copy_one(&src, &to.join(rel), &mut done) {
                 done.undo();
@@ -523,12 +719,6 @@ fn with_end(path: &Path, end: &str) -> PathBuf {
     let mut p = path.as_os_str().to_owned();
     p.push(end);
     p.into()
-}
-
-/// `.bak`, or `.bak2` and on if there's one.
-fn free_bak(path: &Path) -> PathBuf {
-    let baks = std::iter::once(".bak".to_string()).chain((2..).map(|n| format!(".bak{n}")));
-    baks.map(|end| with_end(path, &end)).find(|p| !p.exists()).expect("there's no last number")
 }
 
 fn time(path: &Path) -> SystemTime {
@@ -695,7 +885,7 @@ mod tests {
             put(&p.device.config_file, &format!("[audio]\nvolume = 0.5\n[paths]\nroms = ['{}']\n{set}\n", p.at("card/ROMs").display()), 0);
 
             let roots = [p.at("card/ROMs")];
-            let (to, at) = open(&p.device, &roots);
+            let (to, at, _) = open(&p.device, &roots);
             assert_eq!(at, At::Folder(p.at(name)));
             let config = stored::load(&to, FIRST).config;
             assert_eq!((config.audio.volume, config.paths.roms, config.paths.folder), (0.5, roots.to_vec(), Some(p.at(name))));
@@ -842,10 +1032,96 @@ mod tests {
         // The card out, and the device chosen again.
         copy_to_device(&card, &p.device, FIRST);
         fs::remove_dir_all(p.at("card")).unwrap();
-        let (away, at) = open(&p.device, &[]);
+        let (away, at, _) = open(&p.device, &[]);
         assert_eq!(at, At::Missing);
         switch(&away, &p.device);
         assert_eq!(open(&p.device, &[]).1, At::Device);
         assert_eq!(text(&p.device.saves.join("gb/Red.sav")), "red");
+    }
+
+    #[test]
+    fn what_was_made_while_it_was_away_is_brought_back() {
+        let p = place();
+        fill(&p.device);
+        let card = p.folder("card/Tessera");
+        // Theirs is used, so there's a save on the device that isn't new.
+        put(&card.saves.join("gb/Red.sav"), "card's", 600);
+        put(&card.saves.join("gb/Blue.sav"), "blue", 600);
+        put(&card.settings, "[audio]\nvolume = 0.25\n", 600);
+        put(&card.played, "tessera played 1\ngb/Blue\t9\t1\t60\n", 600);
+        switch(&p.device, &card);
+        assert_eq!(open(&p.device, &[]).2, 0);
+        stored::load(&card, FIRST);
+        let before = all(&p.at("card/Tessera"));
+
+        fs::rename(p.at("card"), p.at("out")).unwrap();
+        let (away, at, _) = open(&p.device, &[]);
+        assert_eq!(at, At::Missing);
+        assert!(look(&p.device, &[]).is_none());
+        // Played on the device: a game again, a new one and a new player.
+        put(&away.saves.join("gb/Blue.sav"), "blue, further", 0);
+        put(&away.saves.join("nes/New.sav"), "new", 0);
+        let mut played = Played::load(&away.played);
+        played.started("gb/Blue");
+        played.add_time("gb/Blue", 40);
+        let mut players = Players::load(&away.players);
+        let kit = players.add("Kit".into(), 3, 3);
+        players.save(&away.players).unwrap();
+        put(&away.for_player(kit).saves.join("gb/Blue.sav"), "kit's blue", 0);
+        let mut l = stored::load(&away, FIRST);
+        assert_eq!(l.config.audio.volume, 0.25, "the device has a copy");
+        l.config.audio.volume = 0.75;
+        stored::save(&l.config, &mut l.saved, &away, FIRST).unwrap();
+        // It's still out at the next start.
+        assert_eq!(open(&p.device, &[]).1, At::Missing);
+        assert!(!p.at("card").exists());
+
+        fs::rename(p.at("out"), p.at("card")).unwrap();
+        // Another device changed something meanwhile.
+        let mut theirs = Players::load(&card.players);
+        theirs.add("Lee".into(), 4, 4);
+        theirs.save(&card.players).unwrap();
+        let (to, at, n) = open(&p.device, &[]);
+        assert_eq!((at, n), (At::Folder(card.folder()), 3));
+        assert_eq!(text(&to.saves.join("gb/Blue.sav")), "blue, further");
+        assert_eq!(text(&to.saves.join("gb/Blue.sav.bak")), "blue");
+        assert_eq!(text(&to.saves.join("nes/New.sav")), "new");
+        assert_eq!(text(&to.saves.join("gb/Red.sav")), "card's", "the one on the device was there before");
+        let players = Players::load(&to.players);
+        let id = |name: &str| players.players.iter().find(|p| p.name == name).unwrap().id;
+        assert_ne!(id("Kit"), id("Lee"));
+        assert_eq!(text(&to.for_player(id("Kit")).saves.join("gb/Blue.sav")), "kit's blue");
+        assert_eq!(stored::load(&to, FIRST).config.audio.volume, 0.75);
+        let played = text(&to.played);
+        assert!(played.contains("gb/Blue\t") && played.contains("\t1\t100"), "{played}");
+        for f in before.keys() {
+            assert!(p.at("card/Tessera").join(f).exists(), "{}", f.display());
+        }
+
+        // Once.
+        let now = all(&p.at("card/Tessera"));
+        assert_eq!(open(&p.device, &[]).2, 0);
+        assert_eq!(all(&p.at("card/Tessera")), now);
+        assert_eq!(text(&p.device.saves.join("gb/Red.sav")), "red");
+    }
+
+    #[test]
+    fn a_folder_that_cant_take_them_stays_away() {
+        let p = place();
+        let card = p.folder("card/Tessera");
+        put(&card.saves.join("gb/Red.sav"), "red", 60);
+        switch(&p.device, &card);
+        open(&p.device, &[]);
+        fs::rename(p.at("card"), p.at("out")).unwrap();
+        let away = open(&p.device, &[]).0;
+        put(&away.saves.join("gb/Blue.sav"), "blue", 0);
+        fs::rename(p.at("out"), p.at("card")).unwrap();
+        // In the way of the save.
+        fs::create_dir_all(card.saves.join("gb/Blue.sav")).unwrap();
+        assert_eq!(open(&p.device, &[]).1, At::Missing);
+        assert_eq!(text(&away.saves.join("gb/Blue.sav")), "blue");
+        fs::remove_dir(card.saves.join("gb/Blue.sav")).unwrap();
+        assert_eq!(open(&p.device, &[]).2, 1);
+        assert_eq!(text(&card.saves.join("gb/Blue.sav")), "blue");
     }
 }

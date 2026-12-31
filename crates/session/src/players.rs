@@ -48,14 +48,16 @@ impl Players {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let mut all: Self = match toml::from_str(&text) {
-            Ok(p) => p,
-            Err(e) => {
-                log::error!("{}: {e}; kept as .bad", path.display());
-                let _ = std::fs::rename(path, path.with_extension("toml.bad"));
-                return Self::default();
-            }
-        };
+        Self::read(&text).unwrap_or_else(|e| {
+            log::error!("{}: {e}; kept as .bad", path.display());
+            let _ = std::fs::rename(path, path.with_extension("toml.bad"));
+            Self::default()
+        })
+    }
+
+    /// The players in a file's `text`.
+    pub fn read(text: &str) -> std::io::Result<Self> {
+        let mut all: Self = toml::from_str(text).map_err(std::io::Error::other)?;
         if all.get(FIRST).is_none() {
             all.players.insert(0, Self::default().players.remove(0));
         }
@@ -64,7 +66,7 @@ impl Players {
         }
         let used = all.players.iter().map(|p| p.id).max().unwrap_or(FIRST);
         all.next = all.next.max(used + 1);
-        all
+        Ok(all)
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {

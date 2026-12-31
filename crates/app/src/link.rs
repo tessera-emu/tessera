@@ -513,6 +513,9 @@ fn connect(st: &mut State, ui: &ComponentInstance) -> Result<()> {
     for g in &all {
         data.push((g.name.as_str(), g.from.read(st)?));
     }
+    if !crate::folder_away(st) && st.shared.gone() {
+        crate::leave_folder(st, ui);
+    }
     let pair = if wireless(st) { tessera_loader::load_wireless(data)? } else { tessera_loader::load_linked(data)? };
 
     let ids: Vec<Option<u32>> = st.link.players[..their].to_vec();

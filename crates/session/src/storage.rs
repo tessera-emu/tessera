@@ -44,6 +44,9 @@ pub struct Paths {
     /// The Tessera folder in use, if it isn't the device's. It's kept while
     /// it can't be reached, for the folders that are named from it.
     pub portable: Option<PathBuf>,
+    /// The device's own, to go on with if `portable`, in use here, can't be
+    /// reached any more.
+    pub away: Option<Box<Paths>>,
     pub saves: PathBuf,
     pub states: PathBuf,
     pub screenshots: PathBuf,
@@ -86,6 +89,7 @@ impl Paths {
             config_file: config_dir.join("config.toml"),
             settings: data_dir.join("settings.toml"),
             portable: None,
+            away: None,
             saves: data_dir.join("saves"),
             states: data_dir.join("states"),
             screenshots: data_dir.join("screenshots"),
@@ -134,6 +138,12 @@ impl Paths {
         self.portable.clone().or_else(|| self.settings.parent().map(Path::to_path_buf)).unwrap_or_default()
     }
 
+    /// Whether the Tessera folder in use isn't there any more: the card was
+    /// taken out, or the share can't be reached.
+    pub fn gone(&self) -> bool {
+        self.away.is_some() && self.portable.as_ref().is_some_and(|dir| !dir.is_dir())
+    }
+
     /// The paths of whoever joins a linked game without a profile, in
     /// `players/guest`: they have a game to carry on with too.
     pub fn for_guest(&self) -> Self {
@@ -148,6 +158,7 @@ impl Paths {
         let mut paths = self.clone();
         paths.use_game_data_folder(&self.game_data_folder().join(own));
         paths.played = self.played.with_file_name(own).join("played.tsv");
+        paths.away = self.away.as_ref().map(|a| Box::new(a.for_guest_at(n)));
         paths
     }
 
@@ -162,6 +173,7 @@ impl Paths {
             paths.config_file = config.join("config.toml");
             paths.played = data.join("played.tsv");
             paths.settings = self.settings.with_file_name("players").join(id.to_string()).join("settings.toml");
+            paths.away = self.away.as_ref().map(|a| Box::new(a.for_player(id)));
         }
         paths
     }
@@ -315,6 +327,61 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, path)
+}
+
+/// `.bak`, or `.bak2` and on if there's one.
+pub fn free_bak(path: &Path) -> PathBuf {
+    let baks = std::iter::once(".bak".to_string()).chain((2..).map(|n| format!(".bak{n}")));
+    baks.map(|end| {
+        let mut p = path.as_os_str().to_owned();
+        p.push(end);
+        PathBuf::from(p)
+    })
+    .find(|p| !p.exists())
+    .expect("there's no last number")
+}
+
+/// A file that another device using the same Tessera folder may write too.
+#[derive(Debug, Default)]
+pub struct Shared {
+    /// What it held (a hash) when it was last read or written here; `None`
+    /// if it wasn't there.
+    held: Option<u64>,
+    /// Where the other device's is kept: one place, however often the two
+    /// write over each other.
+    bak: Option<PathBuf>,
+}
+
+impl Shared {
+    pub fn at(path: &Path) -> Self {
+        Self { held: std::fs::read(path).ok().map(|d| hash(&d)), bak: None }
+    }
+
+    /// Write `data` to `path`. If that isn't what it was here last, it's
+    /// kept as `.bak` first. True the first time it was.
+    pub fn write(&mut self, path: &Path, data: &[u8]) -> std::io::Result<bool> {
+        let other = match std::fs::read(path) {
+            Ok(there) => Some(there).filter(|t| t != data && Some(hash(t)) != self.held),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        let first = other.is_some() && self.bak.is_none();
+        if let Some(there) = &other {
+            let bak = self.bak.get_or_insert_with(|| free_bak(path));
+            write_atomic(bak, there)?;
+            log::warn!("{} was changed by another device: kept as {}", path.display(), bak.display());
+        }
+        write_atomic(path, data)?;
+        self.held = Some(hash(data));
+        Ok(first)
+    }
+}
+
+fn hash(data: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    h.write(data);
+    h.finish()
 }
 
 /// Copy a game's own save (with `save`) and states from one player to

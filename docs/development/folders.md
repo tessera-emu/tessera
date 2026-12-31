@@ -1,7 +1,7 @@
 # Folders and setup plan
 
-Started 2026-12-30. Steps [1](#1-a-folder-for-each-system) to [4](#4-setup)
-are built, and any of the [decisions](#decisions) for the rest can still
+Started 2026-12-30. Steps [1](#1-a-folder-for-each-system) to
+[5](#5-away-and-shared) are built, and any of the [decisions](#decisions) for the rest can still
 change.
 
 **Goal:** everything of a player's in one `Tessera` folder that's easy to
@@ -117,7 +117,7 @@ too, and says how big they are.
 ## When the folder is away or shared
 
 - **It can't be reached at the start:** play goes on with files on the
-  device, as today. New: when the folder is back, those files are combined
+  device. When the folder is back, what was made meanwhile is combined
   with it.
 - **It goes away while playing:** the save goes on the device, and the
   player is told.
@@ -271,6 +271,22 @@ save is written.
 
 **Done when:** the card taken out, played without and put back has the new
 save, and two devices saving the same game leave both saves.
+
+**Built 2026-12-30** (`Left` and `Move::back` in
+`crates/app/src/tessera_folder.rs`; `Session::keep` and `Shared` in
+`crates/session`). Whenever the folder is in use, the device notes which files
+of its own it has. Once the folder is back, only what isn't in that note is
+brought to it: saves someone left on the device on purpose stay there. It's
+looked for every 3 seconds while no game runs, and at the start. Settings,
+players and play history are brought by what changed in them.
+
+Tried with the Mac app and a disk image as the card: taken out during a game and
+in the library, put back, and not there at the start; and two copies of Tessera
+playing one game on it. Not tried yet: Android, a real card, a real network
+share, and two real devices.
+
+Two devices are checked for a game's save and where it was left. The numbered
+save states, cheats and play history are the last one written.
 
 ### 6. The guide
 

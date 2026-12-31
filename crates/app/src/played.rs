@@ -31,9 +31,15 @@ impl Played {
     /// What's kept at `path`; nothing yet if there's no file (or it's of
     /// another version).
     pub fn load(path: &Path) -> Self {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
+        Self {
+            path: Some(path.to_path_buf()),
+            games: Self::read(&std::fs::read_to_string(path).unwrap_or_default()),
+        }
+    }
+
+    fn read(text: &str) -> HashMap<String, Record> {
         let mut lines = text.lines();
-        let games = if lines.next() == Some(VERSION) {
+        if lines.next() == Some(VERSION) {
             lines
                 .filter_map(|line| {
                     let mut f = line.split('\t');
@@ -42,15 +48,18 @@ impl Played {
                     let favorite = f.next()? == "1";
                     // Not in files from before it was counted.
                     let time = f.next().and_then(|t| t.parse().ok()).unwrap_or(0);
-                    Some((stem, Record { last, favorite, time }))
+                    Some((
+                        stem,
+                        Record {
+                            last,
+                            favorite,
+                            time,
+                        },
+                    ))
                 })
                 .collect()
         } else {
             HashMap::new()
-        };
-        Self {
-            path: Some(path.to_path_buf()),
-            games,
         }
     }
 
@@ -74,12 +83,43 @@ impl Played {
         both.write(to)
     }
 
+    /// Add what was played at `from` since it was `before` to what's kept
+    /// at `to`.
+    pub fn add_since(before: &str, from: &Path, to: &Path) -> std::io::Result<()> {
+        let before = Self::read(before);
+        let mut now = Self::load(from).games;
+        before
+            .keys()
+            .for_each(|stem| _ = now.entry(stem.clone()).or_default());
+        let mut both = Self::load(to);
+        let mut any = false;
+        for (stem, r) in now {
+            let was = before.get(&stem).copied().unwrap_or_default();
+            if r == was {
+                continue;
+            }
+            any = true;
+            let record = both.games.entry(stem).or_default();
+            record.last = record.last.max(r.last);
+            record.time += r.time.saturating_sub(was.time);
+            if r.favorite != was.favorite {
+                record.favorite = r.favorite;
+            }
+        }
+        if any { both.write(to) } else { Ok(()) }
+    }
+
     /// Give the games kept by name alone, as they were before each system
     /// had its own, the keys `keys` has for the name, if any. The first gets
     /// the time played, and with `true` it's the only one that was. Whether
     /// any had some.
     pub fn give_systems(&mut self, keys: impl Fn(&str) -> (Vec<String>, bool)) -> bool {
-        let old: Vec<String> = self.games.keys().filter(|k| !k.contains('/')).cloned().collect();
+        let old: Vec<String> = self
+            .games
+            .keys()
+            .filter(|k| !k.contains('/'))
+            .cloned()
+            .collect();
         let mut any = false;
         for name in old {
             let (keys, sure) = keys(&name);
@@ -199,13 +239,28 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (from, to) = (dir.join("a.tsv"), dir.join("card/b.tsv"));
         std::fs::create_dir_all(dir.join("card")).unwrap();
-        std::fs::write(&from, format!("{VERSION}\nTetris\t5\t1\t60\nKirby\t7\t0\t10\n")).unwrap();
-        std::fs::write(&to, format!("{VERSION}\nTetris\t9\t0\t30\nZelda\t8\t1\t20\n")).unwrap();
+        std::fs::write(
+            &from,
+            format!("{VERSION}\nTetris\t5\t1\t60\nKirby\t7\t0\t10\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            &to,
+            format!("{VERSION}\nTetris\t9\t0\t30\nZelda\t8\t1\t20\n"),
+        )
+        .unwrap();
         Played::add_file(&from, &to).unwrap();
         // Never onto itself.
         Played::add_file(&to, &to).unwrap();
         let p = Played::load(&to);
-        assert_eq!((p.last_played("Tetris"), p.last_played("Kirby"), p.total_time()), (Some(9), Some(7), 120));
+        assert_eq!(
+            (
+                p.last_played("Tetris"),
+                p.last_played("Kirby"),
+                p.total_time()
+            ),
+            (Some(9), Some(7), 120)
+        );
         assert!(p.is_favorite("Tetris") && p.is_favorite("Zelda"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -233,7 +288,8 @@ mod tests {
         assert_eq!((p.total_time(), p.favorites()), (120, 1));
 
         // A file from before times were counted.
-        let old = std::env::temp_dir().join(format!("tessera-played-old-{}.tsv", std::process::id()));
+        let old =
+            std::env::temp_dir().join(format!("tessera-played-old-{}.tsv", std::process::id()));
         std::fs::write(&old, format!("{VERSION}\nTetris\t5\t1\n")).unwrap();
         let p = Played::load(&old);
         std::fs::remove_file(&old).unwrap();

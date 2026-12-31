@@ -564,3 +564,83 @@ fn games_of_one_name_keep_apart_by_system() {
         assert!(dir.path().join(format!("states/{key}.auto.state")).exists(), "{key}");
     }
 }
+
+/// Paths with a Tessera folder at `card`, and the device's own in `dir`.
+fn on_card(dir: &std::path::Path, card: &std::path::Path) -> Paths {
+    std::fs::create_dir_all(card).unwrap();
+    let device = Paths::new(dir, dir);
+    let mut paths = device.clone();
+    paths.use_portable_folder(card);
+    paths.away = Some(Box::new(device));
+    paths
+}
+
+fn play(paths: &Paths) -> Session {
+    Session::new(tessera_loader::load("Test Game.gb", rom()).unwrap(), paths.clone(), Config::default())
+}
+
+fn said(s: &mut Session, what: &str) -> bool {
+    s.take_notices().iter().any(|n| n.text.contains(what))
+}
+
+#[test]
+fn a_card_taken_out_during_a_game_leaves_its_saves_on_the_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let card = dir.path().join("card/Tessera");
+    let paths = on_card(&dir.path().join("device"), &card);
+    let mut audio = NullAudio::default();
+    let mut s = play(&paths);
+    run_frames(&mut s, &mut audio, 70);
+    let save = "saves/gb/Test Game.sav";
+    assert!(card.join(save).exists() && !s.left_folder());
+
+    std::fs::rename(dir.path().join("card"), dir.path().join("out")).unwrap();
+    run_frames(&mut s, &mut audio, 70);
+    assert!(s.left_folder() && said(&mut s, "can't be reached"));
+    let device = dir.path().join("device");
+    assert!(device.join(save).exists());
+    assert!(s.save_slot(1));
+    s.screenshot();
+    s.shutdown();
+    for f in ["states/gb/Test Game.slot1.state", "states/gb/Test Game.auto.state", "screenshots/gb/Test Game-001.png"] {
+        assert!(device.join(f).exists(), "{f}");
+    }
+    assert!(!dir.path().join("card").exists(), "no folder is made where the card was");
+}
+
+#[test]
+fn a_folder_that_cant_be_written_in_is_left_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let card = dir.path().join("card");
+    let paths = on_card(&dir.path().join("device"), &card);
+    // In the way of the folder for saves.
+    std::fs::write(card.join("saves"), "").unwrap();
+    let mut s = play(&paths);
+    run_frames(&mut s, &mut NullAudio::default(), 70);
+    assert!(s.left_folder() && dir.path().join("device/saves/gb/Test Game.sav").exists());
+}
+
+#[test]
+fn two_devices_playing_one_game_keep_both_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let card = dir.path().join("share");
+    let mut audio = NullAudio::default();
+    let [mut a, mut b] = ["a", "b"].map(|d| play(&on_card(&dir.path().join(d), &card)));
+    run_frames(&mut a, &mut audio, 130);
+    let save = card.join("saves/gb/Test Game.sav");
+    let theirs = std::fs::read(&save).unwrap();
+    // The other started before that save was there.
+    run_frames(&mut b, &mut audio, 70);
+    assert!(std::fs::read(&save).unwrap() != theirs);
+    assert!(std::fs::read(save.with_extension("sav.bak")).unwrap() == theirs);
+    assert!(said(&mut b, "Another device changed this game's save"));
+
+    // Its own next saves are no one else's.
+    run_frames(&mut b, &mut audio, 130);
+    assert!(!said(&mut b, "Another device") && !save.with_extension("sav.bak2").exists());
+    b.shutdown();
+    let state = card.join("states/gb/Test Game.auto.state");
+    let theirs = std::fs::read(&state).unwrap();
+    a.shutdown();
+    assert!(std::fs::read(state.with_extension("state.bak")).unwrap() == theirs);
+}

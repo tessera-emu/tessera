@@ -504,6 +504,10 @@ struct State {
     awaiting_folder: bool,
     /// The Tessera folder on its way to another place.
     moving: Option<(tessera_folder::Move, std::sync::mpsc::Receiver<std::io::Result<tessera_folder::Copied>>)>,
+    /// Whether a Tessera folder that couldn't be reached is back: being
+    /// looked for, and when that was last done.
+    looking: Option<std::sync::mpsc::Receiver<Option<Paths>>>,
+    looked: Instant,
     /// Where it was to go, when there's one already: to use or combine.
     move_found: Option<At>,
     /// Where it's to go, with this many bytes of games and BIOS files in
@@ -839,7 +843,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     };
     // Before anything is written.
     let first = bench.is_none() && setup::is_first(&device_paths);
-    let (shared, at) = tessera_folder::open(&device_paths, &roots);
+    let (shared, at, brought) = tessera_folder::open(&device_paths, &roots);
     log::info!("saves: in {}", shared.game_data_folder().display());
     let players = tessera_session::Players::load(&shared.players);
     let Loaded { mut config, saved: config_saved, ok: config_ok } = stored::load(&shared, players.current);
@@ -942,6 +946,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         entries,
         scan: Some(scan),
         folders_checked: Instant::now(),
+        looking: None,
+        looked: Instant::now(),
         autostart: platform.autostart.map(|s| s.to_lowercase()),
         open_at_start: platform.open,
         app_menu: app_menu::status_at_start(app_id()),
@@ -1096,6 +1102,9 @@ pub fn run(mut platform: Platform) -> Result<()> {
     if at == At::Missing {
         log::warn!("saves: the folder with the games can't be used");
         toast_for(&mut state.borrow_mut(), MISSING_SAVES.into(), Duration::from_secs(10));
+    }
+    if brought > 0 {
+        toast_for(&mut state.borrow_mut(), folder_back(brought), Duration::from_secs(10));
     }
     for p in skin_problems {
         toast_for(&mut state.borrow_mut(), p, Duration::from_secs(10));
@@ -6129,7 +6138,7 @@ fn start_transfer(st: &mut State, dir: SaveDirection, folder: Box<dyn save_trans
 /// A saves folder the platform's picker gave, and an import or export
 /// that finished: the toast says what it did, the row's help the details.
 fn poll_save_transfer(st: &mut State, ui: &ComponentInstance) {
-    let mut changed = poll_move(st, ui);
+    let mut changed = poll_move(st, ui) | poll_folder(st, ui);
     if st.awaiting_storage {
         if st.screen != Screen::Settings || current_page(st) != SettingsPage::Folders {
             // Not much later, when it would come as a surprise.
@@ -6511,6 +6520,10 @@ fn start_move(st: &mut State, at: &At, large: bool) {
     log::info!("moving the Tessera folder from {} to {}", st.shared.folder().display(), to.folder().display());
     let mut plan = tessera_folder::Move::new(&st.shared, &to);
     plan.large = large;
+    run_move(st, plan);
+}
+
+fn run_move(st: &mut State, plan: tessera_folder::Move) {
     let (tx, rx) = std::sync::mpsc::channel();
     let work = plan.clone();
     let spawned = std::thread::Builder::new().name("folder".into()).spawn(move || {
@@ -6529,7 +6542,7 @@ fn start_move(st: &mut State, at: &At, large: bool) {
 fn poll_move(st: &mut State, ui: &ComponentInstance) -> bool {
     use std::sync::mpsc::TryRecvError;
     let Some((plan, rx)) = st.moving.take() else { return false };
-    let to = plan.to.clone();
+    let (to, back) = (plan.to.clone(), plan.is_back());
     let done = match rx.try_recv() {
         Err(TryRecvError::Empty) => {
             st.moving = Some((plan, rx));
@@ -6539,6 +6552,13 @@ fn poll_move(st: &mut State, ui: &ComponentInstance) -> bool {
         Ok(copied) => copied.and_then(|c| plan.finish(c)),
     };
     match done {
+        Ok(n) if back => {
+            log::info!("the Tessera folder is back in {}; brought {n} files to it", to.folder().display());
+            use_folder(st, ui, to);
+            toast_for(st, folder_back(n), Duration::from_secs(10));
+        }
+        // It's tried again.
+        Err(e) if back => log::error!("bringing what's on the device to {}: {e}", to.folder().display()),
         Ok(n) => {
             let place = if to.portable.is_some() { shown_path(&to.folder()) } else { "this device".into() };
             log::info!("moved {n} files to {place}");
@@ -6554,6 +6574,88 @@ fn poll_move(st: &mut State, ui: &ComponentInstance) -> bool {
         }
     }
     true
+}
+
+/// How often a Tessera folder that can't be reached is looked for.
+const FOLDER_LOOK_INTERVAL: Duration = Duration::from_secs(3);
+
+/// What's said when it's back, with `n` files brought to it.
+fn folder_back(n: usize) -> String {
+    match n {
+        0 => "Your Tessera folder is back".into(),
+        1 => "Your Tessera folder is back: 1 file made meanwhile was added to it".into(),
+        n => format!("Your Tessera folder is back: {n} files made meanwhile were added to it"),
+    }
+}
+
+/// Notice the Tessera folder going away, and use it again when it's back
+/// and no game is running. Whether something changed.
+fn poll_folder(st: &mut State, ui: &ComponentInstance) -> bool {
+    use std::sync::mpsc::TryRecvError;
+    if st.moving.is_some() {
+        return false;
+    }
+    if !folder_away(st) {
+        // ponytail: a share that hangs holds this up, as it does saving; a
+        // thread of its own if that's a problem.
+        let due = st.looked.elapsed() >= FOLDER_CHECK_INTERVAL;
+        if due {
+            st.looked = Instant::now();
+        }
+        let gone = due && st.shared.gone();
+        if gone && let Some(s) = &mut st.session {
+            s.check_folder();
+        }
+        let left = gone || st.session.as_ref().is_some_and(Session::left_folder);
+        if left {
+            leave_folder(st, ui);
+        }
+        return left;
+    }
+    if st.session.is_some() || st.transfer.is_some() {
+        return false;
+    }
+    match st.looking.as_ref().map(|rx| rx.try_recv()) {
+        Some(Err(TryRecvError::Empty)) => {}
+        Some(Ok(Some(to))) => {
+            st.looking = None;
+            let plan = tessera_folder::Move::back(&st.device_paths, &to);
+            run_move(st, plan);
+            return true;
+        }
+        Some(_) => st.looking = None,
+        None if st.looked.elapsed() >= FOLDER_LOOK_INTERVAL => {
+            st.looked = Instant::now();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (device, roots) = (st.device_paths.clone(), st.folders.paths());
+            let spawned = std::thread::Builder::new().name("folder".into()).spawn(move || {
+                let _ = tx.send(tessera_folder::look(&device, &roots));
+            });
+            st.looking = spawned.is_ok().then_some(rx);
+        }
+        None => {}
+    }
+    false
+}
+
+/// Go on with this device's files: the Tessera folder can't be reached any
+/// more. The settings are as they were in it, of which there's a copy.
+fn leave_folder(st: &mut State, ui: &ComponentInstance) {
+    log::warn!("the Tessera folder in {} has gone: using the device's", st.shared.folder().display());
+    let named = PathSettings { folder: st.shared.portable.clone(), ..Default::default() };
+    st.shared = tessera_folder::paths(&st.device_paths, &named, &At::Missing);
+    // What couldn't be written any more.
+    save_config(st);
+    let to = st.shared.clone();
+    use_folder(st, ui, to);
+    match &st.session {
+        // It says so itself.
+        Some(s) => st.played.started(s.game()),
+        None => toast_for(st, MISSING_SAVES.into(), Duration::from_secs(10)),
+    }
+    if st.screen == Screen::Paused {
+        set_menu(st, ui);
+    }
 }
 
 /// The game folders changed: use the saves another device left beside them,
@@ -6585,12 +6687,12 @@ fn use_folder(st: &mut State, ui: &ComponentInstance, to: Paths) {
     st.shader_names = shaders::find(&st.shared.shaders);
     let roms = st.config.paths.roms.clone();
     players::load_player(st);
-    for p in &st.players.players {
-        tessera_folder::copy_to_device(&st.shared, &st.device_paths, p.id);
-    }
-    // The skin's file has moved.
-    if matches!(st.skin, SkinSource::File(_)) {
-        st.skin_wanted = skin_named(&st.skins, st.config.general.skin.as_deref());
+    tessera_folder::remember(&st.shared, &st.device_paths);
+    st.looking = None;
+    // The skin's file has moved, or is there again. One that's gone stays
+    // in use.
+    if let Some(skin) = skin_named(&st.skins, st.config.general.skin.as_deref()).filter(|s| *s != st.skin) {
+        st.skin_wanted = Some(skin);
     }
     if st.config.paths.roms != roms {
         rebuild_game_folders(st);
@@ -8186,7 +8288,11 @@ fn resume_game(st: &mut State, ui: &ComponentInstance) {
 
 fn quit_to_library(st: &mut State) {
     if let Some(mut s) = st.session.take() {
+        // Only what's about its last saves.
+        s.take_notices();
         s.shutdown();
+        st.toasts.extend(s.take_notices());
+        st.toasts_added = true;
     }
     st.clock.stop();
     st.screen = Screen::Library;
@@ -8373,6 +8479,9 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
     if st.moving.is_some() {
         toast(st, MOVING.into());
         return;
+    }
+    if !folder_away(st) && st.shared.gone() {
+        leave_folder(st, ui);
     }
     let name = game.name.clone();
     let name = name.as_str();

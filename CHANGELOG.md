@@ -71,6 +71,9 @@ betas before 0.1.0 are on the
   or back. It replaces "Keep saves with the games" and the folder for saves;
   if you used either, your folder stays where it is. Two folders can be
   combined, keeping the newer of two files and the other as `.bak`.
+- **Tessera folder:** with its card taken out, even during a game, saves go
+  on the device, and move to the folder when it's back. When two devices save
+  the same game in one folder, both saves are kept.
 - **Android:** the files in a BIOS folder are found before the games are read,
   not after, which could take minutes in a large library.
 - **Library:** a game with an `.m3u` playlist shows once, whatever its discs

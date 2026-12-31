@@ -506,7 +506,7 @@ pub fn run(command: &str, args: &[String], mut paths: Paths) -> Result<()> {
     }
     let (folder, opts) = parse(args).map_err(|e| anyhow::anyhow!("{e}\n\n{USAGE}"))?;
     let roots = tessera_session::stored::on_device(&paths).paths.roms;
-    let (shared, at) = crate::tessera_folder::open(&paths, &roots);
+    let (shared, at, _) = crate::tessera_folder::open(&paths, &roots);
     if at == crate::tessera_folder::At::Missing {
         bail!("the Tessera folder can't be reached");
     }

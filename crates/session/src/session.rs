@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::input::Action;
 use crate::recording::{self, Frame, Playback, Recording};
 use crate::rewind::RewindBuffer;
-use crate::storage::{self, GameFiles, Paths, Slot};
+use crate::storage::{self, GameFiles, Paths, Shared, Slot};
 use crate::timing::{AudioResampler, FramePacer};
 
 pub const SLOT_COUNT: u8 = 10;
@@ -76,6 +76,20 @@ struct Partner {
     paths: Paths,
     auto_resume: bool,
     last_battery: Option<Vec<u8>>,
+    kept: Kept,
+}
+
+/// A game's own two files, as they were last here.
+#[derive(Default)]
+struct Kept {
+    save: Shared,
+    left_off: Shared,
+}
+
+impl Kept {
+    fn at(files: &GameFiles, paths: &Paths) -> Self {
+        Self { save: Shared::at(&files.battery(paths)), left_off: Shared::at(&files.state(paths, Slot::Auto)) }
+    }
 }
 
 pub struct Session {
@@ -113,7 +127,11 @@ pub struct Session {
     frames_run: u64,
 
     last_battery: Option<Vec<u8>>,
+    kept: Kept,
     frames_since_battery_check: u32,
+    /// The Tessera folder couldn't be used any more: see
+    /// [`Session::left_folder`].
+    left_folder: bool,
 
     cheats: Vec<Cheat>,
     /// Why the cheat file couldn't be read: it's left alone then.
@@ -142,6 +160,7 @@ impl Session {
         let game_crc = tessera_loader::crc32(&file.data);
         let mut session = Self::with(system, title, files, game_crc, paths, config);
         session.load_battery();
+        session.kept = Kept::at(&session.files, &session.paths);
         session.load_cheats();
         let left_off = session.files.state(&session.paths, Slot::Auto);
         if session.config.general.auto_resume && left_off.exists() {
@@ -190,12 +209,14 @@ impl Session {
         let mut session = Self::with(system, files.name().to_string(), files, game_crc, mine.paths, mine.config);
         session.shared_files = shared;
         session.last_battery = session.machine(0).battery_save();
+        session.kept = Kept::at(&session.files, &session.paths);
         for (i, (files, seat)) in sides.enumerate() {
             let last_battery = session.machine(i + 1).battery_save();
             // Nor is where a game sent down the cable got to kept: it
             // couldn't go on without the one that sent it.
             let auto_resume = seat.config.general.auto_resume && !empty[i + 1];
-            session.partners.push(Partner { files, paths: seat.paths, auto_resume, last_battery });
+            let kept = Kept::at(&files, &seat.paths);
+            session.partners.push(Partner { files, paths: seat.paths, auto_resume, last_battery, kept });
         }
         session.load_cheats();
         warnings.into_iter().for_each(|w| session.notify(w));
@@ -242,7 +263,9 @@ impl Session {
             frames_since_rewind: 0,
             frames_run: 0,
             last_battery: None,
+            kept: Kept::default(),
             frames_since_battery_check: 0,
+            left_folder: false,
             cheats: Vec::new(),
             cheats_broken: None,
             ram_patches: Vec::new(),
@@ -664,7 +687,12 @@ impl Session {
     }
 
     fn save_to(&mut self, slot: Slot) -> Result<(), String> {
-        save_machine(self.system.as_ref(), &self.shared_files, &self.paths, slot)
+        self.keep(|s| {
+            let (state, picture) = state_files(s.system.as_ref());
+            storage::write_atomic(&s.shared_files.state(&s.paths, slot), &state).map_err(|e| e.to_string())?;
+            write_picture(&s.shared_files.thumbnail(&s.paths, slot), picture);
+            Ok(())
+        })
     }
 
     fn load_from(&mut self, slot: Slot) -> Result<(), String> {
@@ -681,6 +709,54 @@ impl Session {
         self.rewind.clear();
         self.pacer.reset();
         Ok(())
+    }
+
+    // ----- a Tessera folder that goes away -------------------------------------------
+
+    /// Whether the Tessera folder went away during the game, which is saved
+    /// on the device since.
+    pub fn left_folder(&self) -> bool {
+        self.left_folder
+    }
+
+    /// Notice whether it has: for a game that's paused, and writes nothing.
+    pub fn check_folder(&mut self) {
+        if self.paths.gone() {
+            self.leave_folder();
+        }
+    }
+
+    /// Write something, on the device if the Tessera folder has gone or
+    /// can't be written in.
+    fn keep<T>(&mut self, write: impl Fn(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        self.check_folder();
+        match write(self) {
+            Err(e) if self.leave_folder() => {
+                log::warn!("saving on the device: {e}");
+                write(self)
+            }
+            done => done,
+        }
+    }
+
+    /// Go on with the device's own files. False if they're the ones in use.
+    fn leave_folder(&mut self) -> bool {
+        let Some(away) = self.paths.away.take() else { return false };
+        self.paths = Paths { firmware: self.paths.firmware.take(), ..*away };
+        // Not what's on the device yet, if anything is.
+        (self.last_battery, self.kept) = Default::default();
+        for p in &mut self.partners {
+            if let Some(away) = p.paths.away.take() {
+                p.paths = *away;
+                (p.last_battery, p.kept) = Default::default();
+            }
+        }
+        if let Some(MovieState::Recording { path, .. }) = &mut self.movie {
+            *path = self.shared_files.next_recording(&self.paths);
+        }
+        self.left_folder = true;
+        self.notify("Your Tessera folder can't be reached: saving on this device until it's back");
+        true
     }
 
     // ----- battery saves ----------------------------------------------------------
@@ -703,22 +779,37 @@ impl Session {
         if matches!(self.movie, Some(MovieState::Playing { .. })) {
             return;
         }
-        let mut result = Ok(false);
-        if let Some(data) = self.machine(0).battery_save() {
-            result = write_battery(data, &self.files.battery(&self.paths), &mut self.last_battery);
-        }
-        for i in 0..self.partners.len() {
-            let Some(data) = self.machine(i + 1).battery_save() else { continue };
-            let p = &mut self.partners[i];
-            let wrote = write_battery(data, &p.files.battery(&p.paths), &mut p.last_battery);
-            result = result.and_then(|mine| Ok(mine | wrote?));
-        }
-        match result {
+        match self.keep(Self::write_batteries) {
             // Their resume states follow at once: an older one would undo a
             // trade if this never got to end properly.
             Ok(true) if self.is_linked() => self.save_resume_states(),
             Ok(_) => {}
             Err(e) => self.notify(format!("Could not write save file: {e}")),
+        }
+    }
+
+    /// Whether any had changed.
+    fn write_batteries(&mut self) -> Result<bool, String> {
+        let mut result = Ok(false);
+        let mut others = false;
+        if let Some(data) = self.machine(0).battery_save() {
+            result = write_battery(data, &self.files.battery(&self.paths), &mut self.last_battery, &mut self.kept.save, &mut others);
+        }
+        for i in 0..self.partners.len() {
+            let Some(data) = self.machine(i + 1).battery_save() else { continue };
+            let p = &mut self.partners[i];
+            let wrote = write_battery(data, &p.files.battery(&p.paths), &mut p.last_battery, &mut p.kept.save, &mut others);
+            result = result.and_then(|mine| Ok(mine | wrote?));
+        }
+        self.tell_kept(others, "save");
+        result.map_err(|e| e.to_string())
+    }
+
+    /// Say that another device's file was kept, if it was.
+    fn tell_kept(&mut self, others: bool, what: &str) {
+        // What an earlier game left on the device isn't another device's.
+        if others && !self.left_folder {
+            self.notify(format!("Another device changed this game's {what}: that one is kept as .bak"));
         }
     }
 
@@ -804,7 +895,7 @@ impl Session {
         }
         let mut cheats = self.cheats.clone();
         change(&mut cheats);
-        storage::write_atomic(&self.files.cheats(&self.paths), cheats::format(&cheats).as_bytes())
+        self.keep(|s| storage::write_atomic(&s.files.cheats(&s.paths), cheats::format(&cheats).as_bytes()).map_err(|e| e.to_string()))
             .map_err(|e| format!("Could not write the cheat file: {e}"))?;
         self.cheats = cheats;
         self.apply_cheats();
@@ -915,7 +1006,7 @@ impl Session {
     pub fn stop_movie(&mut self) {
         match self.movie {
             Some(MovieState::Recording { .. }) => {
-                let kept = self.keep_recording();
+                let kept = self.keep(|s| s.keep_recording());
                 self.movie = None;
                 match kept {
                     Ok(()) => self.notify("Recording saved"),
@@ -990,12 +1081,14 @@ impl Session {
     // ----- screenshots ------------------------------------------------------------
 
     pub fn screenshot(&mut self) {
-        let path = self.shared_files.next_screenshot(&self.paths);
-        let result = storage::encode_png(self.system.framebuffer())
-            .map_err(|e| e.to_string())
-            .and_then(|png| storage::write_atomic(&path, &png).map_err(|e| e.to_string()));
+        let result = self.keep(|s| {
+            let path = s.shared_files.next_screenshot(&s.paths);
+            let png = storage::encode_png(s.system.framebuffer()).map_err(|e| e.to_string())?;
+            storage::write_atomic(&path, &png).map_err(|e| e.to_string())?;
+            Ok(path)
+        });
         match result {
-            Ok(()) => self.notify(format!("Screenshot saved: {}", path.display())),
+            Ok(path) => self.notify(format!("Screenshot saved: {}", path.display())),
             Err(e) => self.notify(format!("Screenshot failed: {e}")),
         }
     }
@@ -1008,7 +1101,7 @@ impl Session {
         if matches!(self.movie, Some(MovieState::Playing { .. })) {
             self.put_back();
         }
-        if let Err(e) = self.keep_recording() {
+        if let Err(e) = self.keep(|s| s.keep_recording()) {
             log::error!("saving the recording failed: {e}");
         }
         self.flush_battery();
@@ -1017,17 +1110,29 @@ impl Session {
 
     /// Each game's state for its player to resume: one, or a linked pair's
     /// two, each where the pair got to.
-    fn save_resume_states(&self) {
-        let mut result = Ok(());
-        if self.config.general.auto_resume {
-            result = save_machine(self.machine(0), &self.files, &self.paths, Slot::Auto);
-        }
-        for (i, p) in self.partners.iter().enumerate().filter(|(_, p)| p.auto_resume) {
-            result = result.and(save_machine(self.machine(i + 1), &p.files, &p.paths, Slot::Auto));
-        }
-        if let Err(e) = result {
+    fn save_resume_states(&mut self) {
+        if let Err(e) = self.keep(Self::write_resume_states) {
             log::error!("auto-save failed: {e}");
         }
+    }
+
+    fn write_resume_states(&mut self) -> Result<(), String> {
+        let mut result = Ok(false);
+        if self.config.general.auto_resume {
+            let (state, picture) = state_files(self.machine(0));
+            result = write_left_off(&self.files, &self.paths, &state, picture, &mut self.kept.left_off);
+        }
+        for i in 0..self.partners.len() {
+            if self.partners[i].auto_resume {
+                let (state, picture) = state_files(self.machine(i + 1));
+                let p = &mut self.partners[i];
+                let wrote = write_left_off(&p.files, &p.paths, &state, picture, &mut p.kept.left_off);
+                result = result.and_then(|others| Ok(others | wrote?));
+            }
+        }
+        let others = result?;
+        self.tell_kept(others, "place to resume from");
+        Ok(())
     }
 
     /// The first machine's state, for its player to carry on alone with.
@@ -1097,30 +1202,37 @@ fn keep_unreadable(left_off: &Path) {
     }
 }
 
-/// Write a save if it isn't `last`, which it becomes. True if it did.
-fn write_battery(data: Vec<u8>, path: &Path, last: &mut Option<Vec<u8>>) -> std::io::Result<bool> {
+/// Write a save if it isn't `last`, which it becomes. True if it did, and
+/// `others` is set if it was another device's that was there.
+fn write_battery(data: Vec<u8>, path: &Path, last: &mut Option<Vec<u8>>, kept: &mut Shared, others: &mut bool) -> std::io::Result<bool> {
     let changed = last.as_ref() != Some(&data);
     if changed {
-        storage::write_atomic(path, &data)?;
+        *others |= kept.write(path, &data)?;
         log::debug!("wrote {}", path.display());
         *last = Some(data);
     }
     Ok(changed)
 }
 
-/// Write a machine's state and picture to `slot`.
-fn save_machine(system: &dyn System, files: &GameFiles, paths: &Paths, slot: Slot) -> Result<(), String> {
+/// A machine's state and picture, as they go in their files.
+fn state_files(system: &dyn System) -> (Vec<u8>, Result<Vec<u8>, String>) {
     let mut w = StateWriter::new();
     system.save_state(&mut w);
-    let file = storage::wrap_state(system.info().id, &w.into_bytes());
-    storage::write_atomic(&files.state(paths, slot), &file).map_err(|e| e.to_string())?;
-    let picture = storage::encode_png(system.framebuffer())
-        .map_err(|e| e.to_string())
-        .and_then(|png| storage::write_atomic(&files.thumbnail(paths, slot), &png).map_err(|e| e.to_string()));
-    if let Err(e) = picture {
+    let state = storage::wrap_state(system.info().id, &w.into_bytes());
+    (state, storage::encode_png(system.framebuffer()).map_err(|e| e.to_string()))
+}
+
+fn write_picture(path: &Path, picture: Result<Vec<u8>, String>) {
+    if let Err(e) = picture.and_then(|png| storage::write_atomic(path, &png).map_err(|e| e.to_string())) {
         log::warn!("thumbnail: {e}");
     }
-    Ok(())
+}
+
+/// Write where a game is left. True if another device's was there.
+fn write_left_off(files: &GameFiles, paths: &Paths, state: &[u8], picture: Result<Vec<u8>, String>, kept: &mut Shared) -> Result<bool, String> {
+    let others = kept.write(&files.state(paths, Slot::Auto), state).map_err(|e| e.to_string())?;
+    write_picture(&files.thumbnail(paths, Slot::Auto), picture);
+    Ok(others)
 }
 
 /// Folders to search for firmware under one collection root, best first:

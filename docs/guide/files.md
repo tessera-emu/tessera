@@ -69,15 +69,24 @@ beside the games is used without asking (on Android, once Tessera has the
 access below), and setup offers one on any card. Its settings are used, and the device's are kept as
 `settings.toml.bak`. Game and BIOS folders on the same card are written from
 the `Tessera` folder (`../ROMs`), so another device finds them whatever it
-calls the card. Two devices can use one folder: each writes only the settings
-changed on it.
+calls the card.
+
+**Two devices can use one folder**, on a network share for example. Each writes
+only the settings changed on it. If both play the same game, the save written
+last is used, the other device's is kept beside it as `.bak`, and Tessera says
+so. The same goes for the place the game resumes from, but not for the numbered
+save states: the last one written to a slot is the one in it.
 
 Android needs version 11 and its "All files access" permission for this,
-which it asks for then. If the folder can't be reached when Tessera starts, it
-says so, and uses the device's copy of the settings. Saves go on the device
-until the folder is back; those, and settings changed meanwhile, aren't moved
-to the card by themselves. **Keep it on this device** stops looking for the
-folder.
+which it asks for then.
+
+**If the folder can't be reached**, at the start or because the card is taken
+out during a game, Tessera says so. It goes on with its copy of the settings,
+and saves go on the device. When the folder is back and no game is running,
+what you made meanwhile is moved to it: saves, save states, screenshots,
+recordings, cheats, play time, players and the settings you changed. Where both
+have a save the newer is used, and the other is kept as `.bak`. **Keep it on
+this device** stops looking for the folder.
 
 ## Game and firmware folders
 

@@ -117,6 +117,13 @@ pub fn save(config: &Config, saved: &mut Saved, shared: &Paths, id: u32) -> std:
     Ok(())
 }
 
+/// Write what was changed in the settings at `from` since they were
+/// `before` to those at `to`.
+pub fn bring(before: &str, from: &Path, to: &Path) -> std::io::Result<()> {
+    let table = |text: &str| text.parse::<Table>().map_err(std::io::Error::other);
+    write_changes(to, &table(before)?, &table(&std::fs::read_to_string(from)?)?)
+}
+
 /// A settings file's contents, `None` if there's none.
 fn read(path: &Path) -> Result<Option<(Table, Config)>, ()> {
     let failed = |e: &dyn std::fmt::Display| log::error!("{}: {e}; using defaults (file left untouched)", path.display());
