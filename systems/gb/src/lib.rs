@@ -106,7 +106,7 @@ const SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "palette_colors",
         label: "Custom palette",
-        description: "The Custom palette's four colors, lightest first, as #RRGGBB: set palette_colors in config.toml.",
+        description: "The Custom palette's four colors, lightest first, as #RRGGBB: set palette_colors in settings.toml.",
         kind: SettingKind::Colors(4),
         default: "#E0F8D0 #88C070 #346856 #081820",
     },

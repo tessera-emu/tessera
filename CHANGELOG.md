@@ -53,6 +53,11 @@ betas before 0.1.0 are on the
   folder for each system, so games of one name on two systems no longer
   share a save, a favorite or their settings. Files you have are moved
   there. An older Tessera won't find them after that.
+- **Settings:** controls, picture, shaders and each game's settings are in a
+  file of their own, `settings.toml`. With "Keep saves with the games" on,
+  they go along to another device, with players, shaders and skins. The
+  window and the sound device stay on each. An older Tessera starts with
+  its usual settings after that; yours are in `config.toml.bak`.
 - **Android:** the files in a BIOS folder are found before the games are read,
   not after, which could take minutes in a large library.
 - **Library:** a game with an `.m3u` playlist shows once, whatever its discs

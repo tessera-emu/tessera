@@ -59,6 +59,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         paths.skins = external.join("skins");
         paths.shaders = external.join("shaders");
         paths.bios = external.join("bios");
+        paths.settings = external.join("settings.toml");
     }
     // `files/autostart` under /sdcard/Android/data/<package>/, which `adb
     // push` can reach: part of a game's title to start at launch.

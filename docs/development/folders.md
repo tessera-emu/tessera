@@ -1,7 +1,8 @@
 # Folders and setup plan
 
-Started 2026-12-30. [Step 1](#1-a-folder-for-each-system) is built, and any of
-the [decisions](#decisions) for the rest can still change.
+Started 2026-12-30. Steps [1](#1-a-folder-for-each-system) and
+[2](#2-settings-in-the-folder) are built, and any of the
+[decisions](#decisions) for the rest can still change.
 
 **Goal:** everything of a player's in one `Tessera` folder that's easy to
 find your way around. It can sit on the device, a card or a network share.
@@ -124,9 +125,7 @@ too, and says how big they are.
   whether it changed since it was read. If so, the other one is kept as
   `.bak`, and the player is told.
 - **Settings from two devices, or two versions of Tessera:** only what was
-  changed here is written, into the file as it is now. Today the whole file
-  is written, which drops what another device changed and what an older
-  version doesn't know.
+  changed here is written, into the file as it is now (built in step 2).
 
 ## Existing files
 
@@ -204,6 +203,17 @@ are written from the folder.
 **Done when:** a folder copied to another path opens with the same controls,
 shaders, games and BIOS files, and two copies of Tessera changing different
 settings both keep theirs.
+
+**Built 2026-12-30** (`crates/session/src/stored.rs`). The folder is the one
+"Keep saves with the games" makes; without it both files are on the device.
+Players, shaders, skins and DATs go along too. The device keeps a copy of the
+settings, so that a card taken out doesn't mean default controls. What's
+changed on that copy isn't brought back yet: that's step 5.
+
+Tried with the Mac app: a config from before, the folder copied for a second
+device, and the card out and back. Two copies changing different settings,
+and turning it off again, are tests. Not tried yet: on a handheld, and with
+two real devices.
 
 ### 3. One Tessera folder setting
 

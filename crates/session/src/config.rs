@@ -1,10 +1,9 @@
-//! User configuration, stored as TOML.
+//! User configuration, stored as TOML in two files ([`stored`](crate::stored)).
 //!
 //! Every field has a default, so a partial or empty file is valid and new
 //! options never break old config files. Unknown keys are ignored.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -189,6 +188,10 @@ pub struct PathSettings {
     /// set: only if another device left some there and this one has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub beside_games: Option<bool>,
+    /// That `Tessera` folder, where it was last: the game folders are
+    /// written in it, so they can't say where it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -320,58 +323,22 @@ impl Default for Input {
     }
 }
 
-#[derive(Debug)]
-pub enum ConfigError {
-    Io(std::io::Error),
-    Parse(toml::de::Error),
-}
-
-impl std::fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io(e) => write!(f, "{e}"),
-            Self::Parse(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {}
-
 impl Config {
-    /// Load from `path`. A missing file yields the defaults (and writes them
-    /// out so users have something to edit). A broken file is an error, so
-    /// the caller can report it instead of silently overwriting it.
-    pub fn load_or_create(path: &Path) -> Result<Self, ConfigError> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let mut cfg: Config = toml::from_str(&text).map_err(ConfigError::Parse)?;
-                cfg.fill_missing_bindings();
-                cfg.us_spelling();
-                Ok(cfg)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let cfg = Config::default();
-                if let Err(e) = cfg.save(path) {
-                    log::warn!("could not write default config to {}: {e}", path.display());
-                }
-                Ok(cfg)
-            }
-            Err(e) => Err(ConfigError::Io(e)),
-        }
+    /// Settings from before, as they're kept now.
+    pub(crate) fn update(&mut self) {
+        self.fill_missing_bindings();
+        self.us_spelling();
     }
 
     /// Take what every player shares from `main`, the first player's config:
-    /// the folders, the window, the audio device and the update check.
+    /// the folders, the window, the sound's device and delay, and the update
+    /// check.
     pub fn share_from(&mut self, main: &Config) {
         self.paths = main.paths.clone();
         self.window = main.window.clone();
         self.audio.device = main.audio.device.clone();
+        self.audio.latency_ms = main.audio.latency_ms;
         self.general.check_updates = main.general.check_updates;
-    }
-
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::storage::write_atomic(path, text.as_bytes())
     }
 
     /// Settings saved before Tessera moved to US spelling: the Game Boy's
@@ -594,35 +561,21 @@ mod tests {
 
     #[test]
     fn partial_bindings_keep_other_defaults() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[input.bindings]\nstart = [\"Key:Space\"]\n").unwrap();
-        let cfg = Config::load_or_create(&path).unwrap();
+        let mut cfg: Config = toml::from_str("[input.bindings]\nstart = [\"Key:Space\"]\n").unwrap();
+        cfg.update();
         assert_eq!(cfg.bindings_for(Action::Start), ["Key:Space"]);
         assert!(!cfg.bindings_for(Action::Up).is_empty(), "missing actions get defaults");
     }
 
     #[test]
     fn old_keyboard_only_hotkeys_get_controller_defaults() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
         let text = "[input.bindings]
 save_state = [\"Key:F5\"]
 load_state = [\"Key:F9\"]
 ";
-        std::fs::write(&path, text).unwrap();
-        let cfg = Config::load_or_create(&path).unwrap();
+        let mut cfg: Config = toml::from_str(text).unwrap();
+        cfg.update();
         assert_eq!(cfg.bindings_for(Action::SaveState), ["Key:F5", "Pad:Back+Pad:RightShoulder"]);
         assert_eq!(cfg.bindings_for(Action::LoadState), ["Key:F9"], "changed by the user: kept");
-    }
-
-    #[test]
-    fn missing_file_is_created_and_broken_file_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sub/config.toml");
-        Config::load_or_create(&path).unwrap();
-        assert!(path.exists());
-        std::fs::write(&path, "this is = = not toml").unwrap();
-        assert!(matches!(Config::load_or_create(&path), Err(ConfigError::Parse(_))));
     }
 }

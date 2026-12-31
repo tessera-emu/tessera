@@ -499,15 +499,18 @@ pub fn run(command: &str, args: &[String], mut paths: Paths) -> Result<()> {
         return Ok(());
     }
     let (folder, opts) = parse(args).map_err(|e| anyhow::anyhow!("{e}\n\n{USAGE}"))?;
-    let config = tessera_session::config::Config::load_or_create(&paths.config_file)
-        .map_err(|e| anyhow::anyhow!("{}: {e}", paths.config_file.display()))?;
-    let beside = crate::beside::decide(&config.paths, &config.paths.roms, &paths);
+    let here = tessera_session::stored::on_device(&paths);
+    let beside = crate::beside::decide(&here.paths, &here.paths.roms, &paths);
     if beside == crate::beside::Beside::Missing {
         bail!("the folder with the saves, beside the games, can't be reached");
     }
-    paths = crate::beside::paths(&paths, &config.paths, &beside);
+    paths = crate::beside::paths(&paths, &here.paths, &beside);
+    let tessera_session::stored::Loaded { config, ok, .. } = tessera_session::stored::load(&paths, tessera_session::players::FIRST);
+    if !ok {
+        bail!("can't read the settings in {} and {}", paths.config_file.display(), paths.settings.display());
+    }
     if config.paths.roms.is_empty() {
-        bail!("no game folders in {}; add one in Settings › Folders", paths.config_file.display());
+        bail!("no game folders in the settings; add one in Settings › Folders");
     }
     let folders = crate::library::DirFolders::new(config.paths.roms.clone());
     let now = secs(Ok(SystemTime::now()));

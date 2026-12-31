@@ -279,7 +279,7 @@ fn paths(st: &State, ids: &[Option<u32>], k: usize) -> Paths {
 fn config(st: &State, id: Option<u32>) -> Config {
     id.map_or_else(
         || st.config.clone(),
-        |id| players::load_config(&st.shared, id).0,
+        |id| tessera_session::stored::load(&st.shared, id).config,
     )
 }
 

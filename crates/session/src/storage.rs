@@ -37,7 +37,13 @@ pub trait FirmwareSource: Send + Sync + std::fmt::Debug {
 /// platform data folders on desktop, app storage on Android.
 #[derive(Debug, Clone)]
 pub struct Paths {
+    /// The settings that are this device's own.
     pub config_file: PathBuf,
+    /// Those that go with the Tessera folder.
+    pub settings: PathBuf,
+    /// The Tessera folder in use, if it isn't the device's. It's kept while
+    /// it can't be reached, for the folders that are named from it.
+    pub portable: Option<PathBuf>,
     pub saves: PathBuf,
     pub states: PathBuf,
     pub screenshots: PathBuf,
@@ -74,6 +80,8 @@ impl Paths {
     pub fn new(config_dir: &Path, data_dir: &Path) -> Self {
         Self {
             config_file: config_dir.join("config.toml"),
+            settings: data_dir.join("settings.toml"),
+            portable: None,
             saves: data_dir.join("saves"),
             states: data_dir.join("states"),
             screenshots: data_dir.join("screenshots"),
@@ -103,11 +111,22 @@ impl Paths {
         self.recordings = dir.join("recordings");
     }
 
-    /// Keep the game data in `dir`, and the play history and favorites too:
-    /// all that's about the games rather than the device.
+    /// Keep all that isn't about the device in `dir`: the game data, play
+    /// history, settings, players, shaders, skins and DATs.
     pub fn use_portable_folder(&mut self, dir: &Path) {
         self.use_game_data_folder(dir);
         self.played = dir.join("played.tsv");
+        self.settings = dir.join("settings.toml");
+        self.players = dir.join("players.toml");
+        self.shaders = dir.join("shaders");
+        self.skins = dir.join("skins");
+        self.dats = dir.join("dats");
+        self.portable = Some(dir.to_path_buf());
+    }
+
+    /// The Tessera folder: what its settings name folders from.
+    pub fn folder(&self) -> PathBuf {
+        self.portable.clone().or_else(|| self.settings.parent().map(Path::to_path_buf)).unwrap_or_default()
     }
 
     /// The paths of whoever joins a linked game without a profile, in
@@ -137,6 +156,7 @@ impl Paths {
             paths.use_game_data_folder(&game_data);
             paths.config_file = config.join("config.toml");
             paths.played = data.join("played.tsv");
+            paths.settings = self.settings.with_file_name("players").join(id.to_string()).join("settings.toml");
         }
         paths
     }
@@ -178,10 +198,16 @@ pub fn move_game_data(moves: &[(Paths, Paths)]) -> std::io::Result<Moved> {
         (&from.cheats, &to.cheats),
         (&from.recordings, &to.recordings),
     ]).collect();
+    move_dirs(&pairs)
+}
+
+/// Move the files in each first folder to the second, as
+/// [`move_game_data`] does.
+pub fn move_dirs(pairs: &[(&PathBuf, &PathBuf)]) -> std::io::Result<Moved> {
     let mut copied: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut kept = 0;
     let mut result = Ok(());
-    'pairs: for &(src_dir, dst_dir) in &pairs {
+    'pairs: for &(src_dir, dst_dir) in pairs {
         if src_dir == dst_dir {
             continue;
         }
@@ -220,7 +246,7 @@ pub fn move_game_data(moves: &[(Paths, Paths)]) -> std::io::Result<Moved> {
         }
     }
     // Folders the move emptied go too (best effort; the top ones stay).
-    for (src_dir, _) in &pairs {
+    for (src_dir, _) in pairs {
         for dir in dirs_under(src_dir).into_iter().rev() {
             let _ = std::fs::remove_dir(dir);
         }

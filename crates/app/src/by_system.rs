@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use tessera_loader::GameSystem;
+use tessera_session::stored;
 use tessera_session::storage::{self, GameFiles, Slot, key_name};
 
 use crate::library::Entry;
-use crate::{Config, Paths, Played, State, save_config};
+use crate::{Paths, Played, State, save_config};
 
 /// The systems with a game of each name.
 #[derive(Default)]
@@ -258,7 +259,8 @@ pub fn sort_one(st: &mut State, key: &str) {
 fn sort_named(st: &mut State, names: &Names) -> bool {
     let (mut moved, mut news) = (0, false);
     let current = st.players.current;
-    for id in st.players.players.iter().map(|p| p.id) {
+    let ids: Vec<u32> = st.players.players.iter().map(|p| p.id).collect();
+    for id in ids {
         let paths = st.shared.for_player(id);
         moved += sort_files(&paths, names);
         let keys = |name: &str| played_keys(&paths, names, name);
@@ -271,12 +273,14 @@ fn sort_named(st: &mut State, names: &Names) -> bool {
         }
         Played::load(&paths.played).give_systems(keys);
         // Not made for a player who has none.
-        if paths.config_file.exists()
-            && let Ok(mut config) = Config::load_or_create(&paths.config_file)
-            && sort_settings(&mut config.games, names)
-            && let Err(e) = config.save(&paths.config_file)
-        {
-            log::warn!("cannot save {}: {e}", paths.config_file.display());
+        if paths.settings.exists() || paths.config_file.exists() {
+            let mut own = stored::load(&st.shared, id);
+            if own.ok
+                && sort_settings(&mut own.config.games, names)
+                && let Err(e) = stored::save(&own.config, &mut own.saved, &st.shared, id)
+            {
+                log::warn!("cannot save {}: {e}", paths.settings.display());
+            }
         }
     }
     // As many guests as one cable joins.
