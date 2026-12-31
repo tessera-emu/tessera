@@ -1861,7 +1861,7 @@ export component App inherits Window {
         height: typing ? parent.height : page-h;
         property <bool> keys: !system-keyboard;
         property <length> pad-w: S.tall ? self.width - S.left - S.right : (S.small ? 236 : 300) * S.p;
-        property <length> under: S.top + (typing ? 160 * S.p : (S.small ? 56 : 72) * S.p);
+        property <length> under: S.top + (typing ? 160 * S.p : (S.small ? 64 : 72) * S.p);
         property <length> room: self.height - S.hints-h;
         if typing : Pill { x: S.left; y: S.top; icon: "chevron-left"; label: "Back"; clicked => { root.back-clicked(); } }
         if typing : Title { x: S.left; y: S.top + 52 * S.p; width: parent.width - S.left - S.right; height: 32 * S.p; text: text-title; font-size: 24 * S.p; }
@@ -1871,18 +1871,32 @@ export component App inherits Window {
             width: parent.width - S.left - S.right;
             height: 52 * S.p;
             spacing: 14 * S.p;
-            if !typing : Icon { name: "search"; size: 28 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
-            Field {
-                text: search;
-                hint: typing ? "" : S.tall || S.small ? "Search" : "Search your games";
-                // Not on Android with the keys here: its keyboard would cover them.
-                take-keys: can-open-files || system-keyboard;
-                replace: typing;
-                done: !typing && !S.caret && search-result >= 0;
-                edited(t) => { root.search-edited(t); }
-                accepted => { root.search-key-clicked(43); }
+            // One box: the field, and what clears it.
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 16 * S.p;
+                border-width: max(1px, 1.5 * S.p);
+                // The caret, where there are no keys for it to be on.
+                border-color: !typing && !keys && S.caret && nav-row == 0 && search-result < 0 ? Theme.focus : Theme.ring;
+                background: Theme.surface;
+                HorizontalLayout {
+                    padding-left: 16 * S.p;
+                    padding-right: 4 * S.p;
+                    spacing: 12 * S.p;
+                    if !typing : Icon { name: "search"; size: 24 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+                    Field {
+                        text: search;
+                        hint: typing ? "" : S.tall || S.small ? "Search" : "Search your games";
+                        // Not on Android with the keys here: its keyboard would cover them.
+                        take-keys: can-open-files || system-keyboard;
+                        replace: typing;
+                        done: !typing && !S.caret && search-result >= 0;
+                        edited(t) => { root.search-edited(t); }
+                        accepted => { root.search-key-clicked(43); }
+                    }
+                    if !typing && search != "" : Pill { y: (parent.height - self.height) / 2; quiet: true; icon: "close"; clicked => { root.search-key-clicked(42); } }
+                }
             }
-            if !typing && search != "" : Pill { y: (parent.height - self.height) / 2; quiet: true; icon: "close"; clicked => { root.search-key-clicked(42); } }
             if !typing && nav-row == 1 : Icon { name: "chevron-left"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
             if !typing : Pill { y: (parent.height - self.height) / 2; label: search-scope; focused: nav-row == 1; clicked => { root.search-scope-clicked(); } }
             if !typing && nav-row == 1 : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
