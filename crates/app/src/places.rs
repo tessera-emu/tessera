@@ -212,7 +212,7 @@ fn home_counts(st: &State) -> [usize; 3] {
 /// Whether a game goes on where it was left.
 fn left_off(st: &State, entry: &Entry) -> bool {
     let files = GameFiles {
-        stem: entry.files_stem(),
+        key: entry.files_key(),
     };
     st.config.general.auto_resume && files.state(&st.paths, Slot::Auto).exists()
 }
@@ -435,11 +435,11 @@ pub fn library_input(
 
 /// Star or unstar an entry, and say so.
 pub fn toggle_favorite(st: &mut State, entry: usize) {
-    let (stem, title) = (
-        st.entries[entry].files_stem(),
+    let (key, title) = (
+        st.entries[entry].files_key(),
         st.entries[entry].title.clone(),
     );
-    let change = if st.played.toggle_favorite(&stem) {
+    let change = if st.played.toggle_favorite(&key) {
         "added to"
     } else {
         "removed from"
@@ -647,9 +647,7 @@ pub struct Options {
 /// Open the options of the game at `entry`.
 pub fn open_options(st: &mut State, ui: &ComponentInstance, entry: usize) {
     let e = &st.entries[entry];
-    let files = GameFiles {
-        stem: e.files_stem(),
-    };
+    let files = GameFiles { key: e.files_key() };
     let left_off = left_off(st, e);
     let has_settings = e
         .system
@@ -665,7 +663,7 @@ pub fn open_options(st: &mut State, ui: &ComponentInstance, entry: usize) {
     if has_settings {
         choices.push(Choice::Settings);
     }
-    let favorite = st.played.is_favorite(&files.stem);
+    let favorite = st.played.is_favorite(&files.key);
     let rows = choices
         .iter()
         .map(|c| {
@@ -684,7 +682,7 @@ pub fn open_options(st: &mut State, ui: &ComponentInstance, entry: usize) {
     let picture = st
         .pictures
         .get_or_insert_with(|| load_pictures(&st.paths))
-        .get(&files.stem)
+        .get(&files.key)
         .cloned();
     let game = skin::game(
         &e.title,

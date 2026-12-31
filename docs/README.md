@@ -29,6 +29,7 @@ checks the parts of it a script can, and CI runs it.
 | [Sega CD and Mega-CD](guide/sega-cd.md) | The same for the Sega CD: its BIOS files, saves and discs |
 | [32X](guide/32x.md) | The same for the 32X: its settings and boot ROMs |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
+| [Moving to another device](guide/moving.md) | Taking saves, controls and settings along, or sharing them between devices |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
 | [Skins](guide/skins.md) | Installing a skin, writing one, and the skin contract |
 | [Troubleshooting](guide/troubleshooting.md) | What to try, and how to report a problem |
@@ -74,6 +75,7 @@ checks the parts of it a script can, and CI runs it.
 | [Performance](development/performance.md) | The benchmark, and its results over time |
 | [Binary size](development/binary-size.md) | What's in the binary, and what shrinks it |
 | [Releases](development/releases.md) | Channels, icons, packages and the release workflow |
+| [Folders and setup plan](development/folders.md) | One Tessera folder that moves between devices, and the setup page at the first start |
 | [Skins repository plan](development/skins-repo.md) | How people will make and share skins, and how each Tessera finds the ones that work on it |
 
 **[design/](design/): how it looks**

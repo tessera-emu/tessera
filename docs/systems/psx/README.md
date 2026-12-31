@@ -25,7 +25,7 @@ Also here: [plan](plan.md), [test ROMs](test-roms.md), [saves](saves.md),
 - **The DualShock,** with both sticks, rumble, and the on-screen gamepad
   drawn as one (below).
 - **Memory cards:** slot 1's card is the game's save file
-  (`saves/<game>.sav`, 128 KB). It converts to and from RetroArch's
+  (`saves/psx/<game>.sav`, 128 KB). It converts to and from RetroArch's
   Beetle PSX, Beetle PSX HW and PCSX-ReARMed, checked both ways with
   Beetle PSX in RetroArch ([saves](saves.md)).
 - **Save states, resume, rewind and fast-forward.** A state is the whole

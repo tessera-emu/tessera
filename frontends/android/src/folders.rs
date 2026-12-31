@@ -204,6 +204,22 @@ impl GameFolders for SafFolders {
         self.ids().iter().filter_map(|id| folder_path(id)).collect()
     }
 
+    fn picked(&self) -> Vec<(PathBuf, bool)> {
+        let firmware = self.firmware();
+        let of = |i: usize| firmware.get(i).copied().unwrap_or(false);
+        self.ids().iter().enumerate().filter_map(|(i, id)| Some((folder_path(id)?, of(i)))).collect()
+    }
+
+    fn volumes(&self) -> Vec<PathBuf> {
+        let text = self.with_activity("volumes", |env, activity| {
+            let s = env
+                .call_method(activity, jni_str!("volumes"), jni_sig!("()Ljava/lang/String;"), &[])?
+                .l()?;
+            env.cast_local::<JString>(s)?.try_to_string(env)
+        });
+        text.unwrap_or_default().lines().map(PathBuf::from).collect()
+    }
+
     fn storage(&self) -> StorageAccess {
         let access = self.with_activity("storageAccess", |env, activity| {
             env.call_method(activity, jni_str!("storageAccess"), jni_sig!("()I"), &[])?
@@ -335,9 +351,9 @@ impl SafSavePicker {
 }
 
 impl SaveFolderPicker for SafSavePicker {
-    fn ask(&self) {
+    fn ask(&self, retroarch: bool) {
         with_activity(&self.app, "pickSaveFolder", |env, activity| {
-            env.call_method(activity, jni_str!("pickSaveFolder"), jni_sig!("()V"), &[]).map(drop)
+            env.call_method(activity, jni_str!("pickSaveFolder"), jni_sig!("(Z)V"), &[retroarch.into()]).map(drop)
         });
     }
 
@@ -348,6 +364,7 @@ impl SaveFolderPicker for SafSavePicker {
             app: self.app.clone(),
             tree: tree.to_string(),
             name: folder_label(id),
+            path: folder_path(id),
         }))
     }
 }
@@ -358,9 +375,14 @@ struct SafSaveFolder {
     /// The tree's URI.
     tree: String,
     name: String,
+    path: Option<PathBuf>,
 }
 
 impl SaveFolder for SafSaveFolder {
+    fn path(&self) -> Option<PathBuf> {
+        self.path.clone()
+    }
+
     fn name(&self) -> String {
         self.name.clone()
     }

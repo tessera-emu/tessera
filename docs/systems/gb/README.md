@@ -40,7 +40,7 @@ In Settings › Systems › Game Boy, for every game or for one.
 | Option | Key | What it does |
 |---|---|---|
 | Screen palette | `palette` | The four shades' colors in original games. Green by default |
-| Custom palette | `palette_colors` | The Custom palette's four colors, lightest first, set in `config.toml` |
+| Custom palette | `palette_colors` | The Custom palette's four colors, lightest first, set in `settings.toml` |
 | Color correction | `color_correction` | The softer colors of the Color's own screen. On by default |
 | Startup animation | `boot_rom` | Runs the boot ROM first, if it's installed. On by default |
 | Hardware | `model` | Which machine runs the game. Automatic by default: Color games on a Color, the rest on the original. Changing it restarts the game |

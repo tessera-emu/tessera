@@ -5,11 +5,33 @@ your way around, and saving. Tessera comes with no games; use ones you own.
 
 ## Add your games
 
-1. Open Settings (S on a keyboard, Start on a controller).
-2. In Folders, choose **Add a game folder** and pick the folder your games
-   are in.
+The first time it starts, Tessera asks three things. Each can be skipped:
 
-Tessera looks through it and shows what it finds. Games can stay as they
+1. **Where you want your Tessera folder,** which keeps your saves, controls
+   and settings: on this device, or on a card, drive or share to take them
+   to another device. If a card has one already, it's the first choice, and
+   there's usually nothing more to ask.
+
+   ![Setup's first page, with this device, a drive called GAMES and a folder to pick](../images/ui/13-setup-folder.png)
+
+2. **Where your games are.** Pick the folder, or have Tessera make one with a
+   folder for each system. A `ROMs` folder on a card or drive is offered.
+
+   ![Setup's second page, offering the ROMs folder on the drive](../images/ui/14-setup-games.png)
+
+3. **Where your BIOS files are.** Only Sega CD and Famicom Disk System games
+   need them.
+
+Then it says what it found, and **Start** goes to your games.
+
+![Setup's last page, with the Tessera folder, 16 games and BIOS files for one system](../images/ui/15-setup-ready.png)
+
+All of it can be changed later in Settings (S on a keyboard, Start on a
+controller) › Folders: **Add a game folder** adds one, and **Go through
+setup** asks again. [Moving to another device](moving.md) has the rest about
+cards and shared folders.
+
+Tessera looks through your game folders and shows what it finds. Games can stay as they
 are:
 
 | System | Files |

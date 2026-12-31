@@ -41,7 +41,7 @@ pub fn open(st: &mut State, ui: &ComponentInstance) {
     let Some(s) = st.session.as_mut() else { return };
     s.flush_battery();
     let files = GameFiles {
-        stem: s.game().to_string(),
+        key: s.game().to_string(),
     };
     let mut what = Vec::new();
     if let Ok(saved) = std::fs::metadata(files.battery(&st.paths)).and_then(|m| m.modified()) {
@@ -234,7 +234,7 @@ fn copy(st: &mut State, ui: &ComponentInstance) {
             close(st, ui);
         }
         Err(e) => {
-            log::error!("copying {} to player {id}: {e}", files.stem);
+            log::error!("copying {} to player {id}: {e}", files.key);
             toast(st, format!("Couldn't copy it: {e}"));
             show(st, ui);
         }

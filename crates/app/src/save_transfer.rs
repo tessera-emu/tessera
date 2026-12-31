@@ -10,7 +10,7 @@
 //! and Tessera's ([`Core`]); what the Game Boy's do with the clock is in
 //! `tessera_gb::retroarch`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use tessera_core::CoreSave;
 use tessera_loader::{Core, SystemKind};
-use tessera_session::storage::{GameFiles, replace_save, write_atomic};
+use tessera_session::storage::{GameFiles, key_name, replace_save, write_atomic};
 
 use crate::Paths;
 use crate::library::{Entry, GameFolders, listed};
@@ -50,13 +50,19 @@ pub trait SaveFolder: Send {
 
     /// Write a file directly in it, replacing one of that name.
     fn write(&self, name: &str, data: &[u8]) -> io::Result<()>;
+
+    /// Where it is, if that can be told.
+    fn path(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// The system's folder picker, where it answers later rather than at once
 /// (Android's): [`ask`](Self::ask) shows it, and [`picked`](Self::picked)
 /// then gives the folder, once, when there is one.
 pub trait SaveFolderPicker {
-    fn ask(&self);
+    /// Show it; at RetroArch's folder of saves, if that's what it's for.
+    fn ask(&self, retroarch: bool);
 
     fn picked(&self) -> Option<Box<dyn SaveFolder>>;
 }
@@ -181,11 +187,12 @@ pub fn parse(args: &[String]) -> Result<(PathBuf, Options)> {
     Ok((folder.context("which folder?")?, opts))
 }
 
-/// The library's games, each with the name its saves have.
+/// The library's games, each with the name its saves have
+/// ([`GameFiles::key`]).
 struct Library {
     games: Vec<Entry>,
-    stems: Vec<String>,
-    /// Each game's stem is its saves' name: an unread zip's isn't until
+    keys: Vec<String>,
+    /// Each game's key is its saves' name: an unread zip's isn't until
     /// it's been looked into, since saves are named after the file inside.
     known: Vec<bool>,
     all_known: bool,
@@ -195,10 +202,10 @@ impl Library {
     /// The games in `folders` now.
     fn list(folders: &dyn GameFolders, paths: &Paths) -> Library {
         let games = listed(folders, paths);
-        let stems = games.iter().map(Entry::files_stem).collect();
+        let keys = games.iter().map(Entry::files_key).collect();
         let known: Vec<bool> = games.iter().map(|g| !Self::unread_zip(g)).collect();
         let all_known = known.iter().all(|k| *k);
-        Library { games, stems, known, all_known }
+        Library { games, keys, known, all_known }
     }
 
     fn unread_zip(game: &Entry) -> bool {
@@ -206,15 +213,18 @@ impl Library {
     }
 
     /// The name game `i`'s saves have, looking into its zip if need be.
-    fn stem(&mut self, folders: &dyn GameFolders, i: usize) -> String {
+    fn key(&mut self, folders: &dyn GameFolders, i: usize) -> String {
         if !self.known[i] {
             self.known[i] = true;
             let game = &self.games[i];
-            if let Some(file) = folders.read(&game.location).ok().and_then(|data| tessera_loader::unpack(&game.name, data).ok()) {
-                self.stems[i] = GameFiles::new(&file.name).stem;
+            if let Some(file) = folders.read(&game.location).ok().and_then(|data| tessera_loader::unpack(&game.name, data).ok())
+                && let Some(system) = SystemKind::of(&file).map(|kind| kind.game_system(&file))
+            {
+                self.keys[i] = GameFiles::new(system.id, &file.name).key;
+                self.games[i].system = Some(system);
             }
         }
-        self.stems[i].clone()
+        self.keys[i].clone()
     }
 
     /// Look into every zip not read yet: slow (each is read), so only when
@@ -224,25 +234,29 @@ impl Library {
             return false;
         }
         for i in 0..self.games.len() {
-            self.stem(folders, i);
+            self.key(folders, i);
         }
         self.all_known = true;
         true
     }
 
-    /// The game whose saves are called `stem`, if its name is known.
-    fn by_stem(&self, stem: &str) -> Option<usize> {
-        (0..self.games.len()).find(|&i| self.known[i] && self.stems[i] == stem)
+    /// The game whose saves are called `key`, if its name is known.
+    fn by_key(&self, key: &str) -> Option<usize> {
+        (0..self.games.len()).find(|&i| self.known[i] && self.keys[i] == key)
     }
 
     /// The games by the names a save could have: the name Tessera gives its
-    /// saves, the file's own name (a zip's), and the DAT's name.
-    fn by_name(&self) -> HashMap<String, usize> {
-        let mut names = HashMap::new();
+    /// saves, the file's own name (a zip's), and the DAT's name. Several
+    /// systems can have a game of one name.
+    fn by_name(&self) -> HashMap<String, Vec<usize>> {
+        let mut names: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, game) in self.games.iter().enumerate() {
-            let keys = [Some(self.stems[i].clone()), Some(GameFiles::new(&game.name).stem), game.id.as_ref().and_then(|id| id.dat_name.clone())];
+            let keys = [Some(key_name(&self.keys[i]).to_string()), Some(GameFiles::new("", &game.name).key), game.id.as_ref().and_then(|id| id.dat_name.clone())];
             for key in keys.into_iter().flatten() {
-                names.entry(key.to_lowercase()).or_insert(i);
+                let games = names.entry(key.to_lowercase()).or_default();
+                if !games.contains(&i) {
+                    games.push(i);
+                }
             }
         }
         names
@@ -326,12 +340,29 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
         if !names.contains_key(&stem.to_lowercase()) && library.look_inside_all(folders) {
             names = library.by_name();
         }
-        let Some(&i) = names.get(&stem.to_lowercase()) else {
+        let Some(named) = names.get(&stem.to_lowercase()) else {
             report.skipped += 1;
             report.lines.push(format!("skipped {shown}: no game called {stem} in the library"));
             continue;
         };
-        let game_stem = library.stem(folders, i);
+        // Of games of one name, the one the core plays.
+        for &i in named {
+            library.key(folders, i);
+        }
+        let kind = |i: usize| library.games[i].system.map(|s| s.kind);
+        let plays = |i: &usize| folder_core.or(opts.core).is_none_or(|name| kind(*i).is_none_or(|k| k.core(name).is_some()));
+        let mut of_core: Vec<usize> = named.iter().copied().filter(plays).collect();
+        if of_core.is_empty() {
+            of_core.push(named[0]);
+        }
+        if let Some(other) = of_core.iter().find(|&&i| library.keys[i] != library.keys[of_core[0]]) {
+            let system = |i: usize| library.games[i].system_name();
+            report.skipped += 1;
+            report.lines.push(format!("skipped {shown}: {stem} is a {} game and a {} one, and nothing says which it's of", system(of_core[0]), system(*other)));
+            continue;
+        }
+        let i = of_core[0];
+        let key = library.key(folders, i);
         let game = &library.games[i];
         let rtc_file = files.iter().find(|f| f.folder == srm_file.folder && split_name(&f.name) == (stem, "rtc".into()));
         let result = (|| -> Result<(String, bool)> {
@@ -352,7 +383,7 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
                 },
             };
             let (sav, notes) = core.import(rom, &CoreSave { srm, rtc, written: rtc_file.or(Some(srm_file)).map(|f| f.modified).filter(|t| *t > 0) }, now).map_err(anyhow::Error::msg)?;
-            let files = GameFiles { stem: game_stem };
+            let files = GameFiles { key };
             let target = files.battery(paths);
             let mut line = format!("{shown} ({}) → {}", core.name(), target.display());
             if target.exists() {
@@ -395,19 +426,25 @@ pub fn import(folders: &dyn GameFolders, paths: &Paths, from: &dyn SaveFolder, o
 pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opts: &Options, now: u64) -> Result<Report> {
     let core = opts.core.context("which core?")?;
     let mut library = Library::list(folders, paths);
-    let mut savs: Vec<PathBuf> = match std::fs::read_dir(&paths.saves) {
-        Ok(dir) => dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "sav")).collect(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", paths.saves.display())),
-    };
+    if let Err(e) = std::fs::read_dir(&paths.saves)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e).with_context(|| format!("reading {}", paths.saves.display()));
+    }
+    let mut savs: Vec<(&str, PathBuf)> =
+        crate::library::in_systems(&paths.saves).map(|(system, e)| (system, e.path())).filter(|(_, p)| p.extension().is_some_and(|e| e == "sav")).collect();
     savs.sort();
     let mut report = Report::default();
-    for sav_path in savs {
+    // RetroArch has no folder for each system, so two games of one name
+    // that a core plays would be one file.
+    let mut written: HashSet<String> = HashSet::new();
+    for (system, sav_path) in savs {
         let stem = sav_path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let found = library.by_stem(&stem).or_else(|| library.look_inside_all(folders).then(|| library.by_stem(&stem)).flatten());
+        let key = if system.is_empty() { stem.clone() } else { format!("{system}/{stem}") };
+        let found = library.by_key(&key).or_else(|| library.look_inside_all(folders).then(|| library.by_key(&key)).flatten());
         let Some(game) = found.map(|i| &library.games[i]) else {
             report.skipped += 1;
-            report.lines.push(format!("skipped {stem}.sav: its game isn't in the library (it's needed to read the save)"));
+            report.lines.push(format!("skipped {key}.sav: its game isn't in the library (it's needed to read the save)"));
             continue;
         };
         let result = (|| -> Result<Option<String>> {
@@ -416,10 +453,13 @@ pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opt
             let Some(core) = kind.core(core) else {
                 return Ok(None);
             };
+            if !written.insert(stem.to_lowercase()) {
+                bail!("{stem}.srm is already another system's");
+            }
             let sav = std::fs::read(&sav_path)?;
             let (save, notes) = core.export(rom, &sav, now).map_err(anyhow::Error::msg)?;
             let srm = format!("{stem}.srm");
-            let mut line = format!("{stem}.sav → {}", srm);
+            let mut line = format!("{key}.sav → {}", srm);
             if !opts.dry_run {
                 to.write(&srm, &save.srm).with_context(|| format!("writing {srm}"))?;
             }
@@ -442,7 +482,7 @@ pub fn export(folders: &dyn GameFolders, paths: &Paths, to: &dyn SaveFolder, opt
             }
             Err(e) => {
                 report.skipped += 1;
-                report.lines.push(format!("skipped {stem}.sav: {e:#}"));
+                report.lines.push(format!("skipped {key}.sav: {e:#}"));
             }
         }
     }
@@ -465,18 +505,24 @@ pub fn run(command: &str, args: &[String], mut paths: Paths) -> Result<()> {
         return Ok(());
     }
     let (folder, opts) = parse(args).map_err(|e| anyhow::anyhow!("{e}\n\n{USAGE}"))?;
-    let config = tessera_session::config::Config::load_or_create(&paths.config_file)
-        .map_err(|e| anyhow::anyhow!("{}: {e}", paths.config_file.display()))?;
-    let beside = crate::beside::decide(&config.paths, &config.paths.roms, &paths);
-    if beside == crate::beside::Beside::Missing {
-        bail!("the folder with the saves, beside the games, can't be reached");
+    let roots = tessera_session::stored::on_device(&paths).paths.roms;
+    let (shared, at, _) = crate::tessera_folder::open(&paths, &roots);
+    if at == crate::tessera_folder::At::Missing {
+        bail!("the Tessera folder can't be reached");
     }
-    paths = crate::beside::paths(&paths, &config.paths, &beside);
+    paths = shared;
+    let tessera_session::stored::Loaded { config, ok, .. } = tessera_session::stored::load(&paths, tessera_session::players::FIRST);
+    if !ok {
+        bail!("can't read the settings in {} and {}", paths.config_file.display(), paths.settings.display());
+    }
     if config.paths.roms.is_empty() {
-        bail!("no game folders in {}; add one in Settings › Folders", paths.config_file.display());
+        bail!("no game folders in the settings; add one in Settings › Folders");
     }
     let folders = crate::library::DirFolders::new(config.paths.roms.clone());
     let now = secs(Ok(SystemTime::now()));
+    if !opts.dry_run {
+        crate::by_system::sort_files(&paths, &crate::by_system::Names::of(&listed(&folders, &paths)));
+    }
     let folder = DirSaveFolder(folder);
     let report = match command {
         "import-saves" => import(&folders, &paths, &folder, &opts, now)?,
@@ -596,7 +642,7 @@ mod tests {
             sav.extend_from_slice(&v.to_le_bytes());
         }
         sav.extend_from_slice(&NOW.to_le_bytes());
-        let ours = s.paths.saves.join("Pokemon Crystal (USA).sav");
+        let ours = s.paths.saves.join("gb/Pokemon Crystal (USA).sav");
         write_atomic(&ours, &sav).unwrap();
 
         std::fs::create_dir_all(s.retroarch.join("mGBA")).unwrap();
@@ -640,7 +686,7 @@ mod tests {
         };
         // Played here before, and left somewhere in the middle.
         start().shutdown();
-        let left_off = s.paths.states.join("Pokemon Crystal (USA).auto.state");
+        let left_off = s.paths.states.join("gb/Pokemon Crystal (USA).auto.state");
         assert!(left_off.exists());
 
         std::fs::write(s.retroarch.join("mGBA/Pokemon Crystal (USA).srm"), vec![0x33; 0x8000]).unwrap();
@@ -682,7 +728,7 @@ mod tests {
         std::fs::write(fceumm.join("Quest (USA).srm"), vec![9; 0x2000]).unwrap();
         let report = import(&folders, &s.paths, &DirSaveFolder(s.retroarch.clone()), &Options::default(), NOW).unwrap();
         assert_eq!(report.moved, 1, "{report:?}");
-        assert_eq!(std::fs::read(s.paths.saves.join("Quest (USA).sav")).unwrap(), vec![9; 0x2000]);
+        assert_eq!(std::fs::read(s.paths.saves.join("nes/Quest (USA).sav")).unwrap(), vec![9; 0x2000]);
 
         let out = s.retroarch.join("out");
         std::fs::create_dir_all(&out).unwrap();
@@ -696,6 +742,30 @@ mod tests {
         let report = export(&folders, &s.paths, &DirSaveFolder(out.clone()), &opts, NOW).unwrap();
         assert_eq!(report.moved, 0, "{report:?}");
         assert!(!out.join("Quest (USA).srm").exists());
+    }
+
+    #[test]
+    fn two_systems_games_of_one_name_keep_apart() {
+        let s = setup();
+        let mut nes = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        nes.resize(16 + 0x6000, 0);
+        std::fs::write(s.roms.join("Quest (USA).nes"), nes).unwrap();
+        std::fs::write(s.roms.join("Quest (USA).gbc"), clock_game()).unwrap();
+        let folders = DirFolders::new(vec![s.roms.clone()]);
+        // The core's folder says which game it's of.
+        let fceumm = s.retroarch.join("FCEUmm");
+        std::fs::create_dir_all(&fceumm).unwrap();
+        std::fs::write(fceumm.join("Quest (USA).srm"), vec![9; 0x2000]).unwrap();
+        let report = import(&folders, &s.paths, &DirSaveFolder(s.retroarch.clone()), &Options::default(), NOW).unwrap();
+        assert_eq!(report.moved, 1, "{report:?}");
+        assert!(s.paths.saves.join("nes/Quest (USA).sav").exists());
+        // Nothing does.
+        let flat = s.retroarch.join("flat");
+        std::fs::create_dir_all(&flat).unwrap();
+        std::fs::write(flat.join("Quest (USA).srm"), vec![9; 0x2000]).unwrap();
+        let report = import(&folders, &s.paths, &DirSaveFolder(flat), &Options::default(), NOW).unwrap();
+        assert_eq!((report.moved, report.skipped), (0, 1), "{report:?}");
+        assert!(report.lines[0].contains("nothing says which"), "{report:?}");
     }
 
     /// Make `path` an hour older than now.
@@ -727,6 +797,6 @@ mod tests {
         let opts = Options { core: Some("Gearboy"), dry_run: true, ..opts };
         let report = import(&folders, &s.paths, &from, &opts, NOW).unwrap().lines;
         assert!(report[0].contains("(Gearboy)"), "{report:?}");
-        assert!(!s.paths.saves.join("Pokemon Crystal (USA).sav").exists());
+        assert!(!s.paths.saves.join("gb/Pokemon Crystal (USA).sav").exists());
     }
 }

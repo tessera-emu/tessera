@@ -236,7 +236,7 @@ it.
 - [x] The Memory pack setting (2026-12-27): a row on the settings page
   of a game whose cartridge has a slot, while it is played, stepping
   through the library's Satellaview games and "None". It is the game's
-  own (`[games."<game>"] memory_pack`, the file's name) and the pack goes
+  own (`[games."snes/<game>"] memory_pack`, the file's name) and the pack goes
   in the next time the game starts. Seen in the desktop app's log to put
   *Organic Stone - Honpen* in *Sound Novel Tsukuru*'s slot at the start
 - [ ] The row itself looked at and stepped in the app, on a desktop and a

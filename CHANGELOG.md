@@ -49,6 +49,31 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Saves:** saves, states, screenshots, cheats and recordings are in a
+  folder for each system, so games of one name on two systems no longer
+  share a save, a favorite or their settings. Files you have are moved
+  there. An older Tessera won't find them after that.
+- **Settings:** controls, picture, shaders and each game's settings are in a
+  file of their own, `settings.toml`. They're with the saves, and go along to
+  another device, with players, shaders and skins. The
+  window and the sound device stay on each. An older Tessera starts with
+  its usual settings after that; yours are in `config.toml.bak`.
+- **Setup at the first start:** asks where you want your Tessera folder, where
+  your games are and where your BIOS files are. It works with a controller,
+  touch, or a mouse and keyboard, and any page can be skipped. A card with a
+  Tessera folder from another device is offered first, and usually needs
+  nothing more. Settings › Folders › **Go through setup** asks again.
+- **Android:** the game and BIOS folders on a card go with its Tessera folder,
+  so another handheld finds them without picking them again. That handheld
+  needs "All files access".
+- **Tessera folder:** one row in Settings › Folders says where your saves and
+  settings are, and moves them beside your games, to any folder on a computer,
+  or back. It replaces "Keep saves with the games" and the folder for saves;
+  if you used either, your folder stays where it is. Two folders can be
+  combined, keeping the newer of two files and the other as `.bak`.
+- **Tessera folder:** with its card taken out, even during a game, saves go
+  on the device, and move to the folder when it's back. When two devices save
+  the same game in one folder, both saves are kept.
 - **Android:** the files in a BIOS folder are found before the games are read,
   not after, which could take minutes in a large library.
 - **Library:** a game with an `.m3u` playlist shows once, whatever its discs

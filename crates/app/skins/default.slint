@@ -1027,6 +1027,15 @@ component SettingLine inherits Rectangle {
 
 // --- Menus over a game or a screen ---------------------------------------------------
 
+// Setup's question.
+component SetupTitle inherits Text {
+    color: Theme.text;
+    font-family: Theme.display-font;
+    font-weight: 700;
+    font-size: (S.small ? 24 : S.tall ? 28 : 31) * S.p;
+    wrap: word-wrap;
+}
+
 // A row of a menu.
 component MenuLine inherits Rectangle {
     in property <MenuEntry> entry;
@@ -1371,6 +1380,15 @@ export component App inherits Window {
     callback tv-tab-clicked(int);             // a tab of the TV bar tapped: 0 Home, 1 Systems, 2 All games
     in property <int> nav-row;                // TV: where the caret is: 0 the screen, 1 its tabs, 2 the bar
     in property <int> nav-icon;               // TV: in the bar, the icon the caret is on: 1 search, 2 settings, 3 the player, 0 its tab
+    // Setup, at the first start: a question, and rows that answer it.
+    in property <string> setup-title;
+    in property <string> setup-text;
+    in property <int> setup-page;             // which of its four pages
+    in property <bool> setup-back;            // B goes to the page before
+    in property <[SettingRow]> setup-rows;
+    in property <int> setup-item;
+    in property <string> setup-help;          // the selected row's
+    callback setup-clicked(int);
     in property <[Player]> players;           // who plays on this device
     in property <int> player-item;            // the picker (screen 8): the one in focus, or one past the last for Add a player
     in property <int> player-current: -1;     // who's playing, for the bar of Home, Systems and All games; -1 with one player
@@ -2144,6 +2162,87 @@ export component App inherits Window {
         }
     }
 
+    // --- Setup ----------------------------------------------------------------------------
+    if screen == 10 : Rectangle {
+        property <length> col-w: min(self.width - 2 * S.left, 680 * S.p);
+        property <length> col-x: (self.width - col-w) / 2;
+        HorizontalLayout {
+            x: col-x + 16 * S.p;
+            y: S.top;
+            width: col-w - 32 * S.p;
+            height: 40 * S.p;
+            spacing: 12 * S.p;
+            if setup-back : Pill { icon: "chevron-left"; clicked => { root.back-clicked(); } }
+            Logo { size: 34 * S.p; y: (parent.height - self.height) / 2; }
+            Title { horizontal-stretch: 1; text: "TESSERA"; font-size: 24 * S.p; letter-spacing: 1 * S.p; }
+            // Which page of the four.
+            for i in 4 : Rectangle {
+                width: (i == setup-page ? 24 : 8) * S.p;
+                height: 8 * S.p;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4 * S.p;
+                background: i == setup-page ? Theme.text : Theme.raised;
+            }
+        }
+        asks := VerticalLayout {
+            x: col-x + 16 * S.p;
+            y: S.top + (S.small ? 50 : 76) * S.p;
+            width: col-w - 32 * S.p;
+            height: self.preferred-height;
+            spacing: 8 * S.p;
+            // One for each page: a Text keeps its height when a shorter one takes its place.
+            if setup-page == 0 : SetupTitle { text: setup-title; }
+            if setup-page == 1 : SetupTitle { text: setup-title; }
+            if setup-page == 2 : SetupTitle { text: setup-title; }
+            if setup-page == 3 : SetupTitle { text: setup-title; }
+            if setup-text != "" : Text { text: setup-text; color: Theme.muted; font-family: Theme.body-font; font-size: (S.small ? 14 : 16) * S.p; wrap: word-wrap; }
+        }
+        answers := Flickable {
+            y: asks.y + asks.height + (S.small ? 10 : 22) * S.p;
+            height: parent.height - self.y - S.hints-h;
+            content-height: answer-col.preferred-height + 24 * S.p;
+            property <int> page: setup-page;
+            changed page => { self.content-y = 0; }
+            answer-col := VerticalLayout {
+                x: col-x;
+                y: 0;
+                width: col-w;
+                height: self.preferred-height;
+                alignment: start;
+                spacing: 2 * S.p;
+                for row[i] in setup-rows : SettingLine {
+                    setting: row;
+                    selected: i == setup-item;
+                    focused: true;
+                    help: setup-help;
+                    opens: row.value == "";
+                    property <length> tall-as: self.height;
+                    function show-me() {
+                        if i == setup-item && answers.height > 0 {
+                            answers.content-y = -clamp(-answers.content-y, max(0px, self.y + self.height + 12 * S.p - answers.height), max(0px, self.y - 12 * S.p));
+                        }
+                    }
+                    changed selected => { self.show-me(); }
+                    changed tall-as => { self.show-me(); }
+                    select => { root.setup-clicked(i); }
+                }
+            }
+        }
+        Bar {
+            x: parent.width - self.width;
+            y: answers.y;
+            height: answers.height;
+            view: answers.height;
+            content: answers.content-height;
+            at: -answers.content-y;
+            moved(y) => { answers.content-y = -y; }
+        }
+        Hints {
+            if setup-rows.length > 0 : Hint { button: "A"; label: "Choose"; }
+            if setup-back : Hint { button: "B"; label: "Back"; }
+        }
+    }
+
     // Adding or changing a player: their name, color and picture.
     if screen == 9 : Rectangle {
         property <length> edge: S.tall ? S.left : (S.small ? 24 : 48) * S.p;
@@ -2678,7 +2777,7 @@ export component App inherits Window {
         x: parent.width - self.width - 24 * S.p;
         // Under the recording's words and the counter, when they're up.
         y: screen == 1 && (movie != "" || stats != "") ? 60px : 20 * S.p;
-        width: 320 * S.p;
+        width: min(720 * S.p, parent.width - 48 * S.p);
         height: self.preferred-height;
         spacing: 8 * S.p;
         for t in toasts : HorizontalLayout { alignment: end; Notice { toast: t; } }

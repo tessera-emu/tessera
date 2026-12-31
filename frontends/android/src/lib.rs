@@ -55,10 +55,12 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
     // Skins and shaders go where a file manager or `adb push` can put them:
     // /sdcard/Android/data/<package>/files/skins.
     // So do firmware files.
+    paths.bios_listed = true;
     if let Some(external) = app.external_data_path() {
         paths.skins = external.join("skins");
         paths.shaders = external.join("shaders");
         paths.bios = external.join("bios");
+        paths.settings = external.join("settings.toml");
     }
     // `files/autostart` under /sdcard/Android/data/<package>/, which `adb
     // push` can reach: part of a game's title to start at launch.

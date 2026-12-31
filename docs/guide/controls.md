@@ -45,7 +45,7 @@ rewind there need Select. A key or button that's both a game's button and
 one of these is always the game's.
 
 Controllers can be connected and disconnected at any time. In
-[`config.toml`](files.md) a binding can be several buttons held together:
+[`settings.toml`](files.md) a binding can be several buttons held together:
 `"Pad:Back+Pad:North"` is Select and the top button, which don't act on
 their own meanwhile.
 

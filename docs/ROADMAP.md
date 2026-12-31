@@ -412,12 +412,17 @@ it carries over on a card. What belongs to the device (controls, screen,
 shaders, performance) stays on the device; what belongs to the games goes
 in `Tessera/`.
 
+Since 2026-12-30 [the folders and setup plan](development/folders.md) has
+what's left of this and replaces the last paragraph: controls and screen
+settings go with the folder too, files are kept by system, and a setup page
+asks where things are.
+
 - [ ] Firmware known by its checksum as well as its name and size: a good
   file found under any name; a known bad copy (the library's
   `scph5000.bin`) skipped and named in Settings › Folders; duplicates
   across merged collections don't matter
 - [x] Saves, states, screenshots, cheats, recordings and play history in
-  `<root>/Tessera`, beside `ROMs`: a setting, "Keep saves with the games"
+  `<root>/Tessera`, beside `ROMs`: "Move it beside your games"
   (Settings › Folders), used without asking on a device with no saves of
   its own. One folder for all games, not one for each root
 - [ ] Players' names on the card too: `players/2` there is whoever is

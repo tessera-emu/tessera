@@ -90,7 +90,7 @@ impl Browse {
             // Within one system: its played games and favorites, if any.
             let (mut recent, mut favorite) = (false, false);
             for e in entries.iter().filter(|e| in_view(e)) {
-                let stem = e.files_stem();
+                let stem = e.files_key();
                 recent |= played.last_played(&stem).is_some();
                 favorite |= played.is_favorite(&stem);
             }
@@ -133,7 +133,7 @@ impl Browse {
             .collect();
         // Only worked out when needed: a few thousand of them.
         let stems: Vec<String> = if matches!(filter, Filter::Recent | Filter::Favorites) {
-            entries.iter().map(Entry::files_stem).collect()
+            entries.iter().map(Entry::files_key).collect()
         } else {
             Vec::new()
         };
@@ -374,9 +374,9 @@ mod tests {
         b.refresh(&entries, &played);
         assert_eq!(names(&b), [ALL, "Game Boy"], "nothing played or marked yet");
 
-        played.started("Gamma");
-        played.started("Alpha");
-        played.toggle_favorite("Beta");
+        played.started("gb/Gamma");
+        played.started("gb/Alpha");
+        played.toggle_favorite("gb/Beta");
         b.refresh(&entries, &played);
         assert_eq!(names(&b), [ALL, RECENT, "Favorites", "Game Boy"]);
         b.filter = 1;
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(titles(&b, &entries), ["Beta"]);
 
         // The last favorite gone, the filter goes back to everything.
-        played.toggle_favorite("Beta");
+        played.toggle_favorite("gb/Beta");
         b.refresh(&entries, &played);
         assert_eq!((b.filters[b.filter].name(), b.shown.len()), (ALL, 3));
     }

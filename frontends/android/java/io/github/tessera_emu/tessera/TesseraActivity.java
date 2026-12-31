@@ -521,6 +521,22 @@ public class TesseraActivity extends NativeActivity {
         return Environment.isExternalStorageManager() ? 2 : 1;
     }
 
+    /** The internal storage and the cards, as paths, one per line; the cards
+     *  first. */
+    public String volumes() {
+        StringBuilder out = new StringBuilder();
+        java.io.File[] own = getExternalFilesDirs(null);
+        for (int i = own.length - 1; i >= 0; i--) {
+            // /storage/1234-ABCD/Android/data/<package>/files; null for a
+            // card that's on its way out.
+            int at = own[i] == null ? -1 : own[i].getPath().indexOf("/Android/");
+            if (at > 0) {
+                out.append(own[i].getPath(), 0, at).append('\n');
+            }
+        }
+        return out.toString();
+    }
+
     /** Show the system's "All files access" screen for Tessera. */
     public void askStorageAccess() {
         runOnUiThread(() -> {
@@ -548,12 +564,12 @@ public class TesseraActivity extends NativeActivity {
 
     /** Show the system's folder picker for a saves folder, starting at
      *  RetroArch's. The answer is kept for takeSaveFolder. */
-    public void pickSaveFolder() {
+    public void pickSaveFolder(boolean retroarch) {
         runOnUiThread(() -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (retroarch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
                         "com.android.externalstorage.documents", "primary:RetroArch/saves"));
             }

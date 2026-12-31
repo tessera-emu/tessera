@@ -22,6 +22,7 @@ const PAGES = {
 	'docs/guide/getting-started.md': 'getting-started',
 	'docs/guide/controls.md': 'controls',
 	'docs/guide/saves.md': 'saves',
+	'docs/guide/moving.md': 'moving',
 	'docs/guide/files.md': 'files',
 	'docs/guide/skins.md': 'skins',
 	'docs/guide/troubleshooting.md': 'troubleshooting',

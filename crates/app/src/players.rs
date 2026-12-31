@@ -59,40 +59,15 @@ pub fn has_players(ui: &ComponentInstance) -> bool {
     ui.get_property("players").is_ok()
 }
 
-/// The config player `id` uses, and whether it may be saved: their own, with
-/// what everyone shares from the first player's.
-pub fn load_config(shared: &Paths, id: u32) -> (Config, bool) {
-    let load = |path: &Path| match Config::load_or_create(path) {
-        Ok(c) => (c, true),
-        Err(e) => {
-            log::error!(
-                "{}: {e}; using defaults (file left untouched)",
-                path.display()
-            );
-            (Config::default(), false)
-        }
-    };
-    let (main, ok) = load(&shared.config_file);
-    if id == FIRST {
-        return (main, ok);
-    }
-    let (mut own, own_ok) = load(&shared.for_player(id).config_file);
-    own.share_from(&main);
-    (own, own_ok)
-}
-
 /// Keep what `config`, another player's, shares with everyone in the first
-/// player's config too.
+/// player's settings too.
 pub fn save_shared(shared: &Paths, config: &Config) {
-    let Ok(mut main) = Config::load_or_create(&shared.config_file) else {
-        return; // Broken: left alone, as ever.
-    };
-    let before = main.clone();
-    main.share_from(config);
-    if main != before
-        && let Err(e) = main.save(&shared.config_file)
+    let mut main = stored::load(shared, FIRST);
+    main.config.share_from(config);
+    if main.ok
+        && let Err(e) = stored::save(&main.config, &mut main.saved, shared, FIRST)
     {
-        log::warn!("cannot save {}: {e}", shared.config_file.display());
+        log::warn!("cannot save the settings: {e}");
     }
 }
 
@@ -101,6 +76,7 @@ fn save_players(st: &mut State) {
         log::warn!("cannot save {}: {e}", st.shared.players.display());
         toast(st, format!("Couldn't save the players: {e}"));
     }
+    tessera_folder::copy_to_device(&st.shared, &st.device_paths, st.players.current);
 }
 
 /// Count the time the game's being played towards its player: from the
@@ -121,23 +97,30 @@ pub fn count_time(st: &mut State, playing: bool) {
     }
 }
 
+/// Read the current player's settings and play history, from where they are
+/// now.
+pub fn load_player(st: &mut State) {
+    let skin = st.config.general.skin.clone();
+    let id = st.players.current;
+    st.paths = st.shared.for_player(id);
+    Loaded { config: st.config, saved: st.config_saved, ok: st.config_ok } = stored::load(&st.shared, id);
+    st.played = Played::load(&st.paths.played);
+    st.pictures = None;
+    st.touch_laid_out_for = None;
+    rebuild_mapper(st);
+    if st.config.general.skin != skin {
+        st.skin_wanted = skin_named(&st.skins, st.config.general.skin.as_deref());
+    }
+}
+
 /// Put player `id`'s saves, favorites and settings in place of the last
 /// player's. Only while no game runs.
 fn switch_to(st: &mut State, ui: &ComponentInstance, id: u32) {
     if id != st.players.current {
-        let skin = st.config.general.skin.clone();
         st.players.current = id;
-        st.paths = st.shared.for_player(id);
-        (st.config, st.config_ok) = load_config(&st.shared, id);
-        st.played = Played::load(&st.paths.played);
-        st.pictures = None;
+        load_player(st);
         st.browse.query.clear();
         st.tv_item = 0;
-        st.touch_laid_out_for = None;
-        rebuild_mapper(st);
-        if st.config.general.skin != skin {
-            st.skin_wanted = skin_named(&st.skins, st.config.general.skin.as_deref());
-        }
         select_last_played(st, ui);
     }
     save_players(st);
@@ -188,7 +171,7 @@ fn now_millis() -> u64 {
 /// `with_game`, else just when.
 fn player_detail(st: &State, p: &Player, with_game: bool) -> String {
     let played = Played::load(&st.shared.for_player(p.id).played);
-    let Some((stem, last)) = played
+    let Some((key, last)) = played
         .most_recent()
         .and_then(|s| Some((s, played.last_played(s)?)))
     else {
@@ -201,8 +184,8 @@ fn player_detail(st: &State, p: &Player, with_game: bool) -> String {
     let title = st
         .entries
         .iter()
-        .find(|e| e.files_stem() == stem)
-        .map_or(stem, |e| e.title.as_str());
+        .find(|e| e.files_key() == key)
+        .map_or(tessera_session::storage::key_name(key), |e| e.title.as_str());
     let both = format!("Played {title} {when}");
     // A card has room for about this much: then the game matters more.
     if both.chars().count() > 26 {
@@ -235,11 +218,8 @@ struct Facts {
 fn facts(st: &State, id: u32) -> Facts {
     let paths = st.shared.for_player(id);
     let count = |dir: &Path, end: &str| {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(end))
+        library::in_systems(dir)
+            .filter(|(_, e)| e.file_name().to_string_lossy().ends_with(end))
             .count()
     };
     let played = Played::load(&paths.played);
@@ -625,6 +605,8 @@ pub fn remove_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction
         }
         match st.players.remove(id, &st.shared) {
             Ok(()) => {
+                // And the device's copy of their settings.
+                let _ = std::fs::remove_file(st.device_paths.for_player(id).settings);
                 save_players(st);
                 toast(st, format!("Removed {name}"));
                 if let Some(e) = &st.editing {
@@ -773,13 +755,13 @@ mod tests {
     fn players_share_folders_but_not_settings() {
         let dir = tempfile::tempdir().unwrap();
         let shared = Paths::new(dir.path(), dir.path());
-        let (mut main, ok) = load_config(&shared, FIRST);
+        let Loaded { config: mut main, mut saved, ok } = stored::load(&shared, FIRST);
         assert!(ok);
         main.paths.roms.push("/roms".into());
         main.general.auto_resume = false;
-        main.save(&shared.config_file).unwrap();
+        stored::save(&main, &mut saved, &shared, FIRST).unwrap();
 
-        let (mut own, _) = load_config(&shared, 1);
+        let mut own = stored::load(&shared, 1).config;
         assert_eq!(own.paths.roms, main.paths.roms);
         assert!(own.general.auto_resume, "their own");
 
@@ -787,7 +769,7 @@ mod tests {
         own.paths.roms.push("/more".into());
         own.general.library_view = LibraryView::List;
         save_shared(&shared, &own);
-        let (main, _) = load_config(&shared, FIRST);
+        let main = stored::load(&shared, FIRST).config;
         assert_eq!(main.paths.roms.len(), 2);
         assert_eq!(main.general.library_view, LibraryView::Grid);
         assert!(!main.general.auto_resume);

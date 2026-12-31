@@ -87,7 +87,7 @@ fn battery_save_written_and_restored() {
         s.shutdown();
         counter(&s)
     };
-    assert!(dir.path().join("saves/Test Game.sav").exists());
+    assert!(dir.path().join("saves/gb/Test Game.sav").exists());
 
     let s = open(dir.path(), no_resume());
     assert_eq!(counter(&s), value, "battery RAM restored on open");
@@ -101,8 +101,8 @@ fn save_and_load_slot() {
     run_frames(&mut s, &mut audio, 5);
     s.save_slot(3);
     let saved = counter(&s);
-    assert!(dir.path().join("states/Test Game.slot3.state").exists());
-    assert!(dir.path().join("states/Test Game.slot3.png").exists());
+    assert!(dir.path().join("states/gb/Test Game.slot3.state").exists());
+    assert!(dir.path().join("states/gb/Test Game.slot3.png").exists());
 
     run_frames(&mut s, &mut audio, 5);
     assert_ne!(counter(&s), saved);
@@ -135,8 +135,8 @@ fn auto_resume_restores_exact_state() {
 fn a_resume_state_that_cant_be_loaded_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let states = dir.path().join("states");
-    let (left_off, kept) = (states.join("Test Game.auto.state"), states.join("Test Game.auto.state.unreadable"));
-    std::fs::create_dir_all(&states).unwrap();
+    let (left_off, kept) = (states.join("gb/Test Game.auto.state"), states.join("gb/Test Game.auto.state.unreadable"));
+    std::fs::create_dir_all(states.join("gb")).unwrap();
     // Say from a build whose states this one doesn't read.
     std::fs::write(&left_off, b"where they left off").unwrap();
     // One kept before gives way to it.
@@ -291,7 +291,7 @@ fn boot_rom_is_found_in_an_existing_collection() {
 #[test]
 fn cheats_come_from_the_games_file_and_changes_go_back_to_it() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("cheats/Test Game.cht");
+    let file = dir.path().join("cheats/gb/Test Game.cht");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
@@ -327,7 +327,7 @@ fn cheats_come_from_the_games_file_and_changes_go_back_to_it() {
 #[test]
 fn a_file_that_isnt_a_cheat_file_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("cheats/Test Game.cht");
+    let file = dir.path().join("cheats/gb/Test Game.cht");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "<html>").unwrap();
     let mut s = open(dir.path(), no_resume());
@@ -387,7 +387,7 @@ fn a_recording_plays_back_exactly_and_leaves_the_game_alone() {
     // Play on, somewhere else, and save there.
     press(&mut s, 100, 3);
     s.flush_battery();
-    let (here, sav) = (cart_ram(&s), std::fs::read(dir.path().join("saves/Test Game.sav")).unwrap());
+    let (here, sav) = (cart_ram(&s), std::fs::read(dir.path().join("saves/gb/Test Game.sav")).unwrap());
     assert_ne!(here, recorded);
 
     // Other buttons held meanwhile don't count.
@@ -395,7 +395,7 @@ fn a_recording_plays_back_exactly_and_leaves_the_game_alone() {
     s.play(rec.clone()).unwrap();
     press(&mut s, 200, 99);
     assert_eq!(cart_ram(&s), recorded, "the same game again");
-    assert_eq!(std::fs::read(dir.path().join("saves/Test Game.sav")).unwrap(), sav, "its save isn't written");
+    assert_eq!(std::fs::read(dir.path().join("saves/gb/Test Game.sav")).unwrap(), sav, "its save isn't written");
     assert!(!s.take_playback_ended());
     press(&mut s, 5, 99);
     assert!(s.take_playback_ended());
@@ -408,7 +408,7 @@ fn a_recording_plays_back_exactly_and_leaves_the_game_alone() {
     s.play(rec).unwrap();
     press(&mut s, 30, 99);
     s.shutdown();
-    assert_eq!(std::fs::read(dir.path().join("saves/Test Game.sav")).unwrap(), sav);
+    assert_eq!(std::fs::read(dir.path().join("saves/gb/Test Game.sav")).unwrap(), sav);
 }
 
 #[test]
@@ -502,7 +502,7 @@ fn a_linked_pair_carries_on_from_each_players_game_and_hands_them_back() {
     assert_ne!(here.1, robins);
     // A state of the pair is its own.
     both.save_slot(2);
-    assert!(dir.path().join("sam/states/Red + Blue.slot2.state").exists());
+    assert!(dir.path().join("sam/states/gb/Red + Blue.slot2.state").exists());
     run_frames(&mut both, &mut NullAudio::default(), 10);
     both.load_slot(2);
     assert_eq!((ram(&both, 0), ram(&both, 1)), here);
@@ -511,7 +511,7 @@ fn a_linked_pair_carries_on_from_each_players_game_and_hands_them_back() {
     both.shutdown();
     assert_eq!(cart_ram(&alone(dir.path(), "sam", "Red")), here.0);
     assert_eq!(cart_ram(&alone(dir.path(), "robin", "Blue")), here.1);
-    let sav = std::fs::read(dir.path().join("robin/saves/Blue.sav")).unwrap();
+    let sav = std::fs::read(dir.path().join("robin/saves/gb/Blue.sav")).unwrap();
     assert_eq!(sav[..0x100], here.1[..]);
     let mut sam = alone(dir.path(), "sam", "Red");
     press(&mut sam, 9, 1);
@@ -523,14 +523,14 @@ fn a_linked_pair_carries_on_from_each_players_game_and_hands_them_back() {
 fn a_partners_resume_state_that_cant_be_loaded_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let states = dir.path().join("robin/states");
-    std::fs::create_dir_all(&states).unwrap();
-    std::fs::write(states.join("Blue.auto.state"), b"where robin left off").unwrap();
+    std::fs::create_dir_all(states.join("gb")).unwrap();
+    std::fs::write(states.join("gb/Blue.auto.state"), b"where robin left off").unwrap();
 
     let mut both = pair(dir.path(), [None, None]);
     assert!(both.take_notices().iter().any(|n| n.text.starts_with("Blue: Could not resume")));
     both.shutdown();
-    assert_eq!(std::fs::read(states.join("Blue.auto.state.unreadable")).unwrap(), b"where robin left off");
-    assert!(states.join("Blue.auto.state").exists(), "where the pair got to");
+    assert_eq!(std::fs::read(states.join("gb/Blue.auto.state.unreadable")).unwrap(), b"where robin left off");
+    assert!(states.join("gb/Blue.auto.state").exists(), "where the pair got to");
 }
 
 #[test]
@@ -546,6 +546,101 @@ fn a_machine_with_no_cartridge_leaves_nothing_to_resume() {
     let mut both = Session::linked(pair, vec![seat("sam"), seat("robin")]);
     run_frames(&mut both, &mut NullAudio::default(), 3);
     both.shutdown();
-    assert!(GameFiles::new("Race.gba").state(&paths("sam"), Slot::Auto).exists());
-    assert!(!GameFiles::new(none).state(&paths("robin"), Slot::Auto).exists());
+    assert!(GameFiles::new("gba", "Race.gba").state(&paths("sam"), Slot::Auto).exists());
+    assert!(!GameFiles::new("gba", none).state(&paths("robin"), Slot::Auto).exists());
+}
+
+/// Games of one name on three systems: a state and settings each.
+#[test]
+fn games_of_one_name_keep_apart_by_system() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut nes = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    nes.resize(16 + 0x6000, 0);
+    for (name, rom, key) in [("Game.sms", vec![0; 0x8000], "mastersystem/Game"), ("Game.nes", nes, "nes/Game"), ("Game.gba", vec![0; 0x200], "gba/Game")] {
+        let mut s = Session::new(tessera_loader::load(name, rom).unwrap(), Paths::new(dir.path(), dir.path()), Config::default());
+        assert_eq!(s.game(), key);
+        assert!(!s.take_notices().iter().any(|n| n.text.contains("resume")), "{key} found another's state");
+        s.shutdown();
+        assert!(dir.path().join(format!("states/{key}.auto.state")).exists(), "{key}");
+    }
+}
+
+/// Paths with a Tessera folder at `card`, and the device's own in `dir`.
+fn on_card(dir: &std::path::Path, card: &std::path::Path) -> Paths {
+    std::fs::create_dir_all(card).unwrap();
+    let device = Paths::new(dir, dir);
+    let mut paths = device.clone();
+    paths.use_portable_folder(card);
+    paths.away = Some(Box::new(device));
+    paths
+}
+
+fn play(paths: &Paths) -> Session {
+    Session::new(tessera_loader::load("Test Game.gb", rom()).unwrap(), paths.clone(), Config::default())
+}
+
+fn said(s: &mut Session, what: &str) -> bool {
+    s.take_notices().iter().any(|n| n.text.contains(what))
+}
+
+#[test]
+fn a_card_taken_out_during_a_game_leaves_its_saves_on_the_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let card = dir.path().join("card/Tessera");
+    let paths = on_card(&dir.path().join("device"), &card);
+    let mut audio = NullAudio::default();
+    let mut s = play(&paths);
+    run_frames(&mut s, &mut audio, 70);
+    let save = "saves/gb/Test Game.sav";
+    assert!(card.join(save).exists() && !s.left_folder());
+
+    std::fs::rename(dir.path().join("card"), dir.path().join("out")).unwrap();
+    run_frames(&mut s, &mut audio, 70);
+    assert!(s.left_folder() && said(&mut s, "can't be reached"));
+    let device = dir.path().join("device");
+    assert!(device.join(save).exists());
+    assert!(s.save_slot(1));
+    s.screenshot();
+    s.shutdown();
+    for f in ["states/gb/Test Game.slot1.state", "states/gb/Test Game.auto.state", "screenshots/gb/Test Game-001.png"] {
+        assert!(device.join(f).exists(), "{f}");
+    }
+    assert!(!dir.path().join("card").exists(), "no folder is made where the card was");
+}
+
+#[test]
+fn a_folder_that_cant_be_written_in_is_left_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let card = dir.path().join("card");
+    let paths = on_card(&dir.path().join("device"), &card);
+    // In the way of the folder for saves.
+    std::fs::write(card.join("saves"), "").unwrap();
+    let mut s = play(&paths);
+    run_frames(&mut s, &mut NullAudio::default(), 70);
+    assert!(s.left_folder() && dir.path().join("device/saves/gb/Test Game.sav").exists());
+}
+
+#[test]
+fn two_devices_playing_one_game_keep_both_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let card = dir.path().join("share");
+    let mut audio = NullAudio::default();
+    let [mut a, mut b] = ["a", "b"].map(|d| play(&on_card(&dir.path().join(d), &card)));
+    run_frames(&mut a, &mut audio, 130);
+    let save = card.join("saves/gb/Test Game.sav");
+    let theirs = std::fs::read(&save).unwrap();
+    // The other started before that save was there.
+    run_frames(&mut b, &mut audio, 70);
+    assert!(std::fs::read(&save).unwrap() != theirs);
+    assert!(std::fs::read(save.with_extension("sav.bak")).unwrap() == theirs);
+    assert!(said(&mut b, "Another device changed this game's save"));
+
+    // Its own next saves are no one else's.
+    run_frames(&mut b, &mut audio, 130);
+    assert!(!said(&mut b, "Another device") && !save.with_extension("sav.bak2").exists());
+    b.shutdown();
+    let state = card.join("states/gb/Test Game.auto.state");
+    let theirs = std::fs::read(&state).unwrap();
+    a.shutdown();
+    assert!(std::fs::read(state.with_extension("state.bak")).unwrap() == theirs);
 }

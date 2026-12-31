@@ -1,10 +1,9 @@
-//! User configuration, stored as TOML.
+//! User configuration, stored as TOML in two files ([`stored`](crate::stored)).
 //!
 //! Every field has a default, so a partial or empty file is valid and new
 //! options never break old config files. Unknown keys are ignored.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -23,8 +22,8 @@ pub struct Config {
     /// values come from each system's `SystemSettings` schema.
     pub systems: BTreeMap<String, BTreeMap<String, String>>,
     /// One game's own system settings, over its system's:
-    /// `[games."Tetris (World)"] palette = "gray"`, by the ROM file's name
-    /// without its extension (as saves are).
+    /// `[games."gb/Tetris (World)"] palette = "gray"`, by its system and the
+    /// ROM file's name without its extension (as saves are).
     pub games: BTreeMap<String, BTreeMap<String, String>>,
     /// How the player arranged the on-screen gamepad, per system and
     /// orientation: `[touch.gb-landscape] scale = 1.2`, and
@@ -64,6 +63,10 @@ pub struct General {
     /// Ask GitHub at start whether a newer release of the channel is out
     /// (General › Check for updates). Dev builds never ask.
     pub check_updates: bool,
+    /// Setup hasn't been gone through on this device: it's shown at the
+    /// next start.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub setup_pending: bool,
 }
 
 /// General > Theme.
@@ -169,7 +172,7 @@ pub enum LibraryView {
     List,
 }
 
-/// Extra folders, and where game data goes.
+/// Extra folders, and where the Tessera folder is.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PathSettings {
@@ -181,14 +184,18 @@ pub struct PathSettings {
     /// are found up to two folder levels deep: `roms = ["L:/roms"]` lists
     /// `L:/roms/gb/Tetris.gb`. Android uses folders picked in the app.
     pub roms: Vec<std::path::PathBuf>,
-    /// Where saves, states and screenshots go (in `saves`, `states` and
-    /// `screenshots` folders there), if not the data folder.
-    pub game_data: Option<std::path::PathBuf>,
-    /// Keep them, and the play history, in a `Tessera` folder beside the
-    /// `ROMs` folder the games are in, so they go where a card goes. Not
-    /// set: only if another device left some there and this one has none.
+    /// The Tessera folder, with everything that isn't about the device: on
+    /// a card, a drive or a share. Not set: Tessera's own data folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<std::path::PathBuf>,
+    /// Up to 0.4.0 it was a `Tessera` folder beside the games' `ROMs`. False
+    /// now says the data folder was chosen: a Tessera folder found beside
+    /// the games isn't used by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub beside_games: Option<bool>,
+    /// Up to 0.4.0, a folder for saves, states and screenshots.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_data: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -293,7 +300,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true }
+        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true, setup_pending: false }
     }
 }
 
@@ -320,58 +327,23 @@ impl Default for Input {
     }
 }
 
-#[derive(Debug)]
-pub enum ConfigError {
-    Io(std::io::Error),
-    Parse(toml::de::Error),
-}
-
-impl std::fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io(e) => write!(f, "{e}"),
-            Self::Parse(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {}
-
 impl Config {
-    /// Load from `path`. A missing file yields the defaults (and writes them
-    /// out so users have something to edit). A broken file is an error, so
-    /// the caller can report it instead of silently overwriting it.
-    pub fn load_or_create(path: &Path) -> Result<Self, ConfigError> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let mut cfg: Config = toml::from_str(&text).map_err(ConfigError::Parse)?;
-                cfg.fill_missing_bindings();
-                cfg.us_spelling();
-                Ok(cfg)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let cfg = Config::default();
-                if let Err(e) = cfg.save(path) {
-                    log::warn!("could not write default config to {}: {e}", path.display());
-                }
-                Ok(cfg)
-            }
-            Err(e) => Err(ConfigError::Io(e)),
-        }
+    /// Settings from before, as they're kept now.
+    pub(crate) fn update(&mut self) {
+        self.fill_missing_bindings();
+        self.us_spelling();
     }
 
     /// Take what every player shares from `main`, the first player's config:
-    /// the folders, the window, the audio device and the update check.
+    /// the folders, the window, the sound's device and delay, and the update
+    /// check.
     pub fn share_from(&mut self, main: &Config) {
         self.paths = main.paths.clone();
         self.window = main.window.clone();
         self.audio.device = main.audio.device.clone();
+        self.audio.latency_ms = main.audio.latency_ms;
         self.general.check_updates = main.general.check_updates;
-    }
-
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::storage::write_atomic(path, text.as_bytes())
+        self.general.setup_pending = main.general.setup_pending;
     }
 
     /// Settings saved before Tessera moved to US spelling: the Game Boy's
@@ -410,7 +382,7 @@ impl Config {
     }
 
     /// The file to put in the slot of a game's cartridge, by its name in
-    /// the library: `[games."RPG Tsukuru 2 (Japan)"] memory_pack = "..."`.
+    /// the library: `[games."snes/RPG Tsukuru 2 (Japan)"] memory_pack = "..."`.
     pub fn slot_file(&self, game: &str) -> Option<&str> {
         self.games.get(game)?.get(SLOT).map(String::as_str).filter(|name| !name.is_empty())
     }
@@ -594,35 +566,21 @@ mod tests {
 
     #[test]
     fn partial_bindings_keep_other_defaults() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[input.bindings]\nstart = [\"Key:Space\"]\n").unwrap();
-        let cfg = Config::load_or_create(&path).unwrap();
+        let mut cfg: Config = toml::from_str("[input.bindings]\nstart = [\"Key:Space\"]\n").unwrap();
+        cfg.update();
         assert_eq!(cfg.bindings_for(Action::Start), ["Key:Space"]);
         assert!(!cfg.bindings_for(Action::Up).is_empty(), "missing actions get defaults");
     }
 
     #[test]
     fn old_keyboard_only_hotkeys_get_controller_defaults() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
         let text = "[input.bindings]
 save_state = [\"Key:F5\"]
 load_state = [\"Key:F9\"]
 ";
-        std::fs::write(&path, text).unwrap();
-        let cfg = Config::load_or_create(&path).unwrap();
+        let mut cfg: Config = toml::from_str(text).unwrap();
+        cfg.update();
         assert_eq!(cfg.bindings_for(Action::SaveState), ["Key:F5", "Pad:Back+Pad:RightShoulder"]);
         assert_eq!(cfg.bindings_for(Action::LoadState), ["Key:F9"], "changed by the user: kept");
-    }
-
-    #[test]
-    fn missing_file_is_created_and_broken_file_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sub/config.toml");
-        Config::load_or_create(&path).unwrap();
-        assert!(path.exists());
-        std::fs::write(&path, "this is = = not toml").unwrap();
-        assert!(matches!(Config::load_or_create(&path), Err(ConfigError::Parse(_))));
     }
 }
