@@ -499,12 +499,12 @@ pub fn run(command: &str, args: &[String], mut paths: Paths) -> Result<()> {
         return Ok(());
     }
     let (folder, opts) = parse(args).map_err(|e| anyhow::anyhow!("{e}\n\n{USAGE}"))?;
-    let here = tessera_session::stored::on_device(&paths);
-    let beside = crate::beside::decide(&here.paths, &here.paths.roms, &paths);
-    if beside == crate::beside::Beside::Missing {
-        bail!("the folder with the saves, beside the games, can't be reached");
+    let roots = tessera_session::stored::on_device(&paths).paths.roms;
+    let (shared, at) = crate::tessera_folder::open(&paths, &roots);
+    if at == crate::tessera_folder::At::Missing {
+        bail!("the Tessera folder can't be reached");
     }
-    paths = crate::beside::paths(&paths, &here.paths, &beside);
+    paths = shared;
     let tessera_session::stored::Loaded { config, ok, .. } = tessera_session::stored::load(&paths, tessera_session::players::FIRST);
     if !ok {
         bail!("can't read the settings in {} and {}", paths.config_file.display(), paths.settings.display());

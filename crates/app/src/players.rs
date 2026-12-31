@@ -76,7 +76,7 @@ fn save_players(st: &mut State) {
         log::warn!("cannot save {}: {e}", st.shared.players.display());
         toast(st, format!("Couldn't save the players: {e}"));
     }
-    beside::copy_to_device(&st.shared, &st.device_paths, st.players.current);
+    tessera_folder::copy_to_device(&st.shared, &st.device_paths, st.players.current);
 }
 
 /// Count the time the game's being played towards its player: from the

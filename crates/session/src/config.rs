@@ -168,7 +168,7 @@ pub enum LibraryView {
     List,
 }
 
-/// Extra folders, and where game data goes.
+/// Extra folders, and where the Tessera folder is.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PathSettings {
@@ -180,18 +180,18 @@ pub struct PathSettings {
     /// are found up to two folder levels deep: `roms = ["L:/roms"]` lists
     /// `L:/roms/gb/Tetris.gb`. Android uses folders picked in the app.
     pub roms: Vec<std::path::PathBuf>,
-    /// Where saves, states and screenshots go (in `saves`, `states` and
-    /// `screenshots` folders there), if not the data folder.
-    pub game_data: Option<std::path::PathBuf>,
-    /// Keep them, and the play history, in a `Tessera` folder beside the
-    /// `ROMs` folder the games are in, so they go where a card goes. Not
-    /// set: only if another device left some there and this one has none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub beside_games: Option<bool>,
-    /// That `Tessera` folder, where it was last: the game folders are
-    /// written in it, so they can't say where it is.
+    /// The Tessera folder, with everything that isn't about the device: on
+    /// a card, a drive or a share. Not set: Tessera's own data folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<std::path::PathBuf>,
+    /// Up to 0.4.0 it was a `Tessera` folder beside the games' `ROMs`. False
+    /// now says the data folder was chosen: a Tessera folder found beside
+    /// the games isn't used by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside_games: Option<bool>,
+    /// Up to 0.4.0, a folder for saves, states and screenshots.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_data: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

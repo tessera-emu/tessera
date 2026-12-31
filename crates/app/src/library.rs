@@ -1427,7 +1427,7 @@ pub fn system_folders() -> impl Iterator<Item = &'static str> {
 /// searched.
 pub fn skipped_folder(folder: &str) -> bool {
     let key = folder_key(folder);
-    // Its own saves (`beside`): writing one isn't a change to the games.
+    // Its own saves (`tessera_folder`): writing one isn't a change to the games.
     key == "tessera" || (GameSystem::by_folder(&key).is_none() && OTHER_SYSTEMS.binary_search(&key.as_str()).is_ok())
 }
 

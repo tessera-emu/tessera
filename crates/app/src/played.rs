@@ -54,21 +54,24 @@ impl Played {
         }
     }
 
-    /// Add what's kept at `from` to what's kept at `to`, and remove it
-    /// there: the history follows the saves to another folder.
-    pub fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    /// Add what's kept at `from` to what's kept at `to`: the history
+    /// follows the saves to another folder.
+    pub fn add_file(from: &Path, to: &Path) -> std::io::Result<()> {
         if from == to || !from.exists() {
             return Ok(());
         }
         let mut both = Self::load(to);
         for (stem, r) in Self::load(from).games {
             let record = both.games.entry(stem).or_default();
+            // The same in both: one is a copy of the other.
+            if *record == r {
+                continue;
+            }
             record.last = record.last.max(r.last);
             record.favorite |= r.favorite;
             record.time += r.time;
         }
-        both.write(to)?;
-        std::fs::remove_file(from)
+        both.write(to)
     }
 
     /// Give the games kept by name alone, as they were before each system
@@ -198,13 +201,12 @@ mod tests {
         std::fs::create_dir_all(dir.join("card")).unwrap();
         std::fs::write(&from, format!("{VERSION}\nTetris\t5\t1\t60\nKirby\t7\t0\t10\n")).unwrap();
         std::fs::write(&to, format!("{VERSION}\nTetris\t9\t0\t30\nZelda\t8\t1\t20\n")).unwrap();
-        Played::move_file(&from, &to).unwrap();
-        // Nothing left to move, and never onto itself.
-        Played::move_file(&from, &to).unwrap();
-        Played::move_file(&to, &to).unwrap();
+        Played::add_file(&from, &to).unwrap();
+        // Never onto itself.
+        Played::add_file(&to, &to).unwrap();
         let p = Played::load(&to);
         assert_eq!((p.last_played("Tetris"), p.last_played("Kirby"), p.total_time()), (Some(9), Some(7), 120));
-        assert!(p.is_favorite("Tetris") && p.is_favorite("Zelda") && !from.exists());
+        assert!(p.is_favorite("Tetris") && p.is_favorite("Zelda"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

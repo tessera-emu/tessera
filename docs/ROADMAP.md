@@ -422,7 +422,7 @@ asks where things are.
   `scph5000.bin`) skipped and named in Settings › Folders; duplicates
   across merged collections don't matter
 - [x] Saves, states, screenshots, cheats, recordings and play history in
-  `<root>/Tessera`, beside `ROMs`: a setting, "Keep saves with the games"
+  `<root>/Tessera`, beside `ROMs`: "Move it beside your games"
   (Settings › Folders), used without asking on a device with no saves of
   its own. One folder for all games, not one for each root
 - [ ] Players' names on the card too: `players/2` there is whoever is

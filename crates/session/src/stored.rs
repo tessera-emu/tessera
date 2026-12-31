@@ -65,8 +65,8 @@ fn load_first(paths: &Paths) -> Loaded {
         }
     }
     if let Some(dir) = &paths.portable {
-        config.paths.beside_games = Some(true);
         config.paths.folder = Some(dir.clone());
+        (config.paths.beside_games, config.paths.game_data) = (None, None);
     }
 
     let Ok(now) = parts(&config, paths, FIRST) else { return Loaded { config, ..Default::default() } };
@@ -277,7 +277,6 @@ mod tests {
         assert_eq!(again.paths.roms.len(), 3);
         again.paths.roms.sort();
         l.config.paths.roms.sort();
-        l.config.paths.beside_games = Some(true);
         l.config.paths.folder = Some(a.folder());
         assert_eq!(again, l.config);
 

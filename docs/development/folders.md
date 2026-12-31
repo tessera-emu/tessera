@@ -205,7 +205,7 @@ shaders, games and BIOS files, and two copies of Tessera changing different
 settings both keep theirs.
 
 **Built 2026-12-30** (`crates/session/src/stored.rs`). The folder is the one
-"Keep saves with the games" makes; without it both files are on the device.
+"Keep saves with the games" made; without it both files are on the device.
 Players, shaders, skins and DATs go along too. The device keeps a copy of the
 settings, so that a card taken out doesn't mean default controls. What's
 changed on that copy isn't brought back yet: that's step 5.
@@ -228,6 +228,21 @@ keeps their folder.
 **Done when:** a move works both ways between a device, a card and a share, a
 copy stopped halfway loses nothing, and combining keeps the newer file and a
 backup.
+
+**Built 2026-12-30** (`crates/app/src/tessera_folder.rs`). The large part is
+copied on a thread of its own while the app stays usable, except that no game
+starts. Copies are checked byte for byte. Players in two combined folders are
+matched by name, as the same number can be two people.
+
+Moves between a device, a card and a share in turn, a copy killed halfway, one
+that fails, combining, and both old settings are tests, on folders of one disk.
+Tried with the Mac app on test folders: to a card and back, to a picked folder,
+combining, and the card out. Not tried yet: Android, a real card, and a real
+network share.
+
+On Android there's no picker that gives a path, so the folder goes beside the
+games or on the device. Games moved along with it have to be shown to Tessera
+again there.
 
 ### 4. Setup
 
