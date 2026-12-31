@@ -212,8 +212,13 @@ changed on that copy isn't brought back yet: that's step 5.
 
 Tried with the Mac app: a config from before, the folder copied for a second
 device, and the card out and back. Two copies changing different settings,
-and turning it off again, are tests. Not tried yet: on a handheld, and with
-two real devices.
+and turning it off again, are tests. On the Retroid the settings and all 46
+shader files went to the card and every save stayed as it was; the first start
+took 5 seconds longer, once. Not tried yet: two real devices.
+
+On Android the games are picked in the system's folder picker, which gives no
+path to write in `settings.toml`. Another handheld still has to be shown its
+games, and then finds the rest: that's for setup, step 4.
 
 ### 3. One Tessera folder setting
 
