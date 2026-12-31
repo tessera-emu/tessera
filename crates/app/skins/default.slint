@@ -1749,6 +1749,9 @@ export component App inherits Window {
             width: parent.width - self.x - parent.ends - S.right;
             height: parent.bar-h;
             property <int> which: system-filter;
+            // Opened with a system chosen, nothing changes once it's laid out.
+            property <bool> laid-out;
+            Timer { interval: 1ms; running: !chips.laid-out; triggered => { chips.laid-out = true; } }
             content-width: max(self.width, chip-row.preferred-width);
             chip-row := HorizontalLayout {
                 x: 0;
@@ -1776,6 +1779,8 @@ export component App inherits Window {
                     // some of its room.
                     property <length> ends-at: self.width + chips.width;
                     changed ends-at => { self.show-me(); }
+                    property <bool> laid-out: chips.laid-out;
+                    changed laid-out => { self.show-me(); }
                     chip-text := Text { text: system; color: chosen ? Theme.text : Theme.muted; font-family: Theme.body-font; font-size: 16 * S.p; font-weight: chosen ? 600 : 500; }
                     Ring { on: nav-row == 1 && nav-icon == 0 && chosen; radius: 22 * S.p; inside: true; }
                     chip-touch := TouchArea { clicked => { root.system-clicked(i); } }
