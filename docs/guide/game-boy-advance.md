@@ -59,7 +59,7 @@ against it cycle for cycle. Two games in the library checked want the real
 one ([which](../systems/gba/compatibility.md#known-issues)).
 
 With the BIOS, a game starts with the handheld's startup animation. Put it in
-the [`bios` folder](files.md) as `gba_bios.bin`. Settings › Folders says
+the [`bios` folder](files.md) as `gba_bios.bin`. Settings › BIOS files says
 whether it was found, and switching off **Startup animation** in Settings ›
 Systems › Game Boy Advance goes straight to the game.
 

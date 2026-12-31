@@ -47,7 +47,7 @@ has its own BIOS. Put the ones for your games in the
 | Europe | `bios_CD_E.bin` |
 | Japan | `bios_CD_J.bin` |
 
-Settings › Folders says which are found. Pressing A on one that is starts
+Settings › BIOS files says which are found. Pressing A on one that is starts
 the console with no disc.
 
 ## Saves

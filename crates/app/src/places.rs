@@ -65,7 +65,7 @@ pub fn go(st: &mut State, ui: &ComponentInstance, place: u8) {
         };
         if place == SETTINGS {
             st.settings_sub.clear();
-            st.settings_item = 0;
+            st.settings_item = first_row(st);
             show_settings(st, ui);
         }
         set_nav_row(st, ui, row);
@@ -284,8 +284,6 @@ pub fn home_input(
         _ => None,
     };
     let play = |st: &mut State, i: usize| {
-        show_in_library(st, ui, i);
-        st.screen = Screen::TvHome;
         let entry = st.entries[i].clone();
         start_game(st, ui, link::Game::entry(&entry));
     };
@@ -395,6 +393,8 @@ pub fn library_input(
         let last_row = shown == 0 || st.selected / columns == (shown - 1) / columns;
         match a {
             NavAction::Up if st.selected < columns => set_nav_row(st, ui, ROW_TABS),
+            // B goes to the top first, then Home.
+            NavAction::Back if st.selected >= columns => st.selected = 0,
             NavAction::Left if !upright && st.selected.is_multiple_of(columns) => to_places(st, ui),
             NavAction::Down if upright && last_row => to_places(st, ui),
             // Along a row, not round its ends.
@@ -487,8 +487,8 @@ pub fn key_move(key: usize, a: NavAction) -> Option<usize> {
 }
 
 /// What a direction does in Search: over the keys (at the left, or under the
-/// results on an upright screen), the results in their grid, and out to the
-/// places. As [`on_places`]; `None` when `a` is Search's own.
+/// results on an upright screen), the results in their grid, the button with
+/// the systems over them, and out to the places. As [`on_places`]; `None` when `a` is Search's own.
 pub fn search_input(
     st: &mut State,
     ui: &ComponentInstance,
@@ -497,6 +497,17 @@ pub fn search_input(
 ) -> Option<bool> {
     if let Some(took) = on_places(st, ui, a) {
         return Some(took);
+    }
+    // The caret is on the button with the systems, over the rest.
+    if st.nav_row == ROW_TABS {
+        match a {
+            NavAction::Left => step_scope(st, ui, -1),
+            NavAction::Right | NavAction::Accept => step_scope(st, ui, 1),
+            NavAction::Down | NavAction::Back => set_nav_row(st, ui, ROW_CONTENT),
+            NavAction::Up => {}
+            _ => return None,
+        }
+        return Some(false);
     }
     if !matches!(
         a,
@@ -516,9 +527,8 @@ pub fn search_input(
                 NavAction::Left if keys => st.search_result = None,
                 NavAction::Left => to_places(st, ui),
                 NavAction::Right if (i + 1).is_multiple_of(cols) => {}
-                NavAction::Up if to == i && !(upright && keys) => {
-                    st.search_result = if keys { Some(i) } else { None }
-                }
+                NavAction::Up if to == i && keys => set_nav_row(st, ui, ROW_TABS),
+                NavAction::Up if to == i => st.search_result = None,
                 NavAction::Down if to == i && upright && keys => st.search_result = None,
                 NavAction::Down if to == i && upright => to_places(st, ui),
                 _ => st.search_result = Some(to),
@@ -529,7 +539,8 @@ pub fn search_input(
             None if a == NavAction::Left && !upright => to_places(st, ui),
             None if a == NavAction::Down && upright => to_places(st, ui),
             None if a == NavAction::Right && !upright => st.search_result = first,
-            None if a == NavAction::Up && upright => st.search_result = first,
+            None if a == NavAction::Up && upright && results > 0 => st.search_result = first,
+            None if a == NavAction::Up => set_nav_row(st, ui, ROW_TABS),
             None => {}
         },
         // The caret is in the field.
@@ -537,6 +548,8 @@ pub fn search_input(
             NavAction::Down if results > 0 => st.search_result = first,
             NavAction::Down if upright => to_places(st, ui),
             NavAction::Left if !upright && st.browse.query.is_empty() => to_places(st, ui),
+            NavAction::Up => set_nav_row(st, ui, ROW_TABS),
+            NavAction::Right if st.browse.query.is_empty() => set_nav_row(st, ui, ROW_TABS),
             _ => {}
         },
     }
@@ -559,19 +572,6 @@ pub fn leave_search(st: &mut State, ui: &ComponentInstance) {
     if let Some((filter, kind)) = st.search_filter.take() {
         st.browse.pick(filter);
         st.browse.kind = kind;
-    }
-}
-
-/// Show the game at `entry` in the Library, among every game if what it
-/// showed leaves it out: where to come back to after playing it.
-pub fn show_in_library(st: &mut State, ui: &ComponentInstance, entry: usize) {
-    let location = st.entries[entry].location.clone();
-    leave_search(st, ui);
-    st.screen = Screen::Library;
-    refresh_library(st, ui, Some(location.clone()));
-    if selected_location(st).as_deref() != Some(&location) {
-        st.browse.pick(Filter::All);
-        refresh_library(st, ui, Some(location));
     }
 }
 
@@ -619,7 +619,7 @@ pub fn settings_input(
         _ => return None,
     };
     st.settings_page = page;
-    st.settings_item = 0;
+    st.settings_item = first_row(st);
     show_settings(st, ui);
     Some(false)
 }
@@ -768,7 +768,13 @@ pub fn options_input(
             _ => refresh_library(st, ui, Some(location)),
         };
     }
-    show_in_library(st, ui, entry);
+    // Back to this game after it, if it wasn't the one the caret was on.
+    let at = st.browse.shown.iter().position(|&e| e == entry);
+    match st.screen {
+        Screen::Library => st.selected = at.unwrap_or(st.selected),
+        Screen::Search => st.search_result = at,
+        _ => {}
+    }
     let game = link::Game::entry(&st.entries[entry]);
     start_game(st, ui, game);
     st.nav.swallow(frame.codes.iter().map(String::as_str), now);

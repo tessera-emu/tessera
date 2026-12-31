@@ -595,8 +595,7 @@ pub fn unplug(st: &mut State, ui: &ComponentInstance) {
         s.take_notices();
         toast(st, said);
     } else {
-        quit_to_library(st);
-        refresh_library(st, ui, None);
+        quit_game(st, ui);
     }
 }
 

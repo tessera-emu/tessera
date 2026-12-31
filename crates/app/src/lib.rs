@@ -192,6 +192,15 @@ enum Screen {
     Setup = 10,
 }
 
+/// Where a game was started from.
+#[derive(Clone, Debug, PartialEq)]
+enum CameFrom {
+    Screen(Screen),
+    /// A settings page, for firmware that starts alone: the page, those
+    /// opened from it, the row and where the settings were opened from.
+    Settings(usize, Vec<(SettingsPage, usize)>, usize, Screen),
+}
+
 /// The pause menu's items. Settings come with milestone 3.4.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuItem {
@@ -244,7 +253,7 @@ impl MenuItem {
             MenuItem::Borderless => "Borderless",
             MenuItem::Reset => "Reset",
             MenuItem::More => "More",
-            MenuItem::Quit => "Quit to library",
+            MenuItem::Quit => "Quit game",
         }
     }
 
@@ -740,6 +749,8 @@ struct State {
     search_filter: Option<(Filter, Option<labels::Kind>)>,
     /// Settings opened on the game's own page: B goes back to the game.
     settings_direct: bool,
+    /// The screen the game was started from, to go back to after it.
+    came_from: CameFrom,
     /// A key or button was pressed since the app started.
     keys_used: bool,
     /// The pause menu shows what's under More.
@@ -1057,6 +1068,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         home_row: 0,
         home_item: 0,
         search_filter: None,
+        came_from: CameFrom::Screen(Screen::TvHome),
         settings_direct: false,
         keys_used: false,
         menu_more: false,
@@ -2262,21 +2274,22 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         Screen::Settings => {
             // A folder the platform's picker added shows at once, and so
             // does the firmware found in it.
-            if current_page(st) == SettingsPage::Folders {
+            if on_folder_page(st) {
                 poll_library(st, ui, now);
             }
             settings_input(st, ui, &actions, &frame, now)
         }
     }
 
-    // A result tapped on the search screen: the results, then the game.
+    // A result picked on the search screen, which it comes back to; without
+    // places, the results in the library, then the game.
     if st.places
         && st.screen == Screen::Search
         && let Some(i) = open.take()
-        && let Some(&e) = st.browse.shown.get(i)
     {
-        places::show_in_library(st, ui, e);
-        open = Some(st.selected);
+        st.search_result = Some(i);
+        open_game(st, ui, i);
+        st.nav.swallow(codes(), now);
     }
     if open.is_some() && st.screen == Screen::Search {
         st.browse.searching = false;
@@ -2957,7 +2970,7 @@ fn toast_icon(text: &str) -> &'static str {
 
 /// Follow the library's scan, and look for changed folders now and then.
 fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
-    let on_folders = st.screen == Screen::Settings && current_page(st) == SettingsPage::Folders;
+    let on_folders = st.screen == Screen::Settings && on_folder_page(st);
     if let Some(scan) = &st.scan {
         let (entries, done) = scan.poll();
         let new = entries.as_ref().filter(|_| done).map_or(0, |e| scan.new_games(e));
@@ -3451,13 +3464,37 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
     skin::set_if_changed(ui, "searching", Value::Bool(true));
 }
 
+/// Search the next or previous of All systems and each system the library
+/// holds.
+fn step_scope(st: &mut State, ui: &ComponentInstance, step: isize) {
+    let mut scopes: Vec<Option<&'static GameSystem>> = vec![None];
+    scopes.extend(
+        SYSTEMS
+            .into_iter()
+            .map(Some)
+            .filter(|s| st.entries.iter().any(|e| e.system == *s)),
+    );
+    let at = scopes
+        .iter()
+        .position(|s| *s == st.browse.system)
+        .unwrap_or(0) as isize;
+    let next = (at + step).rem_euclid(scopes.len() as isize) as usize;
+    st.browse.system = scopes[next];
+    st.browse.filter = 0;
+    st.selected = 0;
+    skin::set(
+        ui,
+        "library-system",
+        Value::String(st.browse.system.map_or("", |s| s.name).into()),
+    );
+}
+
 /// The search screen's input: the arrows move over the on-screen keyboard,
 /// A types the key, X deletes, Y adds a space, Start (or Done) goes to the
 /// results, B goes back. A keyboard types straight into the field: Enter
 /// goes to the results, and Backspace deletes rather than going back.
 fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], frame: &InputFrame) {
-    // The scope: the button, or LB / RB, steps through All systems and each
-    // system the library holds.
+    // The scope: the button, or LB / RB.
     let step =
         if std::mem::take(&mut st.search_scope_clicked) || actions.contains(&NavAction::NextPage) {
             1
@@ -3467,31 +3504,16 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             0
         };
     if step != 0 {
-        let mut scopes: Vec<Option<&'static GameSystem>> = vec![None];
-        scopes.extend(
-            SYSTEMS
-                .into_iter()
-                .map(Some)
-                .filter(|s| st.entries.iter().any(|e| e.system == *s)),
-        );
-        let at = scopes
-            .iter()
-            .position(|s| *s == st.browse.system)
-            .unwrap_or(0) as isize;
-        let next = (at + step).rem_euclid(scopes.len() as isize) as usize;
-        st.browse.system = scopes[next];
-        st.browse.filter = 0;
-        st.selected = 0;
-        skin::set(
-            ui,
-            "library-system",
-            Value::String(st.browse.system.map_or("", |s| s.name).into()),
-        );
+        step_scope(st, ui, step);
         show_search(st, ui);
     }
     let held = st.held.clone();
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !held.contains(code);
     let mut typed: Option<usize> = st.search_key_clicked.take();
+    // Enter on the scope button comes from the field as well.
+    if st.nav_row == ROW_TABS && st.keyboard_last && typed == Some(KEY_DONE) {
+        typed = None;
+    }
     // A tapped key brings the focus back to the keys.
     if typed.is_some() {
         st.search_result = None;
@@ -3633,6 +3655,9 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             }
         }
         edited = true;
+    }
+    if edited && st.nav_row == ROW_TABS {
+        set_nav_row(st, ui, ROW_CONTENT);
     }
     if edited || moved {
         show_search(st, ui);
@@ -4838,11 +4863,7 @@ fn paused_input(st: &mut State, ui: &ComponentInstance, actions: &mut Vec<NavAct
         }
     }
     if quit {
-        quit_to_library(st);
-        // It may have left a new picture.
-        st.pictures = None;
-        let keep = selected_location(st);
-        refresh_library(st, ui, keep);
+        quit_game(st, ui);
     } else if resume {
         resume_game(st, ui);
     }
@@ -5050,8 +5071,10 @@ enum SettingsPage {
     ButtonNames,
     /// Every system, each opening its own page.
     Systems,
-    /// Game, BIOS and game data folders.
+    /// The Tessera folder, the game folders and RetroArch's saves.
     Folders,
+    /// The BIOS folders, and which files were found in them.
+    Bios,
     /// Presets from libretro/slang-shaders to download.
     GetShaders,
     /// The version, license and where the source is.
@@ -5074,6 +5097,8 @@ fn settings_pages() -> Vec<SettingsPage> {
         .collect();
     pages.extend([
         SettingsPage::Systems,
+        SettingsPage::Folders,
+        SettingsPage::Bios,
         SettingsPage::Players,
         SettingsPage::Hotkeys,
         SettingsPage::ButtonNames,
@@ -5083,9 +5108,8 @@ fn settings_pages() -> Vec<SettingsPage> {
 }
 
 /// What opening row `i` of the current page leads to, if it opens a page:
-/// a system from Systems (its options, or its controls if it has none),
-/// Folders at the end of General, Get shaders at the end of a system's
-/// options.
+/// a system from Systems (its options, or its controls if it has none), Get
+/// shaders at the end of a system's options.
 fn settings_sub_page(st: &State, i: usize) -> Option<SettingsPage> {
     match current_page(st) {
         SettingsPage::Systems => SystemKind::ALL.get(i).map(|&k| {
@@ -5095,9 +5119,6 @@ fn settings_sub_page(st: &State, i: usize) -> Option<SettingsPage> {
                 SettingsPage::System(k)
             }
         }),
-        SettingsPage::Options(settings::Page::General) if i == settings_entries(st).len() => {
-            Some(SettingsPage::Folders)
-        }
         SettingsPage::System(_) if system_settings_page(st).is_some_and(|p| i == p.len()) => {
             Some(SettingsPage::GetShaders)
         }
@@ -5120,7 +5141,7 @@ fn tap_acts(st: &State, i: usize) -> bool {
         SettingsPage::Recordings => i == 0 || again,
         SettingsPage::Link => i > 0,
         SettingsPage::LinkGames => true,
-        SettingsPage::Folders => match folder_rows(st).get(i) {
+        SettingsPage::Folders | SettingsPage::Bios => match folder_page_rows(st).get(i) {
             Some(
                 FolderRow::AddGames
                 | FolderRow::AddBios
@@ -5181,6 +5202,7 @@ fn page_title(page: SettingsPage) -> String {
         SettingsPage::Systems => "Systems".into(),
         SettingsPage::Players => "Players".into(),
         SettingsPage::Folders => "Folders".into(),
+        SettingsPage::Bios => "BIOS files".into(),
         SettingsPage::GetShaders => "Get shaders".into(),
         SettingsPage::About => "About".into(),
         SettingsPage::Cheats => "Cheats".into(),
@@ -5661,20 +5683,27 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
             }
         }
         None => {
-            let platform = |firmware: bool| {
-                (0..st.folder_names.len())
-                    .filter(move |i| platform_firmware(st, *i) == firmware)
-                    .map(|i| FolderRow::Games(GameFolder::Platform(i)))
-            };
-            rows.extend(platform(false));
+            let platform = (0..st.folder_names.len()).filter(|i| !platform_firmware(st, *i));
+            rows.extend(platform.map(|i| FolderRow::Games(GameFolder::Platform(i))));
             let roms = st.config.paths.roms.iter().enumerate().filter(|(_, p)| !is_picked(st, p, false));
             rows.extend(roms.map(|(i, _)| FolderRow::Games(GameFolder::Config(i))));
             if st.folders.can_add() {
                 rows.push(FolderRow::AddGames);
             }
-            // The platform's BIOS folders go with the others below.
-            rows.extend(platform(true));
         }
+    }
+    if st.pick_folder.is_some() || st.save_picker.is_some() {
+        rows.extend([FolderRow::ImportSaves, FolderRow::ExportCore, FolderRow::ExportSaves]);
+    }
+    rows
+}
+
+/// The BIOS files page's rows: the folders, then each system's files.
+fn bios_rows(st: &State) -> Vec<FolderRow> {
+    let mut rows = Vec::new();
+    if st.cli_dirs.is_none() {
+        let platform = (0..st.folder_names.len()).filter(|i| platform_firmware(st, *i));
+        rows.extend(platform.map(|i| FolderRow::Games(GameFolder::Platform(i))));
     }
     let bios = st.config.paths.bios.iter().enumerate().filter(|(_, p)| !is_picked(st, p, true));
     rows.extend(bios.map(|(i, _)| FolderRow::Bios(i)));
@@ -5685,10 +5714,87 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
     for kind in SystemKind::ALL {
         rows.extend((0..kind.bios_files().len()).map(|i| FolderRow::Firmware(kind, i)));
     }
-    if st.pick_folder.is_some() || st.save_picker.is_some() {
-        rows.extend([FolderRow::ImportSaves, FolderRow::ExportCore, FolderRow::ExportSaves]);
-    }
     rows
+}
+
+/// Whether the Folders or BIOS files page is shown.
+fn on_folder_page(st: &State) -> bool {
+    matches!(current_page(st), SettingsPage::Folders | SettingsPage::Bios)
+}
+
+/// The rows of whichever of them it is.
+fn folder_page_rows(st: &State) -> Vec<FolderRow> {
+    if current_page(st) == SettingsPage::Bios { bios_rows(st) } else { folder_rows(st) }
+}
+
+/// What A does on a row of theirs, "" for nothing, and whether X removes it.
+fn folder_row_action(st: &State, row: FolderRow) -> (&'static str, bool) {
+    match row {
+        FolderRow::Games(g) => ("", !matches!(g, GameFolder::CommandLine(_))),
+        FolderRow::Bios(_) => ("", true),
+        FolderRow::OwnBios => ("", false),
+        FolderRow::Firmware(kind, i) => {
+            let starts = st.session.is_none() && kind.starts_alone() && tessera_loader::firmware_alone(kind, i).is_some();
+            let found = starts && tessera_session::find_firmware(&kind.bios_files()[i], kind.info().id, &st.config, &st.paths).is_some();
+            (if found { "Start" } else { "" }, false)
+        }
+        FolderRow::Tessera if st.session.is_some() || st.moving.is_some() => ("", false),
+        FolderRow::Tessera | FolderRow::ExportCore => ("Change", false),
+        FolderRow::AddGames | FolderRow::AddBios => ("Add", false),
+        _ => ("Choose", false),
+    }
+}
+
+/// The heading over each row of the page that starts a group, "" on the
+/// others. As many as there are rows, or none on a page without groups.
+///
+/// `folders` is [`folder_page_rows`], which asks the system about the
+/// folders: too slow on Android to read again for each row.
+fn settings_headings(st: &State, folders: &[FolderRow]) -> Vec<String> {
+    let page = current_page(st);
+    let group = |i: usize| -> &'static str {
+        match page {
+            SettingsPage::Folders | SettingsPage::Bios => match folders.get(i) {
+                Some(FolderRow::Firmware(kind, _)) => kind.label(),
+                Some(FolderRow::Games(GameFolder::Platform(i))) if platform_firmware(st, *i) => "BIOS folders",
+                Some(FolderRow::Bios(_) | FolderRow::OwnBios | FolderRow::AddBios) => "BIOS folders",
+                Some(FolderRow::Games(_) | FolderRow::AddGames) => "Game folders",
+                Some(FolderRow::ImportSaves | FolderRow::ExportCore | FolderRow::ExportSaves) => "RetroArch",
+                _ => "Saves and settings",
+            },
+            SettingsPage::Options(_) => settings_entries(st).get(i).map_or("", |e| settings::group(e.key)),
+            SettingsPage::Hotkeys => binding_page(st).map_or("", |p| match &p.rows[i] {
+                BindRow::Bind(row) => bindings::hotkey_group(row.action),
+                _ => "",
+            }),
+            SettingsPage::System(_) => system_settings_page(st).map_or("", |p| match p.row(i) {
+                Some(SystemRow::Shader | SystemRow::Param(_)) => "Shader",
+                None if i == p.len() => "Shader",
+                None => "Buttons",
+                _ => "",
+            }),
+            _ => "",
+        }
+    };
+    let len = if folders.is_empty() { settings_rows_len(st) } else { folders.len() };
+    let groups: Vec<_> = (0..len).map(group).collect();
+    first_of_each(&groups)
+}
+
+/// `groups` with only the first of each run left.
+fn first_of_each(groups: &[&str]) -> Vec<String> {
+    let new = |i: usize| i == 0 || groups[i] != groups[i - 1];
+    groups.iter().enumerate().map(|(i, g)| if new(i) { g.to_string() } else { String::new() }).collect()
+}
+
+/// A folder's own name, and where it is.
+fn name_and_place(path: &Path) -> (String, String) {
+    let shown = shown_path(path);
+    let shown = Path::new(&shown);
+    match (shown.file_name(), shown.parent().filter(|p| !p.as_os_str().is_empty())) {
+        (Some(name), Some(parent)) => (name.to_string_lossy().into_owned(), short_path(parent, 32)),
+        _ => (shown.display().to_string(), "Folder".into()),
+    }
 }
 
 /// A row of the Get shaders page, which shows a folder of the catalog:
@@ -5874,29 +5980,30 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
     };
     match row {
         FolderRow::Games(g) => {
-            let (label, help) = match g {
+            let ((label, value), help) = match g {
                 GameFolder::CommandLine(i) => {
                     let p = &st.cli_dirs.as_deref().unwrap_or_default()[i];
                     (
-                        short_path(p, 60),
+                        name_and_place(p),
                         format!("{}. Given when Tessera started.", p.display()),
                     )
                 }
                 GameFolder::Config(i) => {
                     let p = &st.config.paths.roms[i];
-                    (short_path(Path::new(&shown_path(p)), 60), removable(shown_path(p), "the games"))
+                    (name_and_place(p), removable(shown_path(p), "the games"))
                 }
                 GameFolder::Platform(i) if platform_firmware(st, i) => {
                     let name = st.folder_names[i].clone();
+                    let (label, place) = name_and_place(Path::new(&name));
                     let help = removable(format!("{name}. Firmware is found by name, here and two levels of folders inside"), "the files");
-                    return (name, "BIOS folder".into(), help);
+                    return (label, place, help);
                 }
                 GameFolder::Platform(i) => {
                     let name = st.folder_names[i].clone();
-                    (name.clone(), removable(name, "the games"))
+                    (name_and_place(Path::new(&name)), removable(name, "the games"))
                 }
             };
-            (label, "Game folder".into(), help)
+            (label, value, help)
         }
         FolderRow::AddGames => (
             "Add a game folder".into(),
@@ -5905,11 +6012,8 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         ),
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
-            (
-                short_path(Path::new(&shown_path(p)), 60),
-                "BIOS folder".into(),
-                removable(shown_path(p), "the files"),
-            )
+            let (label, value) = name_and_place(p);
+            (label, value, removable(shown_path(p), "the files"))
         }
         FolderRow::OwnBios => {
             let how = if st.window.is_some() || st.folders.can_add_firmware() {
@@ -5919,7 +6023,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
             };
             (
                 "Tessera's own BIOS folder".into(),
-                "BIOS folder".into(),
+                "This device".into(),
                 format!(
                     "{}. {how}",
                     st.paths.bios.display().to_string().replace("/storage/emulated/0/", "Internal storage/")
@@ -5943,7 +6047,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
             let value = match (&found, bios.required) {
                 (Some(_), _) => "Found",
                 (None, true) => "Missing",
-                (None, false) => "Not found",
+                (None, false) => "Optional",
             };
             let help = match &found {
                 Some(p) if kind.starts_alone() => format!("{} Found at {p}. Press A to start it with no disc.", bios.description),
@@ -5954,7 +6058,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 ),
             };
             (
-                format!("{}: {}", kind.label(), bios.file_name),
+                bios.file_name.to_string(),
                 value.into(),
                 help,
             )
@@ -6364,7 +6468,7 @@ fn folder_picked(st: &mut State, ui: &ComponentInstance, what: FolderFor, path: 
             .map(FolderRow::Bios),
         FolderFor::Tessera | FolderFor::ImportSaves | FolderFor::ExportSaves => None,
     };
-    if let Some(i) = added.and_then(|row| folder_rows(st).iter().position(|r| *r == row)) {
+    if let Some(i) = added.and_then(|row| folder_page_rows(st).iter().position(|r| *r == row)) {
         st.settings_item = i;
     }
     if st.screen == Screen::Settings {
@@ -6758,8 +6862,8 @@ fn has_settings(ui: &ComponentInstance) -> bool {
 /// Show the settings, coming back to `from` when they close.
 fn open_settings(st: &mut State, ui: &ComponentInstance, from: Screen) {
     st.settings_from = from;
-    st.settings_item = 0;
     st.settings_sub.clear();
+    st.settings_item = first_row(st);
     st.settings_for_game = false;
     st.settings_direct = false;
     st.settings_events.clear();
@@ -6832,12 +6936,19 @@ fn binding_page_for(st: &State, page: SettingsPage) -> Option<BindPage> {
         | SettingsPage::ButtonNames
         | SettingsPage::About
         | SettingsPage::Folders
+        | SettingsPage::Bios
         | SettingsPage::GetShaders
         | SettingsPage::Recordings
         | SettingsPage::Link
         | SettingsPage::LinkGames
         | SettingsPage::Cheats => None,
     }
+}
+
+/// The row a page of the list starts on: on Systems, the one being played.
+fn first_row(st: &State) -> usize {
+    let playing = st.session.as_ref().filter(|_| current_page(st) == SettingsPage::Systems);
+    playing.and_then(|s| SystemKind::ALL.iter().position(|k| k.info().id == s.info().id)).unwrap_or(0)
 }
 
 fn settings_rows_len(st: &State) -> usize {
@@ -6853,12 +6964,8 @@ fn settings_rows_len(st: &State) -> usize {
     if current_page(st) == SettingsPage::About {
         return about_len(st);
     }
-    // General ends with Folders, a system's options with Get shaders.
-    if current_page(st) == SettingsPage::Options(settings::Page::General) {
-        return settings_entries(st).len() + 1;
-    }
-    if current_page(st) == SettingsPage::Folders {
-        return folder_rows(st).len();
+    if on_folder_page(st) {
+        return folder_page_rows(st).len();
     }
     if current_page(st) == SettingsPage::GetShaders {
         return shader_get_rows(st).len();
@@ -7006,6 +7113,7 @@ fn bind_row_label(row: &BindRow) -> String {
 
 /// Put the page, its rows and the selected one's help in the skin.
 fn show_settings(st: &mut State, ui: &ComponentInstance) {
+    let folders = if on_folder_page(st) { folder_page_rows(st) } else { Vec::new() };
     let (mut rows, mut help): (Vec<Value>, String) = match binding_page(st) {
         Some(page) => {
             let now = Instant::now();
@@ -7021,10 +7129,11 @@ fn show_settings(st: &mut State, ui: &ComponentInstance) {
                 .collect();
             (values, help)
         }
-        None if current_page(st) == SettingsPage::Folders => {
+        None if on_folder_page(st) => {
             let mut help = String::new();
-            let rows = folder_rows(st)
-                .into_iter()
+            let rows = folders
+                .iter()
+                .copied()
                 .enumerate()
                 .map(|(i, row)| {
                     let selected = i == st.settings_item;
@@ -7089,36 +7198,31 @@ fn show_settings(st: &mut State, ui: &ComponentInstance) {
             (values, help.to_string())
         }
     };
-    // The rows that open pages: Folders at the end of General, Get shaders
-    // at the end of a system's options.
+    // The rows that open pages, at the end of a system's options.
     let last = rows.len();
-    match settings_sub_page(st, last) {
-        Some(SettingsPage::Folders) => {
-            rows.push(skin::setting_row("Folders", "", false));
-            if st.settings_item == last {
-                help = "Where your games, BIOS files, saves and save states are.".into();
+    if settings_sub_page(st, last) == Some(SettingsPage::GetShaders) {
+        rows.push(skin::setting_row("Get more shaders", "", false));
+        if st.settings_item == last {
+            help = "Download shader presets from libretro's collection.".into();
+        }
+        if st.places {
+            rows.push(skin::setting_row("Controls", "", false));
+            if st.settings_item == last + 1 {
+                help = "Which key or button does what in these games.".into();
             }
         }
-        Some(SettingsPage::GetShaders) => {
-            rows.push(skin::setting_row("Get more shaders", "", false));
-            if st.settings_item == last {
-                help = "Download shader presets from libretro's collection.".into();
-            }
-            if st.places {
-                rows.push(skin::setting_row("Controls", "", false));
-                if st.settings_item == last + 1 {
-                    help = "Which key or button does what in these games.".into();
-                }
-            }
-        }
-        _ => {}
     }
     let (mut kinds, choices) = settings_kinds(st, &rows);
     kinds.resize(rows.len(), String::new());
     let (chips, bind_start, bind_count) =
         bind_layout(st, binding_page(st).as_ref(), &rows, &mut kinds);
     let rows = fold_kinds(rows, &kinds, &choices, chips);
-    skin::set(ui, "about-action", Value::String(about_action(st).into()));
+    let on = folders.get(st.settings_item).copied();
+    let (action, removes) = on.map_or((about_action(st), false), |row| folder_row_action(st, row));
+    skin::set(ui, "about-action", Value::String(action.into()));
+    skin::set(ui, "settings-can-remove", Value::Bool(removes));
+    // Before the rows, which show them.
+    skin::set(ui, "settings-headings", skin::strings(&settings_headings(st, &folders)));
     skin::set(ui, "settings-bind-start", Value::Number(bind_start as f64));
     skin::set(ui, "settings-bind-count", Value::Number(bind_count as f64));
     // A system's page shows its options and controls side by side: the
@@ -7431,7 +7535,7 @@ fn settings_kinds(st: &State, rows: &[Value]) -> (Vec<String>, Vec<Vec<String>>)
     let general = binding_page(st).is_none()
         && !matches!(
             current_page(st),
-            SettingsPage::Folders | SettingsPage::GetShaders | SettingsPage::About
+            SettingsPage::Folders | SettingsPage::Bios | SettingsPage::GetShaders | SettingsPage::About
         )
         && system_settings_page(st).is_none();
     if general {
@@ -7552,6 +7656,7 @@ fn settings_input(
 (                !matches!(
                     current_page(st),
                     SettingsPage::Folders
+                        | SettingsPage::Bios
                         | SettingsPage::GetShaders
                         | SettingsPage::Systems
                         | SettingsPage::Players
@@ -7678,8 +7783,8 @@ fn settings_input(
     let reset = fresh("Pad:West") || fresh("Key:Delete");
     let play = fresh("Pad:North") || fresh("Key:Tab");
     if reset
-        && current_page(st) == SettingsPage::Folders
-        && let Some(row) = folder_rows(st).get(st.settings_item).copied()
+        && on_folder_page(st)
+        && let Some(row) = folder_page_rows(st).get(st.settings_item).copied()
     {
         reset_folder_row(st, ui, row);
         changed = true;
@@ -7789,7 +7894,7 @@ fn settings_input(
             SettingsEvent::Page(p) => {
                 st.settings_page = p.min(pages - 1);
                 st.settings_sub.clear();
-                st.settings_item = 0;
+                st.settings_item = first_row(st);
                 st.confirm_delete = false;
             }
             SettingsEvent::Step(i, _) if let Some(page) = settings_sub_page(st, i) => {
@@ -7815,8 +7920,8 @@ fn settings_input(
                         save_config(st);
                     }
                 }
-                None if current_page(st) == SettingsPage::Folders => {
-                    if let Some(row) = folder_rows(st).get(i).copied() {
+                None if on_folder_page(st) => {
+                    if let Some(row) = folder_page_rows(st).get(i).copied() {
                         st.settings_item = i;
                         if row == FolderRow::ExportCore {
                             step_export_core(st, forward);
@@ -8286,7 +8391,8 @@ fn resume_game(st: &mut State, ui: &ComponentInstance) {
     ui.window().request_redraw();
 }
 
-fn quit_to_library(st: &mut State) {
+/// End the game, and go back to where it was started from.
+fn quit_game(st: &mut State, ui: &ComponentInstance) {
     if let Some(mut s) = st.session.take() {
         // Only what's about its last saves.
         s.take_notices();
@@ -8295,8 +8401,33 @@ fn quit_to_library(st: &mut State) {
         st.toasts_added = true;
     }
     st.clock.stop();
-    st.screen = Screen::Library;
     st.audio.pause();
+    // It may have left a new picture.
+    st.pictures = None;
+    set_nav_row(st, ui, ROW_CONTENT);
+    match st.came_from.clone() {
+        CameFrom::Settings(page, sub, item, from) => {
+            open_settings(st, ui, from);
+            (st.settings_page, st.settings_sub, st.settings_item) = (page, sub, item);
+            set_nav_row(st, ui, ROW_CONTENT);
+            show_settings(st, ui);
+        }
+        CameFrom::Screen(Screen::Library) => {
+            st.screen = Screen::Library;
+            let keep = selected_location(st);
+            refresh_library(st, ui, keep);
+        }
+        // Played from the search, its results can be in another order now.
+        CameFrom::Screen(Screen::Search) => {
+            st.screen = Screen::Search;
+            let at = st.search_result.and_then(|i| st.browse.shown.get(i)).map(|&e| st.entries[e].location.clone());
+            refresh_library(st, ui, at.clone());
+            st.search_result = at.map(|_| st.selected);
+            show_search(st, ui);
+        }
+        // Home, where it's now the last game played.
+        CameFrom::Screen(_) => show_tv_home_screen(st, ui),
+    }
 }
 
 /// The app may be killed from here on. Pause the game behind its menu, so
@@ -8516,11 +8647,11 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
     let mut loaded = loaded;
     fill_slot(st, &mut loaded, &key);
     let session = Session::new(loaded, st.paths.clone(), st.config.clone());
-    // Not started, rather than a black screen: Folders says where firmware
+    // Not started, rather than a black screen: BIOS files says where firmware
     // goes. Nothing of the session is kept.
     if let Some(what) = session.missing_firmware() {
         log::warn!("not starting {name}: it needs {what}");
-        toast(st, format!("{title} needs {what} (see Folders in Settings)"));
+        toast(st, format!("{title} needs {what} (see BIOS files in Settings)"));
         return;
     }
     players::count_time(st, false);
@@ -8558,6 +8689,13 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
     st.keyboard = keyboard::OnScreen::new(cfg!(target_os = "android"));
     st.touch_laid_out_for = None;
     rebuild_mapper(st);
+    match st.screen {
+        // One game in place of another: from where the first was.
+        Screen::Playing | Screen::Paused | Screen::Typing => {}
+        Screen::Settings if st.settings_from == Screen::Paused => {}
+        Screen::Settings => st.came_from = CameFrom::Settings(st.settings_page, st.settings_sub.clone(), st.settings_item, st.settings_from),
+        screen => st.came_from = CameFrom::Screen(screen),
+    }
     st.screen = Screen::Playing;
     st.hold_until_release = true;
     st.stats.reset();
@@ -9018,6 +9156,12 @@ mod tests {
             "Played yesterday"
         );
         assert_eq!(tv_meta(now - 2 * min, None, now), "Played 2 minutes ago");
+    }
+
+    #[test]
+    fn a_heading_is_over_the_first_row_of_its_group() {
+        assert_eq!(first_of_each(&["", "A", "A", "B", "", "A"]), ["", "A", "", "B", "", "A"]);
+        assert!(first_of_each(&[]).is_empty());
     }
 
     #[test]

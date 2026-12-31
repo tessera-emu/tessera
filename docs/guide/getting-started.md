@@ -28,7 +28,7 @@ Then it says what it found, and **Start** goes to your games.
 
 All of it can be changed later in Settings (S on a keyboard, Start on a
 controller) › Folders: **Add a game folder** adds one, and **Go through
-setup** asks again. [Moving to another device](moving.md) has the rest about
+setup** asks again. BIOS files have a page of their own there. [Moving to another device](moving.md) has the rest about
 cards and shared folders.
 
 Tessera looks through your game folders and shows what it finds. Games can stay as they
@@ -73,7 +73,8 @@ bring saves over from RetroArch.
 
 Home, Library, Search and Settings are always at the left, or along the
 bottom of an upright screen, with who's playing after them. Left from the
-edge of a screen goes there, and B goes back to Home.
+edge of a screen goes there, and B goes back to Home. Quitting a game goes back
+to where you started it.
 
 **Home** has the game played last, ready to resume, the ones before it, and
 your systems. **Library** has every game, or one system's: F, or the
@@ -87,7 +88,9 @@ than one kind.
 | A game's options | Tab | Y |
 | Favorite | Space | X |
 | Grid or list, in the library | V | Select |
+| Another system, in search | Page Up and Page Down | Shoulder buttons |
 | Another letter | `[` and `]` | Triggers |
+| The top of the library (again for Home) | Esc | B |
 | Another player, on Home | V | Select |
 
 A tap or click on a game's "…" opens its options too.

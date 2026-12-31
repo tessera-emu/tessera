@@ -49,6 +49,23 @@ betas before 0.1.0 are on the
 
 ### Changed
 
+- **Quitting a game** goes back to where you started it: Home, the library or
+  your search, on the same game.
+- **Library:** B (Esc) goes to the top of the list first, and to Home from
+  there.
+- **Button hints:** the bottom of each screen shows more of what the buttons
+  do, such as jumping by letter, favorites and settings.
+- **Search:** Up from the keys or the games goes to the button that picks the
+  system. The shoulder buttons change it from anywhere, as before.
+- **Search:** what you type is in a box of its own, with the button that
+  clears it.
+- **Search on Android:** with a controller, the system's keyboard no longer
+  covers Tessera's letters.
+- **Library:** the row of systems starts where the games do, and always shows
+  the chosen system in full.
+- **Settings:** Folders is a page in the list now, and BIOS files has one of
+  its own. Every page has an icon, and its rows are in groups with headings.
+  Opened from a game, Systems starts on the system you're playing.
 - **Saves:** saves, states, screenshots, cheats and recordings are in a
   folder for each system, so games of one name on two systems no longer
   share a save, a favorite or their settings. Files you have are moved

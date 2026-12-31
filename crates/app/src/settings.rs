@@ -54,6 +54,16 @@ fn flag(value: &str) -> bool {
     value == "true"
 }
 
+/// The heading a setting goes under, on a page that has them.
+pub fn group(key: &str) -> &'static str {
+    match key {
+        "auto_resume" | "touch_speed_buttons" => "Playing",
+        "theme" | "skin" | "library_view" | "system_icons" => "Look",
+        "search_keyboard" | "check_updates" => "Other",
+        _ => "",
+    }
+}
+
 const GENERAL: &[Entry] = &[
     Entry {
         key: "auto_resume",
@@ -65,6 +75,17 @@ const GENERAL: &[Entry] = &[
         unit: "",
         get: |c| c.general.auto_resume.to_string(),
         set: |c, v| c.general.auto_resume = flag(v),
+    },
+    Entry {
+        key: "touch_speed_buttons",
+        label: "Touch rewind and fast-forward",
+        help: "Rewind and fast-forward buttons on the on-screen gamepad.",
+        kind: ON_OFF,
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| c.general.touch_speed_buttons.to_string(),
+        set: |c, v| c.general.touch_speed_buttons = flag(v),
     },
     Entry {
         key: "theme",
@@ -86,6 +107,18 @@ const GENERAL: &[Entry] = &[
                 _ => ThemeChoice::Dark,
             }
         },
+    },
+    Entry {
+        key: "skin",
+        label: "Skin",
+        help: "How Tessera looks. It changes at once; add skins to the skins folder.",
+        // Built-in and the skins folder's; see [`choices`].
+        kind: SettingKind::Choice(&[]),
+        desktop_only: false,
+        step: 1,
+        unit: "",
+        get: |c| c.general.skin.clone().unwrap_or_default(),
+        set: |c, v| c.general.skin = (!v.is_empty()).then(|| v.to_string()),
     },
     Entry {
         key: "library_view",
@@ -151,29 +184,6 @@ const GENERAL: &[Entry] = &[
                 _ => SearchKeyboard::Auto,
             }
         },
-    },
-    Entry {
-        key: "touch_speed_buttons",
-        label: "Touch rewind and fast-forward",
-        help: "Rewind and fast-forward buttons on the on-screen gamepad.",
-        kind: ON_OFF,
-        desktop_only: false,
-        step: 1,
-        unit: "",
-        get: |c| c.general.touch_speed_buttons.to_string(),
-        set: |c, v| c.general.touch_speed_buttons = flag(v),
-    },
-    Entry {
-        key: "skin",
-        label: "Skin",
-        help: "How Tessera looks. It changes at once; add skins to the skins folder.",
-        // Built-in and the skins folder's; see [`choices`].
-        kind: SettingKind::Choice(&[]),
-        desktop_only: false,
-        step: 1,
-        unit: "",
-        get: |c| c.general.skin.clone().unwrap_or_default(),
-        set: |c, v| c.general.skin = (!v.is_empty()).then(|| v.to_string()),
     },
     Entry {
         key: "check_updates",

@@ -53,7 +53,8 @@ Azure Dreams and Wipeout (both USA).
 With a BIOS from your own console, Tessera uses that instead, and shows
 Sony's startup. Put it in the [`bios` folder](files.md) under one of
 [these names](../systems/psx/README.md#firmware), such as `scph5501.bin` for
-the USA. Settings › Folders says whether it was found.
+the USA. Settings › BIOS files says whether it was
+found.
 
 ## A sharper picture
 

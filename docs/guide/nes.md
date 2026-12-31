@@ -58,7 +58,7 @@ PlayStation have, is still to come.
 Disks need the BIOS from the Disk System's RAM adapter. Put it in the
 [`bios` folder](files.md) as `disksys.rom`
 ([other names](../systems/nes/README.md#firmware) work too). Settings ›
-Folders says whether it was found. Cartridge games need nothing.
+BIOS files says whether it was found. Cartridge games need nothing.
 
 A disk has two sides, and some games come on two disks. When a game says
 "Please set side B", Tessera turns the disk for it. If a game waits at that
