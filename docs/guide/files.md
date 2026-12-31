@@ -35,6 +35,8 @@ Tessera's own on this device. Settings → Folders → **Tessera folder** moves 
 - On desktop, open the row to pick any other place: a drive, a folder that
   syncs, or a network share that's connected. If the folder you pick has other
   things in it, a `Tessera` folder is made there.
+- On Android, open the row for the places there are: your card, the internal
+  storage, or any folder you pick on them.
 - **Move it to this device** brings it back.
 
 ```text

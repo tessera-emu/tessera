@@ -500,6 +500,8 @@ struct State {
     /// Waiting for the user to allow writing beside the games, to move the
     /// saves there.
     awaiting_storage: bool,
+    /// Android's picker is up for the Tessera folder.
+    awaiting_folder: bool,
     /// The Tessera folder on its way to another place.
     moving: Option<(tessera_folder::Move, std::sync::mpsc::Receiver<std::io::Result<tessera_folder::Copied>>)>,
     /// Where it was to go, when there's one already: to use or combine.
@@ -933,6 +935,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         cli_dirs,
         device_paths,
         awaiting_storage: false,
+        awaiting_folder: false,
         moving: None,
         move_found: None,
         move_large: None,
@@ -5963,6 +5966,8 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
                 help += " Quit the game to move it.";
             } else if st.pick_folder.is_some() && st.moving.is_none() {
                 help += " A or Enter picks another place for it: a card, a drive or a share.";
+            } else if st.moving.is_none() {
+                help += " Choose it to pick another place.";
             }
             let value = if st.moving.is_some() {
                 "Moving…".into()
@@ -6088,7 +6093,7 @@ fn ask_save_folder(st: &mut State, dir: SaveDirection) {
             SaveDirection::Export => FolderFor::ExportSaves,
         });
     } else if let Some(picker) = &st.save_picker {
-        picker.ask();
+        picker.ask(true);
         st.awaiting_save_folder = Some(dir);
     }
 }
@@ -6133,6 +6138,16 @@ fn poll_save_transfer(st: &mut State, ui: &ComponentInstance) {
             st.awaiting_storage = false;
             change_folder_row(st, ui, FolderRow::ToGames);
             changed = true;
+        }
+    }
+    if st.awaiting_folder
+        && let Some(folder) = st.save_picker.as_ref().and_then(|p| p.picked())
+    {
+        st.awaiting_folder = false;
+        match folder.path() {
+            Some(path) if st.screen == Screen::Setup => folder_picked(st, ui, FolderFor::Tessera, path),
+            Some(_) => {}
+            None => toast(st, format!("Tessera can't keep files in {}", folder.name())),
         }
     }
     if let Some(dir) = st.awaiting_save_folder
@@ -6233,6 +6248,8 @@ fn change_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
         }
         FolderRow::AddBios => st.want_folder = Some(FolderFor::Bios),
         FolderRow::Tessera if st.pick_folder.is_some() && can_move_folder(st) => st.want_folder = Some(FolderFor::Tessera),
+        // Setup's first page has the places there are.
+        FolderRow::Tessera if can_move_folder(st) => setup::open(st, ui, true),
         FolderRow::ImportSaves => ask_save_folder(st, SaveDirection::Import),
         FolderRow::ExportSaves => ask_save_folder(st, SaveDirection::Export),
         FolderRow::ExportCore => step_export_core(st, true),

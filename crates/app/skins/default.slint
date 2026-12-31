@@ -1027,6 +1027,15 @@ component SettingLine inherits Rectangle {
 
 // --- Menus over a game or a screen ---------------------------------------------------
 
+// Setup's question.
+component SetupTitle inherits Text {
+    color: Theme.text;
+    font-family: Theme.display-font;
+    font-weight: 700;
+    font-size: (S.small ? 24 : S.tall ? 28 : 31) * S.p;
+    wrap: word-wrap;
+}
+
 // A row of a menu.
 component MenuLine inherits Rectangle {
     in property <MenuEntry> entry;
@@ -2181,7 +2190,11 @@ export component App inherits Window {
             width: col-w - 32 * S.p;
             height: self.preferred-height;
             spacing: 8 * S.p;
-            Text { text: setup-title; color: Theme.text; font-family: Theme.display-font; font-weight: 700; font-size: (S.small ? 24 : S.tall ? 28 : 34) * S.p; wrap: word-wrap; }
+            // One for each page: a Text keeps its height when a shorter one takes its place.
+            if setup-page == 0 : SetupTitle { text: setup-title; }
+            if setup-page == 1 : SetupTitle { text: setup-title; }
+            if setup-page == 2 : SetupTitle { text: setup-title; }
+            if setup-page == 3 : SetupTitle { text: setup-title; }
             if setup-text != "" : Text { text: setup-text; color: Theme.muted; font-family: Theme.body-font; font-size: (S.small ? 14 : 16) * S.p; wrap: word-wrap; }
         }
         answers := Flickable {

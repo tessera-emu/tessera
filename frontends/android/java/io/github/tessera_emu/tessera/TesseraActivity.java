@@ -564,12 +564,12 @@ public class TesseraActivity extends NativeActivity {
 
     /** Show the system's folder picker for a saves folder, starting at
      *  RetroArch's. The answer is kept for takeSaveFolder. */
-    public void pickSaveFolder() {
+    public void pickSaveFolder(boolean retroarch) {
         runOnUiThread(() -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (retroarch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
                         "com.android.externalstorage.documents", "primary:RetroArch/saves"));
             }

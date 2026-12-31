@@ -351,9 +351,9 @@ impl SafSavePicker {
 }
 
 impl SaveFolderPicker for SafSavePicker {
-    fn ask(&self) {
+    fn ask(&self, retroarch: bool) {
         with_activity(&self.app, "pickSaveFolder", |env, activity| {
-            env.call_method(activity, jni_str!("pickSaveFolder"), jni_sig!("()V"), &[]).map(drop)
+            env.call_method(activity, jni_str!("pickSaveFolder"), jni_sig!("(Z)V"), &[retroarch.into()]).map(drop)
         });
     }
 
@@ -364,6 +364,7 @@ impl SaveFolderPicker for SafSavePicker {
             app: self.app.clone(),
             tree: tree.to_string(),
             name: folder_label(id),
+            path: folder_path(id),
         }))
     }
 }
@@ -374,9 +375,14 @@ struct SafSaveFolder {
     /// The tree's URI.
     tree: String,
     name: String,
+    path: Option<PathBuf>,
 }
 
 impl SaveFolder for SafSaveFolder {
+    fn path(&self) -> Option<PathBuf> {
+        self.path.clone()
+    }
+
     fn name(&self) -> String {
         self.name.clone()
     }

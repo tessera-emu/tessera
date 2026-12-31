@@ -56,8 +56,9 @@ pub struct Setup {
     moved: bool,
     places: Vec<Place>,
     finding: Option<Receiver<Vec<Place>>>,
-    /// Where it goes once Android gives access.
-    waiting: Option<PathBuf>,
+    /// What was chosen, to go on with once Android gives access.
+    waiting: Option<Row>,
+    drawn: Instant,
     /// The folder is being moved there; whether it had settings before.
     going: Option<(At, bool)>,
     /// Pages left out because the folder says it all.
@@ -91,6 +92,7 @@ pub fn open(st: &mut State, ui: &ComponentInstance, again: bool) {
         places: Vec::new(),
         finding: Some(find(st)),
         waiting: None,
+        drawn: Instant::now(),
         going: None,
         known: false,
         again,
@@ -135,9 +137,11 @@ fn folder_in(dir: &Path, key: &str) -> Option<PathBuf> {
     entries.find(|p| p.file_name().is_some_and(|n| tessera_loader::folder_key(&n.to_string_lossy()) == key) && p.is_dir())
 }
 
+const INTERNAL: &str = "Internal storage";
+
 fn volume_name(v: &Path) -> String {
     match v.to_str() {
-        Some("/storage/emulated/0") => "Internal storage".into(),
+        Some("/storage/emulated/0") => INTERNAL.into(),
         Some(p) if p.starts_with("/storage/") => "SD card".into(),
         _ => v.file_name().map_or_else(|| v.display().to_string(), |n| n.to_string_lossy().into_owned()),
     }
@@ -174,7 +178,7 @@ fn rows(st: &State, s: &Setup) -> Vec<Row> {
             if st.shared.portable.is_some() {
                 rows.push(Row::Folder(FolderRow::ToDevice));
             }
-            if !android {
+            if access || !android {
                 rows.push(Row::Pick);
             }
             rows.push(Row::Skip);
@@ -230,18 +234,19 @@ fn offers(st: &State, s: &Setup, on: fn(&Place) -> Option<PathBuf>, key: &str) -
 /// A row's label, value and help.
 fn shown(st: &State, s: &Setup, row: &Row, selected: bool) -> (String, String, String) {
     let new = |label: &str, help: String| (label.to_string(), String::new(), help);
-    let ask = st.folders.storage() == library::StorageAccess::Ask;
+    let access = if st.folders.storage() == library::StorageAccess::Ask { " Android asks you to allow access to all files first, for Tessera to keep saves there." } else { "" };
     match row {
-        Row::Place(p) if p.used => new(&format!("Use the one on {}", p.name), format!("There's a Tessera folder in {}. Its saves, controls and settings are used here too.", shown_path(&p.dir))),
+        Row::Place(p) if p.used => new(&format!("Use the one on {}", if p.name == "SD card" { "your SD card" } else { &p.name }), format!("There's a Tessera folder in {}. Its saves, controls and settings are used here too.{}", shown_path(&p.dir), access)),
         Row::Place(p) => {
-            let why = if ask { " Android asks to allow access to all files first, so that saves can be written there. If there's a Tessera folder on it already, that one is used." } else { "" };
-            new(&p.name, format!("Goes in {}. Put the card or drive in another device and everything is there.{why}", shown_path(&p.dir)))
+            let why = if p.name == INTERNAL { "It stays if you uninstall Tessera." } else { "Put the card or drive in another device and everything is there." };
+            new(&p.name, format!("Goes in {}. {why}{access}", shown_path(&p.dir)))
         }
         Row::Keep if placed(st, s) => ("Leave it where it is".into(), String::new(), shown_path(&st.shared.folder())),
         Row::Keep => {
             let (value, gone) = if st.pick_folder.is_none() { ("Deleted if you uninstall", " Android deletes it if you uninstall Tessera.") } else { ("", "") };
             ("This device".into(), value.into(), format!("Goes in {}.{gone}", shown_path(&st.shared.folder())))
         }
+        Row::Pick if st.pick_folder.is_none() => new("Pick a folder", format!("Any folder on your card or in the internal storage, or a new one.{access}")),
         Row::Pick => new("Pick a folder", "Any folder: on a drive, one that syncs, or a network share.".into()),
         Row::Skip if s.again => new("Close", String::new()),
         Row::Skip => new("Skip setup", "Tessera is ready as it is. All of this is in Settings › Folders too.".into()),
@@ -330,6 +335,7 @@ pub fn show(st: &mut State, ui: &ComponentInstance) {
     skin::set(ui, "setup-item", Value::Number(s.item as f64));
     skin::set(ui, "setup-help", text_of(&help));
     skin::set(ui, "screen", Value::Number(Screen::Setup as i32 as f64));
+    s.drawn = Instant::now();
     st.setup_seen = seen(st);
     st.setup = Some(s);
 }
@@ -422,14 +428,16 @@ fn poll(st: &mut State, ui: &ComponentInstance) {
         changed = true;
     }
     if s.waiting.is_some() && st.folders.storage() == library::StorageAccess::Granted {
-        let dir = s.waiting.take().unwrap_or_default();
+        let row = s.waiting.take();
         changed = true;
         // Now it can be told what's on the cards.
         let finding = find(st);
         if let Some(s) = &mut st.setup {
             s.finding = Some(finding);
         }
-        move_to(st, ui, At::Folder(dir));
+        if let Some(row) = row {
+            accept(st, ui, row);
+        }
     }
     let asking = st.moving.is_some() || st.move_found.is_some() || st.move_large.is_some();
     if !asking
@@ -441,6 +449,12 @@ fn poll(st: &mut State, ui: &ComponentInstance) {
         if to.settings == st.shared.settings {
             moved_there(st, ui, had);
         }
+    }
+    // Android's scan finds the BIOS files along the way.
+    changed |= st.paths.bios_listed && st.scan.is_some() && st.setup.as_ref().is_some_and(|s| s.drawn.elapsed() > Duration::from_secs(1));
+    // A folder was added: on to Continue.
+    if seen(st).1 > st.setup_seen.1 {
+        to_first(st);
     }
     if st.screen == Screen::Setup && (changed || st.setup_seen != seen(st)) {
         show(st, ui);
@@ -461,6 +475,12 @@ fn go(st: &mut State, page: Page) {
 fn accept(st: &mut State, ui: &ComponentInstance, row: Row) {
     let Some(s) = &st.setup else { return };
     let page = s.page;
+    if matches!(row, Row::Place(_) | Row::Pick) && st.folders.storage() == library::StorageAccess::Ask {
+        if let Some(s) = &mut st.setup {
+            s.waiting = Some(row);
+        }
+        return st.folders.ask_storage();
+    }
     match row {
         Row::Place(p) => move_to(st, ui, At::Folder(p.dir)),
         Row::Keep => {
@@ -471,7 +491,13 @@ fn accept(st: &mut State, ui: &ComponentInstance, row: Row) {
             }
             go(st, Page::Games);
         }
-        Row::Pick => st.want_folder = Some(FolderFor::Tessera),
+        Row::Pick => match &st.save_picker {
+            Some(picker) => {
+                picker.ask(false);
+                st.awaiting_folder = true;
+            }
+            None => st.want_folder = Some(FolderFor::Tessera),
+        },
         Row::Skip | Row::Start => close(st, ui),
         Row::Folder(FolderRow::ToDevice) => move_to(st, ui, At::Device),
         // Those are for looking at, or to remove.
@@ -534,12 +560,6 @@ pub fn move_to(st: &mut State, ui: &ComponentInstance, at: At) {
     let to = tessera_folder::paths(&st.device_paths, &PathSettings::default(), &at);
     let mut had = false;
     if let At::Folder(dir) = &at {
-        if st.folders.storage() == library::StorageAccess::Ask {
-            if let Some(s) = &mut st.setup {
-                s.waiting = Some(dir.clone());
-            }
-            return st.folders.ask_storage();
-        }
         had = dir.join("settings.toml").is_file();
         if to.settings != st.shared.settings
             && tessera_folder::has_data(dir)

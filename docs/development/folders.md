@@ -256,8 +256,9 @@ page 1.
 **Built 2026-12-30** (`crates/app/src/setup.rs`). Tried on a Mac, with the
 keyboard's version of a controller's moves: a new install with a card, the same
 card on two more "devices", one of them without its games folder, and a skin
-without the pages. Not tried yet: a real new install on Windows, Linux or
-Android.
+without the pages. On an Android handheld: a new install with its folder on
+the card, and one with a picked folder in the internal storage, all four pages
+with the controller's buttons. Not tried yet: a new install on Windows or Linux.
 
 On Android a picked folder only counts on the device it was picked on. So its
 path is written in the settings too, and folders in the settings that weren't

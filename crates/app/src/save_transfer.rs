@@ -50,13 +50,19 @@ pub trait SaveFolder: Send {
 
     /// Write a file directly in it, replacing one of that name.
     fn write(&self, name: &str, data: &[u8]) -> io::Result<()>;
+
+    /// Where it is, if that can be told.
+    fn path(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// The system's folder picker, where it answers later rather than at once
 /// (Android's): [`ask`](Self::ask) shows it, and [`picked`](Self::picked)
 /// then gives the folder, once, when there is one.
 pub trait SaveFolderPicker {
-    fn ask(&self);
+    /// Show it; at RetroArch's folder of saves, if that's what it's for.
+    fn ask(&self, retroarch: bool);
 
     fn picked(&self) -> Option<Box<dyn SaveFolder>>;
 }
