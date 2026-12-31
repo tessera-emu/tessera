@@ -1,6 +1,7 @@
 # TurboGrafx-16 and PC Engine plan
 
-Draft, 2026-12-31. Nothing here is built yet.
+Draft, 2026-12-31. Step 0 is done: the games show in the library, and none
+plays yet.
 
 **Goal:** NEC's PC Engine (1987) and its American TurboGrafx-16, the
 SuperGrafx, and the CD add-on with all its cards: accurate first, every
@@ -69,7 +70,7 @@ CD, and each can be released on its own.
 | Cards with memory on them | Nothing to set | Populous (Japan) |
 | Five players | Players 2 to 5 in Settings › Players | Bomberman '94, Dungeon Explorer |
 | Six buttons, three buttons, the mouse | By the game, or a setting | Street Fighter II', Forgotten Worlds, Lemmings |
-| SuperGrafx games | By the card, or its folder | 1941: Counter Attack, Daimakaimura |
+| SuperGrafx games | By the card, or its name | 1941: Counter Attack, Daimakaimura |
 | CD games, with speech and CD audio | A System Card in the BIOS folder | Ys Book I & II, Castlevania: Rondo of Blood |
 | Arcade Card games | The same | Garou Densetsu Special, Sapphire |
 | Saves, in the console | As other emulators' files | Neutopia II, and RetroArch's cores both ways |
@@ -82,11 +83,14 @@ first pull request, 5 the second, and 6 to 8 the third.
 
 ### 0. Groundwork
 
-- [ ] `tools/fetch-pcengine-test-roms.sh`: the processor's tests, pinned
-- [ ] The test cards, built from their source with PCEAS
-- [ ] `pcengine`, `supergrafx` and `pcenginecd` in the loader and the library
-- [ ] The library read: what's in it
-- [ ] Three icons, from the front or the top
+- [x] `tools/fetch-pcengine-test-roms.sh`: the processor's tests, 2,500 for
+  each of its 256 opcodes, pinned
+- [x] The test cards, from the same script. HuC's release has them built, so
+  nothing of it has to run. `clktest`, for the processor's speeds, isn't in it
+- [x] `pcengine`, `supergrafx` and `pcenginecd` in the loader and the library
+- [x] The library read: [what's in it](README.md#the-library-its-built-against)
+- [x] Three icons, from the front or the top, and the pad's. Drawn without a
+  photo, so they may change
 
 **Done when:** the games show in the library, and starting one says it can't
 be played yet.

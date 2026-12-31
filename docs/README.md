@@ -64,6 +64,7 @@ checks the parts of it a script can, and CI runs it.
 | [Master System saves](systems/mastersystem/saves.md) | Their save files, and RetroArch's cores |
 | [Sega CD plan](systems/segacd/plan.md) | How the Sega CD core is being built on the Genesis one: what proves it, the decisions, and the steps |
 | [32X plan](systems/sega32x/plan.md) | How the 32X is to be built on the Genesis core: what proves it, the decisions, and the steps |
+| [TurboGrafx-16 and PC Engine](systems/pcengine/README.md) | Where the core stands, how its games are told apart, and the library it's built against |
 | [TurboGrafx-16 plan](systems/pcengine/plan.md) | How the TurboGrafx-16, PC Engine, SuperGrafx and their CD add-on are to be built: what proves it, the decisions, and the steps |
 | [Genesis plan](systems/megadrive/plan.md) | How the Genesis core will be built, and the Master System, Game Gear and SG-1000 after it: what proves it, the decisions, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |

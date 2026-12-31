@@ -171,9 +171,41 @@ pub static GAME_GEAR: GameSystem = GameSystem {
     folders: &["gamegear", "gg", "segagamegear"],
 };
 
+/// NEC's console: the TurboGrafx-16 in North America, the PC Engine in
+/// Japan. Its games are cards.
+pub static TURBOGRAFX_16: GameSystem = GameSystem {
+    id: "pcengine",
+    name: "TurboGrafx-16",
+    code: "TG16",
+    maker: "NEC",
+    kind: SystemKind::PcEngine,
+    folders: &["pcengine", "tg16", "pce", "turbografx16", "turbografx", "necpcengine", "necturbografx16", "necpcengineturbografx16", "pcengineturbografx16", "turbografx16pcengine"],
+};
+
+/// The later model with two picture chips, and five games of its own.
+pub static SUPERGRAFX: GameSystem = GameSystem {
+    id: "supergrafx",
+    name: "SuperGrafx",
+    code: "SGX",
+    maker: "NEC",
+    kind: SystemKind::PcEngine,
+    folders: &["supergrafx", "sgx", "necsupergrafx", "pcenginesupergrafx", "necpcenginesupergrafx"],
+};
+
+/// Its disc drive, the CD-ROM² in Japan: a console of its own here, as its
+/// games are.
+pub static TURBOGRAFX_CD: GameSystem = GameSystem {
+    id: "pcenginecd",
+    name: "TurboGrafx-CD",
+    code: "TGCD",
+    maker: "NEC",
+    kind: SystemKind::PcEngineCd,
+    folders: &["pcenginecd", "tgcd", "tg16cd", "pcecd", "turbografxcd", "necpcenginecd", "necturbografxcd", "necpcenginecdturbografxcd", "pcenginecdturbografxcd", "turbografxcdpcenginecd"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 14] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR];
+pub static SYSTEMS: [&GameSystem; 17] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR, &TURBOGRAFX_16, &SUPERGRAFX, &TURBOGRAFX_CD];
 
 impl GameSystem {
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {

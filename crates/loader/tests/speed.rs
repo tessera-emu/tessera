@@ -220,6 +220,7 @@ fn game(kind: SystemKind) -> Box<dyn System> {
             rom[..18].copy_from_slice(&[0x78, 0xA9, 0x0F, 0x8D, 0x00, 0x21, 0xA9, 0x01, 0x8D, 0x05, 0x21, 0xA9, 0x1F, 0x8D, 0x2C, 0x21, 0x80, 0xFE]);
             load("speed.sfc", rom).unwrap().system
         }
+        SystemKind::PcEngine | SystemKind::PcEngineCd => unreachable!("not played yet"),
     }
 }
 
@@ -237,7 +238,8 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 
 #[test]
 fn no_system_got_much_slower() {
-    for kind in SystemKind::ALL {
+    // The TurboGrafx's games don't play yet.
+    for kind in SystemKind::ALL.into_iter().filter(|k| !matches!(k, SystemKind::PcEngine | SystemKind::PcEngineCd)) {
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
         let mut system = game(kind);
         let input = InputState::default();

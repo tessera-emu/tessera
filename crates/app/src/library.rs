@@ -1214,7 +1214,9 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 6";
+const IDS_VERSION: &str = "tessera library ids 7";
+/// 0.5.0's, the same but for the discs it had no system for.
+const IDS_VERSION_0_5: &str = "tessera library ids 6";
 /// 0.4.0's. Its lines are the same, and so is what's found in the games of
 /// the systems it had ([`still_right`]).
 const IDS_VERSION_0_4: &str = "tessera library ids 4";
@@ -1228,6 +1230,13 @@ fn still_right(k: &Known) -> bool {
         "psx" => !id.serial.is_empty(),
         _ => false,
     })
+}
+
+/// Whether a file is still what 0.5.0 found it to be: any game is, but for a
+/// Sega CD's that says nothing of itself. That's music, or a PC Engine disc,
+/// which starts with some.
+fn still_right_0_5(k: &Known) -> bool {
+    k.game.as_ref().is_some_and(|(system, id)| system.id != "segacd" || !id.region.is_empty() || !id.serial.is_empty())
 }
 
 /// A text field for a tab-separated line.
@@ -1276,6 +1285,7 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
     let mut lines = text.lines();
     let keep: fn(&Known) -> bool = match lines.next() {
         Some(IDS_VERSION) => |_| true,
+        Some(IDS_VERSION_0_5) => still_right_0_5,
         Some(IDS_VERSION_0_4) => still_right,
         // Another version: read everything again.
         _ => return HashMap::new(),
@@ -1623,10 +1633,10 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
     "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
-    "pcengine", "pcenginecd", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
+    "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "pv1000", "samcoupe", "saturn", "scummvm",
     "scv", "solarus", "spectravideo", "stv",
-    "sufami", "supergrafx", "supervision", "switch", "tg16", "tgcd", "ti99", "tic80",
+    "sufami", "supervision", "switch", "ti99", "tic80",
     "trs80", "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vsmile", "wasm4",
     "wii", "wiiu", "wonderswan", "wonderswancolor", "x1", "x68000", "xbox", "xbox360",
     "zmachine", "zx81", "zxspectrum",
@@ -1685,6 +1695,8 @@ mod tests {
         let lines = "/a.gb\t1\t2\tgb\t0000000a\t\ta.gb\tA\t\tgbc\t\t\n\
                      /b.chd\t1\t2\tpsx\t\t\tb.chd\t\t\t\tSLUS-00001\tUSA\n\
                      /c.chd\t1\t2\tpsx\t\t\tc.chd\t\t\t\t\t\n\
+                     /e.chd\t1\t2\tsegacd\t\t\te.chd\t\t\t\tT-1\tUSA\n\
+                     /f.chd\t1\t2\tsegacd\t\t\tf.chd\t\t\t\t\t\n\
                      /d.zip\t1\t2\t-\t\t\t\t\t\t\t\t\n";
         let loaded = |version: &str| {
             std::fs::write(&path, format!("{version}\n{lines}")).unwrap();
@@ -1692,8 +1704,9 @@ mod tests {
             all.sort();
             all
         };
-        assert_eq!(loaded(IDS_VERSION).len(), 4);
+        assert_eq!(loaded(IDS_VERSION).len(), 6);
         assert_eq!(loaded(IDS_VERSION_0_4), ["/a.gb", "/b.chd"]);
+        assert_eq!(loaded(IDS_VERSION_0_5), ["/a.gb", "/b.chd", "/c.chd", "/e.chd"]);
         assert_eq!(loaded("tessera library ids 5").len(), 0);
         std::fs::remove_file(&path).unwrap();
     }

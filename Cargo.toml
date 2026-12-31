@@ -51,6 +51,7 @@ tessera-snes = { path = "systems/snes" }
 tessera-megadrive = { path = "systems/megadrive" }
 tessera-sg1000 = { path = "systems/sg-1000" }
 tessera-mastersystem = { path = "systems/mastersystem" }
+tessera-pcengine = { path = "systems/pcengine" }
 tessera-loader = { path = "crates/loader" }
 tessera-session = { path = "crates/session" }
 tessera-app = { path = "crates/app" }

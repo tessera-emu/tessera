@@ -106,6 +106,8 @@ impl SystemKind {
             // No game of its keeps anything.
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => [megadrive::Core::GenesisPlusGx, megadrive::Core::PicoDrive].map(Core::MasterSystem).to_vec(),
+            // None until its games play.
+            SystemKind::PcEngine | SystemKind::PcEngineCd => Vec::new(),
         }
     }
 
@@ -128,6 +130,7 @@ impl SystemKind {
             SystemKind::Sega32x => Vec::new(),
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => Vec::new(),
+            SystemKind::PcEngine | SystemKind::PcEngineCd => Vec::new(),
         }
     }
 }

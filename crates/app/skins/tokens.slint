@@ -129,13 +129,15 @@ export global Theme {
             : name == "PlayStation" ? "PS1" : name == "NES" ? "NES" : name == "Famicom Disk System" ? "FDS"
             : name == "Super Nintendo" ? "SNES" : name == "Satellaview" ? "BS-X"
             : name == "Genesis / Mega Drive" ? "GEN" : name == "Sega CD / Mega-CD" ? "SCD" : name == "32X" ? "32X" : name == "SG-1000" ? "SG"
-            : name == "Master System" ? "SMS" : name == "Game Gear" ? "GG" : name
+            : name == "Master System" ? "SMS" : name == "Game Gear" ? "GG" : name == "TurboGrafx-16" ? "TG16"
+            : name == "SuperGrafx" ? "SGX" : name == "TurboGrafx-CD" ? "TGCD" : name
     }
     public pure function system-maker(name: string) -> string {
         name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES"
             || name == "Famicom Disk System" || name == "Super Nintendo" || name == "Satellaview" ? "Nintendo"
             : name == "PlayStation" ? "Sony" : name == "Genesis / Mega Drive" || name == "Sega CD / Mega-CD" || name == "32X" || name == "SG-1000"
-                || name == "Master System" || name == "Game Gear" ? "Sega" : ""
+                || name == "Master System" || name == "Game Gear" ? "Sega"
+            : name == "TurboGrafx-16" || name == "SuperGrafx" || name == "TurboGrafx-CD" ? "NEC" : ""
     }
 
     // One icon per system, in the order of SYSTEMS in library.rs: Tessera
@@ -159,6 +161,9 @@ export global Theme {
             : system == "SG" || system == "SG-1000" ? system-icons[11]
             : system == "SMS" || system == "Master System" ? system-icons[12]
             : system == "GG" || system == "Game Gear" ? system-icons[13]
+            : system == "TG16" || system == "TurboGrafx-16" ? system-icons[14]
+            : system == "SGX" || system == "SuperGrafx" ? system-icons[15]
+            : system == "TGCD" || system == "TurboGrafx-CD" ? system-icons[16]
             : @image-url("")
     }
 
@@ -174,6 +179,6 @@ export global Theme {
         code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0 : code == "FDS" ? 45
             : code == "SNES" ? 275 : code == "BS-X" ? 300 : code == "N64" ? 140 : code == "SMS" ? 210
             : code == "GEN" ? 225 : code == "SCD" ? 200 : code == "32X" ? 15 : code == "SG" ? 170 : code == "GG" ? 75 : code == "SAT" ? 190 : code == "DC" ? 25
-            : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
+            : code == "TG16" ? 30 : code == "SGX" ? 315 : code == "TGCD" ? 60 : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
     }
 }

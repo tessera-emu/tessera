@@ -5692,6 +5692,7 @@ dependencies = [
  "tessera-mastersystem",
  "tessera-megadrive",
  "tessera-nes",
+ "tessera-pcengine",
  "tessera-psx",
  "tessera-sg1000",
  "tessera-snes",
@@ -5725,6 +5726,13 @@ dependencies = [
  "tessera-chips",
  "tessera-core",
  "tessera-cpu",
+]
+
+[[package]]
+name = "tessera-pcengine"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
 ]
 
 [[package]]

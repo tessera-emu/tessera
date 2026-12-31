@@ -2961,7 +2961,7 @@ fn toast_icon(text: &str) -> &'static str {
         "check"
     } else if text == "Paused" {
         "pause"
-    } else if text.starts_with("Could not")
+    } else if text.ends_with("can't be played yet") || text.starts_with("Could not")
         || text.contains(" failed")
         || text.ends_with("isn't in the skins folder any more")
     {
@@ -3171,7 +3171,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 14] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 17] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -3244,6 +3244,22 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 14] = [
         "gamegear",
         include_bytes!("../systems/consoles/gamegear.svg"),
         include_bytes!("../systems/controllers/gamegear.svg"),
+    ),
+    (
+        "pcengine",
+        include_bytes!("../systems/consoles/pcengine.svg"),
+        include_bytes!("../systems/controllers/pcengine.svg"),
+    ),
+    (
+        "supergrafx",
+        include_bytes!("../systems/consoles/supergrafx.svg"),
+        // They're played with the same pad.
+        include_bytes!("../systems/controllers/pcengine.svg"),
+    ),
+    (
+        "pcenginecd",
+        include_bytes!("../systems/consoles/pcenginecd.svg"),
+        include_bytes!("../systems/controllers/pcengine.svg"),
     ),
 ];
 
@@ -8654,7 +8670,10 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
         Err(e) => {
             log::error!("could not start {name}: {e:#}");
             let title = if game.title.is_empty() { name } else { &game.title };
-            toast(st, format!("Could not start {title}"));
+            toast(st, match e.downcast_ref() {
+                Some(e @ tessera_loader::LoadError::NotPlayableYet { .. }) => e.to_string(),
+                _ => format!("Could not start {title}"),
+            });
             return;
         }
     };
@@ -8908,6 +8927,7 @@ mod tests {
         assert_eq!(toast_icon("Paused"), "pause");
         assert_eq!(toast_icon("Could not start Tetris"), "alert");
         assert_eq!(toast_icon("Save failed: disk full"), "alert");
+        assert_eq!(toast_icon("SuperGrafx games can't be played yet"), "alert");
         assert_eq!(toast_icon("Xbox Controller connected"), "");
     }
 

@@ -128,7 +128,7 @@ meant to come.
 | `pc` | IBM PC | dosbox_pure, dosbox_core, dosbox_svn, virtualxt |  |
 | `pc88` | NEC PC-8800 Series | quasi88 |  |
 | `pc98` | NEC PC-9800 Series | np2kai, nekop2 |  |
-| `pcengine` | NEC PC Engine | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 | Phase 6, tenth: planned ([its plan](pcengine/plan.md)) |
+| `pcengine` | NEC PC Engine | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 | Phase 6, tenth: [started](pcengine/README.md) ([its plan](pcengine/plan.md)) |
 | `pcenginecd` | NEC PC Engine CD | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 | Phase 6, tenth: with `pcengine` |
 | `pcfx` | NEC PC-FX | mednafen_pcfx |  |
 | `pico8` | PICO-8 Fantasy Console | retro8 |  |
