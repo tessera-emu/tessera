@@ -98,9 +98,14 @@ be played yet.
 
 ### 1. The processor
 
-- [ ] The HuC6280 in `crates/cpu`: every instruction, its cycles, the page
-  registers, both speeds, the block moves
-- [ ] Its timer and interrupts
+- [x] The HuC6280 in `crates/cpu`: every instruction, its cycles, the page
+  registers, both speeds, the block moves. All 640,000 single-step tests
+  pass, but for one flag of TSB and TRB, where three emulators agree against
+  them
+- [x] Its timer and interrupts, to the cycles that
+  [Turbo Tests](https://github.com/drhelius/turbo-tests) measured on
+  consoles. Its programs show their results on the screen, so they run from
+  step 2 on; until then `src/huc6280.rs` checks its numbers
 
 **Done when:** the single-step tests pass, or each that doesn't has its
 reason.
@@ -172,7 +177,7 @@ together, and an Arcade Card game plays.
 | Risk | What we do |
 |---|---|
 | The processor's waits for the picture chip's memory depend on the width, the sprites on the line and the moment | The test cards measure exactly this. Games come first: most don't notice |
-| The test cards say nothing about what a console shows | Their author may have written the numbers down on the PC Engine developers' forum. Without them, two other emulators that agree are the next best |
+| The test cards say nothing about what a console shows | Turbo Tests does the same jobs with the numbers from three consoles beside them. The cards come second |
 | The single-step tests are an emulator's | As for the 32X: manual and console win |
 | CD games time their openings by the drive, and a few hang when it's too quick or too slow | The commands take the time they did, from what Mednafen, Mesen and Geargrafx worked out. The hard games run at every step |
 | A picture that changes width partway | Few games do it. It has a test card of its own in step 2 |
@@ -196,4 +201,6 @@ aren't in these yet. Each is checked in the step that uses it.
 - **Tests:** [SingleStepTests/huc6280](https://github.com/SingleStepTests/huc6280)
   (MIT); the test cards in
   [HuC's examples](https://github.com/pce-devel/huc/tree/master/examples/asm/elmer)
-  (Boost)
+  (Boost); [Turbo Tests](https://github.com/drhelius/turbo-tests) (MIT), by
+  Geargrafx's author, measured on a CoreGrafx, a SuperGrafx and a Duo, with a
+  [guide to the hardware](https://github.com/drhelius/turbo-tests/wiki)
