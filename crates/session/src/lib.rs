@@ -23,5 +23,5 @@ pub use input::{Action, HotkeyEvent, InputMapper, default_bindings, game_buttons
 pub use nav::{NavAction, NavInput};
 pub use players::{Player, Players};
 pub use recording::Recording;
-pub use session::{Movie, Notice, SLOT_COUNT, Seat, Session, SlotInfo, Status, bios_roots, find_bios, find_firmware};
+pub use session::{BiosFolders, Movie, Notice, SLOT_COUNT, Seat, Session, SlotInfo, Status, bios_roots, find_firmware};
 pub use storage::{FirmwareFile, FirmwareSource, GameFiles, Paths, Slot};

@@ -2493,7 +2493,7 @@ mod tests {
         let config = tessera_session::Config::default();
         let wanted = SystemKind::GameBoy.bios_files();
         let named = |name: &str| wanted.iter().find(|b| b.file_name == name).unwrap();
-        let found = |paths: &Paths, name: &str| find_firmware(named(name), "gb", &config, paths);
+        let found = |paths: &Paths, name: &str| find_firmware(named(name), "gb", &tessera_session::BiosFolders::new(&config, paths), paths);
         assert_eq!(found(&paths, "cgb_boot.bin").as_deref(), Some("BIOS/cgb_boot.bin"));
         assert_eq!(found(&paths, "dmg_boot.bin").as_deref(), Some("bios/DMG_BOOT.BIN"));
         assert_eq!(found(&paths, "sgb2_boot.bin"), None);

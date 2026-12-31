@@ -110,6 +110,8 @@ your saves and settings.
 ### Fixed
 
 - **Search:** Enter on a keyboard starts the chosen game.
+- **BIOS folders:** large ones, or ones on a network, hold up starting a game
+  and the settings much less.
 
 ## [0.4.0] - 2026-12-28
 
