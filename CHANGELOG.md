@@ -57,6 +57,8 @@ betas before 0.1.0 are on the
   do, such as jumping by letter, favorites and settings.
 - **Search:** Up from the keys or the games goes to the button that picks the
   system. The shoulder buttons change it from anywhere, as before.
+- **Search on Android:** with a controller, the system's keyboard no longer
+  covers Tessera's letters.
 - **Library:** the row of systems starts where the games do, and always shows
   the chosen system in full.
 - **Settings:** Folders is a page in the list now, and BIOS files has one of

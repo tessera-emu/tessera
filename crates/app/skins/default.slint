@@ -1875,7 +1875,8 @@ export component App inherits Window {
             Field {
                 text: search;
                 hint: typing ? "" : S.tall || S.small ? "Search" : "Search your games";
-                take-keys: searching || can-open-files || system-keyboard;
+                // Not on Android with the keys here: its keyboard would cover them.
+                take-keys: can-open-files || system-keyboard;
                 replace: typing;
                 done: !typing && !S.caret && search-result >= 0;
                 edited(t) => { root.search-edited(t); }
