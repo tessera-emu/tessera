@@ -14,7 +14,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Tessera',
-			description: 'One app for the games of many consoles: Game Boy, Game Boy Advance, NES, Super Nintendo and PlayStation, on Windows, macOS, Linux and Android.',
+			description: 'One app for the games of many consoles: Game Boy, Game Boy Advance, NES, Super Nintendo, Genesis and PlayStation, on Windows, macOS, Linux and Android.',
 			logo: { src: '../assets/icons/tessera.svg', alt: '' },
 			favicon: '/favicon.svg',
 			customCss: ['./src/styles/tessera.css'],
@@ -77,6 +77,26 @@ export default defineConfig({
 								{ label: 'Options and details', slug: 'super-nintendo/details' },
 							],
 						},
+						{
+							label: 'Genesis',
+							items: [
+								{ label: 'Overview', slug: 'genesis' },
+								{ label: 'Games checked', slug: 'genesis/games' },
+								{ label: 'Accuracy tests', slug: 'genesis/tests' },
+								{ label: 'Options and details', slug: 'genesis/details' },
+							],
+						},
+						{ label: 'Sega CD', slug: 'sega-cd' },
+						{ label: '32X', slug: '32x' },
+						{
+							label: 'Master System and Game Gear',
+							items: [
+								{ label: 'Overview', slug: 'master-system' },
+								{ label: 'Games checked', slug: 'master-system/games' },
+								{ label: 'Options and details', slug: 'master-system/details' },
+							],
+						},
+						{ label: 'SG-1000', slug: 'sg-1000' },
 					],
 				},
 				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'moving', 'files', 'skins', 'requirements', 'troubleshooting'] },

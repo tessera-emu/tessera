@@ -442,6 +442,7 @@ contract, the structs, the shared files (`tokens.slint`, `icons.slint`,
 |---|---|
 | 0.1 | The first. Contract v3 |
 | 0.4 | Added `places` and what goes with it (`place-clicked`, `caret`, `home-row`, `home-item`, `home-resumes`, `library-kind`, `kind-clicked`, `options` and its callbacks, `edit-typing`, `menu-more`, `settings-over-game`, `search-columns`, `system-columns`, `slot-columns`), `Theme.on-focus` and `Theme.panel`, and the icons `home`, `folder`, `close`, `copy`, `more` and `play-solid`. The built-in skin's look changed, and with it the shared files' colors and sizes |
+| 0.5 | Added the first start's setup (`setup-title`, `setup-text`, `setup-page`, `setup-back`, `setup-rows`, `setup-item`, `setup-help`, `setup-clicked`), `scan-status` and `scan-share`, `settings-headings` and `settings-can-remove`, and the icons `chip`, `console`, `info`, `monitor`, `person` and `speaker` |
 
 - **Adding** something skins can do without breaks nothing. A skin that uses
   it needs that Tessera or later.

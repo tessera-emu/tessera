@@ -3,9 +3,10 @@
 # Tessera
 
 One app for the games of many consoles. Tessera plays **Game Boy**, **Game
-Boy Color**, **Game Boy Advance**, **NES**, **Super Nintendo** and
-**PlayStation** games on Windows, macOS, Linux and Android, with more
-systems to come.
+Boy Color**, **Game Boy Advance**, **NES**, **Super Nintendo**,
+**PlayStation**, **Genesis**, **Sega CD**, **32X**, **Master System**,
+**Game Gear** and **SG-1000** games on Windows, macOS, Linux and Android,
+with more systems to come.
 
 **[Download](https://github.com/tessera-emu/tessera/releases/latest)** ·
 **[Install](docs/guide/install.md)** ·
@@ -46,6 +47,11 @@ is included.</sub>
 | [NES, Famicom, Famicom Disk System](docs/guide/nes.md) | Playable: passes all of AccuracyCoin's tests | [1,391 games start](docs/systems/nes/test-roms.md#games) |
 | [Game Boy Advance](docs/guide/game-boy-advance.md) | Playable: with the handheld's BIOS or without | [1,543 games start](docs/systems/gba/compatibility.md) |
 | [Super Nintendo, Super Famicom](docs/guide/super-nintendo.md) | Playable: with every chip a cartridge was sold with | [All but 4 of 1,781 games start](docs/systems/snes/compatibility.md) |
+| [Genesis, Mega Drive](docs/guide/genesis.md) | Playable, and new: three and six buttons, the mouse and light guns | [1,141 files run](docs/systems/megadrive/compatibility.md) |
+| [Sega CD, Mega-CD](docs/guide/sega-cd.md) | Playable, and new: needs the console's BIOS | |
+| [32X](docs/guide/32x.md) | Playable, and new: needs a faster device | |
+| [Master System, Game Gear](docs/guide/master-system.md) | Playable, and new: with FM sound and 3-D games | [885 files run](docs/systems/mastersystem/compatibility.md) |
+| [SG-1000, SC-3000](docs/guide/sg-1000.md) | Playable, and new: with the SC-3000's keyboard | [90 games run](docs/systems/sg-1000/compatibility.md) |
 
 The aim is the consoles from the 8-bit era up to the PS3 and Xbox 360: see
 [which systems are next](docs/guide/roadmap.md).

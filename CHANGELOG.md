@@ -6,6 +6,11 @@ betas before 0.1.0 are on the
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+Sega's consoles, from the SG-1000 to the 32X, and one Tessera folder for
+your saves and settings.
+
 ### Added
 
 - **Genesis and Mega Drive:** games from the Americas, Japan and Europe
@@ -101,6 +106,10 @@ betas before 0.1.0 are on the
   four digits after the colon too, as many are written.
 - **Android:** most games take between a tenth and a quarter less of the
   processor, which helps slower devices the most.
+
+### Fixed
+
+- **Search:** Enter on a keyboard starts the chosen game.
 
 ## [0.4.0] - 2026-12-28
 
@@ -266,6 +275,7 @@ Windows, macOS, Linux and Android.
   [Installing](docs/guide/install.md) says what to do.
 - With PGXP, a thin gap can show now and then in a few PlayStation games.
 
+[0.5.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.5.0
 [0.4.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.4.0
 [0.3.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.3.0
 [0.2.0]: https://github.com/tessera-emu/tessera/releases/tag/v0.2.0

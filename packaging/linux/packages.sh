@@ -32,7 +32,7 @@ common=(
   --url https://github.com/tessera-emu/tessera
   --vendor "Tessera contributors"
   --maintainer "Tessera contributors <https://github.com/tessera-emu/tessera>"
-  --description "Emulator for Game Boy, NES, Super Nintendo and PlayStation games
+  --description "Emulator for Game Boy, NES, Super Nintendo, Genesis and PlayStation games
 A library of your games, played with a controller, a keyboard or a touch
 screen, with save states, rewind and shaders. It comes with no games."
 )
