@@ -487,8 +487,8 @@ pub fn key_move(key: usize, a: NavAction) -> Option<usize> {
 }
 
 /// What a direction does in Search: over the keys (at the left, or under the
-/// results on an upright screen), the results in their grid, and out to the
-/// places. As [`on_places`]; `None` when `a` is Search's own.
+/// results on an upright screen), the results in their grid, the button with
+/// the systems over them, and out to the places. As [`on_places`]; `None` when `a` is Search's own.
 pub fn search_input(
     st: &mut State,
     ui: &ComponentInstance,
@@ -497,6 +497,17 @@ pub fn search_input(
 ) -> Option<bool> {
     if let Some(took) = on_places(st, ui, a) {
         return Some(took);
+    }
+    // The caret is on the button with the systems, over the rest.
+    if st.nav_row == ROW_TABS {
+        match a {
+            NavAction::Left => step_scope(st, ui, -1),
+            NavAction::Right | NavAction::Accept => step_scope(st, ui, 1),
+            NavAction::Down | NavAction::Back => set_nav_row(st, ui, ROW_CONTENT),
+            NavAction::Up => {}
+            _ => return None,
+        }
+        return Some(false);
     }
     if !matches!(
         a,
@@ -516,9 +527,8 @@ pub fn search_input(
                 NavAction::Left if keys => st.search_result = None,
                 NavAction::Left => to_places(st, ui),
                 NavAction::Right if (i + 1).is_multiple_of(cols) => {}
-                NavAction::Up if to == i && !(upright && keys) => {
-                    st.search_result = if keys { Some(i) } else { None }
-                }
+                NavAction::Up if to == i && keys => set_nav_row(st, ui, ROW_TABS),
+                NavAction::Up if to == i => st.search_result = None,
                 NavAction::Down if to == i && upright && keys => st.search_result = None,
                 NavAction::Down if to == i && upright => to_places(st, ui),
                 _ => st.search_result = Some(to),
@@ -529,7 +539,8 @@ pub fn search_input(
             None if a == NavAction::Left && !upright => to_places(st, ui),
             None if a == NavAction::Down && upright => to_places(st, ui),
             None if a == NavAction::Right && !upright => st.search_result = first,
-            None if a == NavAction::Up && upright => st.search_result = first,
+            None if a == NavAction::Up && upright && results > 0 => st.search_result = first,
+            None if a == NavAction::Up => set_nav_row(st, ui, ROW_TABS),
             None => {}
         },
         // The caret is in the field.
@@ -537,6 +548,8 @@ pub fn search_input(
             NavAction::Down if results > 0 => st.search_result = first,
             NavAction::Down if upright => to_places(st, ui),
             NavAction::Left if !upright && st.browse.query.is_empty() => to_places(st, ui),
+            NavAction::Up => set_nav_row(st, ui, ROW_TABS),
+            NavAction::Right if st.browse.query.is_empty() => set_nav_row(st, ui, ROW_TABS),
             _ => {}
         },
     }

@@ -3464,13 +3464,37 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
     skin::set_if_changed(ui, "searching", Value::Bool(true));
 }
 
+/// Search the next or previous of All systems and each system the library
+/// holds.
+fn step_scope(st: &mut State, ui: &ComponentInstance, step: isize) {
+    let mut scopes: Vec<Option<&'static GameSystem>> = vec![None];
+    scopes.extend(
+        SYSTEMS
+            .into_iter()
+            .map(Some)
+            .filter(|s| st.entries.iter().any(|e| e.system == *s)),
+    );
+    let at = scopes
+        .iter()
+        .position(|s| *s == st.browse.system)
+        .unwrap_or(0) as isize;
+    let next = (at + step).rem_euclid(scopes.len() as isize) as usize;
+    st.browse.system = scopes[next];
+    st.browse.filter = 0;
+    st.selected = 0;
+    skin::set(
+        ui,
+        "library-system",
+        Value::String(st.browse.system.map_or("", |s| s.name).into()),
+    );
+}
+
 /// The search screen's input: the arrows move over the on-screen keyboard,
 /// A types the key, X deletes, Y adds a space, Start (or Done) goes to the
 /// results, B goes back. A keyboard types straight into the field: Enter
 /// goes to the results, and Backspace deletes rather than going back.
 fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], frame: &InputFrame) {
-    // The scope: the button, or LB / RB, steps through All systems and each
-    // system the library holds.
+    // The scope: the button, or LB / RB.
     let step =
         if std::mem::take(&mut st.search_scope_clicked) || actions.contains(&NavAction::NextPage) {
             1
@@ -3480,31 +3504,16 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             0
         };
     if step != 0 {
-        let mut scopes: Vec<Option<&'static GameSystem>> = vec![None];
-        scopes.extend(
-            SYSTEMS
-                .into_iter()
-                .map(Some)
-                .filter(|s| st.entries.iter().any(|e| e.system == *s)),
-        );
-        let at = scopes
-            .iter()
-            .position(|s| *s == st.browse.system)
-            .unwrap_or(0) as isize;
-        let next = (at + step).rem_euclid(scopes.len() as isize) as usize;
-        st.browse.system = scopes[next];
-        st.browse.filter = 0;
-        st.selected = 0;
-        skin::set(
-            ui,
-            "library-system",
-            Value::String(st.browse.system.map_or("", |s| s.name).into()),
-        );
+        step_scope(st, ui, step);
         show_search(st, ui);
     }
     let held = st.held.clone();
     let fresh = |code: &str| frame.codes.iter().any(|c| c == code) && !held.contains(code);
     let mut typed: Option<usize> = st.search_key_clicked.take();
+    // Enter on the scope button comes from the field as well.
+    if st.nav_row == ROW_TABS && st.keyboard_last && typed == Some(KEY_DONE) {
+        typed = None;
+    }
     // A tapped key brings the focus back to the keys.
     if typed.is_some() {
         st.search_result = None;
@@ -3646,6 +3655,9 @@ fn search_input(st: &mut State, ui: &ComponentInstance, actions: &[NavAction], f
             }
         }
         edited = true;
+    }
+    if edited && st.nav_row == ROW_TABS {
+        set_nav_row(st, ui, ROW_CONTENT);
     }
     if edited || moved {
         show_search(st, ui);

@@ -88,6 +88,7 @@ than one kind.
 | A game's options | Tab | Y |
 | Favorite | Space | X |
 | Grid or list, in the library | V | Select |
+| Another system, in search | Page Up and Page Down | Shoulder buttons |
 | Another letter | `[` and `]` | Triggers |
 | The top of the library (again for Home) | Esc | B |
 | Another player, on Home | V | Select |

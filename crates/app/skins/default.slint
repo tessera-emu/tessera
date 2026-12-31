@@ -1882,7 +1882,9 @@ export component App inherits Window {
                 accepted => { root.search-key-clicked(43); }
             }
             if !typing && search != "" : Pill { y: (parent.height - self.height) / 2; quiet: true; icon: "close"; clicked => { root.search-key-clicked(42); } }
-            if !typing : Pill { y: (parent.height - self.height) / 2; label: search-scope; clicked => { root.search-scope-clicked(); } }
+            if !typing && nav-row == 1 : Icon { name: "chevron-left"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+            if !typing : Pill { y: (parent.height - self.height) / 2; label: search-scope; focused: nav-row == 1; clicked => { root.search-scope-clicked(); } }
+            if !typing && nav-row == 1 : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
         }
         if keys : pad := KeyPad {
             x: S.left;
@@ -1914,7 +1916,7 @@ export component App inherits Window {
                 x: parent.margin;
                 y: 0;
                 height: 22 * S.p;
-                text: search == "" ? "Recently played" : games.length == 1 ? "1 game" : games.length + " games";
+                text: search == "" && search-scope == "All systems" ? "Recently played" : games.length == 1 ? "1 game" : games.length + " games";
                 font-size: 17 * S.p;
                 font-weight: 600;
             }
@@ -1935,13 +1937,16 @@ export component App inherits Window {
             if games.length == 0 && search != "" : Words { x: parent.margin; y: 0; height: 22 * S.p; text: "No games match."; color: Theme.muted; font-size: 16 * S.p; }
         }
         Hints {
-            if search-result >= 0 : Hint { button: "A"; label: "Play"; }
-            if search-result >= 0 : Hint { button: "Y"; key: "Tab"; label: "Options"; }
-            if search-result >= 0 : Hint { button: "X"; label: "Favorite"; }
-            if search-result < 0 && keys : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
-            if search-result < 0 && keys : Hint { button: "Y"; key: "Space"; label: "Space"; }
+            property <bool> on-game: search-result >= 0 && nav-row == 0;
+            property <bool> on-keys: keys && (typing || (search-result < 0 && nav-row == 0));
+            if on-game : Hint { button: "A"; label: "Play"; }
+            if on-game : Hint { button: "Y"; key: "Tab"; label: "Options"; }
+            if on-game : Hint { button: "X"; label: "Favorite"; }
+            if on-keys : Hint { button: "X"; key: "Backspace"; label: "Delete"; }
+            if on-keys : Hint { button: "Y"; key: "Space"; label: "Space"; }
+            if !typing && nav-row == 1 : Hint { button: "A"; label: "Change"; }
             if typing : Hint { button: "Start"; key: "Enter"; label: "Done"; }
-            if !typing && search-result < 0 : Hint { button: "LB / RB"; label: "Where"; }
+            if !typing : Hint { button: "LB / RB"; label: "System"; }
             Hint { button: "B"; label: typing ? "Cancel" : "Back"; }
         }
     }
