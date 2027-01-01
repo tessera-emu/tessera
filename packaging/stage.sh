@@ -156,7 +156,7 @@ case "${1:-}" in
         "$here/licenses/sameboy.txt"
       section "DocBoy (MIT License): parts of the Game Boy's pixel pipeline follow it" \
         "$here/licenses/docboy.txt"
-      section "mGBA (Mozilla Public License 2.0): the MBC7's EEPROM and the TAMA5 cartridge are ported from it" \
+      section "mGBA (Mozilla Public License 2.0): the MBC7's EEPROM and the TAMA5 cartridge are ported from it, and the Game Boy Advance's cheats, link cable and cartridge extras follow it" \
         "$here/licenses/mgba.txt"
       section "OpenBIOS (MIT License), from PCSX-Redux: the PlayStation's BIOS when the player has none" \
         "$here/licenses/openbios.txt"
@@ -168,6 +168,16 @@ case "${1:-}" in
         "$here/licenses/geolith.txt"
       section "NeoCD (LGPL-3.0-or-later): the Neo Geo CD's board and drive follow it" \
         "$here/licenses/neocd.txt"
+      section "Nuked-OPN2 (LGPL-2.1-or-later): the Genesis's FM sound chip is a port of it" \
+        "$here/licenses/nuked-opn2.txt"
+      section "snes_spc (LGPL-2.1-or-later): the Super Nintendo's sound chip follows it" \
+        "$here/licenses/snes-spc.txt"
+      section "emu2413 (MIT License): the Master System's FM sound chip, and the Famicom's VRC7, follow it" \
+        "$here/licenses/emu2413.txt"
+      section "ares (ISC License): the Super Nintendo's sound processor, Virtua Racing's chip and parts of the 32X follow it" \
+        "$here/licenses/ares.txt"
+      section "Emulators under the GNU General Public License that parts of Tessera come from" \
+        "$here/licenses/gpl.txt"
       glslang="$(source_of glslang-sys)"
       section "glslang (BSD-3-Clause and others, as listed), built into librashader" \
         "$glslang/native/glslang/LICENSE.txt"

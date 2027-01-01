@@ -1,0 +1,26 @@
+Parts of Tessera are ported from these emulators or follow them. They are free
+software under the GNU General Public License, version 3 or (where it says so)
+version 2 or any later version, as Tessera is; its text is in LICENSE.txt.
+
+- BlastEm, by Michael Pavone: the Genesis's picture, its square wave sound
+  chip, and parts of the Sega CD
+  https://www.retrodev.com/blastem/
+- bsnes, by Near and the bsnes team: the Super Nintendo's timing, picture and
+  cartridge chips
+  https://github.com/bsnes-emu/bsnes
+- FCEUX and FCEUmm, by their contributors (version 2 or later): some of the
+  NES's cartridge boards
+  https://github.com/libretro/libretro-fceumm
+- Geargrafx, by Ignacio Sanchez: the TurboGrafx-16's sound, pads and CD drive
+  https://github.com/drhelius/Geargrafx
+- jgenesis, by jsgroth: parts of the 32X
+  https://github.com/jsgroth/jgenesis
+- Mednafen, by its contributors (version 2 or later): the arithmetic of the
+  PlayStation's picture, and parts of the 32X's processors
+  https://mednafen.github.io/
+- Mesen, by Sour: the NES's cartridge boards and arcade machines, and the
+  TurboGrafx-16's sound
+  https://github.com/SourMesen/Mesen2
+- NanoBoyAdvance, by fleroviux: the Game Boy Advance's multiplications, and the
+  timing of its picture, sound and memory
+  https://github.com/nba-emu/NanoBoyAdvance
