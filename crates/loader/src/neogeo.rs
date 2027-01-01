@@ -186,6 +186,10 @@ pub fn put_together<F: Read + Seek>(game: &Cartridge, archives: &mut [zip::ZipAr
         }
     }
     image[..4].copy_from_slice(b"NEO\x01");
+    // The file has everything as the console sees it, not as the chips do.
+    if !tessera_neogeo::put_right(&mut image, game.board) {
+        return Err(zip::result::ZipError::InvalidArchive("the chips aren't what this board has".into()));
+    }
     // The number SNK gave the game, which is in its program.
     if sizes[0] > 0x10A {
         image.copy_within(0x1108..0x110A, 40);

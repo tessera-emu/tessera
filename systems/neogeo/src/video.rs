@@ -8,6 +8,8 @@
 
 use tessera_core::{Framebuffer, StateError, StateReader, StateWriter};
 
+use crate::guard::TextBanks;
+
 /// Ticks of the board's crystal in a dot and a line, and lines in a picture.
 const DOT: u64 = 4;
 pub const LINE: u64 = 384 * DOT;
@@ -54,6 +56,7 @@ const NEVER: u64 = u64::MAX;
 /// the system latch that reach it.
 pub struct Wiring<'a> {
     pub tiles: &'a [u8],
+    pub text_banks: TextBanks,
     pub sprites: Tiles<'a>,
     pub shrink: &'a [u8],
     pub shadow: bool,
@@ -121,6 +124,25 @@ pub fn arrange(tiles: &mut [u8]) {
             *to = (u64::from(half(64)) | u64::from(half(0)) << 32).to_le_bytes();
         }
     }
+}
+
+/// Which 4,096 tiles a line of text has, in a game with a list of them: each
+/// is two entries, and one that changes it takes a line more.
+fn bank_of_line(memory: &[u16; 0x8800], row: usize) -> u16 {
+    let wanted = (row + 30) % 32;
+    let (mut bank, mut line) = (0, 0);
+    for entry in (0..64).step_by(2) {
+        let to = memory[0x7580 + entry];
+        if memory[0x7500 + entry] == 0x200 && to & 0xFF00 == 0xFF00 {
+            bank = to & 3;
+            line += 1;
+        }
+        if line >= wanted {
+            break;
+        }
+        line += 1;
+    }
+    bank ^ 3
 }
 
 /// Every bit in the lowest of four.
@@ -296,9 +318,21 @@ impl Video {
         for (dot, color) in dots.iter_mut().zip(&self.lines[usize::from(self.line & 1)]) {
             *dot = colors[usize::from(color.wrapping_sub(1) & 0xFFF)];
         }
+        let of_line = match wiring.text_banks {
+            TextBanks::Lines => bank_of_line(&self.memory, row),
+            _ => 0,
+        };
         for (column, dots) in dots.as_chunks_mut::<8>().0.iter_mut().enumerate() {
             let entry = usize::from(self.memory[0x7000 + column * 32 + row]);
-            let tile = (entry & 0xFFF) * 32 + y;
+            let bank = match wiring.text_banks {
+                TextBanks::None => 0,
+                TextBanks::Lines => of_line,
+                TextBanks::Tiles => {
+                    let six = self.memory[0x7500 + (row + 31) % 32 + column / 6 * 32];
+                    !six >> ((5 - column % 6) * 2) & 3
+                }
+            };
+            let tile = (usize::from(bank) << 12 | entry & 0xFFF) * 32 + y;
             for (x, dots) in dots.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 // The tile's columns are two dots each, the third one first.
                 let two = wiring.tiles.get(tile + [0x10, 0x18, 0, 8][x]);
@@ -460,6 +494,7 @@ mod tests {
     use super::*;
 
     const BARE: Wiring = Wiring {
+        text_banks: TextBanks::None,
         tiles: &[],
         sprites: Tiles(&[]),
         shrink: &[],

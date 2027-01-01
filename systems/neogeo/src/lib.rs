@@ -10,14 +10,16 @@ mod board;
 mod cart;
 mod console;
 mod fm;
+mod guard;
 mod rtc;
 mod samples;
+mod scramble;
 mod squares;
 mod video;
 pub mod ym2610;
 
 pub use bios::{Bios, Chips};
-pub use cart::LoadError;
+pub use cart::{LoadError, put_right};
 pub use console::NeoGeo;
 
 use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};

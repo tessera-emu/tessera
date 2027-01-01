@@ -184,17 +184,28 @@ impl System for NeoGeo {
     /// The arcade's memory, then the memory card's.
     fn battery_save(&self) -> Option<Vec<u8>> {
         let wires = &self.board.as_ref()?.wires;
-        Some([&wires.backup[..], &wires.card[..]].concat())
+        let mut all = [&wires.backup[..], &wires.card[..]].concat();
+        let cart = wires.cart.guard.kept().into_iter().flatten();
+        all.extend(cart.flat_map(|word| word.to_be_bytes()));
+        Some(all)
     }
 
     fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
         let wires = &mut self.board.as_mut().ok_or("there's no BIOS yet")?.wires;
-        let parts = data.split_at_checked(wires.backup.len());
-        let (backup, card) = parts
-            .filter(|(_, card)| card.len() == wires.card.len())
-            .ok_or("it isn't the size of a Neo Geo's memory and card")?;
+        let parts = data
+            .split_at_checked(wires.backup.len())
+            .and_then(|(backup, rest)| Some((backup, rest.split_at_checked(wires.card.len())?)))
+            .filter(|(_, (_, cart))| {
+                cart.len() == wires.cart.guard.kept().map_or(0, |k| k.len() * 2)
+            });
+        let (backup, (card, cart)) =
+            parts.ok_or("it isn't the size of a Neo Geo's memory and card")?;
         wires.backup.copy_from_slice(backup);
         wires.card.copy_from_slice(card);
+        let to = wires.cart.guard.kept_mut().into_iter().flatten();
+        for (to, from) in to.zip(cart.as_chunks::<2>().0) {
+            *to = u16::from_be_bytes(*from);
+        }
         Ok(())
     }
 

@@ -1,7 +1,7 @@
 # Neo Geo and Neo Geo CD plan
 
 Begun 2026-12-31, on the [decisions](#decisions) as recommended; any can
-still change. Games that aren't scrambled can be played.
+still change. All the cartridge games can be played.
 
 **Goal:** SNK's Neo Geo, in the arcade (MVS, 1990) and at home (AES), and the
 Neo Geo CD and CDZ: accurate first, every game of the library starts, and
@@ -156,10 +156,18 @@ memory card, and finds it again.
 
 ### 4. The scrambled games
 
-- [ ] The program's banks and the chips that guard it
-- [ ] Sprites, text, samples and sound programs put right as a game loads
+- [x] The program's banks and the chips that guard it
+- [x] Sprites, text, samples and sound programs put right as a game loads
 
 **Done when:** every game in the library starts, or has its reason on a list.
+
+**Done** 2027-01-01: all 119 start, with sound. What's put right is the same as
+MAME's own code makes of random chips, for all 32 kinds of board
+(`tools/compare-neogeo-boards.sh`), so for the variants that aren't on the test
+card too. The 19 on it run four minutes of play with buttons pressed, and a
+picture of each was looked at. *Fatal Fury 2* and *Super Sidekicks* asked their
+chip 187,084 questions, and every answer was the one Geolith has. The largest
+takes a third of a second to load on a Mac. The Retroid is measured in step 5.
 
 ### 5. Cartridges in the app
 
@@ -190,7 +198,7 @@ memory card, and finds it again.
 | Risk | What we do |
 |---|---|
 | No tests with a real console's answers | Two emulators to compare with, the diagnostics BIOS, and Geolith's list of faults that real machines have too |
-| A large game is 92 MB unpacked, and putting one right takes work at every start | Measured on the Retroid in step 4. If it's too slow, the work is shared between the processor's cores or done as the tiles are first drawn |
+| A large game is 92 MB unpacked, and putting one right takes work at every start | A third of a second on a Mac, by several of its cores at once. Measured on the Retroid in step 5. If it's too slow, the work is shared between the processor's cores or done as the tiles are first drawn |
 | The CD's 7 MB of memory in every save state | Most of it changes only while a game loads, so rewind keeps little. The Arcade Card's 2 MB showed the case to look for |
 | One disc to test with | More discs before step 7, or the guide says how few were tried |
 | Code that looks free and isn't | FinalBurn Neo's license forbids commercial use, so nothing comes from it, not even to read beside |

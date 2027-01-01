@@ -11,6 +11,7 @@ use tessera_cpu::{m68k, z80};
 
 use crate::bios::Bios;
 use crate::cart::Cart;
+use crate::guard::TextBanks;
 use crate::rtc::Rtc;
 use crate::video::{self, Tiles, Video, Wiring};
 use crate::ym2610::Ym2610;
@@ -130,6 +131,11 @@ impl Wires {
             } else {
                 &self.bios.text
             },
+            text_banks: if self.cart_chips() {
+                self.cart.text_banks
+            } else {
+                TextBanks::None
+            },
             sprites: Tiles(self.cart.sprites()),
             shrink: &self.bios.shrink,
             shadow: self.latch & SHADOW != 0,
@@ -142,14 +148,14 @@ impl Wires {
         usize::from(!self.on(FIRST_PALETTE)) * 0x1000 + (addr as usize >> 1 & 0xFFF)
     }
 
-    /// The 68000 reads a word. Nothing changes for having been read.
+    /// The 68000 reads a word.
     fn read(&mut self, addr: u32) -> u16 {
         let at = addr as usize & 0xFFFE;
         match addr >> 20 & 0xF {
             0 if addr < 0x80 && !self.on(CART_VECTORS) => word(&self.bios.main, at),
             0 => self.cart.fixed(addr),
             1 => word(&self.ram[..], at),
-            2 => self.cart.banked(addr),
+            2 => self.cart.read(addr, &self.ram[..]),
             3 => self.read_port(addr),
             4..=7 => self.video.colors[self.color(addr)],
             8..=0xB => 0xFF00 | u16::from(self.card[addr as usize >> 1 & 0x7FF]),
@@ -192,7 +198,7 @@ impl Wires {
         let at = addr as usize & 0xFFFE;
         match addr >> 20 & 0xF {
             1 => put(&mut self.ram[..], at, value, half),
-            2 if addr >= 0x2F_FFF0 => self.cart.select(value as u8),
+            2 => self.cart.write(addr, value, half),
             3 => self.write_port(addr, value, half),
             4..=7 => {
                 let at = self.color(addr);
@@ -265,7 +271,7 @@ impl Wires {
     pub fn save_state(&self, w: &mut StateWriter) {
         w.u64(self.clock);
         w.u64(self.z80_clock);
-        w.u32(self.cart.bank);
+        self.cart.save_state(w);
         for memory in [
             &self.ram[..],
             &self.backup[..],
@@ -291,7 +297,7 @@ impl Wires {
     pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         self.clock = r.u64()?;
         self.z80_clock = r.u64()?;
-        self.cart.bank = r.u32()? & 0xF0_0000;
+        self.cart.load_state(r)?;
         r.bytes_into(&mut self.ram[..])?;
         r.bytes_into(&mut self.backup[..])?;
         r.bytes_into(&mut self.card[..])?;
@@ -308,7 +314,7 @@ impl Wires {
         self.nmi_on = r.bool()?;
         self.nmi_due = r.bool()?;
         for window in &mut self.windows {
-            *window = r.u32()? & 0x3_FFFF;
+            *window = r.u32()? & 0x3F_FFFF;
         }
         Ok(())
     }
@@ -349,7 +355,7 @@ impl z80::Bus for Wires {
             2 => {
                 let small = usize::from(port & 3);
                 let size = 0x800u32 << small;
-                self.windows[3 - small] = u32::from(port >> 8) * size & 0x3_FFFF;
+                self.windows[3 - small] = u32::from(port >> 8) * size & 0x3F_FFFF;
                 0
             }
             _ => 0,
@@ -424,7 +430,7 @@ impl Board {
         (w.told, w.answer) = (0, 0);
         (w.unread, w.nmi_on, w.nmi_due) = (false, false, false);
         w.windows = WINDOWS;
-        w.cart.select(0);
+        w.cart.reset();
         w.ym.reset();
         self.z80.reset();
     }

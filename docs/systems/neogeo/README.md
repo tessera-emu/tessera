@@ -1,7 +1,6 @@
 # Neo Geo and Neo Geo CD
 
-Cartridge games that aren't scrambled can be played. The scrambled ones and
-the discs say they can't be yet. [The plan](plan.md) has what comes next.
+Cartridge games can be played. The discs say they can't be yet. [The plan](plan.md) has what comes next.
 
 The crate is `systems/neogeo`:
 
@@ -13,6 +12,8 @@ The crate is `systems/neogeo`:
 | `fm.rs`, `squares.rs`, `samples.rs` | Its four FM voices, its three square waves and its seven channels of samples, ported from [ymfm](https://github.com/aaronsgiles/ymfm) |
 | `rtc.rs` | The arcade board's clock |
 | `cart.rs`, `bios.rs` | The cartridge's chips and the board's own |
+| `scramble.rs` | Puts right what the later cartridges scrambled, as a game loads |
+| `guard.rs` | The chips that choose the program's bank or answer questions |
 | `console.rs` | The whole, as the app runs it |
 
 It needs `neogeo.zip` in the BIOS folder, or a game's archive with the BIOS's
@@ -21,7 +22,7 @@ there's none for a region. As a home console it takes `aes.zip`, or the
 Universe BIOS from `neogeo.zip`.
 
 A game's save is the arcade board's 64 KB of memory, then the memory card's
-2 KB. Coins go in with Select, which is Select on the home console.
+2 KB, and for *Jockey Grand Prix* the cartridge's 8 KB. Coins go in with Select, which is Select on the home console.
 
 ## Testing
 
@@ -34,6 +35,17 @@ passes and says so.
 `tools/compare-neogeo-sound.sh` sets the sound chip beside ymfm, built from its
 C++, which it downloads: 24 scripts of register writes, and every sample and
 every read has to be the same.
+
+`tools/compare-neogeo-boards.sh` does the same for the scrambled cartridges,
+with MAME's own code and random chips: all 32 kinds of board.
+
+## The scrambled cartridges
+
+MAME's list names each game's board, and `put_right` undoes what that board
+scrambles, so the core always gets a `.neo` file's image as flash cartridges
+have it. Which chip answers questions, and how the text's tiles are found
+past the first 4,096, is then told from the game's number and a few bytes of
+its program, as Geolith does, so a `.neo` file works the same.
 
 ## How a game is known
 

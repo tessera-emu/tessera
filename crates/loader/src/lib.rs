@@ -746,10 +746,6 @@ fn neo_geo_archive(name: &str, file: impl Read + std::io::Seek, beside: &mut Bes
 /// Build a Neo Geo game from the archive `data`, and the one of the game
 /// it's a variant of.
 fn neo_geo(name: &str, data: Vec<u8>, game: &neogeo::Cartridge, beside: &mut Beside) -> Result<Loaded, LoadError> {
-    // The later boards scramble what's in their chips, or answer questions.
-    if !game.board.is_empty() {
-        return Err(LoadError::NotPlayableYet { system: "Protected Neo Geo" });
-    }
     let invalid = |e: zip::result::ZipError| LoadError::InvalidRom(Box::new(e));
     // Many archives have the BIOS in with the game's chips.
     let mut bios = tessera_neogeo::Chips::default();

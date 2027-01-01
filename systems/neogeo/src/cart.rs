@@ -4,7 +4,11 @@
 use std::fmt;
 use std::ops::Range;
 
+use tessera_core::{StateError, StateReader, StateWriter};
+
 use crate::bios::swap;
+use crate::guard::{self, Bank, Guard, TextBanks};
+use crate::scramble::{Parts, in_parallel, unscramble};
 use crate::video::arrange;
 use crate::ym2610::Samples;
 use crate::{NEO_HEADER, is_neo};
@@ -42,6 +46,28 @@ pub struct Cart {
     sprites: Range<usize>,
     /// Where the program's window is.
     pub bank: u32,
+    pub guard: Guard,
+    pub text_banks: TextBanks,
+}
+
+/// Puts right what the board scrambles in `image`, a `.neo` file's but for
+/// that. `false` if it can't be.
+pub fn put_right(image: &mut [u8], board: &str) -> bool {
+    let sizes = [4, 8, 12, 16, 24]
+        .map(|field| u32::from_le_bytes(image[field..field + 4].try_into().unwrap()) as usize);
+    let mut rest = &mut image[NEO_HEADER..];
+    let [program, text, sound, samples, sprites] =
+        sizes.map(|size| rest.split_off_mut(..size).unwrap_or_default());
+    unscramble(
+        board,
+        Parts {
+            program,
+            text,
+            sound,
+            samples,
+            sprites,
+        },
+    )
 }
 
 impl Cart {
@@ -65,9 +91,12 @@ impl Cart {
         if program.len() < 2 {
             return Err(LoadError::NoProgram);
         }
+        let kind = guard::of(&image);
         // The chips have the program's words low byte first.
         swap(&mut image[program.clone()]);
-        arrange(&mut image[sprites.clone()]);
+        let tiles = image[sprites.clone()].as_chunks_mut::<128>().0;
+        in_parallel(tiles, &|_, tiles| arrange(tiles.as_flattened_mut()));
+        let (guard, text_banks) = kind;
         let mut cart = Cart {
             image,
             program,
@@ -76,6 +105,8 @@ impl Cart {
             samples,
             sprites,
             bank: 0,
+            guard,
+            text_banks,
         };
         cart.select(0);
         Ok(cart)
@@ -93,12 +124,60 @@ impl Cart {
     }
 
     /// The window on the rest, at $200000.
-    pub fn banked(&self, addr: u32) -> u16 {
+    fn banked(&self, addr: u32) -> u16 {
         self.program_word(self.bank as usize + (addr as usize & (WINDOW - 1)))
     }
 
+    /// What's at $200000: the window, or a chip's answer. `ram` is the
+    /// 68000's.
+    pub fn read(&mut self, addr: u32, ram: &[u8]) -> u16 {
+        if let Guard::None = self.guard {
+            return self.banked(addr);
+        }
+        let program = &self.image[self.program.clone()];
+        let word = |at: u32| {
+            let at = at as usize;
+            u16::from_be_bytes([program[at], program[at + 1]])
+        };
+        let answer = self.guard.read(addr & !1, word, ram);
+        answer.unwrap_or_else(|| self.banked(addr))
+    }
+
+    /// A word written there, or the half of it that `half` has.
+    pub fn write(&mut self, addr: u32, value: u16, half: u16) {
+        match self.guard.write(addr & !1, value, half) {
+            Some(Bank::Number(bank)) => self.select(bank),
+            Some(Bank::At(at)) => self.bank = at,
+            None => {}
+        }
+        self.show_header();
+    }
+
+    fn show_header(&mut self) {
+        if let Some(header) = self.guard.header() {
+            self.image[self.program.clone()][0x100..0x104].copy_from_slice(&header);
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.select(0);
+        self.guard.reset();
+    }
+
+    pub fn save_state(&self, w: &mut StateWriter) {
+        w.u32(self.bank);
+        self.guard.save_state(w);
+    }
+
+    pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        self.bank = r.u32()? & 0xFF_FFFE;
+        self.guard.load_state(r)?;
+        self.show_header();
+        Ok(())
+    }
+
     /// Move the window; a bank that isn't there is the first one.
-    pub fn select(&mut self, bank: u8) {
+    fn select(&mut self, bank: u8) {
         let at = WINDOW * (1 + usize::from(bank & 7));
         self.bank = match self.program.len() {
             ..=WINDOW => 0,
