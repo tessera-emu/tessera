@@ -141,7 +141,7 @@ middle of a line shows from that line's start.
 **Done when:** `replay` agrees with itself and a game plays through a level
 by hand.
 
-**Done** 2026-12-31, but for a level played by hand. `replay` agrees with
+**Done** 2027-01-01, and played by hand on the Mac. `replay` agrees with
 itself, rewind too. The sound chip gives the same as ymfm for 24 scripts of
 register writes, every sample and every read
 (`tools/compare-neogeo-sound.sh`). All 100 games that aren't scrambled have
