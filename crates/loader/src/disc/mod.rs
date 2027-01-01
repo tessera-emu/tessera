@@ -395,14 +395,23 @@ pub fn playstation(disc: &mut dyn Disc) -> Result<Option<PlayStationDisc>, DiscE
 }
 
 /// Whether `disc` is a PC Engine's or TurboGrafx-CD's: the second sector of
-/// its first track that isn't music says so.
+/// its first track that isn't music says so, or the seventeenth for one of
+/// Games Express's.
 pub fn pc_engine(disc: &mut dyn Disc) -> Result<bool, DiscError> {
     let Some(start) = disc.tracks().iter().find(|t| t.kind != TrackKind::Audio && t.length > 1).map(|t| t.start) else {
         return Ok(false);
     };
     let mut sector = [0u8; SECTOR_BYTES];
     disc.read_sector(start + 1, &mut sector)?;
-    Ok(disc::user_data(&sector).is_some_and(tessera_pcengine::is_cd))
+    if disc::user_data(&sector).is_some_and(tessera_pcengine::is_cd) {
+        return Ok(true);
+    }
+    let at = tessera_pcengine::GAMES_EXPRESS_SECTOR;
+    if start != 0 || disc.lead_out() <= at {
+        return Ok(false);
+    }
+    disc.read_sector(at, &mut sector)?;
+    Ok(disc::user_data(&sector).is_some_and(tessera_pcengine::is_games_express))
 }
 
 /// What a Sega CD disc says about itself.
@@ -535,6 +544,18 @@ pub(crate) mod tests {
 
     /// A Sega CD disc's first sectors, with `region` as its license
     /// program's telling byte.
+    /// One of Games Express's.
+    pub fn games_express_image() -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in 0..20u32 {
+            let data: &[u8] = if i == 16 { b"\x01CD001\x01\x00HACKER CD ROM SYSTEM    " } else { &[] };
+            let mut s = [0u8; SECTOR_BYTES];
+            disc::cooked_sector(TrackKind::Mode1, i, data, &mut s);
+            out.extend_from_slice(&s);
+        }
+        out
+    }
+
     pub fn sega_cd_image(region: u8) -> Vec<Vec<u8>> {
         let mut s = vec![vec![0u8; 2048]; 20];
         let mut put = |at: usize, text: &[u8]| s[0][at..at + text.len()].copy_from_slice(text);

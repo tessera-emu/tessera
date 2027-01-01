@@ -146,6 +146,8 @@ pub struct Psg {
     to_sample: u32,
     sum: [i32; 2],
     level: [f32; 2],
+    /// How loud it is beside the CD's sound.
+    pub beside: f32,
     pub out: Vec<f32>,
 }
 
@@ -167,6 +169,7 @@ impl Psg {
             to_sample: SAMPLE,
             sum: [0; 2],
             level: [0.0; 2],
+            beside: 1.0,
             out: Vec::new(),
         }
     }
@@ -309,7 +312,7 @@ impl Psg {
 
     fn sample(&mut self) {
         for (sum, level) in self.sum.iter_mut().zip(&mut self.level) {
-            let v = std::mem::take(sum) as f32 / (SAMPLE as f32 * LOUDEST * LOUD);
+            let v = std::mem::take(sum) as f32 * self.beside / (SAMPLE as f32 * LOUDEST * LOUD);
             *level += (v - *level) * HIGH_PASS;
             self.out.push((v - *level).clamp(-1.0, 1.0));
         }

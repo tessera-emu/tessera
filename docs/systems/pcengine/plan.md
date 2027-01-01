@@ -1,7 +1,6 @@
 # TurboGrafx-16 and PC Engine plan
 
-Draft, 2026-12-31. Steps 0 to 5 are done: cards play, with their sound,
-controllers and saves, and the SuperGrafx's too.
+Draft, 2026-12-31. All of its steps are done.
 
 **Goal:** NEC's PC Engine (1987) and its American TurboGrafx-16, the
 SuperGrafx, and the CD add-on with all its cards: accurate first, every
@@ -168,26 +167,34 @@ that use it if it's there.
 
 ### 6. The drive
 
-- [ ] Discs known by what's on them, with their titles
-- [ ] The drive's commands, its timing, and the card's memory
-- [ ] CD audio, and the fader
+- [x] Discs known by what's on them. They have no titles worth showing, so the
+  file's name is used
+- [x] The drive's commands, its timing, and the card's memory
+- [x] CD audio, and the fader
+- [x] Turbo Tests' disc: 60 of its 62 tests pass. The other two ask for what
+  disc images don't keep
 
 **Done when:** the System Card shows its opening, plays an audio disc, and
 starts a game.
 
 ### 7. Speech and the Arcade Card
 
-- [ ] The speech chip, its memory and how it's filled from the disc
-- [ ] The Arcade Card
+- [x] The speech chip, its memory and how it's filled from the disc
+- [x] The Arcade Card
 
 **Done when:** *Ys Book I & II*'s opening keeps speech, music and picture
 together, and an Arcade Card game plays.
 
 ### 8. Every disc
 
-- [ ] Every CD game in the library run, and the problems looked into
-- [ ] The Game Express card, the older System Cards, and the Memory Base 128
-- [ ] The guide's page, and speed on the Retroid
+- [x] Every CD game in the library run, all 374 of them, and
+  [the problems looked into](compatibility.md)
+- [x] The older System Cards, used if the newer isn't there, and the Memory
+  Base 128. Five games don't start without that box
+- [x] The Games Express card, with one of the six discs that need it
+- [x] Speed on the Retroid Pocket 5: eight discs run at 462 to 513 frames a
+  second
+- [x] The guide's page
 
 **Done when:** every disc starts, or has its reason on a list.
 

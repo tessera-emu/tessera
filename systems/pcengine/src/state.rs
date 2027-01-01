@@ -39,6 +39,21 @@ impl Io<'_, '_> {
         Ok(())
     }
 
+    pub fn u64(&mut self, v: &mut u64) -> Done {
+        match self {
+            Io::Save(w) => w.u64(*v),
+            Io::Load(r) => *v = r.u64()?,
+        }
+        Ok(())
+    }
+
+    pub fn f64(&mut self, v: &mut f64) -> Done {
+        let mut bits = v.to_bits();
+        self.u64(&mut bits)?;
+        *v = f64::from_bits(bits);
+        Ok(())
+    }
+
     pub fn i32(&mut self, v: &mut i32) -> Done {
         let mut bits = *v as u32;
         self.u32(&mut bits)?;
@@ -74,6 +89,14 @@ impl Io<'_, '_> {
             Io::Load(r) => r.bytes_into(v)?,
         }
         Ok(())
+    }
+
+    /// Bytes, no more than `most`.
+    pub fn list(&mut self, v: &mut Vec<u8>, most: usize) -> Done {
+        let mut n = v.len();
+        self.place(&mut n, most)?;
+        v.resize(n, 0);
+        self.bytes(v)
     }
 
     pub fn words(&mut self, v: &mut [u16]) -> Done {

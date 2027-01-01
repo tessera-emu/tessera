@@ -31,12 +31,16 @@ impl Core {
     }
 }
 
-pub fn export(sav: &[u8]) -> CoreSave {
-    CoreSave {
-        srm: sav.to_vec(),
+/// Also says what stays behind.
+pub fn export(sav: &[u8]) -> (CoreSave, Vec<String>) {
+    let more = sav.len() > SIZE;
+    let save = CoreSave {
+        srm: sav[..sav.len().min(SIZE)].to_vec(),
         rtc: None,
         written: None,
-    }
+    };
+    let left = "the Memory Base 128's saves stay here".to_string();
+    (save, more.then_some(left).into_iter().collect())
 }
 
 pub fn import(save: &CoreSave) -> Result<Vec<u8>, String> {
@@ -56,8 +60,11 @@ mod tests {
     #[test]
     fn a_save_goes_there_and_back() {
         let sav: Vec<u8> = (0..SIZE).map(|i| i as u8).collect();
-        assert_eq!(import(&export(&sav)).unwrap(), sav);
-        assert!(import(&export(&[0; 0x8000])).is_err());
-        assert!(import(&export(&sav[1..])).is_err());
+        assert_eq!(import(&export(&sav).0).unwrap(), sav);
+        assert!(import(&export(&sav[1..]).0).is_err());
+        let (mut save, left) = export(&[7; SIZE + 0x2_0000]);
+        assert_eq!((save.srm.len(), left.len()), (SIZE, 1));
+        save.srm.resize(0x8000, 0);
+        assert!(import(&save).is_err());
     }
 }

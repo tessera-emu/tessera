@@ -1,16 +1,24 @@
 # TurboGrafx-16 and PC Engine
 
 NEC's PC Engine (1987), the TurboGrafx-16 in North America, with the
-SuperGrafx and the CD add-on. Cards play, the SuperGrafx's too. CD games show in
-the library, and starting one says it can't be played yet.
+SuperGrafx and the CD add-on. Cards play, the SuperGrafx's too, and so do CD
+games: [what was tried](compatibility.md).
 
 | | |
 |---|---|
-| **Status** | Cards playable (2026-12-31) |
+| **Status** | Playable (2026-12-31), CD games the newest |
 | **Code** | `systems/pcengine`, with the CPU in `crates/cpu/src/huc6280.rs` |
 | **Games** | `.pce`, and `.sgx` for the SuperGrafx, in a `.zip` or `.7z` or not, in the ES-DE folders `pcengine`, `tg16` and `supergrafx`; CD games in `pcenginecd` and `tg-cd` |
 | **Firmware** | None for cards. A CD game needs a System Card: `syscard3.pce` |
 | **Players** | Five |
+
+The System Cards are looked for under these names, in the BIOS folder:
+
+| File | Needed? | What it adds |
+|---|---|---|
+| `syscard3.pce` (or `syscard3u.pce`) | For CD games | System Card 3.0, with the memory most later games need |
+| `gexpress.pce` (or `gecard.pce`) | For Games Express's discs | The card those start from, and no other |
+| `syscard2.pce`, `syscard1.pce` | No | Used only if the newer isn't there. Many games don't start on them |
 
 For players: [its page in the guide](../../guide/turbografx.md). Also here: the
 [plan](plan.md), with the steps still to come, [saves](saves.md) and
@@ -31,12 +39,21 @@ For players: [its page in the guide](../../guide/turbografx.md). Also here: the
 - The SuperGrafx: its second picture chip, the chip that chooses between the
   two, and its 32 KB. Turbo Tests' 30 tests for it pass, and its picture
   matches.
+- CD games: the drive with its seeks and the disc's turning, CD audio, the
+  fader, speech, the memory of a Super System Card, and the Arcade Card. Of the
+  62 tests on Turbo Tests' disc, 60 pass
+  (`crates/loader/tests/pcengine_cd.rs`).
+- The Memory Base 128, the box that some CD games save to, always plugged in
+  for them.
 - Save states, rewind, saves, and cheats as patches of memory.
 
 ## Known gaps
 
-- **CD games** don't play yet.
-- **The TurboLink cable and the Memory Base 128** aren't there.
+- **Index marks past the first, and the flag for pre-emphasis,** which disc
+  images don't keep, so the drive can't tell of them. Those are the two tests
+  that fail.
+- **Choosing an older System Card** while the newest is there.
+- **The TurboLink cable** isn't there.
 - **The sound** hasn't been set beside a console's.
 
 ## Options
@@ -60,6 +77,11 @@ In Settings › Systems › TurboGrafx-16, for every game or for one.
 - `psg.rs`: the sound. Each channel is added up over a sample's 64 clocks, so
   no filter is needed for the highest notes. Waves go up and down from the
   middle, as on the later of the two sound chips.
+- `cd/`: the add-on, which runs by events beside the processor. `drive.rs` has
+  the bus, the commands and CD audio; `pickup.rs` where the pickup is over the
+  turning disc, which decides how long a seek takes; `adpcm.rs` the speech;
+  `arcade.rs` the Arcade Card. The System Card is a card like any other.
+- `base.rs`: the Memory Base 128, between the console and its controllers.
 - `pads.rs`: what's in the port. `card.rs`: the boards. `state.rs`: the fields
   of a save state, named once for saving and loading.
 - The console always says it's American and has a CD unit: every game takes the
@@ -71,7 +93,10 @@ In Settings › Systems › TurboGrafx-16, for every game or for one.
   of Turbo Tests (MIT), by Ignacio Sanchez.
 - [Geargrafx](https://github.com/drhelius/Geargrafx) (GPL-3.0-or-later) and
   [Mesen](https://github.com/SourMesen/Mesen2) (GPL-3.0), for the sound, the
-  controllers, and the list of games for the three-button pad.
+  controllers, the drive and the speech, and the list of games for the
+  three-button pad. The seeks go back to Dave Shadoff's
+  [measurements](https://github.com/pce-devel/PCECD_seek) (MIT).
+- Vincent Cruz's [notes on the Memory Base 128](https://github.com/BlockoS/mb128).
 - SingleStepTests (MIT), for the processor.
 
 ## How games are told apart
