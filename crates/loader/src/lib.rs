@@ -16,12 +16,13 @@ use std::path::Path;
 use tessera_core::{DiscError, System, SystemInfo};
 
 pub mod disc;
+mod neogeo;
 mod saves;
 mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use tessera_core::hash::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SUPERGRAFX, SYSTEMS, TURBOGRAFX_16, TURBOGRAFX_CD, folder_key, use_names};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, NEO_GEO, NEO_GEO_CD, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SUPERGRAFX, SYSTEMS, TURBOGRAFX_16, TURBOGRAFX_CD, folder_key, use_names};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -50,6 +51,9 @@ pub enum SystemKind {
     PcEngine,
     /// The TurboGrafx-CD, which the same core plays.
     PcEngineCd,
+    /// The Neo Geo, in the arcade and at home.
+    NeoGeo,
+    NeoGeoCd,
 }
 
 impl SystemKind {
@@ -88,10 +92,11 @@ impl SystemKind {
             SystemKind::MasterSystem => false,
             SystemKind::GameGear => true,
             SystemKind::PcEngine | SystemKind::PcEngineCd => false,
+            SystemKind::NeoGeo | SystemKind::NeoGeoCd => false,
         }
     }
 
-    pub const ALL: [SystemKind; 13] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::SegaCd, SystemKind::Sega32x, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear, SystemKind::PcEngine, SystemKind::PcEngineCd];
+    pub const ALL: [SystemKind; 15] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::SegaCd, SystemKind::Sega32x, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear, SystemKind::PcEngine, SystemKind::PcEngineCd, SystemKind::NeoGeo, SystemKind::NeoGeoCd];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -109,6 +114,8 @@ impl SystemKind {
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_INFO,
             SystemKind::PcEngine => SystemInfo { name: self.label(), ..tessera_pcengine::INFO },
             SystemKind::PcEngineCd => SystemInfo { name: self.label(), ..tessera_pcengine::CD_INFO },
+            SystemKind::NeoGeo => tessera_neogeo::INFO,
+            SystemKind::NeoGeoCd => tessera_neogeo::CD_INFO,
         }
     }
 
@@ -134,6 +141,8 @@ impl SystemKind {
             SystemKind::Sg1000 => "SG-1000",
             SystemKind::MasterSystem => "Master System",
             SystemKind::GameGear => "Game Gear",
+            SystemKind::NeoGeo => "Neo Geo",
+            SystemKind::NeoGeoCd => "Neo Geo CD",
             // Sold under two names.
             SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::PcEngine | SystemKind::PcEngineCd => self.main_system().shown_name(),
         }
@@ -157,6 +166,8 @@ impl SystemKind {
             // Its games are cards, and start by themselves.
             SystemKind::PcEngine => &[],
             SystemKind::PcEngineCd => tessera_pcengine::CD_BIOS,
+            SystemKind::NeoGeo => tessera_neogeo::BIOS,
+            SystemKind::NeoGeoCd => tessera_neogeo::CD_BIOS,
         }
     }
 
@@ -176,6 +187,7 @@ impl SystemKind {
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
             SystemKind::PcEngine => tessera_pcengine::SETTINGS,
             SystemKind::PcEngineCd => tessera_pcengine::CD_SETTINGS,
+            SystemKind::NeoGeo | SystemKind::NeoGeoCd => &[],
         }
     }
 
@@ -187,7 +199,7 @@ impl SystemKind {
             SystemKind::GameBoy => &["gb", "gbc", "sgb"],
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
             // Not a PSP's way of packing one.
-            SystemKind::SegaCd | SystemKind::PcEngineCd => &["cue", "chd", "m3u", "ccd", "mds"],
+            SystemKind::SegaCd | SystemKind::PcEngineCd | SystemKind::NeoGeoCd => &["cue", "chd", "m3u", "ccd", "mds"],
             // .fds and .qd = a Famicom Disk System disk.
             SystemKind::Nes => &["nes", "fds", "qd"],
             // .mb = a game sent over the link cable, which starts in RAM.
@@ -206,6 +218,8 @@ impl SystemKind {
             SystemKind::GameGear => &["gg"],
             // .sgx = for the SuperGrafx, though most of its are .pce too.
             SystemKind::PcEngine => &["pce", "sgx"],
+            // Or an archive with its chips in it: [`neogeo`].
+            SystemKind::NeoGeo => &["neo"],
         }
     }
 
@@ -218,7 +232,7 @@ impl SystemKind {
     /// Whether its games are on discs, which are read in pieces and never
     /// whole.
     pub fn uses_discs(self) -> bool {
-        matches!(self, SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd)
+        matches!(self, SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd | SystemKind::NeoGeoCd)
     }
 
     /// Identify a system from a file name's extension: the first it could
@@ -334,6 +348,9 @@ pub enum LoadError {
     NotAGameDisc { name: String },
     /// A system whose games show in the library but don't run yet.
     NotPlayableYet { system: &'static str },
+    /// An archive without some of its chips, which another that should be
+    /// beside it has.
+    NeedsArchive { name: String },
     /// [`load_linked`] on a system without a link cable.
     NoLinkCable { system: &'static str },
 }
@@ -355,6 +372,7 @@ impl fmt::Display for LoadError {
             Self::Disc(e) => write!(f, "{e}"),
             Self::NotAGameDisc { name } => write!(f, "{name:?} isn't a disc of a game Tessera plays"),
             Self::NotPlayableYet { system } => write!(f, "{system} games can't be played yet"),
+            Self::NeedsArchive { name } => write!(f, "it needs {name} beside it, which has the rest of its chips"),
             Self::NoLinkCable { system } => write!(f, "{system} games can't be linked"),
         }
     }
@@ -533,7 +551,7 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             None => (None, String::new()),
         },
         // Discs aren't read whole: `identify_file`.
-        SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd | SystemKind::NeoGeoCd => return Err(LoadError::UnknownFormat { name: file.name }),
         SystemKind::Nes if tessera_nes::is_disk(&file.data) => {
             // A disk's sides, without the header some files have.
             if file.data.starts_with(b"FDS\x1A") {
@@ -582,6 +600,7 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             hashed = tessera_pcengine::card(&file.data);
             (None, String::new())
         }
+        SystemKind::NeoGeo => return neo_identity(&file.name, &file.data),
     };
     Ok(Identity {
         kind,
@@ -615,6 +634,29 @@ pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -
             }
             file.seek(std::io::SeekFrom::Start(0)).map_err(LoadError::Io)?;
         }
+    }
+    // Neither of a Neo Geo cartridge's files is read whole, as large as
+    // they are.
+    if name.to_ascii_lowercase().ends_with(".neo") {
+        let mut header = Vec::new();
+        file.take(tessera_neogeo::NEO_HEADER as u64).read_to_end(&mut header).map_err(LoadError::Io)?;
+        return neo_identity(name, &header);
+    }
+    if name.to_ascii_lowercase().ends_with(".zip") {
+        if let Some(game) = neo_geo_archive(name, &mut file, beside)? {
+            return Ok(Identity {
+                kind: SystemKind::NeoGeo,
+                file_name: format!("{}.neo", game.name),
+                system: &NEO_GEO,
+                also: None,
+                header_title: game.title.to_string(),
+                crc32: None,
+                sha1: None,
+                serial: String::new(),
+                region: "",
+            });
+        }
+        file.seek(std::io::SeekFrom::Start(0)).map_err(LoadError::Io)?;
     }
     if !disc::is_disc(name) {
         let mut data = Vec::new();
@@ -658,6 +700,19 @@ pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -
             region: cd.region,
         });
     }
+    if disc::neo_geo(d.as_mut()).map_err(LoadError::Disc)? {
+        return Ok(Identity {
+            kind: SystemKind::NeoGeoCd,
+            file_name: disc::unpacked_name(name).to_string(),
+            system: &NEO_GEO_CD,
+            also: None,
+            header_title: String::new(),
+            crc32: None,
+            sha1: None,
+            serial: String::new(),
+            region: "",
+        });
+    }
     let ps = disc::playstation(d.as_mut()).map_err(LoadError::Disc)?.ok_or_else(not_a_game)?;
     Ok(Identity {
         kind: SystemKind::PlayStation,
@@ -669,6 +724,39 @@ pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -
         sha1: None,
         serial: ps.serial,
         region: ps.region,
+    })
+}
+
+/// The Neo Geo cartridge a zip holds, if it's one's: with the archive of the
+/// game it's a variant of beside it, where that has some of its chips.
+fn neo_geo_archive(name: &str, file: impl Read + std::io::Seek, beside: &mut Beside) -> Result<Option<&'static neogeo::Cartridge>, LoadError> {
+    let Some(mut chips) = neogeo::chips(file) else { return Ok(None) };
+    let Some((game, in_two)) = neogeo::find(name, &chips) else { return Ok(None) };
+    if in_two {
+        let other = format!("{}.zip", game.parent);
+        chips.extend(beside(&other).ok().and_then(neogeo::chips).unwrap_or_default());
+        if !neogeo::is_whole(game, &chips) {
+            return Err(LoadError::NeedsArchive { name: other });
+        }
+    }
+    Ok(Some(game))
+}
+
+/// What a `.neo` file is, from its header.
+fn neo_identity(name: &str, header: &[u8]) -> Result<Identity, LoadError> {
+    if !tessera_neogeo::is_neo(header) {
+        return Err(LoadError::UnknownFormat { name: name.to_string() });
+    }
+    Ok(Identity {
+        kind: SystemKind::NeoGeo,
+        file_name: name.to_string(),
+        system: &NEO_GEO,
+        also: None,
+        header_title: String::new(),
+        crc32: None,
+        sha1: None,
+        serial: String::new(),
+        region: "",
     })
 }
 
@@ -763,7 +851,7 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::Sega32x | SystemKind::Sg1000 | SystemKind::MasterSystem | SystemKind::PcEngine | SystemKind::PcEngineCd)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::Sega32x | SystemKind::Sg1000 | SystemKind::MasterSystem | SystemKind::PcEngine | SystemKind::PcEngineCd | SystemKind::NeoGeo | SystemKind::NeoGeoCd)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             Some(SystemKind::GameGear) => gears.push(game_gear(&file)?),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
@@ -839,6 +927,9 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
             file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
         });
     }
+    if disc::neo_geo(set.discs[set.first].as_mut()).map_err(LoadError::Disc)? {
+        return Err(LoadError::NotPlayableYet { system: NEO_GEO_CD.name });
+    }
     let own = eboot.and_then(|title| {
         let ps = disc::playstation(set.discs[set.first].as_mut()).ok().flatten();
         eboot_name(&title, &ps.map_or(String::new(), |p| p.serial))
@@ -866,6 +957,9 @@ pub fn disc_names(name: &str) -> Vec<String> {
 /// [`load`], and for a Genesis cartridge the disc of the same name beside
 /// it ([`disc_names`]), if there is one.
 pub fn load_beside(name: &str, data: Vec<u8>, beside: &mut Beside) -> Result<Loaded, LoadError> {
+    if is_zip(&data) && neo_geo_archive(name, Cursor::new(&data), beside)?.is_some() {
+        return Err(LoadError::NotPlayableYet { system: NEO_GEO.name });
+    }
     let mut loaded = load(name, data)?;
     if loaded.kind != SystemKind::Megadrive {
         return Ok(loaded);
@@ -903,7 +997,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             (Box::new(gb), title)
         }
         // Discs are read in pieces: `load_disc`.
-        SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd | SystemKind::NeoGeoCd => return Err(LoadError::UnknownFormat { name: file.name }),
         SystemKind::Megadrive | SystemKind::Sega32x => {
             let console = tessera_megadrive::Genesis::new(&file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
@@ -913,6 +1007,7 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let console = tessera_pcengine::PcEngine::new(&file.data, crc32(tessera_pcengine::card(&file.data)), kind.game_system(&file).id == SUPERGRAFX.id).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())
         }
+        SystemKind::NeoGeo => return Err(LoadError::NotPlayableYet { system: NEO_GEO.name }),
         SystemKind::Sg1000 => {
             let console = tessera_sg1000::Sg1000::new(&file.data, crc32(&file.data), file.name.to_ascii_lowercase().ends_with(".sc")).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())

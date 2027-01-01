@@ -5691,6 +5691,7 @@ dependencies = [
  "tessera-gpu",
  "tessera-mastersystem",
  "tessera-megadrive",
+ "tessera-neogeo",
  "tessera-nes",
  "tessera-pcengine",
  "tessera-psx",
@@ -5717,6 +5718,13 @@ dependencies = [
  "tessera-core",
  "tessera-cpu",
  "tessera-jit",
+]
+
+[[package]]
+name = "tessera-neogeo"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
 ]
 
 [[package]]

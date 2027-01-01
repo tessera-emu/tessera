@@ -112,6 +112,8 @@ impl SystemKind {
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => [megadrive::Core::GenesisPlusGx, megadrive::Core::PicoDrive].map(Core::MasterSystem).to_vec(),
             SystemKind::PcEngine | SystemKind::PcEngineCd => pcengine::Core::ALL.into_iter().map(Core::PcEngine).collect(),
+            // Nothing runs, so nothing is kept yet.
+            SystemKind::NeoGeo | SystemKind::NeoGeoCd => Vec::new(),
         }
     }
 
@@ -135,6 +137,7 @@ impl SystemKind {
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => Vec::new(),
             SystemKind::PcEngine | SystemKind::PcEngineCd => Vec::new(),
+            SystemKind::NeoGeo | SystemKind::NeoGeoCd => Vec::new(),
         }
     }
 }

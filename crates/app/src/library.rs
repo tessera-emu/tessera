@@ -983,9 +983,10 @@ fn read_one(
             },
         )),
         // A disc that can't be read yet (a sheet's file missing, say)
-        // stays as listed, and is tried again next time.
-        Err(err @ tessera_loader::LoadError::Disc(_)) => {
-            log::warn!("cannot read the disc {location}: {err}");
+        // stays as listed, and is tried again next time. So does an archive
+        // without the one that has the rest of its chips.
+        Err(err @ (tessera_loader::LoadError::Disc(_) | tessera_loader::LoadError::NeedsArchive { .. })) => {
+            log::warn!("cannot read {location}: {err}");
             return None;
         }
         Err(err) => {
@@ -996,6 +997,12 @@ fn read_one(
     Some((game, bytes))
 }
 
+/// What MAME's list calls the Neo Geo cartridge in an archive, whose own name
+/// is short: `mslug.zip` is "Metal Slug".
+pub(crate) fn listed_title<'a>(name: &str, system: &GameSystem, id: &'a Id) -> Option<&'a str> {
+    (system.id == "neogeo" && tessera_loader::is_archive(name) && !id.header_title.is_empty()).then_some(id.header_title.as_str())
+}
+
 /// Fill in `e` from what reading it found. False if it isn't a game.
 fn apply(e: &mut Entry, k: &Known) -> bool {
     match &k.game {
@@ -1004,6 +1011,7 @@ fn apply(e: &mut Entry, k: &Known) -> bool {
             if let Some(title) = id
                 .dat_name
                 .as_deref()
+                .or_else(|| listed_title(&e.name, system, id))
                 .map(clean_title)
                 .or_else(|| file_title(if tessera_loader::is_eboot(&e.name) { &id.file_name } else { &e.name }))
             {
@@ -1214,8 +1222,10 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 9";
-/// The same, but for the Games Express discs it took for nothing.
+const IDS_VERSION: &str = "tessera library ids 10";
+/// The same, but for the Neo Geo's games, which it took for nothing.
+const IDS_VERSION_9: &str = "tessera library ids 9";
+/// And Games Express's discs.
 const IDS_VERSION_8: &str = "tessera library ids 8";
 /// That too, and the TurboGrafx's archives of several copies.
 const IDS_VERSION_7: &str = "tessera library ids 7";
@@ -1289,7 +1299,7 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
     let mut lines = text.lines();
     let keep: fn(&Known) -> bool = match lines.next() {
         Some(IDS_VERSION) => |_| true,
-        Some(IDS_VERSION_8) => |k| k.game.is_some(),
+        Some(IDS_VERSION_9 | IDS_VERSION_8) => |k| k.game.is_some(),
         Some(IDS_VERSION_7) => |k| k.game.as_ref().is_some_and(|(system, _)| system.id != "pcengine"),
         Some(IDS_VERSION_0_5) => still_right_0_5,
         Some(IDS_VERSION_0_4) => still_right,
@@ -1637,7 +1647,7 @@ pub const OTHER_SYSTEMS: &[&str] = &[
     "gamecube", "gc", "gmaster", "gx4000", "intellivision",
     "j2me", "jaguar", "laserdisc", "lynx", "macintosh", "mame",
     "megaduck", "model2", "model3", "msx", "msx1", "msx2", "msxturbor",
-    "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds", "neogeo", "neogeocd",
+    "multivision", "n3ds", "n64", "n64dd", "naomi", "naomi2", "nds",
     "ngage", "ngp", "ngpc", "odyssey2", "openbor", "oric", "pc", "pc88", "pc98",
     "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
     "ps4", "psp", "psvita", "pv1000", "samcoupe", "saturn", "scummvm",

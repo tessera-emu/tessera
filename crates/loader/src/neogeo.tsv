@@ -1,0 +1,3492 @@
+# Made by tools/make-neogeo-list.py from MAME's neogeo.xml (CC0) at 954def46685cd0276671138fbd032036b1a771fb.
+nam1975			NAM-1975
+	P	cc9fc951	0	80000	load16_word_swap
+	S	7988ba51	0	20000	
+	M	ba874463	0	40000	
+	V1	a7c3d5e5	0	80000	
+	V2	55e670b3	0	80000	
+	V2	ab0d8368	80000	80000	
+	V2	df468e28	100000	80000	
+	C	32ea98e1	0	80000	load16_byte
+	C	cbc4064c	1	80000	load16_byte
+	C	0151054c	100000	80000	load16_byte
+	C	0a32570d	100001	80000	load16_byte
+	C	90b74cc2	200000	80000	load16_byte
+	C	e62bed58	200001	80000	load16_byte
+bstars			Baseball Stars Professional (Arcade)
+	P	c100b5f5	0	80000	load16_word_swap
+	S	1a7fd0c6	0	20000	
+	M	4ecaa4ee	0	40000	
+	V1	b7b925bd	0	80000	
+	V1	329f26fc	80000	80000	
+	V1	0c39f3c8	100000	80000	
+	V1	c7e11c38	180000	80000	
+	V2	04a733d1	0	80000	
+	C	aaff2a45	0	80000	load16_byte
+	C	3ba0f7e4	1	80000	load16_byte
+	C	96f0fdfa	100000	80000	load16_byte
+	C	5fd87f2f	100001	80000	load16_byte
+	C	807ed83b	200000	80000	load16_byte
+	C	5a3cad41	200001	80000	load16_byte
+bstarsh	bstars		Baseball Stars Professional (Home console)
+	P	3bc7790e	0	80000	load16_word_swap
+	S	1a7fd0c6	0	20000	
+	M	4ecaa4ee	0	40000	
+	V1	b7b925bd	0	80000	
+	V1	329f26fc	80000	80000	
+	V1	0c39f3c8	100000	80000	
+	V1	c7e11c38	180000	80000	
+	V2	04a733d1	0	80000	
+	C	aaff2a45	0	80000	load16_byte
+	C	3ba0f7e4	1	80000	load16_byte
+	C	96f0fdfa	100000	80000	load16_byte
+	C	5fd87f2f	100001	80000	load16_byte
+	C	807ed83b	200000	80000	load16_byte
+	C	5a3cad41	200001	80000	load16_byte
+tpgolf			Top Player's Golf
+	P	f75549ba	0	80000	load16_word_swap
+	P	b7809a8f	80000	80000	load16_word_swap
+	S	7b3eb9b1	0	20000	
+	M	4cc545e6	0	20000	
+	V1	ff97f1cb	0	80000	
+	V2	d34960c6	0	80000	
+	V2	9a5f58d4	80000	80000	
+	V2	30f53e54	100000	80000	
+	V2	5ba0f501	180000	80000	
+	C	0315fbaf	0	80000	load16_byte
+	C	b4c15d59	1	80000	load16_byte
+	C	8ce3e8da	100000	80000	load16_byte
+	C	29725969	100001	80000	load16_byte
+	C	9a7146da	200000	80000	load16_byte
+	C	1e63411a	200001	80000	load16_byte
+	C	2886710c	300000	80000	load16_byte
+	C	422af22d	300001	80000	load16_byte
+mahretsu			Mahjong Kyo Retsuden
+	P	fc6f53db	0	80000	load16_word_swap
+	S	2bd05a06	0	20000	
+	M	c71fbb3b	0	20000	
+	V1	b2fb2153	0	80000	
+	V1	8503317b	80000	80000	
+	V2	4999fb27	0	80000	
+	V2	776fa2a2	80000	80000	
+	V2	b3e7eeea	100000	80000	
+	C	f1ae16bc	0	80000	load16_byte
+	C	bdc13520	1	80000	load16_byte
+	C	9c571a37	100000	80000	load16_byte
+	C	7e81cb29	100001	80000	load16_byte
+maglord			Magician Lord (Arcade)
+	P	bd0a492d	0	80000	load16_word_swap
+	S	1c5369a2	0	20000	
+	M	26259f0f	0	40000	
+	V1	cc0455fd	0	80000	
+	V2	f94ab5b7	0	80000	
+	V2	232cfd04	80000	80000	
+	C	806aee34	0	80000	load16_byte
+	C	34aa9a86	1	80000	load16_byte
+	C	c4c2b926	100000	80000	load16_byte
+	C	9c46dcf4	100001	80000	load16_byte
+	C	69086dec	200000	80000	load16_byte
+	C	ab7ac142	200001	80000	load16_byte
+maglordh	maglord		Magician Lord (Home console)
+	P	599043c5	0	80000	load16_word_swap
+	S	1c5369a2	0	20000	
+	M	26259f0f	0	40000	
+	V1	cc0455fd	0	80000	
+	V2	f94ab5b7	0	80000	
+	V2	232cfd04	80000	80000	
+	C	806aee34	0	80000	load16_byte
+	C	34aa9a86	1	80000	load16_byte
+	C	c4c2b926	100000	80000	load16_byte
+	C	9c46dcf4	100001	80000	load16_byte
+	C	69086dec	200000	80000	load16_byte
+	C	ab7ac142	200001	80000	load16_byte
+ridhero			Riding Hero
+	P	d4aaf597	0	80000	load16_word_swap
+	S	eb5189f0	0	20000	
+	M	92e7b4fe	0	40000	
+	V1	cdf74a42	0	80000	
+	V1	e2fd2371	80000	80000	
+	V2	94092bce	0	80000	
+	V2	4e2cd7c3	80000	80000	
+	V2	069c71ed	100000	80000	
+	V2	89fbb825	180000	80000	
+	C	4a5c7f78	0	80000	load16_byte
+	C	e0b70ece	1	80000	load16_byte
+	C	8acff765	100000	80000	load16_byte
+	C	205e3208	100001	80000	load16_byte
+ridheroh	ridhero		Riding Hero (Set 2)
+	P	52445646	0	80000	load16_word_swap
+	S	eb5189f0	0	20000	
+	M	92e7b4fe	0	40000	
+	V1	cdf74a42	0	80000	
+	V1	e2fd2371	80000	80000	
+	V2	94092bce	0	80000	
+	V2	4e2cd7c3	80000	80000	
+	V2	069c71ed	100000	80000	
+	V2	89fbb825	180000	80000	
+	C	4a5c7f78	0	80000	load16_byte
+	C	e0b70ece	1	80000	load16_byte
+	C	8acff765	100000	80000	load16_byte
+	C	205e3208	100001	80000	load16_byte
+alpham2			Alpha Mission II
+	P	5b266f47	0	80000	load16_word_swap
+	P	eb9c1044	80000	20000	load16_word_swap
+	S	85ec9acf	0	20000	
+	M	28dfe2cd	0	20000	
+	V1	cd5db931	0	100000	
+	V1	63e9b574	100000	100000	
+	C	8fba8ff3	0	100000	load16_byte
+	C	4dad2945	1	100000	load16_byte
+	C	68c2994e	200000	80000	load16_byte
+	C	7d588349	200001	80000	load16_byte
+alpham2p	alpham2		Alpha Mission II (Prototype)
+	P	c763e52a	1	80000	load16_byte
+	P	7a0b435c	0	80000	load16_byte
+	S	efc9ae2e	0	20000	
+	M	5976b464	0	20000	
+	V1	18eaa9e1	0	80000	
+	V1	2487d495	80000	80000	
+	V1	25e60f25	100000	80000	
+	V2	ac44b75a	0	80000	
+	C	24841639	0	80000	load32_byte
+	C	912763ab	2	80000	load32_byte
+	C	0743bde2	1	80000	load32_byte
+	C	61240212	3	80000	load32_byte
+	C	cf9f4c53	200000	80000	load32_byte
+	C	3d903b19	200002	80000	load32_byte
+	C	e41e3875	200001	80000	load32_byte
+	C	4483e2cf	200003	80000	load32_byte
+ncombat			Ninja Combat (Arcade)
+	P	b45fcfbf	0	80000	load16_word_swap
+	S	d49afee8	0	20000	
+	M	b5819863	0	20000	
+	V1	cf32a59c	0	80000	
+	V1	7b3588b7	80000	80000	
+	V1	505a01b5	100000	80000	
+	V2	365f9011	0	80000	
+	C	33cc838e	0	80000	load16_byte
+	C	26877feb	1	80000	load16_byte
+	C	3b60a05d	100000	80000	load16_byte
+	C	39c2d039	100001	80000	load16_byte
+	C	67a4344e	200000	80000	load16_byte
+	C	2eca8b19	200001	80000	load16_byte
+ncombath	ncombat		Ninja Combat (Home console)
+	P	8e9f0add	0	80000	load16_word_swap
+	S	d49afee8	0	20000	
+	M	b5819863	0	20000	
+	V1	cf32a59c	0	80000	
+	V1	7b3588b7	80000	80000	
+	V1	505a01b5	100000	80000	
+	V2	365f9011	0	80000	
+	C	33cc838e	0	80000	load16_byte
+	C	26877feb	1	80000	load16_byte
+	C	3b60a05d	100000	80000	load16_byte
+	C	39c2d039	100001	80000	load16_byte
+	C	67a4344e	200000	80000	load16_byte
+	C	2eca8b19	200001	80000	load16_byte
+cyberlip			Cyber-Lip (Arcade)
+	P	69a6b42d	0	80000	load16_word_swap
+	S	79a35264	0	20000	
+	M	8be3a078	0	20000	
+	V1	90224d22	0	80000	
+	V1	a0cf1834	80000	80000	
+	V1	ae38bc84	100000	80000	
+	V1	70899bd2	180000	80000	
+	V2	586f4cb2	0	80000	
+	C	8bba5113	0	80000	load16_byte
+	C	cbf66432	1	80000	load16_byte
+	C	e4f86efc	100000	80000	load16_byte
+	C	f7be4674	100001	80000	load16_byte
+	C	e8076da0	200000	80000	load16_byte
+	C	c495c567	200001	80000	load16_byte
+superspy			The Super Spy
+	P	c7f944b5	0	80000	load16_word_swap
+	P	811a4faf	80000	20000	load16_word_swap
+	S	ec5fdb96	0	20000	
+	M	ca661f1b	0	40000	
+	V1	5c674d5c	0	100000	
+	V1	9f513d5a	100000	80000	
+	V2	426cd040	0	80000	
+	C	cae7be57	0	100000	load16_byte
+	C	9e29d986	1	100000	load16_byte
+	C	14832ff2	200000	100000	load16_byte
+	C	b7f63162	200001	100000	load16_byte
+mutnat			Mutation Nation
+	P	6f1699c8	0	80000	load16_word_swap
+	S	99419733	0	20000	
+	M	b6683092	0	20000	
+	V1	25419296	0	100000	
+	V1	0de53d5e	100000	100000	
+	C	5e4381bf	0	100000	load16_byte
+	C	69ba4e18	1	100000	load16_byte
+	C	890327d5	200000	100000	load16_byte
+	C	e4002651	200001	100000	load16_byte
+kotm			King of the Monsters (Set 1)
+	P	1b818731	0	80000	load16_word_swap
+	P	12afdc2b	80000	20000	load16_word_swap
+	S	1a2eeeb3	0	20000	
+	M	9da9ca10	0	20000	
+	V1	86c0a502	0	100000	
+	V1	5bc23ec5	100000	100000	
+	C	71471c25	0	100000	load16_byte
+	C	320db048	1	100000	load16_byte
+	C	98de7995	200000	100000	load16_byte
+	C	070506e2	200001	100000	load16_byte
+kotmh	kotm		King of the Monsters (Set 2)
+	P	b774621e	0	80000	load16_word_swap
+	P	12afdc2b	80000	20000	load16_word_swap
+	S	1a2eeeb3	0	20000	
+	M	9da9ca10	0	20000	
+	V1	86c0a502	0	100000	
+	V1	5bc23ec5	100000	100000	
+	C	71471c25	0	100000	load16_byte
+	C	320db048	1	100000	load16_byte
+	C	98de7995	200000	100000	load16_byte
+	C	070506e2	200001	100000	load16_byte
+sengoku			Sengoku
+	P	f8a63983	0	80000	load16_word_swap
+	P	3024bbb3	80000	20000	load16_word_swap
+	S	b246204d	0	20000	
+	M	9b4f34c6	0	20000	
+	V1	23663295	0	100000	
+	V1	f61e6765	100000	100000	
+	C	b4eb82a1	0	100000	load16_byte
+	C	d55c550d	1	100000	load16_byte
+	C	ed51ef65	200000	100000	load16_byte
+	C	f4f3c9cb	200001	100000	load16_byte
+sengokuh	sengoku		Sengoku (Home console, US)
+	P	33eccae0	0	80000	load16_word_swap
+	P	3024bbb3	80000	20000	load16_word_swap
+	S	b246204d	0	20000	
+	M	9b4f34c6	0	20000	
+	V1	23663295	0	100000	
+	V1	f61e6765	100000	100000	
+	C	b4eb82a1	0	100000	load16_byte
+	C	d55c550d	1	100000	load16_byte
+	C	ed51ef65	200000	100000	load16_byte
+	C	f4f3c9cb	200001	100000	load16_byte
+burningf			Burning Fight
+	P	4092c8db	0	80000	load16_word_swap
+	S	6799ea0d	0	20000	
+	M	0c939ee2	0	20000	
+	V1	508c9ffc	0	100000	
+	V1	854ef277	100000	100000	
+	C	25a25e9b	0	100000	load16_byte
+	C	d4378876	1	100000	load16_byte
+	C	862b60da	200000	100000	load16_byte
+	C	e2e0aff7	200001	100000	load16_byte
+burningfh	burningf		Burning Fight (Home console, US)
+	P	ddffcbf4	0	80000	load16_word_swap
+	S	6799ea0d	0	20000	
+	M	0c939ee2	0	20000	
+	V1	508c9ffc	0	100000	
+	V1	854ef277	100000	100000	
+	C	25a25e9b	0	100000	load16_byte
+	C	d4378876	1	100000	load16_byte
+	C	862b60da	200000	100000	load16_byte
+	C	e2e0aff7	200001	100000	load16_byte
+burningfpa	burningf		Burning Fight (Prototype, Near final, Ver 23.3, 910326)
+	P	f7d15752	1	80000	load16_byte
+	P	ffae22fb	0	80000	load16_byte
+	S	6799ea0d	0	20000	
+	M	2b0c0415	0	20000	
+	V1	b55b9670	0	80000	
+	V1	a0bcf260	80000	80000	
+	V1	270f4707	100000	80000	
+	V1	924e3d69	180000	80000	
+	C	3a441c6a	0	80000	load32_byte
+	C	bb72404b	2	80000	load32_byte
+	C	87bffd2f	1	80000	load32_byte
+	C	33803163	3	80000	load32_byte
+	C	74391952	200000	80000	load32_byte
+	C	95e220e6	200002	80000	load32_byte
+	C	41326c0d	200001	80000	load32_byte
+	C	ed3b1f04	200003	80000	load32_byte
+burningfpb	burningf		Burning Fight (Prototype, Newer, V07)
+	P	f05ce157	1	80000	load16_byte
+	P	768ddc90	0	80000	load16_byte
+	S	3effc183	0	20000	
+	M	3031af09	0	20000	
+	V1	20b40b70	0	80000	
+	V1	a0bcf260	80000	80000	
+	V1	a4e0e58a	100000	80000	
+	V1	4389e65a	180000	80000	
+	V1	924e3d69	180000	80000	
+	C	8fd6a9bb	0	80000	load32_byte
+	C	7c3464b8	2	80000	load32_byte
+	C	0ac8f1be	1	80000	load32_byte
+	C	3af6b235	3	80000	load32_byte
+	C	707205ab	200000	80000	load32_byte
+	C	10d0d2cf	200002	80000	load32_byte
+	C	def06900	200001	80000	load32_byte
+	C	6fdc1691	200003	80000	load32_byte
+burningfp	burningf		Burning Fight (Prototype, Older)
+	P	5b4032e7	1	80000	load16_byte
+	P	78762f68	0	80000	load16_byte
+	S	f3d130e8	0	20000	
+	M	470dd5d4	0	20000	
+	V1	dc07ea3c	0	80000	
+	V1	f1ae637c	80000	80000	
+	V2	9f3b4eda	0	80000	
+	C	6569018b	0	80000	load32_byte
+	C	6949b501	2	80000	load32_byte
+	C	410f653b	1	80000	load32_byte
+	C	d43bf2a5	3	80000	load32_byte
+	C	837d09d3	200000	80000	load32_byte
+	C	5fee51e7	200002	80000	load32_byte
+	C	0f3f0823	200001	80000	load32_byte
+	C	67cc9e34	200003	80000	load32_byte
+lbowling			League Bowling
+	P	a2de8445	0	80000	load16_word_swap
+	S	5fcdc0ed	0	20000	
+	M	d568c17d	0	20000	
+	V1	0fb74872	0	80000	
+	V1	029faa57	80000	80000	
+	V2	2efd5ada	0	80000	
+	C	4ccdef18	0	80000	load16_byte
+	C	d4dd0802	1	80000	load16_byte
+gpilots			Ghost Pilots
+	P	e6f2fe64	0	80000	load16_word_swap
+	P	edcb22ac	80000	20000	load16_word_swap
+	S	a6d83d53	0	20000	
+	M	48409377	0	20000	
+	V1	1b526c8b	0	100000	
+	V1	4a9e6f03	100000	80000	
+	V2	7abf113d	0	80000	
+	C	bd6fe78e	0	100000	load16_byte
+	C	5f4a925c	1	100000	load16_byte
+	C	d1e42fd0	200000	100000	load16_byte
+	C	edde439b	200001	100000	load16_byte
+gpilotsh	gpilots		Ghost Pilots (Home console, US)
+	P	7cdb01ce	0	80000	load16_word_swap
+	P	edcb22ac	80000	20000	load16_word_swap
+	S	a6d83d53	0	20000	
+	M	48409377	0	20000	
+	V1	1b526c8b	0	100000	
+	V1	4a9e6f03	100000	80000	
+	V2	7abf113d	0	80000	
+	C	bd6fe78e	0	100000	load16_byte
+	C	5f4a925c	1	100000	load16_byte
+	C	d1e42fd0	200000	100000	load16_byte
+	C	edde439b	200001	100000	load16_byte
+gpilotsp	gpilots		Ghost Pilots (Prototype)
+	P	c42125b4	1	80000	load16_byte
+	P	5a4db1f3	0	80000	load16_byte
+	S	a6d83d53	0	20000	
+	M	32a108cf	0	20000	
+	V1	8cc44140	0	80000	
+	V1	415c61cd	80000	80000	
+	V1	4a9e6f03	100000	80000	
+	V2	7abf113d	0	80000	
+	C	7a5158b3	0	80000	load32_byte
+	C	41e67a5a	2	80000	load32_byte
+	C	5f80c0d0	1	80000	load32_byte
+	C	61227b93	3	80000	load32_byte
+	C	96de9bb5	200000	80000	load32_byte
+	C	2b904c85	200002	80000	load32_byte
+	C	c0d7517d	200001	80000	load32_byte
+	C	75569e35	200003	80000	load32_byte
+joyjoy			Puzzled
+	P	39c3478f	0	80000	load16_word_swap
+	S	6956d778	0	20000	
+	M	5a4be5e8	0	40000	
+	V1	66c1e5c4	0	80000	
+	V2	8ed20a86	0	80000	
+	C	509250ec	0	80000	load16_byte
+	C	09ed5258	1	80000	load16_byte
+bjourney			Blue's Journey
+	P	6a2f6d4a	0	100000	load16_word_swap
+	S	843c3624	0	20000	
+	M	8e1d4ab6	0	20000	
+	V1	2cb4ad91	0	100000	
+	V1	65a54d13	100000	100000	
+	C	4d47a48c	0	100000	load16_byte
+	C	e8c1491a	1	100000	load16_byte
+	C	66e69753	200000	80000	load16_byte
+	C	71bfd48a	200001	80000	load16_byte
+bjourneyh	bjourney		Blue's Journey (Home console)
+	P	62cbe7b2	0	100000	load16_word_swap
+	S	843c3624	0	20000	
+	M	8e1d4ab6	0	20000	
+	V1	2cb4ad91	0	100000	
+	V1	65a54d13	100000	100000	
+	C	4d47a48c	0	100000	load16_byte
+	C	e8c1491a	1	100000	load16_byte
+	C	66e69753	200000	80000	load16_byte
+	C	71bfd48a	200001	80000	load16_byte
+quizdais			Quiz Daisousa Sen - The Last Count Down
+	P	c488fda3	0	100000	load16_word_swap
+	S	ac31818a	0	20000	
+	M	2a2105e0	0	20000	
+	V1	a53e5bd3	0	100000	
+	C	2999535a	0	100000	load16_byte
+	C	876a99e6	1	100000	load16_byte
+quizdaisk	quizdais		Quiz Salibtamjeong - The Last Count Down (Korean localized Quiz Daisousa Sen)
+	P	a6f35eae	0	100000	load16_word_swap
+	S	53de938a	0	20000	
+	M	d67f53f9	0	20000	
+	V1	986f4af9	0	200000	
+	C	e579a606	0	100000	load16_byte
+	C	e182c837	1	100000	load16_byte
+lresort			Last Resort
+	P	89c4ab97	0	80000	load16_word_swap
+	S	5cef5cc6	0	20000	
+	M	cec19742	0	20000	
+	V1	efdfa063	0	100000	
+	V1	3c7997c0	100000	100000	
+	C	3617c2dc	0	100000	load16_byte
+	C	3f0a7fd8	1	100000	load16_byte
+	C	e9f745f8	200000	80000	load16_byte
+	C	7382fefb	200001	80000	load16_byte
+lresortp	lresort		Last Resort (Prototype)
+	P	8e6008ee	1	80000	load16_byte
+	P	6d9ee90f	0	80000	load16_byte
+	S	5cef5cc6	0	20000	
+	M	22122875	0	20000	
+	V1	0722da38	0	80000	
+	V1	670ce3ec	80000	80000	
+	V1	2e39462b	100000	80000	
+	V1	7944754f	180000	80000	
+	C	677749ec	0	80000	load32_byte
+	C	104d7b59	2	80000	load32_byte
+	C	b0965a74	1	80000	load32_byte
+	C	dcfc3860	3	80000	load32_byte
+	C	50322397	200000	80000	load32_byte
+	C	c3c93894	200002	80000	load32_byte
+	C	21faf72b	200001	80000	load32_byte
+	C	fb57217b	200003	80000	load32_byte
+eightman			Eight Man
+	P	43344cb0	0	80000	load16_word_swap
+	S	a402202b	0	20000	
+	M	9927034c	0	20000	
+	V1	4558558a	0	100000	
+	V1	c5e052e9	100000	100000	
+	C	555e16a4	0	100000	load16_byte
+	C	e1ee51c3	1	100000	load16_byte
+	C	0923d5b0	200000	80000	load16_byte
+	C	e3eca67b	200001	80000	load16_byte
+minasan			Minasan no Okagesamadesu! Dai Sugoroku Taikai
+	P	c8381327	0	80000	load16_word_swap
+	S	e5824baa	0	20000	
+	M	add5a226	0	20000	
+	V1	59ad4459	0	100000	
+	V2	df5b4eeb	0	100000	
+	C	d0086f94	0	100000	load16_byte
+	C	da61f5a6	1	100000	load16_byte
+	C	08df1228	200000	100000	load16_byte
+	C	54e87696	200001	100000	load16_byte
+legendos			Legend of Success Joe
+	P	9d563f19	0	80000	load16_word_swap
+	S	bcd502f0	0	20000	
+	M	6f2843f0	0	20000	
+	V1	85065452	0	100000	
+	C	2f5ab875	0	100000	load16_byte
+	C	318b2711	1	100000	load16_byte
+	C	6bc52cb2	200000	100000	load16_byte
+	C	37ef298c	200001	100000	load16_byte
+2020bb			2020 Super Baseball (Set 1)
+	P	d396c9cb	0	80000	load16_word_swap
+	S	7015b8fc	0	20000	
+	M	4cf466ec	0	20000	
+	V1	d4ca364e	0	100000	
+	V1	54994455	100000	100000	
+	C	4f5e19bd	0	100000	load16_byte
+	C	d6314bf0	1	100000	load16_byte
+	C	47fddfee	200000	100000	load16_byte
+	C	780d1c4e	200001	100000	load16_byte
+2020bba	2020bb		2020 Super Baseball (Set 2)
+	P	c59be3dd	0	80000	load16_word_swap
+	S	7015b8fc	0	20000	
+	M	4cf466ec	0	20000	
+	V1	d4ca364e	0	100000	
+	V1	54994455	100000	100000	
+	C	4f5e19bd	0	100000	load16_byte
+	C	d6314bf0	1	100000	load16_byte
+	C	47fddfee	200000	100000	load16_byte
+	C	780d1c4e	200001	100000	load16_byte
+2020bbh	2020bb		2020 Super Baseball (Set 3)
+	P	12d048d7	0	80000	load16_word_swap
+	S	7015b8fc	0	20000	
+	M	4cf466ec	0	20000	
+	V1	d4ca364e	0	100000	
+	V1	54994455	100000	100000	
+	C	4f5e19bd	0	100000	load16_byte
+	C	d6314bf0	1	100000	load16_byte
+	C	47fddfee	200000	100000	load16_byte
+	C	780d1c4e	200001	100000	load16_byte
+socbrawl			Soccer Brawl (Arcade)
+	P	17f034a7	0	80000	load16_word_swap
+	S	4c117174	0	20000	
+	M	cb37427c	0	20000	
+	V1	cc78497e	0	100000	
+	V1	dda043c6	100000	100000	
+	C	bd0a4eb8	0	100000	load16_byte
+	C	efde5382	1	100000	load16_byte
+	C	580f7f33	200000	80000	load16_byte
+	C	ed297de8	200001	80000	load16_byte
+socbrawlh	socbrawl		Soccer Brawl (Home console)
+	P	a2801c24	0	80000	load16_word_swap
+	S	4c117174	0	20000	
+	M	cb37427c	0	20000	
+	V1	cc78497e	0	100000	
+	V1	dda043c6	100000	100000	
+	C	bd0a4eb8	0	100000	load16_byte
+	C	efde5382	1	100000	load16_byte
+	C	580f7f33	200000	80000	load16_byte
+	C	ed297de8	200001	80000	load16_byte
+roboarmy			Robo Army
+	P	cd11cbd4	0	80000	load16_word_swap
+	S	ac0daa1b	0	20000	
+	M	35ec952d	0	20000	
+	V1	63791533	0	100000	
+	V1	eb95de70	100000	100000	
+	C	97984c6c	0	100000	load16_byte
+	C	65773122	1	100000	load16_byte
+	C	40adfccd	200000	80000	load16_byte
+	C	462571de	200001	80000	load16_byte
+roboarmya			Robo Army
+	P	27c773cb	0	80000	load16_word_swap
+	S	ac0daa1b	0	20000	
+	M	35ec952d	0	20000	
+	V1	63791533	0	100000	
+	V1	eb95de70	100000	100000	
+	C	97984c6c	0	100000	load16_byte
+	C	65773122	1	100000	load16_byte
+	C	40adfccd	200000	80000	load16_byte
+	C	462571de	200001	80000	load16_byte
+fatfury1			Fatal Fury - King of Fighters
+	P	47ebdc2f	0	80000	load16_word_swap
+	P	c473af1c	80000	20000	load16_word_swap
+	S	3c3bdf8c	0	20000	
+	M	5be10ffd	0	20000	
+	V1	212fd20d	0	100000	
+	V1	fa2ae47f	100000	100000	
+	C	74317e54	0	100000	load16_byte
+	C	5bb952f3	1	100000	load16_byte
+	C	9b714a7c	200000	100000	load16_byte
+	C	9397476a	200001	100000	load16_byte
+fbfrenzy			Football Frenzy
+	P	cdef6b19	0	80000	load16_word_swap
+	S	8472ed44	0	20000	
+	M	f41b16b8	0	20000	
+	V1	50c9d0dd	0	100000	
+	V1	5aa15686	100000	100000	
+	C	91c56e78	0	100000	load16_byte
+	C	9743ea2f	1	100000	load16_byte
+	C	e5aa65f5	200000	80000	load16_byte
+	C	0eb138cc	200001	80000	load16_byte
+bakatono			Bakatonosama Mahjong Manyuuki
+	P	1c66b6fa	0	80000	load16_word_swap
+	S	f3ef4485	0	20000	
+	M	f1385b96	0	20000	
+	V1	1c335dce	0	100000	
+	V1	bbf79342	100000	100000	
+	C	fe7f1010	0	100000	load16_byte
+	C	bbf003f5	1	100000	load16_byte
+	C	9ac0708e	200000	100000	load16_byte
+	C	f2577d22	200001	100000	load16_byte
+crsword			Crossed Swords
+	P	e7f2553c	0	80000	load16_word_swap
+	S	74651f27	0	20000	
+	M	9504b2c6	0	20000	
+	V1	61fedf65	0	100000	
+	C	09df6892	0	100000	load16_byte
+	C	ac122a78	1	100000	load16_byte
+	C	9d7ed1ca	200000	100000	load16_byte
+	C	4a24395d	200001	100000	load16_byte
+trally			Thrash Rally
+	P	1e52a576	0	80000	load16_word_swap
+	P	a5193e2f	80000	80000	load16_word_swap
+	S	fff62ae3	0	20000	
+	M	0908707e	0	20000	
+	V1	5ccd9fd5	0	100000	
+	V1	ddd8d1e6	100000	80000	
+	C	c58323d4	0	100000	load16_byte
+	C	bba9c29e	1	100000	load16_byte
+	C	3bb7b9d6	200000	80000	load16_byte
+	C	a4513ecf	200001	80000	load16_byte
+kotm2			King of the Monsters 2 - The Next Thing
+	P	b372d54c	0	80000	load16_word_swap
+	P	28661afe	80000	80000	load16_word_swap
+	S	63ee053a	0	20000	
+	M	0c5b2ad5	0	20000	
+	V1	86d34b25	0	200000	
+	V1	8fa62a0b	200000	100000	
+	C	6d1c4aa9	0	100000	load16_byte
+	C		400000	100000	continue
+	C	f7b75337	1	100000	load16_byte
+	C		400001	100000	continue
+	C	bfc4f0b2	200000	80000	load16_byte
+	C	81c9c250	200001	80000	load16_byte
+kotm2a	kotm2		King of the Monsters 2 - The Next Thing (Older)
+	P	8d186638	0	80000	load16_word_swap
+	P	28661afe	80000	80000	load16_word_swap
+	S	63ee053a	0	20000	
+	M	0c5b2ad5	0	20000	
+	V1	86d34b25	0	200000	
+	V1	8fa62a0b	200000	100000	
+	C	6d1c4aa9	0	100000	load16_byte
+	C		400000	100000	continue
+	C	f7b75337	1	100000	load16_byte
+	C		400001	100000	continue
+	C	bfc4f0b2	200000	80000	load16_byte
+	C	81c9c250	200001	80000	load16_byte
+kotm2p	kotm2		King of the Monsters 2 - The Next Thing (Prototype)
+	P	3c1d17e7	1	80000	load16_byte
+	P	bc9691f0	0	80000	load16_byte
+	S	63ee053a	0	20000	
+	M	0c5b2ad5	0	20000	
+	V1	dd3566f1	0	80000	
+	V1	57f60274	80000	80000	
+	V1	0f008a07	100000	80000	
+	V1	1943d0fe	180000	80000	
+	V1	13be045b	200000	80000	
+	V1	d1dd3fd6	280000	80000	
+	C	7192a787	0	100000	load32_byte
+	C	7157eca1	2	100000	load32_byte
+	C	11d75727	1	100000	load32_byte
+	C	7ad48b28	3	100000	load32_byte
+	C	5bdaf9ca	400000	80000	load32_byte
+	C	21d4be8c	400002	80000	load32_byte
+	C	da55fd00	400001	80000	load32_byte
+	C	592e9267	400003	80000	load32_byte
+sengoku2			Sengoku 2
+	P	6dde02c2	0	100000	load16_word_swap
+	S	cd9802a3	0	20000	
+	M	d4de4bca	0	20000	
+	V1	71cb4b5d	0	200000	
+	V1	c5cece01	200000	100000	
+	C	faa8ea99	0	100000	load16_byte
+	C		400000	100000	continue
+	C	87d0ec65	1	100000	load16_byte
+	C		400001	100000	continue
+	C	24b5ba80	200000	80000	load16_byte
+	C	1c9e9930	200001	80000	load16_byte
+bstars2			Baseball Stars 2
+	P	523567fd	0	80000	load16_word_swap
+	S	015c5c94	0	20000	
+	M	15c177a6	0	20000	
+	V1	cb1da093	0	100000	
+	V1	1c954a9d	100000	100000	
+	V1	afaa0180	200000	80000	
+	C	b39a12e1	0	100000	load16_byte
+	C	766cfc2f	1	100000	load16_byte
+	C	fb31339d	200000	100000	load16_byte
+	C	70457a0c	200001	100000	load16_byte
+quizdai2			Quiz Meitantei Neo & Geo - Quiz Daisousa Sen Part 2
+	P	ed719dcf	0	100000	load16_word_swap
+	S	164fd6e6	0	20000	
+	M	bb19995d	0	20000	
+	V1	af7f8247	0	100000	
+	V1	c6474b59	100000	100000	
+	C	cb5809a1	0	100000	load16_byte
+	C	1436dfeb	1	100000	load16_byte
+	C	bcd4a518	200000	80000	load16_byte
+	C	d602219b	200001	80000	load16_byte
+3countb			3 Count Bout
+	P	ffbdd928	0	100000	load16_word_swap
+	S	c362d484	0	20000	
+	M	7eab59cb	0	20000	
+	V1	63688ce8	0	200000	
+	V1	c69a827b	200000	200000	
+	C	bad2d67f	0	100000	load16_byte
+	C		400000	100000	continue
+	C	a7fbda95	1	100000	load16_byte
+	C		400001	100000	continue
+	C	f00be011	200000	100000	load16_byte
+	C		600000	100000	continue
+	C	1887e5c0	200001	100000	load16_byte
+	C		600001	100000	continue
+aof			Art of Fighting
+	P	ca9f7a6d	0	80000	load16_word_swap
+	S	89903f39	0	20000	
+	M	0987e4bb	0	20000	
+	V1	3ec632ea	0	200000	
+	V1	4b0f8e23	200000	200000	
+	C	ddab98a7	0	100000	load16_byte
+	C		400000	100000	continue
+	C	d8ccd575	1	100000	load16_byte
+	C		400001	100000	continue
+	C	403e898a	200000	100000	load16_byte
+	C		600000	100000	continue
+	C	6235fbaa	200001	100000	load16_byte
+	C		600001	100000	continue
+samsho			Samurai Shodown (Arcade)
+	P	dfe51bf0	0	100000	load16_word_swap
+	P	46745b94	100000	100000	load16_word_swap
+	S	9142a4d3	0	20000	
+	M	95170640	0	20000	
+	V1	37f78a9b	0	200000	
+	V1	568b20cf	200000	200000	
+	C	2e5873a4	0	200000	load16_byte
+	C	04febb10	1	200000	load16_byte
+	C	f3dabd1e	400000	200000	load16_byte
+	C	935c62f0	400001	200000	load16_byte
+	C	81932894	800000	100000	load16_byte
+	C	be30612e	800001	100000	load16_byte
+samshoh	samsho		Samurai Shodown (Home console)
+	P	dfe51bf0	0	100000	load16_word_swap
+	P	38ee9ba9	100000	80000	load16_word_swap
+	S	9142a4d3	0	20000	
+	M	95170640	0	20000	
+	V1	37f78a9b	0	200000	
+	V1	568b20cf	200000	200000	
+	C	2e5873a4	0	200000	load16_byte
+	C	04febb10	1	200000	load16_byte
+	C	f3dabd1e	400000	200000	load16_byte
+	C	935c62f0	400001	200000	load16_byte
+	C	a2bb8284	800000	80000	load16_byte
+	C	4fa71252	800001	80000	load16_byte
+tophuntr			Top Hunter - Roddy & Cathy (Arcade)
+	P	69fa9e29	0	100000	load16_word_swap
+	P	f182cb3e	100000	100000	load16_word_swap
+	S	14b01d7b	0	20000	
+	M	3f84bb9f	0	20000	
+	V1	c1f9c2db	0	100000	
+	V1	56254a64	100000	100000	
+	V1	58113fb1	200000	100000	
+	V1	4f54c187	300000	100000	
+	C	fa720a4a	0	100000	load16_byte
+	C	c900c205	1	100000	load16_byte
+	C	880e3c25	200000	100000	load16_byte
+	C	7a2248aa	200001	100000	load16_byte
+	C	4b735e45	400000	100000	load16_byte
+	C	273171df	400001	100000	load16_byte
+	C	12829c4c	600000	100000	load16_byte
+	C	c944e03d	600001	100000	load16_byte
+tophuntrh	tophuntr		Top Hunter - Roddy & Cathy (Home console)
+	P	771e39bc	0	100000	load16_word_swap
+	P	f182cb3e	100000	100000	load16_word_swap
+	S	92e9ac8c	0	20000	
+	M	3f84bb9f	0	20000	
+	V1	c1f9c2db	0	100000	
+	V1	56254a64	100000	100000	
+	V1	58113fb1	200000	100000	
+	V1	4f54c187	300000	100000	
+	C	fa720a4a	0	100000	load16_byte
+	C	c900c205	1	100000	load16_byte
+	C	880e3c25	200000	100000	load16_byte
+	C	7a2248aa	200001	100000	load16_byte
+	C	4b735e45	400000	100000	load16_byte
+	C	273171df	400001	100000	load16_byte
+	C	12829c4c	600000	100000	load16_byte
+	C	c944e03d	600001	100000	load16_byte
+fatfury2		rom_fatfur2	Fatal Fury 2
+	P	ecfdbb69	0	100000	load16_word_swap
+	S	d7dbbf39	0	20000	
+	M	820b0ba7	0	20000	
+	V1	d9d00784	0	200000	
+	V1	2c9a4b33	200000	200000	
+	C	f72a939e	0	100000	load16_byte
+	C		400000	100000	continue
+	C	05119a0d	1	100000	load16_byte
+	C		400001	100000	continue
+	C	01e00738	200000	100000	load16_byte
+	C		600000	100000	continue
+	C	9fe27432	200001	100000	load16_byte
+	C		600001	100000	continue
+janshin			Janshin Densetsu - Quest of Jongmaster
+	P	fa818cbb	0	100000	load16_word_swap
+	S	8285b25a	0	20000	
+	M	310467c7	0	20000	
+	V1	f1947d2b	0	200000	
+	C	3fa890e9	0	200000	load16_byte
+	C	59c48ad8	1	200000	load16_byte
+androdun			Andro Dunos
+	P	3b857da2	0	80000	load16_word_swap
+	P	2f062209	80000	80000	load16_word_swap
+	S	6349de5d	0	20000	
+	M	edd2acf4	0	20000	
+	V1	ce43cb89	0	100000	
+	C	7ace6db3	0	100000	load16_byte
+	C	b17024f7	1	100000	load16_byte
+ncommand			Ninja Commando
+	P	4e097c40	0	100000	load16_word_swap
+	S	db8f9c8e	0	20000	
+	M	6fcf07d3	0	20000	
+	V1	23c3ab42	0	100000	
+	V1	80b8a984	100000	80000	
+	C	87421a0a	0	100000	load16_byte
+	C	c4cf5548	1	100000	load16_byte
+	C	03422c1e	200000	100000	load16_byte
+	C	0845eadb	200001	100000	load16_byte
+viewpoin			Viewpoint
+	P	17aa899d	0	100000	load16_word_swap
+	S	9fea5758	0	20000	
+	M	8e69f29a	0	20000	
+	V1	019978b6	0	200000	
+	V1	5758f38c	200000	200000	
+	C	d624c132	0	100000	load16_byte
+	C		400000	100000	continue
+	C	40d69f1e	1	100000	load16_byte
+	C		400001	100000	continue
+viewpoinp	viewpoin		Viewpoint (Prototype)
+	P	0adb5eee	1	80000	load16_byte
+	P	31129194	0	80000	load16_byte
+	S	9fea5758	0	20000	
+	M	8e69f29a	0	20000	
+	V1	7e9af736	0	100000	
+	V1	503a9c51	100000	100000	
+	V1	dfa8d079	200000	100000	
+	V1	612b9292	300000	100000	
+	C	97a3183b	0	80000	load32_byte
+	C	f637667a	2	80000	load32_byte
+	C	b017d2d1	1	80000	load32_byte
+	C	10f1624a	3	80000	load32_byte
+	C	714a8bc4	200000	80000	load32_byte
+	C	5bc32495	200002	80000	load32_byte
+	C	28a0a127	200001	80000	load32_byte
+	C	439c9036	200003	80000	load32_byte
+ssideki		rom_fatfur2	Super Sidekicks
+	P	9cd97256	0	80000	load16_word_swap
+	S	97689804	0	20000	
+	M	49f17d2d	0	20000	
+	V1	22c097a5	0	200000	
+	C	53e1c002	0	100000	load16_byte
+	C		400000	100000	continue
+	C	776a2d1f	1	100000	load16_byte
+	C		400001	100000	continue
+wh1			World Heroes (Arcade)
+	P	d42e1e9a	0	80000	load16_word_swap
+	P	0e33e8a3	80000	80000	load16_word_swap
+	S	8c2c2d6b	0	20000	
+	M	1bd9d04b	0	20000	
+	V1	a68df485	0	200000	
+	V1	7bea8f66	200000	100000	
+	C	85eb5bce	0	100000	load16_byte
+	C		400000	100000	continue
+	C	ec93b048	1	100000	load16_byte
+	C		400001	100000	continue
+	C	0dd64965	200000	100000	load16_byte
+	C	9270d954	200001	100000	load16_byte
+wh1h	wh1		World Heroes (Home console)
+	P	95b574cb	0	80000	load16_word_swap
+	P	f198ed45	80000	80000	load16_word_swap
+	S	8c2c2d6b	0	20000	
+	M	1bd9d04b	0	20000	
+	V1	a68df485	0	200000	
+	V1	7bea8f66	200000	100000	
+	C	85eb5bce	0	100000	load16_byte
+	C		400000	100000	continue
+	C	ec93b048	1	100000	load16_byte
+	C		400001	100000	continue
+	C	0dd64965	200000	100000	load16_byte
+	C	9270d954	200001	100000	load16_byte
+wh1ha	wh1		World Heroes (Set 3)
+	P	ed29fde2	0	80000	load16_word_swap
+	P	98f2b158	80000	80000	load16_word_swap
+	S	8c2c2d6b	0	20000	
+	M	1bd9d04b	0	20000	
+	V1	a68df485	0	200000	
+	V1	7bea8f66	200000	100000	
+	C	85eb5bce	0	100000	load16_byte
+	C		400000	100000	continue
+	C	ec93b048	1	100000	load16_byte
+	C		400001	100000	continue
+	C	0dd64965	200000	100000	load16_byte
+	C	9270d954	200001	100000	load16_byte
+kof94			The King of Fighters '94
+	P	f10a2042	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	825976c1	0	20000	
+	M	f6e77cf5	0	20000	
+	V1	8889596d	0	200000	
+	V1	25022b27	200000	200000	
+	V1	83cf32c0	400000	200000	
+	C	b96ef460	0	200000	load16_byte
+	C	15e096a7	1	200000	load16_byte
+	C	54f66254	400000	200000	load16_byte
+	C	0b01765f	400001	200000	load16_byte
+	C	ee759363	800000	200000	load16_byte
+	C	498da52c	800001	200000	load16_byte
+	C	62f66888	c00000	200000	load16_byte
+	C	fe0a235d	c00001	200000	load16_byte
+aof2			Art of Fighting 2 (Arcade)
+	P	a3b1d021	0	100000	load16_word_swap
+	S	8b02638e	0	20000	
+	M	f27e9d52	0	20000	
+	V1	4628fde0	0	200000	
+	V1	b710e2f2	200000	200000	
+	V1	d168c301	400000	100000	
+	C	17b9cbd2	0	200000	load16_byte
+	C	5fd76b67	1	200000	load16_byte
+	C	d2c88768	400000	200000	load16_byte
+	C	db39b883	400001	200000	load16_byte
+	C	c3074137	800000	200000	load16_byte
+	C	31de68d3	800001	200000	load16_byte
+	C	3f36df57	c00000	200000	load16_byte
+	C	e546d7a8	c00001	200000	load16_byte
+aof2a	aof2		Art of Fighting 2 (Home console)
+	P	a3b1d021	0	100000	load16_word_swap
+	P	75d6301c	0	80000	load16_word_swap
+	S	8b02638e	0	20000	
+	M	f27e9d52	0	20000	
+	V1	4628fde0	0	200000	
+	V1	b710e2f2	200000	200000	
+	V1	d168c301	400000	100000	
+	C	17b9cbd2	0	200000	load16_byte
+	C	5fd76b67	1	200000	load16_byte
+	C	d2c88768	400000	200000	load16_byte
+	C	db39b883	400001	200000	load16_byte
+	C	c3074137	800000	200000	load16_byte
+	C	31de68d3	800001	200000	load16_byte
+	C	3f36df57	c00000	200000	load16_byte
+	C	e546d7a8	c00001	200000	load16_byte
+wh2			World Heroes 2
+	P	65a891d9	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	fcaeb3a4	0	20000	
+	M	8fa3bc77	0	20000	
+	V1	8877e301	0	200000	
+	V1	c1317ff4	200000	200000	
+	C	21c6bb91	0	200000	load16_byte
+	C	a3999925	1	200000	load16_byte
+	C	b725a219	400000	200000	load16_byte
+	C	8d96425e	400001	200000	load16_byte
+	C	b20354af	800000	200000	load16_byte
+	C	b13d1de3	800001	200000	load16_byte
+wh2h	wh2		World Heroes 2 (Home console)
+	P	cde9aff5	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	fcaeb3a4	0	20000	
+	M	8fa3bc77	0	20000	
+	V1	8877e301	0	200000	
+	V1	c1317ff4	200000	200000	
+	C	21c6bb91	0	200000	load16_byte
+	C	a3999925	1	200000	load16_byte
+	C	b725a219	400000	200000	load16_byte
+	C	8d96425e	400001	200000	load16_byte
+	C	b20354af	800000	200000	load16_byte
+	C	b13d1de3	800001	200000	load16_byte
+fatfursp			Fatal Fury Special (Set 1)
+	P	2f585ba2	0	100000	load16_word_swap
+	P	d7c71a6b	100000	80000	load16_word_swap
+	S	2df03197	0	20000	
+	M	ccc5186e	0	20000	
+	V1	55d7ce84	0	200000	
+	V1	ee080b10	200000	200000	
+	V1	f9eb3d4a	400000	100000	
+	C	044ab13c	0	200000	load16_byte
+	C	11e6bf96	1	200000	load16_byte
+	C	6f7938d5	400000	200000	load16_byte
+	C	4ad066ff	400001	200000	load16_byte
+	C	49c5e0bf	800000	200000	load16_byte
+	C	8ff1f43d	800001	200000	load16_byte
+fatfurspa	fatfursp		Fatal Fury Special (Set 2)
+	P	2f585ba2	0	100000	load16_word_swap
+	P	d7c71a6b	100000	80000	load16_word_swap
+	P	9f0c1e1a	0	80000	load16_word_swap
+	S	2df03197	0	20000	
+	M	ccc5186e	0	20000	
+	V1	55d7ce84	0	200000	
+	V1	ee080b10	200000	200000	
+	V1	f9eb3d4a	400000	100000	
+	C	044ab13c	0	200000	load16_byte
+	C	11e6bf96	1	200000	load16_byte
+	C	6f7938d5	400000	200000	load16_byte
+	C	4ad066ff	400001	200000	load16_byte
+	C	49c5e0bf	800000	200000	load16_byte
+	C	8ff1f43d	800001	200000	load16_byte
+savagere			Savage Reign
+	P	01d4e9c0	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	e08978ca	0	20000	
+	M	29992eba	0	20000	
+	V1	530c50fd	0	200000	
+	V1	eb6f1cdb	200000	200000	
+	V1	7038c2f9	400000	200000	
+	C	763ba611	0	200000	load16_byte
+	C	e05e8ca6	1	200000	load16_byte
+	C	3e4eba4b	400000	200000	load16_byte
+	C	3c2a3808	400001	200000	load16_byte
+	C	59013f9e	800000	200000	load16_byte
+	C	1c8d5def	800001	200000	load16_byte
+	C	c88f7035	c00000	200000	load16_byte
+	C	484ce3ba	c00001	200000	load16_byte
+fightfev			Fight Fever (Set 1)
+	P	2a104b50	0	100000	load16_word_swap
+	S	d62a72e9	0	20000	
+	M	0b7c4e65	0	20000	
+	V1	f417c215	0	200000	
+	V1	efcff7cf	200000	100000	
+	C	8908fff9	0	200000	load16_byte
+	C	c6649492	1	200000	load16_byte
+	C	0956b437	400000	200000	load16_byte
+	C	026f3b62	400001	200000	load16_byte
+fightfeva	fightfev		Fight Fever (Set 2)
+	P	2a104b50	0	100000	load16_word_swap
+	P	3032041b	0	80000	load16_word_swap
+	S	d62a72e9	0	20000	
+	M	0b7c4e65	0	20000	
+	V1	f417c215	0	200000	
+	V1	efcff7cf	200000	100000	
+	C	8908fff9	0	200000	load16_byte
+	C	c6649492	1	200000	load16_byte
+	C	0956b437	400000	200000	load16_byte
+	C	026f3b62	400001	200000	load16_byte
+ssideki2			Super Sidekicks 2 - The World Championship
+	P	5969e0dc	0	100000	load16_word_swap
+	S	226d1b68	0	20000	
+	M	156f6951	0	20000	
+	V1	f081c8d3	0	200000	
+	V1	7cd63302	200000	200000	
+	C	a626474f	0	200000	load16_byte
+	C	c3be42ae	1	200000	load16_byte
+	C	2a7b98b9	400000	200000	load16_byte
+	C	c0be9a1f	400001	200000	load16_byte
+spinmast			Spin Master
+	P	37aba1aa	0	100000	load16_word_swap
+	P	f025ab77	100000	100000	load16_word_swap
+	S	289e2bbe	0	20000	
+	M	76108b2f	0	20000	
+	V1	cc281aef	0	100000	
+	C	a9375aa2	0	100000	load16_byte
+	C	0e73b758	1	100000	load16_byte
+	C	df51e465	200000	100000	load16_byte
+	C	38517e90	200001	100000	load16_byte
+	C	7babd692	400000	100000	load16_byte
+	C	cde5ade5	400001	100000	load16_byte
+	C	bb2fd7c0	600000	100000	load16_byte
+	C	8d7be933	600001	100000	load16_byte
+samsho2			Samurai Shodown II
+	P	22368892	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	64a5cd66	0	20000	
+	M	56675098	0	20000	
+	V1	37703f91	0	200000	
+	V1	0142bde8	200000	200000	
+	V1	d07fa5ca	400000	200000	
+	V1	24aab4bb	600000	100000	
+	C	86cd307c	0	200000	load16_byte
+	C	cdfcc4ca	1	200000	load16_byte
+	C	7a63ccc7	400000	200000	load16_byte
+	C	751025ce	400001	200000	load16_byte
+	C	20d3a475	800000	200000	load16_byte
+	C	ae4c0a88	800001	200000	load16_byte
+	C	2df3cbcf	c00000	200000	load16_byte
+	C	1ffc6dfa	c00001	200000	load16_byte
+samsho2k	samsho2		Saulabi Spirits (Korean release of Samurai Shodown II, Set 1)
+	P	147cc6d7	100000	100000	load16_word_swap
+	P		0	100000	continue
+	P	fa32e2d8	0	80000	load16_word_swap
+	P	70b1a4d9	80000	80000	load16_word_swap
+	S	ff08f80b	0	20000	
+	M	56675098	0	20000	
+	V1	37703f91	0	200000	
+	V1	0142bde8	200000	200000	
+	V1	d07fa5ca	400000	200000	
+	V1	24aab4bb	600000	100000	
+	C	86cd307c	0	200000	load16_byte
+	C	cdfcc4ca	1	200000	load16_byte
+	C	7a63ccc7	400000	200000	load16_byte
+	C	751025ce	400001	200000	load16_byte
+	C	20d3a475	800000	200000	load16_byte
+	C	ae4c0a88	800001	200000	load16_byte
+	C	2df3cbcf	c00000	200000	load16_byte
+	C	1ffc6dfa	c00001	200000	load16_byte
+samsho2ka	samsho2		Saulabi Spirits (Korean release of Samurai Shodown II, Set 2)
+	P	147cc6d7	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	ff08f80b	0	20000	
+	M	56675098	0	20000	
+	V1	37703f91	0	200000	
+	V1	0142bde8	200000	200000	
+	V1	d07fa5ca	400000	200000	
+	V1	24aab4bb	600000	100000	
+	C	86cd307c	0	200000	load16_byte
+	C	cdfcc4ca	1	200000	load16_byte
+	C	7a63ccc7	400000	200000	load16_byte
+	C	751025ce	400001	200000	load16_byte
+	C	20d3a475	800000	200000	load16_byte
+	C	ae4c0a88	800001	200000	load16_byte
+	C	2df3cbcf	c00000	200000	load16_byte
+	C	1ffc6dfa	c00001	200000	load16_byte
+wh2j			World Heroes 2 Jet
+	P	385a2e86	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	2a03998a	0	20000	
+	M	d2eec9d3	0	20000	
+	V1	aa277109	0	200000	
+	V1	b6527edd	200000	200000	
+	C	2ec87cea	0	200000	load16_byte
+	C	526b81ab	1	200000	load16_byte
+	C	436d1b31	400000	200000	load16_byte
+	C	f9c8dd26	400001	200000	load16_byte
+	C	8e34a9f4	800000	200000	load16_byte
+	C	a43e4766	800001	200000	load16_byte
+	C	59d97215	c00000	200000	load16_byte
+	C	fc092367	c00001	200000	load16_byte
+wjammers			Windjammers
+	P	6692c140	0	100000	load16_word_swap
+	S	074b5723	0	20000	
+	M	52c23cfc	0	20000	
+	V1	ce8b3698	0	100000	
+	V1	659f9b96	100000	100000	
+	V1	39f73061	200000	100000	
+	V1	5dee7963	300000	100000	
+	C	c7650204	0	100000	load16_byte
+	C	d9f3e71d	1	100000	load16_byte
+	C	40986386	200000	100000	load16_byte
+	C	715e15ff	200001	100000	load16_byte
+karnovr			Karnov's Revenge
+	P	8c86fd22	0	100000	load16_word_swap
+	S	bae5d5e5	0	20000	
+	M	030beae4	0	20000	
+	V1	0b7ea37a	0	200000	
+	C	09dfe061	0	200000	load16_byte
+	C	e0f6682a	1	200000	load16_byte
+	C	a673b4f7	400000	200000	load16_byte
+	C	cb3dc5f4	400001	200000	load16_byte
+	C	9a28785d	800000	200000	load16_byte
+	C	c15c01ed	800001	200000	load16_byte
+gururin			Gururin
+	P	4cea8a49	0	80000	load16_word_swap
+	S	b119e1eb	0	20000	
+	M	9e3c6328	0	20000	
+	V1	cf23afd0	0	80000	
+	C	35866126	0	200000	load16_byte
+	C	9db64084	1	200000	load16_byte
+pspikes2			Power Spikes II (Arcade)
+	P	105a408f	0	100000	load16_word_swap
+	S	18082299	0	20000	
+	M	b1c7911e	0	20000	
+	V1	2ced86df	0	100000	
+	V1	970851ab	100000	100000	
+	V1	81ff05aa	200000	100000	
+	C	7f250f76	0	100000	load16_byte
+	C	20912873	1	100000	load16_byte
+	C	4b641ba1	200000	100000	load16_byte
+	C	35072596	200001	100000	load16_byte
+	C	151dd624	400000	100000	load16_byte
+	C	a6722604	400001	100000	load16_byte
+fatfury3			Fatal Fury 3 - Road to the Final Victory
+	P	a8bcfbbc	0	100000	load16_word_swap
+	P	dbe963ed	100000	200000	load16_word_swap
+	S	0b33a800	0	20000	
+	M	fce72926	0	20000	
+	V1	2bdbd4db	0	400000	
+	V1	a698a487	400000	400000	
+	V1	581c5304	800000	200000	
+	C	e302f93c	0	400000	load16_byte
+	C	1053a455	1	400000	load16_byte
+	C	1c0fde2f	800000	400000	load16_byte
+	C	a25fc3d0	800001	400000	load16_byte
+	C	b3ec6fa6	1000000	200000	load16_byte
+	C	69210441	1000001	200000	load16_byte
+zupapa		cmc42_zupapa	Zupapa!
+	P	5a96203e	0	100000	load16_word_swap
+	S	0	0	20000	fill
+	M	5a3b3191	0	20000	
+	V1	d3a7e1ff	0	200000	
+	C	f8ad02d8	0	800000	load16_byte
+	C	70156dde	1	800000	load16_byte
+panicbom			Panic Bomber
+	P	adc356ad	0	80000	load16_word_swap
+	S	b876de7e	0	20000	
+	M	3cdf5d88	0	20000	
+	V1	7fc86d2f	0	200000	
+	V1	082adfc7	200000	100000	
+	C	8582e1b5	0	100000	load16_byte
+	C	e15a093b	1	100000	load16_byte
+aodk			Aggressors of Dark Kombat
+	P	62369553	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	96148d2b	0	20000	
+	M	5a52a9d1	0	20000	
+	V1	7675b8fa	0	200000	
+	V1	a9da86e9	200000	200000	
+	C	a0b39344	0	200000	load16_byte
+	C	203f6074	1	200000	load16_byte
+	C	7fff4d41	400000	200000	load16_byte
+	C	48db3e0a	400001	200000	load16_byte
+	C	c74c5e51	800000	200000	load16_byte
+	C	73e8e7e0	800001	200000	load16_byte
+	C	ac7daa01	c00000	200000	load16_byte
+	C	14e7ad71	c00001	200000	load16_byte
+sonicwi2			Aero Fighters 2
+	P	92871738	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	c9eec367	0	20000	
+	M	bb828df1	0	20000	
+	V1	7577e949	0	200000	
+	V1	021760cd	200000	100000	
+	C	3278e73e	0	200000	load16_byte
+	C	fe6355d6	1	200000	load16_byte
+	C	c1b438f1	400000	200000	load16_byte
+	C	1f777206	400001	200000	load16_byte
+zedblade			Zed Blade
+	P	d7c1effd	0	80000	load16_word_swap
+	S	f4c25dd5	0	20000	
+	M	7b5f3d0a	0	20000	
+	V1	1a21d90c	0	200000	
+	V1	b61686c3	200000	200000	
+	V1	b90658fa	400000	100000	
+	C	4d9cb038	0	200000	load16_byte
+	C	09233884	1	200000	load16_byte
+	C	d06431e3	400000	200000	load16_byte
+	C	4b1c089b	400001	200000	load16_byte
+galaxyfg			Galaxy Fight - Universal Warriors
+	P	45906309	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	72f8923e	0	20000	
+	M	8e9e3b10	0	20000	
+	V1	e3b735ac	0	200000	
+	V1	6a8e78c2	200000	200000	
+	V1	70bca656	400000	100000	
+	C	c890c7c0	0	200000	load16_byte
+	C	b6d25419	1	200000	load16_byte
+	C	9d87e761	400000	200000	load16_byte
+	C	765d7cb8	400001	200000	load16_byte
+	C	e6b77e6a	800000	200000	load16_byte
+	C	d779a181	800001	200000	load16_byte
+	C	4f27d580	c00000	100000	load16_byte
+	C	0a7cc0d8	c00001	100000	load16_byte
+strhoop			Street Hoop
+	P	5e78328e	0	100000	load16_word_swap
+	S	3ac06665	0	20000	
+	M	bee3455a	0	20000	
+	V1	718a2400	0	200000	
+	V1	720774eb	200000	100000	
+	C	0581c72a	0	200000	load16_byte
+	C	5b9b8fb6	1	200000	load16_byte
+	C	cd65bb62	400000	200000	load16_byte
+	C	a4c90213	400001	200000	load16_byte
+quizkof			Quiz King of Fighters
+	P	4440315e	0	100000	load16_word_swap
+	S	d7b86102	0	20000	
+	M	f5f44172	0	20000	
+	V1	0be18f60	0	200000	
+	V1	4abde3ff	200000	200000	
+	V1	f02844e2	400000	200000	
+	C	ea1d764a	0	200000	load16_byte
+	C	d331d4a4	1	200000	load16_byte
+	C	b4851bfe	400000	200000	load16_byte
+	C	ca6f5460	400001	200000	load16_byte
+quizkofk	quizkof		Quiz King of Fighters (Korea)
+	P	2589488e	0	100000	load16_word_swap
+	S	af72c30f	0	20000	
+	M	4f157e9a	0	20000	
+	V1	0be18f60	0	200000	
+	V1	719fee5b	200000	200000	
+	V1	64b7efde	400000	200000	
+	C	94d90170	0	200000	load16_byte
+	C	297f25a1	1	200000	load16_byte
+	C	cf484c4f	400000	200000	load16_byte
+	C	36e5d997	400001	200000	load16_byte
+ssideki3			Super Sidekicks 3 - The Next Glory
+	P	6bc27a3d	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	7626da34	0	20000	
+	M	82fcd863	0	20000	
+	V1	201fa1e1	0	200000	
+	V1	acf29d96	200000	200000	
+	V1	e524e415	400000	200000	
+	C	1fb68ebe	0	200000	load16_byte
+	C	b28d928f	1	200000	load16_byte
+	C	3b2572e8	400000	200000	load16_byte
+	C	47d26a7c	400001	200000	load16_byte
+	C	17d42f0d	800000	200000	load16_byte
+	C	6b53fb75	800001	200000	load16_byte
+doubledr			Double Dragon (Neo-Geo)
+	P	34ab832a	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	bef995c5	0	20000	
+	M	10b144de	0	20000	
+	V1	cc1128e4	0	200000	
+	V1	c3ff5554	200000	200000	
+	C	b478c725	0	200000	load16_byte
+	C	2857da32	1	200000	load16_byte
+	C	8b0d378e	400000	200000	load16_byte
+	C	c7d2f596	400001	200000	load16_byte
+	C	ec87bff6	800000	200000	load16_byte
+	C	844a8a11	800001	200000	load16_byte
+	C	727c4d02	c00000	100000	load16_byte
+	C	69a5fa37	c00001	100000	load16_byte
+pbobblen			Puzzle Bobble (Neo-Geo, Arcade)
+	P	6102ca14	0	80000	load16_word_swap
+	S	9caae538	0	20000	
+	M	f424368a	0	20000	
+	V1	2ced86df	0	100000	
+	V1	970851ab	100000	100000	
+	V1	0840cbc4	200000	100000	
+	V1	0a548948	300000	80000	
+	C	7f250f76	0	100000	load16_byte
+	C	20912873	1	100000	load16_byte
+	C	4b641ba1	200000	100000	load16_byte
+	C	35072596	200001	100000	load16_byte
+	C	e89ad494	400000	80000	load16_byte
+	C	4b42d7eb	400001	80000	load16_byte
+kof95			The King of Fighters '95 (Arcade)
+	P	2cba2716	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	de716f8a	0	20000	
+	M	6f2d7429	0	20000	
+	V1	84861b56	0	400000	
+	V1	b38a2803	400000	200000	
+	V1	d683a338	800000	100000	
+	C	fe087e32	0	400000	load16_byte
+	C	07864e09	1	400000	load16_byte
+	C	a4e65d1b	800000	400000	load16_byte
+	C	c1ace468	800001	400000	load16_byte
+	C	8a2c1edc	1000000	200000	load16_byte
+	C	f593ac35	1000001	200000	load16_byte
+	C	9904025f	1800000	100000	load16_byte
+	C	78eb0f9b	1800001	100000	load16_byte
+kof95a	kof95		The King of Fighters '95 (Arcade, Alt board)
+	P	577ca1bb	0	80000	load16_word_swap
+	P	30802a5d	80000	80000	load16_word_swap
+	P	21ae248a	100000	80000	load16_word_swap
+	P	19d3fbee	180000	80000	load16_word_swap
+	S	de716f8a	0	20000	
+	M	6f2d7429	0	20000	
+	V1	84861b56	0	400000	
+	V1	b38a2803	400000	200000	
+	V1	d683a338	800000	100000	
+	C	fe087e32	0	400000	load16_byte
+	C	07864e09	1	400000	load16_byte
+	C	a4e65d1b	800000	400000	load16_byte
+	C	c1ace468	800001	400000	load16_byte
+	C	8a2c1edc	1000000	200000	load16_byte
+	C	f593ac35	1000001	200000	load16_byte
+	C	9904025f	1800000	100000	load16_byte
+	C	78eb0f9b	1800001	100000	load16_byte
+kof95h	kof95		The King of Fighters '95 (Home console)
+	P	5e54cf95	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	de716f8a	0	20000	
+	M	6f2d7429	0	20000	
+	V1	84861b56	0	400000	
+	V1	b38a2803	400000	200000	
+	V1	d683a338	800000	100000	
+	C	fe087e32	0	400000	load16_byte
+	C	07864e09	1	400000	load16_byte
+	C	a4e65d1b	800000	400000	load16_byte
+	C	c1ace468	800001	400000	load16_byte
+	C	8a2c1edc	1000000	200000	load16_byte
+	C	f593ac35	1000001	200000	load16_byte
+	C	9904025f	1800000	100000	load16_byte
+	C	78eb0f9b	1800001	100000	load16_byte
+twsoc96			Tecmo World Soccer '96
+	P	03e20ab6	0	100000	load16_word_swap
+	S	6f5e2b3a	0	20000	
+	M	cb82bc5d	0	20000	
+	V1	97bf1986	0	200000	
+	V1	b7eb05df	200000	200000	
+	C	2611bc2a	0	400000	load16_byte
+	C	6b0d6827	1	400000	load16_byte
+	C	750ddc0c	800000	100000	load16_byte
+	C	7a6e7d82	800001	100000	load16_byte
+samsho3			Samurai Shodown III (Arcade)
+	P	23e09bb8	0	80000	load16_word_swap
+	P	256f5302	80000	80000	load16_word_swap
+	P	bf2db5dd	100000	80000	load16_word_swap
+	P	53e60c58	180000	80000	load16_word_swap
+	P	e86ca4af	200000	100000	load16_word_swap
+	S	74ec7d9f	0	20000	
+	M	8e6440eb	0	20000	
+	V1	84bdd9a0	0	400000	
+	V1	ac0f261a	400000	200000	
+	C	07a233bc	0	400000	load16_byte
+	C	7a413592	1	400000	load16_byte
+	C	8b793796	800000	400000	load16_byte
+	C	728fbf11	800001	400000	load16_byte
+	C	172ab180	1000000	400000	load16_byte
+	C	002ff8f3	1000001	400000	load16_byte
+	C	ae450e3d	1800000	100000	load16_byte
+	C	a9e82717	1800001	100000	load16_byte
+samsho3h	samsho3		Samurai Shodown III (Home console)
+	P	282a336e	0	100000	load16_word_swap
+	P	9bbe27e0	100000	200000	load16_word_swap
+	S	74ec7d9f	0	20000	
+	M	8e6440eb	0	20000	
+	V1	84bdd9a0	0	400000	
+	V1	ac0f261a	400000	200000	
+	C	07a233bc	0	400000	load16_byte
+	C	7a413592	1	400000	load16_byte
+	C	8b793796	800000	400000	load16_byte
+	C	728fbf11	800001	400000	load16_byte
+	C	172ab180	1000000	400000	load16_byte
+	C	002ff8f3	1000001	400000	load16_byte
+	C	ae450e3d	1800000	100000	load16_byte
+	C	a9e82717	1800001	100000	load16_byte
+fswords	samsho3		Fighters Swords (Korean release of Samurai Shodown III)
+	P	c8e7c075	0	100000	load16_word_swap
+	P	9bbe27e0	100000	200000	load16_word_swap
+	S	74ec7d9f	0	20000	
+	M	8e6440eb	0	20000	
+	V1	84bdd9a0	0	400000	
+	V1	ac0f261a	400000	200000	
+	C	07a233bc	0	400000	load16_byte
+	C	7a413592	1	400000	load16_byte
+	C	8b793796	800000	400000	load16_byte
+	C	728fbf11	800001	400000	load16_byte
+	C	172ab180	1000000	400000	load16_byte
+	C	002ff8f3	1000001	400000	load16_byte
+	C	ae450e3d	1800000	100000	load16_byte
+	C	a9e82717	1800001	100000	load16_byte
+stakwin			Stakes Winner
+	P	bd5814f6	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	073cb208	0	20000	
+	M	2fe1f499	0	20000	
+	V1	b7785023	0	200000	
+	C	6e733421	0	200000	load16_byte
+	C	4d865347	1	200000	load16_byte
+	C	8fa5a9eb	400000	200000	load16_byte
+	C	4604f0dc	400001	200000	load16_byte
+pulstar			Pulstar
+	P	5e5847a2	0	100000	load16_word_swap
+	P	028b774c	100000	200000	load16_word_swap
+	S	c79fc2c8	0	20000	
+	M	ff3df7c7	0	20000	
+	V1	6f726ecb	0	400000	
+	V1	9d2db551	400000	400000	
+	C	f4e97332	0	400000	load16_byte
+	C	836d14da	1	400000	load16_byte
+	C	913611c4	800000	400000	load16_byte
+	C	44cef0e3	800001	400000	load16_byte
+	C	89baa1d7	1000000	400000	load16_byte
+	C	b2594d56	1000001	400000	load16_byte
+	C	6a5618ca	1800000	200000	load16_byte
+	C	a223572d	1800001	200000	load16_byte
+whp			World Heroes Perfect
+	P	afaa4702	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	174a880f	0	20000	
+	M	28065668	0	20000	
+	V1	30cf2709	0	200000	
+	V1	b6527edd	200000	200000	
+	V1	1908a7ce	400000	200000	
+	C	cd30ed9b	0	400000	load16_byte
+	C	10eed5ee	1	400000	load16_byte
+	C	436d1b31	800000	200000	load16_byte
+	C	f9c8dd26	800001	200000	load16_byte
+	C	8e34a9f4	1000000	200000	load16_byte
+	C	a43e4766	1000001	200000	load16_byte
+	C	59d97215	1800000	200000	load16_byte
+	C	fc092367	1800001	200000	load16_byte
+kabukikl			Far East of Eden - Kabuki Klash
+	P	28ec9b77	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	a3d68ee2	0	20000	
+	M	91957ef6	0	20000	
+	V1	69e90596	0	200000	
+	V1	7abdb75d	200000	200000	
+	V1	eccc98d3	400000	200000	
+	V1	a7c9c949	600000	100000	
+	C	2a9fab01	0	400000	load16_byte
+	C	6d2bac02	1	400000	load16_byte
+	C	5da735d6	800000	400000	load16_byte
+	C	de07f997	800001	400000	load16_byte
+neobombe			Neo Bomberman
+	P	a1a71d0d	0	100000	load16_word_swap
+	S	4b3fa119	0	20000	
+	M	e81e780b	0	20000	
+	V1	02abd4b0	0	400000	
+	V1	a92b8b3d	400000	200000	
+	C	d1f328f8	0	400000	load16_byte
+	C	82c49540	1	400000	load16_byte
+	C	e37578c5	800000	80000	load16_byte
+	C	59826783	800001	80000	load16_byte
+gowcaizr			Voltage Fighter - Gowcaizer
+	P	33019545	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	2f8748a2	0	20000	
+	M	78c851cb	0	20000	
+	V1	6c31223c	0	200000	
+	V1	8edb776c	200000	200000	
+	V1	c63b9285	400000	100000	
+	C	042f6af5	0	200000	load16_byte
+	C	0fbcd046	1	200000	load16_byte
+	C	58bfbaa1	400000	200000	load16_byte
+	C	9451ee73	400001	200000	load16_byte
+	C	ff9cf48c	800000	200000	load16_byte
+	C	31bbd918	800001	200000	load16_byte
+	C	2091ec04	c00000	200000	load16_byte
+	C	d80dd241	c00001	200000	load16_byte
+rbff1			Real Bout Fatal Fury
+	P	63b4d8ae	0	100000	load16_word_swap
+	P	cc15826e	100000	200000	load16_word_swap
+	S	b6bf5e08	0	20000	
+	M	653492a7	0	20000	
+	V1	2bdbd4db	0	400000	
+	V1	a698a487	400000	400000	
+	V1	189d1c6c	800000	400000	
+	C	e302f93c	0	400000	load16_byte
+	C	1053a455	1	400000	load16_byte
+	C	1c0fde2f	800000	400000	load16_byte
+	C	a25fc3d0	800001	400000	load16_byte
+	C	8b9b65df	1000000	400000	load16_byte
+	C	3e164718	1000001	400000	load16_byte
+	C	ca605e12	1800000	200000	load16_byte
+	C	4e6beb6c	1800001	200000	load16_byte
+rbff1a	rbff1		Real Bout Fatal Fury (Bug fix revision)
+	P	63b4d8ae	0	100000	load16_word_swap
+	P	cc15826e	100000	200000	load16_word_swap
+	P	be0060a3	0	80000	load16_word_swap
+	S	b6bf5e08	0	20000	
+	M	653492a7	0	20000	
+	V1	2bdbd4db	0	400000	
+	V1	a698a487	400000	400000	
+	V1	189d1c6c	800000	400000	
+	C	e302f93c	0	400000	load16_byte
+	C	1053a455	1	400000	load16_byte
+	C	1c0fde2f	800000	400000	load16_byte
+	C	a25fc3d0	800001	400000	load16_byte
+	C	8b9b65df	1000000	400000	load16_byte
+	C	3e164718	1000001	400000	load16_byte
+	C	ca605e12	1800000	200000	load16_byte
+	C	4e6beb6c	1800001	200000	load16_byte
+rbff1ka	rbff1		Real Bout Fatal Fury (Korean release, Bug fix revision)
+	P	f705364b	0	100000	load16_word_swap
+	P	cc15826e	100000	200000	load16_word_swap
+	P	422093ed	0	80000	load16_word_swap
+	S	b6bf5e08	0	20000	
+	M	653492a7	0	20000	
+	V1	2bdbd4db	0	400000	
+	V1	a698a487	400000	400000	
+	V1	189d1c6c	800000	400000	
+	C	e302f93c	0	400000	load16_byte
+	C	1053a455	1	400000	load16_byte
+	C	1c0fde2f	800000	400000	load16_byte
+	C	a25fc3d0	800001	400000	load16_byte
+	C	8b9b65df	1000000	400000	load16_byte
+	C	3e164718	1000001	400000	load16_byte
+	C	ca605e12	1800000	200000	load16_byte
+	C	4e6beb6c	1800001	200000	load16_byte
+rbff1k	rbff1		Real Bout Fatal Fury (Korean release)
+	P	f705364b	0	100000	load16_word_swap
+	P	cc15826e	100000	200000	load16_word_swap
+	S	b6bf5e08	0	20000	
+	M	653492a7	0	20000	
+	V1	2bdbd4db	0	400000	
+	V1	a698a487	400000	400000	
+	V1	189d1c6c	800000	400000	
+	C	e302f93c	0	400000	load16_byte
+	C	1053a455	1	400000	load16_byte
+	C	1c0fde2f	800000	400000	load16_byte
+	C	a25fc3d0	800001	400000	load16_byte
+	C	8b9b65df	1000000	400000	load16_byte
+	C	3e164718	1000001	400000	load16_byte
+	C	ca605e12	1800000	200000	load16_byte
+	C	4e6beb6c	1800001	200000	load16_byte
+aof3			Art of Fighting 3 - The Path of the Warrior
+	P	9edb420d	0	100000	load16_word_swap
+	P	4d5a2602	100000	200000	load16_word_swap
+	S	cc7fd344	0	20000	
+	M	cb07b659	0	20000	
+	V1	e2c32074	0	200000	
+	V1	a290eee7	200000	200000	
+	V1	199d12ea	400000	200000	
+	C	f17b8d89	0	400000	load16_byte
+	C	3840c508	1	400000	load16_byte
+	C	55f9ee1e	800000	400000	load16_byte
+	C	585b7e47	800001	400000	load16_byte
+	C	c75a753c	1000000	400000	load16_byte
+	C	9a9d2f7a	1000001	400000	load16_byte
+	C	51bd8ab2	1800000	200000	load16_byte
+	C	9a34f99c	1800001	200000	load16_byte
+aof3k	aof3		Art of Fighting 3 - The Path of the Warrior (Korean release)
+	P	a0780789	0	100000	load16_word_swap
+	P	4d5a2602	100000	200000	load16_word_swap
+	S	cc7fd344	0	20000	
+	M	cb07b659	0	20000	
+	V1	e2c32074	0	200000	
+	V1	a290eee7	200000	200000	
+	V1	199d12ea	400000	200000	
+	C	f17b8d89	0	400000	load16_byte
+	C	3840c508	1	400000	load16_byte
+	C	55f9ee1e	800000	400000	load16_byte
+	C	585b7e47	800001	400000	load16_byte
+	C	c75a753c	1000000	400000	load16_byte
+	C	9a9d2f7a	1000001	400000	load16_byte
+	C	51bd8ab2	1800000	200000	load16_byte
+	C	9a34f99c	1800001	200000	load16_byte
+sonicwi3			Aero Fighters 3
+	P	0547121d	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	8dd66743	0	20000	
+	M	b20e4291	0	20000	
+	V1	6f885152	0	400000	
+	V1	3359e868	400000	200000	
+	C	33d0d589	0	400000	load16_byte
+	C	186f8b43	1	400000	load16_byte
+	C	c339fff5	800000	200000	load16_byte
+	C	84a40c6e	800001	200000	load16_byte
+turfmast			Neo Turf Masters
+	P	28c83048	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	9a5402b2	0	20000	
+	M	9994ac00	0	20000	
+	V1	00fd48d2	0	200000	
+	V1	082acb31	200000	200000	
+	V1	7abca053	400000	200000	
+	V1	6c7b4902	600000	200000	
+	C	8e7bf41a	0	400000	load16_byte
+	C	5a65a8ce	1	400000	load16_byte
+mslug			Metal Slug - Super Vehicle-001
+	P	08d8daa5	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	2f55958d	0	20000	
+	M	c28b3253	0	20000	
+	V1	23d22ed1	0	400000	
+	V1	472cf9db	400000	400000	
+	C	72813676	0	400000	load16_byte
+	C	96f62574	1	400000	load16_byte
+	C	5121456a	800000	400000	load16_byte
+	C	f4ad59a3	800001	400000	load16_byte
+puzzledp			Puzzle De Pon!
+	P	2b61415b	0	80000	load16_word_swap
+	S	cd19264f	0	20000	
+	M	9c0291ea	0	20000	
+	V1	debeb8fb	0	80000	
+	C	cc0095ef	0	100000	load16_byte
+	C	42371307	1	100000	load16_byte
+moshougi			Shougi no Tatsujin - Master of Shougi
+	P	7ba70e2d	0	100000	load16_word_swap
+	S	bfdc8309	0	20000	
+	M	a602c2c2	0	20000	
+	V1	baa2b9a5	0	200000	
+	C	bba9e8c0	0	200000	load16_byte
+	C	2574be03	1	200000	load16_byte
+marukodq			Chibi Maruko-chan: Maruko Deluxe Quiz
+	P	c33ed21e	0	100000	load16_word_swap
+	S	f0b68780	0	20000	
+	M	0e22902e	0	20000	
+	V1	5385eca8	0	200000	
+	V1	f8c55404	200000	200000	
+	C	846e4e8e	0	400000	load16_byte
+	C	1cba876d	1	400000	load16_byte
+	C	79aa2b48	800000	100000	load16_byte
+	C	55e1314d	800001	100000	load16_byte
+neomrdo			Neo Mr. Do!
+	P	334ea51e	0	100000	load16_word_swap
+	S	6aebafce	0	20000	
+	M	b5b74a95	0	20000	
+	V1	4143c052	0	200000	
+	C	c7541b9d	0	200000	load16_byte
+	C	f57166d2	1	200000	load16_byte
+sdodgeb			Super Dodge Ball
+	P	127f3d32	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	64abd6b3	0	20000	
+	M	0a5f3325	0	20000	
+	V1	e7899a24	0	400000	
+	C	93d8619b	0	400000	load16_byte
+	C	1c737bb6	1	400000	load16_byte
+	C	14cb1703	800000	200000	load16_byte
+	C	c7165f19	800001	200000	load16_byte
+goalx3			Goal! Goal! Goal!
+	P	2a019a79	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	c0eaad86	0	20000	
+	M	cd758325	0	20000	
+	V1	ef214212	0	200000	
+	C	b49d980e	0	400000	load16_byte
+	C	5649b015	1	400000	load16_byte
+	C	5f91bace	800000	100000	load16_byte
+	C	1e9f76f2	800001	100000	load16_byte
+overtop			Over Top
+	P	16c063a9	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	481d3ddc	0	20000	
+	M	fcab6191	0	20000	
+	V1	013d4ef9	0	400000	
+	C	50f43087	0	400000	load16_byte
+	C	a5b39807	1	400000	load16_byte
+	C	9252ea02	800000	400000	load16_byte
+	C	5f41a699	800001	400000	load16_byte
+	C	fc858bef	1000000	200000	load16_byte
+	C	0589c15e	1000001	200000	load16_byte
+neodrift			Neo Drift Out - New Technology
+	P	e397d798	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	b76b61bc	0	20000	
+	M	200045f1	0	20000	
+	V1	a421c076	0	200000	
+	V1	233c7dd9	200000	200000	
+	C	3edc8bd3	0	400000	load16_byte
+	C	46ae5f16	1	400000	load16_byte
+kof96			The King of Fighters '96 (Arcade)
+	P	52755d74	0	100000	load16_word_swap
+	P	002ccb73	100000	200000	load16_word_swap
+	S	1254cbdb	0	20000	
+	M	dabc427c	0	20000	
+	V1	63f7b045	0	400000	
+	V1	25929059	400000	400000	
+	V1	92a2257d	800000	200000	
+	C	7ecf4aa2	0	400000	load16_byte
+	C	05b54f37	1	400000	load16_byte
+	C	64989a65	800000	400000	load16_byte
+	C	afbea515	800001	400000	load16_byte
+	C	2a3bbd26	1000000	400000	load16_byte
+	C	44d30dc7	1000001	400000	load16_byte
+	C	3687331b	1800000	400000	load16_byte
+	C	fa1461ad	1800001	400000	load16_byte
+kof96a	kof96		The King of Fighters '96 (Bug fix revision)
+	P	a6101486	0	80000	load16_word_swap
+	P	6abc7ae5	80000	80000	load16_word_swap
+	P	a588dff4	100000	80000	load16_word_swap
+	P	6d6f17eb	180000	80000	load16_word_swap
+	P	9f3c6bc9	200000	100000	load16_word_swap
+	S	1254cbdb	0	20000	
+	M	dabc427c	0	20000	
+	V1	63f7b045	0	400000	
+	V1	25929059	400000	400000	
+	V1	92a2257d	800000	200000	
+	C	7ecf4aa2	0	400000	load16_byte
+	C	05b54f37	1	400000	load16_byte
+	C	64989a65	800000	400000	load16_byte
+	C	afbea515	800001	400000	load16_byte
+	C	2a3bbd26	1000000	400000	load16_byte
+	C	44d30dc7	1000001	400000	load16_byte
+	C	3687331b	1800000	400000	load16_byte
+	C	fa1461ad	1800001	400000	load16_byte
+kof96h	kof96		The King of Fighters '96 (Home console)
+	P	bd3757c9	0	100000	load16_word_swap
+	P	002ccb73	100000	200000	load16_word_swap
+	S	1254cbdb	0	20000	
+	M	dabc427c	0	20000	
+	V1	63f7b045	0	400000	
+	V1	25929059	400000	400000	
+	V1	92a2257d	800000	200000	
+	C	7ecf4aa2	0	400000	load16_byte
+	C	05b54f37	1	400000	load16_byte
+	C	64989a65	800000	400000	load16_byte
+	C	afbea515	800001	400000	load16_byte
+	C	2a3bbd26	1000000	400000	load16_byte
+	C	44d30dc7	1000001	400000	load16_byte
+	C	3687331b	1800000	400000	load16_byte
+	C	fa1461ad	1800001	400000	load16_byte
+ssideki4			The Ultimate 11 - The SNK Football Championship
+	P	519b4ba3	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	f0fe5c36	0	20000	
+	M	a932081d	0	20000	
+	V1	877d1409	0	400000	
+	V1	1bfa218b	400000	200000	
+	C	8ff444f5	0	400000	load16_byte
+	C	5b155037	1	400000	load16_byte
+	C	456a073a	800000	400000	load16_byte
+	C	43c182e1	800001	400000	load16_byte
+	C	0c6f97ec	1000000	200000	load16_byte
+	C	329c5e1b	1000001	200000	load16_byte
+kizuna			Kizuna Encounter - Super Tag Battle
+	P	75d2b3de	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	efdc72d7	0	20000	
+	M	1b096820	0	20000	
+	V1	530c50fd	0	200000	
+	V1	03667a8d	200000	200000	
+	V1	7038c2f9	400000	200000	
+	V1	31b99bd6	600000	200000	
+	C	763ba611	0	200000	load16_byte
+	C	e05e8ca6	1	200000	load16_byte
+	C	665c9f16	800000	400000	load16_byte
+	C	7f5d03db	800001	400000	load16_byte
+	C	59013f9e	1000000	200000	load16_byte
+	C	1c8d5def	1000001	200000	load16_byte
+	C	c88f7035	1800000	200000	load16_byte
+	C	484ce3ba	1800001	200000	load16_byte
+ninjamas			Ninja Master's - Haoh-ninpo-cho
+	P	3e97ed69	0	100000	load16_word_swap
+	P	191fca88	100000	200000	load16_word_swap
+	S	8ff782f0	0	20000	
+	M	d00fb2af	0	20000	
+	V1	1c34e013	0	400000	
+	V1	22f1c681	400000	200000	
+	C	5fe97bc4	0	400000	load16_byte
+	C	886e0d66	1	400000	load16_byte
+	C	59e8525f	800000	400000	load16_byte
+	C	8521add2	800001	400000	load16_byte
+	C	fb1896e5	1000000	400000	load16_byte
+	C	1c98c54b	1000001	400000	load16_byte
+	C	8b0ede2e	1800000	400000	load16_byte
+	C	a085bb61	1800001	400000	load16_byte
+ragnagrd			Ragnagard
+	P	ca372303	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	7d402f9a	0	20000	
+	M	17028bcf	0	20000	
+	V1	61eee7f4	0	400000	
+	V1	6104e20b	400000	400000	
+	C	c31500a4	0	400000	load16_byte
+	C	98aba1f9	1	400000	load16_byte
+	C	833c163a	800000	400000	load16_byte
+	C	c1a30f69	800001	400000	load16_byte
+	C	6b6de0ff	1000000	400000	load16_byte
+	C	94beefcf	1000001	400000	load16_byte
+	C	de6f9b28	1800000	400000	load16_byte
+	C	d9b311f6	1800001	400000	load16_byte
+pgoal			Pleasure Goal (Arcade)
+	P	6af0e574	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	002f3c88	0	20000	
+	M	958efdc8	0	20000	
+	V1	d0ae33d9	0	400000	
+	C	67fec4dc	0	400000	load16_byte
+	C	86ed01f2	1	400000	load16_byte
+	C	5fdad0a5	800000	200000	load16_byte
+	C	f57b4a1c	800001	200000	load16_byte
+ironclad			Choutetsu Brikin'ger (Prototype)
+	P	62a942c6	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	372fe217	0	20000	
+	M	3a08bb63	0	20000	
+	V1	8f30a215	0	400000	
+	C	9aa2b7dc	0	400000	load16_byte
+	C	8a2ad708	1	400000	load16_byte
+	C	d67fb15a	800000	400000	load16_byte
+	C	e73ea38b	800001	400000	load16_byte
+ironclado	ironclad		Choutetsu Brikin'ger (Prototype, Bootleg)
+	P	ce37e3a0	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	372fe217	0	20000	
+	M	3a08bb63	0	20000	
+	V1	8f30a215	0	400000	
+	C	9aa2b7dc	0	400000	load16_byte
+	C	8a2ad708	1	400000	load16_byte
+	C	d67fb15a	800000	400000	load16_byte
+	C	e73ea38b	800001	400000	load16_byte
+magdrop2			Magical Drop II
+	P	7be82353	0	80000	load16_word_swap
+	S	2a4063a3	0	20000	
+	M	bddae628	0	20000	
+	V1	7e5e53e4	0	200000	
+	C	1f862a14	0	400000	load16_byte
+	C	14b90536	1	400000	load16_byte
+samsho4			Samurai Shodown IV - Amakusa's Revenge
+	P	1a5cb56d	0	100000	load16_word_swap
+	P	b023cd8b	100000	400000	load16_word_swap
+	S	8d3d3bf9	0	20000	
+	M	7615bc1b	0	20000	
+	V1	7d6ba95f	0	400000	
+	V1	6c33bb5d	400000	400000	
+	V1	831ea8c0	800000	200000	
+	C	68f2ed95	0	400000	load16_byte
+	C	a6e9aff0	1	400000	load16_byte
+	C	c91b40f4	800000	400000	load16_byte
+	C	359510a4	800001	400000	load16_byte
+	C	9cfbb22d	1000000	400000	load16_byte
+	C	685efc32	1000001	400000	load16_byte
+	C	d0f86f0d	1800000	400000	load16_byte
+	C	adfc50e3	1800001	400000	load16_byte
+samsho4k	samsho4		Paewang Jeonseol (Korean censored Samurai Shodown IV)
+	P	06e0a25d	0	100000	load16_word_swap
+	P	b023cd8b	100000	400000	load16_word_swap
+	S	d313687d	0	20000	
+	M	7615bc1b	0	20000	
+	V1	7d6ba95f	0	400000	
+	V1	6c33bb5d	400000	400000	
+	V1	831ea8c0	800000	200000	
+	C	68f2ed95	0	400000	load16_byte
+	C	a6e9aff0	1	400000	load16_byte
+	C	c91b40f4	800000	400000	load16_byte
+	C	359510a4	800001	400000	load16_byte
+	C	9cfbb22d	1000000	400000	load16_byte
+	C	685efc32	1000001	400000	load16_byte
+	C	d0f86f0d	1800000	400000	load16_byte
+	C	adfc50e3	1800001	400000	load16_byte
+rbffspec			Real Bout Fatal Fury Special
+	P	f84a2d1d	0	100000	load16_word_swap
+	P	addd8f08	100000	400000	load16_word_swap
+	S	7ecd6e8c	0	20000	
+	M	3fee46bf	0	20000	
+	V1	76673869	0	400000	
+	V1	7a275acd	400000	400000	
+	V1	5a797fd2	800000	400000	
+	C	ebab05e2	0	400000	load16_byte
+	C	641868c3	1	400000	load16_byte
+	C	ca00191f	800000	400000	load16_byte
+	C	1f23d860	800001	400000	load16_byte
+	C	321e362c	1000000	400000	load16_byte
+	C	d8fcef90	1000001	400000	load16_byte
+	C	bc80dd2d	1800000	400000	load16_byte
+	C	5ad62102	1800001	400000	load16_byte
+rbffspeck	rbffspec		Real Bout Fatal Fury Special (Korean release)
+	P	b78c8391	0	100000	load16_word_swap
+	P	addd8f08	100000	400000	load16_word_swap
+	S	7ecd6e8c	0	20000	
+	M	3fee46bf	0	20000	
+	V1	76673869	0	400000	
+	V1	7a275acd	400000	400000	
+	V1	5a797fd2	800000	400000	
+	C	ebab05e2	0	400000	load16_byte
+	C	641868c3	1	400000	load16_byte
+	C	ca00191f	800000	400000	load16_byte
+	C	1f23d860	800001	400000	load16_byte
+	C	321e362c	1000000	400000	load16_byte
+	C	d8fcef90	1000001	400000	load16_byte
+	C	bc80dd2d	1800000	400000	load16_byte
+	C	5ad62102	1800001	400000	load16_byte
+twinspri			Twinkle Star Sprites
+	P	7697e445	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	eeed5758	0	20000	
+	M	364d6f96	0	20000	
+	V1	ff57f088	0	400000	
+	V1	7ad26599	400000	200000	
+	C	f7da64ab	0	400000	load16_byte
+	C	4c09bbfb	1	400000	load16_byte
+	C	c59e4129	800000	100000	load16_byte
+	C	b5532e53	800001	100000	load16_byte
+wakuwak7			Waku Waku 7
+	P	b14da766	0	100000	load16_word_swap
+	P	fe190665	100000	200000	load16_word_swap
+	S	71c4b4b5	0	20000	
+	M	0634bba6	0	20000	
+	V1	6195c6b4	0	400000	
+	V1	6159c5fe	400000	400000	
+	C	ee4fea54	0	400000	load16_byte
+	C	0c549e2d	1	400000	load16_byte
+	C	af0897c0	800000	400000	load16_byte
+	C	4c66527a	800001	400000	load16_byte
+	C	8ecea2b5	1000000	400000	load16_byte
+	C	0eb11a6d	1000001	400000	load16_byte
+stakwin2			Stakes Winner 2
+	P	daf101d2	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	2a8c4462	0	20000	
+	M	c8e5e0f9	0	20000	
+	V1	b8f24181	0	400000	
+	V1	ee39e260	400000	400000	
+	C	7d6c2af4	0	400000	load16_byte
+	C	7e402d39	1	400000	load16_byte
+	C	93dfd660	800000	200000	load16_byte
+	C	7efea43a	800001	200000	load16_byte
+ghostlop			Ghostlop (Prototype)
+	P	6033172e	0	100000	load16_word_swap
+	S	83c24e81	0	20000	
+	M	fd833b33	0	20000	
+	V1	c603fce6	0	200000	
+	C	bfc99efe	0	400000	load16_byte
+	C	69788082	1	400000	load16_byte
+breakers			Breakers
+	P	ed24a6e6	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	076fb64c	0	20000	
+	M	3951a1c1	0	20000	
+	V1	7f9ed279	0	400000	
+	V1	1d43e420	400000	400000	
+	C	68d4ae76	0	400000	load16_byte
+	C	fdee05cd	1	400000	load16_byte
+	C	645077f3	800000	400000	load16_byte
+	C	63aeb74c	800001	400000	load16_byte
+miexchng			Money Puzzle Exchanger
+	P	61be1810	0	80000	load16_word_swap
+	S	fe0c0c53	0	20000	
+	M	de41301b	0	20000	
+	V1	113fb898	0	400000	
+	C	6c403ba3	0	200000	load16_byte
+	C	554bcd9b	1	200000	load16_byte
+	C	4f6f7a63	400000	100000	load16_byte
+	C	2e35e71b	400001	100000	load16_byte
+kof97			The King of Fighters '97 (Arcade)
+	P	7db81ad9	0	100000	load16_word_swap
+	P	158b23f6	100000	400000	load16_word_swap
+	S	8514ecf5	0	20000	
+	M	45348747	0	20000	
+	V1	22a2b5b5	0	400000	
+	V1	2304e744	400000	400000	
+	V1	759eb954	800000	400000	
+	C	5f8bf0a1	0	800000	load16_byte
+	C	e4d45c81	1	800000	load16_byte
+	C	581d6618	1000000	800000	load16_byte
+	C	49bb1e68	1000001	800000	load16_byte
+	C	34fc4e51	2000000	400000	load16_byte
+	C	4ff4d47b	2000001	400000	load16_byte
+kof97h	kof97		The King of Fighters '97 (Home console)
+	P	5c2400b7	0	100000	load16_word_swap
+	P	158b23f6	100000	400000	load16_word_swap
+	S	8514ecf5	0	20000	
+	M	45348747	0	20000	
+	V1	22a2b5b5	0	400000	
+	V1	2304e744	400000	400000	
+	V1	759eb954	800000	400000	
+	C	5f8bf0a1	0	800000	load16_byte
+	C	e4d45c81	1	800000	load16_byte
+	C	581d6618	1000000	800000	load16_byte
+	C	49bb1e68	1000001	800000	load16_byte
+	C	34fc4e51	2000000	400000	load16_byte
+	C	4ff4d47b	2000001	400000	load16_byte
+kof97k	kof97		The King of Fighters '97 (Korean release)
+	P	7db81ad9	0	100000	load16_word_swap
+	P	158b23f6	100000	400000	load16_word_swap
+	S	8514ecf5	0	20000	
+	M	bbea9070	0	20000	
+	V1	22a2b5b5	0	400000	
+	V1	2304e744	400000	400000	
+	V1	759eb954	800000	400000	
+	C	5f8bf0a1	0	800000	load16_byte
+	C	e4d45c81	1	800000	load16_byte
+	C	581d6618	1000000	800000	load16_byte
+	C	49bb1e68	1000001	800000	load16_byte
+	C	34fc4e51	2000000	400000	load16_byte
+	C	4ff4d47b	2000001	400000	load16_byte
+magdrop3			Magical Drop III
+	P	931e17fa	0	100000	load16_word_swap
+	S	7399e68a	0	20000	
+	M	5beaf34e	0	20000	
+	V1	58839298	0	400000	
+	V1	d5e30df4	400000	80000	
+	C	65e3f4c4	0	400000	load16_byte
+	C	35dea6c9	1	400000	load16_byte
+	C	0ba2c502	800000	400000	load16_byte
+	C	70dbbd6d	800001	400000	load16_byte
+lastblad			The Last Blade (Arcade)
+	P	e123a5a3	0	100000	load16_word_swap
+	P	0fdc289e	100000	400000	load16_word_swap
+	S	95561412	0	20000	
+	M	087628ea	0	20000	
+	V1	ed66b76f	0	400000	
+	V1	a0e7f6e2	400000	400000	
+	V1	a506e1e2	800000	400000	
+	V1	0e34157f	c00000	400000	
+	C	9f7e2bd3	0	800000	load16_byte
+	C	80623d3c	1	800000	load16_byte
+	C	91ab1a30	1000000	800000	load16_byte
+	C	3d60b037	1000001	800000	load16_byte
+	C	1ba80cee	2000000	400000	load16_byte
+	C	beafd091	2000001	400000	load16_byte
+lastbladh	lastblad		The Last Blade (Home console)
+	P	cd01c06d	0	100000	load16_word_swap
+	P	0fdc289e	100000	400000	load16_word_swap
+	S	95561412	0	20000	
+	M	087628ea	0	20000	
+	V1	ed66b76f	0	400000	
+	V1	a0e7f6e2	400000	400000	
+	V1	a506e1e2	800000	400000	
+	V1	0e34157f	c00000	400000	
+	C	9f7e2bd3	0	800000	load16_byte
+	C	80623d3c	1	800000	load16_byte
+	C	91ab1a30	1000000	800000	load16_byte
+	C	3d60b037	1000001	800000	load16_byte
+	C	1ba80cee	2000000	400000	load16_byte
+	C	beafd091	2000001	400000	load16_byte
+lastsold	lastblad		The Last Soldier (Korean release of The Last Blade)
+	P	906f3065	0	100000	load16_word_swap
+	P	0fdc289e	100000	400000	load16_word_swap
+	S	95561412	0	20000	
+	M	087628ea	0	20000	
+	V1	ed66b76f	0	400000	
+	V1	a0e7f6e2	400000	400000	
+	V1	a506e1e2	800000	400000	
+	V1	0e34157f	c00000	400000	
+	C	9f7e2bd3	0	800000	load16_byte
+	C	80623d3c	1	800000	load16_byte
+	C	91ab1a30	1000000	800000	load16_byte
+	C	3d60b037	1000001	800000	load16_byte
+	C	1ba80cee	2000000	400000	load16_byte
+	C	beafd091	2000001	400000	load16_byte
+puzzldpr			Puzzle De Pon! R!
+	P	afed5de2	0	80000	load16_word_swap
+	S	3b13a22f	0	20000	
+	M	9c0291ea	0	20000	
+	V1	debeb8fb	0	80000	
+	C	cc0095ef	0	100000	load16_byte
+	C	42371307	1	100000	load16_byte
+irrmaze			The Irritating Maze
+	P	4c2ff660	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	5d1ca640	0	20000	
+	M	880a1abd	0	20000	
+	V1	5f89c3b4	0	200000	
+	V1	72e3add7	200000	100000	
+	C	c1d47902	0	400000	load16_byte
+	C	e15f972e	1	400000	load16_byte
+popbounc			Pop 'n Bounce
+	P	be96e44f	0	100000	load16_word_swap
+	S	b61cf595	0	20000	
+	M	d4c946dd	0	20000	
+	V1	edcb1beb	0	200000	
+	C	eda42d66	0	200000	load16_byte
+	C	5e633c65	1	200000	load16_byte
+shocktro			Shock Troopers (Set 1)
+	P	efedf8dc	0	100000	load16_word_swap
+	P	5b4a09c5	100000	400000	load16_word_swap
+	S	1f95cedb	0	20000	
+	M	075b9518	0	20000	
+	V1	260c0bef	0	400000	
+	V1	4ad7d59e	400000	200000	
+	C	90c6a181	0	400000	load16_byte
+	C	888720f0	1	400000	load16_byte
+	C	2c393aa3	800000	400000	load16_byte
+	C	b9e909eb	800001	400000	load16_byte
+	C	c22c68eb	1000000	400000	load16_byte
+	C	119323cd	1000001	400000	load16_byte
+	C	a72ce7ed	1800000	400000	load16_byte
+	C	1c7c2efb	1800001	400000	load16_byte
+shocktroa	shocktro		Shock Troopers (Set 2)
+	P	5677456f	0	100000	load16_word_swap
+	P	5b4a09c5	100000	400000	load16_word_swap
+	S	1f95cedb	0	20000	
+	M	075b9518	0	20000	
+	V1	260c0bef	0	400000	
+	V1	4ad7d59e	400000	200000	
+	C	90c6a181	0	400000	load16_byte
+	C	888720f0	1	400000	load16_byte
+	C	2c393aa3	800000	400000	load16_byte
+	C	b9e909eb	800001	400000	load16_byte
+	C	c22c68eb	1000000	400000	load16_byte
+	C	119323cd	1000001	400000	load16_byte
+	C	a72ce7ed	1800000	400000	load16_byte
+	C	1c7c2efb	1800001	400000	load16_byte
+blazstar			Blazing Star
+	P	183682f8	0	100000	load16_word_swap
+	P	9a9f4154	100000	200000	load16_word_swap
+	S	d56cb498	0	20000	
+	M	d31a3aea	0	20000	
+	V1	1b8d5bf7	0	400000	
+	V1	74cf0a70	400000	400000	
+	C	84f6d584	0	400000	load16_byte
+	C	05a0cb22	1	400000	load16_byte
+	C	5fb69c9e	800000	400000	load16_byte
+	C	0be028c4	800001	400000	load16_byte
+	C	74bae5f8	1000000	400000	load16_byte
+	C	4e0700d2	1000001	400000	load16_byte
+	C	010ff4fd	1800000	400000	load16_byte
+	C	db60460e	1800001	400000	load16_byte
+rbff2			Real Bout Fatal Fury 2 - The Newcomers (Arcade)
+	P	80e41205	0	100000	load16_word_swap
+	P	960aa88d	100000	400000	load16_word_swap
+	S	da3b40de	0	20000	
+	M	ed482791	0	40000	
+	V1	f796265a	0	400000	
+	V1	2cb3f3bb	400000	400000	
+	V1	8fe1367a	800000	400000	
+	V1	996704d8	c00000	200000	
+	C	effac504	0	800000	load16_byte
+	C	ed182d44	1	800000	load16_byte
+	C	22e0330a	1000000	800000	load16_byte
+	C	c19a07eb	1000001	800000	load16_byte
+	C	244dff5a	2000000	800000	load16_byte
+	C	4609e507	2000001	800000	load16_byte
+rbff2h	rbff2		Real Bout Fatal Fury 2 - The Newcomers (Home console)
+	P	b6969780	0	100000	load16_word_swap
+	P	960aa88d	100000	400000	load16_word_swap
+	S	da3b40de	0	20000	
+	M	ed482791	0	40000	
+	V1	f796265a	0	400000	
+	V1	2cb3f3bb	400000	400000	
+	V1	8fe1367a	800000	400000	
+	V1	996704d8	c00000	200000	
+	C	effac504	0	800000	load16_byte
+	C	ed182d44	1	800000	load16_byte
+	C	22e0330a	1000000	800000	load16_byte
+	C	c19a07eb	1000001	800000	load16_byte
+	C	244dff5a	2000000	800000	load16_byte
+	C	4609e507	2000001	800000	load16_byte
+rbff2k	rbff2		Real Bout Fatal Fury 2 - The Newcomers (Korean release)
+	P	965edee1	0	100000	load16_word_swap
+	P	960aa88d	100000	400000	load16_word_swap
+	S	da3b40de	0	20000	
+	M	ed482791	0	40000	
+	V1	f796265a	0	400000	
+	V1	2cb3f3bb	400000	400000	
+	V1	8fe1367a	800000	400000	
+	V1	996704d8	c00000	200000	
+	C	effac504	0	800000	load16_byte
+	C	ed182d44	1	800000	load16_byte
+	C	22e0330a	1000000	800000	load16_byte
+	C	c19a07eb	1000001	800000	load16_byte
+	C	244dff5a	2000000	800000	load16_byte
+	C	4609e507	2000001	800000	load16_byte
+mslug2			Metal Slug 2 - Super Vehicle-001/II
+	P	2a53c5da	0	100000	load16_word_swap
+	P	38883f44	100000	200000	load16_word_swap
+	S	f3d32f0f	0	20000	
+	M	94520ebd	0	20000	
+	V1	99ec20e8	0	400000	
+	V1	ecb16799	400000	400000	
+	C	394b5e0d	0	800000	load16_byte
+	C	e5806221	1	800000	load16_byte
+	C	9f6bfa6f	1000000	800000	load16_byte
+	C	7d3e306f	1000001	800000	load16_byte
+kof98		rom_kof98	The King of Fighters '98 - The Slugfest (Arcade)
+	P	8893df89	0	200000	load16_word_swap
+	P	980aba4c	200000	400000	load16_word_swap
+	S	7f7b4805	0	20000	
+	M	4ef7016b	0	40000	
+	V1	b9ea8051	0	400000	
+	V1	cc11106e	400000	400000	
+	V1	044ea4e1	800000	400000	
+	V1	7985ea30	c00000	400000	
+	C	e564ecd6	0	800000	load16_byte
+	C	bd959b60	1	800000	load16_byte
+	C	22127b4f	1000000	800000	load16_byte
+	C	0b4fa044	1000001	800000	load16_byte
+	C	9d10bed3	2000000	800000	load16_byte
+	C	da07b6a2	2000001	800000	load16_byte
+	C	f6d7a38a	3000000	800000	load16_byte
+	C	c823e045	3000001	800000	load16_byte
+kof98a	kof98	rom_kof98	The King of Fighters '98 - The Slugfest (Arcade, Alt board)
+	P	8893df89	0	200000	load16_word_swap
+	P	3f74a000	200000	200000	load16_word_swap
+	P	6e474841	400000	200000	load16_word_swap
+	S	7f7b4805	0	20000	
+	M	4ef7016b	0	40000	
+	V1	b9ea8051	0	400000	
+	V1	cc11106e	400000	400000	
+	V1	044ea4e1	800000	400000	
+	V1	7985ea30	c00000	400000	
+	C	e564ecd6	0	800000	load16_byte
+	C	bd959b60	1	800000	load16_byte
+	C	22127b4f	1000000	800000	load16_byte
+	C	0b4fa044	1000001	800000	load16_byte
+	C	9d10bed3	2000000	800000	load16_byte
+	C	da07b6a2	2000001	800000	load16_byte
+	C	f6d7a38a	3000000	800000	load16_byte
+	C	c823e045	3000001	800000	load16_byte
+kof98k	kof98	rom_kof98	The King of Fighters '98 - The Slugfest (Korean board, Set 1)
+	P	8893df89	0	200000	load16_word_swap
+	P	980aba4c	200000	400000	load16_word_swap
+	S	7f7b4805	0	20000	
+	M	ce12da0c	0	40000	
+	V1	b9ea8051	0	400000	
+	V1	cc11106e	400000	400000	
+	V1	044ea4e1	800000	400000	
+	V1	7985ea30	c00000	400000	
+	C	e564ecd6	0	800000	load16_byte
+	C	bd959b60	1	800000	load16_byte
+	C	22127b4f	1000000	800000	load16_byte
+	C	0b4fa044	1000001	800000	load16_byte
+	C	9d10bed3	2000000	800000	load16_byte
+	C	da07b6a2	2000001	800000	load16_byte
+	C	f6d7a38a	3000000	800000	load16_byte
+	C	c823e045	3000001	800000	load16_byte
+kof98ka	kof98	rom_kof98	The King of Fighters '98 - The Slugfest (Korean board, Set 2)
+	P	8893df89	0	200000	load16_word_swap
+	P	980aba4c	200000	400000	load16_word_swap
+	S	7f7b4805	0	20000	
+	M	ce9fb07c	0	40000	
+	V1	b9ea8051	0	400000	
+	V1	cc11106e	400000	400000	
+	V1	044ea4e1	800000	400000	
+	V1	7985ea30	c00000	400000	
+	C	e564ecd6	0	800000	load16_byte
+	C	bd959b60	1	800000	load16_byte
+	C	22127b4f	1000000	800000	load16_byte
+	C	0b4fa044	1000001	800000	load16_byte
+	C	9d10bed3	2000000	800000	load16_byte
+	C	da07b6a2	2000001	800000	load16_byte
+	C	f6d7a38a	3000000	800000	load16_byte
+	C	c823e045	3000001	800000	load16_byte
+kof98h	kof98		The King of Fighters '98 - The Slugfest (Home console)
+	P	61ac868a	0	100000	load16_word_swap
+	P	980aba4c	100000	400000	load16_word_swap
+	S	7f7b4805	0	20000	
+	M	4e7a6b1b	0	40000	
+	V1	b9ea8051	0	400000	
+	V1	cc11106e	400000	400000	
+	V1	044ea4e1	800000	400000	
+	V1	7985ea30	c00000	400000	
+	C	e564ecd6	0	800000	load16_byte
+	C	bd959b60	1	800000	load16_byte
+	C	22127b4f	1000000	800000	load16_byte
+	C	0b4fa044	1000001	800000	load16_byte
+	C	9d10bed3	2000000	800000	load16_byte
+	C	da07b6a2	2000001	800000	load16_byte
+	C	f6d7a38a	3000000	800000	load16_byte
+	C	c823e045	3000001	800000	load16_byte
+lastbld2			The Last Blade 2
+	P	af1e6554	0	100000	load16_word_swap
+	P	add4a30b	100000	400000	load16_word_swap
+	S	c9cd2298	0	20000	
+	M	acf12d10	0	20000	
+	V1	f7ee6fbb	0	400000	
+	V1	aa9e4df6	400000	400000	
+	V1	4ac750b2	800000	400000	
+	V1	f5c64ba6	c00000	400000	
+	C	5839444d	0	800000	load16_byte
+	C	dd087428	1	800000	load16_byte
+	C	6054cbe0	1000000	800000	load16_byte
+	C	8bd2a9d2	1000001	800000	load16_byte
+	C	6a503dcf	2000000	800000	load16_byte
+	C	ec9c36d0	2000001	800000	load16_byte
+neocup98			Neo-Geo Cup '98 - The Road to the Victory
+	P	f8fdb7a5	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	9bddb697	0	20000	
+	M	a701b276	0	20000	
+	V1	79def46d	0	400000	
+	V1	b231902f	400000	200000	
+	C	c7a62b23	0	800000	load16_byte
+	C	33aa0f35	1	800000	load16_byte
+breakrev			Breakers Revenge
+	P	c828876d	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	e7660a5d	0	20000	
+	M	00f31c66	0	20000	
+	V1	e255446c	0	400000	
+	V1	9068198a	400000	400000	
+	C	68d4ae76	0	400000	load16_byte
+	C	fdee05cd	1	400000	load16_byte
+	C	645077f3	800000	400000	load16_byte
+	C	63aeb74c	800001	400000	load16_byte
+	C	b5f40e7f	1000000	400000	load16_byte
+	C	d0337328	1000001	400000	load16_byte
+shocktr2			Shock Troopers - 2nd Squad
+	P	6d4b7781	0	100000	load16_word_swap
+	P	72ea04c3	100000	400000	load16_word_swap
+	S	2a360637	0	20000	
+	M	d0604ad1	0	20000	
+	V1	16986fc6	0	400000	
+	V1	ada41e83	400000	400000	
+	V1	a05ba5db	800000	200000	
+	C	47ac9ec5	0	800000	load16_byte
+	C	7bcab64f	1	800000	load16_byte
+	C	db2f73e8	1000000	800000	load16_byte
+	C	5503854e	1000001	800000	load16_byte
+	C	055b3701	2000000	800000	load16_byte
+	C	7e2caae1	2000001	800000	load16_byte
+flipshot			Flip Shot
+	P	95779094	0	100000	load16_word_swap
+	S	6300185c	0	20000	
+	M	a9fe0144	0	20000	
+	V1	42ec743d	0	200000	
+	C	c9eedcb2	0	200000	load16_byte
+	C	7d6d6e87	1	200000	load16_byte
+pbobbl2n			Puzzle Bobble 2 (Neo-Geo)
+	P	9d6c0754	0	100000	load16_word_swap
+	S	0a3fee41	0	20000	
+	M	883097a9	0	20000	
+	V1	57fde1fa	0	400000	
+	V1	4b966ef3	400000	400000	
+	C	d9115327	0	400000	load16_byte
+	C	77f9fdac	1	400000	load16_byte
+	C	8890bf7c	800000	100000	load16_byte
+	C	8efead3f	800001	100000	load16_byte
+b2b			Bang Bang Busters
+	P	7687197d	0	80000	load16_word_swap
+	S	44e5f154	0	20000	
+	M	6da739ad	0	20000	
+	V1	50feffb0	0	100000	
+	C	23d84a7a	0	200000	load16_byte
+	C	ce7b6248	1	200000	load16_byte
+ctomaday			Captain Tomaday
+	P	c9386118	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	dc9eb372	0	20000	
+	M	80328a47	0	20000	
+	V1	de7c8f27	0	400000	
+	V1	c8e40119	400000	100000	
+	C	041fb8ee	0	400000	load16_byte
+	C	74f3cdf4	1	400000	load16_byte
+mslugx		rom_mslugx	Metal Slug X - Super Vehicle-001
+	P	81f1f60b	0	100000	load16_word_swap
+	P	1fda2e12	100000	400000	load16_word_swap
+	S	fb6f441d	0	20000	
+	M	fd42a842	0	20000	
+	V1	c79ede73	0	400000	
+	V1	ea9aabe1	400000	400000	
+	V1	2ca65102	800000	200000	
+	C	09a52c6f	0	800000	load16_byte
+	C	31679821	1	800000	load16_byte
+	C	fd602019	1000000	800000	load16_byte
+	C	31354513	1000001	800000	load16_byte
+	C	a4b56124	2000000	800000	load16_byte
+	C	83e3e69d	2000001	800000	load16_byte
+kof99		sma_kof99	The King of Fighters '99 - Millennium Battle (Arcade)
+	P	7766d09e	c0000	40000	load16_word_swap
+	P	006e4532	100000	400000	load16_word_swap
+	P	90175f15	500000	400000	load16_word_swap
+	S	0	0	20000	fill
+	M	5e74539c	0	20000	
+	V1	ef2eecc8	0	400000	
+	V1	73e211ca	400000	400000	
+	V1	821901da	800000	400000	
+	V1	b49e6178	c00000	200000	
+	C	0f9e93fe	0	800000	load16_byte
+	C	e71e2ea3	1	800000	load16_byte
+	C	238755d2	1000000	800000	load16_byte
+	C	438c8b22	1000001	800000	load16_byte
+	C	0b0abd0a	2000000	800000	load16_byte
+	C	65bbf281	2000001	800000	load16_byte
+	C	ff65f62e	3000000	800000	load16_byte
+	C	8d921c68	3000001	800000	load16_byte
+kof99h	kof99	sma_kof99	The King of Fighters '99 - Millennium Battle (Home console)
+	P	6c9d0647	c0000	40000	load16_word_swap
+	P	006e4532	100000	400000	load16_word_swap
+	P	d9057f51	500000	400000	load16_word_swap
+	S	0	0	20000	fill
+	M	5e74539c	0	20000	
+	V1	ef2eecc8	0	400000	
+	V1	73e211ca	400000	400000	
+	V1	821901da	800000	400000	
+	V1	b49e6178	c00000	200000	
+	C	0f9e93fe	0	800000	load16_byte
+	C	e71e2ea3	1	800000	load16_byte
+	C	238755d2	1000000	800000	load16_byte
+	C	438c8b22	1000001	800000	load16_byte
+	C	0b0abd0a	2000000	800000	load16_byte
+	C	65bbf281	2000001	800000	load16_byte
+	C	ff65f62e	3000000	800000	load16_byte
+	C	8d921c68	3000001	800000	load16_byte
+kof99e	kof99	sma_kof99	The King of Fighters '99 - Millennium Battle (Earlier)
+	P	7766d09e	c0000	40000	load16_word_swap
+	P	1e8d692d	100000	200000	load16_word_swap
+	P	d6206e5a	300000	200000	load16_word_swap
+	P	d58c3ef8	500000	200000	load16_word_swap
+	P	52de02ae	700000	200000	load16_word_swap
+	S	0	0	20000	fill
+	M	5e74539c	0	20000	
+	V1	ef2eecc8	0	400000	
+	V1	73e211ca	400000	400000	
+	V1	821901da	800000	400000	
+	V1	b49e6178	c00000	200000	
+	C	0f9e93fe	0	800000	load16_byte
+	C	e71e2ea3	1	800000	load16_byte
+	C	238755d2	1000000	800000	load16_byte
+	C	438c8b22	1000001	800000	load16_byte
+	C	0b0abd0a	2000000	800000	load16_byte
+	C	65bbf281	2000001	800000	load16_byte
+	C	ff65f62e	3000000	800000	load16_byte
+	C	8d921c68	3000001	800000	load16_byte
+kof99k	kof99	sma_kof99	The King of Fighters '99 - Millennium Battle (Korean release)
+	P	9fccc688	c0000	40000	load16_word_swap
+	P	ef259292	100000	400000	load16_word_swap
+	P	f3898ec2	500000	400000	load16_word_swap
+	S	0	0	20000	fill
+	M	5e74539c	0	20000	
+	V1	ef2eecc8	0	400000	
+	V1	73e211ca	400000	400000	
+	V1	821901da	800000	400000	
+	V1	b49e6178	c00000	200000	
+	C	0f9e93fe	0	800000	load16_byte
+	C	e71e2ea3	1	800000	load16_byte
+	C	238755d2	1000000	800000	load16_byte
+	C	438c8b22	1000001	800000	load16_byte
+	C	0b0abd0a	2000000	800000	load16_byte
+	C	65bbf281	2000001	800000	load16_byte
+	C	ff65f62e	3000000	800000	load16_byte
+	C	8d921c68	3000001	800000	load16_byte
+kof99ka	kof99	cmc42_kof99k	The King of Fighters '99 - Millennium Battle (Korean release, Non-encrypted program)
+	P	f2c7ddfa	0	100000	load16_word_swap
+	P	274ef47a	100000	400000	load16_word_swap
+	S	0	0	20000	fill
+	M	5e74539c	0	20000	
+	V1	ef2eecc8	0	400000	
+	V1	73e211ca	400000	400000	
+	V1	821901da	800000	400000	
+	V1	b49e6178	c00000	200000	
+	C	0f9e93fe	0	800000	load16_byte
+	C	e71e2ea3	1	800000	load16_byte
+	C	238755d2	1000000	800000	load16_byte
+	C	438c8b22	1000001	800000	load16_byte
+	C	0b0abd0a	2000000	800000	load16_byte
+	C	65bbf281	2000001	800000	load16_byte
+	C	ff65f62e	3000000	800000	load16_byte
+	C	8d921c68	3000001	800000	load16_byte
+kof99p	kof99		The King of Fighters '99 - Millennium Battle (Prototype)
+	P	f37929c4	0	100000	load16_word_swap
+	P	739742ad	100000	400000	load16_word_swap
+	S	fb1498ed	0	20000	
+	M	5e74539c	0	20000	
+	V1	ef2eecc8	0	400000	
+	V1	73e211ca	400000	400000	
+	V1	821901da	800000	400000	
+	V1	b49e6178	c00000	200000	
+	C	e5d8ffa4	0	800000	load16_byte
+	C	d822778f	1	800000	load16_byte
+	C	f20959e8	1000000	800000	load16_byte
+	C	54ffbe9f	1000001	800000	load16_byte
+	C	d87a3bbc	2000000	800000	load16_byte
+	C	4d40a691	2000001	800000	load16_byte
+	C	a4479a58	3000000	800000	load16_byte
+	C	ead513ce	3000001	800000	load16_byte
+ganryu		cmc42_ganryu	Ganryu
+	P	4b8ac4fb	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	0	0	20000	fill
+	M	30cc4099	0	20000	
+	V1	e5946733	0	400000	
+	C	50ee7882	0	800000	load16_byte
+	C	62585474	1	800000	load16_byte
+garou		sma_garou	Garou - Mark of the Wolves (Arcade)
+	P	98bc93dc	c0000	40000	load16_word_swap
+	P	ea3171a4	100000	200000	load16_word_swap
+	P	382f704b	300000	200000	load16_word_swap
+	P	e395bfdd	500000	200000	load16_word_swap
+	P	da92c08e	700000	200000	load16_word_swap
+	S	0	0	80000	fill
+	M	36a806be	0	40000	
+	V1	263e388c	0	400000	
+	V1	2c6bc7be	400000	400000	
+	V1	0425b27d	800000	400000	
+	V1	a54be8a9	c00000	400000	
+	C	0603e046	0	800000	load16_byte
+	C	0917d2a4	1	800000	load16_byte
+	C	6737c92d	1000000	800000	load16_byte
+	C	5ba92ec6	1000001	800000	load16_byte
+	C	3eab5557	2000000	800000	load16_byte
+	C	308d098b	2000001	800000	load16_byte
+	C	c0e995ae	3000000	800000	load16_byte
+	C	21a11303	3000001	800000	load16_byte
+garouh	garou	sma_garouh	Garou - Mark of the Wolves
+	P	96c72233	c0000	40000	load16_word_swap
+	P	18ae5d7e	100000	400000	load16_word_swap
+	P	afffa779	500000	400000	load16_word_swap
+	S	0	0	80000	fill
+	M	36a806be	0	40000	
+	V1	263e388c	0	400000	
+	V1	2c6bc7be	400000	400000	
+	V1	0425b27d	800000	400000	
+	V1	a54be8a9	c00000	400000	
+	C	0603e046	0	800000	load16_byte
+	C	0917d2a4	1	800000	load16_byte
+	C	6737c92d	1000000	800000	load16_byte
+	C	5ba92ec6	1000001	800000	load16_byte
+	C	3eab5557	2000000	800000	load16_byte
+	C	308d098b	2000001	800000	load16_byte
+	C	c0e995ae	3000000	800000	load16_byte
+	C	21a11303	3000001	800000	load16_byte
+garouha	garou	sma_garou	Garou - Mark of the Wolves (Home console)
+	P	9aa450e6	c0000	40000	load16_word_swap
+	P	ea3171a4	100000	200000	load16_word_swap
+	P	382f704b	300000	200000	load16_word_swap
+	P	e395bfdd	500000	200000	load16_word_swap
+	P	da92c08e	700000	200000	load16_word_swap
+	S	0	0	80000	fill
+	M	36a806be	0	40000	
+	V1	263e388c	0	400000	
+	V1	2c6bc7be	400000	400000	
+	V1	0425b27d	800000	400000	
+	V1	a54be8a9	c00000	400000	
+	C	0603e046	0	800000	load16_byte
+	C	0917d2a4	1	800000	load16_byte
+	C	6737c92d	1000000	800000	load16_byte
+	C	5ba92ec6	1000001	800000	load16_byte
+	C	3eab5557	2000000	800000	load16_byte
+	C	308d098b	2000001	800000	load16_byte
+	C	c0e995ae	3000000	800000	load16_byte
+	C	21a11303	3000001	800000	load16_byte
+garoup	garou		Garou - Mark of the Wolves (Prototype)
+	P	c72f0c16	0	100000	load16_word_swap
+	P	bf8de565	100000	400000	load16_word_swap
+	S	779989de	0	20000	
+	M	bbe464f7	0	40000	
+	V1	274f3923	0	400000	
+	V1	8f86dabe	400000	400000	
+	V1	05fd06cd	800000	400000	
+	V1	14984063	c00000	400000	
+	C	5bb5d137	0	800000	load16_byte
+	C	5c8d2960	1	800000	load16_byte
+	C	234d16fc	1000000	800000	load16_byte
+	C	b9b5b993	1000001	800000	load16_byte
+	C	722615d2	2000000	800000	load16_byte
+	C	0a6fab38	2000001	800000	load16_byte
+	C	d68e806f	3000000	800000	load16_byte
+	C	f778fe99	3000001	800000	load16_byte
+s1945p		cmc42_s1945p	Strikers 1945 Plus
+	P	ff8efcff	0	100000	load16_word_swap
+	P	efdfd4dd	100000	400000	load16_word_swap
+	S	0	0	20000	fill
+	M	994b4487	0	20000	
+	V1	844f58fb	0	400000	
+	V1	d9a248f0	400000	400000	
+	V1	0b0d2d33	800000	400000	
+	V1	6d13dc91	c00000	400000	
+	C	ae6fc8ef	0	800000	load16_byte
+	C	436fa176	1	800000	load16_byte
+	C	e53ff2dc	1000000	800000	load16_byte
+	C	818672f0	1000001	800000	load16_byte
+	C	4580eacd	2000000	800000	load16_byte
+	C	e34970fc	2000001	800000	load16_byte
+	C	f2323239	3000000	800000	load16_byte
+	C	66848c7d	3000001	800000	load16_byte
+preisle2		cmc42_preisle2	Prehistoric Isle 2
+	P	dfa3c0f3	0	100000	load16_word_swap
+	P	42050b80	100000	400000	load16_word_swap
+	S	0	0	20000	fill
+	M	8efd4014	0	20000	
+	V1	5a14543d	0	400000	
+	V1	6610d91a	400000	200000	
+	C	ea06000b	0	800000	load16_byte
+	C	04e67d79	1	800000	load16_byte
+	C	60e31e08	1000000	800000	load16_byte
+	C	40371d69	1000001	800000	load16_byte
+	C	0b2e6adf	2000000	800000	load16_byte
+	C	b001bdd3	2000001	800000	load16_byte
+mslug3		sma_mslug3	Metal Slug 3 (Arcade)
+	P	9cd55736	c0000	40000	load16_word_swap
+	P	b07edfd5	100000	400000	load16_word_swap
+	P	6097c26b	500000	400000	load16_word_swap
+	S	0	0	80000	fill
+	M	eaeec116	0	80000	
+	V1	f2690241	0	400000	
+	V1	7e2a10bd	400000	400000	
+	V1	0eaec17c	800000	400000	
+	V1	9b4b22d4	c00000	400000	
+	C	5a79c34e	0	800000	load16_byte
+	C	944c362c	1	800000	load16_byte
+	C	6e69d36f	1000000	800000	load16_byte
+	C	b755b4eb	1000001	800000	load16_byte
+	C	7aacab47	2000000	800000	load16_byte
+	C	c698fd5d	2000001	800000	load16_byte
+	C	cfceddd2	3000000	800000	load16_byte
+	C	4d9be34c	3000001	800000	load16_byte
+mslug3a	mslug3	sma_mslug3a	Metal Slug 3 (Arcade, Earlier)
+	P	c60d29b2	c0000	40000	load16_word_swap
+	P	a1177628	100000	400000	load16_word_swap
+	P	9b659826	500000	400000	load16_word_swap
+	S	0	0	80000	fill
+	M	eaeec116	0	80000	
+	V1	f2690241	0	400000	
+	V1	7e2a10bd	400000	400000	
+	V1	0eaec17c	800000	400000	
+	V1	9b4b22d4	c00000	400000	
+	C	5a79c34e	0	800000	load16_byte
+	C	944c362c	1	800000	load16_byte
+	C	6e69d36f	1000000	800000	load16_byte
+	C	b755b4eb	1000001	800000	load16_byte
+	C	7aacab47	2000000	800000	load16_byte
+	C	c698fd5d	2000001	800000	load16_byte
+	C	cfceddd2	3000000	800000	load16_byte
+	C	4d9be34c	3000001	800000	load16_byte
+mslug3h	mslug3	cmc42_mslug3h	Metal Slug 3 (Home console)
+	P	9c42ca85	0	100000	load16_word_swap
+	P	1f3d8ce8	100000	400000	load16_word_swap
+	S	0	0	80000	fill
+	M	eaeec116	0	80000	
+	V1	f2690241	0	400000	
+	V1	7e2a10bd	400000	400000	
+	V1	0eaec17c	800000	400000	
+	V1	9b4b22d4	c00000	400000	
+	C	5a79c34e	0	800000	load16_byte
+	C	944c362c	1	800000	load16_byte
+	C	6e69d36f	1000000	800000	load16_byte
+	C	b755b4eb	1000001	800000	load16_byte
+	C	7aacab47	2000000	800000	load16_byte
+	C	c698fd5d	2000001	800000	load16_byte
+	C	cfceddd2	3000000	800000	load16_byte
+	C	4d9be34c	3000001	800000	load16_byte
+kof2000		sma_kof2k	The King of Fighters 2000
+	P	71c6e6bb	c0000	40000	load16_word_swap
+	P	60947b4c	100000	400000	load16_word_swap
+	P	1b7ec415	500000	400000	load16_word_swap
+	S	0	0	80000	fill
+	MX	4b749113	0	40000	
+	V1	17cde847	0	400000	
+	V1	1afb20ff	400000	400000	
+	V1	4605036a	800000	400000	
+	V1	764bbd6b	c00000	400000	
+	C	cef1cdfa	0	800000	load16_byte
+	C	f7bf0003	1	800000	load16_byte
+	C	101e6560	1000000	800000	load16_byte
+	C	bd2fc1b1	1000001	800000	load16_byte
+	C	89775412	2000000	800000	load16_byte
+	C	fa7200d5	2000001	800000	load16_byte
+	C	7da11fe4	3000000	800000	load16_byte
+	C	b1afa60b	3000001	800000	load16_byte
+kof2000n	kof2000	cmc50_kof2000n	The King of Fighters 2000 (Not encrypted)
+	P	5f809dbe	0	100000	load16_word_swap
+	P	693c2c5e	100000	400000	load16_word_swap
+	S	0	0	80000	fill
+	MX	4b749113	0	40000	
+	V1	17cde847	0	400000	
+	V1	1afb20ff	400000	400000	
+	V1	4605036a	800000	400000	
+	V1	764bbd6b	c00000	400000	
+	C	cef1cdfa	0	800000	load16_byte
+	C	f7bf0003	1	800000	load16_byte
+	C	101e6560	1000000	800000	load16_byte
+	C	bd2fc1b1	1000001	800000	load16_byte
+	C	89775412	2000000	800000	load16_byte
+	C	fa7200d5	2000001	800000	load16_byte
+	C	7da11fe4	3000000	800000	load16_byte
+	C	b1afa60b	3000001	800000	load16_byte
+bangbead		cmc42_bangbead	Bang Bead
+	P	88a37f8b	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	0	0	20000	fill
+	M	85668ee9	0	20000	
+	V1	088eb8ab	0	400000	
+	V1	97528fe9	400000	100000	
+	C	1f537f74	0	800000	load16_byte
+	C	0efd98ff	1	800000	load16_byte
+nitd		cmc42_nitd	Nightmare in the Dark
+	P	61361082	0	80000	load16_word_swap
+	S	0	0	20000	fill
+	M	6407c5e5	0	80000	
+	V1	24b0480c	0	400000	
+	C	147b0c7f	0	800000	load16_byte
+	C	d2b04b0d	1	800000	load16_byte
+sengoku3		cmc42_sengoku3	Sengoku 3 (Set 1)
+	P	e0d4bc0a	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	0	0	20000	fill
+	M	7d501c39	0	80000	
+	V1	64c30081	0	400000	
+	V1	392a9c47	400000	400000	
+	V1	c1a7ebe3	800000	400000	
+	V1	9000d085	c00000	200000	
+	C	ded84d9c	0	800000	load16_byte
+	C	b8eb4348	1	800000	load16_byte
+	C	84e2034a	1000000	800000	load16_byte
+	C	0b45ae53	1000001	800000	load16_byte
+sengoku3a	sengoku3	cmc42_sengoku3	Sengoku 3 (Set 2)
+	P	5b557201	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	0	0	20000	fill
+	M	7d501c39	0	80000	
+	V1	64c30081	0	400000	
+	V1	392a9c47	400000	400000	
+	V1	c1a7ebe3	800000	400000	
+	V1	9000d085	c00000	200000	
+	C	ded84d9c	0	800000	load16_byte
+	C	b8eb4348	1	800000	load16_byte
+	C	84e2034a	1000000	800000	load16_byte
+	C	0b45ae53	1000001	800000	load16_byte
+kof2001		cmc50_kof2001	The King of Fighters 2001 (Arcade)
+	P	9381750d	0	100000	load16_word_swap
+	P	8e0d8329	100000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	a7f8119f	0	40000	
+	V1	83d49ecf	0	400000	
+	V1	003f1843	400000	400000	
+	V1	2ae38dbe	800000	400000	
+	V1	26ec4dd9	c00000	400000	
+	C	99cc785a	0	800000	load16_byte
+	C	50368cbf	1	800000	load16_byte
+	C	fb14ff87	1000000	800000	load16_byte
+	C	4397faf8	1000001	800000	load16_byte
+	C	91f24be4	2000000	800000	load16_byte
+	C	a31e4403	2000001	800000	load16_byte
+	C	54d9d1ec	3000000	800000	load16_byte
+	C	59289a6b	3000001	800000	load16_byte
+kof2001h	kof2001	cmc50_kof2001	The King of Fighters 2001 (Home console)
+	P	2af7e741	0	100000	load16_word_swap
+	P	91eea062	100000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	a7f8119f	0	40000	
+	V1	83d49ecf	0	400000	
+	V1	003f1843	400000	400000	
+	V1	2ae38dbe	800000	400000	
+	V1	26ec4dd9	c00000	400000	
+	C	99cc785a	0	800000	load16_byte
+	C	50368cbf	1	800000	load16_byte
+	C	fb14ff87	1000000	800000	load16_byte
+	C	4397faf8	1000001	800000	load16_byte
+	C	91f24be4	2000000	800000	load16_byte
+	C	a31e4403	2000001	800000	load16_byte
+	C	54d9d1ec	3000000	800000	load16_byte
+	C	59289a6b	3000001	800000	load16_byte
+mslug4		pcm2_mslug4	Metal Slug 4 (Arcade)
+	P	27e4def3	0	100000	load16_word_swap
+	P	fdb7aed8	100000	400000	load16_word_swap
+	S	0	0	80000	fill
+	MX	46ac8228	0	20000	
+	V1	01e9b9cd	0	800000	
+	V1	4ab2bf81	800000	800000	
+	C	84865f8a	0	800000	load16_byte
+	C	81df97f2	1	800000	load16_byte
+	C	1a343323	1000000	800000	load16_byte
+	C	942cfb44	1000001	800000	load16_byte
+	C	a748854f	2000000	800000	load16_byte
+	C	5c8ba116	2000001	800000	load16_byte
+mslug4h	mslug4	pcm2_mslug4	Metal Slug 4 (Home console)
+	P	c67f5c8d	0	100000	load16_word_swap
+	P	bc3ec89e	100000	400000	load16_word_swap
+	S	0	0	80000	fill
+	MX	46ac8228	0	20000	
+	V1	01e9b9cd	0	800000	
+	V1	4ab2bf81	800000	800000	
+	C	84865f8a	0	800000	load16_byte
+	C	81df97f2	1	800000	load16_byte
+	C	1a343323	1000000	800000	load16_byte
+	C	942cfb44	1000001	800000	load16_byte
+	C	a748854f	2000000	800000	load16_byte
+	C	5c8ba116	2000001	800000	load16_byte
+rotd		pcm2_rotd	Rage of the Dragons (Arcade)
+	P	b8cc969d	0	800000	load16_word_swap
+	S	0	0	20000	fill
+	MX	4dbd7b43	0	20000	
+	V1	fa005812	0	800000	
+	V1	c3dc8bf0	800000	800000	
+	C	4f148fee	0	800000	load16_byte
+	C	7cf5ff72	1	800000	load16_byte
+	C	64d84c98	1000000	800000	load16_byte
+	C	2f394a95	1000001	800000	load16_byte
+	C	6b99b978	2000000	800000	load16_byte
+	C	847d5c7d	2000001	800000	load16_byte
+	C	231d681e	3000000	800000	load16_byte
+	C	c5edb5c4	3000001	800000	load16_byte
+rotdh	rotd	pcm2_rotd	Rage of the Dragons (Home console)
+	P	ff2fa719	0	100000	load16_word_swap
+	P	0df2e112	100000	200000	load16_word_swap
+	S	0	0	20000	fill
+	MX	4dbd7b43	0	20000	
+	V1	fa005812	0	800000	
+	V1	c3dc8bf0	800000	800000	
+	C	4f148fee	0	800000	load16_byte
+	C	7cf5ff72	1	800000	load16_byte
+	C	64d84c98	1000000	800000	load16_byte
+	C	2f394a95	1000001	800000	load16_byte
+	C	6b99b978	2000000	800000	load16_byte
+	C	847d5c7d	2000001	800000	load16_byte
+	C	231d681e	3000000	800000	load16_byte
+	C	c5edb5c4	3000001	800000	load16_byte
+kof2002		k2k2_kof2k2	The King of Fighters 2002
+	P	9ede7323	0	100000	load16_word_swap
+	P	327266b8	100000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	85aaa632	0	20000	
+	V1	15e8f3f5	0	800000	
+	V1	da41d6f9	800000	800000	
+	C	2b65a656	0	800000	load16_byte
+	C	adf18983	1	800000	load16_byte
+	C	875e9fd7	1000000	800000	load16_byte
+	C	2da13947	1000001	800000	load16_byte
+	C	61bd165d	2000000	800000	load16_byte
+	C	03fdd1eb	2000001	800000	load16_byte
+	C	1a2749d8	3000000	800000	load16_byte
+	C	ab0bb549	3000001	800000	load16_byte
+matrim		k2k2_matrim	Matrimelee
+	P	5d4c2dc7	0	100000	load16_word_swap
+	P	a14b1906	100000	400000	load16_word_swap
+	S	0	0	80000	fill
+	MX	456c3e6c	0	20000	
+	V1	a4f83690	0	800000	
+	V1	d0f69eda	800000	800000	
+	C	505f4e30	0	800000	load16_byte
+	C	3cb57482	1	800000	load16_byte
+	C	f1cc6ad0	1000000	800000	load16_byte
+	C	45b806b7	1000001	800000	load16_byte
+	C	9a15dd6b	2000000	800000	load16_byte
+	C	281cb939	2000001	800000	load16_byte
+	C	4b71f780	3000000	800000	load16_byte
+	C	29873d33	3000001	800000	load16_byte
+pnyaa		pcm2_pnyaa	Pochi and Nyaa (Ver 2.02)
+	P	bf34e71c	0	100000	load16_word_swap
+	S	0	0	20000	fill
+	MX	c7853ccd	0	80000	
+	V1	e2e8e917	0	400000	
+	C	5eebee65	0	800000	load16_byte
+	C	2b67187b	1	800000	load16_byte
+pnyaaa	pnyaa	pcm2_pnyaa	Pochi and Nyaa (Ver 2.00)
+	P	112fe2c0	0	100000	load16_word_swap
+	S	0	0	20000	fill
+	MX	c7853ccd	0	80000	
+	V1	e2e8e917	0	400000	
+	C	5eebee65	0	800000	load16_byte
+	C	2b67187b	1	800000	load16_byte
+mslug5		pvc_mslug5	Metal Slug 5 (Arcade)
+	P	d0466792	0	400000	load32_word_swap
+	P	fbf6b61e	2	400000	load32_word_swap
+	S	0	0	20000	fill
+	MX	4a5a6e0e	0	80000	
+	V1	ae31d60c	0	800000	
+	V1	c40613ed	800000	800000	
+	C	ab7c389a	0	800000	load16_byte
+	C	3560881b	1	800000	load16_byte
+	C	3af955ea	1000000	800000	load16_byte
+	C	c329c373	1000001	800000	load16_byte
+	C	959c8177	2000000	800000	load16_byte
+	C	010a831b	2000001	800000	load16_byte
+	C	6d72a969	3000000	800000	load16_byte
+	C	551d720e	3000001	800000	load16_byte
+mslug5h	mslug5	pvc_mslug5	Metal Slug 5 (Home console)
+	P	3636690a	0	400000	load32_word_swap
+	P	8dfc47a2	2	400000	load32_word_swap
+	S	0	0	20000	fill
+	MX	4a5a6e0e	0	80000	
+	V1	ae31d60c	0	800000	
+	V1	c40613ed	800000	800000	
+	C	ab7c389a	0	800000	load16_byte
+	C	3560881b	1	800000	load16_byte
+	C	3af955ea	1000000	800000	load16_byte
+	C	c329c373	1000001	800000	load16_byte
+	C	959c8177	2000000	800000	load16_byte
+	C	010a831b	2000001	800000	load16_byte
+	C	6d72a969	3000000	800000	load16_byte
+	C	551d720e	3000001	800000	load16_byte
+svc		pvc_svc	SNK vs. Capcom - SVC Chaos
+	P	38e2005e	0	400000	load32_word_swap
+	P	6d13797c	2	400000	load32_word_swap
+	S	0	0	80000	fill
+	MX	f6819d00	0	80000	
+	V1	c659b34c	0	800000	
+	V1	dd903835	800000	800000	
+	C	887b4068	0	800000	load16_byte
+	C	4e8903e4	1	800000	load16_byte
+	C	7d9c55b0	1000000	800000	load16_byte
+	C	8acb5bb6	1000001	800000	load16_byte
+	C	097a4157	2000000	800000	load16_byte
+	C	e19df344	2000001	800000	load16_byte
+	C	d8f0340b	3000000	800000	load16_byte
+	C	2570b71b	3000001	800000	load16_byte
+samsho5		k2k2_samsh5	Samurai Shodown V (Arcade, Set 1)
+	P	4a2a09e6	0	400000	load16_word_swap
+	P	e0c74c85	400000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	49c9901a	0	80000	
+	V1	62e434eb	0	800000	
+	V1	180f3c9a	800000	800000	
+	C	14ffffac	0	800000	load16_byte
+	C	401f7299	1	800000	load16_byte
+	C	838f0260	1000000	800000	load16_byte
+	C	041560a5	1000001	800000	load16_byte
+	C	bd30b52d	2000000	800000	load16_byte
+	C	86a69c70	2000001	800000	load16_byte
+	C	d28fbc3c	3000000	800000	load16_byte
+	C	02c530a6	3000001	800000	load16_byte
+samsho5a	samsho5	k2k2_samsh5	Samurai Shodown V (Arcade, Set 2)
+	P	7795fffe	0	400000	load16_word_swap
+	P	2b844fe9	400000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	49c9901a	0	80000	
+	V1	62e434eb	0	800000	
+	V1	180f3c9a	800000	800000	
+	C	14ffffac	0	800000	load16_byte
+	C	401f7299	1	800000	load16_byte
+	C	838f0260	1000000	800000	load16_byte
+	C	041560a5	1000001	800000	load16_byte
+	C	bd30b52d	2000000	800000	load16_byte
+	C	86a69c70	2000001	800000	load16_byte
+	C	d28fbc3c	3000000	800000	load16_byte
+	C	02c530a6	3000001	800000	load16_byte
+samsho5h	samsho5	k2k2_samsh5	Samurai Shodown V (Home console)
+	P	bf956089	0	400000	load16_word_swap
+	P	943a6b1d	400000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	49c9901a	0	80000	
+	V1	62e434eb	0	800000	
+	V1	180f3c9a	800000	800000	
+	C	14ffffac	0	800000	load16_byte
+	C	401f7299	1	800000	load16_byte
+	C	838f0260	1000000	800000	load16_byte
+	C	041560a5	1000001	800000	load16_byte
+	C	bd30b52d	2000000	800000	load16_byte
+	C	86a69c70	2000001	800000	load16_byte
+	C	d28fbc3c	3000000	800000	load16_byte
+	C	02c530a6	3000001	800000	load16_byte
+kof2003		pvc_kf2k3	The King of Fighters 2003 (Arcade, Export)
+	P	530ecc14	0	400000	load32_word_swap
+	P	fd568da9	2	400000	load32_word_swap
+	P	aec5b4a9	800000	100000	load16_word_swap
+	S	0	0	80000	fill
+	MX	f5515629	0	80000	
+	V1	ffa3f8c7	0	800000	
+	V1	5382c7d1	800000	800000	
+	C	b1dc25d0	0	800000	load16_byte
+	C	d5362437	1	800000	load16_byte
+	C	0a1fbeab	1000000	800000	load16_byte
+	C	87b19a0c	1000001	800000	load16_byte
+	C	704ea371	2000000	800000	load16_byte
+	C	20a1164c	2000001	800000	load16_byte
+	C	189aba7f	3000000	800000	load16_byte
+	C	20ec4fdc	3000001	800000	load16_byte
+kof2003h	kof2003	pvc_kf2k3h	The King of Fighters 2003 (Home console)
+	P	d0d0ae3e	0	400000	load32_word_swap
+	P	fb3f79d9	2	400000	load32_word_swap
+	P	232702ad	800000	100000	load16_word_swap
+	S	0	0	80000	fill
+	MX	48d9affe	0	80000	
+	V1	ffa3f8c7	0	800000	
+	V1	5382c7d1	800000	800000	
+	C	efb9dd24	0	800000	load16_byte
+	C	3fb90447	1	800000	load16_byte
+	C	27950f28	1000000	800000	load16_byte
+	C	735177f8	1000001	800000	load16_byte
+	C	a51b7c0f	2000000	800000	load16_byte
+	C	d5cae4e0	2000001	800000	load16_byte
+	C	e65ae2d0	3000000	800000	load16_byte
+	C	312f528c	3000001	800000	load16_byte
+samsh5sp		k2k2_sams5s	Samurai Shodown V Special (Arcade)
+	P	fb7a6bba	0	400000	load16_word_swap
+	P	63492ea6	400000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	adeebf40	0	80000	
+	V1	76a94127	0	800000	
+	V1	4ba507f1	800000	800000	
+	C	4f97661a	0	800000	load16_byte
+	C	a3afda4f	1	800000	load16_byte
+	C	8c3c7502	1000000	800000	load16_byte
+	C	32d5e2e2	1000001	800000	load16_byte
+	C	6ce085bc	2000000	800000	load16_byte
+	C	05c8dc8e	2000001	800000	load16_byte
+	C	1417b742	3000000	800000	load16_byte
+	C	d49773cd	3000001	800000	load16_byte
+samsh5sph	samsh5sp	k2k2_sams5s	Samurai Shodown V Special (Home console, 2nd release, Less censored)
+	P	c30a08dd	0	400000	load16_word_swap
+	P	bd64a518	400000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	adeebf40	0	80000	
+	V1	76a94127	0	800000	
+	V1	4ba507f1	800000	800000	
+	C	4f97661a	0	800000	load16_byte
+	C	a3afda4f	1	800000	load16_byte
+	C	8c3c7502	1000000	800000	load16_byte
+	C	32d5e2e2	1000001	800000	load16_byte
+	C	6ce085bc	2000000	800000	load16_byte
+	C	05c8dc8e	2000001	800000	load16_byte
+	C	1417b742	3000000	800000	load16_byte
+	C	d49773cd	3000001	800000	load16_byte
+samsh5spho	samsh5sp	k2k2_sams5s	Samurai Shodown V Special (Home console, 1st release, Censored)
+	P	9291794d	0	400000	load16_word_swap
+	P	fa1a7dd8	400000	400000	load16_word_swap
+	S	0	0	20000	fill
+	MX	adeebf40	0	80000	
+	V1	76a94127	0	800000	
+	V1	4ba507f1	800000	800000	
+	C	4f97661a	0	800000	load16_byte
+	C	a3afda4f	1	800000	load16_byte
+	C	8c3c7502	1000000	800000	load16_byte
+	C	32d5e2e2	1000001	800000	load16_byte
+	C	6ce085bc	2000000	800000	load16_byte
+	C	05c8dc8e	2000001	800000	load16_byte
+	C	1417b742	3000000	800000	load16_byte
+	C	d49773cd	3000001	800000	load16_byte
+jockeygp		cmc50_jockeygp	Jockey Grand Prix (Set 1)
+	P	2fb7f388	0	100000	load16_word_swap
+	P	0xff	100000	100000	fill
+	S	0	0	20000	fill
+	MX	d163c690	0	80000	
+	V1	443eadba	0	200000	
+	C	a9acbf18	0	800000	load16_byte
+	C	6289eef9	1	800000	load16_byte
+jockeygpa	jockeygp	cmc50_jockeygp	Jockey Grand Prix (Set 2)
+	P	b8f35532	0	100000	load16_word_swap
+	P	0xff	100000	100000	fill
+	S	0	0	20000	fill
+	MX	d163c690	0	80000	
+	V1	443eadba	0	200000	
+	C	a9acbf18	0	800000	load16_byte
+	C	6289eef9	1	800000	load16_byte
+dragonsh			Dragon's Heaven (Development board)
+	P	f25c71ad	0	80000	load16_byte
+	P	f353448c	1	80000	load16_byte
+	S	706477a7	0	20000	
+	M	0xff	0	30000	fill
+	C	81821826	0	1000000	load16_byte
+	C	3601d568	1	1000000	load16_byte
+zintrckb			Zintrick (Bootleg of CD version)
+	P	06c8fca7	0	100000	load16_word_swap
+	S	a7ab0e81	0	20000	
+	M	fd9627ca	0	20000	
+	V1	c09f74f1	0	200000	
+	C	76aee189	0	200000	load16_byte
+	C	844ed4b3	1	200000	load16_byte
+froman2b			Idol Mahjong Final Romance 2 (Neo-Geo, Bootleg of CD version)
+	P	09675541	0	80000	load16_word_swap
+	S	0e6a7c73	0	20000	
+	M	da4878cf	0	20000	
+	V1	6f8ccddc	0	100000	
+	C	29148bf7	0	400000	load16_byte
+	C	226b1263	1	400000	load16_byte
+crswd2bl			Crossed Swords 2 (Bootleg of CD version)
+	P	64836147	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	22e02ddd	0	20000	
+	M	63e28343	0	20000	
+	V1	22d4b93b	0	200000	
+	C	8221b712	0	400000	load16_byte
+	C	d6c6183d	1	400000	load16_byte
+kof97pls	kof97		The King of Fighters '97 Plus (Bootleg)
+	P	c01fda46	0	100000	load16_word_swap
+	P	5502b020	100000	400000	load16_word_swap
+	S	73254270	0	20000	
+	M	45348747	0	20000	
+	V1	22a2b5b5	0	400000	
+	V1	2304e744	400000	400000	
+	V1	759eb954	800000	400000	
+	C	5f8bf0a1	0	800000	load16_byte
+	C	e4d45c81	1	800000	load16_byte
+	C	581d6618	1000000	800000	load16_byte
+	C	49bb1e68	1000001	800000	load16_byte
+	C	34fc4e51	2000000	400000	load16_byte
+	C	4ff4d47b	2000001	400000	load16_byte
+nitdbl	nitd		Nightmare in the Dark (Bootleg)
+	P	1a05bd1b	0	80000	load16_word_swap
+	S	dd3bf47c	0	20000	
+	M	6407c5e5	0	80000	
+	V1	79008868	0	200000	
+	V1	728558f9	200000	200000	
+	C	b4353190	0	200000	load16_byte
+	C	6e27511f	1	200000	load16_byte
+	C	472cf075	400000	200000	load16_byte
+	C	4c3926e6	400001	200000	load16_byte
+ms4plus	mslug4	pcm2_ms4p	Metal Slug 4 Plus (Bootleg)
+	P	806a6e04	0	100000	load16_word_swap
+	P	fdb7aed8	100000	400000	load16_word_swap
+	S	07ff87ce	0	20000	
+	MX	46ac8228	0	20000	
+	V1	01e9b9cd	0	800000	
+	V1	4ab2bf81	800000	800000	
+	C	84865f8a	0	800000	load16_byte
+	C	81df97f2	1	800000	load16_byte
+	C	1a343323	1000000	800000	load16_byte
+	C	942cfb44	1000001	800000	load16_byte
+	C	a748854f	2000000	800000	load16_byte
+	C	5c8ba116	2000001	800000	load16_byte
+kf2k2pls	kof2002	k2k2_kf2k2p	The King of Fighters 2002 Plus (Bootleg set 1)
+	P	3ab03781	0	100000	load16_word_swap
+	P	327266b8	100000	400000	load16_word_swap
+	S	595e0006	0	20000	
+	MX	85aaa632	0	20000	
+	V1	15e8f3f5	0	800000	
+	V1	da41d6f9	800000	800000	
+	C	2b65a656	0	800000	load16_byte
+	C	adf18983	1	800000	load16_byte
+	C	875e9fd7	1000000	800000	load16_byte
+	C	2da13947	1000001	800000	load16_byte
+	C	61bd165d	2000000	800000	load16_byte
+	C	03fdd1eb	2000001	800000	load16_byte
+	C	1a2749d8	3000000	800000	load16_byte
+	C	ab0bb549	3000001	800000	load16_byte
+kf2k2pla	kof2002	k2k2_kf2k2p	The King of Fighters 2002 Plus (Bootleg set 2)
+	P	6a3a02f3	0	100000	load16_word_swap
+	P	327266b8	100000	400000	load16_word_swap
+	S	1a3ed064	0	20000	
+	MX	85aaa632	0	20000	
+	V1	15e8f3f5	0	800000	
+	V1	da41d6f9	800000	800000	
+	C	2b65a656	0	800000	load16_byte
+	C	adf18983	1	800000	load16_byte
+	C	875e9fd7	1000000	800000	load16_byte
+	C	2da13947	1000001	800000	load16_byte
+	C	61bd165d	2000000	800000	load16_byte
+	C	03fdd1eb	2000001	800000	load16_byte
+	C	1a2749d8	3000000	800000	load16_byte
+	C	ab0bb549	3000001	800000	load16_byte
+pbobblenb	pbobblen		Puzzle Bobble (Neo-Geo, Bootleg)
+	P	ac1e9ef3	0	80000	load16_word_swap
+	S	9caae538	0	20000	
+	M	f424368a	0	20000	
+	V1	0840cbc4	200000	100000	
+	V1	0a548948	300000	80000	
+	C	e89ad494	0	80000	load16_byte
+	C	4b42d7eb	1	80000	load16_byte
+diggerma			Digger Man (Prototype)
+	P	eda433d7	0	80000	load16_word_swap
+	S	9b3168f0	0	20000	
+	M	e777a234	0	20000	
+	V1	ee15bda4	0	80000	
+	C	3db0a4ed	0	80000	load16_byte
+	C	3e632161	1	80000	load16_byte
+19yy			19YY - Ichikyo Wai Wai
+	P	59374c47	100000	100000	load16_word_swap
+	P		0	100000	continue
+	S	219b6f40	0	20000	
+	M	636d8ac8	0	20000	
+	V1	7bb79a6a	0	400000	
+	V1	1908a7ce	400000	200000	
+	C	622719d5	0	400000	load16_byte
+	C	41b07be5	1	400000	load16_byte
+baddudes			Bad Dudes - Burger Edition (20250628)
+	P	77a74315	0	100000	load16_word_swap
+	P	f827dd6e	100000	700000	load16_word_swap
+	S	83b0f6c4	0	20000	
+	M	2854b516	0	10000	
+	V1	d8ac5857	0	800000	
+	V1	f37bd666	800000	800000	
+	C	fe7bb928	0	1000000	load16_byte
+	C	68deb392	1	1000000	load16_byte
+bbb2			Bang Bang Busters 2 (Demo v2.0)
+	P	b6f02669	0	100000	load16_word_swap
+	S	e53ef3d0	0	20000	
+	M	4c134828	0	10000	
+	V1	da7cb2b8	0	400000	
+	V1	0043d4f2	400000	400000	
+	C	c887be9b	0	800000	load16_byte
+	C	13c6dd38	1	800000	load16_byte
+bbb2_dm1	bbb2		Bang Bang Busters 2 (Demo v1.0)
+	P	3659f253	0	100000	load16_word_swap
+	S	e53ef3d0	0	20000	
+	M	bff0ad49	0	10000	
+	V1	f1dda8dd	0	400000	
+	C	739173e2	0	800000	load16_byte
+	C	9a439c98	1	800000	load16_byte
+cpbarrel			Captain Barrel
+	P	6da1737d	0	100000	load16_word_swap
+	P	f6f90237	100000	100000	load16_word_swap
+	S	9785df9c	0	20000	
+	M	ed6260d2	0	10000	
+	V1	8cfcceb7	0	800000	
+	V1	d1080962	800000	800000	
+	C	bce671cd	0	200000	load16_byte
+	C	843e16ac	1	200000	load16_byte
+cybforce			Cyborg Force
+	P	89e1c728	0	100000	load16_word_swap
+	P	e4a8b27a	100000	300000	load16_word_swap
+	S	5bd29810	0	20000	
+	M	06da3cec	0	10000	
+	V1	dc50718c	0	800000	
+	V1	8135d5a8	800000	800000	
+	C	77078687	0	1000000	load16_byte
+	C	a5abdb83	1	1000000	load16_byte
+ddragon1			Double Dragon One (Beta 3, 20250916)
+	P	5991da92	0	100000	load16_word_swap
+	P	7e5ed6b8	100000	400000	load16_word_swap
+	S	714afb4b	0	20000	
+	M	43295479	0	10000	
+	V1	f01e97dc	0	800000	
+	V1	79156c41	800000	800000	
+	C	fd883db8	0	1000000	load16_byte
+	C	718050d3	1	1000000	load16_byte
+ddragon1_b2	ddragon1		Double Dragon One (Beta 2, 20250903)
+	P	e7923280	0	100000	load16_word_swap
+	P	7e5ed6b8	100000	400000	load16_word_swap
+	S	714afb4b	0	20000	
+	M	43295479	0	10000	
+	V1	f01e97dc	0	800000	
+	V1	79156c41	800000	800000	
+	C	fd883db8	0	1000000	load16_byte
+	C	718050d3	1	1000000	load16_byte
+ddragon1_dm	ddragon1		Double Dragon One (Demo 20250217)
+	P	0dd47ea6	0	100000	load16_word_swap
+	P	719b98e6	100000	400000	load16_word_swap
+	S	bbb20072	0	20000	
+	M	128a9f84	0	10000	
+	V1	5018b7a9	0	800000	
+	V1	f5c8192f	800000	800000	
+	C	d4c50841	0	1000000	load16_byte
+	C	728eb8ae	1	1000000	load16_byte
+ddragon1_p2	ddragon1		Double Dragon One (Prototype 2)
+	P	518ac649	0	100000	load16_word_swap
+	P	87cf345c	100000	400000	load16_word_swap
+	S	9886a683	0	20000	
+	M	d20925ae	0	10000	
+	V1	197b6305	0	800000	
+	V1	8135d5a8	800000	800000	
+	C	905b6f78	0	1000000	load16_byte
+	C	c677a62f	1	1000000	load16_byte
+ddragon1_p1	ddragon1		Double Dragon One (Prototype 1)
+	P	1203e56d	0	100000	load16_word_swap
+	P	614c501e	100000	400000	load16_word_swap
+	S	2882cffd	0	20000	
+	M	d20925ae	0	10000	
+	V1	197b6305	0	800000	
+	V1	8135d5a8	800000	800000	
+	C	db1d77da	0	1000000	load16_byte
+	C	340f0428	1	1000000	load16_byte
+etyphoon			The Eye of Typhoon (Tsunami Edition, Beta 7)
+	P	c0ae0a56	0	100000	load16_word_swap
+	P	68dc7463	100000	800000	load16_word_swap
+	S	6d05f74b	0	20000	
+	M	0c17ccac	0	10000	
+	V1	d2911e9c	0	800000	
+	V1	49e3afe6	800000	800000	
+	C	2fdbfbef	0	1000000	load16_byte
+	C	4b953a79	1	1000000	load16_byte
+etyphoon_b6	etyphoon		The Eye of Typhoon (Tsunami Edition, Beta 6)
+	P	49b25c64	0	100000	load16_word_swap
+	P	68dc7463	100000	800000	load16_word_swap
+	S	6d05f74b	0	20000	
+	M	16f81e41	0	10000	
+	V1	d2911e9c	0	800000	
+	V1	49e3afe6	800000	800000	
+	C	2fdbfbef	0	1000000	load16_byte
+	C	4b953a79	1	1000000	load16_byte
+etyphoon_b5	etyphoon		The Eye of Typhoon (Tsunami Edition, Beta 5)
+	P	fdb9a8d4	0	100000	load16_word_swap
+	P	02dd52ed	100000	800000	load16_word_swap
+	S	6d05f74b	0	20000	
+	M	16f81e41	0	10000	
+	V1	d2911e9c	0	800000	
+	V1	49e3afe6	800000	800000	
+	C	66f0afa6	0	1000000	load16_byte
+	C	e773037f	1	1000000	load16_byte
+etyphoon_b4	etyphoon		The Eye of Typhoon (Tsunami Edition, Beta 4)
+	P	2af068c0	0	100000	load16_word_swap
+	P	3ddc321d	100000	800000	load16_word_swap
+	S	52895190	0	20000	
+	M	5edaa24d	0	10000	
+	V1	70042574	0	800000	
+	V1	d84d05b2	800000	800000	
+	C	360e5362	0	1000000	load16_byte
+	C	1fdff0ce	1	1000000	load16_byte
+etyphoon_b3	etyphoon		The Eye of Typhoon (Tsunami Edition, Beta 3)
+	P	0d5763ae	0	100000	load16_word_swap
+	P	bee21724	100000	800000	load16_word_swap
+	S	52895190	0	20000	
+	M	583db6a5	0	10000	
+	V1	d88114d4	0	800000	
+	V1	6fccb0d0	800000	800000	
+	C	f183c0a2	0	1000000	load16_byte
+	C	93f47c21	1	1000000	load16_byte
+etyphoon_b2	etyphoon		The Eye of Typhoon (Tsunami Edition, Beta 2)
+	P	4525725e	0	100000	load16_word_swap
+	P	1c13c469	100000	800000	load16_word_swap
+	S	52895190	0	20000	
+	M	698ee1cf	0	10000	
+	V1	5948197c	0	800000	
+	V1	7597aa1b	800000	800000	
+	C	99fa961d	0	1000000	load16_byte
+	C	66330fd9	1	1000000	load16_byte
+etyphoon_b1	etyphoon		The Eye of Typhoon (Tsunami Edition, Beta 1)
+	P	603fac98	0	100000	load16_word_swap
+	P	5f557ad5	100000	800000	load16_word_swap
+	S	aba8f74c	0	20000	
+	M	dc29f33b	0	10000	
+	V1	91b3deed	0	800000	
+	V1	985e6f6b	800000	800000	
+	C	7919ea09	0	1000000	load16_byte
+	C	62aa59a8	1	1000000	load16_byte
+	C	7919ea09	2000000	1000000	load16_byte
+	C	62aa59a8	2000001	1000000	load16_byte
+etyphoon_a	etyphoon		The Eye of Typhoon (Alpha)
+	P	9038ff78	0	100000	load16_word_swap
+	P	fe363160	100000	800000	load16_word_swap
+	S	a545b593	0	20000	
+	M	31b05f06	0	10000	
+	V1	299d84cf	0	800000	
+	V1	aced6c72	800000	800000	
+	C	28872e1f	0	1000000	load16_byte
+	C	fe31d1fc	1	1000000	load16_byte
+	C	28872e1f	2000000	1000000	load16_byte
+	C	fe31d1fc	2000001	1000000	load16_byte
+gladmort			GladMort (Demo²)
+	P	d7712425	0	100000	load16_word_swap
+	S	8304be52	0	20000	
+	M	0dfddae3	0	10000	
+	V1	3b5e1408	0	400000	
+	V1	d44f004d	400000	400000	
+	V1	e9e8de2f	800000	400000	
+	V1	aaf3f4e2	c00000	400000	
+	C	bcb081ba	0	1400000	load16_byte
+	C	1b927329	1	1400000	load16_byte
+gladmort_d1	gladmort		GladMort (Demo)
+	P	e0ceafec	0	80000	load16_word_swap
+	S	8304be52	0	20000	
+	M	fb945087	0	10000	
+	V1	8ab79ed9	0	400000	
+	V1	9aae5145	400000	400000	
+	V1	9ad3e804	800000	400000	
+	V1	9ad3e804	c00000	400000	
+	C	050ee046	0	1400000	load16_byte
+	C	eff26754	1	1400000	load16_byte
+goldnaxe			Golden Axe
+	P	3c3ed057	0	100000	load16_word_swap
+	S	707d91c0	0	20000	
+	M	7805d21b	0	10000	
+	V1	5ed99267	0	400000	
+	V1	d30632dd	400000	400000	
+	C	7540f3d6	0	200000	load16_byte
+	C	a78a6647	1	200000	load16_byte
+hypernoid			Hypernoid
+	P	e024fa76	0	100000	load16_word_swap
+	S	bb82ab71	0	20000	
+	M	6c8eaacc	0	80000	
+	V1	dafa1bdd	0	400000	
+	V1	85ad8283	400000	400000	
+	V1	86c27f0c	800000	400000	
+	V1	a3982244	c00000	400000	
+	C	41d6140a	0	200000	load16_byte
+	C	36f35df2	1	200000	load16_byte
+inthunt			In The Hunt (Demo 20250518)
+	P	58e3317a	0	100000	load16_word_swap
+	P	c6494f12	100000	100000	load16_word_swap
+	S	35c8a6e0	0	20000	
+	M	dd055711	0	10000	
+	V1	eb947c63	0	800000	
+	V1	79156c41	800000	800000	
+	C	1b32eaf5	0	1000000	load16_byte
+	C	87b8def8	1	1000000	load16_byte
+lasthope			Last Hope
+	P	3776a88f	0	100000	load16_word_swap
+	S	0c0ff9e6	0	10000	
+	M	113c870f	0	20000	
+	V1	b765bafe	0	200000	
+	V1	9fd0d559	200000	200000	
+	V1	6d5107e2	400000	200000	
+	C	53ef41b5	0	400000	load16_byte
+	C	f9b15ab3	1	400000	load16_byte
+	C	50cc21cf	800000	400000	load16_byte
+	C	8486ad9e	800001	400000	load16_byte
+totc			Treasures of The Caribbean
+	P	99604539	0	100000	load16_word_swap
+	S	0a3fee41	0	20000	
+	M	18b23ace	0	20000	
+	V1	15c7f9e6	0	200000	
+	V1	1b264559	200000	200000	
+	V1	84b62c5d	400000	100000	
+	C	cdd6600f	0	200000	load16_byte
+	C	f362c271	1	200000	load16_byte
+looptris			Looptris
+	P	8fcb5104	0	80000	load16_word_swap
+	S	70e70448	0	20000	
+	M	e7105df8	0	20000	
+	V1	dfa63cd2	0	80000	
+	C	b9413f13	0	80000	load16_byte
+	C	9409dbe8	1	80000	load16_byte
+looptrsp			Looptris Plus
+	P	894bb290	0	80000	load16_word_swap
+	S	70e70448	0	20000	
+	M	249bba11	0	20000	
+	V1	c9f86637	0	80000	
+	V1	41b3e17a	80000	80000	
+	V1	1ed4e538	100000	80000	
+	V1	705e7065	180000	80000	
+	C	b9413f13	0	80000	load16_byte
+	C	9409dbe8	1	80000	load16_byte
+neotris			NeoTRIS
+	P	4cd619cf	0	80000	load16_word_swap
+	S	6809043a	0	20000	
+	M	5a63bb9d	0	10000	
+	V1	fef16eb4	0	400000	
+	V1	f0d28e19	400000	400000	
+	V1	fc652c8b	800000	400000	
+	V1	c25764ca	c00000	400000	
+	C	e1c8eca9	0	400000	load16_byte
+	C	11ca6e64	1	400000	load16_byte
+	C	1d9e2046	800000	400000	load16_byte
+	C	9091e795	800001	400000	load16_byte
+	C	bf278afe	1000000	400000	load16_byte
+	C	8eb17e24	1000001	400000	load16_byte
+nblktiger			NeoBlack Tiger (Demo)
+	P	18f34200	0	100000	load16_word_swap
+	S	a545b593	0	20000	
+	M	2037dc19	0	10000	
+	V1	3ac066e1	0	100000	
+	V1	c5a12987	100000	100000	
+	V1	3c623679	200000	100000	
+	V1	fbf00c96	300000	100000	
+	V1	9b2031d4	400000	100000	
+	V1	107cfc89	500000	100000	
+	V1	0703b761	600000	100000	
+	V1	8d525588	700000	100000	
+	V1	97f073b6	800000	100000	
+	C	aa469494	0	800000	load16_byte
+	C	fa07ba1e	1	800000	load16_byte
+	C	aa469494	1000000	800000	load16_byte
+	C	fa07ba1e	1000001	800000	load16_byte
+	C	aa469494	2000000	800000	load16_byte
+	C	fa07ba1e	2000001	800000	load16_byte
+	C	aa469494	3000000	800000	load16_byte
+	C	fa07ba1e	3000001	800000	load16_byte
+violentv			Violent Vengeance (Beta 3.28)
+	P	59b78bc5	0	100000	load16_word_swap
+	P	fdad36d7	100000	800000	load16_word_swap
+	S	f7302142	0	20000	
+	M	2cf78121	0	10000	
+	V1	dd128a57	0	800000	
+	V1	b6ff9217	400000	800000	
+	C	5b3ef4e1	0	1000000	load16_byte
+	C	970ba8c2	1	1000000	load16_byte
+violentv_b2	violentv		Violent Vengeance (Beta 2.05)
+	P	9836c86f	0	100000	load16_word_swap
+	P	66ed28cb	100000	800000	load16_word_swap
+	S	f7302142	0	20000	
+	M	a78e1e3f	0	10000	
+	V1	065669cc	0	800000	
+	V1	1e9d342d	400000	800000	
+	C	261d65ae	0	1000000	load16_byte
+	C	500965ca	1	1000000	load16_byte
+violentv_b1	violentv		Violent Vengeance (Beta 1.04)
+	P	fc6852b8	0	100000	load16_word_swap
+	P	a810b0ab	100000	800000	load16_word_swap
+	S	f7302142	0	20000	
+	M	988f0366	0	10000	
+	V1	f8def124	0	800000	
+	V1	357babe6	400000	800000	
+	C	a5b714a5	0	1000000	load16_byte
+	C	9c9b726c	1	1000000	load16_byte
+xenocris			Xeno Crisis
+	P	637605a6	0	100000	load16_word_swap
+	P	84838145	100000	100000	load16_word_swap
+	S	7537ea79	0	20000	
+	M	28c13ed9	0	10000	
+	V1	60d57867	0	1000000	
+	C	ae51ef89	0	200000	load16_byte
+	C	a8610100	1	200000	load16_byte

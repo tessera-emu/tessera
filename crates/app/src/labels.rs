@@ -82,6 +82,9 @@ fn read(e: &Entry) -> Found {
         && let Some(id) = &e.id
     {
         tags = self::tags(&id.file_name);
+        if let Some(title) = e.system.and_then(|s| crate::library::listed_title(&e.name, s, id)) {
+            tags = self::tags(title);
+        }
     }
     let mut f = Found::default();
     let folder = folder_kind(&e.location);

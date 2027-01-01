@@ -69,6 +69,8 @@ checks the parts of it a script can, and CI runs it.
 | [TurboGrafx-16 compatibility](systems/pcengine/compatibility.md) | A library of cards run through it, and what that found |
 | [TurboGrafx-16 saves](systems/pcengine/saves.md) | Its save file, and RetroArch's cores |
 | [TurboGrafx-16 plan](systems/pcengine/plan.md) | How the TurboGrafx-16, PC Engine, SuperGrafx and their CD add-on are to be built: what proves it, the decisions, and the steps |
+| [Neo Geo](systems/neogeo/README.md) | Where the core stands, and how its games are told apart |
+| [Neo Geo plan](systems/neogeo/plan.md) | How the Neo Geo and the Neo Geo CD are to be built: what proves it, the decisions, and the steps |
 | [Genesis plan](systems/megadrive/plan.md) | How the Genesis core will be built, and the Master System, Game Gear and SG-1000 after it: what proves it, the decisions, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
 

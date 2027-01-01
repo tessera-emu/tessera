@@ -323,6 +323,52 @@ pub struct PlayStationDisc {
     pub region: &'static str,
 }
 
+/// The files in an ISO 9660 disc's root folder, each with the sector it
+/// starts at and its length, from its volume descriptor. `data` reads a
+/// sector.
+fn root_files(pvd: &[u8], data: &mut dyn FnMut(u32) -> Result<Option<Vec<u8>>, DiscError>) -> Result<Vec<(String, u32, u32)>, DiscError> {
+    let le = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let (root, root_size) = (le(pvd, 156 + 2), le(pvd, 156 + 10));
+    let mut files: Vec<(String, u32, u32)> = Vec::new();
+    for n in 0..root_size.div_ceil(2048).min(16) {
+        let Some(dir) = data(root + n)? else {
+            break;
+        };
+        let mut at = 0;
+        while at + 33 < dir.len() && dir[at] != 0 {
+            let len = dir[at] as usize;
+            let name_len = dir[at + 32] as usize;
+            if at + 33 + name_len <= dir.len() {
+                let name = String::from_utf8_lossy(&dir[at + 33..at + 33 + name_len]).to_ascii_uppercase();
+                let name = name.split(';').next().unwrap_or("").to_string();
+                files.push((name, le(&dir, at + 2), le(&dir, at + 10)));
+            }
+            at += len.max(1);
+        }
+    }
+    Ok(files)
+}
+
+/// Whether `disc` is a Neo Geo CD's: its root folder has the list of what
+/// the console loads first.
+pub fn neo_geo(disc: &mut dyn Disc) -> Result<bool, DiscError> {
+    let Some(first) = disc.tracks().first().filter(|t| t.kind != TrackKind::Audio).cloned() else {
+        return Ok(false);
+    };
+    let mut sector = [0u8; SECTOR_BYTES];
+    let mut data = |n: u32| -> Result<Option<Vec<u8>>, DiscError> {
+        if n >= first.end() {
+            return Ok(None);
+        }
+        disc.read_sector(n, &mut sector)?;
+        Ok(disc::user_data(&sector).map(<[u8]>::to_vec))
+    };
+    let Some(pvd) = data(16)?.filter(|d| d.starts_with(b"\x01CD001")) else {
+        return Ok(false);
+    };
+    Ok(root_files(&pvd, &mut data)?.iter().any(|f| f.0 == "IPL.TXT"))
+}
+
 /// Whether `disc` is a PlayStation game's, and if so its serial and
 /// region. Reads a handful of sectors: the license, the volume descriptor,
 /// the root folder and `SYSTEM.CNF`.
@@ -357,25 +403,7 @@ pub fn playstation(disc: &mut dyn Disc) -> Result<Option<PlayStationDisc>, DiscE
     if &pvd[..6] != b"\x01CD001" {
         return Ok(licensed.map(|_| PlayStationDisc { serial: String::new(), region: license_region }));
     }
-    let le = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-    let (root, root_size) = (le(&pvd, 156 + 2), le(&pvd, 156 + 10));
-    let mut files: Vec<(String, u32, u32)> = Vec::new();
-    for n in 0..root_size.div_ceil(2048).min(16) {
-        let Some(dir) = data(disc, root + n)? else {
-            break;
-        };
-        let mut at = 0;
-        while at + 33 < dir.len() && dir[at] != 0 {
-            let len = dir[at] as usize;
-            let name_len = dir[at + 32] as usize;
-            if at + 33 + name_len <= dir.len() {
-                let name = String::from_utf8_lossy(&dir[at + 33..at + 33 + name_len]).to_ascii_uppercase();
-                let name = name.split(';').next().unwrap_or("").to_string();
-                files.push((name, le(&dir, at + 2), le(&dir, at + 10)));
-            }
-            at += len.max(1);
-        }
-    }
+    let files = root_files(&pvd, &mut |n| data(disc, n))?;
 
     let mut serial = String::new();
     if let Some((_, at, size)) = files.iter().find(|f| f.0 == "SYSTEM.CNF") {
@@ -526,6 +554,14 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn a_neo_geo_cd_is_known_by_its_list_of_files() {
+        assert!(neo_geo(&mut Image::new("", &[("ABS.TXT", b""), ("IPL.TXT", b"FIX.FIX,0,0\r\n")])).unwrap());
+        let mut other = Image::new("Amer  ica", &[("SYSTEM.CNF", b"BOOT = cdrom:\\SLUS_005.94;1")]);
+        assert!(!neo_geo(&mut other).unwrap());
+        assert_eq!(playstation(&mut other).unwrap().unwrap().serial, "SLUS-00594");
+    }
+
     /// A PC Engine disc as a `.bin` has it: ten sectors of music, then the
     /// game's track.
     pub fn pc_engine_image() -> Vec<u8> {
@@ -542,8 +578,6 @@ pub(crate) mod tests {
         out
     }
 
-    /// A Sega CD disc's first sectors, with `region` as its license
-    /// program's telling byte.
     /// One of Games Express's.
     pub fn games_express_image() -> Vec<u8> {
         let mut out = Vec::new();
@@ -556,6 +590,8 @@ pub(crate) mod tests {
         out
     }
 
+    /// A Sega CD disc's first sectors, with `region` as its license
+    /// program's telling byte.
     pub fn sega_cd_image(region: u8) -> Vec<Vec<u8>> {
         let mut s = vec![vec![0u8; 2048]; 20];
         let mut put = |at: usize, text: &[u8]| s[0][at..at + text.len()].copy_from_slice(text);
