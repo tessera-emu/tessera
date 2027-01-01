@@ -494,10 +494,10 @@ Planned 2026-12-11 in three parts, each usable without the next:
 - [x] The same for more than two players, with the PlayStation's multitaps: up to eight, each past the first with a Player row in the pause menu and their own controller. `run_frame_with` takes an `Option<InputState>` per player, `None` for a place no one plays, and `players` follows the system's settings (2026-12-20)
 - [x] Two Game Boys linked on one device: two cores side by side over an emulated link cable, each with its own player and save (2026-12-16)
 
-**3. Online play**
+**3. Online play**: the [network play plan](development/netplay.md) has the steps
 - [ ] Netplay: rollback, which Tessera's save states and deterministic cores allow (input recording in Phase 5 tests the determinism); two players first, then the system's maximum
 - [ ] Link cable over the network for the Game Boy (trades and battles between two devices); its timing needs care, as in other emulators
-- [ ] Finding each other: a direct address and a room code first; a relay server only if direct connections fail too often
+- [ ] Finding each other: by address, or with a code from a small server that only tells the two devices where they are. No relay server unless players ask for one (decided 2027-01-01)
 
 ## Phase 6: Next systems
 
