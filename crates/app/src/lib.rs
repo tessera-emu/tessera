@@ -3007,10 +3007,10 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         }
         // The systems and their counts follow the library; with none left
         // (the folders hold no games) the library says what to do.
-        if st.screen == Screen::Systems {
+        if news && st.screen == Screen::Systems {
             show_systems_screen(st, ui);
         }
-        if st.screen == Screen::TvHome {
+        if news && st.screen == Screen::TvHome {
             show_tv_home(st, ui);
         }
         // The scan may have found firmware, in a folder picked as it ran.
