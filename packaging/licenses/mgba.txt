@@ -1,4 +1,4 @@
-Copyright (c) 2013-2016 Jeffrey Pfau
+Copyright (c) 2013-2024 Jeffrey Pfau
 
 Two of Tessera's source files are ported in part from mGBA
 (https://mgba.io) and are subject to the terms of the Mozilla Public
@@ -6,6 +6,13 @@ License, v. 2.0:
 
   systems/gb/src/cartridge/mbc7.rs
   systems/gb/src/cartridge/tama5.rs
+
+These follow it, and are under the same terms:
+
+  systems/gba/src/bios.rs
+  systems/gba/src/cheats.rs
+  systems/gba/src/hardware.rs
+  systems/gba/src/serial.rs
 
 Their source is in Tessera's repository, at the tag of the version you have:
 https://github.com/tessera-emu/tessera
