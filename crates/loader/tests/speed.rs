@@ -236,7 +236,7 @@ fn game(kind: SystemKind) -> Box<dyn System> {
             load("speed.pce", rom).unwrap().system
         }
         SystemKind::PcEngineCd => unreachable!("it needs a System Card"),
-        SystemKind::NeoGeo | SystemKind::NeoGeoCd => unreachable!("nothing runs yet"),
+        SystemKind::NeoGeo | SystemKind::NeoGeoCd => unreachable!("they need a BIOS"),
     }
 }
 
@@ -254,8 +254,8 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 
 #[test]
 fn no_system_got_much_slower() {
-    // A TurboGrafx-CD doesn't start without a System Card, and the Neo Geo
-    // doesn't run yet.
+    // A TurboGrafx-CD doesn't start without a System Card, nor a Neo Geo
+    // without its BIOS.
     for kind in SystemKind::ALL.into_iter().filter(|k| !matches!(k, SystemKind::PcEngineCd | SystemKind::NeoGeo | SystemKind::NeoGeoCd)) {
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
         let mut system = game(kind);

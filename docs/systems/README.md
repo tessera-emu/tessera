@@ -117,7 +117,7 @@ meant to come.
 | `naomi2` | Sega NAOMI 2 | flycast |  |
 | `naomigd` | Sega NAOMI GD-ROM | flycast |  |
 | `nds` | Nintendo DS | melondsds, melonds, desmume, desmume2015, noods, skyemu |  |
-| `neogeo` | SNK Neo Geo | fbneo, geolith, mame | Phase 6, eleventh: being built, not playable yet ([plan](neogeo/plan.md)) |
+| `neogeo` | SNK Neo Geo | fbneo, geolith, mame | Phase 6, eleventh: playable (2027-01-01) ([its README](neogeo/README.md), [plan](neogeo/plan.md)) |
 | `neogeocd` | SNK Neo Geo CD | neocd, fbneo, geolith | Phase 6, eleventh: in the library, not playable yet ([plan](neogeo/plan.md)) |
 | `neogeocdjp` | SNK Neo Geo CD | neocd, fbneo, geolith | Phase 6, eleventh: in the library, not playable yet ([plan](neogeo/plan.md)) |
 | `nes` | Nintendo Entertainment System | mesen, mesen2, nestopia, fceumm, quicknes, rustynes | Playable ([the NES](nes/README.md), Phase 6, second) |

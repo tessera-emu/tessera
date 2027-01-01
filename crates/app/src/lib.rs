@@ -793,6 +793,9 @@ struct State {
     crt: bool,
     /// Notices on screen (the session's and the app's), newest last.
     toasts: Vec<Notice>,
+    /// A game that takes a moment to put together, started once the notice
+    /// that says so has been on the screen for this many polls more.
+    starting: Option<(link::Game, u8)>,
     /// A notice was added outside the session since the skin was told.
     toasts_added: bool,
     /// The skin in use, when its file last changed, and when that was
@@ -1097,6 +1100,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         clock: FrameClock::new(platform.vsync),
         crt: false,
         toasts: Vec::new(),
+        starting: None,
         toasts_added: false,
         skin_modified: skin::modified(&skin_source),
         skin: skin_source,
@@ -2351,6 +2355,11 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
     skin::set_number_if_changed(ui, "menu-item", st.menu_item as f64);
     update_stats(st, ui, now);
     update_toasts(st, ui, now);
+    match st.starting.take() {
+        Some((game, 0)) => start_loaded(st, ui, game),
+        Some((game, left)) => st.starting = Some((game, left - 1)),
+        None => {}
+    }
     st.held = frame.codes.iter().cloned().collect();
 }
 
@@ -8654,7 +8663,24 @@ fn key_of(kind: SystemKind, file: &tessera_loader::GameFile) -> String {
 
 /// Start a game (its title and system "" if unknown) in place of any
 /// running.
-fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
+fn start_game(st: &mut State, ui: &ComponentInstance, game: link::Game) {
+    // A Neo Geo's tens of megabytes of chips hold the app up as they're
+    // unpacked: say so first.
+    if game.system == SystemKind::NeoGeo.label() {
+        toast(st, format!("{STARTING}{}", game.title));
+        st.starting = Some((game, 4));
+        ui.window().request_redraw();
+    } else {
+        start_loaded(st, ui, game);
+    }
+}
+
+const STARTING: &str = "Starting ";
+
+fn start_loaded(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
+    st.starting = None;
+    st.toasts.retain(|t| !t.text.starts_with(STARTING));
+    st.toasts_added = true;
     if st.moving.is_some() {
         toast(st, MOVING.into());
         return;

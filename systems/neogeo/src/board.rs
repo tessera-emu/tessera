@@ -11,6 +11,7 @@ use tessera_cpu::{m68k, z80};
 
 use crate::bios::Bios;
 use crate::cart::Cart;
+use crate::controls::{self, Held, Pressed};
 use crate::guard::TextBanks;
 use crate::rtc::Rtc;
 use crate::video::{self, Tiles, Video, Wiring};
@@ -34,17 +35,6 @@ const CART_CHIPS: u8 = 1 << 5;
 const BACKUP_UNLOCK: u8 = 1 << 6;
 const FIRST_PALETTE: u8 = 1 << 7;
 
-/// What the players press: 1 for down.
-#[derive(Default, Clone, Copy)]
-pub struct Pressed {
-    /// Up, down, left, right, A, B, C and D, from bit 0.
-    pub pads: [u8; 2],
-    /// Start and select of the first player, then the second's.
-    pub starts: u8,
-    /// Coins of the two, and the operator's.
-    pub coins: u8,
-}
-
 /// What kind of board it is, and how it's set.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub struct Setup {
@@ -52,6 +42,7 @@ pub struct Setup {
     pub home: bool,
     /// The operator's eight switches: 1 for on.
     pub switches: u8,
+    pub held: Held,
 }
 
 // Two of the switches.
@@ -75,6 +66,10 @@ pub struct Wires {
     pub ym: Ym2610,
     latch: u8,
     pub pressed: Pressed,
+    /// Which of a controller's lines the game chose to read, and how far the
+    /// ball or the dials have turned.
+    select: u8,
+    pub turned: [u8; 2],
     pub setup: Setup,
     /// When the watchdog was last seen to.
     seen_to: u64,
@@ -167,27 +162,31 @@ impl Wires {
 
     fn read_port(&mut self, addr: u32) -> u16 {
         let both = |high: u8, low: u8| u16::from_be_bytes([high, low]);
-        let Pressed {
-            pads,
-            starts,
-            coins,
-        } = self.pressed;
+        let Setup {
+            home,
+            switches,
+            held,
+        } = self.setup;
+        let (pads, starts) = controls::lines(held, home, &self.pressed, self.select, self.turned);
         match addr >> 17 & 7 {
             // The operator's switches, their button, and that the board has
             // one slot or two.
-            0 if self.setup.home => both(!pads[0], 0xFF),
-            0 if addr & 0x80 == 0 => both(!pads[0], !self.setup.switches),
-            0 => both(!pads[0], 0xBF),
-            1 if self.setup.home => both(self.answer, 0),
+            0 if home => both(pads[0], 0xFF),
+            0 if addr & 0x80 == 0 => both(pads[0], !(switches | held.switch())),
+            0 => both(pads[0], 0xBF),
+            1 if home => both(self.answer, 0),
             1 => {
                 self.rtc.run_to(self.clock);
-                both(self.answer, !coins & 0x1F | self.rtc.read() << 6)
+                both(
+                    self.answer,
+                    !self.pressed.coins & 0x1F | self.rtc.read() << 6,
+                )
             }
-            2 => both(!pads[1], 0xFF),
+            2 => both(pads[1], 0xFF),
             // With a memory card in that can be written. The arcade has no
             // Select.
-            4 if self.setup.home => both(!starts & 0xF, 0xFF),
-            4 => both(0x80 | !starts & 5 | 0xA, 0xFF),
+            4 if home => both(starts & 0xF, 0xFF),
+            4 => both(0x80 | starts & 5 | 0xA, 0xFF),
             6 => self.video.read(addr),
             _ => self.open,
         }
@@ -225,6 +224,7 @@ impl Wires {
                 self.nmi_due |= self.nmi_on && !self.unread;
                 self.unread = true;
             }
+            4 if low && addr & 0x70 == 0 => self.select = value as u8 & 0x3F,
             4 if low && addr & 0x78 == 0x50 => {
                 self.rtc.run_to(self.clock);
                 self.rtc.write(value as u8 & 7);
@@ -292,9 +292,12 @@ impl Wires {
         w.bool(self.nmi_on);
         w.bool(self.nmi_due);
         self.windows.iter().for_each(|v| w.u32(*v));
+        w.u8(self.select);
+        w.bytes(&self.turned);
     }
 
-    pub fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+    /// Of a state of this version: 2 added the controllers.
+    pub fn load_state(&mut self, r: &mut StateReader, version: u16) -> Result<(), StateError> {
         self.clock = r.u64()?;
         self.z80_clock = r.u64()?;
         self.cart.load_state(r)?;
@@ -315,6 +318,10 @@ impl Wires {
         self.nmi_due = r.bool()?;
         for window in &mut self.windows {
             *window = r.u32()? & 0x3F_FFFF;
+        }
+        if version >= 2 {
+            self.select = r.u8()?;
+            r.bytes_into(&mut self.turned)?;
         }
         Ok(())
     }
@@ -408,6 +415,8 @@ impl Board {
                 ym: Ym2610::new(),
                 latch: 0,
                 pressed: Pressed::default(),
+                select: 0,
+                turned: [0; 2],
                 setup,
                 seen_to: 0,
                 open: 0,
@@ -426,6 +435,7 @@ impl Board {
     pub fn reset(&mut self) {
         let w = &mut self.wires;
         w.latch = 0;
+        w.select = 0;
         w.seen_to = w.clock;
         (w.told, w.answer) = (0, 0);
         (w.unread, w.nmi_on, w.nmi_due) = (false, false, false);

@@ -3,14 +3,15 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tessera_core::{
-    BiosFile, Button, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader,
-    StateWriter, System, SystemInfo,
+    BiosFile, Button, Framebuffer, InputState, Key, MemoryRegion, SettingDef, StateError,
+    StateReader, StateWriter, System, SystemInfo,
 };
 use tessera_cpu::m68k;
 
 use crate::bios::{Bios, Chips, Region};
-use crate::board::{Board, FREE_PLAY, OPERATORS_MENU, Pressed, Setup};
+use crate::board::{Board, FREE_PLAY, OPERATORS_MENU, Setup};
 use crate::cart::{Cart, LoadError};
+use crate::controls::{Held, PANEL, PANEL_COIN, PANEL_START, Pressed};
 use crate::video::{HEIGHT, WIDTH};
 use crate::{BIOS, INFO, SETTINGS};
 
@@ -22,6 +23,11 @@ pub struct NeoGeo {
     chips: Chips,
     region: Region,
     setup: Setup,
+    /// SNK's number for the game.
+    number: u32,
+    hide_edges: bool,
+    /// Where the ball's player last pointed, in dots.
+    pointed: Option<(i32, i32)>,
     blank: Framebuffer,
     resets: u32,
 }
@@ -29,13 +35,21 @@ pub struct NeoGeo {
 impl NeoGeo {
     /// With a cartridge, a `.neo` file's image.
     pub fn new(image: Vec<u8>) -> Result<NeoGeo, LoadError> {
+        let cart = Cart::new(image)?;
+        let held = Held::of(cart.number);
         Ok(NeoGeo {
             cpu: m68k::Cpu::default(),
             board: None,
-            cart: Some(Cart::new(image)?),
+            number: cart.number,
+            cart: Some(cart),
+            hide_edges: false,
+            pointed: None,
             chips: Chips::default(),
             region: Region::Europe,
-            setup: Setup::default(),
+            setup: Setup {
+                held,
+                ..Setup::default()
+            },
             blank: Framebuffer::new(WIDTH, HEIGHT),
             resets: 0,
         })
@@ -50,7 +64,10 @@ impl NeoGeo {
 
     /// Put in the BIOS for the region, of those there are.
     fn choose_bios(&mut self) -> Result<(), String> {
-        let bios = self.chips.bios(self.region, self.setup.home)?;
+        let bios = match self.chips.knowing(self.held(), self.region) {
+            Some(bios) => bios,
+            None => self.chips.bios(self.region, self.setup.home)?,
+        };
         self.set_bios(bios);
         Ok(())
     }
@@ -71,6 +88,7 @@ impl NeoGeo {
         if let Some(kept) = kept {
             (board.wires.backup, board.wires.card) = kept;
         }
+        board.wires.video.hide_edges(self.hide_edges);
         self.cpu = m68k::Cpu::default();
         self.press_reset();
     }
@@ -86,11 +104,57 @@ impl NeoGeo {
     pub fn resets(&self) -> u32 {
         self.resets
     }
+
+    /// What's plugged in: the home console has no place for some.
+    fn held(&self) -> Held {
+        match self.setup.held {
+            held if !self.setup.home || held == Held::Mahjong => held,
+            _ => Held::Pads,
+        }
+    }
+
+    /// Turn the ball or the dials as far as the players did in a frame: by
+    /// whatever points at the picture, or by a stick or the pad's arrows.
+    fn turn(&mut self, inputs: &[Option<InputState>]) {
+        let held = self.held();
+        let Some(board) = self.board.as_mut().filter(|_| held.turns()) else {
+            return;
+        };
+        let by_pad = |input: &InputState| {
+            let way =
+                |less, more| i32::from(input.is_pressed(more)) - i32::from(input.is_pressed(less));
+            let arrows = (
+                way(Button::Left, Button::Right),
+                way(Button::Up, Button::Down),
+            );
+            match input.left_stick {
+                (0.0, 0.0) => (arrows.0 * 4, arrows.1 * 4),
+                (x, y) => ((x * 8.0) as i32, (y * 8.0) as i32),
+            }
+        };
+        let player = |n: usize| inputs.get(n).copied().flatten().unwrap_or_default();
+        let first = player(0);
+        let mut by = by_pad(&first);
+        let dots = |(x, y): (f32, f32)| ((x * WIDTH as f32) as i32, (y * HEIGHT as f32) as i32);
+        let at = first.gun.at.map(dots);
+        if let (Some(now), Some(was)) = (at, self.pointed) {
+            by = (by.0 + now.0 - was.0, by.1 + now.1 - was.1);
+        }
+        self.pointed = at.or(self.pointed);
+        // The ball's wheels count the other way.
+        let by = match held {
+            Held::Ball => [-by.0, -by.1],
+            _ => [by.0, by_pad(&player(1)).0],
+        };
+        for (at, by) in board.wires.turned.iter_mut().zip(by) {
+            *at = at.wrapping_add(by as u8);
+        }
+    }
 }
 
 fn pressed(inputs: &[Option<InputState>]) -> Pressed {
     let mut all = Pressed::default();
-    for (player, input) in inputs.iter().take(2).enumerate() {
+    for (player, input) in inputs.iter().take(4).enumerate() {
         let Some(input) = input else { continue };
         let on = |button: Button, bit: usize| u8::from(input.is_pressed(button)) << bit;
         use Button::{Down, East, Left, North, Right, Select, South, Start, Up, West};
@@ -99,14 +163,42 @@ fn pressed(inputs: &[Option<InputState>]) -> Pressed {
             .enumerate()
             .fold(0, |pad, (bit, button)| pad | on(button, bit));
         all.starts |= on(Start, player * 2) | on(Select, player * 2 + 1);
-        all.coins |= on(Select, player);
+        // Two coin slots, for the first pair and the second.
+        all.coins |= on(Select, player % 2);
+        if player == 0 {
+            let keys = input.keys as u32;
+            all.panel = keys & (PANEL_COIN - 1);
+            all.starts |= u8::from(keys & PANEL_START != 0) | u8::from(keys & PANEL_COIN != 0) << 1;
+            all.coins |= u8::from(keys & PANEL_COIN != 0);
+        }
+        // A click is the first button.
+        all.pads[player] |= u8::from(input.gun.trigger) << 4;
     }
     all
 }
 
 impl System for NeoGeo {
     fn info(&self) -> SystemInfo {
-        INFO
+        let four = self.held() == Held::Four;
+        SystemInfo {
+            players: if four { 4 } else { INFO.players },
+            ..INFO
+        }
+    }
+
+    fn light_gun(&self) -> bool {
+        self.held().turns()
+    }
+
+    fn own_pointer(&self) -> bool {
+        self.held().turns()
+    }
+
+    fn keyboard(&self) -> &'static [&'static [Key]] {
+        match self.held() {
+            Held::Mahjong => PANEL,
+            _ => &[],
+        }
     }
 
     fn run_frame(&mut self, input: &InputState) {
@@ -114,6 +206,7 @@ impl System for NeoGeo {
     }
 
     fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
+        self.turn(inputs);
         let Some(board) = &mut self.board else { return };
         board.wires.pressed = pressed(inputs);
         board.wires.video.ended = false;
@@ -146,7 +239,7 @@ impl System for NeoGeo {
 
     fn save_state(&self, w: &mut StateWriter) {
         let Some(board) = &self.board else { return };
-        w.section(*b"NGEO", 1);
+        w.section(*b"NGEO", 2);
         w.u8(board.wires.bios.which);
         w.bool(board.wires.setup.home);
         self.cpu.save_state(w);
@@ -158,7 +251,7 @@ impl System for NeoGeo {
         let Some(board) = &mut self.board else {
             return Err(StateError::NotYet);
         };
-        r.section(*b"NGEO")?;
+        let version = r.section(*b"NGEO")?;
         // A game is in the middle of the BIOS's program much of the time, so
         // the state brings its own back.
         let (which, home) = (r.u8()?, r.bool()?);
@@ -169,7 +262,7 @@ impl System for NeoGeo {
         }
         self.cpu = m68k::Cpu::load_state(r)?;
         board.z80 = tessera_cpu::z80::Cpu::load_state(r)?;
-        board.wires.load_state(r)
+        board.wires.load_state(r, version)
     }
 
     fn reset(&mut self) {
@@ -195,11 +288,12 @@ impl System for NeoGeo {
         let parts = data
             .split_at_checked(wires.backup.len())
             .and_then(|(backup, rest)| Some((backup, rest.split_at_checked(wires.card.len())?)))
+            // A longer one has something after it that isn't ours.
             .filter(|(_, (_, cart))| {
-                cart.len() == wires.cart.guard.kept().map_or(0, |k| k.len() * 2)
+                cart.len() >= wires.cart.guard.kept().map_or(0, |k| k.len() * 2)
             });
         let (backup, (card, cart)) =
-            parts.ok_or("it isn't the size of a Neo Geo's memory and card")?;
+            parts.ok_or("it's too short for a Neo Geo's memory and card")?;
         wires.backup.copy_from_slice(backup);
         wires.card.copy_from_slice(card);
         let to = wires.cart.guard.kept_mut().into_iter().flatten();
@@ -231,12 +325,30 @@ impl System for NeoGeo {
                     _ => Region::Europe,
                 }
             }
+            "controllers" => {
+                self.setup.held = match value {
+                    "pads" => Held::Pads,
+                    "mahjong" => Held::Mahjong,
+                    "four" => Held::Four,
+                    "ball" => Held::Ball,
+                    "dial" => Held::Dial,
+                    _ => Held::of(self.number),
+                };
+            }
+            "hide-edges" => {
+                self.hide_edges = value == "true";
+                if let Some(board) = &mut self.board {
+                    board.wires.video.hide_edges(self.hide_edges);
+                }
+            }
             "free-play" => self.setup.switches = switch(self.setup.switches, FREE_PLAY),
             _ => self.setup.switches = switch(self.setup.switches, OPERATORS_MENU),
         }
         if let Some(board) = &mut self.board {
             board.wires.setup.switches = self.setup.switches;
+            board.wires.setup.held = self.setup.held;
             let other = (self.region, self.setup.home) != (before.0, before.1.home);
+            let other = other || self.setup.held != before.1.held;
             if (other || key == "operator")
                 && let Err(e) = self.choose_bios()
             {
@@ -414,6 +526,10 @@ mod tests {
         let mut again = StateWriter::new();
         console.save_state(&mut again);
         assert!(later.into_bytes() == again.into_bytes());
+        // One from before there were controllers, which has less at its end.
+        let mut old = state[..state.len() - 3].to_vec();
+        old[4] = 1;
+        console.load_state(&mut StateReader::new(&old)).unwrap();
     }
 
     #[test]
@@ -425,6 +541,8 @@ mod tests {
         save.extend([2; 0x800]);
         console.load_battery_save(&save).unwrap();
         assert!(console.load_battery_save(&save[1..]).is_err());
+        let longer = [&save[..], &[3; 16]].concat();
+        console.load_battery_save(&longer).unwrap();
         let mut w = StateWriter::new();
         console.save_state(&mut w);
         let arcade = w.into_bytes();
@@ -450,6 +568,41 @@ mod tests {
         console.load_state(&mut StateReader::new(&arcade)).unwrap();
         assert_eq!(on_bus(&mut console), (0x8E, 0x7073), "no Select; `ps`");
         assert!(console.apply_setting("region", "mars").is_err());
+    }
+
+    #[test]
+    fn a_ball_goes_as_far_as_the_pointer() {
+        let all = ["sfix.sfix", "000-lo.lo", "sm1.sm1", "sp-s2.sp1"];
+        let mut console = NeoGeo::new(neo(&[0; 0x200], &[0; 0x100])).unwrap();
+        console.load_bios("neogeo.zip", &archive(&all)).unwrap();
+        console.apply_setting("controllers", "ball").unwrap();
+        assert!(console.light_gun() && console.own_pointer());
+        let mut point = |x: f32, y: f32, stick: f32, button: Option<Button>| {
+            let mut input = InputState::default();
+            input.left_stick.0 = stick;
+            input.gun.at = Some((x, y));
+            button.into_iter().for_each(|b| input.set(b, true));
+            console.run_frame(&input);
+            console.board.as_ref().unwrap().wires.turned
+        };
+        assert_eq!(point(0.5, 0.5, 0.0, None), [0, 0], "where it starts");
+        // Ten dots right, and four up; then held there.
+        let at = (170.0 / 320.0, 108.0 / 224.0);
+        assert_eq!(point(at.0, at.1, 0.0, None), [(-10i8) as u8, 4]);
+        assert_eq!(point(at.0, at.1, 0.0, None), [(-10i8) as u8, 4]);
+        assert_eq!(point(at.0, at.1, -1.0, None), [(-2i8) as u8, 4]);
+        assert_eq!(
+            point(at.0, at.1, 0.0, Some(Button::Right)),
+            [(-6i8) as u8, 4]
+        );
+        console.apply_setting("hide-edges", "true").unwrap();
+        console.run_frame(&InputState::default());
+        assert_eq!(console.framebuffer().width, 304);
+        console.apply_setting("controllers", "four").unwrap();
+        assert_eq!(
+            (console.info().players, console.framebuffer().width),
+            (4, 304)
+        );
     }
 
     #[test]

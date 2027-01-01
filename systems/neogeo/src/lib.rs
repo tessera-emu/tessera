@@ -9,6 +9,7 @@ mod bios;
 mod board;
 mod cart;
 mod console;
+mod controls;
 mod fm;
 mod guard;
 mod rtc;
@@ -85,6 +86,27 @@ pub const SETTINGS: &[SettingDef] = &[
             ("universe", "Universe BIOS"),
         ]),
         default: "europe",
+    },
+    SettingDef {
+        key: "controllers",
+        label: "Controllers",
+        description: "What the players hold. Auto is pads, but for The Irritating Maze and Pop 'n Bounce, which turn with whatever points at the picture, a stick or the arrows. Kizuna Encounter takes four pads, in the arcade. The mahjong panel is a keyboard with a key for each tile; those games take a pad too. Changing it starts the game over.",
+        kind: SettingKind::Choice(&[
+            ("auto", "Auto"),
+            ("pads", "Two pads"),
+            ("four", "Four pads"),
+            ("mahjong", "Mahjong panel"),
+            ("ball", "Trackball"),
+            ("dial", "Dials"),
+        ]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "hide-edges",
+        label: "Hide the edges",
+        description: "Leaves out the outer 8 columns on each side, which a TV hid and many games leave black.",
+        kind: SettingKind::Toggle,
+        default: "false",
     },
     SettingDef {
         key: "free-play",

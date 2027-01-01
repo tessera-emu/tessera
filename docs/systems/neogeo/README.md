@@ -1,6 +1,6 @@
 # Neo Geo and Neo Geo CD
 
-Cartridge games can be played. The discs say they can't be yet. [The plan](plan.md) has what comes next.
+Cartridge games [can be played](compatibility.md). The discs say they can't be yet. [The plan](plan.md) has what comes next.
 
 The crate is `systems/neogeo`:
 
@@ -14,6 +14,7 @@ The crate is `systems/neogeo`:
 | `cart.rs`, `bios.rs` | The cartridge's chips and the board's own |
 | `scramble.rs` | Puts right what the later cartridges scrambled, as a game loads |
 | `guard.rs` | The chips that choose the program's bank or answer questions |
+| `controls.rs` | What the players hold, and how each puts it on the board's lines |
 | `console.rs` | The whole, as the app runs it |
 
 It needs `neogeo.zip` in the BIOS folder, or a game's archive with the BIOS's
@@ -27,6 +28,18 @@ A game's save is the arcade board's 64 KB of memory, then the memory card's
 The BIOS tests its memory for some five seconds at the start, twice when a game
 has no save yet. The real board shows that as a green screen of letters. Here it's black
 (`under_test` in `video.rs`), and takes as long.
+
+## Controllers
+
+The game chooses what it reads by writing to $380001, the lines of a
+controller with more buttons than a pad.
+
+- **The mahjong panel** has its keys in three rows, one for each line.
+- **Four pads** share the two sides' lines, and the first line picks the pair.
+  The BIOS has to know of them: only the last boards' do, so `bios.rs`
+  takes `sp-45.sp1` or `japan-j3.bin` for them.
+- **The ball and the dials** are counters, which `turn` in `console.rs` moves
+  by whatever points at the picture, a stick or the arrows.
 
 ## Testing
 

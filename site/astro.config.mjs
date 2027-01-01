@@ -105,6 +105,14 @@ export default defineConfig({
 								{ label: 'Options and details', slug: 'turbografx/details' },
 							],
 						},
+						{
+							label: 'Neo Geo',
+							items: [
+								{ label: 'Overview', slug: 'neo-geo' },
+								{ label: 'Games checked', slug: 'neo-geo/games' },
+								{ label: 'Options and details', slug: 'neo-geo/details' },
+							],
+						},
 					],
 				},
 				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'moving', 'files', 'skins', 'requirements', 'troubleshooting'] },

@@ -39,6 +39,8 @@ const WINDOW: usize = 0x10_0000;
 
 pub struct Cart {
     image: Vec<u8>,
+    /// SNK's number for the game.
+    pub number: u32,
     program: Range<usize>,
     text: Range<usize>,
     sound: Range<usize>,
@@ -98,6 +100,7 @@ impl Cart {
         in_parallel(tiles, &|_, tiles| arrange(tiles.as_flattened_mut()));
         let (guard, text_banks) = kind;
         let mut cart = Cart {
+            number: u32::from_le_bytes(image[40..44].try_into().unwrap()),
             image,
             program,
             text,

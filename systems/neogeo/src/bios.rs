@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
+use crate::controls::Held;
+
 /// Which BIOS a player would have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Region {
@@ -49,6 +51,8 @@ const MAIN: &[(&str, Region, bool)] = &[
     ("uni-bios_1_2.rom", Universe, false),
     ("uni-bios_1_1.rom", Universe, false),
     ("uni-bios_1_0.rom", Universe, false),
+    // *The Irritating Maze*'s: below.
+    ("236-bios.sp1", Europe, false),
 ];
 /// Besides them: the text's tiles, the sprites' shrinking, and the Z80's.
 const TEXT: &str = "sfix.sfix";
@@ -98,6 +102,22 @@ impl Chips {
             .find_map(any);
         let (which, _) = best.ok_or("there's no BIOS in it that's known")?;
         self.numbered(which as u8, home)
+    }
+
+    /// The arcade's that knows the game's own controller, if it's there.
+    /// Nothing else has to do with the ball, and only the last boards' know
+    /// of four pads.
+    pub fn knowing(&self, held: Held, region: Region) -> Option<Bios> {
+        let names: &[&str] = match (held, region) {
+            (Held::Ball, Europe | America | Japan) => &["236-bios.sp1"],
+            (Held::Four, Europe | America) => &["sp-45.sp1", "japan-j3.bin"],
+            (Held::Four, Japan) => &["japan-j3.bin", "sp-45.sp1"],
+            _ => &[],
+        };
+        names.iter().find_map(|name| {
+            let which = MAIN.iter().position(|(n, ..)| n == name)?;
+            self.numbered(which as u8, false).ok()
+        })
     }
 
     /// The one that a save state knows by `which`.

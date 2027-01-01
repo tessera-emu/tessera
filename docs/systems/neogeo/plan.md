@@ -171,13 +171,21 @@ takes a third of a second to load on a Mac. The Retroid is measured in step 5.
 
 ### 5. Cartridges in the app
 
-- [ ] The options, controls, the guide's page and the rest of
+- [x] The options, controls, the guide's page and the rest of
   [the checklist](../adding-a-system.md)
-- [ ] Mahjong, trackball and four players
+- [x] Mahjong, trackball and four players
 - [ ] Speed on the Retroid Pocket 5, and how long the largest game takes to
   load there
 
 **Done when:** it can be released without the CD.
+
+**So far** 2027-01-01: the mahjong panel was tried in three games and four pads
+in *Kizuna Encounter*, with scripted buttons. The trackball and the dials have
+only their own tests: neither game is at hand. The chips are unpacked by all the
+processor's cores, so the largest game takes an eighth of a second to load on a
+Mac, down from a third, and the app says it's starting. On the Retroid, with the version before that,
+*Metal Slug 3* and *5* kept to 59.2 frames a second and took 2.4 seconds to
+load. That's to be measured again.
 
 ### 6. The CD
 
@@ -198,7 +206,7 @@ takes a third of a second to load on a Mac. The Retroid is measured in step 5.
 | Risk | What we do |
 |---|---|
 | No tests with a real console's answers | Two emulators to compare with, the diagnostics BIOS, and Geolith's list of faults that real machines have too |
-| A large game is 92 MB unpacked, and putting one right takes work at every start | A third of a second on a Mac, by several of its cores at once. Measured on the Retroid in step 5. If it's too slow, the work is shared between the processor's cores or done as the tiles are first drawn |
+| A large game is 92 MB unpacked, and putting one right takes work at every start | An eighth of a second on a Mac, by all of its cores at once. If it's too slow on the Retroid, the tiles are put right as they're first drawn |
 | The CD's 7 MB of memory in every save state | Most of it changes only while a game loads, so rewind keeps little. The Arcade Card's 2 MB showed the case to look for |
 | One disc to test with | More discs before step 7, or the guide says how few were tried |
 | Code that looks free and isn't | FinalBurn Neo's license forbids commercial use, so nothing comes from it, not even to read beside |

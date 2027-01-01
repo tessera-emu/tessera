@@ -17,7 +17,7 @@ play well.
 | 8 | [Sega CD / Mega-CD](sega-cd.md) and the [32X](32x.md) | ✅ Playable, and new; the Sega CD needs its BIOS, and the 32X a faster device |
 | 9 | [Famicom Disk System](nes.md#famicom-disk-system) | ✅ Playable, with the NES; needs its BIOS |
 | 10 | [TurboGrafx-16 / PC Engine, SuperGrafx and the CD add-on](turbografx.md) | ✅ Playable, and new; CD games need a System Card |
-| 11 | Neo Geo and Neo Geo CD |  |
+| 11 | [Neo Geo](neo-geo.md) and Neo Geo CD | ✅ Cartridges playable, and new; they need the BIOS. The CD is next |
 | 12 | Arcade: Capcom's CPS-1, CPS-2 and CPS-3 |  |
 | 13 | Nintendo 64 and 64DD |  |
 | 14 | Nintendo DS |  |

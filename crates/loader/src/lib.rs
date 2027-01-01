@@ -750,11 +750,13 @@ fn neo_geo(name: &str, data: Vec<u8>, game: &neogeo::Cartridge, beside: &mut Bes
     // Many archives have the BIOS in with the game's chips.
     let mut bios = tessera_neogeo::Chips::default();
     bios.add_zip(&data).map_err(|e| LoadError::InvalidRom(e.into()))?;
-    let mut archives = vec![zip::ZipArchive::new(Box::new(Cursor::new(data)) as Box<dyn ReadSeek>).map_err(invalid)?];
-    if !game.parent.is_empty() && let Ok(other) = beside(&format!("{}.zip", game.parent)) {
-        archives.extend(zip::ZipArchive::new(other).ok());
+    let mut other = Vec::new();
+    if !game.parent.is_empty() && let Ok(mut file) = beside(&format!("{}.zip", game.parent)) {
+        file.read_to_end(&mut other).map_err(LoadError::Io)?;
     }
-    let image = neogeo::put_together(game, &mut archives).map_err(invalid)?;
+    let mut archives = vec![zip::ZipArchive::new(Cursor::new(&data[..])).map_err(invalid)?];
+    archives.extend(zip::ZipArchive::new(Cursor::new(&other[..])).ok());
+    let image = neogeo::put_together(game, &archives).map_err(invalid)?;
     let mut console = tessera_neogeo::NeoGeo::new(image).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
     console.take_bios(bios);
     Ok(Loaded {

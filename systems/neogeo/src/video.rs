@@ -94,6 +94,7 @@ pub struct Video {
     /// The last line that shows is over, since this was cleared.
     pub ended: bool,
     pub picture: Framebuffer,
+    line_drawn: [[u8; 4]; WIDTH as usize],
 }
 
 /// The sprites' tiles, their dots side by side: 16 lines of eight bytes.
@@ -195,6 +196,7 @@ impl Video {
             asking: POWERED,
             ended: false,
             picture: Framebuffer::new(WIDTH, HEIGHT),
+            line_drawn: [[0; 4]; WIDTH as usize],
         }
     }
 
@@ -231,6 +233,7 @@ impl Video {
             if now == self.began + LINE {
                 if SHOWN.contains(&self.line) {
                     self.draw(wiring);
+                    self.show();
                 }
                 if SHOWN.contains(&(self.line + EARLY)) {
                     self.sprites(self.line + EARLY, wiring);
@@ -316,14 +319,25 @@ impl Video {
         }
     }
 
+    /// Leave the outer column of text on each side out of the picture, or not.
+    pub fn hide_edges(&mut self, hide: bool) {
+        self.picture = Framebuffer::new(WIDTH - u32::from(hide) * 16, HEIGHT);
+    }
+
+    /// The line drawn goes in the picture.
+    fn show(&mut self) {
+        let wide = self.picture.width as usize;
+        let drawn = &self.line_drawn[(WIDTH as usize - wide) / 2..][..wide];
+        let to = usize::from(self.line - SHOWN.start) * wide * 4;
+        self.picture.pixels[to..to + wide * 4].copy_from_slice(drawn.as_flattened());
+    }
+
     /// One line: the text, of 40 columns, over the sprites, over one color.
     fn draw(&mut self, wiring: &Wiring) {
         let bank = usize::from(wiring.second_palette) << 12 | usize::from(wiring.shadow) * SHADOW;
         let colors = self.shown[bank..].first_chunk::<0x1000>().unwrap();
         let (row, y) = (usize::from(self.line / 8), usize::from(self.line % 8));
-        let start = usize::from(self.line - SHOWN.start) * WIDTH as usize * 4;
-        let line = &mut self.picture.pixels[start..start + WIDTH as usize * 4];
-        let dots = line.as_chunks_mut::<4>().0;
+        let dots = &mut self.line_drawn;
         if under_test(self.colors[bank & 0x1000..].first_chunk().unwrap()) {
             dots.fill([0, 0, 0, 255]);
             return;

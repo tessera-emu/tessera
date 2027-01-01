@@ -29,6 +29,7 @@ checks the parts of it a script can, and CI runs it.
 | [Sega CD and Mega-CD](guide/sega-cd.md) | The same for the Sega CD: its BIOS files, saves and discs |
 | [32X](guide/32x.md) | The same for the 32X: its settings and boot ROMs |
 | [TurboGrafx-16 and PC Engine](guide/turbografx.md) | The same for its cards: controllers, players and saves |
+| [Neo Geo](guide/neo-geo.md) | The same for its cartridges: the BIOS, coins, controllers and saves |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
 | [Moving to another device](guide/moving.md) | Taking saves, controls and settings along, or sharing them between devices |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
@@ -70,6 +71,7 @@ checks the parts of it a script can, and CI runs it.
 | [TurboGrafx-16 saves](systems/pcengine/saves.md) | Its save file, and RetroArch's cores |
 | [TurboGrafx-16 plan](systems/pcengine/plan.md) | How the TurboGrafx-16, PC Engine, SuperGrafx and their CD add-on are to be built: what proves it, the decisions, and the steps |
 | [Neo Geo](systems/neogeo/README.md) | Where the core stands, and how its games are told apart |
+| [Neo Geo compatibility](systems/neogeo/compatibility.md) | A library of its games run through it, and what that found |
 | [Neo Geo plan](systems/neogeo/plan.md) | How the Neo Geo and the Neo Geo CD are to be built: what proves it, the decisions, and the steps |
 | [Genesis plan](systems/megadrive/plan.md) | How the Genesis core will be built, and the Master System, Game Gear and SG-1000 after it: what proves it, the decisions, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |
