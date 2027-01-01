@@ -174,18 +174,20 @@ takes a third of a second to load on a Mac. The Retroid is measured in step 5.
 - [x] The options, controls, the guide's page and the rest of
   [the checklist](../adding-a-system.md)
 - [x] Mahjong, trackball and four players
-- [ ] Speed on the Retroid Pocket 5, and how long the largest game takes to
+- [x] Speed on the Retroid Pocket 5, and how long the largest game takes to
   load there
 
 **Done when:** it can be released without the CD.
 
-**So far** 2027-01-01: the mahjong panel was tried in three games and four pads
+**Done** 2027-01-01: the mahjong panel was tried in three games and four pads
 in *Kizuna Encounter*, with scripted buttons. The trackball and the dials have
-only their own tests: neither game is at hand. The chips are unpacked by all the
-processor's cores, so the largest game takes an eighth of a second to load on a
-Mac, down from a third, and the app says it's starting. On the Retroid, with the version before that,
-*Metal Slug 3* and *5* kept to 59.2 frames a second and took 2.4 seconds to
-load. That's to be measured again.
+only their own tests: neither game is at hand.
+
+On the Retroid, emulation takes 1.4 ms a frame on average, measured in four
+games without the app, and *The King of Fighters 2003* keeps to 59.2 frames a
+second in it. That game, an 86 MB archive, takes 1.9 seconds to load: about 1.1 to
+read it from the card, and 0.7 to unpack it on all the processor's cores. The
+app says it's starting meanwhile.
 
 ### 6. The CD
 
@@ -206,7 +208,7 @@ load. That's to be measured again.
 | Risk | What we do |
 |---|---|
 | No tests with a real console's answers | Two emulators to compare with, the diagnostics BIOS, and Geolith's list of faults that real machines have too |
-| A large game is 92 MB unpacked, and putting one right takes work at every start | An eighth of a second on a Mac, by all of its cores at once. If it's too slow on the Retroid, the tiles are put right as they're first drawn |
+| A large game is 92 MB unpacked, and putting one right takes work at every start | An eighth of a second on a Mac and 0.7 on the Retroid, by all of its cores at once, after reading it from the card |
 | The CD's 7 MB of memory in every save state | Most of it changes only while a game loads, so rewind keeps little. The Arcade Card's 2 MB showed the case to look for |
 | One disc to test with | More discs before step 7, or the guide says how few were tried |
 | Code that looks free and isn't | FinalBurn Neo's license forbids commercial use, so nothing comes from it, not even to read beside |

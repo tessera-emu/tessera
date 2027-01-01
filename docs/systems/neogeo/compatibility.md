@@ -16,7 +16,8 @@ them, on 2026-12-31 and 2027-01-01. A few were played by hand.
   *Bakatonosama Mahjong Manyuuki*, *Mahjong Kyoretsuden* and *Minasan no Okagesamadesu!*,
   were tried with scripted buttons.
 
-On a Retroid Pocket 5, *Metal Slug 3* and *Metal Slug 5* keep to full speed.
+On a Retroid Pocket 5, *Metal Slug 3*, *Metal Slug 5* and *The King of Fighters
+2003* keep to full speed.
 
 **What that doesn't show:** later levels, whether the colors and the sound
 are quite those of a real board, and how a game feels to play. If you find
