@@ -1,7 +1,7 @@
 # PlayStation
 
-What Tessera does with games for the first PlayStation, how accurate it is,
-and how to set it up.
+How games for the first PlayStation play in Tessera: features, accuracy and
+setup.
 
 | | |
 |---|---|
@@ -24,13 +24,13 @@ and how to set it up.
 - **A memory card for each game,** which moves to and from RetroArch.
 - **Games on several discs** as one game in the library.
 - **Up to eight players** with Sony's multitap.
-- With everything Tessera does for every system: save states, rewind,
-  fast-forward, cheats, shaders and [more](getting-started.md).
+- The features every system has: save states, rewind, fast-forward, cheats,
+  shaders and [more](getting-started.md).
 
 ## Accuracy
 
-Emulator authors share test programs that check details of the hardware no
-game would show plainly. Tessera's results:
+Emulator developers share test programs that check small details of the
+hardware, which are hard to see in a game. Tessera's results:
 
 | Tests | What they check | Result |
 |---|---|---|
@@ -50,15 +50,14 @@ You don't need one. Tessera comes with
 replacement, and starts games on it. Two games are known not to run on it:
 Azure Dreams and Wipeout (both USA).
 
-With a BIOS from your own console, Tessera uses that instead, and shows
-Sony's startup. Put it in the [`bios` folder](files.md) under one of
-[these names](../systems/psx/README.md#firmware), such as `scph5501.bin` for
-the USA. Settings › BIOS files says whether it was
-found.
+With a BIOS from your own console, Tessera uses that instead, and shows Sony's
+startup. Put it in the [BIOS folder](files.md) under one of [these
+names](../systems/psx/README.md#firmware), such as `scph5501.bin` for the USA.
+Settings › BIOS files says whether it was found.
 
 ## A sharper picture
 
-Games start out drawn as the console drew them. In Settings › Systems ›
+At first, games look as they did on the console. In Settings › Systems ›
 PlayStation:
 
 1. **Resolution** draws 3D at up to 9 times the console's: 3× fills a 720p
@@ -69,26 +68,26 @@ PlayStation:
 
 The last two need a Resolution other than Software.
 
-All three can be set for every game or for one. The page on the core has
-[all the options](../systems/psx/README.md#options).
+All three can be set for every game or for one. See [all the
+options](../systems/psx/README.md#options).
 
 ## Analog sticks
 
-The controller starts in digital mode, as Sony's did, and many games turn
-the sticks on themselves. If they do nothing, press Analog: 3 on a keyboard,
-or Select and the left stick pressed in.
+The controller starts with its sticks off, as Sony's did, and many games turn
+them on by themselves. If they do nothing, press Analog: 3 on a keyboard, or
+Select and the left stick pressed in.
 
 ## Games on several discs
 
-Keep a game's discs together, named alike but for `(Disc 1)`, `(Disc 2)`.
-The library shows them as one game. When it asks for the next disc, open the
-pause menu and change **Disc**.
+Keep a game's discs in one folder, with the same name except for `(Disc 1)`,
+`(Disc 2)`. The library shows them as one game. When it asks for the next disc,
+open the pause menu and change **Disc**.
 
 ## European games with copy protection
 
-Some PAL games stop without a `.sbi` file, which holds what disc images
-leave out. Put it beside the disc with the same name:
-[LibCrypt](../systems/psx/README.md#libcrypt).
+Some European games stop unless there's an `.sbi` file, which holds the copy
+protection that disc images leave out. Put it next to the disc, with the same
+name. More about [LibCrypt](../systems/psx/README.md#libcrypt).
 
 ## More than two players
 

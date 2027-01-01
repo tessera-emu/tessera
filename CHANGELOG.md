@@ -8,24 +8,24 @@ betas before 0.1.0 are on the
 
 ### Added
 
-- **TurboGrafx-16 and PC Engine:** cards play, with saves, save states and
-  rewind, for up to five players, with pads of two, three or six buttons, or
-  the mouse. The SuperGrafx's play too. No BIOS is needed.
+- **TurboGrafx-16 and PC Engine:** cards play, SuperGrafx ones too, with saves,
+  save states and rewind, for up to five players. Use a pad with two, three or
+  six buttons, or the mouse. No BIOS is needed.
 - **TurboGrafx-CD and PC Engine CD:** games play from `.chd` and `.cue`, with
-  CD audio and speech, and with the Arcade Card for those that want it. They
-  need a System Card (`syscard3.pce`) in the BIOS folder.
-- **Neo Geo:** cartridge games play, from `.zip` archives as MAME has them or
-  `.neo`, in the arcade or on the home console, with saves, save states and
-  rewind. There's a panel for the mahjong games, and four can play *Kizuna
-  Encounter*. They need a BIOS (`neogeo.zip`). The core is new: expect a game
-  now and then that goes wrong.
-- **Neo Geo CD:** discs play from `.chd` and `.cue`, with their music, on a
-  CDZ or the first two consoles, and load faster than there. They need a BIOS
+  CD audio, speech and the Arcade Card. They need a System Card
+  (`syscard3.pce`) in the BIOS folder.
+- **Neo Geo:** cartridge games play, from `.zip` archives as MAME names them or
+  `.neo`, as on the arcade machine or the home console, with saves, save states
+  and rewind. There's a panel for the mahjong games, and four can play *Kizuna
+  Encounter*. They need a BIOS (`neogeo.zip`). This system is new, so some
+  games may have problems.
+- **Neo Geo CD:** discs play from `.chd` and `.cue`, with their music, on any
+  of the three consoles, and load faster than they did. They need a BIOS
   (`neocdz.zip` or `neocd.zip`). Only one game has been tried.
-- **Console names:** Settings › General has a choice of TurboGrafx or PC
-  Engine for NEC's consoles, and of Genesis or Mega Drive for Sega's.
-- **The left stick** is the D-pad too, on the consoles whose pads had no
-  stick.
+- **Console names:** Settings › General has a choice of TurboGrafx or PC Engine
+  for NEC's consoles, and of Genesis or Mega Drive for Sega's.
+- **The left stick** also works as the D-pad, on consoles whose controllers had
+  no stick.
 
 ### Fixed
 

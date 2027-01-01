@@ -14,7 +14,7 @@ checks the parts of it a script can, and CI runs it.
 | Document | What it answers |
 |---|---|
 | [Installing](guide/install.md) | Which file to download, and the first start |
-| [What Tessera needs](guide/requirements.md) | The oldest operating systems, and the hardware each system asks for |
+| [What Tessera needs](guide/requirements.md) | Supported operating systems, and the hardware and BIOS files each system needs |
 | [Getting started](guide/getting-started.md) | Adding games, the library, the window, cheats |
 | [Controls](guide/controls.md) | Keys, controllers and touch controls |
 | [Which systems](guide/roadmap.md) | What Tessera plays, what's coming, and in what order |

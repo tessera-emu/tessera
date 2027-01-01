@@ -1,12 +1,12 @@
 # Game Boy Advance
 
-What Tessera does with Game Boy Advance games, how accurate it is, and the
-settings worth knowing.
+How Game Boy Advance games play in Tessera: features, accuracy and useful
+settings.
 
 | | |
 |---|---|
 | **Plays** | Game Boy Advance games. Game Boy and Game Boy Color games play in [their own core](game-boy.md) |
-| **Files** | `.gba`, `.agb` and `.mb`, in a `.zip` or `.7z` or not |
+| **Files** | `.gba`, `.agb` and `.mb`, zipped (`.zip`, `.7z`) or not |
 | **BIOS** | Not needed. [With it](#the-bios), games start as on the handheld |
 | **Players** | One, or up to four with a link cable or the Wireless Adapter |
 | **Games checked** | [Every game in a library of 1,543 starts](../systems/gba/compatibility.md); a short list has been played |
@@ -14,8 +14,8 @@ settings worth knowing.
 
 ## Features
 
-- **Every kind of save:** battery RAM, Flash and EEPROM, kept as other
-  emulators keep them, so saves move to and from RetroArch as they are.
+- **Every kind of save:** battery RAM, Flash and EEPROM, in the same format as
+  other emulators, so saves move to and from RetroArch without converting.
 - **Cartridges with something extra:** the clock that keeps time while
   you're away, the sunlight sensor (a setting says how sunny it is), rumble,
   and tilt and turning on a stick.
@@ -25,14 +25,14 @@ settings worth knowing.
 - **Cheats:** GameShark, Action Replay and CodeBreaker codes.
 - **The screen's own colors,** or bright ones, and blending for games that
   flicker a sprite to make it see-through.
-- With everything Tessera does for every system: save states, rewind,
-  fast-forward, shaders and [more](getting-started.md).
+- The features every system has: save states, rewind, fast-forward, shaders and
+  [more](getting-started.md).
 
 ## Accuracy
 
-Emulator authors share test programs that check details of the hardware no
-game would show plainly: which cycle an interrupt arrives on, or how long a
-copy takes. Tessera's results, last run on 2026-12-25:
+Emulator developers share test programs that check small details of the
+hardware, which are hard to see in a game: which cycle an interrupt arrives on,
+or how long a copy takes. Tessera's results, last run on 2026-12-25:
 
 | Tests | What they check | Result |
 |---|---|---|
@@ -41,25 +41,24 @@ copy takes. Tessera's results, last run on 2026-12-25:
 | The mGBA suite | Timing, timers, DMA, interrupts, serial and video | 13 of its 14 groups whole |
 | NanoBoyAdvance's hardware tests | The picture's timing, interrupts, timers, DMA | 14 of 16 |
 
-What fails: six checks in one group of the mGBA suite, whose expected
-numbers can't come from the suite as it's built today, and two hardware
-tests their author has since put away as unfit. The
-[full results](../systems/gba/test-roms.md) give the reasons and say how to
-run them yourself.
+Two things fail. Six checks in one group of the mGBA suite expect numbers that
+the current version of the suite can't produce, and the author of two of the
+hardware tests has since withdrawn them. The [full
+results](../systems/gba/test-roms.md) give the reasons and say how to run them
+yourself.
 
-Passing tests doesn't prove every game is perfect. Every game in a library
-of 1,543 was started and run for 25 seconds, on the handheld's BIOS and
-without it; [what that found](../systems/gba/compatibility.md).
+Passing these tests doesn't mean every game is perfect. Every game in a library
+of 1,543 was started and run for 25 seconds, with the handheld's BIOS and
+without it ([results](../systems/gba/compatibility.md)).
 
 ## The BIOS
 
-Games play without the handheld's BIOS: Tessera answers what a game asks of
-it, and takes the same time over each answer as the handheld's, measured
-against it cycle for cycle. Two games in the library checked want the real
-one ([which](../systems/gba/compatibility.md#known-issues)).
+Games play without the handheld's BIOS, because Tessera has its own replacement
+with the same timing. Two of the games checked need the real one
+([which](../systems/gba/compatibility.md#known-issues)).
 
 With the BIOS, a game starts with the handheld's startup animation. Put it in
-the [`bios` folder](files.md) as `gba_bios.bin`. Settings › BIOS files says
+the [BIOS folder](files.md) as `gba_bios.bin`. Settings › BIOS files says
 whether it was found, and switching off **Startup animation** in Settings ›
 Systems › Game Boy Advance goes straight to the game.
 
@@ -71,7 +70,7 @@ a save and a controller, and the pictures share the screen.
 chooses the cable or the Wireless Adapter, for games that came with one. A
 player can have no cartridge in a game that shares itself down the cable.
 
-## Settings worth knowing
+## Useful settings
 
 In Settings › Systems › Game Boy Advance, for every game or for one:
 
@@ -84,8 +83,8 @@ In Settings › Systems › Game Boy Advance, for every game or for one:
 
 ## Not there yet
 
-- Link play hasn't been played by hand yet, by cable or Wireless Adapter:
-  it's tested by programs only, so expect problems and please report them.
+- Link play, by cable or Wireless Adapter, has only been tested automatically,
+  not by players. Please report any problems.
 - Linking across devices: players share one screen for now.
 - The e-Reader and its cards, and the cable to a GameCube.
 - Downloading a game over the Wireless Adapter to a player with no

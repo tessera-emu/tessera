@@ -2,11 +2,11 @@
 
 # Tessera
 
-One app for the games of many consoles. Tessera plays **Game Boy**, **Game
-Boy Color**, **Game Boy Advance**, **NES**, **Super Nintendo**,
-**PlayStation**, **Genesis**, **Sega CD**, **32X**, **Master System**,
-**Game Gear** and **SG-1000** games on Windows, macOS, Linux and Android,
-with more systems to come.
+One app for the games of many consoles. Tessera plays **Game Boy**, **Game Boy
+Color**, **Game Boy Advance**, **NES**, **Super Nintendo**, **PlayStation**,
+**Genesis**, **Sega CD**, **32X**, **Master System**, **Game Gear**,
+**SG-1000**, **TurboGrafx-16** and **Neo Geo** games on Windows, macOS, Linux
+and Android, with more systems to come.
 
 **[Download](https://github.com/tessera-emu/tessera/releases/latest)** ·
 **[Install](docs/guide/install.md)** ·
@@ -21,8 +21,8 @@ with more systems to come.
   mouse or a touch screen.
 - **PlayStation games drawn sharper,** at up to 9 times the console's
   resolution, without the shaking polygons. No BIOS needed.
-- **Pick up where you left off:** games resume by themselves, with ten save
-  states each, rewind and fast-forward.
+- **Pick up where you left off:** games resume where you stopped them, and have
+  ten save states each, rewind and fast-forward.
 - **Your saves move with you,** to and from RetroArch, or on a card beside
   your games.
 - **Play together:** player profiles, two linked Game Boys side by side, and
@@ -55,24 +55,23 @@ is included.</sub>
 | [Neo Geo, Neo Geo CD](docs/guide/neo-geo.md) | Playable, and new: in the arcade, at home or on CD; needs the BIOS | [119 games start](docs/systems/neogeo/compatibility.md) |
 | [SG-1000, SC-3000](docs/guide/sg-1000.md) | Playable, and new: with the SC-3000's keyboard | [90 games run](docs/systems/sg-1000/compatibility.md) |
 
-The aim is the consoles from the 8-bit era up to the PS3 and Xbox 360: see
-[which systems are next](docs/guide/roadmap.md).
+The goal is every major console from the 8-bit era up to the PS3 and Xbox 360:
+see [which systems are next](docs/guide/roadmap.md).
 
 ## Help
 
 - [Controls](docs/guide/controls.md), [saves](docs/guide/saves.md) and
   [troubleshooting](docs/guide/troubleshooting.md)
-- [What Tessera needs](docs/guide/requirements.md): operating systems and
-  hardware
+- [What Tessera needs](docs/guide/requirements.md): operating systems, hardware
+  and BIOS files for each system
 - [Report a problem](https://github.com/tessera-emu/tessera/issues)
 
 ## Working on Tessera
 
-It's written in Rust, as one codebase rather than a host for other
-emulators' cores. [Building](docs/development/building.md) has the
-requirements and the layout, [adding a
-system](docs/systems/adding-a-system.md) is the checklist for a new one, and
-[docs](docs/README.md) lists everything else.
+It's written in Rust, as one codebase. It doesn't run other emulators' cores.
+[Building](docs/development/building.md) has the requirements and the layout,
+[adding a system](docs/systems/adding-a-system.md) is the checklist for a new
+one, and [docs](docs/README.md) lists everything else.
 
 ## Support
 

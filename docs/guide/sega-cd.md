@@ -1,11 +1,9 @@
 # Sega CD and Mega-CD
 
-What Tessera does with Sega CD and Mega-CD games, and the settings worth
-knowing. The core is new, built on the [Genesis](genesis.md) one: close to
-200 discs have been run for a minute and a half each with no fault found,
-but none has been played through, and how loud the disc's
-music is beside the console's own sound hasn't been measured against a
-console yet. Expect a game now and then that goes wrong.
+How Sega CD and Mega-CD games play in Tessera, and useful settings. This system
+is new. Close to 200 discs have run for a minute and a half each with no
+problems found, but none has been played to the end, so some may have problems.
+The disc's music may also be louder or quieter than on a real console.
 
 | | |
 |---|---|
@@ -23,23 +21,24 @@ console yet. Expect a game now and then that goes wrong.
 - **Saves** in the console's memory and on a memory cartridge, a set for
   each game.
 - **Games on several discs** as one game in the library.
-- **All three regions,** by the disc or chosen.
+- **All three regions,** chosen by the disc or by you.
 - **The Genesis's controllers:** six buttons, the mouse and the light guns.
 - **The BIOS by itself,** to look at its page for saves.
 - **Music CDs** in the library open the BIOS's CD player, with the BIOS for
   the Americas unless you choose another region.
 - **Cartridges that play music from a disc:** see
   [Genesis](genesis.md#music-from-a-disc).
-- With everything Tessera does for every system: save states, rewind,
-  fast-forward, shaders and [more](getting-started.md).
+- The features every system has: save states, rewind, fast-forward, shaders and
+  [more](getting-started.md).
 
-Discs load as slowly as they did: music and video are timed by the drive.
+Discs load as slowly as on the console, because music and video depend on the
+drive's speed.
 
 ## BIOS
 
-A game starts only on a console of its own region, and each region's console
-has its own BIOS. Put the ones for your games in the
-[firmware folder](files.md), under any name: they're known by what's in them.
+A game starts only on a console of its own region, and each region's console has
+its own BIOS. Put the ones for your games in the [BIOS folder](files.md), under
+any name. Tessera recognizes them by their contents.
 
 | Region | File, as RetroArch names it |
 |---|---|
@@ -52,23 +51,22 @@ the console with no disc.
 
 ## Saves
 
-The console holds 8 KB for every game's saves together, which a few games
-fill. Here each game has the console's memory to itself, kept as the
-game's save file. It also has a memory cartridge of its own, Sega's Backup
-RAM Cart, with sixteen times the room: games and the BIOS offer it where they
-would on a console. Take it out with **Memory cartridge** in the settings.
+The console holds 8 KB for every game's saves together, which a few games fill.
+Here each game has the console's memory to itself, kept as the game's save file.
+It also has a memory cartridge of its own, Sega's Backup RAM Cart, with sixteen
+times the room: games and the BIOS offer it as they would on a console. To
+remove it, turn off **Memory cartridge** in the settings.
 
-The console's memory moves [to and from RetroArch](saves.md) as PicoDrive
-keeps it. Genesis Plus GX keeps the same 8 KB in a `.brm` file: copied to
-Tessera's saves folder under the game's name, ending `.sav`, it loads as it
-is. Its memory cartridge is larger than Sega's, and doesn't load.
+The console's memory moves [to and from RetroArch](saves.md)'s PicoDrive core.
+For Genesis Plus GX, copy its `.brm` file to `saves/segacd` in your Tessera
+folder, and give it the game's name with `.sav` at the end. Its memory cartridge
+is larger than Sega's, and doesn't load.
 
 ## Games on several discs
 
-Keep a game's discs together, named alike but for `(Disc 1)`, `(Disc 2)`, or
-list them in a `.m3u`. The library shows them as one game. When it asks for
-the next disc, open the pause menu and change **Disc**: the drive's lid opens
-for a moment and closes on the new one.
+Keep a game's discs in one folder, with the same name except for `(Disc 1)`,
+`(Disc 2)`, or list them in an `.m3u`. The library shows them as one game. When
+it asks for the next disc, open the pause menu and change **Disc**.
 
 ## Settings
 
@@ -82,16 +80,14 @@ In Settings › Systems › Sega CD, for every game or for one.
 
 ### Mad Dog McCree
 
-It wants the Menacer: set **Controllers** to Menacer, and reset the game if
-it's running. Its menus answer only to the D-pad and Start; nothing else
-chooses, the trigger included. Press Start for the menu, and Start again to
-play.
+This game needs the Menacer. Set **Controllers** to Menacer, and reset the game
+if it's running. Its menus work only with the D-pad and Start, not with the
+trigger. Press Start for the menu, and Start again to play.
 
-The gun needs no lining up. To do it all the same, choose Options, then
-Calibrate, aim at the target with a tap or the right stick, and press the
-left button, which is the Genesis's A. *Mad Dog II* needs none either. If you
-do calibrate it, shoot just above and to the left of the skull: the game
-measures from there.
+The gun works without calibration. If you want to calibrate it, choose Options,
+then Calibrate, aim at the target with a tap or the right stick, and press the
+left button, which is the Genesis's A. *Mad Dog II* doesn't need it either. If
+you do calibrate that one, shoot just above and to the left of the skull.
 
 ### Games for the mouse
 
