@@ -8,6 +8,10 @@ The operating systems Tessera runs on, and the hardware each game system needs.
   [Android](#android-phones-and-handhelds) or [computer](#computers) table.
 - **Some systems also need a BIOS file**: [which ones](#bios-files).
 
+> **These are estimates.** They're based on the few devices Tessera has been
+> tested on, so a slower device than the one listed may be enough. [How these
+> were worked out](#how-these-were-worked-out) says what was measured.
+
 ## Operating system
 
 Tessera is 64-bit only.
