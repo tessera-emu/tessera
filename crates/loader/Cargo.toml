@@ -20,6 +20,7 @@ tessera-snes.workspace = true
 tessera-megadrive.workspace = true
 tessera-sg1000.workspace = true
 tessera-mastersystem.workspace = true
+tessera-pcengine.workspace = true
 zip = { workspace = true }
 crc32fast.workspace = true
 log.workspace = true

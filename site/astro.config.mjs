@@ -97,6 +97,14 @@ export default defineConfig({
 							],
 						},
 						{ label: 'SG-1000', slug: 'sg-1000' },
+						{
+							label: 'TurboGrafx-16',
+							items: [
+								{ label: 'Overview', slug: 'turbografx' },
+								{ label: 'Games checked', slug: 'turbografx/games' },
+								{ label: 'Options and details', slug: 'turbografx/details' },
+							],
+						},
 					],
 				},
 				{ label: 'Guides', items: [{ label: 'Saves and RetroArch', slug: 'saves' }, 'moving', 'files', 'skins', 'requirements', 'troubleshooting'] },

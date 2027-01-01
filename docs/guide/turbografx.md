@@ -1,0 +1,61 @@
+# TurboGrafx-16 and PC Engine
+
+What Tessera does with TurboGrafx-16 and PC Engine games, and the settings
+worth knowing. The core is new: a library of its cards has been
+[run through](../systems/pcengine/compatibility.md), but few have been
+played by hand, so expect one now and then that goes wrong.
+
+| | |
+|---|---|
+| **Plays** | TurboGrafx-16 cards (TurboChips) and PC Engine cards (HuCards), from America and Japan |
+| **Files** | `.pce`, in a `.zip` or `.7z` or not |
+| **BIOS** | None needed |
+| **Players** | Five |
+
+SuperGrafx and CD games show in the library, but don't play yet.
+
+## Features
+
+- **Saves,** as RetroArch's cores keep them, for the cards that have them.
+- **Controllers:** pads with two, three or six buttons, and the mouse.
+- **Nothing to set** for a game's region: every card plays.
+- With everything Tessera does for every system: save states, rewind,
+  fast-forward, shaders and [more](getting-started.md).
+
+To see these systems called PC Engine instead of TurboGrafx, with its own
+console as the picture, change **NEC consoles** in Settings › General.
+
+## Controllers
+
+The pad has two buttons, **I** on the right and **II** to its left, with Run
+and Select. The games made for more are known by themselves. For another,
+such as a homebrew one, choose it in Settings › Systems › TurboGrafx-16 ›
+**Controllers**:
+
+| Setting | How it plays |
+|---|---|
+| Two buttons | What nearly every game takes |
+| Three buttons | III is another Select or another Run, whichever the game's third button is on. Auto has it for about thirty games, most of them shooters |
+| Six buttons | Auto has it for *Street Fighter II'*. In a game that doesn't know it, directions seem to be held down by themselves |
+| Mouse | For the few games and programs that know it. It moves as far as your mouse, finger or right stick does; I or a click is its left button |
+
+**More than one player:** the others join in Settings › Players, and the
+console then has its five-player adapter. *Bomberman: Users Battle* won't
+start without a second player.
+
+## Saves
+
+Cards have no memory of their own to save in. Some save to the 2 KB of memory
+that came with the CD add-on, which Tessera always has plugged in; most give
+you a password, or nothing. On a console all games shared that memory. Here
+each has its own, so they can't fill it up.
+
+*Populous* (Japan) has memory on its card, but no battery: a save state keeps
+it, and turning the console off doesn't.
+
+## Several copies in one file
+
+Some collections put every known copy of a game in one `.7z` or `.zip`.
+Tessera starts a good one: one marked `[!]` if it's there, then one with no
+mark, and a bad copy (`[b1]`) only if there's nothing else. To play another,
+such as a translation, unpack it.

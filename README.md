@@ -51,6 +51,7 @@ is included.</sub>
 | [Sega CD, Mega-CD](docs/guide/sega-cd.md) | Playable, and new: needs the console's BIOS | |
 | [32X](docs/guide/32x.md) | Playable, and new: needs a faster device | |
 | [Master System, Game Gear](docs/guide/master-system.md) | Playable, and new: with FM sound and 3-D games | [885 files run](docs/systems/mastersystem/compatibility.md) |
+| [TurboGrafx-16, PC Engine](docs/guide/turbografx.md) | Cards playable, and new: with five players and the six-button pad | [1,289 files run](docs/systems/pcengine/compatibility.md) |
 | [SG-1000, SC-3000](docs/guide/sg-1000.md) | Playable, and new: with the SC-3000's keyboard | [90 games run](docs/systems/sg-1000/compatibility.md) |
 
 The aim is the consoles from the 8-bit era up to the PS3 and Xbox 360: see

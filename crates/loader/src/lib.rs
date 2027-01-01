@@ -21,7 +21,7 @@ mod systems;
 pub use disc::{Beside, ReadSeek};
 pub use saves::Core;
 pub use tessera_core::hash::sha1;
-pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SYSTEMS, folder_key};
+pub use systems::{FAMICOM_DISK_SYSTEM, GAME_BOY, GAME_BOY_ADVANCE, GAME_BOY_COLOR, GAME_GEAR, GameSystem, MASTER_SYSTEM, MEGA_DRIVE, SEGA_32X, SEGA_CD, NES, PLAYSTATION, SATELLAVIEW, SG_1000, SUPER_NINTENDO, SUPERGRAFX, SYSTEMS, TURBOGRAFX_16, TURBOGRAFX_CD, folder_key, use_names};
 
 /// Largest single archive entry we will decompress into memory. Guards
 /// against zip bombs; raise it when disc-based systems arrive.
@@ -46,6 +46,11 @@ pub enum SystemKind {
     Sg1000,
     MasterSystem,
     GameGear,
+    /// The TurboGrafx-16 and the SuperGrafx: their games show in the
+    /// library, and none plays yet.
+    PcEngine,
+    /// The TurboGrafx-CD, the same.
+    PcEngineCd,
 }
 
 impl SystemKind {
@@ -83,10 +88,11 @@ impl SystemKind {
             SystemKind::Sg1000 => false,
             SystemKind::MasterSystem => false,
             SystemKind::GameGear => true,
+            SystemKind::PcEngine | SystemKind::PcEngineCd => false,
         }
     }
 
-    pub const ALL: [SystemKind; 11] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::SegaCd, SystemKind::Sega32x, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear];
+    pub const ALL: [SystemKind; 13] = [SystemKind::GameBoy, SystemKind::PlayStation, SystemKind::Nes, SystemKind::Gba, SystemKind::Snes, SystemKind::Megadrive, SystemKind::SegaCd, SystemKind::Sega32x, SystemKind::Sg1000, SystemKind::MasterSystem, SystemKind::GameGear, SystemKind::PcEngine, SystemKind::PcEngineCd];
 
     /// What the system is, without a game: its id, name and buttons.
     pub fn info(self) -> SystemInfo {
@@ -96,12 +102,14 @@ impl SystemKind {
             SystemKind::Nes => tessera_nes::Nes::without_game().info(),
             SystemKind::Gba => tessera_gba::INFO,
             SystemKind::Snes => tessera_snes::INFO,
-            SystemKind::Megadrive => tessera_megadrive::INFO,
-            SystemKind::SegaCd => tessera_megadrive::SEGA_CD_INFO,
+            SystemKind::Megadrive => SystemInfo { name: self.label(), ..tessera_megadrive::INFO },
+            SystemKind::SegaCd => SystemInfo { name: self.label(), ..tessera_megadrive::SEGA_CD_INFO },
             SystemKind::Sega32x => tessera_megadrive::SEGA_32X_INFO,
             SystemKind::Sg1000 => tessera_sg1000::INFO,
             SystemKind::MasterSystem => tessera_mastersystem::INFO,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_INFO,
+            SystemKind::PcEngine => SystemInfo { name: self.label(), ..tessera_pcengine::INFO },
+            SystemKind::PcEngineCd => SystemInfo { name: self.label(), ..tessera_pcengine::CD_INFO },
         }
     }
 
@@ -123,12 +131,12 @@ impl SystemKind {
             SystemKind::Nes => "NES",
             SystemKind::Gba => "Game Boy Advance",
             SystemKind::Snes => "Super Nintendo",
-            SystemKind::Megadrive => "Genesis / Mega Drive",
-            SystemKind::SegaCd => "Sega CD / Mega-CD",
             SystemKind::Sega32x => "32X",
             SystemKind::Sg1000 => "SG-1000",
             SystemKind::MasterSystem => "Master System",
             SystemKind::GameGear => "Game Gear",
+            // Sold under two names.
+            SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::PcEngine | SystemKind::PcEngineCd => self.main_system().shown_name(),
         }
     }
 
@@ -147,6 +155,9 @@ impl SystemKind {
             SystemKind::Sg1000 => &[],
             SystemKind::MasterSystem => tessera_mastersystem::bios_files(false),
             SystemKind::GameGear => tessera_mastersystem::bios_files(true),
+            // Its games are cards, and start by themselves.
+            SystemKind::PcEngine => &[],
+            SystemKind::PcEngineCd => tessera_pcengine::CD_BIOS,
         }
     }
 
@@ -164,6 +175,8 @@ impl SystemKind {
             SystemKind::Sg1000 => tessera_sg1000::SETTINGS,
             SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
+            SystemKind::PcEngine => tessera_pcengine::SETTINGS,
+            SystemKind::PcEngineCd => &[],
         }
     }
 
@@ -175,7 +188,7 @@ impl SystemKind {
             SystemKind::GameBoy => &["gb", "gbc", "sgb"],
             SystemKind::PlayStation => &disc::DISC_EXTENSIONS,
             // Not a PSP's way of packing one.
-            SystemKind::SegaCd => &["cue", "chd", "m3u", "ccd", "mds"],
+            SystemKind::SegaCd | SystemKind::PcEngineCd => &["cue", "chd", "m3u", "ccd", "mds"],
             // .fds and .qd = a Famicom Disk System disk.
             SystemKind::Nes => &["nes", "fds", "qd"],
             // .mb = a game sent over the link cable, which starts in RAM.
@@ -192,6 +205,8 @@ impl SystemKind {
             SystemKind::Sg1000 => &["sg", "sc"],
             SystemKind::MasterSystem => &["sms"],
             SystemKind::GameGear => &["gg"],
+            // .sgx = for the SuperGrafx, though most of its are .pce too.
+            SystemKind::PcEngine => &["pce", "sgx"],
         }
     }
 
@@ -204,7 +219,7 @@ impl SystemKind {
     /// Whether its games are on discs, which are read in pieces and never
     /// whole.
     pub fn uses_discs(self) -> bool {
-        matches!(self, SystemKind::PlayStation | SystemKind::SegaCd)
+        matches!(self, SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd)
     }
 
     /// Identify a system from a file name's extension: the first it could
@@ -247,6 +262,7 @@ impl SystemKind {
             SystemKind::GameBoy if tessera_gb::Header::parse(&file.data).is_some_and(|h| h.is_color_only()) => &GAME_BOY_COLOR,
             SystemKind::Nes if tessera_nes::is_disk(&file.data) => &FAMICOM_DISK_SYSTEM,
             SystemKind::Snes if is_pack(&file.name) => &SATELLAVIEW,
+            SystemKind::PcEngine if tessera_pcengine::is_supergrafx(&file.name, crc32(tessera_pcengine::card(&file.data))) => &SUPERGRAFX,
             _ => self.main_system(),
         }
     }
@@ -365,6 +381,26 @@ fn is_7z(data: &[u8]) -> bool {
     data.starts_with(b"7z\xBC\xAF\x27\x1C")
 }
 
+/// How poor a copy its name says a file is, as the collections that put a
+/// game's copies in one archive mark them: `[b1]` is a bad one, `[o1]` too
+/// long, `[h1]` and others changed, and `[!]` one known to be good. `Sounds`
+/// has the game's sounds alone, with nothing to play. So far
+/// only for the TurboGrafx: saves go by the copy's name, and another system's
+/// players would lose sight of theirs.
+fn how_poor(name: &str) -> u8 {
+    if SystemKind::from_file_name(name) != Some(SystemKind::PcEngine) {
+        return 0;
+    }
+    let marks = || name.split('[').skip(1);
+    match () {
+        _ if name.contains(" Sounds.") => 4,
+        _ if marks().any(|m| m.starts_with(['b', 'o'])) => 3,
+        _ if marks().any(|m| !m.starts_with('!')) => 2,
+        _ if marks().next().is_none() => 1,
+        _ => 0,
+    }
+}
+
 /// The game in a 7z archive: as [`unpack`] picks from a zip, the first
 /// supported file in name order.
 fn unpack_7z(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
@@ -373,6 +409,7 @@ fn unpack_7z(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
     let mut entries: Vec<(String, u64)> =
         archive.archive().files.iter().filter(|f| f.has_stream() && !f.is_directory()).map(|f| (f.name().to_string(), f.size())).collect();
     entries.sort();
+    entries.sort_by_key(|(n, _)| how_poor(n));
     let named = entries.iter().find(|(n, _)| SystemKind::from_file_name(n).is_some());
     let Some((inner, size)) = named.or_else(|| entries.iter().find(|(n, size)| is_nameless(n) && *size <= MAX_NAMELESS_BYTES)).cloned() else {
         return Err(LoadError::NoGameInArchive { entries: entries.into_iter().map(|e| e.0).collect() });
@@ -411,7 +448,7 @@ pub fn unpack(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
             entries.push((i, f.name().map_err(LoadError::Archive)?.into_owned()));
         }
     }
-    entries.sort_by(|a, b| a.1.cmp(&b.1));
+    entries.sort_by(|a, b| how_poor(&a.1).cmp(&how_poor(&b.1)).then_with(|| a.1.cmp(&b.1)));
 
     let named = entries.iter().find(|(_, n)| SystemKind::from_file_name(n).is_some());
     let Some((index, inner)) = named.or_else(|| entries.iter().find(|(_, n)| is_nameless(n))).cloned() else {
@@ -497,7 +534,7 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
             None => (None, String::new()),
         },
         // Discs aren't read whole: `identify_file`.
-        SystemKind::PlayStation | SystemKind::SegaCd => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd => return Err(LoadError::UnknownFormat { name: file.name }),
         SystemKind::Nes if tessera_nes::is_disk(&file.data) => {
             // A disk's sides, without the header some files have.
             if file.data.starts_with(b"FDS\x1A") {
@@ -539,6 +576,11 @@ pub fn identify(name: &str, data: Vec<u8>) -> Result<Identity, LoadError> {
         SystemKind::Sg1000 => (None, String::new()),
         SystemKind::MasterSystem | SystemKind::GameGear => {
             hashed = tessera_mastersystem::Console::game(&file.data);
+            (None, String::new())
+        }
+        // Nor do a card's.
+        SystemKind::PcEngine => {
+            hashed = tessera_pcengine::card(&file.data);
             (None, String::new())
         }
     };
@@ -590,6 +632,20 @@ pub fn identify_file(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -
     let eboot = eboot_title(name, file.as_mut());
     let not_a_game = || LoadError::NotAGameDisc { name: name.to_string() };
     let mut d = disc::peek(name, file, beside).map_err(LoadError::Disc)?.ok_or_else(not_a_game)?;
+    // Before the Sega CD, which takes any disc that starts with music.
+    if disc::pc_engine(d.as_mut()).map_err(LoadError::Disc)? {
+        return Ok(Identity {
+            kind: SystemKind::PcEngineCd,
+            file_name: disc::unpacked_name(name).to_string(),
+            system: &TURBOGRAFX_CD,
+            also: None,
+            header_title: String::new(),
+            crc32: None,
+            sha1: None,
+            serial: String::new(),
+            region: "",
+        });
+    }
     if let Some(cd) = disc::sega_cd(d.as_mut()).map_err(LoadError::Disc)? {
         return Ok(Identity {
             kind: SystemKind::SegaCd,
@@ -708,7 +764,7 @@ fn load_joined(games: Vec<(&str, Vec<u8>)>, wireless: bool) -> Result<LoadedPair
             Some(SystemKind::GameBoy) => machines.push(game_boy(&file)?),
             Some(SystemKind::Gba) => advances.push(tessera_gba::Gba::new(file.data.clone())),
             Some(SystemKind::PlayStation) => return Err(LoadError::NotPlayableYet { system: "PlayStation" }),
-            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::Sega32x | SystemKind::Sg1000 | SystemKind::MasterSystem)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
+            Some(kind @ (SystemKind::Nes | SystemKind::Snes | SystemKind::Megadrive | SystemKind::SegaCd | SystemKind::Sega32x | SystemKind::Sg1000 | SystemKind::MasterSystem | SystemKind::PcEngine | SystemKind::PcEngineCd)) => return Err(LoadError::NoLinkCable { system: kind.label() }),
             Some(SystemKind::GameGear) => gears.push(game_gear(&file)?),
             None => return Err(LoadError::UnknownFormat { name: file.name }),
         }
@@ -760,6 +816,9 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
     let mut file = file;
     let eboot = eboot_title(name, file.as_mut());
     let mut set = disc::open_set(name, file, beside).map_err(LoadError::Disc)?;
+    if disc::pc_engine(set.discs[set.first].as_mut()).map_err(LoadError::Disc)? {
+        return Err(LoadError::NotPlayableYet { system: SystemKind::PcEngineCd.label() });
+    }
     if let Some(cd) = disc::sega_cd(set.discs[set.first].as_mut()).map_err(LoadError::Disc)? {
         let region = match cd.region {
             "USA" => tessera_megadrive::Region::Americas,
@@ -839,11 +898,16 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             (Box::new(gb), title)
         }
         // Discs are read in pieces: `load_disc`.
-        SystemKind::PlayStation | SystemKind::SegaCd => return Err(LoadError::UnknownFormat { name: file.name }),
+        SystemKind::PlayStation | SystemKind::SegaCd | SystemKind::PcEngineCd => return Err(LoadError::UnknownFormat { name: file.name }),
         SystemKind::Megadrive | SystemKind::Sega32x => {
             let console = tessera_megadrive::Genesis::new(&file.data, tessera_megadrive::Region::Auto).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(console), title)
+        }
+        SystemKind::PcEngine if kind.game_system(&file).id != tessera_pcengine::INFO.id => return Err(LoadError::NotPlayableYet { system: kind.game_system(&file).shown_name() }),
+        SystemKind::PcEngine => {
+            let console = tessera_pcengine::PcEngine::new(&file.data, crc32(tessera_pcengine::card(&file.data))).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            (Box::new(console), String::new())
         }
         SystemKind::Sg1000 => {
             let console = tessera_sg1000::Sg1000::new(&file.data, crc32(&file.data), file.name.to_ascii_lowercase().ends_with(".sc")).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
@@ -974,6 +1038,19 @@ mod tests {
         assert_eq!(l.file.name, "folder/Game (U).sgb");
         assert_eq!(l.file.archive.as_deref(), Some("Game.zip"));
         assert_eq!(l.file.data, rom);
+    }
+
+    #[test]
+    fn a_good_copy_is_picked_from_an_archive() {
+        let pick = |names: &[&str]| {
+            let files: Vec<(&str, &[u8])> = names.iter().map(|n| (*n, &b"x"[..])).collect();
+            unpack("x.zip", make_zip(&files)).unwrap().name
+        };
+        assert_eq!(pick(&["A (J) [a1].pce", "A (J) [b1].pce", "A (J).pce"]), "A (J).pce");
+        assert_eq!(pick(&["A (J) [b1].pce", "A (J) [T+Eng].pce", "A (J) [o1].pce"]), "A (J) [T+Eng].pce");
+        assert_eq!(pick(&["A (J).pce", "A (U) [!].pce"]), "A (U) [!].pce");
+        assert_eq!(pick(&["A (J) Sounds.pce", "A (J).pce"]), "A (J).pce");
+        assert_eq!(pick(&["A (J) [b1].gb", "A (J).gb"]), "A (J) [b1].gb");
     }
 
     #[test]
@@ -1346,6 +1423,24 @@ mod tests {
         assert!(!takes("Other.md", music, vec![0; 2352 * 20]));
         assert!(!takes("Game.md", data, disc::tests::sega_cd_image(0x7A).concat()), "a game of its own");
         assert!(!takes("Game.md", "not a sheet", Vec::new()), "plays without");
+    }
+
+    #[test]
+    fn turbografx_games_are_known() {
+        let mut copied = vec![0; 512];
+        copied.resize(512 + 0x4000, 7);
+        for (name, system) in [("Game.pce", "pcengine"), ("Game.sgx", "supergrafx")] {
+            let id = identify(name, copied.clone()).unwrap();
+            assert_eq!((id.kind, id.system.id, id.crc32), (SystemKind::PcEngine, system, Some(crc32(&copied[512..]))));
+            assert_eq!(load(name, copied.clone()).is_ok(), system == "pcengine", "SuperGrafx games don't play yet");
+        }
+        // A disc starts with music, a warning for CD players, as a Sega
+        // CD's soundtrack does.
+        let mut beside = |_: &str| -> std::io::Result<Box<dyn ReadSeek>> { Ok(Box::new(Cursor::new(disc::tests::pc_engine_image()))) };
+        let sheet = || Box::new(Cursor::new(b"FILE \"Game.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 MODE1/2352\n    INDEX 01 00:00:10\n".to_vec()));
+        let id = identify_file("Game.cue", sheet(), &mut beside).unwrap();
+        assert_eq!((id.kind, id.system.id), (SystemKind::PcEngineCd, "pcenginecd"));
+        assert!(matches!(load_disc("Game.cue", sheet(), &mut beside), Err(LoadError::NotPlayableYet { system: "TurboGrafx-CD" })));
     }
 
     #[test]

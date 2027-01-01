@@ -425,7 +425,7 @@ pub fn game_rows(st: &State) -> (Vec<Value>, String) {
     rows.extend(
         found
             .iter()
-            .map(|e| skin::setting_row(&e.title, e.system.map_or("", |s| s.code), false)),
+            .map(|e| skin::setting_row(&e.title, e.system.map_or("", |s| s.shown_code()), false)),
     );
     let help = match st.settings_item {
         0 => "Looks in the whole library. The games listed are the ones they played last, and those named like yours.".into(),

@@ -128,8 +128,8 @@ meant to come.
 | `pc` | IBM PC | dosbox_pure, dosbox_core, dosbox_svn, virtualxt |  |
 | `pc88` | NEC PC-8800 Series | quasi88 |  |
 | `pc98` | NEC PC-9800 Series | np2kai, nekop2 |  |
-| `pcengine` | NEC PC Engine | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 |  |
-| `pcenginecd` | NEC PC Engine CD | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 |  |
+| `pcengine` | NEC PC Engine | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 | Phase 6, tenth: cards playable (2026-12-31) ([its README](pcengine/README.md), [plan](pcengine/plan.md)) |
+| `pcenginecd` | NEC PC Engine CD | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 | Phase 6, tenth: with `pcengine` |
 | `pcfx` | NEC PC-FX | mednafen_pcfx |  |
 | `pico8` | PICO-8 Fantasy Console | retro8 |  |
 | `plus4` | Commodore Plus/4 | vice_xplus4 |  |
@@ -157,11 +157,11 @@ meant to come.
 | `spectravideo` | Spectravideo | bluemsx |  |
 | `stv` | Sega Titan Video Game System | kronos, mame |  |
 | `sufami` | Bandai SuFami Turbo | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy |  |
-| `supergrafx` | NEC SuperGrafx | mednafen_supergrafx, mednafen_pce, geargrafx, mesen2 |  |
+| `supergrafx` | NEC SuperGrafx | mednafen_supergrafx, mednafen_pce, geargrafx, mesen2 | Phase 6, tenth: with `pcengine` |
 | `supervision` | Watara Supervision | potator, mame |  |
 | `supracan` | Funtech Super A'Can | mame |  |
-| `tg16` | NEC TurboGrafx-16 | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 |  |
-| `tg-cd` | NEC TurboGrafx-CD | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 |  |
+| `tg16` | NEC TurboGrafx-16 | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 | Phase 6, tenth: with `pcengine` |
+| `tg-cd` | NEC TurboGrafx-CD | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 | Phase 6, tenth: with `pcengine` |
 | `tic80` | TIC-80 Fantasy Computer | tic80 |  |
 | `to8` | Thomson TO8 | theodore |  |
 | `triforce` | Namco-Sega-Nintendo Triforce | dolphin |  |

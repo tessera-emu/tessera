@@ -3,6 +3,8 @@
 //! One emulator ([`SystemKind`]) can play several: the Game Boy core plays
 //! Game Boy and Game Boy Color games, and a library keeps them apart.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::SystemKind;
 
 /// A system games are for, as the library and the skins show it. Two are
@@ -12,7 +14,8 @@ pub struct GameSystem {
     /// Its ES-DE folder name (`gbc`), which its icon goes by too. What's
     /// kept in files is this, so the names can change.
     pub id: &'static str,
-    /// The name shown ("Game Boy Color"). Skins look systems up by it.
+    /// The name shown ("Game Boy Color"), unless the player goes by its
+    /// other one ([`GameSystem::shown_name`]). Skins look systems up by it.
     pub name: &'static str,
     /// The short code on badges ("GBC").
     pub code: &'static str,
@@ -113,7 +116,7 @@ pub static SATELLAVIEW: GameSystem = GameSystem {
 /// everywhere else.
 pub static MEGA_DRIVE: GameSystem = GameSystem {
     id: "megadrive",
-    name: "Genesis / Mega Drive",
+    name: "Genesis",
     code: "GEN",
     maker: "Sega",
     kind: SystemKind::Megadrive,
@@ -124,7 +127,7 @@ pub static MEGA_DRIVE: GameSystem = GameSystem {
 /// console of its own here, as its games are.
 pub static SEGA_CD: GameSystem = GameSystem {
     id: "segacd",
-    name: "Sega CD / Mega-CD",
+    name: "Sega CD",
     code: "SCD",
     maker: "Sega",
     kind: SystemKind::SegaCd,
@@ -171,11 +174,84 @@ pub static GAME_GEAR: GameSystem = GameSystem {
     folders: &["gamegear", "gg", "segagamegear"],
 };
 
+/// NEC's console: the TurboGrafx-16 in North America, the PC Engine in
+/// Japan. Its games are cards.
+pub static TURBOGRAFX_16: GameSystem = GameSystem {
+    id: "pcengine",
+    name: "TurboGrafx-16",
+    code: "TG16",
+    maker: "NEC",
+    kind: SystemKind::PcEngine,
+    folders: &["pcengine", "tg16", "pce", "turbografx16", "turbografx", "necpcengine", "necturbografx16", "necpcengineturbografx16", "pcengineturbografx16", "turbografx16pcengine"],
+};
+
+/// The later model with two picture chips, and five games of its own.
+pub static SUPERGRAFX: GameSystem = GameSystem {
+    id: "supergrafx",
+    name: "SuperGrafx",
+    code: "SGX",
+    maker: "NEC",
+    kind: SystemKind::PcEngine,
+    folders: &["supergrafx", "sgx", "necsupergrafx", "pcenginesupergrafx", "necpcenginesupergrafx"],
+};
+
+/// Its disc drive, the CD-ROM² in Japan: a console of its own here, as its
+/// games are.
+pub static TURBOGRAFX_CD: GameSystem = GameSystem {
+    id: "pcenginecd",
+    name: "TurboGrafx-CD",
+    code: "TGCD",
+    maker: "NEC",
+    kind: SystemKind::PcEngineCd,
+    folders: &["pcenginecd", "tgcd", "tg16cd", "pcecd", "turbografxcd", "necpcenginecd", "necturbografxcd", "necpcenginecdturbografxcd", "pcenginecdturbografxcd", "turbografxcdpcenginecd"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 14] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR];
+pub static SYSTEMS: [&GameSystem; 17] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR, &TURBOGRAFX_16, &SUPERGRAFX, &TURBOGRAFX_CD];
+
+/// Whether NEC's and Sega's consoles go by their other names.
+static PC_ENGINE_NAMES: AtomicBool = AtomicBool::new(false);
+static MEGA_DRIVE_NAMES: AtomicBool = AtomicBool::new(false);
+
+/// Which names the player goes by, from now on and for the whole app: PC
+/// Engine or TurboGrafx, and Mega Drive or Genesis.
+pub fn use_names(pc_engine: bool, mega_drive: bool) {
+    PC_ENGINE_NAMES.store(pc_engine, Ordering::Relaxed);
+    MEGA_DRIVE_NAMES.store(mega_drive, Ordering::Relaxed);
+}
 
 impl GameSystem {
+    /// The other name and code of one that was sold under two, and whether
+    /// the player goes by it.
+    pub fn other_name(&self) -> Option<(&'static str, &'static str, bool)> {
+        let (name, code, chosen) = match self.id {
+            "pcengine" => ("PC Engine", "PCE", &PC_ENGINE_NAMES),
+            "pcenginecd" => ("PC Engine CD", "PCECD", &PC_ENGINE_NAMES),
+            "megadrive" => ("Mega Drive", "MD", &MEGA_DRIVE_NAMES),
+            "segacd" => ("Mega-CD", "MCD", &MEGA_DRIVE_NAMES),
+            _ => return None,
+        };
+        Some((name, code, chosen.load(Ordering::Relaxed)))
+    }
+
+    fn shown(&self) -> (&'static str, &'static str) {
+        match self.other_name() {
+            Some((name, code, true)) => (name, code),
+            _ => (self.name, self.code),
+        }
+    }
+
+    /// The name to show, as the player calls it ([`use_names`]).
+    pub fn shown_name(&self) -> &'static str {
+        self.shown().0
+    }
+
+    /// The short code to show with it.
+    pub fn shown_code(&self) -> &'static str {
+        self.shown().1
+    }
+
     pub fn by_id(id: &str) -> Option<&'static GameSystem> {
         SYSTEMS.into_iter().find(|s| s.id == id)
     }

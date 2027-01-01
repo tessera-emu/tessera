@@ -802,8 +802,8 @@ struct State {
     skin_checked: Instant,
     /// A skin to change to (or reload), at the end of the input tick.
     skin_wanted: Option<SkinSource>,
-    /// Theme.system-icons, and the setting and skin they were made for.
-    system_icons: Option<(tessera_session::SystemIcons, SkinSource, Value)>,
+    /// Theme.system-icons, and the settings and skin they were made for.
+    system_icons: Option<((tessera_session::SystemIcons, bool), SkinSource, Value)>,
     /// The skin changed in the same window: the game pass gives it the
     /// picture again.
     skin_needs_picture: bool,
@@ -860,6 +860,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
     log::info!("saves: in {}", shared.game_data_folder().display());
     let players = tessera_session::Players::load(&shared.players);
     let Loaded { mut config, saved: config_saved, ok: config_ok } = stored::load(&shared, players.current);
+    tessera_loader::use_names(config.general.pc_engine, config.general.mega_drive);
     // Until it's done, whatever this start is for.
     config.general.setup_pending |= first;
     tessera_folder::copy_to_device(&shared, &device_paths, players.current);
@@ -1744,7 +1745,7 @@ fn show_state(st: &mut State, ui: &ComponentInstance) {
         let n = st.entries.iter().filter(|e| e.system == system).count();
         format!("{} · {}", s.maker, games_text(n))
     });
-    skin::set(ui, "library-system", Value::String(system.map_or("", |s| s.name).into()));
+    skin::set(ui, "library-system", Value::String(system.map_or("", |s| s.shown_name()).into()));
     skin::set(ui, "library-system-detail", Value::String(detail.into()));
     match st.screen {
         Screen::Settings if has_settings(ui) => {
@@ -2113,7 +2114,7 @@ fn input_tick(st: &mut State, ui: &ComponentInstance) {
         pad_glyphs(st)
     };
     skin::set_global_if_changed(ui, "Theme", "glyphs", Value::String(glyphs.into()));
-    let set = st.config.general.system_icons;
+    let set = (st.config.general.system_icons, st.config.general.pc_engine);
     if !matches!(&st.system_icons, Some((s, k, _)) if *s == set && *k == st.skin) {
         st.system_icons = Some((set, st.skin.clone(), system_icons(set, &st.skin)));
     }
@@ -2961,7 +2962,7 @@ fn toast_icon(text: &str) -> &'static str {
         "check"
     } else if text == "Paused" {
         "pause"
-    } else if text.starts_with("Could not")
+    } else if text.ends_with("can't be played yet") || text.starts_with("Could not")
         || text.contains(" failed")
         || text.ends_with("isn't in the skins folder any more")
     {
@@ -3120,10 +3121,10 @@ fn system_cards(st: &State) -> Vec<SystemCard> {
             cards.retain(|c| c.last > 0);
             cards.sort_by_key(|c| std::cmp::Reverse(c.last));
         }
-        Some(browse::ALL) | None => cards.sort_by_key(|c| c.system.name),
+        Some(browse::ALL) | None => cards.sort_by_key(|c| c.system.shown_name()),
         Some(maker) => {
             cards.retain(|c| c.system.maker == maker);
-            cards.sort_by_key(|c| c.system.name);
+            cards.sort_by_key(|c| c.system.shown_name());
         }
     }
     cards
@@ -3146,10 +3147,10 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
                 .map(|s| Value::Image(pictures.get(s).cloned().unwrap_or_default()))
                 .collect();
             Value::Struct(slint_interpreter::Struct::from_iter([
-                ("name".to_string(), Value::String(c.system.name.into())),
+                ("name".to_string(), Value::String(c.system.shown_name().into())),
                 (
                     "code".to_string(),
-                    Value::String(c.system.code.into()),
+                    Value::String(c.system.shown_code().into()),
                 ),
                 (
                     "maker".to_string(),
@@ -3171,7 +3172,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 14] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 17] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -3245,12 +3246,27 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 14] = [
         include_bytes!("../systems/consoles/gamegear.svg"),
         include_bytes!("../systems/controllers/gamegear.svg"),
     ),
+    (
+        "pcengine",
+        include_bytes!("../systems/consoles/pcengine.svg"),
+        include_bytes!("../systems/controllers/pcengine.svg"),
+    ),
+    (
+        "supergrafx",
+        include_bytes!("../systems/consoles/supergrafx.svg"),
+        include_bytes!("../systems/controllers/supergrafx.svg"),
+    ),
+    (
+        "pcenginecd",
+        include_bytes!("../systems/consoles/pcenginecd.svg"),
+        include_bytes!("../systems/controllers/pcengine.svg"),
+    ),
 ];
 
 /// Theme.system-icons: an icon for each of [`SYSTEMS`], in its
 /// order. A skin in a folder can bring its own as `systems/<folder>.svg`;
 /// a system with neither is an empty image (the skin shows its code).
-fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
+fn system_icons((set, pc_engine): (tessera_session::SystemIcons, bool), skin: &SkinSource) -> Value {
     thread_local! {
         /// The built-in ones loaded so far, by their SVG's address: the same
         /// image each time, so `icons::drawn` draws it once.
@@ -3270,7 +3286,9 @@ fn system_icons(set: tessera_session::SystemIcons, skin: &SkinSource) -> Value {
                 .and_then(|d| slint::Image::load_from_path(&d.join(format!("{}.svg", s.id))).ok());
             let built_in = || {
                 let (_, console, pad) = SYSTEM_ICONS.iter().find(|i| i.0 == s.id)?;
-                let svg = match set {
+                let svg: &[u8] = match set {
+                    tessera_session::SystemIcons::Consoles if pc_engine && s.id == "pcengine" => include_bytes!("../systems/consoles/pcengine-jp.svg"),
+                    tessera_session::SystemIcons::Consoles if pc_engine && s.id == "pcenginecd" => include_bytes!("../systems/consoles/pcenginecd-jp.svg"),
                     tessera_session::SystemIcons::Consoles => console,
                     tessera_session::SystemIcons::Controllers => pad,
                 };
@@ -3341,7 +3359,7 @@ fn open_system(st: &mut State, ui: &ComponentInstance, i: usize) {
     st.browse.query.clear();
     st.selected = 0;
     st.screen = Screen::Library;
-    skin::set(ui, "library-system", Value::String(card.system.name.into()));
+    skin::set(ui, "library-system", Value::String(card.system.shown_name().into()));
     skin::set(
         ui,
         "library-system-detail",
@@ -3453,7 +3471,7 @@ fn show_search(st: &mut State, ui: &ComponentInstance) {
     let scope = st
         .browse
         .system
-        .map_or("All systems", |s| s.name);
+        .map_or("All systems", |s| s.shown_name());
     skin::set(ui, "search-scope", Value::String(scope.into()));
     // No key has focus while a result does. The row shows the result in
     // focus, scrolling once it passes the last card.
@@ -3488,7 +3506,7 @@ fn step_scope(st: &mut State, ui: &ComponentInstance, step: isize) {
     skin::set(
         ui,
         "library-system",
-        Value::String(st.browse.system.map_or("", |s| s.name).into()),
+        Value::String(st.browse.system.map_or("", |s| s.shown_name()).into()),
     );
 }
 
@@ -8273,6 +8291,12 @@ fn setting_changed(st: &mut State, ui: &ComponentInstance, entry: &settings::Ent
                 s.set_audio(st.config.audio.clone());
             }
         }
+        "pc_engine" | "sega_names" => {
+            tessera_loader::use_names(st.config.general.pc_engine, st.config.general.mega_drive);
+            skin::set(ui, "library-system", Value::String(st.browse.system.map_or("", |s| s.shown_name()).into()));
+            refresh_library(st, ui, selected_location(st));
+            show_systems(st, ui);
+        }
         // Lay the gamepad out afresh, with or without them.
         "touch_speed_buttons" => st.touch_laid_out_for = None,
         _ => {}
@@ -8654,7 +8678,10 @@ fn start_game(st: &mut State, ui: &ComponentInstance, mut game: link::Game) {
         Err(e) => {
             log::error!("could not start {name}: {e:#}");
             let title = if game.title.is_empty() { name } else { &game.title };
-            toast(st, format!("Could not start {title}"));
+            toast(st, match e.downcast_ref() {
+                Some(e @ tessera_loader::LoadError::NotPlayableYet { .. }) => e.to_string(),
+                _ => format!("Could not start {title}"),
+            });
             return;
         }
     };
@@ -8908,6 +8935,7 @@ mod tests {
         assert_eq!(toast_icon("Paused"), "pause");
         assert_eq!(toast_icon("Could not start Tetris"), "alert");
         assert_eq!(toast_icon("Save failed: disk full"), "alert");
+        assert_eq!(toast_icon("SuperGrafx games can't be played yet"), "alert");
         assert_eq!(toast_icon("Xbox Controller connected"), "");
     }
 

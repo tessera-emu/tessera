@@ -1,0 +1,582 @@
+//! The console: the processor, and everything it's wired to.
+
+use tessera_core::{
+    Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader, StateWriter,
+    System, SystemInfo,
+};
+use tessera_cpu::huc6280::{Bus, Cpu, IRQ1, OnChip};
+
+use crate::card::Card;
+use crate::pads::{self, Kind, Pads};
+use crate::psg::Psg;
+use crate::state::Io;
+use crate::video::Video;
+use crate::{BUTTONS, INFO, SETTINGS, THREE_BUTTONS};
+
+/// The game couldn't be started.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadError {
+    Empty,
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadError::Empty => write!(f, "the file is empty"),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// The memory games save in, which came with the CD unit. The program opens
+/// it first, so that nothing is written there by mistake.
+#[derive(Clone)]
+struct Saves {
+    data: [u8; 0x800],
+    open: bool,
+}
+
+impl Saves {
+    /// Empty, as a System Card leaves it: its name, where it ends and where
+    /// the next save goes. Cards that save count on that.
+    fn new() -> Saves {
+        let mut data = [0; 0x800];
+        data[..8].copy_from_slice(b"HUBM\x00\x88\x10\x80");
+        Saves { data, open: false }
+    }
+
+    fn read(&self, addr: u32) -> u8 {
+        match self.data.get(addr as usize & 0x1FFF) {
+            Some(v) if self.open => *v,
+            _ => 0xFF,
+        }
+    }
+
+    fn write(&mut self, addr: u32, v: u8) {
+        if let Some(to) = self.data.get_mut(addr as usize & 0x1FFF)
+            && self.open
+        {
+            *to = v;
+        }
+    }
+}
+
+/// Everything but the processor.
+struct Wires {
+    card: Card,
+    ram: [u8; 0x2000],
+    chip: OnChip,
+    video: Video,
+    /// A block move is under way.
+    block: bool,
+    psg: Psg,
+    pads: Pads,
+    saves: Saves,
+}
+
+impl Wires {
+    fn new(card: Card) -> Wires {
+        Wires {
+            card,
+            ram: [0; 0x2000],
+            chip: OnChip::default(),
+            video: Video::new(),
+            block: false,
+            psg: Psg::new(),
+            pads: Pads::new(Kind::Two),
+            saves: Saves::new(),
+        }
+    }
+
+    /// The processor looks at the picture chip's interrupt a little before
+    /// its cycle ends.
+    #[inline]
+    fn ask(&mut self) {
+        let before = if self.chip.fast { 1 } else { 4 };
+        if self.video.vdc.asks(self.video.now - before) {
+            self.chip.asked |= IRQ1;
+        } else {
+            self.chip.asked &= !IRQ1;
+        }
+    }
+
+    fn cycle_clocks(&self) -> i32 {
+        if self.chip.fast { 3 } else { 12 }
+    }
+
+    /// The processor stands still until the picture chip's memory is done
+    /// with what it asked for before.
+    fn wait(&mut self, addr: u32, write: bool) {
+        while self.video.waits(addr, write, self.chip.fast) {
+            self.cycle();
+        }
+    }
+
+    fn read_register(&mut self, addr: u32) -> u8 {
+        match addr >> 10 & 7 {
+            0 => {
+                self.wait(addr, false);
+                let v = self.video.read_picture(addr, self.chip.fast);
+                self.ask();
+                v
+            }
+            1 => self.video.read_color(addr, self.cycle_clocks(), self.block),
+            2 => self.chip.last,
+            3 => self.chip.read_timer(),
+            4 => {
+                // As an American console, which every game takes, with the
+                // CD unit: a card looks for that before it saves.
+                self.chip.last = 0x30 | self.pads.read();
+                self.chip.last
+            }
+            5 => self.chip.read_interrupts(addr),
+            6 if addr & 0x3FF == 3 => {
+                self.saves.open = false;
+                0xFF
+            }
+            _ => 0xFF,
+        }
+    }
+
+    fn write_register(&mut self, addr: u32, v: u8) {
+        match addr >> 10 & 7 {
+            0 => {
+                self.wait(addr, true);
+                self.video.write_picture(addr, v, self.chip.fast);
+                self.ask();
+            }
+            1 => {
+                self.video
+                    .write_color(addr, v, self.cycle_clocks(), self.block);
+                self.ask();
+            }
+            2 => {
+                self.chip.last = v;
+                self.psg.write(addr, v, self.video.clock());
+            }
+            3 => self.chip.write_timer(addr, v),
+            4 => {
+                self.chip.last = v;
+                self.pads.write(v, self.video.clock());
+            }
+            5 => self.chip.write_interrupts(addr, v),
+            6 if addr & 0x3FF == 7 => self.saves.open = v & 0x80 != 0,
+            _ => {}
+        }
+    }
+}
+
+impl Bus for Wires {
+    #[inline]
+    fn cycle(&mut self) {
+        self.video.now += self.chip.cycle() as i32;
+        if self.video.now >= self.video.next {
+            self.video.run(self.video.now);
+        }
+        self.ask();
+    }
+
+    #[inline]
+    fn read(&mut self, addr: u32) -> u8 {
+        match addr >> 13 {
+            0..=0x7F => self.card.read(addr),
+            0xF7 => self.saves.read(addr),
+            0xF8..=0xFB => self.ram[addr as usize & 0x1FFF],
+            0xFF => self.read_register(addr),
+            _ => 0xFF,
+        }
+    }
+
+    #[inline]
+    fn write(&mut self, addr: u32, v: u8) {
+        match addr >> 13 {
+            0..=0x7F => self.card.write(addr, v),
+            0xF7 => self.saves.write(addr, v),
+            0xF8..=0xFB => self.ram[addr as usize & 0x1FFF] = v,
+            0xFF => self.write_register(addr, v),
+            _ => {}
+        }
+    }
+
+    #[inline]
+    fn interrupts(&self) -> u8 {
+        self.chip.interrupts()
+    }
+
+    fn set_speed(&mut self, fast: bool) {
+        self.chip.fast = fast;
+    }
+
+    fn block_move(&mut self, on: bool) {
+        self.block = on;
+    }
+}
+
+/// A PC Engine with a card in it.
+pub struct PcEngine {
+    cpu: Cpu,
+    wires: Wires,
+    /// The pads the game wants, and the ones the player chose.
+    wanted: Kind,
+    chosen: Option<Kind>,
+}
+
+const STATE: [u8; 4] = *b"PCE ";
+const STATE_VERSION: u16 = 1;
+
+impl PcEngine {
+    /// `crc32` is the [`card`](crate::card)'s, by which some games are known.
+    pub fn new(file: &[u8], crc32: u32) -> Result<PcEngine, LoadError> {
+        let card = Card::new(file).ok_or(LoadError::Empty)?;
+        let wanted = if card.is_large() {
+            Kind::Six
+        } else {
+            pads::wanted(crc32)
+        };
+        let mut console = PcEngine {
+            cpu: Cpu::new(),
+            wires: Wires::new(card),
+            wanted,
+            chosen: None,
+        };
+        console.reset();
+        Ok(console)
+    }
+
+    fn region(&self, region: &str) -> Option<&[u8]> {
+        match region {
+            "ram" => Some(&self.wires.ram),
+            "saves" => Some(&self.wires.saves.data),
+            _ => None,
+        }
+    }
+
+    fn region_mut(&mut self, region: &str) -> Option<&mut [u8]> {
+        match region {
+            "ram" => Some(&mut self.wires.ram),
+            "saves" => Some(&mut self.wires.saves.data),
+            _ => None,
+        }
+    }
+}
+
+impl System for PcEngine {
+    fn info(&self) -> SystemInfo {
+        // Six buttons for the games that know them, the first two for the
+        // rest: a gamepad on the screen shows as many.
+        match self.wires.pads.kind {
+            Kind::Six => INFO,
+            Kind::Two | Kind::Mouse => SystemInfo {
+                buttons: BUTTONS,
+                ..INFO
+            },
+            Kind::ThreeSelect | Kind::ThreeRun => SystemInfo {
+                buttons: THREE_BUTTONS,
+                ..INFO
+            },
+        }
+    }
+
+    fn run_frame(&mut self, input: &InputState) {
+        self.run_frame_with(&[Some(*input)]);
+    }
+
+    fn run_frame_with(&mut self, inputs: &[Option<InputState>]) {
+        let wires = &mut self.wires;
+        let height = wires.video.framebuffer.height as f32;
+        wires.pads.press(inputs, (256.0, height));
+        wires.video.frame = false;
+        while !wires.video.frame {
+            self.cpu.step(wires);
+        }
+        wires.psg.run(wires.video.clock());
+    }
+
+    fn light_gun(&self) -> bool {
+        self.wires.pads.kind == Kind::Mouse
+    }
+
+    fn own_pointer(&self) -> bool {
+        self.light_gun()
+    }
+
+    fn framebuffer(&self) -> &Framebuffer {
+        &self.wires.video.framebuffer
+    }
+
+    fn pixel_aspect(&self) -> f32 {
+        INFO.pixel_aspect * self.wires.video.pixel_clocks as f32 / 4.0
+    }
+
+    fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        out.append(&mut self.wires.psg.out);
+    }
+
+    fn save_state(&self, w: &mut StateWriter) {
+        let wires = &self.wires;
+        w.section(STATE, STATE_VERSION);
+        self.cpu.save_state(w);
+        wires.chip.save_state(w);
+        w.bytes(&wires.ram);
+        w.bool(wires.block);
+        w.bytes(&wires.saves.data);
+        w.bool(wires.saves.open);
+        wires.card.save_state(w);
+        wires.video.save_state(w);
+        // Writing never fails.
+        let _ = wires.psg.clone().fields(&mut Io::Save(w));
+        let _ = wires.pads.clone().fields(&mut Io::Save(w));
+    }
+
+    fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
+        let version = r.section(STATE)?;
+        if version != STATE_VERSION {
+            return Err(StateError::UnsupportedVersion {
+                section: STATE,
+                version,
+            });
+        }
+        self.cpu = Cpu::load_state(r)?;
+        let wires = &mut self.wires;
+        wires.chip = OnChip::load_state(r)?;
+        r.bytes_into(&mut wires.ram)?;
+        wires.block = r.bool()?;
+        r.bytes_into(&mut wires.saves.data)?;
+        wires.saves.open = r.bool()?;
+        wires.card.load_state(r)?;
+        wires.video.load_state(r)?;
+        wires.psg.fields(&mut Io::Load(r))?;
+        wires.pads.fields(&mut Io::Load(r))
+    }
+
+    fn reset(&mut self) {
+        let mut wires = Wires::new(self.wires.card.clone());
+        wires.card.reset();
+        wires.saves.data = self.wires.saves.data;
+        wires.pads.kind = self.chosen.unwrap_or(self.wanted);
+        self.wires = wires;
+        self.cpu = Cpu::new();
+        self.cpu.reset(&mut self.wires);
+    }
+
+    fn battery_save(&self) -> Option<Vec<u8>> {
+        Some(self.wires.saves.data.to_vec())
+    }
+
+    fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
+        let saves = &mut self.wires.saves.data;
+        // Some emulators' files are longer, and blank past the memory's end.
+        let Some(data) = data.get(..saves.len()) else {
+            return Err(format!(
+                "the save is {} bytes, not {}",
+                data.len(),
+                saves.len()
+            ));
+        };
+        saves.copy_from_slice(data);
+        Ok(())
+    }
+
+    fn settings(&self) -> &'static [SettingDef] {
+        SETTINGS
+    }
+
+    fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        if key != "controllers" {
+            return Err(format!("unknown setting {key:?}"));
+        }
+        self.chosen = match value {
+            "auto" => None,
+            "two" => Some(Kind::Two),
+            "select" => Some(Kind::ThreeSelect),
+            "run" => Some(Kind::ThreeRun),
+            "six" => Some(Kind::Six),
+            "mouse" => Some(Kind::Mouse),
+            _ => return Err(format!("no {key} {value:?}")),
+        };
+        self.wires.pads.kind = self.chosen.unwrap_or(self.wanted);
+        Ok(())
+    }
+
+    fn memory_regions(&self) -> Vec<MemoryRegion> {
+        // Where most games have the memory, and where the saves are by
+        // their place on the bus.
+        [("ram", "Work RAM", 0x2000), ("saves", "Saves", 0x1E_E000)]
+            .into_iter()
+            .map(|(id, name, guest_base)| MemoryRegion {
+                id,
+                name,
+                size: self.region(id).map_or(0, <[u8]>::len),
+                guest_base,
+                writable: true,
+            })
+            .collect()
+    }
+
+    fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {
+        match self
+            .region(region)
+            .and_then(|r| r.get(offset..offset + buf.len()))
+        {
+            Some(bytes) => {
+                buf.copy_from_slice(bytes);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn write_memory(&mut self, region: &str, offset: usize, data: &[u8]) -> bool {
+        match self
+            .region_mut(region)
+            .and_then(|r| r.get_mut(offset..offset + data.len()))
+        {
+            Some(bytes) => {
+                bytes.copy_from_slice(data);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A card that keeps the picture chip, the sound and the interrupts
+    /// busy: it writes a counting byte to its registers in turn.
+    fn busy() -> PcEngine {
+        #[rustfmt::skip]
+        let program = [
+            0x78, 0xD4,             // SEI, CSH
+            0xA9, 0xFF, 0x53, 0x01, // the registers at 0
+            0xA9, 0xF8, 0x53, 0x02, // the memory at 0x2000
+            0xA2, 0xFF, 0x9A,       // LDX #FF, TXS
+            0xA0, 0x12,             // LDY #12
+            // loop: each picture register in turn
+            0x98, 0x29, 0x1F,       // TYA, AND #1F
+            0x03, 0x05,             // ST0 #5
+            0x13, 0xCF,             // ST1 #CF: everything on
+            0x8D, 0x00, 0x00,       // STA 0000
+            0x8E, 0x02, 0x00,       // STX 0002
+            0x8C, 0x03, 0x00,       // STY 0003
+            0x8E, 0x04, 0x04,       // STX 0404
+            0x8C, 0x00, 0x08,       // STY 0800
+            0x8E, 0x04, 0x08,       // STX 0804
+            0x8E, 0x06, 0x08,       // STX 0806
+            0x8E, 0x02, 0x08,       // STX 0802
+            0x9D, 0x00, 0x20,       // STA 2000,X
+            0xAD, 0x00, 0x00,       // LDA 0000
+            0xAD, 0x00, 0x10,       // LDA 1000
+            0xE8, 0xD0, 0xD4,       // INX, BNE loop
+            0xC8, 0x80, 0xD1,       // INY, BRA loop
+        ];
+        let mut card = vec![0xEA; 0x2000];
+        card[..program.len()].copy_from_slice(&program);
+        card[0x1FFE..].copy_from_slice(&[0x00, 0xE0]);
+        PcEngine::new(&card, 0).unwrap()
+    }
+
+    fn state(console: &PcEngine) -> Vec<u8> {
+        let mut w = StateWriter::new();
+        console.save_state(&mut w);
+        w.into_bytes()
+    }
+
+    fn heard(console: &mut PcEngine) -> Vec<f32> {
+        let mut out = Vec::new();
+        console.drain_audio(&mut out);
+        out
+    }
+
+    #[test]
+    fn a_state_goes_on_as_the_game_did() {
+        let mut one = busy();
+        let mut other = busy();
+        for _ in 0..40 {
+            one.run_frame(&InputState::default());
+            heard(&mut one);
+            let saved = state(&one);
+            other.load_state(&mut StateReader::new(&saved)).unwrap();
+            let again = state(&other);
+            let differs = saved.iter().zip(&again).position(|(a, b)| a != b);
+            assert_eq!((again.len(), differs), (saved.len(), None));
+        }
+        for _ in 0..20 {
+            one.run_frame(&InputState::default());
+            other.run_frame(&InputState::default());
+            assert!(one.framebuffer().pixels == other.framebuffer().pixels);
+            assert!(heard(&mut one) == heard(&mut other));
+        }
+        assert!(state(&one) == state(&other));
+    }
+
+    /// Whatever a damaged state says, the console runs on or says no.
+    #[test]
+    fn a_damaged_state_does_no_harm() {
+        let mut console = busy();
+        for _ in 0..5 {
+            console.run_frame(&InputState::default());
+        }
+        let good = state(&console);
+        // Past the memory, whose bytes can be anything already.
+        let mut random = 1u32;
+        let mut next = |below: usize| {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            random as usize % below
+        };
+        for round in 0..300 {
+            let mut bad = good.clone();
+            for _ in 0..1 + round % 40 {
+                let at = 6 + next(bad.len() - 6);
+                bad[at] = next(256) as u8;
+            }
+            // And the few fields that matter most, near the end.
+            for _ in 0..round % 8 {
+                let from = bad.len() - 12_000;
+                let at = from + next(12_000);
+                bad[at] = [0, 0x7F, 0x80, 0xFF][next(4)];
+            }
+            if console.load_state(&mut StateReader::new(&bad)).is_ok() {
+                console.run_frame(&InputState::default());
+                console.run_frame(&InputState::default());
+                heard(&mut console);
+            }
+        }
+        for len in (0..good.len()).step_by(997) {
+            assert!(
+                console
+                    .load_state(&mut StateReader::new(&good[..len]))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn saves_are_only_there_when_asked_for() {
+        let mut console = busy();
+        let wires = &mut console.wires;
+        const AT: u32 = 0xF7 << 13;
+        const CD: u32 = 0xFF << 13 | 0x1800;
+        wires.write(AT + 0x10, 7);
+        assert_eq!(wires.read(AT), 0xFF);
+        wires.write(CD + 7, 0x80);
+        wires.write(AT + 0x10, 7);
+        assert_eq!(
+            [0, 0x10, 0x800].map(|i| wires.read(AT + i)),
+            [b'H', 7, 0xFF]
+        );
+        wires.read(CD + 3);
+        assert_eq!(wires.read(AT), 0xFF);
+        let saved = console.battery_save().unwrap();
+        let mut other = busy();
+        other.load_battery_save(&saved).unwrap();
+        other.reset();
+        assert_eq!(other.battery_save().unwrap(), saved);
+        assert!(other.load_battery_save(&saved[1..]).is_err());
+    }
+}

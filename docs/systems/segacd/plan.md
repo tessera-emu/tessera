@@ -55,7 +55,7 @@ later.
 
 | # | Question | Recommended |
 |---|---|---|
-| 1 | Its own system, or part of the Genesis? | Its own in the library, `segacd`, shown as "Sega CD / Mega-CD", with the folders `segacd`, `megacd` and `megacdjp`: that's how players and ES-DE have it. In the code, part of `systems/megadrive`: it's the same console with something plugged in, and a copy would drift |
+| 1 | Its own system, or part of the Genesis? | Its own in the library, `segacd`, shown as "Sega CD", or "Mega-CD" with the Mega Drive's name, with the folders `segacd`, `megacd` and `megacdjp`: that's how players and ES-DE have it. In the code, part of `systems/megadrive`: it's the same console with something plugged in, and a copy would drift |
 | 2 | BIOS? | Required, one for each region, by RetroArch's names (`bios_CD_U.bin`, `bios_CD_E.bin`, `bios_CD_J.bin`), found by content too. Games call it all the time, so there's no doing without. No free replacement is known |
 | 3 | Which console? | The first model's drive and controller. Where a game needs a later one, that's a setting |
 | 4 | How do the two processors keep step? | The second catches up whenever the first touches something they share, and at the end of each line. When the second waits on the first, it runs no further than the first has. Exact where they can see each other, and cheap where they can't |

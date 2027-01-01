@@ -6,6 +6,15 @@ betas before 0.1.0 are on the
 
 ## [Unreleased]
 
+### Added
+
+- **TurboGrafx-16 and PC Engine:** cards play, with saves, save states and
+  rewind, for up to five players, with pads of two, three or six buttons, or
+  the mouse. No BIOS is needed. CD and SuperGrafx games show in the library,
+  but don't play yet.
+- **Console names:** Settings › General has a choice of TurboGrafx or PC
+  Engine for NEC's consoles, and of Genesis or Mega Drive for Sega's.
+
 ## [0.5.0] - 2026-12-31
 
 Sega's consoles, from the SG-1000 to the 32X, and one Tessera folder for

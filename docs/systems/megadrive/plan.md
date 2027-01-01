@@ -34,7 +34,7 @@ recommended.
 | # | Question | Decided |
 |---|---|---|
 | 1 | How much is in this plan? | The Genesis and Mega Drive first, then the Master System, Game Gear and SG-1000 as [step 9](#9-the-master-system-game-gear-and-sg-1000) . The Z80, the PSG and the video chip's Master System mode are written from the start so those need only their own memory, ports and older video modes. The Sega CD and 32X come after, with a plan of their own |
-| 2 | What is it called? | One system, `megadrive` (the crate and the id, as [Adding a system](../adding-a-system.md) has it), shown as "Genesis / Mega Drive". Its folders are `genesis`, `megadrive` and `megadrivejp` |
+| 2 | What is it called? | One system, `megadrive` (the crate and the id, as [Adding a system](../adding-a-system.md) has it), shown as "Genesis", or "Mega Drive" if the player says so in Settings › General. Its folders are `genesis`, `megadrive` and `megadrivejp` |
 | 3 | The FM chip: written here, or ported? | Ported from Nuked-OPN2 (LGPL-2.1-or-later, which the GPL allows), credited. It follows the chip gate by gate, and nothing written from the documents matches it. Both chips it knows: the YM2612 of the first model, with the step in its output that gives the console its sound, and the cleaner YM3438 of later ones, as a setting |
 | 4 | Interpreter or recompiler? | Interpreter only. The 68000 runs at 7.67 MHz; what costs is keeping it, the Z80, the video chip and the FM chip in step |
 | 5 | How exact are the processors? | By the cycle, with each read and write on the cycle the chip makes it. The single-step tests give those for both |

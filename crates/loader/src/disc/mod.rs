@@ -394,6 +394,17 @@ pub fn playstation(disc: &mut dyn Disc) -> Result<Option<PlayStationDisc>, DiscE
     Ok(Some(PlayStationDisc { serial, region }))
 }
 
+/// Whether `disc` is a PC Engine's or TurboGrafx-CD's: the second sector of
+/// its first track that isn't music says so.
+pub fn pc_engine(disc: &mut dyn Disc) -> Result<bool, DiscError> {
+    let Some(start) = disc.tracks().iter().find(|t| t.kind != TrackKind::Audio && t.length > 1).map(|t| t.start) else {
+        return Ok(false);
+    };
+    let mut sector = [0u8; SECTOR_BYTES];
+    disc.read_sector(start + 1, &mut sector)?;
+    Ok(disc::user_data(&sector).is_some_and(tessera_pcengine::is_cd))
+}
+
 /// What a Sega CD disc says about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SegaCdDisc {
@@ -504,6 +515,22 @@ pub(crate) mod tests {
             disc::cooked_sector(TrackKind::Mode2, sector, data, out);
             Ok(())
         }
+    }
+
+    /// A PC Engine disc as a `.bin` has it: ten sectors of music, then the
+    /// game's track.
+    pub fn pc_engine_image() -> Vec<u8> {
+        let mut out = vec![0u8; 10 * SECTOR_BYTES];
+        for i in 0..20u32 {
+            let mut data = vec![0u8; 2048];
+            if i == 1 {
+                data[0x20..0x37].copy_from_slice(b"PC Engine CD-ROM SYSTEM");
+            }
+            let mut s = [0u8; SECTOR_BYTES];
+            disc::cooked_sector(TrackKind::Mode1, 10 + i, &data, &mut s);
+            out.extend_from_slice(&s);
+        }
+        out
     }
 
     /// A Sega CD disc's first sectors, with `region` as its license

@@ -6,6 +6,7 @@
 //! |-----------|-------------------------------------------------|---------|
 //! | `sm83`    | Game Boy / Game Boy Color                       | started |
 //! | `mos6502` | NES                                             | started |
+//! | `huc6280` | PC Engine / TurboGrafx-16                       | started |
 //! | `wdc65816`| SNES, and the SA-1 in some of its cartridges    | started |
 //! | `spc700`  | SNES (its sound unit)                           | started |
 //! | `z80`     | Genesis (its sound); later the Master System    | started |
@@ -21,6 +22,7 @@
 //! lower guest code into the shared IR in `tessera-jit` for recompilation.
 
 pub mod arm7tdmi;
+pub mod huc6280;
 pub mod m68k;
 pub mod mips;
 pub mod mos6502;

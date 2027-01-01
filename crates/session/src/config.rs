@@ -60,6 +60,12 @@ pub struct General {
     /// How the system screens draw each system (General › System icons):
     /// the console or its controller.
     pub system_icons: SystemIcons,
+    /// Call NEC's consoles PC Engine, and draw those, instead of TurboGrafx
+    /// (General › NEC consoles).
+    pub pc_engine: bool,
+    /// Call the Genesis the Mega Drive, and the Sega CD the Mega-CD
+    /// (General › Sega consoles).
+    pub mega_drive: bool,
     /// Ask GitHub at start whether a newer release of the channel is out
     /// (General › Check for updates). Dev builds never ask.
     pub check_updates: bool,
@@ -300,7 +306,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, check_updates: true, setup_pending: false }
+        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, pc_engine: false, mega_drive: false, check_updates: true, setup_pending: false }
     }
 }
 

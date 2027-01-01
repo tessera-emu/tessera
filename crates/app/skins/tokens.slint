@@ -128,14 +128,17 @@ export global Theme {
         name == "Game Boy" ? "GB" : name == "Game Boy Color" ? "GBC" : name == "Game Boy Advance" ? "GBA"
             : name == "PlayStation" ? "PS1" : name == "NES" ? "NES" : name == "Famicom Disk System" ? "FDS"
             : name == "Super Nintendo" ? "SNES" : name == "Satellaview" ? "BS-X"
-            : name == "Genesis / Mega Drive" ? "GEN" : name == "Sega CD / Mega-CD" ? "SCD" : name == "32X" ? "32X" : name == "SG-1000" ? "SG"
-            : name == "Master System" ? "SMS" : name == "Game Gear" ? "GG" : name
+            : name == "Genesis" ? "GEN" : name == "Mega Drive" ? "MD" : name == "Sega CD" ? "SCD" : name == "Mega-CD" ? "MCD" : name == "32X" ? "32X" : name == "SG-1000" ? "SG"
+            : name == "Master System" ? "SMS" : name == "Game Gear" ? "GG" : name == "TurboGrafx-16" ? "TG16"
+            : name == "SuperGrafx" ? "SGX" : name == "TurboGrafx-CD" ? "TGCD"
+            : name == "PC Engine" ? "PCE" : name == "PC Engine CD" ? "PCECD" : name
     }
     public pure function system-maker(name: string) -> string {
         name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES"
             || name == "Famicom Disk System" || name == "Super Nintendo" || name == "Satellaview" ? "Nintendo"
-            : name == "PlayStation" ? "Sony" : name == "Genesis / Mega Drive" || name == "Sega CD / Mega-CD" || name == "32X" || name == "SG-1000"
-                || name == "Master System" || name == "Game Gear" ? "Sega" : ""
+            : name == "PlayStation" ? "Sony" : name == "Genesis" || name == "Mega Drive" || name == "Sega CD" || name == "Mega-CD" || name == "32X" || name == "SG-1000"
+                || name == "Master System" || name == "Game Gear" ? "Sega"
+            : name == "TurboGrafx-16" || name == "SuperGrafx" || name == "TurboGrafx-CD" || name == "PC Engine" || name == "PC Engine CD" ? "NEC" : ""
     }
 
     // One icon per system, in the order of SYSTEMS in library.rs: Tessera
@@ -153,12 +156,19 @@ export global Theme {
             : system == "GBA" || system == "Game Boy Advance" ? system-icons[5]
             : system == "SNES" || system == "Super Nintendo" ? system-icons[6]
             : system == "BS-X" || system == "Satellaview" ? system-icons[7]
-            : system == "GEN" || system == "Genesis / Mega Drive" ? system-icons[8]
-            : system == "SCD" || system == "Sega CD / Mega-CD" ? system-icons[9]
+            : system == "GEN" || system == "Genesis" ? system-icons[8]
+            : system == "MD" || system == "Mega Drive" ? system-icons[8]
+            : system == "SCD" || system == "Sega CD" ? system-icons[9]
+            : system == "MCD" || system == "Mega-CD" ? system-icons[9]
             : system == "32X" ? system-icons[10]
             : system == "SG" || system == "SG-1000" ? system-icons[11]
             : system == "SMS" || system == "Master System" ? system-icons[12]
             : system == "GG" || system == "Game Gear" ? system-icons[13]
+            : system == "TG16" || system == "TurboGrafx-16" ? system-icons[14]
+            : system == "SGX" || system == "SuperGrafx" ? system-icons[15]
+            : system == "TGCD" || system == "TurboGrafx-CD" ? system-icons[16]
+            : system == "PCE" || system == "PC Engine" ? system-icons[14]
+            : system == "PCECD" || system == "PC Engine CD" ? system-icons[16]
             : @image-url("")
     }
 
@@ -173,7 +183,7 @@ export global Theme {
     public pure function system-hue(code: string) -> float {
         code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0 : code == "FDS" ? 45
             : code == "SNES" ? 275 : code == "BS-X" ? 300 : code == "N64" ? 140 : code == "SMS" ? 210
-            : code == "GEN" ? 225 : code == "SCD" ? 200 : code == "32X" ? 15 : code == "SG" ? 170 : code == "GG" ? 75 : code == "SAT" ? 190 : code == "DC" ? 25
-            : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
+            : code == "GEN" || code == "MD" ? 225 : code == "SCD" || code == "MCD" ? 200 : code == "32X" ? 15 : code == "SG" ? 170 : code == "GG" ? 75 : code == "SAT" ? 190 : code == "DC" ? 25
+            : code == "TG16" || code == "PCE" ? 30 : code == "SGX" ? 315 : code == "TGCD" || code == "PCECD" ? 60 : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
     }
 }

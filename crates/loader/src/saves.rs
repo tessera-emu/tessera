@@ -6,6 +6,7 @@ use tessera_gb::retroarch as gb;
 use tessera_gba::retroarch as gba;
 use tessera_mastersystem::retroarch as mastersystem;
 use tessera_megadrive::retroarch as megadrive;
+use tessera_pcengine::retroarch as pcengine;
 use tessera_psx::retroarch as psx;
 use tessera_nes::retroarch as nes;
 use tessera_snes::retroarch as snes;
@@ -26,6 +27,7 @@ pub enum Core {
     SegaCd(megadrive::Core),
     /// The Genesis's cores, for the Master System and the Game Gear.
     MasterSystem(megadrive::Core),
+    PcEngine(pcengine::Core),
 }
 
 impl Core {
@@ -38,6 +40,7 @@ impl Core {
             Core::Gba(c) => c.name(),
             Core::Snes(c) => c.name(),
             Core::Megadrive(c) | Core::SegaCd(c) | Core::MasterSystem(c) => c.name(),
+            Core::PcEngine(c) => c.name(),
         }
     }
 
@@ -69,6 +72,7 @@ impl Core {
             Core::Megadrive(_) => Ok((megadrive::export(sav), Vec::new())),
             Core::SegaCd(_) => Ok((megadrive::export_cd(sav), vec!["the memory cartridge's saves stay here".to_string()])),
             Core::MasterSystem(_) => Ok((mastersystem::export(sav), Vec::new())),
+            Core::PcEngine(_) => Ok((pcengine::export(sav), Vec::new())),
         }
     }
 
@@ -84,6 +88,7 @@ impl Core {
             Core::Megadrive(_) => Ok((megadrive::import(save), Vec::new())),
             Core::SegaCd(_) => Ok((megadrive::import_cd(save)?, Vec::new())),
             Core::MasterSystem(_) => Ok((mastersystem::import(save), Vec::new())),
+            Core::PcEngine(_) => Ok((pcengine::import(save)?, Vec::new())),
         }
     }
 }
@@ -106,6 +111,9 @@ impl SystemKind {
             // No game of its keeps anything.
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => [megadrive::Core::GenesisPlusGx, megadrive::Core::PicoDrive].map(Core::MasterSystem).to_vec(),
+            SystemKind::PcEngine => pcengine::Core::ALL.into_iter().map(Core::PcEngine).collect(),
+            // None until its games play.
+            SystemKind::PcEngineCd => Vec::new(),
         }
     }
 
@@ -128,6 +136,7 @@ impl SystemKind {
             SystemKind::Sega32x => Vec::new(),
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => Vec::new(),
+            SystemKind::PcEngine | SystemKind::PcEngineCd => Vec::new(),
         }
     }
 }
