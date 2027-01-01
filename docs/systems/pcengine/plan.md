@@ -1,7 +1,6 @@
 # TurboGrafx-16 and PC Engine plan
 
-Draft, 2026-12-31. Steps 0 to 3 are done, and step 4 but for the Retroid:
-cards play, with their sound, controllers and saves.
+Draft, 2026-12-31. Steps 0 to 4 are done: cards play, with their sound, controllers and saves.
 
 **Goal:** NEC's PC Engine (1987) and its American TurboGrafx-16, the
 SuperGrafx, and the CD add-on with all its cards: accurate first, every
@@ -150,7 +149,8 @@ by hand.
 - [x] An archive with several copies of a game starts a good one. It was the
   first by name, and `[b1]`, a bad copy, sorts before the plain name
 - [x] The speed check in `speed.rs`
-- [ ] Speed on the Retroid
+- [x] Speed on the Retroid Pocket 5: eleven cards run at 634 to 766 frames a
+  second without the app, about 1.5 ms each, where the budget is 5
 
 **Done when:** every card starts, or has its reason on a list.
 
