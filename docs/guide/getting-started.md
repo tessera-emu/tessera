@@ -19,7 +19,7 @@ The first time it starts, Tessera asks three things. Each can be skipped:
 
    ![Setup's second page, offering the ROMs folder on the drive](../images/ui/14-setup-games.png)
 
-3. **Where your BIOS files are.** Only Sega CD and Famicom Disk System games
+3. **Where your BIOS files are.** Only Sega CD, TurboGrafx-CD and Famicom Disk System games
    need them.
 
 Then it says what it found, and **Start** goes to your games.
@@ -44,6 +44,7 @@ are:
 | [SG-1000](sg-1000.md) | `.sg`, `.sc` (SC-3000), in a `.zip` or `.7z` or not |
 | [Master System, Game Gear](master-system.md) | `.sms`, `.gg`, in a `.zip` or `.7z` or not |
 | [TurboGrafx-16, PC Engine, SuperGrafx](turbografx.md) | `.pce`, `.sgx`, in a `.zip` or `.7z` or not |
+| [TurboGrafx-CD, PC Engine CD](turbografx.md#cd-games) | `.chd`, `.cue` with its `.bin`, `.m3u`, not zipped |
 | [Sega CD, Mega-CD](sega-cd.md) | `.chd`, `.cue` with its `.bin`, `.m3u`, not zipped |
 | [32X](32x.md) | `.32x`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
@@ -51,7 +52,7 @@ are:
 Folders for each system, named as [ES-DE](https://es-de.org) names them
 (`gb`, `gbc`, `gba`, `nes`, `fds`, `snes`, `genesis`, `sg-1000`,
 `mastersystem`, `gamegear`, `segacd`, `sega32x`, `pcengine`, `tg16`, `supergrafx`,
-`psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
+`pcenginecd`, `tg-cd`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
 beside it only shows from a `psx` folder.
 
 No BIOS is needed, except for Famicom Disk System disks, which need

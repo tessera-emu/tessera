@@ -7,12 +7,10 @@ played by hand, so expect one now and then that goes wrong.
 
 | | |
 |---|---|
-| **Plays** | TurboGrafx-16 cards (TurboChips), PC Engine cards (HuCards) and SuperGrafx cards, from America and Japan |
-| **Files** | `.pce` and `.sgx`, in a `.zip` or `.7z` or not |
-| **BIOS** | None needed |
+| **Plays** | TurboGrafx-16 cards (TurboChips), PC Engine cards (HuCards), SuperGrafx cards and CD games, from America and Japan |
+| **Files** | `.pce` and `.sgx`, in a `.zip` or `.7z` or not; CD games as `.chd`, or `.cue` with its `.bin`, not zipped |
+| **BIOS** | None for cards. CD games need a [System Card](#cd-games) |
 | **Players** | Five |
-
-CD games show in the library, but don't play yet.
 
 ## Features
 
@@ -42,6 +40,23 @@ such as a homebrew one, choose it in Settings › Systems › TurboGrafx-16 ›
 **More than one player:** the others join in Settings › Players, and the
 console then has its five-player adapter. *Bomberman: Users Battle* won't
 start without a second player.
+
+## CD games
+
+A console with the CD add-on starts from a System Card, which has the program
+that runs the drive. Put a copy of yours in your BIOS folder as `syscard3.pce`:
+that's version 3.0, Japanese or American, which plays games from both. Older
+cards work, but many games refuse them.
+
+Press Run when its screen asks for it. Nothing else has to be set:
+
+- **Super CD-ROM² games** have the memory they need.
+- **Arcade Card games** have their card: *Sapphire* and *Garou Densetsu 2*, for
+  two.
+- **Loading** takes as long as it did. Many games time their speech and
+  pictures by the drive. Fast-forward helps with the rest.
+
+These are new: eleven discs have been tried, and all start and play.
 
 ## SuperGrafx
 

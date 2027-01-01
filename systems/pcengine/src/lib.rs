@@ -6,6 +6,7 @@
 //! follows `docs/systems/pcengine/plan.md`.
 
 mod card;
+mod cd;
 mod console;
 mod dots;
 mod pads;
@@ -89,6 +90,9 @@ pub const SETTINGS: &[SettingDef] = &[
         default: "auto",
     },
 ];
+
+/// A disc's: no game of them is for the SuperGrafx.
+pub const CD_SETTINGS: &[SettingDef] = SETTINGS.split_at(1).1;
 
 /// The cards the CD add-on starts from, which hold its program. None runs
 /// every game, but the newest comes close.

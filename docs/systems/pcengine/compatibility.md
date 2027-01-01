@@ -23,6 +23,15 @@ played by hand.
 are quite those of a real console, and how a game feels to play. If you find
 a problem, please open an issue with the game and where it happens.
 
+## CD games
+
+Eleven discs so far, on 2026-12-31, each for two and a half minutes with
+System Card 3.0: *The Addams Family*, *Akumajou Dracula X*, *Brandish*, *Buster
+Bros.*, *Dungeon Explorer II*, *Fighting Street*, *Garou Densetsu 2*, *Gate of
+Thunder*, *Sapphire*, *It Came from the Desert* and *Ys Book I & II*. All start
+and play, and each went on exactly the same from a recording and after a
+rewind.
+
 ## Not faults
 
 | Game | What happens |

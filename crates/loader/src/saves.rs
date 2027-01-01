@@ -111,9 +111,7 @@ impl SystemKind {
             // No game of its keeps anything.
             SystemKind::Sg1000 => Vec::new(),
             SystemKind::MasterSystem | SystemKind::GameGear => [megadrive::Core::GenesisPlusGx, megadrive::Core::PicoDrive].map(Core::MasterSystem).to_vec(),
-            SystemKind::PcEngine => pcengine::Core::ALL.into_iter().map(Core::PcEngine).collect(),
-            // None until its games play.
-            SystemKind::PcEngineCd => Vec::new(),
+            SystemKind::PcEngine | SystemKind::PcEngineCd => pcengine::Core::ALL.into_iter().map(Core::PcEngine).collect(),
         }
     }
 

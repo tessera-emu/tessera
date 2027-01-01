@@ -1,17 +1,21 @@
 //! The console: the processor, and everything it's wired to.
 
+use tessera_core::disc::Disc;
 use tessera_core::{
-    Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader, StateWriter,
-    System, SystemInfo,
+    BiosFile, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader,
+    StateWriter, System, SystemInfo,
 };
-use tessera_cpu::huc6280::{Bus, Cpu, IRQ1, OnChip};
+use tessera_cpu::huc6280::{Bus, Cpu, IRQ1, IRQ2, OnChip};
 
 use crate::card::Card;
+use crate::cd::{self, Cd};
 use crate::pads::{self, Kind, Pads};
 use crate::psg::Psg;
 use crate::state::Io;
 use crate::video::{Chip, Video};
-use crate::{BETTER_ON_SUPERGRAFX, BUTTONS, INFO, SETTINGS, THREE_BUTTONS};
+use crate::{
+    BETTER_ON_SUPERGRAFX, BUTTONS, CD_BIOS, CD_INFO, CD_SETTINGS, INFO, SETTINGS, THREE_BUTTONS,
+};
 
 /// The game couldn't be started.
 #[derive(Debug, PartialEq, Eq)]
@@ -74,6 +78,7 @@ struct Wires {
     psg: Psg,
     pads: Pads,
     saves: Saves,
+    cd: Option<Box<Cd>>,
 }
 
 impl Wires {
@@ -87,6 +92,7 @@ impl Wires {
             psg: Psg::new(),
             pads: Pads::new(Kind::Two),
             saves: Saves::new(),
+            cd: None,
         }
     }
 
@@ -99,6 +105,20 @@ impl Wires {
             self.chip.asked |= IRQ1;
         } else {
             self.chip.asked &= !IRQ1;
+        }
+    }
+
+    fn put_cd(&mut self, disc: Option<Box<dyn Disc>>, super_card: bool) {
+        let now = u64::from(self.video.clock());
+        self.cd = Some(Box::new(Cd::new(disc, super_card, now)));
+        self.psg.beside = cd::CONSOLE;
+    }
+
+    fn ask_for_cd(&mut self) {
+        if self.cd.as_ref().is_some_and(|cd| cd.asks()) {
+            self.chip.asked |= IRQ2;
+        } else {
+            self.chip.asked &= !IRQ2;
         }
     }
 
@@ -135,9 +155,16 @@ impl Wires {
                 self.chip.last
             }
             5 => self.chip.read_interrupts(addr),
-            6 if addr & 0x3FF == 3 => {
-                self.saves.open = false;
-                0xFF
+            6 => {
+                if addr & 0x3FF == 3 {
+                    self.saves.open = false;
+                }
+                let Some(cd) = &mut self.cd else {
+                    return 0xFF;
+                };
+                let v = cd.read(addr);
+                self.ask_for_cd();
+                v
             }
             _ => 0xFF,
         }
@@ -170,7 +197,15 @@ impl Wires {
                 self.pads.write(v, self.video.clock());
             }
             5 => self.chip.write_interrupts(addr, v),
-            6 if addr & 0x3FF == 7 => self.saves.open = v & 0x80 != 0,
+            6 => {
+                if addr & 0x3FF == 7 {
+                    self.saves.open = v & 0x80 != 0;
+                }
+                if let Some(cd) = &mut self.cd {
+                    cd.write(addr, v);
+                    self.ask_for_cd();
+                }
+            }
             _ => {}
         }
     }
@@ -179,7 +214,13 @@ impl Wires {
 impl Bus for Wires {
     #[inline]
     fn cycle(&mut self) {
-        self.video.now += self.chip.cycle() as i32;
+        let clocks = self.chip.cycle();
+        self.video.now += clocks as i32;
+        if let Some(cd) = &mut self.cd
+            && cd.pass(clocks)
+        {
+            self.ask_for_cd();
+        }
         if self.video.now >= self.video.next {
             self.video.run(self.video.now);
         }
@@ -189,6 +230,9 @@ impl Bus for Wires {
     #[inline]
     fn read(&mut self, addr: u32) -> u8 {
         match addr >> 13 {
+            0x20..=0x87 if self.cd.is_some() => {
+                self.cd.as_mut().map_or(0xFF, |cd| cd.read_ram(addr))
+            }
             0..=0x7F => self.card.read(addr),
             0xF7 => self.saves.read(addr),
             0xF8..=0xFB => self.ram[addr as usize & (self.ram.len() - 1)],
@@ -200,6 +244,11 @@ impl Bus for Wires {
     #[inline]
     fn write(&mut self, addr: u32, v: u8) {
         match addr >> 13 {
+            0x20..=0x87 if self.cd.is_some() => {
+                if let Some(cd) = &mut self.cd {
+                    cd.write_ram(addr, v);
+                }
+            }
             0..=0x7F => self.card.write(addr, v),
             0xF7 => self.saves.write(addr, v),
             0xF8..=0xFB => {
@@ -239,6 +288,10 @@ pub struct PcEngine {
     /// Whether the game wants a SuperGrafx, and what the player chose.
     wants_supergrafx: bool,
     supergrafx: Option<bool>,
+    /// The CD add-on is there, and the System Cards found for it, by their
+    /// place in [`CD_BIOS`], the better first.
+    has_cd: bool,
+    system_cards: Vec<(usize, Card)>,
 }
 
 const STATE: [u8; 4] = *b"PCE ";
@@ -261,9 +314,31 @@ impl PcEngine {
             chosen: None,
             wants_supergrafx: supergrafx || BETTER_ON_SUPERGRAFX.contains(&crc32),
             supergrafx: None,
+            has_cd: false,
+            system_cards: Vec::new(),
         };
         console.reset();
         Ok(console)
+    }
+
+    /// One with the CD add-on, and a disc in it. It starts once it's given a
+    /// System Card ([`System::load_bios`]).
+    pub fn with_disc(disc: Box<dyn Disc>) -> PcEngine {
+        // Nothing in the slot: the processor reads 0xFF.
+        let card = Card::new(&[0xFF; 0x2000]).expect("it isn't empty");
+        let mut console = PcEngine {
+            cpu: Cpu::new(),
+            wires: Wires::new(card, false),
+            wanted: Kind::Two,
+            chosen: None,
+            wants_supergrafx: false,
+            supergrafx: None,
+            has_cd: true,
+            system_cards: Vec::new(),
+        };
+        console.wires.cd = Some(Box::new(Cd::new(Some(disc), true, 0)));
+        console.reset();
+        console
     }
 
     fn is_supergrafx(&self) -> bool {
@@ -272,19 +347,30 @@ impl PcEngine {
 
     /// Switch the console off and on, as one or the other.
     fn power(&mut self, supergrafx: bool) {
-        let mut wires = Wires::new(self.wires.card.clone(), supergrafx);
+        let card = self.system_cards.first().map(|(_, card)| card);
+        let mut wires = Wires::new(card.unwrap_or(&self.wires.card).clone(), supergrafx);
         wires.card.reset();
         wires.saves.data = self.wires.saves.data;
         wires.pads.kind = self.chosen.unwrap_or(self.wanted);
+        if self.has_cd {
+            // Only the newest System Card has memory on it.
+            let super_card = self.system_cards.first().is_none_or(|(i, _)| *i == 0);
+            wires.put_cd(self.take_disc(), super_card);
+        }
         self.wires = wires;
         self.cpu = Cpu::new();
         self.cpu.reset(&mut self.wires);
+    }
+
+    fn take_disc(&mut self) -> Option<Box<dyn Disc>> {
+        self.wires.cd.as_mut().and_then(|cd| cd.take_disc())
     }
 
     fn region(&self, region: &str) -> Option<&[u8]> {
         match region {
             "ram" => Some(&self.wires.ram),
             "saves" => Some(&self.wires.saves.data),
+            "cd" => self.wires.cd.as_ref().map(|cd| &cd.ram[..]),
             _ => None,
         }
     }
@@ -293,6 +379,7 @@ impl PcEngine {
         match region {
             "ram" => Some(&mut self.wires.ram),
             "saves" => Some(&mut self.wires.saves.data),
+            "cd" => self.wires.cd.as_mut().map(|cd| &mut cd.ram[..]),
             _ => None,
         }
     }
@@ -302,16 +389,14 @@ impl System for PcEngine {
     fn info(&self) -> SystemInfo {
         // Six buttons for the games that know them, the first two for the
         // rest: a gamepad on the screen shows as many.
-        match self.wires.pads.kind {
-            Kind::Six => INFO,
-            Kind::Two | Kind::Mouse => SystemInfo {
-                buttons: BUTTONS,
-                ..INFO
-            },
-            Kind::ThreeSelect | Kind::ThreeRun => SystemInfo {
-                buttons: THREE_BUTTONS,
-                ..INFO
-            },
+        let buttons = match self.wires.pads.kind {
+            Kind::Six => INFO.buttons,
+            Kind::Two | Kind::Mouse => BUTTONS,
+            Kind::ThreeSelect | Kind::ThreeRun => THREE_BUTTONS,
+        };
+        SystemInfo {
+            buttons,
+            ..if self.has_cd { CD_INFO } else { INFO }
         }
     }
 
@@ -328,6 +413,13 @@ impl System for PcEngine {
             self.cpu.step(wires);
         }
         wires.psg.run(wires.video.clock());
+        if let Some(cd) = &mut wires.cd {
+            // Both make a sample at the same clocks.
+            let out = wires.psg.out.as_chunks_mut::<2>().0.iter_mut();
+            for (o, v) in out.rev().zip(cd.out.drain(..).rev()) {
+                *o = [o[0] + v[0], o[1] + v[1]].map(|v| v.clamp(-1.0, 1.0));
+            }
+        }
     }
 
     fn light_gun(&self) -> bool {
@@ -365,6 +457,10 @@ impl System for PcEngine {
         // Writing never fails.
         let _ = wires.psg.clone().fields(&mut Io::Save(w));
         let _ = wires.pads.clone().fields(&mut Io::Save(w));
+        if let Some(cd) = &wires.cd {
+            w.bool(cd.ram.len() > 0x1_0000);
+            let _ = cd.save(&mut Io::Save(w));
+        }
     }
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
@@ -390,7 +486,17 @@ impl System for PcEngine {
         wires.card.load_state(r)?;
         wires.video.load_state(r)?;
         wires.psg.fields(&mut Io::Load(r))?;
-        wires.pads.fields(&mut Io::Load(r))
+        wires.pads.fields(&mut Io::Load(r))?;
+        if self.has_cd {
+            let super_card = r.bool()?;
+            let disc = self.take_disc();
+            self.wires.put_cd(disc, super_card);
+            if let Some(cd) = &mut self.wires.cd {
+                cd.fields(&mut Io::Load(r))?;
+            }
+        }
+        self.wires.ask_for_cd();
+        Ok(())
     }
 
     fn reset(&mut self) {
@@ -415,8 +521,34 @@ impl System for PcEngine {
         Ok(())
     }
 
+    fn bios_files(&self) -> &'static [BiosFile] {
+        if self.has_cd { CD_BIOS } else { &[] }
+    }
+
+    fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
+        let files = self.bios_files();
+        let Some(i) = files.iter().position(|f| f.file_name == file_name) else {
+            return Err(format!(
+                "{file_name} is not a firmware file for this system"
+            ));
+        };
+        let card = Card::new(data).ok_or_else(|| format!("{file_name} is empty"))?;
+        let first = self.system_cards.first().map(|(i, _)| *i);
+        self.system_cards.retain(|(n, _)| *n != i);
+        self.system_cards.push((i, card));
+        self.system_cards.sort_by_key(|(i, _)| *i);
+        if first.is_none_or(|first| i <= first) {
+            self.reset();
+        }
+        Ok(())
+    }
+
+    fn missing_firmware(&self) -> Option<&'static str> {
+        (self.has_cd && self.system_cards.is_empty()).then_some("a System Card (syscard3.pce)")
+    }
+
     fn settings(&self) -> &'static [SettingDef] {
-        SETTINGS
+        if self.has_cd { CD_SETTINGS } else { SETTINGS }
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -452,16 +584,21 @@ impl System for PcEngine {
     fn memory_regions(&self) -> Vec<MemoryRegion> {
         // Where most games have the memory, and where the saves are by
         // their place on the bus.
-        [("ram", "Work RAM", 0x2000), ("saves", "Saves", 0x1E_E000)]
-            .into_iter()
-            .map(|(id, name, guest_base)| MemoryRegion {
-                id,
-                name,
-                size: self.region(id).map_or(0, <[u8]>::len),
-                guest_base,
-                writable: true,
-            })
-            .collect()
+        [
+            ("ram", "Work RAM", 0x2000),
+            ("saves", "Saves", 0x1E_E000),
+            ("cd", "CD RAM", 0x0D_0000),
+        ]
+        .into_iter()
+        .filter(|(id, ..)| self.region(id).is_some())
+        .map(|(id, name, guest_base)| MemoryRegion {
+            id,
+            name,
+            size: self.region(id).map_or(0, <[u8]>::len),
+            guest_base,
+            writable: true,
+        })
+        .collect()
     }
 
     fn read_memory(&self, region: &str, offset: usize, buf: &mut [u8]) -> bool {

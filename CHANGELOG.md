@@ -10,8 +10,10 @@ betas before 0.1.0 are on the
 
 - **TurboGrafx-16 and PC Engine:** cards play, with saves, save states and
   rewind, for up to five players, with pads of two, three or six buttons, or
-  the mouse. The SuperGrafx's play too. No BIOS is needed. CD games show in the
-  library, but don't play yet.
+  the mouse. The SuperGrafx's play too. No BIOS is needed.
+- **TurboGrafx-CD and PC Engine CD:** games play from `.chd` and `.cue`, with
+  CD audio and speech, and with the Arcade Card for those that want it. They
+  need a System Card (`syscard3.pce`) in the BIOS folder.
 - **Console names:** Settings › General has a choice of TurboGrafx or PC
   Engine for NEC's consoles, and of Genesis or Mega Drive for Sega's.
 

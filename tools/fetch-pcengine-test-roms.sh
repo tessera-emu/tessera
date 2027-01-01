@@ -46,5 +46,5 @@ echo "$(find "$dest/cards" -name '*.pce' | wc -l | tr -d ' ') cards in $(cd "$de
 
 curl -sfL "$turbo" -o "$tmp/turbo.zip"
 echo "$turbo_sha  $tmp/turbo.zip" | shasum -a 256 -c - >/dev/null
-unzip -qo "$tmp/turbo.zip" -x 'cdrom/*' -d "$dest/turbo"
+unzip -qo "$tmp/turbo.zip" -d "$dest/turbo"
 echo "$(find "$dest/turbo" -name '*.pce' -o -name '*.sgx' | wc -l | tr -d ' ') programs in $(cd "$dest" && pwd)/turbo"

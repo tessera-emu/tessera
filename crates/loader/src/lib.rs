@@ -48,7 +48,7 @@ pub enum SystemKind {
     GameGear,
     /// The TurboGrafx-16 and the SuperGrafx.
     PcEngine,
-    /// The TurboGrafx-CD: its games show in the library, and none plays yet.
+    /// The TurboGrafx-CD, which the same core plays.
     PcEngineCd,
 }
 
@@ -175,7 +175,7 @@ impl SystemKind {
             SystemKind::MasterSystem => tessera_mastersystem::SETTINGS,
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
             SystemKind::PcEngine => tessera_pcengine::SETTINGS,
-            SystemKind::PcEngineCd => &[],
+            SystemKind::PcEngineCd => tessera_pcengine::CD_SETTINGS,
         }
     }
 
@@ -816,7 +816,13 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
     let eboot = eboot_title(name, file.as_mut());
     let mut set = disc::open_set(name, file, beside).map_err(LoadError::Disc)?;
     if disc::pc_engine(set.discs[set.first].as_mut()).map_err(LoadError::Disc)? {
-        return Err(LoadError::NotPlayableYet { system: SystemKind::PcEngineCd.label() });
+        let name = disc::unpacked_name(name);
+        return Ok(Loaded {
+            system: Box::new(tessera_pcengine::PcEngine::with_disc(set.discs.swap_remove(set.first))),
+            kind: SystemKind::PcEngineCd,
+            title: file_title(name),
+            file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
+        });
     }
     if let Some(cd) = disc::sega_cd(set.discs[set.first].as_mut()).map_err(LoadError::Disc)? {
         let region = match cd.region {
@@ -1442,7 +1448,11 @@ mod tests {
         let sheet = || Box::new(Cursor::new(b"FILE \"Game.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 MODE1/2352\n    INDEX 01 00:00:10\n".to_vec()));
         let id = identify_file("Game.cue", sheet(), &mut beside).unwrap();
         assert_eq!((id.kind, id.system.id), (SystemKind::PcEngineCd, "pcenginecd"));
-        assert!(matches!(load_disc("Game.cue", sheet(), &mut beside), Err(LoadError::NotPlayableYet { system: "TurboGrafx-CD" })));
+        let mut loaded = load_disc("Game.cue", sheet(), &mut beside).unwrap();
+        assert_eq!((loaded.kind, loaded.system.info().id, loaded.title.as_str()), (SystemKind::PcEngineCd, "pcenginecd", "Game"));
+        assert!(loaded.system.missing_firmware().is_some());
+        loaded.system.load_bios("syscard3.pce", &[0xEA; 0x4_0000]).unwrap();
+        assert!(loaded.system.missing_firmware().is_none());
     }
 
     #[test]
