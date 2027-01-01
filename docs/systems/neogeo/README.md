@@ -24,6 +24,10 @@ Universe BIOS from `neogeo.zip`.
 A game's save is the arcade board's 64 KB of memory, then the memory card's
 2 KB, and for *Jockey Grand Prix* the cartridge's 8 KB. Coins go in with Select, which is Select on the home console.
 
+The BIOS tests its memory for some five seconds at the start, twice when a game
+has no save yet. The real board shows that as a green screen of letters. Here it's black
+(`under_test` in `video.rs`), and takes as long.
+
 ## Testing
 
 `cargo test --release -p tessera-neogeo --test diag` runs the diagnostics

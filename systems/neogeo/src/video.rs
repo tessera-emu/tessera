@@ -126,6 +126,16 @@ pub fn arrange(tiles: &mut [u8]) {
     }
 }
 
+/// Whether the BIOS is testing the memory for colors, as it does when the power
+/// comes on: it holds one of the test's two patterns or its own addresses. The
+/// real machine shows that, in green, until all its memory is tested. Either
+/// end is enough, as the test may be at the other.
+fn under_test(colors: &[u16; 0x1000]) -> bool {
+    [1..16, 0xFF1..0x1000]
+        .into_iter()
+        .any(|mut end| end.all(|at| [0x5555, 0xAAAA, at as u16 * 2].contains(&colors[at])))
+}
+
 /// Which 4,096 tiles a line of text has, in a game with a list of them: each
 /// is two entries, and one that changes it takes a line more.
 fn bank_of_line(memory: &[u16; 0x8800], row: usize) -> u16 {
@@ -314,6 +324,10 @@ impl Video {
         let start = usize::from(self.line - SHOWN.start) * WIDTH as usize * 4;
         let line = &mut self.picture.pixels[start..start + WIDTH as usize * 4];
         let dots = line.as_chunks_mut::<4>().0;
+        if under_test(self.colors[bank & 0x1000..].first_chunk().unwrap()) {
+            dots.fill([0, 0, 0, 255]);
+            return;
+        }
         // Where there's none, this is the last color, which is behind them.
         for (dot, color) in dots.iter_mut().zip(&self.lines[usize::from(self.line & 1)]) {
             *dot = colors[usize::from(color.wrapping_sub(1) & 0xFFF)];
@@ -501,6 +515,18 @@ mod tests {
         shadow: false,
         second_palette: false,
     };
+
+    #[test]
+    fn the_test_of_the_colors_is_told_from_a_picture() {
+        let own: [u16; 0x1000] = std::array::from_fn(|at| at as u16 * 2);
+        assert!(under_test(&own) && under_test(&[0x5555; 0x1000]));
+        // Halfway through, and then a picture that has some such colors.
+        let mut colors = own;
+        colors[9] = 0x7FFF;
+        assert!(under_test(&colors));
+        colors[0xFF9] = 0x7FFF;
+        assert!(!under_test(&colors) && !under_test(&[0; 0x1000]));
+    }
 
     #[test]
     fn its_memory_is_reached_a_word_at_a_time_in_two_halves() {
