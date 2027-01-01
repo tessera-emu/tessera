@@ -33,8 +33,9 @@ use tessera_loader::{SystemKind, load};
 /// 3.1 beside a Genesis at 2.1 (both processors spinning, debug build, a
 /// Windows desktop, 2026-12-29). The 32X measured 8.2 (all three processors
 /// spinning and both pictures drawn, debug build, an M-series Mac,
-/// 2026-12-30).
-const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::SegaCd, 7.0), (SystemKind::Sega32x, 17.0), (SystemKind::Sg1000, 1.8), (SystemKind::MasterSystem, 4.2), (SystemKind::GameGear, 3.0)];
+/// 2026-12-30). The TurboGrafx measured 1.4 (both layers on while the
+/// processor spins, debug build, an M-series Mac, 2026-12-31).
+const LIMITS: &[(SystemKind, f64)] = &[(SystemKind::GameBoy, 3.2), (SystemKind::PlayStation, 32.0), (SystemKind::Nes, 2.7), (SystemKind::Gba, 12.0), (SystemKind::Snes, 11.0), (SystemKind::Megadrive, 5.0), (SystemKind::SegaCd, 7.0), (SystemKind::Sega32x, 17.0), (SystemKind::Sg1000, 1.8), (SystemKind::MasterSystem, 4.2), (SystemKind::GameGear, 3.0), (SystemKind::PcEngine, 2.9)];
 
 /// The fixed piece of work: what an interpreter does, reading a table by
 /// values that depend on the last one and branching on them.
@@ -220,7 +221,21 @@ fn game(kind: SystemKind) -> Box<dyn System> {
             rom[..18].copy_from_slice(&[0x78, 0xA9, 0x0F, 0x8D, 0x00, 0x21, 0xA9, 0x01, 0x8D, 0x05, 0x21, 0xA9, 0x1F, 0x8D, 0x2C, 0x21, 0x80, 0xFE]);
             load("speed.sfc", rom).unwrap().system
         }
-        SystemKind::PcEngine | SystemKind::PcEngineCd => unreachable!("not played yet"),
+        SystemKind::PcEngine => {
+            // The background and the sprites on, and a loop.
+            let mut rom = vec![0u8; 0x2000];
+            #[rustfmt::skip]
+            let code = [
+                0x78, 0xD4,             // SEI, CSH
+                0xA9, 0xFF, 0x53, 0x01, // the registers at 0
+                0x03, 0x05, 0x13, 0xC0, // ST0 #5, ST1 #C0
+                0x80, 0xFE,             // BRA to itself
+            ];
+            rom[..code.len()].copy_from_slice(&code);
+            rom[0x1FFF] = 0xE0;
+            load("speed.pce", rom).unwrap().system
+        }
+        SystemKind::PcEngineCd => unreachable!("not played yet"),
     }
 }
 
@@ -238,8 +253,8 @@ fn shortest(tries: u32, mut run: impl FnMut()) -> Duration {
 
 #[test]
 fn no_system_got_much_slower() {
-    // The TurboGrafx's games don't play yet.
-    for kind in SystemKind::ALL.into_iter().filter(|k| !matches!(k, SystemKind::PcEngine | SystemKind::PcEngineCd)) {
+    // The TurboGrafx-CD's games don't play yet.
+    for kind in SystemKind::ALL.into_iter().filter(|k| *k != SystemKind::PcEngineCd) {
         let (_, limit) = LIMITS.iter().find(|(k, _)| *k == kind).expect("every system has a limit here");
         let mut system = game(kind);
         let input = InputState::default();

@@ -381,6 +381,26 @@ fn is_7z(data: &[u8]) -> bool {
     data.starts_with(b"7z\xBC\xAF\x27\x1C")
 }
 
+/// How poor a copy its name says a file is, as the collections that put a
+/// game's copies in one archive mark them: `[b1]` is a bad one, `[o1]` too
+/// long, `[h1]` and others changed, and `[!]` one known to be good. `Sounds`
+/// has the game's sounds alone, with nothing to play. So far
+/// only for the TurboGrafx: saves go by the copy's name, and another system's
+/// players would lose sight of theirs.
+fn how_poor(name: &str) -> u8 {
+    if SystemKind::from_file_name(name) != Some(SystemKind::PcEngine) {
+        return 0;
+    }
+    let marks = || name.split('[').skip(1);
+    match () {
+        _ if name.contains(" Sounds.") => 4,
+        _ if marks().any(|m| m.starts_with(['b', 'o'])) => 3,
+        _ if marks().any(|m| !m.starts_with('!')) => 2,
+        _ if marks().next().is_none() => 1,
+        _ => 0,
+    }
+}
+
 /// The game in a 7z archive: as [`unpack`] picks from a zip, the first
 /// supported file in name order.
 fn unpack_7z(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
@@ -389,6 +409,7 @@ fn unpack_7z(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
     let mut entries: Vec<(String, u64)> =
         archive.archive().files.iter().filter(|f| f.has_stream() && !f.is_directory()).map(|f| (f.name().to_string(), f.size())).collect();
     entries.sort();
+    entries.sort_by_key(|(n, _)| how_poor(n));
     let named = entries.iter().find(|(n, _)| SystemKind::from_file_name(n).is_some());
     let Some((inner, size)) = named.or_else(|| entries.iter().find(|(n, size)| is_nameless(n) && *size <= MAX_NAMELESS_BYTES)).cloned() else {
         return Err(LoadError::NoGameInArchive { entries: entries.into_iter().map(|e| e.0).collect() });
@@ -427,7 +448,7 @@ pub fn unpack(name: &str, data: Vec<u8>) -> Result<GameFile, LoadError> {
             entries.push((i, f.name().map_err(LoadError::Archive)?.into_owned()));
         }
     }
-    entries.sort_by(|a, b| a.1.cmp(&b.1));
+    entries.sort_by(|a, b| how_poor(&a.1).cmp(&how_poor(&b.1)).then_with(|| a.1.cmp(&b.1)));
 
     let named = entries.iter().find(|(_, n)| SystemKind::from_file_name(n).is_some());
     let Some((index, inner)) = named.or_else(|| entries.iter().find(|(_, n)| is_nameless(n))).cloned() else {
@@ -1017,6 +1038,19 @@ mod tests {
         assert_eq!(l.file.name, "folder/Game (U).sgb");
         assert_eq!(l.file.archive.as_deref(), Some("Game.zip"));
         assert_eq!(l.file.data, rom);
+    }
+
+    #[test]
+    fn a_good_copy_is_picked_from_an_archive() {
+        let pick = |names: &[&str]| {
+            let files: Vec<(&str, &[u8])> = names.iter().map(|n| (*n, &b"x"[..])).collect();
+            unpack("x.zip", make_zip(&files)).unwrap().name
+        };
+        assert_eq!(pick(&["A (J) [a1].pce", "A (J) [b1].pce", "A (J).pce"]), "A (J).pce");
+        assert_eq!(pick(&["A (J) [b1].pce", "A (J) [T+Eng].pce", "A (J) [o1].pce"]), "A (J) [T+Eng].pce");
+        assert_eq!(pick(&["A (J).pce", "A (U) [!].pce"]), "A (U) [!].pce");
+        assert_eq!(pick(&["A (J) Sounds.pce", "A (J).pce"]), "A (J).pce");
+        assert_eq!(pick(&["A (J) [b1].gb", "A (J).gb"]), "A (J) [b1].gb");
     }
 
     #[test]

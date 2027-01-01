@@ -10,6 +10,7 @@ mod console;
 mod dots;
 mod pads;
 mod psg;
+pub mod retroarch;
 mod state;
 mod vdc;
 mod video;

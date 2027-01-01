@@ -57,10 +57,13 @@ const PAGES = {
 	'docs/systems/mastersystem/compatibility.md': 'master-system/games',
 	'docs/systems/mastersystem/README.md': 'master-system/details',
 	'docs/guide/sg-1000.md': 'sg-1000',
+	'docs/guide/turbografx.md': 'turbografx',
+	'docs/systems/pcengine/compatibility.md': 'turbografx/games',
+	'docs/systems/pcengine/README.md': 'turbografx/details',
 	'CHANGELOG.md': 'changelog',
 };
 /** Pages whose own title says too little away from its folder. */
-const TITLES = { 'game-boy/details': 'Game Boy: options and details', 'playstation/details': 'PlayStation: options and details', 'nes/details': 'NES: options and details', 'game-boy-advance/details': 'Game Boy Advance: options and details', 'super-nintendo/details': 'Super Nintendo: options and details', 'genesis/details': 'Genesis: options and details', 'master-system/details': 'Master System: options and details' };
+const TITLES = { 'game-boy/details': 'Game Boy: options and details', 'playstation/details': 'PlayStation: options and details', 'nes/details': 'NES: options and details', 'game-boy-advance/details': 'Game Boy Advance: options and details', 'super-nintendo/details': 'Super Nintendo: options and details', 'genesis/details': 'Genesis: options and details', 'master-system/details': 'Master System: options and details', 'turbografx/details': 'TurboGrafx-16: options and details' };
 
 for (const name of readdirSync(out)) if (name !== 'index.mdx') rmSync(join(out, name), { recursive: true });
 

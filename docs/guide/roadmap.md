@@ -16,7 +16,7 @@ play well.
 | 7 | [Master System, Game Gear](master-system.md) and [SG-1000](sg-1000.md) | ✅ Playable |
 | 8 | [Sega CD / Mega-CD](sega-cd.md) and the [32X](32x.md) | ✅ Playable, and new; the Sega CD needs its BIOS, and the 32X a faster device |
 | 9 | [Famicom Disk System](nes.md#famicom-disk-system) | ✅ Playable, with the NES; needs its BIOS |
-| 10 | TurboGrafx-16 / PC Engine, its CD add-on, and SuperGrafx |  |
+| 10 | [TurboGrafx-16 / PC Engine](turbografx.md), its CD add-on, and SuperGrafx | Cards are ✅ playable, and new; CD and SuperGrafx games come next |
 | 11 | Neo Geo and Neo Geo CD |  |
 | 12 | Arcade: Capcom's CPS-1, CPS-2 and CPS-3 |  |
 | 13 | Nintendo 64 and 64DD |  |

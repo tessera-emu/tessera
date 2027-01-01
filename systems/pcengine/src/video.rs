@@ -112,6 +112,13 @@ impl Video {
             pixel_clocks: 4,
         };
         video.find_next();
+        // The program starts at any moment of the frame. Maniac Pro
+        // Wrestling stays black as it first makes its save, unless it's one
+        // of about a third of them, and this is in the middle of those.
+        while video.line < 60 {
+            video.now = LINE;
+            video.run(LINE);
+        }
         video
     }
 

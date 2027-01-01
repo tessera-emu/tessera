@@ -28,6 +28,7 @@ checks the parts of it a script can, and CI runs it.
 | [Master System and Game Gear](guide/master-system.md) | The same for both: their controllers, FM sound and 3-D games |
 | [Sega CD and Mega-CD](guide/sega-cd.md) | The same for the Sega CD: its BIOS files, saves and discs |
 | [32X](guide/32x.md) | The same for the 32X: its settings and boot ROMs |
+| [TurboGrafx-16 and PC Engine](guide/turbografx.md) | The same for its cards: controllers, players and saves |
 | [Saves](guide/saves.md) | What Tessera keeps, and moving saves to and from RetroArch |
 | [Moving to another device](guide/moving.md) | Taking saves, controls and settings along, or sharing them between devices |
 | [Files and folders](guide/files.md) | Where Tessera keeps its files, and finds games and firmware |
@@ -65,6 +66,8 @@ checks the parts of it a script can, and CI runs it.
 | [Sega CD plan](systems/segacd/plan.md) | How the Sega CD core is being built on the Genesis one: what proves it, the decisions, and the steps |
 | [32X plan](systems/sega32x/plan.md) | How the 32X is to be built on the Genesis core: what proves it, the decisions, and the steps |
 | [TurboGrafx-16 and PC Engine](systems/pcengine/README.md) | Where the core stands, how its games are told apart, and the library it's built against |
+| [TurboGrafx-16 compatibility](systems/pcengine/compatibility.md) | A library of cards run through it, and what that found |
+| [TurboGrafx-16 saves](systems/pcengine/saves.md) | Its save file, and RetroArch's cores |
 | [TurboGrafx-16 plan](systems/pcengine/plan.md) | How the TurboGrafx-16, PC Engine, SuperGrafx and their CD add-on are to be built: what proves it, the decisions, and the steps |
 | [Genesis plan](systems/megadrive/plan.md) | How the Genesis core will be built, and the Master System, Game Gear and SG-1000 after it: what proves it, the decisions, and the steps |
 | [NES](systems/nes/README.md) | The NES core: what plays, its options and how it is built |

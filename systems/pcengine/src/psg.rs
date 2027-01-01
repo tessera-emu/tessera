@@ -27,7 +27,7 @@ const GAINS: [i32; 32] = [
 ];
 /// How many channels at their loudest fill the sound. No game has all six
 /// so loud, and with room for them it would be quieter than other systems.
-const LOUD: f32 = 3.5;
+const LOUD: f32 = 5.0;
 
 #[derive(Debug, Clone, Default)]
 struct Channel {

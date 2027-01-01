@@ -1,7 +1,7 @@
 # TurboGrafx-16 and PC Engine plan
 
-Draft, 2026-12-31. Steps 0 to 3 are done: cards play, with their sound,
-controllers and saves.
+Draft, 2026-12-31. Steps 0 to 3 are done, and step 4 but for the Retroid:
+cards play, with their sound, controllers and saves.
 
 **Goal:** NEC's PC Engine (1987) and its American TurboGrafx-16, the
 SuperGrafx, and the CD add-on with all its cards: accurate first, every
@@ -143,12 +143,14 @@ by hand.
 
 ### 4. Cards in the app
 
-- [ ] The options, controls, saves to and from RetroArch's cores, the
+- [x] The options, controls, saves to and from RetroArch's cores, the
   guide's page and the rest of [the checklist](../adding-a-system.md)
-- [ ] Every card in the library run, and the problems looked into
-- [ ] An archive with several copies of a game starts a good one: now it's the
+- [x] Every card in the library run, and [the problems looked
+  into](compatibility.md)
+- [x] An archive with several copies of a game starts a good one. It was the
   first by name, and `[b1]`, a bad copy, sorts before the plain name
-- [ ] Speed on the Retroid, and the check in `speed.rs`
+- [x] The speed check in `speed.rs`
+- [ ] Speed on the Retroid
 
 **Done when:** every card starts, or has its reason on a list.
 

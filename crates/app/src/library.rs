@@ -1214,7 +1214,9 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 /// The first line of [`Paths::library_ids`]. Change it when what's kept
 /// changes (a new field, a fix in identifying): every file is then read
 /// again.
-const IDS_VERSION: &str = "tessera library ids 7";
+const IDS_VERSION: &str = "tessera library ids 8";
+/// The same, but for the TurboGrafx's archives of several copies.
+const IDS_VERSION_7: &str = "tessera library ids 7";
 /// 0.5.0's, the same but for the discs it had no system for.
 const IDS_VERSION_0_5: &str = "tessera library ids 6";
 /// 0.4.0's. Its lines are the same, and so is what's found in the games of
@@ -1285,6 +1287,7 @@ fn load_ids(path: &Path) -> HashMap<String, Known> {
     let mut lines = text.lines();
     let keep: fn(&Known) -> bool = match lines.next() {
         Some(IDS_VERSION) => |_| true,
+        Some(IDS_VERSION_7) => |k| k.game.as_ref().is_none_or(|(system, _)| system.id != "pcengine"),
         Some(IDS_VERSION_0_5) => still_right_0_5,
         Some(IDS_VERSION_0_4) => still_right,
         // Another version: read everything again.
