@@ -199,7 +199,7 @@ app says it's starting meanwhile.
 **Done** 2027-01-01: it plays into a match on the CDZ, the top loader, the front
 loader and the Universe BIOS, all unpatched, and the music is the same as the
 disc's tracks. `replay` agrees with itself, rewind too. It runs at 2,300 frames a
-second on a Mac; the Retroid hasn't been measured.
+second on a Mac; on the Retroid it was played by hand, and not measured.
 
 ### 7. Every disc
 
