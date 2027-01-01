@@ -3181,7 +3181,7 @@ fn show_systems(st: &mut State, ui: &ComponentInstance) {
 
 /// The built-in system icons (crates/app/systems), by ES-DE folder: the
 /// console's and the controller's.
-const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 17] = [
+const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 19] = [
     (
         "gb",
         include_bytes!("../systems/consoles/gb.svg"),
@@ -3269,6 +3269,16 @@ const SYSTEM_ICONS: [(&str, &[u8], &[u8]); 17] = [
         "pcenginecd",
         include_bytes!("../systems/consoles/pcenginecd.svg"),
         include_bytes!("../systems/controllers/pcengine.svg"),
+    ),
+    (
+        "neogeo",
+        include_bytes!("../systems/consoles/neogeo.svg"),
+        include_bytes!("../systems/controllers/neogeo.svg"),
+    ),
+    (
+        "neogeocd",
+        include_bytes!("../systems/consoles/neogeocd.svg"),
+        include_bytes!("../systems/controllers/neogeocd.svg"),
     ),
 ];
 
