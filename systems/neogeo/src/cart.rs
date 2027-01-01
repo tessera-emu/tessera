@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use crate::bios::swap;
 use crate::video::arrange;
+use crate::ym2610::Samples;
 use crate::{NEO_HEADER, is_neo};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +38,7 @@ pub struct Cart {
     program: Range<usize>,
     text: Range<usize>,
     sound: Range<usize>,
+    samples: [Range<usize>; 2],
     sprites: Range<usize>,
     /// Where the program's window is.
     pub bank: u32,
@@ -55,7 +57,7 @@ impl Cart {
             start..at
         };
         let (program, text, sound) = (area(4), area(8), area(12));
-        let _samples = (area(16), area(20));
+        let samples = [area(16), area(20)];
         let sprites = area(24);
         if at > image.len() {
             return Err(LoadError::CutShort);
@@ -71,6 +73,7 @@ impl Cart {
             program,
             text,
             sound,
+            samples,
             sprites,
             bank: 0,
         };
@@ -106,6 +109,12 @@ impl Cart {
 
     pub fn text(&self) -> &[u8] {
         &self.image[self.text.clone()]
+    }
+
+    /// The two sets, which are one in some.
+    pub fn samples(&self) -> Samples<'_> {
+        let [first, second] = self.samples.clone().map(|s| &self.image[s]);
+        Samples(first, if second.is_empty() { first } else { second })
     }
 
     pub fn sprites(&self) -> &[u8] {

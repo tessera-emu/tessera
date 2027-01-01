@@ -44,6 +44,19 @@ pub struct Pressed {
     pub coins: u8,
 }
 
+/// What kind of board it is, and how it's set.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub struct Setup {
+    /// The home console, which has no coins, clock or memory of its own.
+    pub home: bool,
+    /// The operator's eight switches: 1 for on.
+    pub switches: u8,
+}
+
+// Two of the switches.
+pub const OPERATORS_MENU: u8 = 1;
+pub const FREE_PLAY: u8 = 1 << 6;
+
 /// Everything but the Z80, which runs against this.
 pub struct Wires {
     pub clock: u64,
@@ -61,6 +74,7 @@ pub struct Wires {
     pub ym: Ym2610,
     latch: u8,
     pub pressed: Pressed,
+    pub setup: Setup,
     /// When the watchdog was last seen to.
     seen_to: u64,
     /// The last word on the 68000's lines, which an address nothing answers
@@ -103,9 +117,15 @@ impl Wires {
         self.latch & line != 0
     }
 
+    /// Whether the cartridge's text and sound program are used rather than the
+    /// board's, which the home console hasn't any of.
+    fn cart_chips(&self) -> bool {
+        self.setup.home || self.on(CART_CHIPS)
+    }
+
     fn run_video(&mut self) {
         let wiring = Wiring {
-            tiles: if self.latch & CART_CHIPS != 0 {
+            tiles: if self.cart_chips() {
                 self.cart.text()
             } else {
                 &self.bios.text
@@ -134,7 +154,7 @@ impl Wires {
             4..=7 => self.video.colors[self.color(addr)],
             8..=0xB => 0xFF00 | u16::from(self.card[addr as usize >> 1 & 0x7FF]),
             0xC => word(&self.bios.main, addr as usize & (BIOS - 2)),
-            0xD => word(&self.backup[..], at),
+            0xD if !self.setup.home => word(&self.backup[..], at),
             _ => self.open,
         }
     }
@@ -147,16 +167,21 @@ impl Wires {
             coins,
         } = self.pressed;
         match addr >> 17 & 7 {
-            // The operator's switches, all off; his button; and that the
-            // board has one slot or two.
-            0 => both(!pads[0], if addr & 0x80 == 0 { 0xFF } else { 0xBF }),
+            // The operator's switches, their button, and that the board has
+            // one slot or two.
+            0 if self.setup.home => both(!pads[0], 0xFF),
+            0 if addr & 0x80 == 0 => both(!pads[0], !self.setup.switches),
+            0 => both(!pads[0], 0xBF),
+            1 if self.setup.home => both(self.answer, 0),
             1 => {
                 self.rtc.run_to(self.clock);
                 both(self.answer, !coins & 0x1F | self.rtc.read() << 6)
             }
             2 => both(!pads[1], 0xFF),
-            // An arcade board, with a memory card in that can be written.
-            4 => both(0x80 | !starts & 0xF, 0xFF),
+            // With a memory card in that can be written. The arcade has no
+            // Select.
+            4 if self.setup.home => both(!starts & 0xF, 0xFF),
+            4 => both(0x80 | !starts & 5 | 0xA, 0xFF),
             6 => self.video.read(addr),
             _ => self.open,
         }
@@ -178,7 +203,9 @@ impl Wires {
             {
                 self.card[addr as usize >> 1 & 0x7FF] = value as u8;
             }
-            0xD if self.on(BACKUP_UNLOCK) => put(&mut self.backup[..], at, value, half),
+            0xD if self.on(BACKUP_UNLOCK) && !self.setup.home => {
+                put(&mut self.backup[..], at, value, half)
+            }
             _ => {}
         }
     }
@@ -210,7 +237,7 @@ impl Wires {
     }
 
     fn sound_program(&self, at: u32) -> u8 {
-        let program = if self.on(CART_CHIPS) {
+        let program = if self.cart_chips() {
             self.cart.sound()
         } else {
             &self.bios.sound
@@ -314,7 +341,7 @@ impl z80::Bus for Wires {
                 self.told
             }
             1 => {
-                self.ym.run_to(self.z80_clock);
+                self.ym.run_to(self.z80_clock, self.cart.samples());
                 self.ym.read(port, self.z80_clock)
             }
             // Reading moves a window to where the upper half of the port
@@ -335,7 +362,7 @@ impl z80::Bus for Wires {
         match port >> 2 & 3 {
             0 => self.told = 0,
             1 => {
-                self.ym.run_to(self.z80_clock);
+                self.ym.run_to(self.z80_clock, self.cart.samples());
                 self.ym.write(port, value, self.z80_clock);
             }
             2 => {
@@ -359,7 +386,7 @@ impl z80::Bus for Wires {
 }
 
 impl Board {
-    pub fn new(cart: Cart, bios: Bios, now: u64) -> Board {
+    pub fn new(cart: Cart, bios: Bios, setup: Setup, now: u64) -> Board {
         Board {
             wires: Wires {
                 clock: 0,
@@ -375,6 +402,7 @@ impl Board {
                 ym: Ym2610::new(),
                 latch: 0,
                 pressed: Pressed::default(),
+                setup,
                 seen_to: 0,
                 open: 0,
                 told: 0,
@@ -420,7 +448,7 @@ impl Board {
     pub fn run_z80(&mut self) {
         let w = &mut self.wires;
         while w.z80_clock < w.clock {
-            w.ym.run_to(w.z80_clock);
+            w.ym.run_to(w.z80_clock, w.cart.samples());
             if std::mem::take(&mut w.nmi_due) {
                 self.z80.nmi(w);
             } else if w.ym.interrupt() {

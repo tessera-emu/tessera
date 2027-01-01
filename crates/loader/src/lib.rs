@@ -187,7 +187,8 @@ impl SystemKind {
             SystemKind::GameGear => tessera_mastersystem::GAME_GEAR_SETTINGS,
             SystemKind::PcEngine => tessera_pcengine::SETTINGS,
             SystemKind::PcEngineCd => tessera_pcengine::CD_SETTINGS,
-            SystemKind::NeoGeo | SystemKind::NeoGeoCd => &[],
+            SystemKind::NeoGeo => tessera_neogeo::SETTINGS,
+            SystemKind::NeoGeoCd => &[],
         }
     }
 
@@ -750,13 +751,18 @@ fn neo_geo(name: &str, data: Vec<u8>, game: &neogeo::Cartridge, beside: &mut Bes
         return Err(LoadError::NotPlayableYet { system: "Protected Neo Geo" });
     }
     let invalid = |e: zip::result::ZipError| LoadError::InvalidRom(Box::new(e));
+    // Many archives have the BIOS in with the game's chips.
+    let mut bios = tessera_neogeo::Chips::default();
+    bios.add_zip(&data).map_err(|e| LoadError::InvalidRom(e.into()))?;
     let mut archives = vec![zip::ZipArchive::new(Box::new(Cursor::new(data)) as Box<dyn ReadSeek>).map_err(invalid)?];
     if !game.parent.is_empty() && let Ok(other) = beside(&format!("{}.zip", game.parent)) {
         archives.extend(zip::ZipArchive::new(other).ok());
     }
     let image = neogeo::put_together(game, &mut archives).map_err(invalid)?;
+    let mut console = tessera_neogeo::NeoGeo::new(image).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+    console.take_bios(bios);
     Ok(Loaded {
-        system: Box::new(tessera_neogeo::NeoGeo::new(image).map_err(|e| LoadError::InvalidRom(Box::new(e)))?),
+        system: Box::new(console),
         kind: SystemKind::NeoGeo,
         title: game.title.to_string(),
         // As with a disc: too much to keep twice.

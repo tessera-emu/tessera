@@ -1,8 +1,7 @@
 # Neo Geo and Neo Geo CD plan
 
 Begun 2026-12-31, on the [decisions](#decisions) as recommended; any can
-still change. Games that aren't scrambled run, with their pictures and no
-sound yet.
+still change. Games that aren't scrambled can be played.
 
 **Goal:** SNK's Neo Geo, in the arcade (MVS, 1990) and at home (AES), and the
 Neo Geo CD and CDZ: accurate first, every game of the library starts, and
@@ -68,7 +67,7 @@ rests on the games than for the last few systems.
 | 9 | The sound chip? | Ported from ymfm (BSD-3), a sample at a time. Nuked-OPNB, which would go deeper, is unfinished |
 | 10 | Copies and hacks? | The games SNK and its partners released first. Bootlegs with boards of their own come later, if anyone asks |
 | 11 | How fast is the CD drive? | As the real one, which was slow: games stopped for half a minute. So a setting to load faster, off at first |
-| 12 | Saves? | The arcade's memory and the memory card, a file of each for every game, so scores and settings aren't shared between them |
+| 12 | Saves? | The arcade's memory and the memory card together in one file for each game, so scores and settings aren't shared between them |
 
 ## Features
 
@@ -135,12 +134,25 @@ middle of a line shows from that line's start.
 
 ### 3. The sound and the buttons
 
-- [ ] The sound chip, compared with ymfm
-- [ ] Coins, the operator's switches, two players, the memory card
-- [ ] Save states, saves, cheats and settings
+- [x] The sound chip, compared with ymfm
+- [x] Coins, the operator's switches, two players, the memory card
+- [x] Save states, saves, cheats and settings
 
 **Done when:** `replay` agrees with itself and a game plays through a level
 by hand.
+
+**Done** 2026-12-31, but for a level played by hand. `replay` agrees with
+itself, rewind too. The sound chip gives the same as ymfm for 24 scripts of
+register writes, every sample and every read
+(`tools/compare-neogeo-sound.sh`). All 100 games that aren't scrambled have
+sound in their first 40 seconds, and none is so loud that it's cut off.
+
+Of the switches, the two that matter for one machine are settings: free play
+and the operator's menu. So are the region and the home console, which ran
+with the Universe BIOS: there was no `aes.zip` to try. A save state brings the
+BIOS it was made with back. Cheats are addresses and values, as with every
+system, since the Neo Geo had no code format of its own. NAM-1975 saves to the
+memory card, and finds it again.
 
 ### 4. The scrambled games
 

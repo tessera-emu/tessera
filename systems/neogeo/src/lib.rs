@@ -1,7 +1,7 @@
 //! SNK's Neo Geo, in the arcade and at home, with the Neo Geo CD.
 //!
-//! The arcade board runs so far, without its sound. The rest
-//! follows `docs/systems/neogeo/plan.md`.
+//! The arcade board and the home console run so far. The rest follows
+//! `docs/systems/neogeo/plan.md`.
 
 #![allow(clippy::precedence)]
 
@@ -9,15 +9,18 @@ mod bios;
 mod board;
 mod cart;
 mod console;
+mod fm;
 mod rtc;
+mod samples;
+mod squares;
 mod video;
-mod ym2610;
+pub mod ym2610;
 
-pub use bios::Bios;
+pub use bios::{Bios, Chips};
 pub use cart::LoadError;
 pub use console::NeoGeo;
 
-use tessera_core::{BiosFile, Button, SystemInfo};
+use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};
 
 /// The arcade board's crystal.
 pub const CLOCK: f64 = 24_000_000.0;
@@ -61,13 +64,58 @@ pub const CD_INFO: SystemInfo = SystemInfo {
     ..INFO
 };
 
-pub const BIOS: &[BiosFile] = &[BiosFile {
-    file_name: "neogeo.zip",
-    alt_names: &[],
-    description: "Arcade BIOS, as MAME has it, with the Universe BIOS if you have it",
-    size: 0,
-    required: true,
-}];
+pub const SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "console",
+        label: "Console",
+        description: "The arcade board takes coins. At home, games have options and a number of credits instead. The home console needs aes.zip or the Universe BIOS. The game starts again when it changes.",
+        kind: SettingKind::Choice(&[("arcade", "Arcade"), ("home", "Home")]),
+        default: "arcade",
+    },
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "Sets the language and, in some games, what is shown. Each is a BIOS in neogeo.zip, and if yours isn't there, another is used. The Universe BIOS has a menu for all of them. The game starts again when it changes.",
+        kind: SettingKind::Choice(&[
+            ("europe", "Europe"),
+            ("america", "America"),
+            ("japan", "Japan"),
+            ("universe", "Universe BIOS"),
+        ]),
+        default: "europe",
+    },
+    SettingDef {
+        key: "free-play",
+        label: "Free play",
+        description: "In the arcade, Start is enough, with no coin.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+    SettingDef {
+        key: "operator",
+        label: "Operator's menu",
+        description: "In the arcade, starts with the menu for whoever owns the machine: the game's difficulty, its lives and what a coin buys. Turn it off again to play.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+];
+
+pub const BIOS: &[BiosFile] = &[
+    BiosFile {
+        file_name: "neogeo.zip",
+        alt_names: &[],
+        description: "Arcade BIOS, as MAME has it, with the Universe BIOS if you have it",
+        size: 0,
+        required: true,
+    },
+    BiosFile {
+        file_name: "aes.zip",
+        alt_names: &[],
+        description: "Home console BIOS, as MAME has it, for the Console setting's Home",
+        size: 0,
+        required: false,
+    },
+];
 
 pub const CD_BIOS: &[BiosFile] = &[
     BiosFile {

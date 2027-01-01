@@ -12,6 +12,8 @@ pub enum StateError {
     UnsupportedVersion { section: [u8; 4], version: u16 },
     /// The system can't load states yet.
     NotYet,
+    /// It was saved with another BIOS, which the player hasn't got now.
+    OtherBios,
 }
 
 impl fmt::Display for StateError {
@@ -30,6 +32,7 @@ impl fmt::Display for StateError {
                 String::from_utf8_lossy(section)
             ),
             Self::NotYet => write!(f, "this system can't load save states yet"),
+            Self::OtherBios => write!(f, "it was saved with a BIOS you don't have now"),
         }
     }
 }

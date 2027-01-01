@@ -141,7 +141,7 @@ impl Recording {
             StateError::BadMagic { .. } => "it isn't a Tessera recording".into(),
             StateError::UnsupportedVersion { version, .. } => format!("it's from a newer Tessera (version {version})"),
             StateError::UnexpectedEof => "the file is cut short".into(),
-            StateError::NotYet => e.to_string(),
+            StateError::NotYet | StateError::OtherBios => e.to_string(),
         })
     }
 

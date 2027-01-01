@@ -3,22 +3,25 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tessera_core::{
-    BiosFile, Button, Framebuffer, InputState, MemoryRegion, StateError, StateReader, StateWriter,
-    System, SystemInfo,
+    BiosFile, Button, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader,
+    StateWriter, System, SystemInfo,
 };
 use tessera_cpu::m68k;
 
-use crate::bios::Bios;
-use crate::board::{Board, Pressed};
+use crate::bios::{Bios, Chips, Region};
+use crate::board::{Board, FREE_PLAY, OPERATORS_MENU, Pressed, Setup};
 use crate::cart::{Cart, LoadError};
 use crate::video::{HEIGHT, WIDTH};
-use crate::{BIOS, INFO};
+use crate::{BIOS, INFO, SETTINGS};
 
 pub struct NeoGeo {
     cpu: m68k::Cpu,
     /// Nothing until there's a BIOS: the cartridge waits beside it.
     board: Option<Board>,
     cart: Option<Cart>,
+    chips: Chips,
+    region: Region,
+    setup: Setup,
     blank: Framebuffer,
     resets: u32,
 }
@@ -30,19 +33,45 @@ impl NeoGeo {
             cpu: m68k::Cpu::default(),
             board: None,
             cart: Some(Cart::new(image)?),
+            chips: Chips::default(),
+            region: Region::Europe,
+            setup: Setup::default(),
             blank: Framebuffer::new(WIDTH, HEIGHT),
             resets: 0,
         })
     }
 
-    /// Put a BIOS in, and switch the power on.
+    /// Take the chips of a BIOS that were in the game's own archive: if it's
+    /// whole, it serves until there's a `neogeo.zip`.
+    pub fn take_bios(&mut self, chips: Chips) {
+        self.chips = chips;
+        let _ = self.choose_bios();
+    }
+
+    /// Put in the BIOS for the region, of those there are.
+    fn choose_bios(&mut self) -> Result<(), String> {
+        let bios = self.chips.bios(self.region, self.setup.home)?;
+        self.set_bios(bios);
+        Ok(())
+    }
+
+    /// Put a BIOS in, and switch the power on. What a battery keeps, and the
+    /// memory card, stay.
     pub fn set_bios(&mut self, bios: Bios) {
-        let cart = match self.board.take() {
-            Some(board) => board.wires.cart,
-            None => self.cart.take().expect("the cartridge waits for the board"),
+        let (cart, kept) = match self.board.take() {
+            Some(Board { wires, .. }) => (wires.cart, Some((wires.backup, wires.card))),
+            None => (
+                self.cart.take().expect("the cartridge waits for the board"),
+                None,
+            ),
         };
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        self.board = Some(Board::new(cart, bios, now.map_or(0, |d| d.as_secs())));
+        let now = now.map_or(0, |d| d.as_secs());
+        let board = self.board.insert(Board::new(cart, bios, self.setup, now));
+        if let Some(kept) = kept {
+            (board.wires.backup, board.wires.card) = kept;
+        }
+        self.cpu = m68k::Cpu::default();
         self.press_reset();
     }
 
@@ -69,7 +98,7 @@ fn pressed(inputs: &[Option<InputState>]) -> Pressed {
             .into_iter()
             .enumerate()
             .fold(0, |pad, (bit, button)| pad | on(button, bit));
-        all.starts |= on(Start, player * 2);
+        all.starts |= on(Start, player * 2) | on(Select, player * 2 + 1);
         all.coins |= on(Select, player);
     }
     all
@@ -118,6 +147,8 @@ impl System for NeoGeo {
     fn save_state(&self, w: &mut StateWriter) {
         let Some(board) = &self.board else { return };
         w.section(*b"NGEO", 1);
+        w.u8(board.wires.bios.which);
+        w.bool(board.wires.setup.home);
         self.cpu.save_state(w);
         board.z80.save_state(w);
         board.wires.save_state(w);
@@ -128,21 +159,81 @@ impl System for NeoGeo {
             return Err(StateError::NotYet);
         };
         r.section(*b"NGEO")?;
+        // A game is in the middle of the BIOS's program much of the time, so
+        // the state brings its own back.
+        let (which, home) = (r.u8()?, r.bool()?);
+        if (which, home) != (board.wires.bios.which, board.wires.setup.home) {
+            let bios = self.chips.numbered(which, home);
+            board.wires.bios = bios.map_err(|_| StateError::OtherBios)?;
+            board.wires.setup.home = home;
+        }
         self.cpu = m68k::Cpu::load_state(r)?;
         board.z80 = tessera_cpu::z80::Cpu::load_state(r)?;
         board.wires.load_state(r)
     }
 
     fn reset(&mut self) {
-        if let Some(board) = &self.board {
-            let kept = (board.wires.backup.clone(), board.wires.card.clone());
-            let bios = board.wires.bios.clone();
-            self.cpu = m68k::Cpu::default();
-            self.set_bios(bios);
-            if let Some(board) = &mut self.board {
-                (board.wires.backup, board.wires.card) = kept;
+        if self.choose_bios().is_err()
+            && let Some(board) = &self.board
+        {
+            // One that came by itself.
+            self.set_bios(board.wires.bios.clone());
+        }
+    }
+
+    /// The arcade's memory, then the memory card's.
+    fn battery_save(&self) -> Option<Vec<u8>> {
+        let wires = &self.board.as_ref()?.wires;
+        Some([&wires.backup[..], &wires.card[..]].concat())
+    }
+
+    fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
+        let wires = &mut self.board.as_mut().ok_or("there's no BIOS yet")?.wires;
+        let parts = data.split_at_checked(wires.backup.len());
+        let (backup, card) = parts
+            .filter(|(_, card)| card.len() == wires.card.len())
+            .ok_or("it isn't the size of a Neo Geo's memory and card")?;
+        wires.backup.copy_from_slice(backup);
+        wires.card.copy_from_slice(card);
+        Ok(())
+    }
+
+    fn settings(&self) -> &'static [SettingDef] {
+        SETTINGS
+    }
+
+    fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let setting = SETTINGS.iter().find(|s| s.key == key);
+        setting
+            .ok_or_else(|| format!("unknown setting {key:?}"))?
+            .validate(value)?;
+        let before = (self.region, self.setup);
+        let switch =
+            |switches: u8, bit: u8| switches & !bit | if value == "true" { bit } else { 0 };
+        match key {
+            "console" => self.setup.home = value == "home",
+            "region" => {
+                self.region = match value {
+                    "america" => Region::America,
+                    "japan" => Region::Japan,
+                    "universe" => Region::Universe,
+                    _ => Region::Europe,
+                }
+            }
+            "free-play" => self.setup.switches = switch(self.setup.switches, FREE_PLAY),
+            _ => self.setup.switches = switch(self.setup.switches, OPERATORS_MENU),
+        }
+        if let Some(board) = &mut self.board {
+            board.wires.setup.switches = self.setup.switches;
+            let other = (self.region, self.setup.home) != (before.0, before.1.home);
+            if (other || key == "operator")
+                && let Err(e) = self.choose_bios()
+            {
+                (self.region, self.setup) = before;
+                return Err(e);
             }
         }
+        Ok(())
     }
 
     fn diagnostics(&self) -> Vec<String> {
@@ -163,6 +254,7 @@ impl System for NeoGeo {
         vec![
             region("ram", "Work RAM", 0x1_0000, 0x10_0000),
             region("backup", "Backup RAM", 0x1_0000, 0xD0_0000),
+            region("card", "Memory card", 0x800, 0x80_0000),
             region("sound", "Sound RAM", 0x800, 0xF800),
             // Words, high byte first.
             MemoryRegion {
@@ -179,6 +271,7 @@ impl System for NeoGeo {
         let memory = match region {
             "ram" => &wires.ram[..],
             "backup" => &wires.backup[..],
+            "card" => &wires.card[..],
             "sound" => &wires.sound_ram[..],
             "vram" => {
                 let words = &wires.video.memory;
@@ -208,6 +301,7 @@ impl System for NeoGeo {
         let memory = match region {
             "ram" => &mut wires.ram[..],
             "backup" => &mut wires.backup[..],
+            "card" => &mut wires.card[..],
             "sound" => &mut wires.sound_ram[..],
             _ => return false,
         };
@@ -222,25 +316,34 @@ impl System for NeoGeo {
     }
 
     fn load_bios(&mut self, file_name: &str, data: &[u8]) -> Result<(), String> {
-        if file_name != BIOS[0].file_name {
+        if !BIOS.iter().any(|b| b.file_name == file_name) {
             return Err(format!(
                 "{file_name} is not a firmware file for this system"
             ));
         }
-        self.set_bios(Bios::from_zip(data)?);
-        Ok(())
+        self.chips.add_zip(data)?;
+        // Either may hold only what the other kind of console needs.
+        match self.choose_bios() {
+            Err(e) if !self.setup.home && file_name == BIOS[0].file_name => Err(e),
+            _ => Ok(()),
+        }
     }
 
     fn missing_firmware(&self) -> Option<&'static str> {
-        self.board
-            .is_none()
-            .then_some("the arcade BIOS (neogeo.zip)")
+        self.board.is_none().then_some(if self.setup.home {
+            "the home console's BIOS (aes.zip), or the Universe BIOS in neogeo.zip"
+        } else {
+            "the arcade BIOS (neogeo.zip)"
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use m68k::Bus;
+
     use super::*;
+    use crate::bios::tests::archive;
     use crate::cart::tests::neo;
 
     /// A BIOS of a program from $C00100, and a sound program.
@@ -256,6 +359,7 @@ mod tests {
         let mut sound = sound.to_vec();
         sound.resize(0x2_0000, 0);
         Bios {
+            which: 0xFF,
             main,
             text: vec![0; 0x2_0000],
             shrink: Vec::new(),
@@ -299,6 +403,42 @@ mod tests {
         let mut again = StateWriter::new();
         console.save_state(&mut again);
         assert!(later.into_bytes() == again.into_bytes());
+    }
+
+    #[test]
+    fn what_is_kept_stays_when_the_bios_changes() {
+        let all = ["sfix.sfix", "000-lo.lo", "sm1.sm1", "sp-s2.sp1"];
+        let mut console = NeoGeo::new(neo(&[0; 0x200], &[0; 0x100])).unwrap();
+        console.load_bios("neogeo.zip", &archive(&all)).unwrap();
+        let mut save = vec![1; 0x1_0000];
+        save.extend([2; 0x800]);
+        console.load_battery_save(&save).unwrap();
+        assert!(console.load_battery_save(&save[1..]).is_err());
+        let mut w = StateWriter::new();
+        console.save_state(&mut w);
+        let arcade = w.into_bytes();
+
+        // It can't be a home console without a BIOS for one, and goes on.
+        assert!(console.apply_setting("console", "home").is_err());
+        assert!(console.missing_firmware().is_none());
+        console
+            .load_bios("aes.zip", &archive(&["neo-epo.bin"]))
+            .unwrap();
+        console.apply_setting("console", "home").unwrap();
+        assert!(console.battery_save().as_ref() == Some(&save));
+        let on_bus = |console: &mut NeoGeo| {
+            let board = console.board.as_mut().unwrap();
+            board.wires.pressed.starts = 0b11;
+            (
+                board.read_word(0x38_0000, 5) >> 8,
+                board.read_word(0xC0_0000, 5),
+            )
+        };
+        assert_eq!(on_bus(&mut console), (0x0C, 0x656E), "both pressed; `en`");
+        // A state from the arcade brings that back.
+        console.load_state(&mut StateReader::new(&arcade)).unwrap();
+        assert_eq!(on_bus(&mut console), (0x8E, 0x7073), "no Select; `ps`");
+        assert!(console.apply_setting("region", "mars").is_err());
     }
 
     #[test]

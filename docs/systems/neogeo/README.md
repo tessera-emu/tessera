@@ -1,7 +1,7 @@
 # Neo Geo and Neo Geo CD
 
-Not playable yet. Cartridge games that aren't scrambled run, without sound. The scrambled ones and the discs say
-they can't be played yet. [The plan](plan.md) has what comes next.
+Cartridge games that aren't scrambled can be played. The scrambled ones and
+the discs say they can't be yet. [The plan](plan.md) has what comes next.
 
 The crate is `systems/neogeo`:
 
@@ -9,13 +9,19 @@ The crate is `systems/neogeo`:
 |---|---|
 | `board.rs` | What the two processors are wired to, and how they keep together |
 | `video.rs` | The picture chip: its memory, the beam, its interrupts, the sprites and the text |
-| `ym2610.rs` | The sound chip: its timers and registers so far |
+| `ym2610.rs` | The sound chip: its registers, its timers and the mix |
+| `fm.rs`, `squares.rs`, `samples.rs` | Its four FM voices, its three square waves and its seven channels of samples, ported from [ymfm](https://github.com/aaronsgiles/ymfm) |
 | `rtc.rs` | The arcade board's clock |
 | `cart.rs`, `bios.rs` | The cartridge's chips and the board's own |
 | `console.rs` | The whole, as the app runs it |
 
-It needs `neogeo.zip` in the BIOS folder, and takes the first arcade BIOS in
-it that it knows, Europe's before the others.
+It needs `neogeo.zip` in the BIOS folder, or a game's archive with the BIOS's
+chips in it too. The Region setting picks the BIOS, and Europe's serves where
+there's none for a region. As a home console it takes `aes.zip`, or the
+Universe BIOS from `neogeo.zip`.
+
+A game's save is the arcade board's 64 KB of memory, then the memory card's
+2 KB. Coins go in with Select, which is Select on the home console.
 
 ## Testing
 
@@ -24,6 +30,10 @@ BIOS, which has to find no fault. It needs the files that
 `tools/fetch-neogeo-test-roms.sh` downloads and your own `neogeo.zip`, in
 `test-roms/neogeo` or wherever `TESSERA_NEOGEO_BIOS` says. Without them it
 passes and says so.
+
+`tools/compare-neogeo-sound.sh` sets the sound chip beside ymfm, built from its
+C++, which it downloads: 24 scripts of register writes, and every sample and
+every read has to be the same.
 
 ## How a game is known
 
