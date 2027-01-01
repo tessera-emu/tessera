@@ -1,0 +1,13 @@
+[package]
+name = "tessera-neogeo"
+description = "SNK Neo Geo and Neo Geo CD"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tessera-core.workspace = true
+tessera-cpu.workspace = true
+# The BIOS comes as MAME has it, in an archive.
+zip.workspace = true

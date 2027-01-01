@@ -39,18 +39,18 @@ impl AudioOutput for Listen {
 
 fn open(path: &Path, home: &Path) -> Result<Session, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let open = |p: &Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
+        Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
+    };
+    let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let mut beside = |n: &str| open(&dir.join(n));
     let loaded = if tessera_loader::disc::is_disc(&name) {
         // A disc a sector at a time, a cue sheet's files beside it; without
         // a BIOS in the empty home, the bundled OpenBIOS.
-        let open = |p: &Path| -> std::io::Result<Box<dyn tessera_loader::ReadSeek>> {
-            Ok(Box::new(std::io::BufReader::new(std::fs::File::open(p)?)))
-        };
-        let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
-        let mut beside = |n: &str| open(&dir.join(n));
         tessera_loader::load_disc(&name, open(path).map_err(|e| e.to_string())?, &mut beside)
     } else {
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
-        tessera_loader::load(&name, data)
+        tessera_loader::load_beside(&name, data, &mut beside)
     }
     .map_err(|e| e.to_string())?;
     let mut config = Config::default();

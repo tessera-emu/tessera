@@ -14,6 +14,11 @@ betas before 0.1.0 are on the
 - **TurboGrafx-CD and PC Engine CD:** games play from `.chd` and `.cue`, with
   CD audio and speech, and with the Arcade Card for those that want it. They
   need a System Card (`syscard3.pce`) in the BIOS folder.
+- **Neo Geo:** cartridge games play, from `.zip` archives as MAME has them or
+  `.neo`, in the arcade or on the home console, with saves, save states and
+  rewind. There's a panel for the mahjong games, and four can play *Kizuna
+  Encounter*. They need a BIOS (`neogeo.zip`). The core is new: expect a game
+  now and then that goes wrong.
 - **Console names:** Settings › General has a choice of TurboGrafx or PC
   Engine for NEC's consoles, and of Genesis or Mega Drive for Sega's.
 

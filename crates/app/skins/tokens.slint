@@ -131,14 +131,16 @@ export global Theme {
             : name == "Genesis" ? "GEN" : name == "Mega Drive" ? "MD" : name == "Sega CD" ? "SCD" : name == "Mega-CD" ? "MCD" : name == "32X" ? "32X" : name == "SG-1000" ? "SG"
             : name == "Master System" ? "SMS" : name == "Game Gear" ? "GG" : name == "TurboGrafx-16" ? "TG16"
             : name == "SuperGrafx" ? "SGX" : name == "TurboGrafx-CD" ? "TGCD"
-            : name == "PC Engine" ? "PCE" : name == "PC Engine CD" ? "PCECD" : name
+            : name == "PC Engine" ? "PCE" : name == "PC Engine CD" ? "PCECD"
+            : name == "Neo Geo" ? "NEO" : name == "Neo Geo CD" ? "NGCD" : name
     }
     public pure function system-maker(name: string) -> string {
         name == "Game Boy" || name == "Game Boy Color" || name == "Game Boy Advance" || name == "NES"
             || name == "Famicom Disk System" || name == "Super Nintendo" || name == "Satellaview" ? "Nintendo"
             : name == "PlayStation" ? "Sony" : name == "Genesis" || name == "Mega Drive" || name == "Sega CD" || name == "Mega-CD" || name == "32X" || name == "SG-1000"
                 || name == "Master System" || name == "Game Gear" ? "Sega"
-            : name == "TurboGrafx-16" || name == "SuperGrafx" || name == "TurboGrafx-CD" || name == "PC Engine" || name == "PC Engine CD" ? "NEC" : ""
+            : name == "TurboGrafx-16" || name == "SuperGrafx" || name == "TurboGrafx-CD" || name == "PC Engine" || name == "PC Engine CD" ? "NEC"
+            : name == "Neo Geo" || name == "Neo Geo CD" ? "SNK" : ""
     }
 
     // One icon per system, in the order of SYSTEMS in library.rs: Tessera
@@ -169,6 +171,8 @@ export global Theme {
             : system == "TGCD" || system == "TurboGrafx-CD" ? system-icons[16]
             : system == "PCE" || system == "PC Engine" ? system-icons[14]
             : system == "PCECD" || system == "PC Engine CD" ? system-icons[16]
+            : system == "NEO" || system == "Neo Geo" ? system-icons[17]
+            : system == "NGCD" || system == "Neo Geo CD" ? system-icons[18]
             : @image-url("")
     }
 
@@ -184,6 +188,6 @@ export global Theme {
         code == "GB" ? 100 : code == "GBC" ? 330 : code == "GBA" ? 250 : code == "NES" ? 0 : code == "FDS" ? 45
             : code == "SNES" ? 275 : code == "BS-X" ? 300 : code == "N64" ? 140 : code == "SMS" ? 210
             : code == "GEN" || code == "MD" ? 225 : code == "SCD" || code == "MCD" ? 200 : code == "32X" ? 15 : code == "SG" ? 170 : code == "GG" ? 75 : code == "SAT" ? 190 : code == "DC" ? 25
-            : code == "TG16" || code == "PCE" ? 30 : code == "SGX" ? 315 : code == "TGCD" || code == "PCECD" ? 60 : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
+            : code == "TG16" || code == "PCE" ? 30 : code == "SGX" ? 315 : code == "TGCD" || code == "PCECD" ? 60 : code == "NEO" ? 350 : code == "NGCD" ? 150 : code == "PS1" ? 235 : code == "PS2" ? 260 : 250
     }
 }

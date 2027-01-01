@@ -160,6 +160,12 @@ case "${1:-}" in
         "$here/licenses/mgba.txt"
       section "OpenBIOS (MIT License), from PCSX-Redux: the PlayStation's BIOS when the player has none" \
         "$here/licenses/openbios.txt"
+      section "ymfm (BSD-3-Clause): the Neo Geo's sound chip is a port of its" \
+        "$here/licenses/ymfm.txt"
+      section "MAME (these parts BSD-3-Clause): the Neo Geo's picture follows its, and its cartridges' protection is a port of its" \
+        "$here/licenses/mame.txt"
+      section "Geolith (BSD-3-Clause): the Neo Geo's picture and clock follow its, and how a .neo file's board is known" \
+        "$here/licenses/geolith.txt"
       glslang="$(source_of glslang-sys)"
       section "glslang (BSD-3-Clause and others, as listed), built into librashader" \
         "$glslang/native/glslang/LICENSE.txt"

@@ -206,9 +206,28 @@ pub static TURBOGRAFX_CD: GameSystem = GameSystem {
     folders: &["pcenginecd", "tgcd", "tg16cd", "pcecd", "turbografxcd", "necpcenginecd", "necturbografxcd", "necpcenginecdturbografxcd", "pcenginecdturbografxcd", "turbografxcdpcenginecd"],
 };
 
+/// SNK's, whose arcade board and home console played the same cartridges.
+pub static NEO_GEO: GameSystem = GameSystem {
+    id: "neogeo",
+    name: "Neo Geo",
+    code: "NEO",
+    maker: "SNK",
+    kind: SystemKind::NeoGeo,
+    folders: &["neogeo", "neogeomvs", "neogeoaes", "snkneogeo", "snkneogeomvs", "snkneogeoaes"],
+};
+
+pub static NEO_GEO_CD: GameSystem = GameSystem {
+    id: "neogeocd",
+    name: "Neo Geo CD",
+    code: "NGCD",
+    maker: "SNK",
+    kind: SystemKind::NeoGeoCd,
+    folders: &["neogeocd", "neogeocdjp", "neocd", "snkneogeocd", "neogeocdz"],
+};
+
 /// Every system, in the order skins have their icons
 /// (`Theme.system-icons`).
-pub static SYSTEMS: [&GameSystem; 17] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR, &TURBOGRAFX_16, &SUPERGRAFX, &TURBOGRAFX_CD];
+pub static SYSTEMS: [&GameSystem; 19] = [&GAME_BOY, &GAME_BOY_COLOR, &PLAYSTATION, &NES, &FAMICOM_DISK_SYSTEM, &GAME_BOY_ADVANCE, &SUPER_NINTENDO, &SATELLAVIEW, &MEGA_DRIVE, &SEGA_CD, &SEGA_32X, &SG_1000, &MASTER_SYSTEM, &GAME_GEAR, &TURBOGRAFX_16, &SUPERGRAFX, &TURBOGRAFX_CD, &NEO_GEO, &NEO_GEO_CD];
 
 /// Whether NEC's and Sega's consoles go by their other names.
 static PC_ENGINE_NAMES: AtomicBool = AtomicBool::new(false);
