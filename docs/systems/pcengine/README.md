@@ -2,7 +2,7 @@
 
 NEC's PC Engine (1987), the TurboGrafx-16 in North America, with the
 SuperGrafx and the CD add-on. Cards play, the SuperGrafx's too, and so do CD
-games, whose library hasn't been run through yet.
+games: [what was tried](compatibility.md).
 
 | | |
 |---|---|
@@ -42,6 +42,8 @@ For players: [its page in the guide](../../guide/turbografx.md). Also here: the
   fader, speech, the memory of a Super System Card, and the Arcade Card. Of the
   62 tests on Turbo Tests' disc, 60 pass
   (`crates/loader/tests/pcengine_cd.rs`).
+- The Memory Base 128, the box that some CD games save to, always plugged in
+  for them.
 - Save states, rewind, saves, and cheats as patches of memory.
 
 ## Known gaps
@@ -50,7 +52,7 @@ For players: [its page in the guide](../../guide/turbografx.md). Also here: the
   images don't keep, so the drive can't tell of them. Those are the two tests
   that fail.
 - **The Games Express card,** and choosing an older System Card.
-- **The TurboLink cable and the Memory Base 128** aren't there.
+- **The TurboLink cable** isn't there.
 - **The sound** hasn't been set beside a console's.
 
 ## Options
@@ -78,6 +80,7 @@ In Settings › Systems › TurboGrafx-16, for every game or for one.
   the bus, the commands and CD audio; `pickup.rs` where the pickup is over the
   turning disc, which decides how long a seek takes; `adpcm.rs` the speech;
   `arcade.rs` the Arcade Card. The System Card is a card like any other.
+- `base.rs`: the Memory Base 128, between the console and its controllers.
 - `pads.rs`: what's in the port. `card.rs`: the boards. `state.rs`: the fields
   of a save state, named once for saving and loading.
 - The console always says it's American and has a CD unit: every game takes the
@@ -92,6 +95,7 @@ In Settings › Systems › TurboGrafx-16, for every game or for one.
   controllers, the drive and the speech, and the list of games for the
   three-button pad. The seeks go back to Dave Shadoff's
   [measurements](https://github.com/pce-devel/PCECD_seek) (MIT).
+- Vincent Cruz's [notes on the Memory Base 128](https://github.com/BlockoS/mb128).
 - SingleStepTests (MIT), for the processor.
 
 ## How games are told apart

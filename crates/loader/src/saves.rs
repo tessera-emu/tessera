@@ -72,7 +72,7 @@ impl Core {
             Core::Megadrive(_) => Ok((megadrive::export(sav), Vec::new())),
             Core::SegaCd(_) => Ok((megadrive::export_cd(sav), vec!["the memory cartridge's saves stay here".to_string()])),
             Core::MasterSystem(_) => Ok((mastersystem::export(sav), Vec::new())),
-            Core::PcEngine(_) => Ok((pcengine::export(sav), Vec::new())),
+            Core::PcEngine(_) => Ok(pcengine::export(sav)),
         }
     }
 

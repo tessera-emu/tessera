@@ -1,7 +1,7 @@
 # TurboGrafx-16 and PC Engine plan
 
-Draft, 2026-12-31. Steps 0 to 7 are done: cards play, the
-SuperGrafx's too, and CD games. Left is running every disc.
+Draft, 2026-12-31. Done, but for the Games Express card, which
+no disc here needs.
 
 **Goal:** NEC's PC Engine (1987) and its American TurboGrafx-16, the
 SuperGrafx, and the CD add-on with all its cards: accurate first, every
@@ -188,11 +188,14 @@ together, and an Arcade Card game plays.
 
 ### 8. Every disc
 
-- [ ] Every CD game in the library run, and the problems looked into
-- [ ] The Game Express card, the older System Cards, and the Memory Base 128
+- [x] Every CD game in the library run, all 374 of them, and
+  [the problems looked into](compatibility.md)
+- [x] The older System Cards, used if the newer isn't there, and the Memory
+  Base 128. Five games don't start without that box
+- [ ] The Games Express card: no disc that needs it was at hand
 - [x] Speed on the Retroid Pocket 5: eight discs run at 462 to 513 frames a
   second
-- [ ] The guide's page
+- [x] The guide's page
 
 **Done when:** every disc starts, or has its reason on a list.
 

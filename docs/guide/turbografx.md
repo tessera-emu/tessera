@@ -56,7 +56,11 @@ Press Run when its screen asks for it. Nothing else has to be set:
 - **Loading** takes as long as it did. Many games time their speech and
   pictures by the drive. Fast-forward helps with the rest.
 
-These are new: eleven discs have been tried, and all start and play.
+- **The Memory Base 128** is plugged in, the box that some games save to. A
+  game that uses it may ask to format it the first time: choose 初期化, then YES.
+
+All [374 discs tried](../systems/pcengine/compatibility.md#cd-games) start.
+Discs by Games Express, which needed a card of their own, aren't supported.
 
 ## SuperGrafx
 

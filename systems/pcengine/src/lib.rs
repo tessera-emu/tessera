@@ -5,6 +5,7 @@
 //! the picture chips, the color chip, the sound and the cards are here. The CD
 //! follows `docs/systems/pcengine/plan.md`.
 
+mod base;
 mod card;
 mod cd;
 mod console;

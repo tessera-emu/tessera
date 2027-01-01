@@ -7,6 +7,7 @@ use tessera_core::{
 };
 use tessera_cpu::huc6280::{Bus, Cpu, IRQ1, IRQ2, OnChip};
 
+use crate::base::{self, MemoryBase};
 use crate::card::Card;
 use crate::cd::{self, Cd};
 use crate::pads::{self, Kind, Pads};
@@ -79,6 +80,8 @@ struct Wires {
     pads: Pads,
     saves: Saves,
     cd: Option<Box<Cd>>,
+    /// Plugged in where there's a CD: only its games know it.
+    base: Option<MemoryBase>,
 }
 
 impl Wires {
@@ -93,6 +96,7 @@ impl Wires {
             pads: Pads::new(Kind::Two),
             saves: Saves::new(),
             cd: None,
+            base: None,
         }
     }
 
@@ -112,6 +116,7 @@ impl Wires {
         let now = u64::from(self.video.clock());
         self.cd = Some(Box::new(Cd::new(disc, super_card, now)));
         self.psg.beside = cd::CONSOLE;
+        self.base.get_or_insert_with(MemoryBase::new);
     }
 
     fn ask_for_cd(&mut self) {
@@ -151,7 +156,8 @@ impl Wires {
             4 => {
                 // As an American console, which every game takes, with the
                 // CD unit: a card looks for that before it saves.
-                self.chip.last = 0x30 | self.pads.read();
+                let base = self.base.as_ref().and_then(|b| b.read());
+                self.chip.last = 0x30 | base.unwrap_or(self.pads.read());
                 self.chip.last
             }
             5 => self.chip.read_interrupts(addr),
@@ -195,6 +201,9 @@ impl Wires {
             4 => {
                 self.chip.last = v;
                 self.pads.write(v, self.video.clock());
+                if let Some(base) = &mut self.base {
+                    base.write(v);
+                }
             }
             5 => self.chip.write_interrupts(addr, v),
             6 => {
@@ -356,6 +365,9 @@ impl PcEngine {
             // Only the newest System Card has memory on it.
             let super_card = self.system_cards.first().is_none_or(|(i, _)| *i == 0);
             wires.put_cd(self.take_disc(), super_card);
+            if let (Some(now), Some(was)) = (&mut wires.base, &mut self.wires.base) {
+                now.ram = std::mem::take(&mut was.ram);
+            }
         }
         self.wires = wires;
         self.cpu = Cpu::new();
@@ -460,6 +472,9 @@ impl System for PcEngine {
         if let Some(cd) = &wires.cd {
             w.bool(cd.ram.len() > 0x1_0000);
             let _ = cd.save(&mut Io::Save(w));
+            if let Some(base) = &wires.base {
+                let _ = base.clone().fields(&mut Io::Save(w));
+            }
         }
     }
 
@@ -494,6 +509,9 @@ impl System for PcEngine {
             if let Some(cd) = &mut self.wires.cd {
                 cd.fields(&mut Io::Load(r))?;
             }
+            if let Some(base) = &mut self.wires.base {
+                base.fields(&mut Io::Load(r))?;
+            }
         }
         self.wires.ask_for_cd();
         Ok(())
@@ -504,11 +522,18 @@ impl System for PcEngine {
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
-        Some(self.wires.saves.data.to_vec())
+        // The Memory Base 128's after the console's own, once it has any.
+        let base = self.wires.base.as_ref().map_or(&[][..], |b| &b.ram);
+        Some([&self.wires.saves.data[..], base].concat())
     }
 
     fn load_battery_save(&mut self, data: &[u8]) -> Result<(), String> {
         let saves = &mut self.wires.saves.data;
+        if let Some(base) = &mut self.wires.base
+            && data.len() == saves.len() + base::SIZE
+        {
+            base.ram = data[saves.len()..].to_vec();
+        }
         // Some emulators' files are longer, and blank past the memory's end.
         let Some(data) = data.get(..saves.len()) else {
             return Err(format!(
