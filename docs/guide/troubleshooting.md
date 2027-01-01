@@ -11,10 +11,12 @@ What to try when something doesn't work, and how to report it.
 
 ## A game isn't in the library
 
-- **Zipped PlayStation games** aren't read. Unpack them, or use `.chd`.
+- **Zipped disc games** (PlayStation, Sega CD, TurboGrafx-CD, Neo Geo CD) don't
+  show. Unpack them, or use `.chd`.
+- **Neo Geo games in a `.7z`** don't show. Use `.zip`.
 - **A `.bin` or `.iso` with no `.cue`** shows only from a folder named `psx`.
-- **Folders too deep:** game folders are searched two levels down, and two
-  more inside one named for a system (`gb`, `gbc`, `psx`).
+- **Folders too deep:** Tessera looks two folders deep, and two more inside a
+  folder named after a system (`gb`, `gbc`, `psx`).
 
 ## A PlayStation game doesn't start or stops
 
@@ -24,7 +26,7 @@ What to try when something doesn't work, and how to report it.
 - Turn off **Recompiler** in Settings › Systems › PlayStation for that game.
   If that helps, please report it.
 
-## A 32X game goes wrong
+## A 32X game has problems
 
 Turn off **Recompiler** in Settings › Systems › 32X for that game. If that
 helps, please report it.
@@ -36,14 +38,15 @@ A `.bin`, `.img` or `.iso` alone doesn't say where its music is. Keep the
 
 ## A game is slow
 
-Press F3 twice for the detailed counter. Below 100% speed, lower the
-PlayStation's Resolution, or choose no shader in Settings › Video.
+Press F3 twice to see the speed. If it's below 100%, turn off the shader in
+Settings › Video, or lower the PlayStation's Resolution. Check too that your
+device [is fast enough](requirements.md) for that system.
 
 ## The picture has gaps or bent textures
 
 Turn off **Precise geometry (PGXP)** for that game.
 
-## The sticks do nothing
+## The sticks do nothing in a PlayStation game
 
 [Press Analog](playstation.md#analog-sticks).
 

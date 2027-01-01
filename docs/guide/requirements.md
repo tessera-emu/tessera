@@ -1,93 +1,148 @@
 # What Tessera needs
 
-The oldest operating systems Tessera runs on, and the processor, memory
-and graphics each system it plays asks for. The short of it: anything that
-runs Tessera plays Game Boy and NES games, and the Game Boy Advance, the Super
-Nintendo and the PlayStation want a processor with at least one fast core.
+The operating systems Tessera runs on, and the hardware each game system needs.
+
+- **Game Boy, NES, Master System, Game Gear and SG-1000** games run on any
+  device that can run Tessera.
+- **The other systems** need a faster processor. Find yours in the
+  [Android](#android-phones-and-handhelds) or [computer](#computers) table.
+- **Some systems also need a BIOS file**: [which ones](#bios-files).
 
 ## Operating system
 
+Tessera is 64-bit only.
+
 | | Oldest version | Processor | Graphics |
 |---|---|---|---|
-| **Windows** | Windows 10 | 64-bit Intel or AMD, or ARM64 | A driver with Vulkan |
-| **macOS** | macOS 11 (Big Sur) | Apple silicon or Intel | Metal, which every Mac that runs macOS 11 has |
-| **Linux** | One with glibc 2.35: Debian 12, Ubuntu 22.04, Mint 21, current Fedora, openSUSE Tumbleweed and Arch | x86_64 or aarch64 | A driver with Vulkan |
-| **Android** | Android 10 | 64-bit ARM | Vulkan 1.1 |
+| **Windows** | Windows 10 | Intel, AMD or ARM | A driver with Vulkan |
+| **macOS** | macOS 11 (Big Sur) | Apple silicon or Intel | Any Mac that runs macOS 11 |
+| **Linux** | Debian 12, Ubuntu 22.04, Mint 21, or a current Fedora, openSUSE Tumbleweed or Arch | Intel, AMD or ARM | A driver with Vulkan |
+| **Android** | Android 10 | ARM | Vulkan 1.1 |
 
-There is no 32-bit build for any of them. RHEL 9 and its relatives have an
-older glibc, so Tessera doesn't run there. [Installing](install.md) has the
-file for each.
+Other Linux systems need glibc 2.35 or later. RHEL 9 and systems based on it
+have an older one, so Tessera doesn't run there. [Installing](install.md) says
+which file to download.
 
-## For each system
+## Android phones and handhelds
 
-"Enough" plays every game tried at full speed, at the console's own
-resolution and with no shader. "Recommended" leaves room for rewind,
-fast forward, shaders and a higher resolution where the system has one.
+- **Minimum:** games should run at full speed, at the console's own resolution
+  and with no shader.
+- **Recommended:** also leaves room for rewind, fast-forward and shaders.
 
-| System | Enough | Recommended |
-|---|---|---|
-| **Game Boy, Game Boy Color** | Any processor Tessera runs on, 2 GB of memory, any graphics Tessera runs on | The same |
-| **NES, Famicom, Disk System** | Any processor Tessera runs on, 2 GB of memory, any graphics Tessera runs on | The same |
-| **Game Boy Advance** | A processor with a fast core: Cortex-A75 at 2 GHz or better on ARM, any Core i3 or Ryzen 3 on a PC. 2 GB of memory | Cortex-A77 or better (Snapdragon 855 or 865 and later), any Core i5 or Ryzen 5 of the last ten years, any Apple silicon. 4 GB of memory |
-| **Super Nintendo** | The Game Boy Advance's | The Game Boy Advance's |
-| **32X** | The Game Boy Advance's recommended processor, and 3 GB of memory | Any Core i5 or Ryzen 5 of the last ten years, any Apple silicon. A handheld faster than a Snapdragon 865 |
-| **PlayStation** | The Game Boy Advance's, and 3 GB of memory | The Game Boy Advance's recommended processor, and 4 GB of memory on Android or 8 GB on a computer. For 3D at 4 times the resolution or more: Adreno 650 or better on Android; on a computer any graphics card, or the graphics built into a processor of the last six years or so |
+Memory is the device's total.
 
-A phone or tablet whose cores are all small ones (Cortex-A53 or A55, as
-in most budget devices) plays the Game Boy and the NES, but not every Game
-Boy Advance or PlayStation game at full speed, and no Super Nintendo game:
-see the slow cores below.
+| System | Minimum processor | Recommended processor | Memory |
+|---|---|---|---|
+| **Game Boy, Game Boy Color** | Any | Any | 2 GB |
+| **NES, Famicom, Disk System** | Any | Any | 2 GB |
+| **SG-1000** | Any | Any | 2 GB |
+| **Master System, Game Gear** | Any | Any | 2 GB |
+| **Genesis, Mega Drive** | Snapdragon 845 or Unisoc T618 | Snapdragon 855 | 2 GB |
+| **TurboGrafx-16, PC Engine, SuperGrafx** | Snapdragon 845 or Unisoc T618 | Snapdragon 855 | 2 GB |
+| **TurboGrafx-CD, PC Engine CD** | Snapdragon 845 or Unisoc T618 | Snapdragon 855 | 3 GB |
+| **Neo Geo, Neo Geo CD** | Snapdragon 845 or Unisoc T618 | Snapdragon 855 | 3 GB, 4 GB recommended |
+| **Game Boy Advance** | Snapdragon 845 or Unisoc T618 | Snapdragon 855 | 2 GB, 4 GB recommended |
+| **Super Nintendo** | Snapdragon 845 or Unisoc T618 | Snapdragon 855 | 2 GB, 4 GB recommended |
+| **PlayStation** | Snapdragon 845 or Unisoc T618 | Snapdragon 855 | 3 GB, 4 GB recommended |
+| **Sega CD, Mega-CD** | Snapdragon 855 | Snapdragon 865 | 3 GB, 4 GB recommended |
+| **32X** | Snapdragon 865 | Faster than a Snapdragon 865 | 3 GB, 4 GB recommended |
 
-Tessera emulates a console on one core, so it's how fast a processor's
-best core is that counts, not how many it has.
+For **PlayStation games at 4 times the resolution**, use a Snapdragon 865 or
+better.
 
-## What that's based on
+**If your processor isn't listed,** look up its fastest core. A Cortex-A75 at 2
+GHz matches the Snapdragon 845 and T618 rows, a Cortex-A76 the Snapdragon 855,
+and a Cortex-A77 the Snapdragon 865. The number of cores matters little,
+because a game runs mostly on one.
 
-Measured, in December 2026, on a handheld with a Snapdragon 865: a minute
-of each game with no window, so emulation alone, first held to the chip's
-fast cores (Cortex-A77, 2.4 to 2.8 GHz) and then to its slow ones
-(Cortex-A55, 1.8 GHz). A console draws a frame every 16.7 ms, so that's
-the most a frame may take, with the app's own drawing on top. Tessera
-aims for 5 ms or less of emulation on that handheld
-([the budgets](../ROADMAP.md)).
+**Budget devices** often have only small cores (Cortex-A53 or A55). They run the
+systems marked "Any". The rest may be too slow, and the Super Nintendo is.
 
-| System | Games | Fast cores | Slow cores |
-|---|---|--:|--:|
-| Game Boy Color | *Pokémon Crystal* | 0.8 ms | 4.0 ms |
-| NES | *Mega Man 2*, *Super Mario Bros. 3* | 1.0 ms | 4.9 to 5.0 ms |
-| Game Boy Advance | *Metroid Fusion*, *Pokémon Emerald* | 2.6 to 4.2 ms | 14.7 to 24.6 ms |
-| Super Nintendo, no chip | *Super Metroid*, *Chrono Trigger*, *Donkey Kong Country* | 3.1 to 3.4 ms | 15.7 to 17.5 ms |
-| Super Nintendo, with a chip | *Super Mario Kart*, *Kirby Super Star* | 2.9 to 5.0 ms | 15.0 to 26.5 ms |
-| 32X, before its picture and sound were added | *Doom*, *Virtua Racing Deluxe*, *Knuckles' Chaotix* and three more | 8.7 to 10.1 ms | not measured |
-| PlayStation, software renderer | *Rayman*, *Crash Bandicoot* | 2.0 to 4.1 ms | 10.6 to 21.5 ms |
+## Computers
 
-On the slow cores *Pokémon Emerald*, *Crash Bandicoot*, *Kirby Super Star*
-and one of the Super Nintendo games with no chip take longer than a frame
-lasts, and the others leave too little for drawing. A few Super Nintendo
-games with an SA-1 chip take up to 7.7 ms on the fast cores
-([which](../systems/snes/README.md#what-it-needs)).
+Any Mac with Apple silicon runs every system. For an Intel Mac, use this table.
 
-- **Other processors** in the table above are placed by how fast one of
-  their cores is next to those two. Nothing slower than the Cortex-A55
-  and nothing between it and the Cortex-A77 has been tried, so "Cortex-A75
-  at 2 GHz" is an estimate: about half the Cortex-A77's speed, which
-  would put the slowest game here at 8 ms or so.
-- **Computers.** A desktop with a Ryzen 9 3900X runs these a little
-  faster than the handheld's fast cores, and has had no trouble with
-  anything. No slow PC has been tried.
-- **Memory.** Tessera itself holds about 150 MB on Android and 500 MB on
-  Windows with a Game Boy game running, and under 300 MB on Android with
-  a PlayStation game and its rewind, which keeps at most 128 MB. The
-  figures in the table are for the whole device, with the operating
-  system.
-- **Graphics.** The 2D systems ask almost nothing of it. The handheld's
-  Adreno 650 holds full speed with the xBRZ, ScaleFX and HQ4x upscalers
-  on a Game Boy Color game, and with the PlayStation's 3D at 4 times the
-  resolution. Heavier RetroArch shader presets haven't been timed.
-  [Performance](../development/performance.md) has the app's own
-  numbers.
+| System | Minimum processor | Recommended processor | Memory |
+|---|---|---|---|
+| **Game Boy, Game Boy Color** | Any | Any | 2 GB |
+| **NES, Famicom, Disk System** | Any | Any | 2 GB |
+| **SG-1000** | Any | Any | 2 GB |
+| **Master System, Game Gear** | Any | Any | 2 GB |
+| **Genesis, Mega Drive** | Core i3 or Ryzen 3 | Core i5 or Ryzen 5 | 2 GB |
+| **TurboGrafx-16, PC Engine, SuperGrafx** | Core i3 or Ryzen 3 | Core i5 or Ryzen 5 | 2 GB |
+| **TurboGrafx-CD, PC Engine CD** | Core i3 or Ryzen 3 | Core i5 or Ryzen 5 | 3 GB |
+| **Neo Geo, Neo Geo CD** | Core i3 or Ryzen 3 | Core i5 or Ryzen 5 | 3 GB, 4 GB recommended |
+| **Game Boy Advance** | Core i3 or Ryzen 3 | Core i5 or Ryzen 5 | 2 GB, 4 GB recommended |
+| **Super Nintendo** | Core i3 or Ryzen 3 | Core i5 or Ryzen 5 | 2 GB, 4 GB recommended |
+| **PlayStation** | Core i3 or Ryzen 3 | Core i5 or Ryzen 5 | 3 GB, 8 GB recommended |
+| **Sega CD, Mega-CD** | Core i5 or Ryzen 5 | Core i5 or Ryzen 5 | 3 GB, 4 GB recommended |
+| **32X** | Core i5 or Ryzen 5 | Core i5 or Ryzen 5 | 3 GB, 4 GB recommended |
 
-If a game is slow on hardware this page says is enough,
-[report it](troubleshooting.md).
+Core i5 and Ryzen 5 mean one from the last ten years.
+
+For **PlayStation games at 4 times the resolution or more**, use any graphics
+card, or a processor from the last six years or so with graphics built in.
+
+## BIOS files
+
+These need files that Tessera can't include:
+
+| System | What it needs |
+|---|---|
+| **Neo Geo** | [`neogeo.zip`](neo-geo.md#bios) |
+| **Neo Geo CD** | [`neocdz.zip` or `neocd.zip`](neo-geo.md#neo-geo-cd) |
+| **Sega CD, Mega-CD** | [The BIOS for the game's region](sega-cd.md#bios) |
+| **TurboGrafx-CD, PC Engine CD** | [`syscard3.pce`](turbografx.md#cd-games) |
+| **Famicom Disk System** | [`disksys.rom`](nes.md#famicom-disk-system) |
+| **Satellaview** | [`BS-X.bin`](super-nintendo.md#satellaview) |
+| **A few dozen Super Nintendo games** | [The file for the chip in the cartridge](super-nintendo.md#games-that-need-a-chips-file) |
+
+No other system needs one. Two PlayStation games are known to need [Sony's
+BIOS](playstation.md#bios).
+
+## How these were worked out
+
+Speed was measured in December 2026 and January 2027 on a handheld with a
+Snapdragon 865. A console draws a new picture about every 16.7 ms, so emulation
+has to take less than that. The goal is 5 ms, which leaves time to draw the app
+and the shaders.
+
+| System | Time per picture, Snapdragon 865 | On its small cores |
+|---|--:|--:|
+| Game Boy Color | 0.8 ms | 4.0 ms |
+| NES | 1.0 ms | 4.9 to 5.0 ms |
+| Neo Geo | 1.4 ms | |
+| TurboGrafx-16 | 1.5 ms | |
+| Genesis | 1.5 to 2.7 ms | |
+| Game Boy Advance | 2.6 to 4.2 ms | 14.7 to 24.6 ms |
+| Super Nintendo | 2.9 to 7.7 ms | 15.0 to 26.5 ms |
+| PlayStation, at its own resolution | 2.0 to 4.1 ms | 10.6 to 21.5 ms |
+| Sega CD | 4.5 ms, 8.8 ms at most | |
+| 32X | 4.8 to 9.1 ms, 14.6 ms at most | |
+
+An empty space means it wasn't measured. The small cores are Cortex-A55 at 1.8
+GHz.
+
+**These are estimates:**
+
+- **Every processor but the Snapdragon 865.** The others are placed by how fast
+  their cores are next to it. A Cortex-A75 is taken to be half as fast.
+- **The Genesis, TurboGrafx-16 and Neo Geo minimums.** A slower device may be
+  enough.
+- **The Master System, Game Gear and SG-1000.** Their speed wasn't measured.
+  They're simpler machines than the Genesis, which uses the same kind of
+  processor as a helper.
+- **Computers.** A Ryzen 9 3900X runs games a little faster than the handheld.
+  No slow PC has been tried.
+- **Memory for the systems added in 0.5.0 and later.** For the others: Tessera
+  uses about 150 MB on Android and 500 MB on Windows with a Game Boy game, and
+  under 300 MB on Android with a PlayStation game.
+
+The handheld also runs Game Boy Color games at full speed with the xBRZ, ScaleFX
+and HQ4x shaders. Heavier RetroArch shaders haven't been timed. Developers can
+find more in [Performance](../development/performance.md).
+
+If a game is slow on hardware this page says is enough, [please report
+it](troubleshooting.md#reporting-a-problem).
 
 Next: [installing](install.md).

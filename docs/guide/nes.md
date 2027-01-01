@@ -1,12 +1,12 @@
 # NES and Famicom
 
-What Tessera does with NES, Famicom and Famicom Disk System games, how
-accurate it is, and the settings worth knowing.
+How NES, Famicom and Famicom Disk System games play in Tessera: features,
+accuracy and useful settings.
 
 | | |
 |---|---|
 | **Plays** | NES and Famicom games from the USA, Japan and Europe, and Famicom Disk System disks |
-| **Files** | `.nes`, and disks as `.fds` or `.qd`, in a `.zip` or `.7z` or not |
+| **Files** | `.nes`, and disks as `.fds` or `.qd`, zipped (`.zip`, `.7z`) or not |
 | **BIOS** | Not needed for cartridges; [disks need the Disk System's](#famicom-disk-system) |
 | **Players** | Two, or four with an adapter |
 | **Games checked** | [1,391 cartridge games and 198 disks start](#accuracy); no list of games played through yet |
@@ -17,24 +17,25 @@ accurate it is, and the settings worth knowing.
 - **Nearly every cartridge:** Nintendo's own chips, Konami's, Namco's,
   Sunsoft's and the rest, with the extra sound some Famicom games have, and
   the unlicensed and homebrew boards other emulators play.
-- **The Famicom Disk System:** disks save as they did, and the side a game
-  asks for goes in by itself.
+- **The Famicom Disk System:** games save to their disks, and Tessera turns the
+  disk when a game asks for the other side.
 - **American, European and Dendy consoles,** each at its own speed.
 - **The picture's real shape:** as wide as a TV showed it, not squeezed into
   square pixels.
 - **The Zapper, Arkanoid's paddle and the Power Pad,** with a mouse, a finger,
   a stick or keys: [how](controls.md#light-gun-and-paddle).
 - **Four players,** with the Four Score or the Famicom's adapter.
-- **Saves that move:** battery saves go to and from RetroArch as they are.
+- **Saves that move:** battery saves move to and from RetroArch without
+  converting.
 - **Nintendo's VS. System** arcade games.
-- With everything Tessera does for every system: save states, rewind,
-  fast-forward, shaders and [more](getting-started.md).
+- The features every system has: save states, rewind, fast-forward, shaders and
+  [more](getting-started.md).
 
 ## Accuracy
 
-Emulator authors share test programs that check details of the hardware no
-game would show plainly: which cycle an interrupt arrives on, or what a
-register reads back a moment too early. Tessera's results, last run on
+Emulator developers share test programs that check small details of the
+hardware, which are hard to see in a game: which cycle an interrupt arrives on,
+or what a register reads back a moment too early. Tessera's results, last run on
 2026-12-23:
 
 | Tests | What they check | Result |
@@ -43,22 +44,21 @@ register reads back a moment too early. Tessera's results, last run on
 | AccuracyCoin | The processor, picture and sound chips, and how they meet | 147 of 147 |
 | The community's collection | Timing, sprites, sound, and the cartridges' chips | 176 of 180 |
 
-The four that fail want something a game's file can't say: three test a rarer
-revision of one cartridge chip, and one expects the colors a single console
-happened to start with. The [full results](../systems/nes/test-roms.md) say
-how to run them yourself.
+Of the four that fail, three test a rare version of one cartridge chip, which a
+game's file can't ask for. The fourth expects the colors that one particular
+console showed when it was switched on. The [full
+results](../systems/nes/test-roms.md) say how to run them yourself.
 
-Passing tests doesn't prove every game is perfect. Every game in a library of
-1,391 was started and run for 15 seconds or more, and all 198 Disk System
-disks in it start; a list of games played through, as the Game Boy and
-PlayStation have, is still to come.
+Passing these tests doesn't mean every game is perfect. Every game in a library
+of 1,391 was started and run for 15 seconds or more, and all 198 Disk System
+disks in it start; there's no list of games played through yet.
 
 ## Famicom Disk System
 
-Disks need the BIOS from the Disk System's RAM adapter. Put it in the
-[`bios` folder](files.md) as `disksys.rom`
-([other names](../systems/nes/README.md#firmware) work too). Settings ›
-BIOS files says whether it was found. Cartridge games need nothing.
+Disks need the BIOS from the Disk System's RAM adapter. Put it in the [BIOS
+folder](files.md) as `disksys.rom` ([other
+names](../systems/nes/README.md#firmware) work too). Settings › BIOS files says
+whether it was found. Cartridge games need nothing.
 
 A disk has two sides, and some games come on two disks. When a game says
 "Please set side B", Tessera turns the disk for it. If a game waits at that
@@ -69,7 +69,7 @@ disks automatically** in Settings › Systems › NES.
 A game saves to its disk, and Tessera keeps the changed disk as the game's
 save. Your disk file is never written to.
 
-## Settings worth knowing
+## Useful settings
 
 In Settings › Systems › NES, for every game or for one:
 

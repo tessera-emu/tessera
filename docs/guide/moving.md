@@ -1,9 +1,9 @@
 # Moving to another device
 
-How to take your saves, controls and settings to another handheld or
-computer, or keep one set for several. It's all in one `Tessera` folder, so
-that folder is all there is to move. [Files and
-folders](files.md#moving-the-tessera-folder) says what's in it.
+How to take your saves, controls and settings to another handheld or computer,
+or keep one set for several. Everything is in one `Tessera` folder, so that's
+all you have to move. [Files and folders](files.md#moving-the-tessera-folder)
+says what's in it.
 
 Put the same version of Tessera, or a newer one, on the other device. Version
 0.4.0 and older don't read this folder.
@@ -45,8 +45,8 @@ Use a USB drive, or any folder both devices reach, to carry it:
 3. There, **Move it to this device** in Settings › Folders takes it off the
    drive.
 
-This moves it: the first device has none of your saves afterwards. To keep a
-copy, copy the `Tessera` folder on the drive before the last step.
+After this, the first device no longer has your saves. To keep a copy, copy the
+`Tessera` folder on the drive before the last step.
 
 Games and BIOS files that aren't in the Tessera folder don't come along. Copy
 those yourself, and add their folders in setup.

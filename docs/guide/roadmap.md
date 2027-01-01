@@ -1,9 +1,8 @@
 # Which systems Tessera plays
 
-Every system Tessera is meant to play, in the order they're planned. The aim is
-nearly everything RetroArch plays, in one app, and then the Xbox 360 and
-PlayStation 3. There are no dates: a system gets its check mark when its games
-play well.
+Every system planned for Tessera, in order. The goal is to play nearly
+everything RetroArch does, and then the Xbox 360 and PlayStation 3. There are no
+dates. A system gets its check mark when its games play well.
 
 | | System | Status |
 |---|---|---|
@@ -14,10 +13,10 @@ play well.
 | 5 | [Super Nintendo](super-nintendo.md) | ✅ Playable |
 | 6 | [Genesis / Mega Drive](genesis.md) | ✅ Playable |
 | 7 | [Master System, Game Gear](master-system.md) and [SG-1000](sg-1000.md) | ✅ Playable |
-| 8 | [Sega CD / Mega-CD](sega-cd.md) and the [32X](32x.md) | ✅ Playable, and new; the Sega CD needs its BIOS, and the 32X a faster device |
-| 9 | [Famicom Disk System](nes.md#famicom-disk-system) | ✅ Playable, with the NES; needs its BIOS |
-| 10 | [TurboGrafx-16 / PC Engine, SuperGrafx and the CD add-on](turbografx.md) | ✅ Playable, and new; CD games need a System Card |
-| 11 | [Neo Geo](neo-geo.md) and Neo Geo CD | ✅ Playable, and new; they need their BIOS, and only one CD game has been tried |
+| 8 | [Sega CD / Mega-CD](sega-cd.md) and the [32X](32x.md) | ✅ Playable, and new. The Sega CD needs a BIOS; the 32X needs a fast device |
+| 9 | [Famicom Disk System](nes.md#famicom-disk-system) | ✅ Playable. Needs a BIOS |
+| 10 | [TurboGrafx-16 / PC Engine, SuperGrafx and the CD add-on](turbografx.md) | ✅ Playable, and new. CD games need a BIOS (a System Card) |
+| 11 | [Neo Geo](neo-geo.md) and Neo Geo CD | ✅ Playable, and new. Both need a BIOS, and only one CD game has been tried |
 | 12 | Arcade: Capcom's CPS-1, CPS-2 and CPS-3 |  |
 | 13 | Nintendo 64 and 64DD |  |
 | 14 | Nintendo DS |  |
@@ -52,10 +51,9 @@ The further down the list, the more likely the order is to change.
 
 ## Why this order
 
-- **What's done helps what's next.** The Genesis has most of what the Master
-  System and Neo Geo need, and the PlayStation's work carries over to the PSP.
-- **The DS and 3DS** need Tessera to show two screens first, on one display or on
-  two.
+- **Some systems share parts.** Work on the Genesis helped with the Master
+  System and the Neo Geo, and work on the PlayStation will help with the PSP.
+- **The DS and 3DS** have two screens, which Tessera can't show yet.
 - **The Wii U, Xbox 360 and PlayStation 3** come last. They need large changes
   inside Tessera and a fast computer, and many of their games may never run well
   on a phone or a handheld.
@@ -66,5 +64,5 @@ Then it isn't planned yet. That includes DOS and Windows games, and game
 engines such as ScummVM. You can ask for a system
 [on GitHub](https://github.com/tessera-emu/tessera/issues).
 
-The [development roadmap](../ROADMAP.md) has the details: every feature, done
-and to do.
+The [development roadmap](../ROADMAP.md) lists every feature, finished and
+planned.

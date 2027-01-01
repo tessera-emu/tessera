@@ -5,29 +5,30 @@ and how to keep saves on a card or a synced folder.
 
 ## Tessera's own files
 
-| | This device's settings (`config.toml`) | `settings.toml`, saves, states, screenshots, cheats, `bios`, skins |
+| | Settings for this device (`config.toml`) | `settings.toml`, saves, states, screenshots, cheats, `bios`, skins |
 |---|---|---|
 | Windows | `%APPDATA%\tessera` | `%APPDATA%\tessera` |
 | macOS | `~/Library/Application Support/tessera` | `~/Library/Application Support/tessera` |
 | Linux | `~/.config/tessera` | `~/.local/share/tessera` |
 | Android | In the app | `Android/data/io.github.tessera_emu.tessera/files` |
 
-Settings are in two files. `settings.toml` has the ones that make sense on
-any device: controls, picture, shaders, and each system's and game's own.
-`config.toml` has the ones that don't: the window, the sound device and its
-delay, whether to check for updates, and game folders that are only on this
-device. The second player and on have a `settings.toml` in `players/<number>`.
+Settings are in two files. `settings.toml` has the ones you'd want on every
+device: controls, picture, shaders, and the settings of each system and game.
+`config.toml` has the ones for this device only: the window, the sound device
+and its delay, whether to check for updates, and game folders that are only on
+this device. The second player and on have a `settings.toml` in
+`players/<number>`.
 
-Up to 0.4.0 it was all in `config.toml`. Tessera splits it at the first start
-and keeps the old one as `config.toml.bak`.
+Up to version 0.4.0, everything was in `config.toml`. Tessera splits it at the
+first start and keeps the old one as `config.toml.bak`.
 
 Set the `TESSERA_HOME` environment variable to a folder to keep everything in
 that one instead.
 
 ## Moving the Tessera folder
 
-To take it to another handheld or computer, follow [Moving to another
-device](moving.md). This is what each choice does.
+For step-by-step instructions, see [Moving to another device](moving.md). This
+section explains what each choice does.
 
 Saves, states, screenshots, cheats, recordings, play history (favorites too),
 players, settings, shaders and skins are in one folder. At first it's
@@ -49,7 +50,8 @@ Tessera's own on this device. Settings → Folders → **Tessera folder** moves 
                             players.toml, players/, shaders/, skins/, dats/
 ```
 
-In each of the first five is [a folder for each system](saves.md#what-tessera-keeps).
+Each of the first five has [a folder for each
+system](saves.md#what-tessera-keeps).
 
 Everything is copied and each copy checked, and only then are the originals
 removed. If it fails or is stopped, everything is still where it was. Games
@@ -105,19 +107,19 @@ The game and BIOS folders on a card are kept in its `Tessera` folder on Android
 too. A card in another handheld needs nothing picked again, once Tessera has
 "All files access" there.
 
-On Android, **Add a BIOS folder** opens the folder picker at the `BIOS`
-folder beside your games, if there is one (a handheld's card often has
-`BIOS` beside `ROMs`); pick the folder you keep firmware in, whatever it's
-called. It's used where it is: Tessera finds files by name in it and two
-levels of folders inside, and looks through it again each time it starts. A
-folder called `bios` inside a game folder is used the same way. Tessera's
-own folder, `Android/data/io.github.tessera_emu.tessera/files/bios`, comes
-first; a file manager or `adb push` reaches it.
+On Android, **Add a BIOS folder** opens the folder picker at the `BIOS` folder
+beside your games, if there is one (a handheld's card often has `BIOS` beside
+`ROMs`); pick the folder your BIOS files are in, whatever it's called. It's used
+where it is: Tessera finds files by name in it and two levels of folders inside,
+and looks through it again each time it starts. A folder called `bios` inside a
+game folder works the same way. Tessera's own folder,
+`Android/data/io.github.tessera_emu.tessera/files/bios`, comes first; a file
+manager or `adb push` reaches it.
 
-Firmware is found by file name in the data folder's `bios` folder and in
-any collections added there, up to two folder levels deep, so an existing
-collection works as it is. The same folders can be set in `config.toml`
-(while Tessera isn't running):
+Tessera finds BIOS files by name, in its own `bios` folder and in any BIOS
+folders you add, up to two folders deep. You can use an existing collection as
+it is. The same folders can be set in `config.toml` (while Tessera isn't
+running):
 
 ```toml
 [paths]

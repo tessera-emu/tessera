@@ -1,58 +1,55 @@
 # Saves, and moving them to and from RetroArch
 
+What Tessera saves and where, and how to move saves to and from RetroArch.
+
 ## What Tessera keeps
 
-Each kind of file has a folder, with one in it for each system, named as
-[ES-DE](https://es-de.org) names them: `saves/gba`, `saves/snes`. So a game
-that's on two systems under one name has a save on each.
+The folders below are in your [Tessera folder](files.md). Each has a folder for
+every system, such as `saves/gba` and `saves/snes`, with the names
+[ES-DE](https://es-de.org) uses.
 
-**Battery saves** (`saves/<system>/<game>.sav`) are what the cartridge's battery kept
-alive. That's its RAM, named after the game's file (the file inside its zip,
-if it's zipped), as most emulators name them. Anything else a system keeps is
-in its own page: [the Game Boy's clocks](../systems/gb/saves.md).
+**Battery saves** (`saves/<system>/<game>.sav`) are what the game itself saves,
+as it did to the cartridge's battery. They're named after the game's file (the
+one inside the zip, if it's zipped), as in most emulators. The Game Boy keeps a
+little more: [its clocks](../systems/gb/saves.md).
 
-**Save states** (`states/<system>/<game>.slotN.state`) are Tessera's own snapshot of
-the whole machine. They don't move to or from other emulators. RetroArch's
-states don't even move between its own cores. To carry progress across, use
-the game's own save.
+**Save states** (`states/<system>/<game>.slotN.state`) are a snapshot of the
+whole console. They work only in Tessera. To move your progress to or from
+another emulator, use the battery save.
 
-**Recordings** (`recordings/<system>/<game>-001.trec`) are the machine as it was and
-the buttons pressed after, so a few KB a minute past the first 50 KB. They
-play only on the same game, and only exactly while Tessera's emulation is
-unchanged: a later version may say one no longer plays back exactly.
+**Recordings** (`recordings/<system>/<game>-001.trec`) hold a snapshot of the
+console and every button pressed after it, so they're small. A recording plays
+only with the same game. After an update, Tessera may say that an old one no
+longer plays back exactly.
 
 **With more than one player**, the first player's files are in the folders
 above, and everyone else's in `players/<number>/saves`, `states` and so on
 beside them. Importing and exporting in Settings is for whoever is playing;
 the command line's is for the first player.
 
-**Copying to another player** (X on the save states screen) puts the game's
-own save and the save states ticked in that player's folders. States only go
-in empty slots. A save they had is kept as `<game>.sav.bak`, and where they
-left off as `<game>.auto.state.bak`, since resuming that would undo the copy.
+**Copying to another player** (X on the save states screen) puts the game's own
+save and the save states ticked in that player's folders. States go only in
+empty slots. If that player had a save, it's kept as `<game>.sav.bak`, and the
+place they left off as `<game>.auto.state.bak`.
 
-**With games linked** (the pause menu's Link cable: two Game Boys, or two
-to four Game Boy Advances), each player's
-save and resume state go to their own folders, as if they had played alone,
-so a trade stays made. They're written together whenever either game saves,
-and when the cable is unplugged or the game is quit. A
-player without a profile has theirs in `players/guest`, shared by anyone who
-joins that way; a second and third at once have `players/guest 2` and
-`players/guest 3`.
-The save states made while linked hold every game, and are the first
-player's, under all the games' names. Loading one puts them all back.
+**With games linked** (the pause menu's Link cable: two Game Boys, or two to
+four Game Boy Advances), each player's save goes to their own folder, so a
+trade is kept. A player without a profile uses `players/guest`, and a second
+and third one `players/guest 2` and `players/guest 3`. A save state made while
+linked holds every game. It belongs to the first player, and loading it
+restores all the games.
 
-**To another device:** [Moving to another device](moving.md) takes everything
-along, or shares it between several.
+**To another device:** [Moving to another device](moving.md) explains how to
+take everything along, or share it between several devices.
 
 ## Saves from 0.4.0 and before
 
-There, all systems shared one folder. Tessera moves those files to their
-systems' folders by itself, along with favorites, play time and the settings
-of single games.
+In those versions, all systems shared one folder. Tessera moves those files to
+their systems' folders by itself, along with favorites, play time and the
+settings of single games.
 
-- If two systems have a game of that name, where one of them was left off
-  says whose the save is. When nothing does, each gets a copy.
+- If two systems have a game with the same name, Tessera works out which one the
+  save belongs to. If it can't, each gets a copy.
 - Where both the old and the new folder have a file, the newer is used. If
   that's the old folder's, the other is kept as `.bak`.
 - A file whose game isn't in the library stays where it was until the game
@@ -63,21 +60,17 @@ once they're moved.
 
 ## Moving saves to and from RetroArch
 
-Settings › Folders has three rows for it, the only way on Android:
+Use these three rows in Settings › Folders:
 
-- **Import saves from RetroArch:** pick RetroArch's saves folder, or one
-  core's folder in it. A newer Tessera save is kept (the command line's
-  `--replace-newer` isn't offered here).
+- **Import saves from RetroArch:** pick RetroArch's saves folder, or one core's
+  folder in it. If Tessera's save is newer, it's kept.
 - **RetroArch core:** the core Export writes for.
 - **Export saves for RetroArch:** pick the folder to write into, such as
   `RetroArch/saves/mGBA`.
 
-On Android the folder comes from the system's picker, which opens at
-`RetroArch/saves`. Tessera gets write access to that folder for the
-one import or export, and doesn't keep it or add it to the game folders.
-Import is refused while a game is running, since it could replace that
-game's save. The row's help says what happened, and the log has a line
-per save.
+On Android, you pick the folder each time, and Tessera doesn't keep access to
+it. You can't import while a game is running. The text under the row says what
+happened.
 
 On desktop there are also commands:
 

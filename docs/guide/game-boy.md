@@ -1,12 +1,12 @@
 # Game Boy and Game Boy Color
 
-What Tessera does with Game Boy games, how accurate it is, and the settings
-worth knowing.
+How Game Boy and Game Boy Color games play in Tessera: features, accuracy and
+useful settings.
 
 | | |
 |---|---|
 | **Plays** | Game Boy, Game Boy Color and Super Game Boy games |
-| **Files** | `.gb`, `.gbc`, `.sgb`, in a `.zip` or `.7z` or not |
+| **Files** | `.gb`, `.gbc`, `.sgb`, zipped (`.zip`, `.7z`) or not |
 | **BIOS** | Not needed |
 | **Players** | One, or two with a link cable |
 | **Games checked** | [80, with no known issues](../systems/gb/compatibility.md) |
@@ -24,17 +24,17 @@ worth knowing.
 - **Super Game Boy** colors and borders.
 - **Link cable:** two games side by side on one screen, each with its own
   player and save.
-- **Saves that move:** to and from RetroArch, and other emulators read them
-  as they are.
+- **Saves that move:** to and from RetroArch, and they work in other emulators
+  without converting.
 - **Cheats:** Game Genie and GameShark codes.
-- With everything Tessera does for every system: save states, rewind,
-  fast-forward, shaders and [more](getting-started.md).
+- The features every system has: save states, rewind, fast-forward, shaders and
+  [more](getting-started.md).
 
 ## Accuracy
 
-Emulator authors share test programs that check details of the hardware no
-game would show plainly: how long each instruction takes, or which dot of a
-line changes color. Tessera passes every one it runs, last run on
+Emulator developers share test programs that check small details of the
+hardware, which are hard to see in a game: how long each instruction takes, or
+which dot of a line changes color. Tessera passes every one it runs, last run on
 2026-12-22:
 
 | Tests | What they check | Passed |
@@ -47,12 +47,12 @@ line changes color. Tessera passes every one it runs, last run on
 ![dmg-acid2 drawn by Tessera, a smiling face that matches the reference in every pixel](../images/dmg-acid2.png)
 
 A test that runs on several models counts once for each. Tests for models
-Tessera doesn't emulate, such as the Game Boy Pocket, aren't run. Passing
-them all doesn't prove every game is perfect; it's why there's a list of
-[games checked](../systems/gb/compatibility.md) too. The
-[full results](../systems/gb/test-roms.md) say how to run them yourself.
+Tessera doesn't emulate, such as the Game Boy Pocket, aren't run. Passing them
+all doesn't mean every game is perfect, so there's also a list of [games
+checked](../systems/gb/compatibility.md). The [full
+results](../systems/gb/test-roms.md) say how to run them yourself.
 
-## Settings worth knowing
+## Useful settings
 
 In Settings › Systems › Game Boy, for every game or for one:
 
