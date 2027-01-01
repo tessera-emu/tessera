@@ -23,6 +23,8 @@ pub struct Bios {
     pub main: Vec<u8>,
     /// The text's tiles.
     pub text: Vec<u8>,
+    /// Which lines of a sprite are left when it's shrunk.
+    pub shrink: Vec<u8>,
     /// The Z80's.
     pub sound: Vec<u8>,
 }
@@ -42,6 +44,7 @@ impl Bios {
         Ok(Bios {
             main,
             text: file("sfix.sfix", 0x2_0000).ok_or("sfix.sfix isn't in it")?,
+            shrink: file("000-lo.lo", 0x2_0000).ok_or("000-lo.lo isn't in it")?,
             sound: file("sm1.sm1", 0x2_0000).ok_or("sm1.sm1 isn't in it")?,
         })
     }

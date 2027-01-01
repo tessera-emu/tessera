@@ -1,7 +1,7 @@
 //! SNK's Neo Geo, in the arcade and at home, with the Neo Geo CD.
 //!
-//! The arcade board runs so far, without its sprites and its sound. The
-//! rest follows `docs/systems/neogeo/plan.md`.
+//! The arcade board runs so far, without its sound. The rest
+//! follows `docs/systems/neogeo/plan.md`.
 
 #![allow(clippy::precedence)]
 

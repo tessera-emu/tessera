@@ -1,7 +1,6 @@
 # Neo Geo and Neo Geo CD
 
-Not playable yet. Cartridge games that aren't scrambled start, and show their
-text without the sprites and the sound. The scrambled ones and the discs say
+Not playable yet. Cartridge games that aren't scrambled run, without sound. The scrambled ones and the discs say
 they can't be played yet. [The plan](plan.md) has what comes next.
 
 The crate is `systems/neogeo`:
@@ -9,7 +8,7 @@ The crate is `systems/neogeo`:
 | File | What it has |
 |---|---|
 | `board.rs` | What the two processors are wired to, and how they keep together |
-| `video.rs` | The picture chip: its memory, the beam, its interrupts, and the text |
+| `video.rs` | The picture chip: its memory, the beam, its interrupts, the sprites and the text |
 | `ym2610.rs` | The sound chip: its timers and registers so far |
 | `rtc.rs` | The arcade board's clock |
 | `cart.rs`, `bios.rs` | The cartridge's chips and the board's own |

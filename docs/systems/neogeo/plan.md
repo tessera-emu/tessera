@@ -1,7 +1,7 @@
 # Neo Geo and Neo Geo CD plan
 
 Begun 2026-12-31, on the [decisions](#decisions) as recommended; any can
-still change. Games that aren't scrambled run, with text and no sprites or
+still change. Games that aren't scrambled run, with their pictures and no
 sound yet.
 
 **Goal:** SNK's Neo Geo, in the arcade (MVS, 1990) and at home (AES), and the
@@ -120,11 +120,18 @@ seen, they set its memory up and wait for the watchdog, to catch copies.
 
 ### 2. The picture
 
-- [ ] The text layer, the sprites, how they shrink and join, their limits,
+- [x] The text layer, the sprites, how they shrink and join, their limits,
   the tiles that move by themselves, the colors and the shadows
 
 **Done when:** the diagnostics BIOS finds no fault in video memory, and a
 handful of games that aren't scrambled show their openings right.
+
+**Done** 2026-12-31: it finds none, and all 100 games that aren't scrambled
+show their openings and a first level right, by eye. The sprites come out the
+same as Geolith's, dot for dot, for 40 random video memories. But for one
+thing, which no game is known to use: a strip said to be 34 tiles high or more
+is drawn as one of 33, as in MAME. A color or a shadow that changes in the
+middle of a line shows from that line's start.
 
 ### 3. The sound and the buttons
 

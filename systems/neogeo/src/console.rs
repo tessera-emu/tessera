@@ -258,6 +258,7 @@ mod tests {
         Bios {
             main,
             text: vec![0; 0x2_0000],
+            shrink: Vec::new(),
             sound,
         }
     }

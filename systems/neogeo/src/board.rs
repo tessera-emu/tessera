@@ -12,7 +12,7 @@ use tessera_cpu::{m68k, z80};
 use crate::bios::Bios;
 use crate::cart::Cart;
 use crate::rtc::Rtc;
-use crate::video::{self, Video, Wiring};
+use crate::video::{self, Tiles, Video, Wiring};
 use crate::ym2610::Ym2610;
 
 const M68K: u64 = 2;
@@ -24,6 +24,7 @@ const BIOS: usize = 0x2_0000;
 const SOUND_FIXED: u16 = 0x8000;
 
 // The system latch's lines: each written by itself, all 0 from a reset.
+const SHADOW: u8 = 1;
 const CART_VECTORS: u8 = 1 << 1;
 const CARD_LOCK: u8 = 1 << 2;
 const CARD_UNLOCK: u8 = 1 << 3;
@@ -109,6 +110,9 @@ impl Wires {
             } else {
                 &self.bios.text
             },
+            sprites: Tiles(self.cart.sprites()),
+            shrink: &self.bios.shrink,
+            shadow: self.latch & SHADOW != 0,
             second_palette: self.latch & FIRST_PALETTE == 0,
         };
         self.video.run_to(self.clock, &wiring);
@@ -166,8 +170,8 @@ impl Wires {
             2 if addr >= 0x2F_FFF0 => self.cart.select(value as u8),
             3 => self.write_port(addr, value, half),
             4..=7 => {
-                let color = &mut self.video.colors[self.color(addr)];
-                *color = *color & !half | value & half;
+                let at = self.color(addr);
+                self.video.set_color(at, value, half);
             }
             8..=0xB
                 if half & 0xFF != 0 && self.latch & (CARD_LOCK | CARD_UNLOCK) == CARD_UNLOCK =>

@@ -5,6 +5,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::bios::swap;
+use crate::video::arrange;
 use crate::{NEO_HEADER, is_neo};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,6 +37,7 @@ pub struct Cart {
     program: Range<usize>,
     text: Range<usize>,
     sound: Range<usize>,
+    sprites: Range<usize>,
     /// Where the program's window is.
     pub bank: u32,
 }
@@ -53,10 +55,8 @@ impl Cart {
             start..at
         };
         let (program, text, sound) = (area(4), area(8), area(12));
-        // Both sets of samples, and the sprites.
-        for field in [16, 20, 24] {
-            area(field);
-        }
+        let _samples = (area(16), area(20));
+        let sprites = area(24);
         if at > image.len() {
             return Err(LoadError::CutShort);
         }
@@ -65,11 +65,13 @@ impl Cart {
         }
         // The chips have the program's words low byte first.
         swap(&mut image[program.clone()]);
+        arrange(&mut image[sprites.clone()]);
         let mut cart = Cart {
             image,
             program,
             text,
             sound,
+            sprites,
             bank: 0,
         };
         cart.select(0);
@@ -104,6 +106,10 @@ impl Cart {
 
     pub fn text(&self) -> &[u8] {
         &self.image[self.text.clone()]
+    }
+
+    pub fn sprites(&self) -> &[u8] {
+        &self.image[self.sprites.clone()]
     }
 
     pub fn sound(&self) -> &[u8] {
