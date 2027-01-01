@@ -155,7 +155,7 @@ pub const CD_SETTINGS: &[SettingDef] = &[
         label: "Faster loading",
         description: "While a game reads from the disc, the console runs as fast as eight times. Animations on a loading screen go by as fast.",
         kind: SettingKind::Toggle,
-        default: "false",
+        default: "true",
     },
     SettingDef {
         key: "hide-edges",

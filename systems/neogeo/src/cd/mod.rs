@@ -48,7 +48,7 @@ impl NeoGeoCd {
             kind: Kind::Cdz,
             universe: false,
             region: Region::Europe,
-            faster: false,
+            faster: true,
             hide_edges: false,
             blank: Framebuffer::new(WIDTH, HEIGHT),
             resets: 0,

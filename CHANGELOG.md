@@ -20,7 +20,7 @@ betas before 0.1.0 are on the
   Encounter*. They need a BIOS (`neogeo.zip`). The core is new: expect a game
   now and then that goes wrong.
 - **Neo Geo CD:** discs play from `.chd` and `.cue`, with their music, on a
-  CDZ or the first two consoles, and can load faster. They need a BIOS
+  CDZ or the first two consoles, and load faster than there. They need a BIOS
   (`neocdz.zip` or `neocd.zip`). Only one game has been tried.
 - **Console names:** Settings › General has a choice of TurboGrafx or PC
   Engine for NEC's consoles, and of Genesis or Mega Drive for Sega's.

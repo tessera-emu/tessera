@@ -66,7 +66,7 @@ rests on the games than for the last few systems.
 | 8 | How close is the timing? | The picture catches up with the processor on every write it can see, and the two processors on every message between them. Geolith plays every game with less |
 | 9 | The sound chip? | Ported from ymfm (BSD-3), a sample at a time. Nuked-OPNB, which would go deeper, is unfinished |
 | 10 | Copies and hacks? | The games SNK and its partners released first. Bootlegs with boards of their own come later, if anyone asks |
-| 11 | How fast is the CD drive? | As the real one, which was slow: games stopped for half a minute. So a setting to load faster, off at first |
+| 11 | How fast is the CD drive? | As the real one, which was slow: games stopped for half a minute. So a setting to load faster, on at first (decided 2027-01-01) |
 | 12 | Saves? | The arcade's memory and the memory card together in one file for each game, so scores and settings aren't shared between them |
 
 ## Features

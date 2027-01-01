@@ -95,14 +95,14 @@ The buttons are the same, with Select in place of Coin.
 |---|---|
 | Console | **CDZ**, the last one, reads discs twice as fast. The **Top loader** and the **Front loader** came before it, and open their menu first: press Start to play. **Universe BIOS** does too, and it has menus for cheats and more |
 | Region | The language and, in some games, what's shown. The Universe BIOS has its own setting for this |
-| Faster loading | Up to eight times as fast while a game loads |
+| Faster loading | Up to eight times as fast while a game loads. On at first |
 | Hide the edges | Leaves out 8 columns on each side |
 
 If a BIOS isn't there, another is used.
 
-These discs take their time: *Flying Power Disc* loads for about 20 seconds on
-a CDZ, and twice that on the others. **Faster loading** makes it a few seconds.
-Animations on the loading screen go by as fast, so it's off at first.
+A game loads in a few seconds, with the animations on its loading screen going by
+as fast. With **Faster loading** off it takes as long as on the console: about 20
+seconds for *Flying Power Disc* on a CDZ, and twice that on the others.
 
 Each game has the console's own 8 KB of memory to itself, and saves there if it
 can.

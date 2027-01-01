@@ -36,8 +36,8 @@ the app and with scripted buttons:
 - **Regions** change its name and language.
 - **A recording** of a minute plays back exactly the same, and after a rewind.
 
-It hasn't been played by hand yet, nor on a handheld. No game has saved to the
-console's memory.
+It was then played by hand on a Mac. It hasn't been tried on a handheld yet, and no
+game has saved to the console's memory.
 
 ## Not tried
 
