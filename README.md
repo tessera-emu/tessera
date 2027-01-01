@@ -11,12 +11,16 @@ and Android, with more systems to come.
 **[Download](https://github.com/tessera-emu/tessera/releases/latest)** ·
 **[Install](docs/guide/install.md)** ·
 **[Getting started](docs/guide/getting-started.md)** ·
+**[Requirements](docs/guide/requirements.md)** ·
 [Changelog](CHANGELOG.md)
 
 ![Tessera's Home screen, with the last game played and the ones to continue](docs/images/ui/01-home.png)
 
 ## What it does
 
+- **Made to be accurate:** Tessera aims to play games the way the real console
+  did, with the same picture, sound and timing. That takes a [faster
+  processor](docs/guide/requirements.md) than some other emulators need.
 - **One library** for every system, made for a controller, a keyboard, a
   mouse or a touch screen.
 - **PlayStation games drawn sharper,** at up to 9 times the console's

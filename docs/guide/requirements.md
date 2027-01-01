@@ -8,6 +8,20 @@ The operating systems Tessera runs on, and the hardware each game system needs.
   [Android](#android-phones-and-handhelds) or [computer](#computers) table.
 - **Some systems also need a BIOS file**: [which ones](#bios-files).
 
+> **These are estimates.** They're based on the few devices Tessera has been
+> tested on, so a slower device than the one listed may be enough. [How these
+> were worked out](#how-these-were-worked-out) says what was measured.
+
+## Why some systems need a fast processor
+
+Tessera is made to be accurate: it aims to play games the way the real console
+did, with the same picture, sound and timing. That takes more work than getting
+close, so some systems need a faster processor here than in other emulators.
+
+Each system is checked with real games, and with test programs where they
+exist. Most systems' pages show the results, such as the [Game
+Boy's](game-boy.md#accuracy).
+
 ## Operating system
 
 Tessera is 64-bit only.

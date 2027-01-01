@@ -13,7 +13,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 		{released ? <a class="key" href={`${base}install/`} data-download><b>Download</b><span></span></a> : <span class="key soon">Coming soon</span>}
 		<a class="quiet" href={`${base}getting-started/`}>Getting started</a>
 	</div>
-	<p class="fine">Windows, macOS, Linux and Android. No games included.</p>
+	<p class="fine">Windows, macOS, Linux and Android. No games included. <a href={`${base}requirements/`}>System requirements</a></p>
 </div>
 <Image class="shot" src={home} alt="Tessera's Home screen, with the last game to resume, the ones before it and the systems" widths={[640, 960, 1280]} sizes="(min-width: 72rem) 67rem, 95vw" loading="eager" />
 
