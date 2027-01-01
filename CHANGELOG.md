@@ -26,6 +26,9 @@ betas before 0.1.0 are on the
   for NEC's consoles, and of Genesis or Mega Drive for Sega's.
 - **The left stick** also works as the D-pad, on consoles whose controllers had
   no stick.
+- **Look for games now** in Settings › Folders. With **Look for new games** set to
+  "Only when I ask", Tessera doesn't search your folders by itself, which helps
+  with a slow card or network folder.
 
 ### Fixed
 

@@ -11,6 +11,8 @@ What to try when something doesn't work, and how to report it.
 
 ## A game isn't in the library
 
+- **You just added it:** if **Look for new games** in Settings › Folders is "Only
+  when I ask", choose **Look for games now** there.
 - **Zipped disc games** (PlayStation, Sega CD, TurboGrafx-CD, Neo Geo CD) don't
   show. Unpack them, or use `.chd`.
 - **Neo Geo games in a `.7z`** don't show. Use `.zip`.

@@ -497,6 +497,11 @@ struct State {
     folder_firmware: Vec<bool>,
     /// The BIOS folders as last looked at, for [`firmware_place`].
     bios_seen: RefCell<Option<(BiosPlaces, tessera_session::BiosFolders)>>,
+    /// The platform's folders when games were last looked for, and which of
+    /// them hold firmware.
+    searched: (Vec<String>, Vec<bool>),
+    /// The player asked for the scan that runs, and hears if it finds nothing.
+    scan_asked: bool,
     /// The same folders as paths ([`GameFolders::picked`]).
     folder_paths: Vec<(PathBuf, bool)>,
     /// Android's own folders, which `folders` has along with the settings'.
@@ -884,7 +889,14 @@ pub fn run(mut platform: Platform) -> Result<()> {
     // The last listing shows at once; the window comes up while the
     // folders are listed again.
     let entries = library::cached(&platform.paths).unwrap_or_default();
-    let scan = library::Scan::start(folders.clone(), platform.paths.clone(), &entries);
+    // Not if the player asks for that by hand, once there's a library.
+    let given = platform.autostart.is_some() || cli_dirs.as_ref().is_some_and(|d| !d.is_empty());
+    let scan = if config.general.find_games || given || !library::all_read(&platform.paths) {
+        Some(library::Scan::start(folders.clone(), platform.paths.clone(), &entries))
+    } else {
+        folders.leave();
+        None
+    };
 
     // The design's fonts, before any skin draws text.
     fonts::register();
@@ -948,6 +960,8 @@ pub fn run(mut platform: Platform) -> Result<()> {
         folder_names: folders.names(),
         bios_seen: RefCell::default(),
         folder_firmware: folders.firmware(),
+        searched: (folders.names(), folders.firmware()),
+        scan_asked: false,
         folder_paths: folders.picked(),
         picked_folders,
         setup: None,
@@ -962,7 +976,7 @@ pub fn run(mut platform: Platform) -> Result<()> {
         move_found: None,
         move_large: None,
         entries,
-        scan: Some(scan),
+        scan,
         folders_checked: Instant::now(),
         looking: None,
         looked: Instant::now(),
@@ -2991,7 +3005,9 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
             st.scan = None;
         }
         let news = done || entries.is_some();
+        let asked = done && std::mem::take(&mut st.scan_asked);
         match new {
+            0 if asked => toast(st, "No new games found".into()),
             0 => {}
             1 => toast(st, "1 new game added".into()),
             n => toast(st, format!("{n} new games added")),
@@ -3021,6 +3037,11 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
     } else if now.duration_since(st.folders_checked) >= FOLDER_CHECK_INTERVAL {
         st.folders_checked = now;
         if st.folders.changed() {
+            // Folders picked or removed are looked through all the same.
+            if !st.config.general.find_games && st.searched == (st.folders.names(), st.folders.firmware()) {
+                st.folders.leave();
+                return;
+            }
             keep_picked(st);
             if st.picked_folders.is_some() {
                 // One read by its path may be picked now.
@@ -3028,6 +3049,7 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
             }
             st.scan = Some(library::Scan::start(st.folders.clone(), st.paths.clone(), &st.entries));
             note_folders(st);
+            st.searched = (st.folder_names.clone(), st.folder_firmware.clone());
             use_saves_beside(st, ui);
             if on_folders {
                 show_settings(st, ui);
@@ -5184,12 +5206,13 @@ fn tap_acts(st: &State, i: usize) -> bool {
         SettingsPage::Folders | SettingsPage::Bios => match folder_page_rows(st).get(i) {
             Some(
                 FolderRow::AddGames
+                | FolderRow::FindNow
                 | FolderRow::AddBios
                 | FolderRow::ImportSaves
                 | FolderRow::ExportSaves,
             ) => true,
             Some(FolderRow::Leave | FolderRow::SetUp) => true,
-            Some(FolderRow::Tessera | FolderRow::ToGames | FolderRow::ToDevice | FolderRow::UseThere | FolderRow::Combine | FolderRow::BringLarge | FolderRow::LeaveLarge) => again,
+            Some(FolderRow::FindGames | FolderRow::Tessera | FolderRow::ToGames | FolderRow::ToDevice | FolderRow::UseThere | FolderRow::Combine | FolderRow::BringLarge | FolderRow::LeaveLarge) => again,
             _ => false,
         },
         SettingsPage::GetShaders => {
@@ -5670,6 +5693,10 @@ enum GameFolder {
 enum FolderRow {
     Games(GameFolder),
     AddGames,
+    /// Look for new games now.
+    FindNow,
+    /// Whether Tessera looks for them by itself.
+    FindGames,
     /// A firmware collection in the config's `[paths] bios`.
     Bios(usize),
     /// Tessera's own firmware folder.
@@ -5732,6 +5759,7 @@ fn folder_rows(st: &State) -> Vec<FolderRow> {
             }
         }
     }
+    rows.extend([FolderRow::FindNow, FolderRow::FindGames]);
     if st.pick_folder.is_some() || st.save_picker.is_some() {
         rows.extend([FolderRow::ImportSaves, FolderRow::ExportCore, FolderRow::ExportSaves]);
     }
@@ -5797,7 +5825,8 @@ fn folder_row_action(st: &State, row: FolderRow) -> (&'static str, bool) {
             (if found { "Start" } else { "" }, false)
         }
         FolderRow::Tessera if st.session.is_some() || st.moving.is_some() => ("", false),
-        FolderRow::Tessera | FolderRow::ExportCore => ("Change", false),
+        FolderRow::FindNow if st.scan.is_some() => ("", false),
+        FolderRow::Tessera | FolderRow::ExportCore | FolderRow::FindGames => ("Change", false),
         FolderRow::AddGames | FolderRow::AddBios => ("Add", false),
         _ => ("Choose", false),
     }
@@ -5816,7 +5845,7 @@ fn settings_headings(st: &State, folders: &[FolderRow]) -> Vec<String> {
                 Some(FolderRow::Firmware(kind, _)) => kind.label(),
                 Some(FolderRow::Games(GameFolder::Platform(i))) if platform_firmware(st, *i) => "BIOS folders",
                 Some(FolderRow::Bios(_) | FolderRow::OwnBios | FolderRow::AddBios) => "BIOS folders",
-                Some(FolderRow::Games(_) | FolderRow::AddGames) => "Game folders",
+                Some(FolderRow::Games(_) | FolderRow::AddGames | FolderRow::FindNow | FolderRow::FindGames) => "Game folders",
                 Some(FolderRow::ImportSaves | FolderRow::ExportCore | FolderRow::ExportSaves) => "RetroArch",
                 _ => "Saves and settings",
             },
@@ -6067,6 +6096,16 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
             "Add a game folder".into(),
             String::new(),
             "Pick a folder with games in it. Folders inside it are searched too, and firmware is found in one called bios.".into(),
+        ),
+        FolderRow::FindNow => (
+            "Look for games now".into(),
+            if st.scan.is_some() { "Looking…" } else { "" }.into(),
+            "Look through the game folders for games that are new, changed or gone.".into(),
+        ),
+        FolderRow::FindGames => (
+            "Look for new games".into(),
+            if st.config.general.find_games { "Automatically" } else { "Only when I ask" }.into(),
+            "At start, and when your folders change. A slow card or network folder may do better with Only when I ask. Folders you add are looked through either way.".into(),
         ),
         FolderRow::Bios(i) => {
             let p = &st.config.paths.bios[i];
@@ -6422,6 +6461,11 @@ fn change_folder_row(st: &mut State, ui: &ComponentInstance, row: FolderRow) {
         FolderRow::Tessera if can_move_folder(st) => setup::open(st, ui, true),
         FolderRow::ImportSaves => ask_save_folder(st, SaveDirection::Import),
         FolderRow::ExportSaves => ask_save_folder(st, SaveDirection::Export),
+        FolderRow::FindNow if st.scan.is_none() => {
+            rebuild_game_folders(st);
+            st.scan_asked = true;
+        }
+        FolderRow::FindGames => switch_find_games(st),
         FolderRow::ExportCore => step_export_core(st, true),
         // Firmware that does something by itself starts, with no game.
         FolderRow::Firmware(kind, i) if kind.starts_alone() => {
@@ -6546,11 +6590,23 @@ fn game_folders(picked: &Option<Arc<dyn GameFolders>>, cli: &[PathBuf], settings
 fn rebuild_game_folders(st: &mut State) {
     st.folders = game_folders(&st.picked_folders, st.cli_dirs.as_deref().unwrap_or_default(), &st.config.paths);
     note_folders(st);
+    st.searched = (st.folder_names.clone(), st.folder_firmware.clone());
     let (folders, paths) = (st.folders.clone(), st.paths.clone());
     st.scan = Some(match st.scan.take() {
         Some(scan) => scan.restart(folders, paths),
         None => library::Scan::start(folders, paths, &st.entries),
     });
+}
+
+/// Look for new games by itself, or only when asked. The folders may have
+/// changed while it didn't.
+fn switch_find_games(st: &mut State) {
+    let on = !st.config.general.find_games;
+    st.config.general.find_games = on;
+    save_config(st);
+    if on {
+        rebuild_game_folders(st);
+    }
 }
 
 /// Android lists the BIOS files along with the games.
@@ -7202,7 +7258,7 @@ fn show_settings(st: &mut State, ui: &ComponentInstance) {
                     if selected {
                         help = row_help;
                     }
-                    skin::setting_row(&label, &value, row == FolderRow::ExportCore)
+                    skin::setting_row(&label, &value, matches!(row, FolderRow::ExportCore | FolderRow::FindGames))
                 })
                 .collect();
             (rows, help)
@@ -7728,7 +7784,7 @@ fn settings_input(
                     && (current_page(st) != SettingsPage::Cheats || st.settings_item < cheats(st).len())
                     && (current_page(st) != SettingsPage::Link || st.settings_item == 0)
                     || (current_page(st) == SettingsPage::Folders
-                        && folder_rows(st).get(st.settings_item) == Some(&FolderRow::ExportCore))
+                        && matches!(folder_rows(st).get(st.settings_item), Some(FolderRow::ExportCore | FolderRow::FindGames)))
                     || (current_page(st) == SettingsPage::Players && st.settings_item == players::ask_row(st))
             }
         };
