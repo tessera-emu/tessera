@@ -7,7 +7,7 @@ use tessera_core::{Framebuffer, StateReader, StateWriter};
 use crate::CLOCKS_PER_LINE;
 use crate::dots::Dots;
 use crate::state::{Done, Io};
-use crate::vdc::{DELAY, Vdc};
+use crate::vdc::{DELAY, Row, Vdc};
 
 const LINE: i32 = CLOCKS_PER_LINE as i32;
 /// The most lines in a frame.
@@ -20,6 +20,66 @@ const BORDER: usize = 0x100;
 /// The lines a TV shows of the picture, and the ones most games use.
 const TALL: std::ops::Range<usize> = 17..257;
 const USUAL: std::ops::Range<usize> = 25..249;
+
+/// A picture chip: every console has the first.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Chip {
+    First,
+    Second,
+}
+
+/// The SuperGrafx's second picture chip, and the chip that chooses between
+/// the two for each dot, Hudson's HuC6202.
+#[derive(Clone)]
+struct Second {
+    vdc: Vdc,
+    /// Its registers: two bytes of rules and two widths, as written, and as
+    /// they were when the line started.
+    rules: [u8; 6],
+    line: [u8; 6],
+    /// ST0, ST1 and ST2 go to the second chip.
+    sent: bool,
+}
+
+impl Second {
+    /// Which chip may show in a dot, and what goes in front.
+    #[inline]
+    fn rule(&self, dot: i32) -> u8 {
+        let r = &self.line;
+        let inside = |at: usize| dot <= i32::from(u16::from_le_bytes([r[at], r[at + 1]]));
+        match (inside(2), inside(4)) {
+            (true, true) => r[0] & 15,
+            (false, true) => r[0] >> 4,
+            (true, false) => r[1] & 15,
+            (false, false) => r[1] >> 4,
+        }
+    }
+
+    fn fields(&mut self, io: &mut Io) -> Done {
+        self.vdc.fields(io)?;
+        io.bytes(&mut self.rules)?;
+        io.bytes(&mut self.line)?;
+        io.bool(&mut self.sent)
+    }
+}
+
+/// The color that shows, of the two chips' own.
+#[inline]
+fn choose(rule: u8, a: u16, b: u16) -> u16 {
+    let clear = |v: u16| v & 15 == 0;
+    let sprite = |v: u16| v & 0x100 != 0;
+    match rule & 3 {
+        0 => 0,
+        1 => a,
+        2 => b,
+        _ if clear(a) => b,
+        _ if clear(b) => a,
+        _ => match (rule >> 2, sprite(a), sprite(b)) {
+            (1, false, true) | (2, true, false) => b,
+            _ => a,
+        },
+    }
+}
 
 /// A line as it was drawn.
 #[derive(Clone, Copy, Default)]
@@ -48,7 +108,8 @@ impl Line {
 }
 
 pub struct Video {
-    pub vdc: Vdc,
+    vdc: Vdc,
+    second: Option<Box<Second>>,
     dots: Dots,
     /// The clock, from the start of the line's sync.
     pub now: i32,
@@ -86,10 +147,19 @@ pub struct Video {
 }
 
 impl Video {
-    pub fn new() -> Video {
-        let dots = Dots::new();
+    pub fn new(supergrafx: bool) -> Video {
+        let dots = Dots::new(supergrafx);
+        let second = supergrafx.then(|| {
+            Box::new(Second {
+                vdc: Vdc::new(&dots, 4),
+                rules: [0x11, 0x11, 0, 0, 0, 0],
+                line: [0x11, 0x11, 0, 0, 0, 0],
+                sent: false,
+            })
+        });
         let mut video = Video {
-            vdc: Vdc::new(&dots),
+            vdc: Vdc::new(&dots, if supergrafx { 4 } else { 3 }),
+            second,
             dots,
             now: 0,
             since: 0,
@@ -131,6 +201,7 @@ impl Video {
         // All but the pictures, which are large.
         let mut fields = Video {
             vdc: self.vdc.clone(),
+            second: self.second.clone(),
             dots: self.dots.clone(),
             picture: Vec::new(),
             framebuffer: Framebuffer::new(0, 0),
@@ -175,6 +246,9 @@ impl Video {
 
     fn fields(&mut self, io: &mut Io) -> Done {
         self.vdc.fields(io)?;
+        if let Some(second) = &mut self.second {
+            second.fields(io)?;
+        }
         self.dots.fields(io)?;
         io.when(&mut self.now)?;
         io.u32(&mut self.since)?;
@@ -194,6 +268,9 @@ impl Video {
 
     fn find_next(&mut self) {
         self.next = self.vdc.next.min(self.look_at).min(LINE);
+        if let Some(second) = &self.second {
+            self.next = self.next.min(second.vdc.next);
+        }
     }
 
     /// Everything until clock `until`, that clock's included. A line's end
@@ -211,44 +288,89 @@ impl Video {
                     (_, false) => 264,
                     _ => self.lines,
                 };
+            } else if self.vdc.next != self.next {
+                self.step_second();
             } else {
                 let row = self.vdc.starts_row();
                 if row && self.vdc.row.on {
-                    self.finish_row();
+                    if self.second.is_some() {
+                        self.color_row(self.vdc.row.dot, self.vdc.row.width);
+                        self.vdc.row.on = false;
+                    } else {
+                        self.finish_row();
+                    }
                 }
                 self.vdc.step(&self.dots);
                 if row && self.vdc.row.on {
-                    self.start_row();
+                    self.start_row(self.vdc.row.dot, self.vdc.row.width);
                 }
             }
             self.find_next();
         }
     }
 
-    fn start_row(&mut self) {
+    /// The second chip's turn.
+    fn step_second(&mut self) {
+        let Some(second) = &mut self.second else {
+            return;
+        };
+        let row = second.vdc.starts_row();
+        let Row { on, dot, width, .. } = second.vdc.row;
+        if row && on {
+            self.color_row(dot, width);
+        }
+        let Some(second) = &mut self.second else {
+            return;
+        };
+        if row {
+            second.vdc.row.on = false;
+        }
+        second.vdc.step(&self.dots);
+        let Row { on, dot, width, .. } = second.vdc.row;
+        if row && on {
+            self.start_row(dot, width);
+        }
+    }
+
+    /// Color the line to the end of one chip's row, before that chip starts
+    /// another. The other chip may not be done.
+    fn color_row(&mut self, dot: i32, width: i32) {
+        self.color_both((dot + width - self.base).max(0) as usize);
+    }
+
+    /// The color around the picture.
+    fn border(&self) -> u16 {
+        match &self.second {
+            Some(second) if second.rule(1023) & 3 == 0 => self.palette[0],
+            _ => self.palette[BORDER],
+        }
+    }
+
+    fn start_row(&mut self, dot: i32, width: i32) {
         // The first pixel's way through this chip takes three dots, about.
-        let row = &self.vdc.row;
-        self.colored = 0;
-        self.held = self.palette[BORDER];
+        if self.second.is_none() || self.shown[self.line].width == 0 {
+            self.colored = 0;
+            self.held = self.border();
+        }
         let line = &mut self.shown[self.line];
         if line.width == 0 {
-            self.base = row.dot;
+            self.base = dot;
             line.length = self.dots.length;
-            line.start = self.dots.start(row.dot + DELAY) + [6, 11, 14][line.length as usize - 2];
+            line.start = self.dots.start(dot + DELAY) + [6, 11, 14][line.length as usize - 2];
         }
         // A line cut into narrow pictures has several.
-        self.offset = (row.dot - self.base).clamp(0, STRIDE as i32) as usize;
+        self.offset = (dot - self.base).clamp(0, STRIDE as i32) as usize;
         let at = self.line * STRIDE;
-        let end = (self.offset + row.width as usize).clamp(line.width, STRIDE);
+        let end = (self.offset + width as usize).clamp(line.width, STRIDE);
         self.picture[at + line.width..at + end].fill(self.held);
         line.width = end;
     }
 
     fn next_line(&mut self) {
-        if self.vdc.row.on {
+        if self.any_row() {
             self.finish_row();
         }
-        self.shown[self.line].border = self.palette[BORDER];
+        self.shown[self.line].border = self.border();
         self.now -= LINE;
         self.since = self.since.wrapping_add(LINE as u32);
         self.line += 1;
@@ -258,8 +380,16 @@ impl Video {
         let total = self.dots.total;
         self.dots.next_line();
         self.vdc.next_line(&self.dots, total, LINE);
+        if let Some(second) = &mut self.second {
+            second.vdc.row.on = false;
+            second.vdc.next_line(&self.dots, total, LINE);
+            second.line = second.rules;
+        }
         if self.line == self.lines - 3 {
             self.vdc.next_frame();
+            if let Some(second) = &mut self.second {
+                second.vdc.next_frame();
+            }
             self.show();
             self.top = self.line;
             self.frame = true;
@@ -274,13 +404,25 @@ impl Video {
 
     // ----- colors --------------------------------------------------------------
 
-    /// How many of the row's pixels there's room for.
+    /// A row is on its way out.
+    fn any_row(&self) -> bool {
+        self.vdc.row.on || self.second.as_ref().is_some_and(|s| s.vdc.row.on)
+    }
+
+    /// How many of the row's pixels there's room for. With two chips, whose
+    /// rows can start apart, they're counted from the line's first.
     fn fits(&self) -> usize {
+        if self.second.is_some() {
+            return self.shown[self.line].width;
+        }
         (self.vdc.row.width as usize).min(STRIDE - self.offset)
     }
 
     /// Color the row's pixels up to `to`.
     fn color(&mut self, to: usize) {
+        if self.second.is_some() {
+            return self.color_both(to);
+        }
         let row = &self.vdc.row;
         let to = to.min(self.fits());
         if !row.on || to <= self.colored {
@@ -298,6 +440,33 @@ impl Video {
         self.colored = to;
     }
 
+    /// Color the line's pixels up to `to` from the two chips' own.
+    fn color_both(&mut self, to: usize) {
+        let to = to.min(self.fits());
+        let from = self.colored;
+        let Some(second) = self.second.as_mut().filter(|_| to > from) else {
+            return;
+        };
+        let (mut a, mut b) = ([BORDER as u16; STRIDE], [BORDER as u16; STRIDE]);
+        for (vdc, out) in [(&mut self.vdc, &mut a), (&mut second.vdc, &mut b)] {
+            let (on, dot, width) = (vdc.row.on, vdc.row.dot, vdc.row.width);
+            let first = (dot - self.base).clamp(0, STRIDE as i32) as usize;
+            let (s, e) = (from.max(first), to.min(first + width as usize));
+            if on && s < e {
+                vdc.read_row(dot + DELAY + (e - first) as i32);
+                vdc.pixels(s - first, &mut out[s..e]);
+            }
+        }
+        let at = self.line * STRIDE;
+        for x in from..to {
+            let rule = second.rule(self.base + DELAY + x as i32);
+            let color = choose(rule, a[x] & 0x1FF, b[x] & 0x1FF);
+            self.picture[at + x] = self.palette[usize::from(color)];
+        }
+        self.held = self.picture[at + to - 1];
+        self.colored = to;
+    }
+
     fn finish_row(&mut self) {
         self.color(STRIDE);
         self.vdc.row.on = false;
@@ -306,11 +475,15 @@ impl Video {
     /// The processor has the palette between two clocks, and the pixels on
     /// their way through it in that time repeat the one before.
     fn hold(&mut self, from: i32, to: i32) {
-        if !self.vdc.row.on {
+        if !self.any_row() {
             return;
         }
         let length = self.dots.length;
-        let first = self.vdc.row.dot + DELAY;
+        let (first, offset) = if self.second.is_some() {
+            (self.base + DELAY, 0)
+        } else {
+            (self.vdc.row.dot + DELAY, self.offset)
+        };
         // Clocks from a dot's start until its pixel can be lost, and until
         // it's out.
         let (enters, leaves) = [(1, 6), (3, 11), (4, 14)][length as usize - 2];
@@ -320,7 +493,7 @@ impl Video {
         self.color(out);
         let lost = lost.min(self.fits());
         if lost > self.colored {
-            let at = self.line * STRIDE + self.offset;
+            let at = self.line * STRIDE + offset;
             self.picture[at + self.colored..at + lost].fill(self.held);
             self.colored = lost;
         }
@@ -358,6 +531,9 @@ impl Video {
                 self.run(self.now + 1);
                 self.dots.choose(value & 3, self.now + 2);
                 self.vdc.replace(&self.dots);
+                if let Some(second) = &mut self.second {
+                    second.vdc.replace(&self.dots);
+                }
                 self.find_next();
             }
             2 => self.index = self.index & 0x100 | usize::from(value),
@@ -374,41 +550,98 @@ impl Video {
     /// Whether the processor's access at a port of the picture chip has to
     /// wait a cycle, so as not to end too soon.
     #[inline]
-    pub fn waits(&self, port: u32, write: bool, fast: bool) -> bool {
-        self.vdc.waits(port, write) && self.vdc.blocks(self.now + if fast { 3 } else { 9 })
+    pub fn waits(&self, chip: Chip, port: u32, write: bool, fast: bool) -> bool {
+        let vdc = match (&self.second, chip) {
+            (Some(second), Chip::Second) => &second.vdc,
+            _ => &self.vdc,
+        };
+        vdc.waits(port, write) && vdc.blocks(self.now + if fast { 3 } else { 9 })
     }
 
-    pub fn read_picture(&mut self, port: u32, fast: bool) -> u8 {
+    /// Whether a picture chip had asked for the processor by `clock`.
+    #[inline]
+    pub fn asks(&self, clock: i32) -> bool {
+        self.vdc.asks(clock) || self.second.as_ref().is_some_and(|s| s.vdc.asks(clock))
+    }
+
+    /// Where a port of the first 1 KB leads, or none.
+    #[inline]
+    pub fn chip(&self, port: u32) -> Option<Chip> {
+        match port >> 3 & 3 {
+            _ if self.second.is_none() => Some(Chip::First),
+            0 => Some(Chip::First),
+            2 => Some(Chip::Second),
+            _ => None,
+        }
+    }
+
+    /// The chip ST0, ST1 and ST2 go to.
+    pub fn sent_to(&self) -> Chip {
+        match &self.second {
+            Some(second) if second.sent => Chip::Second,
+            _ => Chip::First,
+        }
+    }
+
+    /// The registers of the chip that chooses between the two.
+    pub fn read_rules(&self, port: u32) -> u8 {
+        match (&self.second, port & 31) {
+            (Some(s), 8..=13) => s.rules[port as usize & 7],
+            (Some(s), 14) => s.sent.into(),
+            (Some(_), 15) => 0,
+            _ => 0xFF,
+        }
+    }
+
+    pub fn write_rules(&mut self, port: u32, value: u8, fast: bool) {
+        self.run(self.now + if fast { 2 } else { 8 });
+        match (&mut self.second, port & 31) {
+            (Some(s), 11 | 13) => s.rules[port as usize & 7] = value & 3,
+            (Some(s), 8..=13) => s.rules[port as usize & 7] = value,
+            (Some(s), 14) => s.sent = value & 1 != 0,
+            _ => {}
+        }
+    }
+
+    fn vdc(&mut self, chip: Chip) -> (&mut Vdc, &Dots) {
+        match (&mut self.second, chip) {
+            (Some(second), Chip::Second) => (&mut second.vdc, &self.dots),
+            _ => (&mut self.vdc, &self.dots),
+        }
+    }
+
+    pub fn read_picture(&mut self, chip: Chip, port: u32, fast: bool) -> u8 {
+        let now = self.now;
+        let (vdc, dots) = self.vdc(chip);
         let v = match port & 3 {
             0 => {
                 let (sample, end) = if fast { (1, 3) } else { (7, 12) };
-                self.vdc
-                    .status(&self.dots, self.now - sample, self.now + end)
+                vdc.status(dots, now - sample, now + end)
             }
             1 => 0,
-            port => {
-                let ask = self.now + 2;
-                self.vdc.read(&self.dots, port == 3, ask)
-            }
+            port => vdc.read(dots, port == 3, now + 2),
         };
         self.find_next();
         v
     }
 
-    pub fn write_picture(&mut self, port: u32, value: u8, fast: bool) {
+    pub fn write_picture(&mut self, chip: Chip, port: u32, value: u8, fast: bool) {
         // Where a fast write that gets here at the same time would end.
         let end = if fast { 3 } else { 9 };
         match port & 3 {
-            0 => self.vdc.select(value),
+            0 => self.vdc(chip).0.select(value),
             1 => {}
             port => {
                 let high = port == 3;
                 self.run(self.now + end - 1);
-                self.vdc
-                    .write_early(&self.dots, high, value, self.now + end);
+                let now = self.now;
+                let (vdc, dots) = self.vdc(chip);
+                vdc.write_early(dots, high, value, now + end);
                 self.find_next();
                 self.run(self.now + end + 1);
-                self.vdc.write(&self.dots, high, value, self.now + end);
+                let now = self.now;
+                let (vdc, dots) = self.vdc(chip);
+                vdc.write(dots, high, value, now + end);
             }
         }
         self.find_next();
@@ -501,4 +734,31 @@ fn rgba(color: u16) -> [u8; 4] {
     const LEVELS: [u8; 8] = [0, 36, 73, 109, 146, 182, 219, 255];
     let level = |shift: u16| LEVELS[usize::from(color >> shift & 7)];
     [level(3), level(6), level(0), 0xFF]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The guide's grid of what two chips show, for each way to choose.
+    #[test]
+    fn the_second_chip_shows_through() {
+        let (clear, back, sprite) = (0x100, 0x025, 0x13A);
+        let all = [clear, back, sprite];
+        for mode in 0..4 {
+            let wins: Vec<bool> = all
+                .iter()
+                .flat_map(|a| all.map(|b| (*a, b ^ 0x40)))
+                .map(|(a, b)| choose(mode << 2 | 3, a, b) == b)
+                .collect();
+            let mut b = [true, true, true, false, false, false, false, false, false];
+            b[5] = mode == 1;
+            b[7] = mode == 2;
+            assert_eq!(wins, b, "{mode}");
+        }
+        assert_eq!(
+            [0, 1, 2].map(|r| choose(r, back, sprite)),
+            [0, back, sprite]
+        );
+    }
 }

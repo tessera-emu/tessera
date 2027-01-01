@@ -46,10 +46,9 @@ pub enum SystemKind {
     Sg1000,
     MasterSystem,
     GameGear,
-    /// The TurboGrafx-16 and the SuperGrafx: their games show in the
-    /// library, and none plays yet.
+    /// The TurboGrafx-16 and the SuperGrafx.
     PcEngine,
-    /// The TurboGrafx-CD, the same.
+    /// The TurboGrafx-CD: its games show in the library, and none plays yet.
     PcEngineCd,
 }
 
@@ -904,9 +903,8 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let title = tessera_megadrive::Header::parse(&file.data).map_or_else(String::new, |h| h.title);
             (Box::new(console), title)
         }
-        SystemKind::PcEngine if kind.game_system(&file).id != tessera_pcengine::INFO.id => return Err(LoadError::NotPlayableYet { system: kind.game_system(&file).shown_name() }),
         SystemKind::PcEngine => {
-            let console = tessera_pcengine::PcEngine::new(&file.data, crc32(tessera_pcengine::card(&file.data))).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            let console = tessera_pcengine::PcEngine::new(&file.data, crc32(tessera_pcengine::card(&file.data)), kind.game_system(&file).id == SUPERGRAFX.id).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())
         }
         SystemKind::Sg1000 => {
@@ -1432,7 +1430,11 @@ mod tests {
         for (name, system) in [("Game.pce", "pcengine"), ("Game.sgx", "supergrafx")] {
             let id = identify(name, copied.clone()).unwrap();
             assert_eq!((id.kind, id.system.id, id.crc32), (SystemKind::PcEngine, system, Some(crc32(&copied[512..]))));
-            assert_eq!(load(name, copied.clone()).is_ok(), system == "pcengine", "SuperGrafx games don't play yet");
+            let mut console = load(name, copied.clone()).unwrap().system;
+            let ram = |s: &dyn System| s.memory_regions()[0].size;
+            assert_eq!(ram(console.as_ref()), if system == "pcengine" { 0x2000 } else { 0x8000 });
+            console.apply_setting("console", "turbografx").unwrap();
+            assert_eq!(ram(console.as_ref()), 0x2000);
         }
         // A disc starts with music, a warning for CD players, as a Sega
         // CD's soundtrack does.

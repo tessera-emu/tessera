@@ -30,7 +30,8 @@ fn folder() -> PathBuf {
 
 fn run(path: &std::path::Path) -> Vec<String> {
     let file = std::fs::read(path).unwrap();
-    let mut console = PcEngine::new(&file, 0).unwrap();
+    let supergrafx = path.extension().is_some_and(|e| e == "sgx");
+    let mut console = PcEngine::new(&file, 0, supergrafx).unwrap();
     let mut ram = vec![0; 0x2000];
     for _ in 0..20_000 {
         console.run_frame(&InputState::default());
@@ -93,8 +94,13 @@ fn turbo_tests() {
         "video/sprites",
         "video/dma",
         "video/satb",
+        "supergrafx/vpc.sgx",
+        "supergrafx/dual.sgx",
     ] {
-        let path = dir.join(name).with_extension("pce");
+        let mut path = dir.join(name);
+        if path.extension().is_none() {
+            path.set_extension("pce");
+        }
         if !path.is_file() {
             println!("{name}: not there");
             continue;
@@ -125,25 +131,33 @@ fn sum(console: &PcEngine, middle: i32) -> u64 {
     sum
 }
 
-/// The two programs that are looked at, against sums of the pictures that
-/// were the same as their `reference.png`.
+/// The programs that are looked at, against sums of the pictures that were the
+/// same as their `reference.png`. The SuperGrafx's sixth band, in dots half as
+/// long, is three of the console's clocks later than drawn there.
 #[test]
 fn turbo_tests_pictures() {
     let load = |name: &str| {
-        let file = std::fs::read(folder().join("visual").join(name)).ok()?;
-        Some(PcEngine::new(&file, 0).unwrap())
+        let file = std::fs::read(folder().join(name)).ok()?;
+        Some(PcEngine::new(&file, 0, name.ends_with(".sgx")).unwrap())
     };
     let input = InputState::default();
-    if let Some(mut console) = load("visual.pce") {
+    if let Some(mut console) = load("visual/visual.pce") {
         (0..300).for_each(|_| console.run_frame(&input));
         assert_eq!(sum(&console, 0), 18038982587730725477);
     }
-    if let Some(mut console) = load("visual-maps.pce") {
+    if let Some(mut console) = load("visual/visual-maps.pce") {
         // It counts to 11, a second each, and only the number changes.
         (0..60).for_each(|_| console.run_frame(&input));
         for frame in 0..11 * 60 {
             console.run_frame(&input);
             assert_eq!(sum(&console, 16), 6412121202803959717, "{frame}");
+        }
+    }
+    if let Some(mut console) = load("supergrafx/visual-sgx.sgx") {
+        (0..300).for_each(|_| console.run_frame(&input));
+        for frame in 0..60 {
+            console.run_frame(&input);
+            assert_eq!(sum(&console, 0), 7644568895917667989, "{frame}");
         }
     }
 }

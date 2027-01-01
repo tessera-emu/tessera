@@ -316,6 +316,9 @@ const SPREAD: [u64; 256] = {
 
 #[derive(Clone)]
 pub struct Vdc {
+    /// Clocks from the end of the processor's access to the memory until it
+    /// may go on.
+    release: i32,
     pub vram: Box<[u16; 0x8000]>,
     table: [u16; 256],
 
@@ -426,8 +429,9 @@ pub struct Vdc {
 }
 
 impl Vdc {
-    pub fn new(dots: &Dots) -> Vdc {
+    pub fn new(dots: &Dots, release: i32) -> Vdc {
         let mut vdc = Vdc {
+            release,
             vram: vec![0; 0x8000].try_into().unwrap(),
             table: [0; 256],
             select: 0,
@@ -1333,7 +1337,10 @@ impl Vdc {
         };
         self.request = Request::Runs;
         let done = dots.later(event.dot, time);
-        self.set(What::Turn, Event::new(dots, done, Edge::Pixel, 3));
+        self.set(
+            What::Turn,
+            Event::new(dots, done, Edge::Pixel, self.release),
+        );
     }
 
     fn step_by(&self) -> u16 {
@@ -1531,11 +1538,11 @@ impl Vdc {
             self.set(What::Table, again);
         }
         self.find_next();
-        // The memory was done three clocks before the processor may go on.
+        // The memory was done before the processor may go on.
         let busy = match self.request {
             Request::None => false,
             Request::Waits(_) => true,
-            Request::Runs => self.at(What::Turn).saturating_sub(3) > sample,
+            Request::Runs => self.at(What::Turn).saturating_sub(self.release) > sample,
         };
         seen | if busy { BUSY } else { 0 }
     }

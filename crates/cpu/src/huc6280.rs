@@ -67,6 +67,11 @@ pub trait Bus {
     fn cycle(&mut self);
     fn read(&mut self, addr: u32) -> u8;
     fn write(&mut self, addr: u32, value: u8);
+    /// ST0, ST1 or ST2 writes to the picture chip's port at `addr`. With two
+    /// such chips, which one is up to the console.
+    fn send(&mut self, addr: u32, value: u8) {
+        self.write(addr, value);
+    }
     /// The interrupts asked for and not turned off: [`IRQ1`], [`IRQ2`] and
     /// [`TIMER`].
     fn interrupts(&self) -> u8;
@@ -205,6 +210,14 @@ impl Cpu {
         } else if B::REGISTERS && INTERRUPTS.contains(&addr) && addr & 3 == 3 {
             // The timer's, taken back in time. One only turned off isn't.
             self.seen &= bus.interrupts() | !TIMER;
+        }
+    }
+
+    fn send<B: Bus>(&mut self, bus: &mut B, addr: u32, v: u8) {
+        self.idle(bus);
+        bus.send(addr, v);
+        if B::REGISTERS {
+            bus.cycle();
         }
     }
 
@@ -815,7 +828,7 @@ impl Cpu {
                     0x13 => 2,
                     _ => 3,
                 };
-                self.write_bus(bus, VDC + port, v);
+                self.send(bus, VDC + port, v);
             }
 
             // TMA, TAM
