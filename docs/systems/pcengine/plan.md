@@ -1,7 +1,7 @@
 # TurboGrafx-16 and PC Engine plan
 
-Draft, 2026-12-31. Steps 0 to 2 are done, and step 3 but for a level played
-by hand: cards play, with their sound, controllers and saves.
+Draft, 2026-12-31. Steps 0 to 3 are done: cards play, with their sound,
+controllers and saves.
 
 **Goal:** NEC's PC Engine (1987) and its American TurboGrafx-16, the
 SuperGrafx, and the CD add-on with all its cards: accurate first, every
@@ -136,7 +136,7 @@ right.
   memory every system takes; the console had no codes of its own
 - [x] `replay` over 23 cards, a minute each: all go on exactly after a state
   and a rewind
-- [ ] A game played through a level by hand
+- [x] A game played through a level by hand
 
 **Done when:** `replay` agrees with itself and a game plays through a level
 by hand.
