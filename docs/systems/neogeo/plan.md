@@ -1,7 +1,7 @@
 # Neo Geo and Neo Geo CD plan
 
 Begun 2026-12-31, on the [decisions](#decisions) as recommended; any can
-still change. All the cartridge games can be played.
+still change. All the cartridge games can be played, and the one disc there is.
 
 **Goal:** SNK's Neo Geo, in the arcade (MVS, 1990) and at home (AES), and the
 Neo Geo CD and CDZ: accurate first, every game of the library starts, and
@@ -98,7 +98,7 @@ first pull request, and 6 and 7 the second.
 - [x] `tools/fetch-neogeo-test-roms.sh` fetches the diagnostics BIOS, pinned.
   ngdevkit's examples
   aren't offered built, so they wait until something needs them
-- [ ] The icons and the pads, from photos of the front or the top
+- [x] The icons and the pads, from photos of the front or the top
 
 **Done when:** all 119 games show in the library with their full titles, and
 starting one says it can't be played yet.
@@ -191,17 +191,25 @@ app says it's starting meanwhile.
 
 ### 6. The CD
 
-- [ ] The disc controller, the memory it fills and the CD audio
-- [ ] The CD and the CDZ, with the BIOS of each
+- [x] The disc controller, the memory it fills and the CD audio
+- [x] The CD and the CDZ, with the BIOS of each
 
 **Done when:** *Flying Power Disc* plays with its music.
 
+**Done** 2027-01-01: it plays into a match on the CDZ, the top loader, the front
+loader and the Universe BIOS, all unpatched, and the music is the same as the
+disc's tracks. `replay` agrees with itself, rewind too. It runs at 2,300 frames a
+second on a Mac; the Retroid hasn't been measured.
+
 ### 7. Every disc
 
-- [ ] Every disc at hand run, and the problems looked into
-- [ ] Loading faster, as a setting
+- [x] Every disc at hand run, and the problems looked into
+- [x] Loading faster, as a setting
 
 **Done when:** every disc starts, or has its reason on a list.
+
+**Done** 2027-01-01, but there was only the one disc, so this should be run again
+with more.
 
 ## Risks
 

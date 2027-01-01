@@ -17,23 +17,23 @@ use crate::rtc::Rtc;
 use crate::video::{self, Tiles, Video, Wiring};
 use crate::ym2610::Ym2610;
 
-const M68K: u64 = 2;
-const Z80: u64 = 6;
+pub const M68K: u64 = 2;
+pub const Z80: u64 = 6;
 /// The board starts over if a game leaves it alone for so long.
-const WATCHDOG: u64 = 3_244_030;
+pub const WATCHDOG: u64 = 3_244_030;
 /// The BIOS's 128 KB, and the sound programs' part that never moves.
 const BIOS: usize = 0x2_0000;
 const SOUND_FIXED: u16 = 0x8000;
 
 // The system latch's lines: each written by itself, all 0 from a reset.
-const SHADOW: u8 = 1;
-const CART_VECTORS: u8 = 1 << 1;
+pub const SHADOW: u8 = 1;
+pub const CART_VECTORS: u8 = 1 << 1;
 const CARD_LOCK: u8 = 1 << 2;
 const CARD_UNLOCK: u8 = 1 << 3;
 /// The cartridge's text and sound program rather than the board's.
 const CART_CHIPS: u8 = 1 << 5;
 const BACKUP_UNLOCK: u8 = 1 << 6;
-const FIRST_PALETTE: u8 = 1 << 7;
+pub const FIRST_PALETTE: u8 = 1 << 7;
 
 /// What kind of board it is, and how it's set.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -94,12 +94,12 @@ pub struct Board {
 /// The windows as a program that never moves them has them.
 const WINDOWS: [u32; 4] = [0x8000, 0xC000, 0xE000, 0xF000];
 
-fn word(memory: &[u8], at: usize) -> u16 {
+pub fn word(memory: &[u8], at: usize) -> u16 {
     u16::from_be_bytes([memory[at], memory[at + 1]])
 }
 
 /// Writes a word, or the half of it that `half` has.
-fn put(memory: &mut [u8], at: usize, value: u16, half: u16) {
+pub fn put(memory: &mut [u8], at: usize, value: u16, half: u16) {
     if half & 0xFF00 != 0 {
         memory[at] = (value >> 8) as u8;
     }
@@ -135,6 +135,7 @@ impl Wires {
             shrink: &self.bios.shrink,
             shadow: self.latch & SHADOW != 0,
             second_palette: self.latch & FIRST_PALETTE == 0,
+            dark: false,
         };
         self.video.run_to(self.clock, &wiring);
     }

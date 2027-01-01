@@ -1,6 +1,6 @@
 //! SNK's Neo Geo, in the arcade and at home, with the Neo Geo CD.
 //!
-//! The arcade board and the home console run so far. The rest follows
+//! The arcade board, the home console and the CD run. What's left is in
 //! `docs/systems/neogeo/plan.md`.
 
 #![allow(clippy::precedence)]
@@ -8,6 +8,7 @@
 mod bios;
 mod board;
 mod cart;
+mod cd;
 mod console;
 mod controls;
 mod fm;
@@ -21,6 +22,7 @@ pub mod ym2610;
 
 pub use bios::{Bios, Chips};
 pub use cart::{LoadError, put_right};
+pub use cd::NeoGeoCd;
 pub use console::NeoGeo;
 
 use tessera_core::{BiosFile, Button, SettingDef, SettingKind, SystemInfo};
@@ -124,6 +126,46 @@ pub const SETTINGS: &[SettingDef] = &[
     },
 ];
 
+pub const CD_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "console",
+        label: "Console",
+        description: "The CDZ reads discs twice as fast as the first two. Each has its own BIOS, in neocdz.zip or neocd.zip, and if yours isn't there, another is used. The Universe BIOS runs on a CDZ and has menus for cheats and the region. The game starts again when it changes.",
+        kind: SettingKind::Choice(&[
+            ("cdz", "CDZ"),
+            ("top", "Top loader"),
+            ("front", "Front loader"),
+            ("universe", "Universe BIOS"),
+        ]),
+        default: "cdz",
+    },
+    SettingDef {
+        key: "region",
+        label: "Region",
+        description: "Sets the language and, in some games, what is shown. The game starts again when it changes.",
+        kind: SettingKind::Choice(&[
+            ("europe", "Europe"),
+            ("america", "America"),
+            ("japan", "Japan"),
+        ]),
+        default: "europe",
+    },
+    SettingDef {
+        key: "fast-loading",
+        label: "Faster loading",
+        description: "While a game reads from the disc, the console runs as fast as eight times. Animations on a loading screen go by as fast.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+    SettingDef {
+        key: "hide-edges",
+        label: "Hide the edges",
+        description: "Leaves out the outer 8 columns on each side, which a TV hid and many games leave black.",
+        kind: SettingKind::Toggle,
+        default: "false",
+    },
+];
+
 pub const BIOS: &[BiosFile] = &[
     BiosFile {
         file_name: "neogeo.zip",
@@ -144,15 +186,15 @@ pub const BIOS: &[BiosFile] = &[
 pub const CD_BIOS: &[BiosFile] = &[
     BiosFile {
         file_name: "neocdz.zip",
-        alt_names: &[],
-        description: "Neo Geo CDZ BIOS, as MAME has it",
+        alt_names: &["neocd.bin", "neocd_z.rom", "uni-bioscd.rom"],
+        description: "Neo Geo CDZ BIOS, as MAME has it, with the Universe BIOS if you have it",
         size: 0,
         required: true,
     },
     BiosFile {
         file_name: "neocd.zip",
-        alt_names: &[],
-        description: "Neo Geo CD BIOS, as MAME has it",
+        alt_names: &["top-sp1.bin", "neocd_t.rom", "front-sp1.bin", "neocd_f.rom"],
+        description: "The first two consoles' BIOSes, as MAME has them, for the Console setting",
         size: 0,
         required: false,
     },

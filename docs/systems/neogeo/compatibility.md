@@ -23,7 +23,25 @@ On a Retroid Pocket 5, *Metal Slug 3*, *Metal Slug 5* and *The King of Fighters
 are quite those of a real board, and how a game feels to play. If you find
 a problem, please open an issue with the game and where it happens.
 
+## Neo Geo CD
+
+One disc, *Flying Power Disc* (*Windjammers*), on 2027-01-01, on a Mac without
+the app and with scripted buttons:
+
+- **It starts** on the CDZ, the top loader, the front loader and the Universe
+  BIOS, loads with its loading screens, and shows its title, its demo and a
+  match right.
+- **Its music** is the disc's: the same as the track, sample for sample but for
+  the change of rate, and in time with it.
+- **Regions** change its name and language.
+- **A recording** of a minute plays back exactly the same, and after a rewind.
+
+It hasn't been played by hand yet, nor on a handheld. No game has saved to the
+console's memory.
+
 ## Not tried
+
+- **Every other CD game.** There was only the one disc.
 
 - ***The Irritating Maze* and *Pop 'n Bounce*,** whose trackball and dials are
   built from how MAME has them.

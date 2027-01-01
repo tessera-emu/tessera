@@ -1,4 +1,5 @@
 Copyright (c) 2022-2026 Rupert Carmichael
+Copyright (c) 2026 Romain Tisserand (the Neo Geo CD's parts)
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without

@@ -4,6 +4,7 @@ Its cartridges' protection: copyright S. Smith, David Haywood, Fabio Priuli,
 iq_132, Razoola and Mr.K.
 PRO-CT0: copyright cam900.
 Its controllers: copyright Fabio Priuli.
+The Neo Geo CD's drive: copyright David Haywood.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
