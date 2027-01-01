@@ -1,6 +1,6 @@
 //! The console: the processor, and everything it's wired to.
 
-use tessera_core::disc::Disc;
+use tessera_core::disc::{self, Disc, SECTOR_BYTES};
 use tessera_core::{
     BiosFile, Framebuffer, InputState, MemoryRegion, SettingDef, StateError, StateReader,
     StateWriter, System, SystemInfo,
@@ -15,7 +15,8 @@ use crate::psg::Psg;
 use crate::state::Io;
 use crate::video::{Chip, Video};
 use crate::{
-    BETTER_ON_SUPERGRAFX, BUTTONS, CD_BIOS, CD_INFO, CD_SETTINGS, INFO, SETTINGS, THREE_BUTTONS,
+    BETTER_ON_SUPERGRAFX, BUTTONS, CD_BIOS, CD_INFO, CD_SETTINGS, GAMES_EXPRESS_SECTOR, INFO,
+    SETTINGS, THREE_BUTTONS, is_games_express,
 };
 
 /// The game couldn't be started.
@@ -300,8 +301,13 @@ pub struct PcEngine {
     /// The CD add-on is there, and the System Cards found for it, by their
     /// place in [`CD_BIOS`], the better first.
     has_cd: bool,
+    /// The disc is Games Express's, and starts from their card only.
+    games_express: bool,
     system_cards: Vec<(usize, Card)>,
 }
+
+/// The Games Express card's place in [`CD_BIOS`].
+const EXPRESS: usize = 3;
 
 const STATE: [u8; 4] = *b"PCE ";
 const STATE_VERSION: u16 = 2;
@@ -324,6 +330,7 @@ impl PcEngine {
             wants_supergrafx: supergrafx || BETTER_ON_SUPERGRAFX.contains(&crc32),
             supergrafx: None,
             has_cd: false,
+            games_express: false,
             system_cards: Vec::new(),
         };
         console.reset();
@@ -332,7 +339,10 @@ impl PcEngine {
 
     /// One with the CD add-on, and a disc in it. It starts once it's given a
     /// System Card ([`System::load_bios`]).
-    pub fn with_disc(disc: Box<dyn Disc>) -> PcEngine {
+    pub fn with_disc(mut disc: Box<dyn Disc>) -> PcEngine {
+        let mut sector = [0; SECTOR_BYTES];
+        let games_express = disc.read_sector(GAMES_EXPRESS_SECTOR, &mut sector).is_ok()
+            && disc::user_data(&sector).is_some_and(is_games_express);
         // Nothing in the slot: the processor reads 0xFF.
         let card = Card::new(&[0xFF; 0x2000]).expect("it isn't empty");
         let mut console = PcEngine {
@@ -343,6 +353,7 @@ impl PcEngine {
             wants_supergrafx: false,
             supergrafx: None,
             has_cd: true,
+            games_express,
             system_cards: Vec::new(),
         };
         console.wires.cd = Some(Box::new(Cd::new(Some(disc), true, 0)));
@@ -356,14 +367,17 @@ impl PcEngine {
 
     /// Switch the console off and on, as one or the other.
     fn power(&mut self, supergrafx: bool) {
-        let card = self.system_cards.first().map(|(_, card)| card);
+        let card = self.system_card().map(|(_, card)| card);
         let mut wires = Wires::new(card.unwrap_or(&self.wires.card).clone(), supergrafx);
         wires.card.reset();
         wires.saves.data = self.wires.saves.data;
         wires.pads.kind = self.chosen.unwrap_or(self.wanted);
         if self.has_cd {
-            // Only the newest System Card has memory on it.
-            let super_card = self.system_cards.first().is_none_or(|(i, _)| *i == 0);
+            // Only the newest System Card has memory on it. Games Express's
+            // goes in a Duo, which has as much inside.
+            let super_card = self
+                .system_card()
+                .is_none_or(|(i, _)| *i == 0 || *i == EXPRESS);
             wires.put_cd(self.take_disc(), super_card);
             if let (Some(now), Some(was)) = (&mut wires.base, &mut self.wires.base) {
                 now.ram = std::mem::take(&mut was.ram);
@@ -372,6 +386,12 @@ impl PcEngine {
         self.wires = wires;
         self.cpu = Cpu::new();
         self.cpu.reset(&mut self.wires);
+    }
+
+    /// The best card there is for the disc.
+    fn system_card(&self) -> Option<&(usize, Card)> {
+        let fits = |i: usize| (i == EXPRESS) == self.games_express;
+        self.system_cards.iter().find(|(i, _)| fits(*i))
     }
 
     fn take_disc(&mut self) -> Option<Box<dyn Disc>> {
@@ -558,18 +578,24 @@ impl System for PcEngine {
             ));
         };
         let card = Card::new(data).ok_or_else(|| format!("{file_name} is empty"))?;
-        let first = self.system_cards.first().map(|(i, _)| *i);
+        let was = self.system_card().map(|(i, _)| *i);
         self.system_cards.retain(|(n, _)| *n != i);
         self.system_cards.push((i, card));
         self.system_cards.sort_by_key(|(i, _)| *i);
-        if first.is_none_or(|first| i <= first) {
+        let now = self.system_card().map(|(i, _)| *i);
+        if now != was || now == Some(i) {
             self.reset();
         }
         Ok(())
     }
 
     fn missing_firmware(&self) -> Option<&'static str> {
-        (self.has_cd && self.system_cards.is_empty()).then_some("a System Card (syscard3.pce)")
+        let card = if self.games_express {
+            "the Games Express card (gexpress.pce)"
+        } else {
+            "a System Card (syscard3.pce)"
+        };
+        (self.has_cd && self.system_card().is_none()).then_some(card)
     }
 
     fn settings(&self) -> &'static [SettingDef] {

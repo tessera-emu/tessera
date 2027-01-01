@@ -1,7 +1,6 @@
 # TurboGrafx-16 and PC Engine plan
 
-Draft, 2026-12-31. Done, but for the Games Express card, which
-no disc here needs.
+Draft, 2026-12-31. All of its steps are done.
 
 **Goal:** NEC's PC Engine (1987) and its American TurboGrafx-16, the
 SuperGrafx, and the CD add-on with all its cards: accurate first, every
@@ -192,7 +191,7 @@ together, and an Arcade Card game plays.
   [the problems looked into](compatibility.md)
 - [x] The older System Cards, used if the newer isn't there, and the Memory
   Base 128. Five games don't start without that box
-- [ ] The Games Express card: no disc that needs it was at hand
+- [x] The Games Express card, with one of the six discs that need it
 - [x] Speed on the Retroid Pocket 5: eight discs run at 462 to 513 frames a
   second
 - [x] The guide's page

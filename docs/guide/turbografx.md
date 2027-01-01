@@ -60,7 +60,10 @@ Press Run when its screen asks for it. Nothing else has to be set:
   game that uses it may ask to format it the first time: choose 初期化, then YES.
 
 All [374 discs tried](../systems/pcengine/compatibility.md#cd-games) start.
-Discs by Games Express, which needed a card of their own, aren't supported.
+
+The six discs by Games Express need that company's own card instead: put yours
+in the BIOS folder as `gexpress.pce` or `gecard.pce`. Tessera tells those discs
+from the rest.
 
 ## SuperGrafx
 

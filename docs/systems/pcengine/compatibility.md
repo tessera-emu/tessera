@@ -42,8 +42,9 @@ All 374 ran a second time once the Memory Base 128 was there. Only games that
 know it did anything else than before, and the 23 of those ran once more with
 its final version.
 
-Not tried: the six discs by Games Express, which need its own card. None was
-at hand.
+Of Games Express's six discs, which start from a card of their own, one was at
+hand: *CD Hanafuda: Bishoujo Fan Club* starts and plays, and went on exactly the
+same from a recording and after a rewind.
 
 ## Not faults
 

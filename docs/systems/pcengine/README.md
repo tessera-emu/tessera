@@ -17,6 +17,7 @@ The System Cards are looked for under these names, in the BIOS folder:
 | File | Needed? | What it adds |
 |---|---|---|
 | `syscard3.pce` (or `syscard3u.pce`) | For CD games | System Card 3.0, with the memory most later games need |
+| `gexpress.pce` (or `gecard.pce`) | For Games Express's discs | The card those start from, and no other |
 | `syscard2.pce`, `syscard1.pce` | No | Used only if the newer isn't there. Many games don't start on them |
 
 For players: [its page in the guide](../../guide/turbografx.md). Also here: the
@@ -51,7 +52,7 @@ For players: [its page in the guide](../../guide/turbografx.md). Also here: the
 - **Index marks past the first, and the flag for pre-emphasis,** which disc
   images don't keep, so the drive can't tell of them. Those are the two tests
   that fail.
-- **The Games Express card,** and choosing an older System Card.
+- **Choosing an older System Card** while the newest is there.
 - **The TurboLink cable** isn't there.
 - **The sound** hasn't been set beside a console's.
 

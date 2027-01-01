@@ -1451,8 +1451,19 @@ mod tests {
         let mut loaded = load_disc("Game.cue", sheet(), &mut beside).unwrap();
         assert_eq!((loaded.kind, loaded.system.info().id, loaded.title.as_str()), (SystemKind::PcEngineCd, "pcenginecd", "Game"));
         assert!(loaded.system.missing_firmware().is_some());
+        loaded.system.load_bios("gexpress.pce", &[0xEA; 0x8000]).unwrap();
+        assert!(loaded.system.missing_firmware().is_some(), "that card is for other discs");
         loaded.system.load_bios("syscard3.pce", &[0xEA; 0x4_0000]).unwrap();
         assert!(loaded.system.missing_firmware().is_none());
+        // And one of those, which takes no other card.
+        let mut beside = |_: &str| -> std::io::Result<Box<dyn ReadSeek>> { Ok(Box::new(Cursor::new(disc::tests::games_express_image()))) };
+        let sheet = || Box::new(Cursor::new(b"FILE \"Game.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n".to_vec()));
+        assert_eq!(identify_file("Game.cue", sheet(), &mut beside).unwrap().kind, SystemKind::PcEngineCd);
+        let mut console = load_disc("Game.cue", sheet(), &mut beside).unwrap().system;
+        console.load_bios("syscard3.pce", &[0xEA; 0x4_0000]).unwrap();
+        assert_eq!(console.missing_firmware(), Some("the Games Express card (gexpress.pce)"));
+        console.load_bios("gexpress.pce", &[0xEA; 0x8000]).unwrap();
+        assert!(console.missing_firmware().is_none());
     }
 
     #[test]

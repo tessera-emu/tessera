@@ -122,7 +122,7 @@ pub const CD_BIOS: &[BiosFile] = &[
     BiosFile {
         file_name: "gexpress.pce",
         alt_names: &["gecard.pce"],
-        description: "Game Express card, for that company's CD games",
+        description: "Games Express card, for that company's CD games only",
         size: 0,
         required: false,
     },
@@ -203,6 +203,16 @@ pub fn is_cd(sector: &[u8]) -> bool {
         .get(0x20..)
         .is_some_and(|s| s.starts_with(b"PC Engine CD-ROM SYSTEM"))
 }
+
+/// Whether `sector`, a disc's seventeenth, says the disc is one of Games
+/// Express's. They start from a card of their own, and have none of what the
+/// System Card looks for.
+pub fn is_games_express(sector: &[u8]) -> bool {
+    sector.starts_with(b"\x01CD001\x01\x00HACKER CD ROM SYSTEM")
+}
+
+/// The disc's sector [`is_games_express`] reads.
+pub const GAMES_EXPRESS_SECTOR: u32 = 16;
 
 #[cfg(test)]
 mod tests {
