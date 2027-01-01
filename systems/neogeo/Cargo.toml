@@ -8,3 +8,6 @@ publish.workspace = true
 
 [dependencies]
 tessera-core.workspace = true
+tessera-cpu.workspace = true
+# The BIOS comes as MAME has it, in an archive.
+zip.workspace = true

@@ -5725,6 +5725,8 @@ name = "tessera-neogeo"
 version = "0.1.0"
 dependencies = [
  "tessera-core",
+ "tessera-cpu",
+ "zip",
 ]
 
 [[package]]

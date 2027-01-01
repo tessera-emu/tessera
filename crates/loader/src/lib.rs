@@ -742,6 +742,28 @@ fn neo_geo_archive(name: &str, file: impl Read + std::io::Seek, beside: &mut Bes
     Ok(Some(game))
 }
 
+/// Build a Neo Geo game from the archive `data`, and the one of the game
+/// it's a variant of.
+fn neo_geo(name: &str, data: Vec<u8>, game: &neogeo::Cartridge, beside: &mut Beside) -> Result<Loaded, LoadError> {
+    // The later boards scramble what's in their chips, or answer questions.
+    if !game.board.is_empty() {
+        return Err(LoadError::NotPlayableYet { system: "Protected Neo Geo" });
+    }
+    let invalid = |e: zip::result::ZipError| LoadError::InvalidRom(Box::new(e));
+    let mut archives = vec![zip::ZipArchive::new(Box::new(Cursor::new(data)) as Box<dyn ReadSeek>).map_err(invalid)?];
+    if !game.parent.is_empty() && let Ok(other) = beside(&format!("{}.zip", game.parent)) {
+        archives.extend(zip::ZipArchive::new(other).ok());
+    }
+    let image = neogeo::put_together(game, &mut archives).map_err(invalid)?;
+    Ok(Loaded {
+        system: Box::new(tessera_neogeo::NeoGeo::new(image).map_err(|e| LoadError::InvalidRom(Box::new(e)))?),
+        kind: SystemKind::NeoGeo,
+        title: game.title.to_string(),
+        // As with a disc: too much to keep twice.
+        file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
+    })
+}
+
 /// What a `.neo` file is, from its header.
 fn neo_identity(name: &str, header: &[u8]) -> Result<Identity, LoadError> {
     if !tessera_neogeo::is_neo(header) {
@@ -957,8 +979,10 @@ pub fn disc_names(name: &str) -> Vec<String> {
 /// [`load`], and for a Genesis cartridge the disc of the same name beside
 /// it ([`disc_names`]), if there is one.
 pub fn load_beside(name: &str, data: Vec<u8>, beside: &mut Beside) -> Result<Loaded, LoadError> {
-    if is_zip(&data) && neo_geo_archive(name, Cursor::new(&data), beside)?.is_some() {
-        return Err(LoadError::NotPlayableYet { system: NEO_GEO.name });
+    if is_zip(&data)
+        && let Some(game) = neo_geo_archive(name, Cursor::new(&data), beside)?
+    {
+        return neo_geo(name, data, game, beside);
     }
     let mut loaded = load(name, data)?;
     if loaded.kind != SystemKind::Megadrive {
@@ -987,7 +1011,7 @@ pub fn load_beside(name: &str, data: Vec<u8>, beside: &mut Beside) -> Result<Loa
 
 /// Unpack, identify and build in one step.
 pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
-    let file = unpack(name, data)?;
+    let mut file = unpack(name, data)?;
     let kind = SystemKind::of(&file).ok_or_else(|| LoadError::UnknownFormat { name: file.name.clone() })?;
 
     let (system, title): (Box<dyn System>, String) = match kind {
@@ -1007,7 +1031,10 @@ pub fn load(name: &str, data: Vec<u8>) -> Result<Loaded, LoadError> {
             let console = tessera_pcengine::PcEngine::new(&file.data, crc32(tessera_pcengine::card(&file.data)), kind.game_system(&file).id == SUPERGRAFX.id).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())
         }
-        SystemKind::NeoGeo => return Err(LoadError::NotPlayableYet { system: NEO_GEO.name }),
+        SystemKind::NeoGeo => {
+            let console = tessera_neogeo::NeoGeo::new(std::mem::take(&mut file.data)).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
+            (Box::new(console), String::new())
+        }
         SystemKind::Sg1000 => {
             let console = tessera_sg1000::Sg1000::new(&file.data, crc32(&file.data), file.name.to_ascii_lowercase().ends_with(".sc")).map_err(|e| LoadError::InvalidRom(Box::new(e)))?;
             (Box::new(console), String::new())

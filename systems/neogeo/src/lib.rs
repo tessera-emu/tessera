@@ -1,12 +1,27 @@
 //! SNK's Neo Geo, in the arcade and at home, with the Neo Geo CD.
 //!
-//! Nothing runs yet: this is what the library and the settings need to know
-//! of it. The rest follows `docs/systems/neogeo/plan.md`.
+//! The arcade board runs so far, without its sprites and its sound. The
+//! rest follows `docs/systems/neogeo/plan.md`.
+
+#![allow(clippy::precedence)]
+
+mod bios;
+mod board;
+mod cart;
+mod console;
+mod rtc;
+mod video;
+mod ym2610;
+
+pub use bios::Bios;
+pub use cart::LoadError;
+pub use console::NeoGeo;
 
 use tessera_core::{BiosFile, Button, SystemInfo};
 
 /// The arcade board's crystal.
 pub const CLOCK: f64 = 24_000_000.0;
+const TICKS: u32 = CLOCK as u32;
 /// Pictures a second: 264 lines of 384 dots, each four of the crystal's ticks.
 pub const FRAME_RATE: f64 = CLOCK / (4.0 * 384.0 * 264.0);
 

@@ -1,7 +1,8 @@
 # Neo Geo and Neo Geo CD plan
 
 Begun 2026-12-31, on the [decisions](#decisions) as recommended; any can
-still change. The library knows the games, and nothing runs yet.
+still change. Games that aren't scrambled run, with text and no sprites or
+sound yet.
 
 **Goal:** SNK's Neo Geo, in the arcade (MVS, 1990) and at home (AES), and the
 Neo Geo CD and CDZ: accurate first, every game of the library starts, and
@@ -95,7 +96,8 @@ first pull request, and 6 and 7 the second.
 - [x] `neogeo` and `neogeocd` in the loader and the library: archives known by
   their chips, `.neo` files, and discs by what's on them. All 119 archives are
   told apart without unpacking any. Zip only for now, not 7z
-- [ ] A script that fetches the diagnostics BIOS, pinned. ngdevkit's examples
+- [x] `tools/fetch-neogeo-test-roms.sh` fetches the diagnostics BIOS, pinned.
+  ngdevkit's examples
   aren't offered built, so they wait until something needs them
 - [ ] The icons and the pads, from photos of the front or the top
 
@@ -104,10 +106,17 @@ starting one says it can't be played yet.
 
 ### 1. The machine
 
-- [ ] The memory map, the two processors and how they talk, the interrupts,
+- [x] The memory map, the two processors and how they talk, the interrupts,
   the clock, the watchdog, the arcade's memory
+- [x] Games that aren't scrambled, put together from their chips
 
 **Done when:** the BIOS runs its own checks to the end.
+
+**Done** 2026-12-31: the diagnostics BIOS passes all its tests, the sound
+side's too. All ten arcade BIOSes and the Universe BIOS 4.0 start, and the
+100 games on the test card that aren't scrambled run 30 seconds of their
+openings. 16 of them start over once, as they should: on a board they haven't
+seen, they set its memory up and wait for the watchdog, to catch copies.
 
 ### 2. The picture
 

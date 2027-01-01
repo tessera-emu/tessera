@@ -20,8 +20,69 @@ pub struct Cartridge {
     /// What it's called, with what sets a variant apart as a tag:
     /// `Magician Lord (Home console)`.
     pub title: &'static str,
+    /// The kind of board it has, or empty for the plain one.
+    pub board: &'static str,
     /// Its chips' CRC-32s.
     chips: Vec<u32>,
+    parts: Vec<Part>,
+}
+
+/// Where a chip, or a part of one, goes.
+#[derive(Debug)]
+struct Part {
+    /// `P` the program, `S` the text, `M` the sound program (`MX`
+    /// scrambled), `V1` and `V2` the samples, and `C` the sprites.
+    area: &'static str,
+    from: From,
+    at: usize,
+    size: usize,
+    /// How many bytes go side by side, in how many: a chip's every byte in
+    /// every second place, say. And whether its words are turned around.
+    group: usize,
+    every: usize,
+    swapped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum From {
+    Chip(u32),
+    /// More of the chip before.
+    Same,
+    /// No chip: a value all over.
+    Fill(u8),
+}
+
+impl Part {
+    fn of(line: &'static str) -> Part {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let number = |s: &str| usize::from_str_radix(s, 16).expect("the list's numbers");
+        let (group, every, swapped) = match fields[5] {
+            "load16_byte" => (1, 2, false),
+            "load32_byte" => (1, 4, false),
+            "load16_word_swap" => (1, 1, true),
+            "load32_word_swap" => (2, 4, true),
+            _ => (1, 1, false),
+        };
+        Part {
+            area: fields[1],
+            from: match fields[5] {
+                "continue" => From::Same,
+                "fill" => From::Fill(number(fields[2].trim_start_matches("0x")) as u8),
+                _ => From::Chip(number(fields[2]) as u32),
+            },
+            at: number(fields[3]),
+            size: number(fields[4]),
+            group,
+            every,
+            swapped,
+        }
+    }
+
+    /// Where the `i`th byte goes.
+    fn place(&self, i: usize) -> usize {
+        let i = if self.swapped { i ^ 1 } else { i };
+        self.at + i / self.group * self.every + i % self.group
+    }
 }
 
 static LIST: LazyLock<Vec<Cartridge>> = LazyLock::new(|| {
@@ -31,13 +92,17 @@ static LIST: LazyLock<Vec<Cartridge>> = LazyLock::new(|| {
         match (fields.next(), list.last_mut()) {
             // A chip of the last game: a part of one and a fill have no CRC.
             (Some(""), Some(game)) => {
-                if let Some(crc) = fields.nth(1).filter(|c| c.len() == 8) {
-                    game.chips.push(u32::from_str_radix(crc, 16).expect("the list's CRCs"));
+                let mut part = Part::of(line);
+                match (part.from, game.parts.last()) {
+                    (From::Chip(crc), _) => game.chips.push(crc),
+                    (From::Same, Some(last)) => (part.group, part.every, part.swapped) = (last.group, last.every, last.swapped),
+                    _ => {}
                 }
+                game.parts.push(part);
             }
             (Some(name), _) => {
-                let (parent, _board, title) = (fields.next().unwrap(), fields.next(), fields.next().unwrap());
-                list.push(Cartridge { name, parent, title, chips: Vec::new() });
+                let (parent, board, title) = (fields.next().unwrap(), fields.next().unwrap(), fields.next().unwrap());
+                list.push(Cartridge { name, parent, title, board, chips: Vec::new(), parts: Vec::new() });
             }
             (None, _) => {}
         }
@@ -83,6 +148,66 @@ pub fn find(name: &str, have: &HashSet<u32>) -> Option<(&'static Cartridge, bool
     part.min_by_key(|i| (LIST[**i].name != stem, **i)).map(|i| (&LIST[*i], true))
 }
 
+/// The cartridge as a `.neo` file has it, from the archives its chips are
+/// in, each chip from the first that has it.
+pub fn put_together<F: Read + Seek>(game: &Cartridge, archives: &mut [zip::ZipArchive<F>]) -> Result<Vec<u8>, zip::result::ZipError> {
+    // The order they have in the file, and where the header has their sizes.
+    let areas = ["P", "S", "M", "V1", "V2", "C"];
+    let of = |area: &'static str| game.parts.iter().filter(move |p| p.area.trim_end_matches('X') == area);
+    let sizes = areas.map(|a| of(a).map(|p| p.place((p.size - 1) | 1) + 1).max().unwrap_or(0).next_multiple_of(2));
+    let mut image = vec![0; tessera_neogeo::NEO_HEADER + sizes.iter().sum::<usize>()];
+    let mut start = tessera_neogeo::NEO_HEADER;
+    for (i, area) in areas.into_iter().enumerate() {
+        image[4 + i * 4..8 + i * 4].copy_from_slice(&(sizes[i] as u32).to_le_bytes());
+        let to = &mut image[start..start + sizes[i]];
+        start += sizes[i];
+        let (mut chip, mut done) = (Vec::new(), 0);
+        for part in of(area) {
+            match part.from {
+                From::Chip(crc) => {
+                    chip = read(crc, archives)?;
+                    done = 0;
+                }
+                From::Same => {}
+                From::Fill(value) => {
+                    to[part.at..part.at + part.size].fill(value);
+                    continue;
+                }
+            }
+            let from = chip.get(done..done + part.size).ok_or(zip::result::ZipError::FileNotFound)?;
+            done += part.size;
+            for (i, byte) in from.iter().enumerate() {
+                to[part.place(i)] = *byte;
+            }
+        }
+        // The file has the program as its chips do: words low byte first.
+        if area == "P" {
+            to.as_chunks_mut::<2>().0.iter_mut().for_each(|w| w.swap(0, 1));
+        }
+    }
+    image[..4].copy_from_slice(b"NEO\x01");
+    // The number SNK gave the game, which is in its program.
+    if sizes[0] > 0x10A {
+        image.copy_within(0x1108..0x110A, 40);
+    }
+    Ok(image)
+}
+
+/// The file with the CRC-32 `crc`.
+fn read<F: Read + Seek>(crc: u32, archives: &mut [zip::ZipArchive<F>]) -> Result<Vec<u8>, zip::result::ZipError> {
+    for zip in archives {
+        for i in 0..zip.len() {
+            if zip.by_index_raw(i)?.crc32() == crc {
+                let mut file = zip.by_index(i)?;
+                let mut data = Vec::new();
+                file.read_to_end(&mut data)?;
+                return Ok(data);
+            }
+        }
+    }
+    Err(zip::result::ZipError::FileNotFound)
+}
+
 /// Whether `have`, with a parent's archive's chips added, is all of `game`.
 pub fn is_whole(game: &Cartridge, have: &HashSet<u32>) -> bool {
     game.chips.iter().all(|c| have.contains(c))
@@ -110,6 +235,42 @@ mod tests {
             assert!(is_whole(renamed, &have), "{}", game.name);
         }
         assert_eq!(find("Renamed.zip", &of("mslug")).unwrap().0.title, "Metal Slug - Super Vehicle-001");
+    }
+
+    #[test]
+    fn chips_are_put_where_their_board_has_them() {
+        let part = |line: &'static str| Part::of(line);
+        let places = |p: &Part| (0..6).map(|i| p.place(i)).collect::<Vec<_>>();
+        assert_eq!(places(&part("\tC\t32ea98e1\t1\t80000\tload16_byte")), [1, 3, 5, 7, 9, 11]);
+        assert_eq!(places(&part("\tP\td0466792\t2\t400000\tload32_word_swap")), [3, 2, 7, 6, 11, 10]);
+        let game = Cartridge {
+            name: "x",
+            parent: "",
+            title: "X",
+            board: "",
+            chips: Vec::new(),
+            parts: vec![
+                Part { size: 4, ..part("\tP\t0\t0\t4\tload16_word_swap") },
+                Part { from: From::Chip(crc32fast::hash(b"abcdefgh")), ..part("\tC\t0\t0\t2\tload16_byte") },
+                Part { from: From::Same, ..part("\tC\t0\t8\t6\tload16_byte") },
+                part("\tS\t7\t0\t4\tfill"),
+            ],
+        };
+        let mut buf = std::io::Cursor::new(Vec::new());
+        let mut zip = zip::ZipWriter::new(&mut buf);
+        for data in [&b"abcdefgh"[..], b""] {
+            zip.start_file(format!("{}", data.len()), zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zip, data).unwrap();
+        }
+        // The program's chip has the CRC-32 of nothing, 0, and is too short.
+        zip.finish().unwrap();
+        let bytes = buf.into_inner();
+        let mut zips = [zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap()];
+        assert!(put_together(&game, &mut zips).is_err());
+        let game = Cartridge { parts: game.parts.into_iter().filter(|p| p.area != "P").collect(), ..game };
+        let image = put_together(&game, &mut zips).unwrap();
+        assert_eq!(image[4..28], [0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0]);
+        assert_eq!(image[0x1000..], *b"\x07\x07\x07\x07a\0b\0\0\0\0\0c\0d\0e\0f\0g\0h\0");
     }
 
     #[test]
