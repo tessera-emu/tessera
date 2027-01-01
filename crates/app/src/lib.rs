@@ -37,6 +37,7 @@ pub mod bench;
 mod bindings;
 mod browse;
 mod by_system;
+mod choices;
 mod copy_save;
 mod fonts;
 mod link;
@@ -5114,6 +5115,8 @@ enum SettingsEvent {
     Select(usize),
     /// Change entry `.0` a step forward (or back).
     Step(usize, bool),
+    /// A on entry `.0`: open its choices, or change it a step forward.
+    Pick(usize),
     /// Set entry `.0` to its choice `.1` (a segmented control's tap).
     Choose(usize, usize),
     /// Set range entry `.0` to `.1` (a slider's track).
@@ -5196,6 +5199,9 @@ fn settings_sub_page(st: &State, i: usize) -> Option<SettingsPage> {
 /// selecting it: on rows that open or do something. Where the row has an X
 /// as well, or A goes far, the first tap selects it and another acts.
 fn tap_acts(st: &State, i: usize) -> bool {
+    if choices::has_control(st, i) {
+        return false;
+    }
     let again = i == st.settings_item;
     match current_page(st) {
         _ if settings_sub_page(st, i).is_some() => true,
@@ -5435,11 +5441,11 @@ fn system_rows(st: &State, page: &SystemPage) -> (Vec<Value>, String) {
         match page.row(i) {
             Some(SystemRow::AppliesTo) => {
                 let applies = if st.settings_for_game {
-                    "This game only".to_string()
+                    "This game only"
                 } else {
-                    format!("All {} games", page.name)
+                    "All games"
                 };
-                rows.push(skin::setting_row("Applies to", &applies, true));
+                rows.push(skin::setting_row("Applies to", applies, true));
                 if selected {
                     help = format!(
                         "Whether the settings below change every {} game, or only {}.",
@@ -5532,8 +5538,7 @@ fn change_system_row(st: &mut State, page: &SystemPage, row: usize, forward: boo
         }
         Some(SystemRow::Slot) => {
             if let Some(game) = &page.game {
-                let mut files: Vec<String> = slot_files(st).into_iter().map(|(name, _)| name).collect();
-                slot_order(&mut files, game);
+                let files = slot_choices(st, game);
                 st.config.step_slot_file(game, &files, forward);
                 save_config(st);
             }
@@ -5595,6 +5600,13 @@ fn slot_files(st: &State) -> Vec<(String, String)> {
         .collect();
     files.sort();
     files.dedup_by(|a, b| a.0 == b.0);
+    files
+}
+
+/// Their names, those most likely made for `game` first.
+fn slot_choices(st: &State, game: &str) -> Vec<String> {
+    let mut files: Vec<String> = slot_files(st).into_iter().map(|(name, _)| name).collect();
+    slot_order(&mut files, game);
     files
 }
 
@@ -6104,7 +6116,7 @@ fn folder_row_shown(st: &State, row: FolderRow, selected: bool) -> (String, Stri
         ),
         FolderRow::FindGames => (
             "Look for new games".into(),
-            if st.config.general.find_games { "Automatically" } else { "Only when I ask" }.into(),
+            FIND_GAMES[usize::from(!st.config.general.find_games)].into(),
             "At start, and when your folders change. A slow card or network folder may do better with Only when I ask. Folders you add are looked through either way.".into(),
         ),
         FolderRow::Bios(i) => {
@@ -6597,6 +6609,9 @@ fn rebuild_game_folders(st: &mut State) {
         None => library::Scan::start(folders, paths, &st.entries),
     });
 }
+
+/// What Look for new games can be.
+const FIND_GAMES: [&str; 2] = ["Automatically", "Only when I ask"];
 
 /// Look for new games by itself, or only when asked. The folders may have
 /// changed while it didn't.
@@ -7334,6 +7349,11 @@ fn show_settings(st: &mut State, ui: &ComponentInstance) {
     let (chips, bind_start, bind_count) =
         bind_layout(st, binding_page(st).as_ref(), &rows, &mut kinds);
     let rows = fold_kinds(rows, &kinds, &choices, chips);
+    let rows = if st.places {
+        rows.into_iter().enumerate().map(|(i, row)| place_kind(st, i, row)).collect()
+    } else {
+        rows
+    };
     let on = folders.get(st.settings_item).copied();
     let (action, removes) = on.map_or((about_action(st), false), |row| folder_row_action(st, row));
     skin::set(ui, "about-action", Value::String(action.into()));
@@ -7682,6 +7702,20 @@ fn settings_kinds(st: &State, rows: &[Value]) -> (Vec<String>, Vec<Vec<String>>)
         .unzip()
 }
 
+/// A row with how a skin with `places` draws it ([`choices::kind`]), unless
+/// it has a kind of its own.
+fn place_kind(st: &State, i: usize, row: Value) -> Value {
+    let Value::Struct(mut s) = row else { return row };
+    let steps = matches!(s.get_field("kind"), Some(Value::String(k)) if k.is_empty() || matches!(k.as_str(), "step" | "choice" | "slider"));
+    if steps {
+        let (kind, choices, share) = choices::kind(st, i);
+        s.set_field("kind".into(), Value::String(kind.into()));
+        s.set_field("choices".into(), skin::strings(&choices));
+        s.set_field("amount".into(), Value::Number(share));
+    }
+    Value::Struct(s)
+}
+
 /// The system whose shader, or a parameter of it, is the selected setting:
 /// the skin shows a game with just that setting over it.
 fn previewing_shader(st: &State) -> Option<&'static str> {
@@ -7858,7 +7892,8 @@ fn settings_input(
             }
             NavAction::Left | NavAction::Right if !steps => continue,
             NavAction::Left => SettingsEvent::Step(st.settings_item, false),
-            NavAction::Right | NavAction::Accept => SettingsEvent::Step(st.settings_item, true),
+            NavAction::Right => SettingsEvent::Step(st.settings_item, true),
+            NavAction::Accept => SettingsEvent::Pick(st.settings_item),
             NavAction::PrevPage => SettingsEvent::Page((st.settings_page + pages - 1) % pages),
             NavAction::NextPage => SettingsEvent::Page((st.settings_page + 1) % pages),
             // Start leaves the settings from anywhere in them.
@@ -7960,7 +7995,14 @@ fn settings_input(
         changed = true;
     }
     for e in events {
+        // A long list of choices opens over the screen.
+        if let SettingsEvent::Select(i) | SettingsEvent::Pick(i) = e
+            && choices::open_list(st, ui, i)
+        {
+            return;
+        }
         let e = match e {
+            SettingsEvent::Pick(i) => SettingsEvent::Step(i, true),
             SettingsEvent::Select(i) if tap_acts(st, i) => SettingsEvent::Step(i, true),
             e => e,
         };
@@ -8102,33 +8144,9 @@ fn settings_input(
                     }
                 }
             },
-            SettingsEvent::Set(i, v) => {
-                if let Some(entry) = settings_entries(st).get(i).copied()
-                    && let tessera_core::SettingKind::Range { min, max } = entry.kind
-                {
-                    st.settings_item = i;
-                    let step = entry.step.max(1);
-                    let value = ((v.round() as i64 + step / 2) / step * step).clamp(min, max);
-                    (entry.set)(&mut st.config, &value.to_string());
-                    setting_changed(st, ui, entry);
-                }
-            }
-            // Only the General, Video and Audio pages offer choices to tap.
-            SettingsEvent::Choose(i, c) => {
-                if let Some(entry) = settings_entries(st).get(i).copied()
-                    && let tessera_core::SettingKind::Choice(choices) = entry.kind
-                    && let Some(&(id, _)) = choices.get(c)
-                {
-                    st.settings_item = i;
-                    // Step to it, so whatever a change sets off happens.
-                    for _ in 0..choices.len() {
-                        if (entry.get)(&st.config) == id {
-                            break;
-                        }
-                        change_setting(st, ui, entry, true);
-                    }
-                }
-            }
+            SettingsEvent::Set(i, v) => choices::slide(st, ui, i, v),
+            SettingsEvent::Choose(i, c) => choices::choose(st, ui, i, c, frame, now),
+            SettingsEvent::Pick(_) => {}
         }
         changed = true;
     }
@@ -8138,6 +8156,27 @@ fn settings_input(
             .min(settings_rows_len(st).saturating_sub(1));
         show_settings(st, ui);
     }
+}
+
+/// The profiles a system's games can use (`None`: Default), and which they do.
+fn profile_choices(st: &State, page: &BindPage) -> (Vec<Option<String>>, usize) {
+    let profiles = st.config.input.profiles.keys().cloned().map(Some);
+    let choices: Vec<_> = [None].into_iter().chain(profiles).collect();
+    let at = choices.iter().position(|c| *c == page.profile).unwrap_or(0);
+    (choices, at)
+}
+
+/// The controllers the page's profile can be for (`None`: any), and which it is.
+fn device_choices(st: &State, page: &BindPage) -> (Vec<Option<String>>, usize) {
+    let profile = page.profile.as_ref().and_then(|p| st.config.input.profiles.get(p));
+    let current = profile.and_then(|p| p.device.clone());
+    let mut choices = vec![None];
+    choices.extend(st.controllers.iter().cloned().map(Some));
+    if current.is_some() && !choices.contains(&current) {
+        choices.push(current.clone());
+    }
+    let at = choices.iter().position(|c| *c == current).unwrap_or(0);
+    (choices, at)
 }
 
 /// A or a click on a bindings row: wait for a key or button, step the
@@ -8157,9 +8196,8 @@ fn change_binding_row(
         st.capture = Some(bindings::Capture::new(i, held, now));
         return;
     };
-    let step = |choices: &[Option<String>], current: &Option<String>| {
+    let step = |(choices, at): (Vec<Option<String>>, usize)| {
         let n = choices.len();
-        let at = choices.iter().position(|c| c == current).unwrap_or(0);
         choices[if forward {
             (at + 1) % n
         } else {
@@ -8169,27 +8207,14 @@ fn change_binding_row(
     };
     match &page.rows[i] {
         BindRow::Profile => {
-            let mut choices = vec![None];
-            choices.extend(st.config.input.profiles.keys().cloned().map(Some));
-            let next = step(&choices, &page.profile);
+            let next = step(profile_choices(st, page));
             bindings::choose_profile(&mut st.config, id, next.as_deref());
         }
         BindRow::Device => {
             let Some(name) = page.profile.clone() else {
                 return;
             };
-            let current = st
-                .config
-                .input
-                .profiles
-                .get(&name)
-                .and_then(|p| p.device.clone());
-            let mut choices = vec![None];
-            choices.extend(st.controllers.iter().cloned().map(Some));
-            if current.is_some() && !choices.contains(&current) {
-                choices.push(current.clone());
-            }
-            let next = step(&choices, &current);
+            let next = step(device_choices(st, page));
             if let Some(p) = st.config.input.profiles.get_mut(&name) {
                 p.device = next;
             }

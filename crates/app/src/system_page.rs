@@ -77,12 +77,17 @@ pub fn step(config: &mut Config, scope: Scope, def: &SettingDef, forward: bool) 
         }
         SettingKind::Colors(_) => return current,
     };
+    set(config, scope, def, next.clone());
+    next
+}
+
+/// Store the setting's value in the scope.
+pub fn set(config: &mut Config, scope: Scope, def: &SettingDef, value: String) {
     let (map, key) = match scope {
         Scope::System(id) => (config.systems.entry(id.to_string()).or_default(), def.key),
         Scope::Game { game, .. } => (config.games.entry(game.to_string()).or_default(), def.key),
     };
-    map.insert(key.to_string(), next.clone());
-    next
+    map.insert(key.to_string(), value);
 }
 
 /// Put the setting back: a game goes back to its system's value, a system

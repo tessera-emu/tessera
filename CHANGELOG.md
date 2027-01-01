@@ -30,6 +30,12 @@ betas before 0.1.0 are on the
   "Only when I ask", Tessera doesn't search your folders by itself, which helps
   with a slow card or network folder.
 
+### Changed
+
+- **Settings are easier to change by touch:** short choices show side by side,
+  longer ones open in a list, and numbers have a slider. On a controller, Left
+  and Right still change a setting, and A opens its list.
+
 ### Fixed
 
 - Home and the systems stay smooth while Tessera looks for games.
