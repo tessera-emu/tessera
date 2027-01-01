@@ -24,6 +24,12 @@ betas before 0.1.0 are on the
   (`neocdz.zip` or `neocd.zip`). Only one game has been tried.
 - **Console names:** Settings › General has a choice of TurboGrafx or PC
   Engine for NEC's consoles, and of Genesis or Mega Drive for Sega's.
+- **The left stick** is the D-pad too, on the consoles whose pads had no
+  stick.
+
+### Fixed
+
+- Home and the systems stay smooth while Tessera looks for games.
 
 ## [0.5.0] - 2026-12-31
 

@@ -557,6 +557,10 @@ impl System for GameBoy {
         }
     }
 
+    fn uses_left_stick(&self) -> bool {
+        self.mem.cart.as_ref().is_some_and(|c| c.has_tilt())
+    }
+
     /// Runs until the PPU enters VBlank. With the LCD off there is no
     /// VBlank, so a frame's worth of cycles is used as the limit instead.
     fn run_frame(&mut self, input: &InputState) {

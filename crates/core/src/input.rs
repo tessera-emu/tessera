@@ -122,4 +122,44 @@ impl InputState {
             self.buttons &= !(1 << b as u32);
         }
     }
+
+    /// With the left stick as the D-pad, for a pad that had no stick: eight
+    /// ways, each as wide as the next. A D-pad held has it alone.
+    pub fn stick_as_dpad(mut self) -> Self {
+        /// How far it's pushed before it counts.
+        const PUSHED: f32 = 0.5;
+        /// The sine of 22.5 degrees: a diagonal starts halfway to it.
+        const SLANT: f32 = 0.382_683_43;
+        let (x, y) = self.left_stick;
+        let far = x.hypot(y);
+        let dpad = [Button::Up, Button::Down, Button::Left, Button::Right];
+        if far >= PUSHED && !dpad.iter().any(|&b| self.is_pressed(b)) {
+            for (b, way) in dpad.into_iter().zip([-y, y, -x, x]) {
+                self.set(b, way > far * SLANT);
+            }
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_left_stick_is_a_dpad_of_eight_ways() {
+        use Button::*;
+        let held = |x, y, dpad: &[Button]| {
+            let mut input = InputState { left_stick: (x, y), ..InputState::default() };
+            dpad.iter().for_each(|&b| input.set(b, true));
+            let input = input.stick_as_dpad();
+            [Up, Down, Left, Right].into_iter().filter(|&b| input.is_pressed(b)).collect::<Vec<_>>()
+        };
+        assert_eq!(held(0.3, -0.3, &[]), [], "hardly pushed");
+        assert_eq!(held(0.0, -1.0, &[]), [Up]);
+        assert_eq!(held(0.3, 0.9, &[]), [Down], "nearly straight");
+        assert_eq!(held(-0.7, 0.7, &[]), [Down, Left]);
+        assert_eq!(held(0.6, -0.4, &[]), [Up, Right], "slanted");
+        assert_eq!(held(1.0, 0.0, &[Left]), [Left], "the D-pad goes first");
+    }
 }

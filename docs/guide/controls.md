@@ -10,7 +10,7 @@ controller and Cross on a PlayStation one.
 
 | Game Boy | PlayStation | Keyboard | Controller |
 |---|---|---|---|
-| D-pad | D-pad | Arrows | D-pad |
+| D-pad | D-pad | Arrows | D-pad, or the left stick |
 | B | Cross | Z | Bottom button |
 | A | Circle | X | Right button |
 | | Square | A | Left button |
@@ -39,6 +39,9 @@ controller and Cross on a PlayStation one.
 | Frame advance | . | |
 | Reset | F2 | |
 | Fullscreen | F11 | |
+
+The left stick is the D-pad on every system but the PlayStation, whose pad has
+sticks of its own, and in games that are tilted or turned, where it does that.
 
 On the PlayStation the triggers alone are L2 and R2, so fast-forward and
 rewind there need Select. A key or button that's both a game's button and

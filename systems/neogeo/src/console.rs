@@ -190,6 +190,10 @@ impl System for NeoGeo {
         self.held().turns()
     }
 
+    fn uses_left_stick(&self) -> bool {
+        self.held().turns()
+    }
+
     fn own_pointer(&self) -> bool {
         self.held().turns()
     }

@@ -676,6 +676,10 @@ impl System for Gba {
         INFO
     }
 
+    fn uses_left_stick(&self) -> bool {
+        self.bus.hardware.leans()
+    }
+
     /// Runs until the picture's last line is drawn.
     fn run_frame(&mut self, input: &InputState) {
         self.begin_frame(input);
@@ -984,6 +988,7 @@ mod tests {
         let mut gba = cartridge(b"KYGE");
         let mut input = InputState::default();
         input.left_stick = (-1.0, 0.0);
+        assert!(gba.uses_left_stick() && !cartridge(b"ZZZE").uses_left_stick());
         gba.run_frame(&input);
         gba.bus.write8(SENSOR, 0x55, Access::N);
         gba.bus.write8(SENSOR + 0x100, 0xAA, Access::N);
