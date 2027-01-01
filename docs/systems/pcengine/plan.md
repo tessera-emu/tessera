@@ -1,6 +1,7 @@
 # TurboGrafx-16 and PC Engine plan
 
-Draft, 2026-12-31. Steps 0 to 4 are done: cards play, with their sound, controllers and saves.
+Draft, 2026-12-31. Steps 0 to 5 are done: cards play, with their sound,
+controllers and saves, and the SuperGrafx's too.
 
 **Goal:** NEC's PC Engine (1987) and its American TurboGrafx-16, the
 SuperGrafx, and the CD add-on with all its cards: accurate first, every
@@ -156,8 +157,11 @@ by hand.
 
 ### 5. The SuperGrafx
 
-- [ ] The second picture chip and the chip that mixes them
-- [ ] Its games known by their contents, not only their folder
+- [x] The second picture chip and the chip that mixes them. All 30 of Turbo
+  Tests' tests for them pass, and its picture matches
+- [x] Its games known by their contents or their name, with a setting for any
+  other
+- [x] Speed on the Retroid Pocket 5: 536 to 673 frames a second
 
 **Done when:** all of its games play. There are only five, and a few cards
 that use it if it's there.

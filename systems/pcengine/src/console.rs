@@ -10,8 +10,8 @@ use crate::card::Card;
 use crate::pads::{self, Kind, Pads};
 use crate::psg::Psg;
 use crate::state::Io;
-use crate::video::Video;
-use crate::{BUTTONS, INFO, SETTINGS, THREE_BUTTONS};
+use crate::video::{Chip, Video};
+use crate::{BETTER_ON_SUPERGRAFX, BUTTONS, INFO, SETTINGS, THREE_BUTTONS};
 
 /// The game couldn't be started.
 #[derive(Debug, PartialEq, Eq)]
@@ -65,7 +65,8 @@ impl Saves {
 /// Everything but the processor.
 struct Wires {
     card: Card,
-    ram: [u8; 0x2000],
+    /// 8 KB, or the SuperGrafx's 32.
+    ram: Vec<u8>,
     chip: OnChip,
     video: Video,
     /// A block move is under way.
@@ -76,12 +77,12 @@ struct Wires {
 }
 
 impl Wires {
-    fn new(card: Card) -> Wires {
+    fn new(card: Card, supergrafx: bool) -> Wires {
         Wires {
             card,
-            ram: [0; 0x2000],
+            ram: vec![0; if supergrafx { 0x8000 } else { 0x2000 }],
             chip: OnChip::default(),
-            video: Video::new(),
+            video: Video::new(supergrafx),
             block: false,
             psg: Psg::new(),
             pads: Pads::new(Kind::Two),
@@ -94,7 +95,7 @@ impl Wires {
     #[inline]
     fn ask(&mut self) {
         let before = if self.chip.fast { 1 } else { 4 };
-        if self.video.vdc.asks(self.video.now - before) {
+        if self.video.asks(self.video.now - before) {
             self.chip.asked |= IRQ1;
         } else {
             self.chip.asked &= !IRQ1;
@@ -107,20 +108,23 @@ impl Wires {
 
     /// The processor stands still until the picture chip's memory is done
     /// with what it asked for before.
-    fn wait(&mut self, addr: u32, write: bool) {
-        while self.video.waits(addr, write, self.chip.fast) {
+    fn wait(&mut self, chip: Chip, addr: u32, write: bool) {
+        while self.video.waits(chip, addr, write, self.chip.fast) {
             self.cycle();
         }
     }
 
     fn read_register(&mut self, addr: u32) -> u8 {
         match addr >> 10 & 7 {
-            0 => {
-                self.wait(addr, false);
-                let v = self.video.read_picture(addr, self.chip.fast);
-                self.ask();
-                v
-            }
+            0 => match self.video.chip(addr) {
+                Some(chip) => {
+                    self.wait(chip, addr, false);
+                    let v = self.video.read_picture(chip, addr, self.chip.fast);
+                    self.ask();
+                    v
+                }
+                None => self.video.read_rules(addr),
+            },
             1 => self.video.read_color(addr, self.cycle_clocks(), self.block),
             2 => self.chip.last,
             3 => self.chip.read_timer(),
@@ -139,13 +143,18 @@ impl Wires {
         }
     }
 
+    fn write_picture(&mut self, chip: Chip, addr: u32, v: u8) {
+        self.wait(chip, addr, true);
+        self.video.write_picture(chip, addr, v, self.chip.fast);
+        self.ask();
+    }
+
     fn write_register(&mut self, addr: u32, v: u8) {
         match addr >> 10 & 7 {
-            0 => {
-                self.wait(addr, true);
-                self.video.write_picture(addr, v, self.chip.fast);
-                self.ask();
-            }
+            0 => match self.video.chip(addr) {
+                Some(chip) => self.write_picture(chip, addr, v),
+                None => self.video.write_rules(addr, v, self.chip.fast),
+            },
             1 => {
                 self.video
                     .write_color(addr, v, self.cycle_clocks(), self.block);
@@ -182,7 +191,7 @@ impl Bus for Wires {
         match addr >> 13 {
             0..=0x7F => self.card.read(addr),
             0xF7 => self.saves.read(addr),
-            0xF8..=0xFB => self.ram[addr as usize & 0x1FFF],
+            0xF8..=0xFB => self.ram[addr as usize & (self.ram.len() - 1)],
             0xFF => self.read_register(addr),
             _ => 0xFF,
         }
@@ -193,10 +202,17 @@ impl Bus for Wires {
         match addr >> 13 {
             0..=0x7F => self.card.write(addr, v),
             0xF7 => self.saves.write(addr, v),
-            0xF8..=0xFB => self.ram[addr as usize & 0x1FFF] = v,
+            0xF8..=0xFB => {
+                let at = addr as usize & (self.ram.len() - 1);
+                self.ram[at] = v;
+            }
             0xFF => self.write_register(addr, v),
             _ => {}
         }
+    }
+
+    fn send(&mut self, addr: u32, v: u8) {
+        self.write_picture(self.video.sent_to(), addr, v);
     }
 
     #[inline]
@@ -220,14 +236,18 @@ pub struct PcEngine {
     /// The pads the game wants, and the ones the player chose.
     wanted: Kind,
     chosen: Option<Kind>,
+    /// Whether the game wants a SuperGrafx, and what the player chose.
+    wants_supergrafx: bool,
+    supergrafx: Option<bool>,
 }
 
 const STATE: [u8; 4] = *b"PCE ";
-const STATE_VERSION: u16 = 1;
+const STATE_VERSION: u16 = 2;
 
 impl PcEngine {
     /// `crc32` is the [`card`](crate::card)'s, by which some games are known.
-    pub fn new(file: &[u8], crc32: u32) -> Result<PcEngine, LoadError> {
+    /// `supergrafx` is [`is_supergrafx`](crate::is_supergrafx)'s.
+    pub fn new(file: &[u8], crc32: u32, supergrafx: bool) -> Result<PcEngine, LoadError> {
         let card = Card::new(file).ok_or(LoadError::Empty)?;
         let wanted = if card.is_large() {
             Kind::Six
@@ -236,12 +256,29 @@ impl PcEngine {
         };
         let mut console = PcEngine {
             cpu: Cpu::new(),
-            wires: Wires::new(card),
+            wires: Wires::new(card, false),
             wanted,
             chosen: None,
+            wants_supergrafx: supergrafx || BETTER_ON_SUPERGRAFX.contains(&crc32),
+            supergrafx: None,
         };
         console.reset();
         Ok(console)
+    }
+
+    fn is_supergrafx(&self) -> bool {
+        self.wires.ram.len() > 0x2000
+    }
+
+    /// Switch the console off and on, as one or the other.
+    fn power(&mut self, supergrafx: bool) {
+        let mut wires = Wires::new(self.wires.card.clone(), supergrafx);
+        wires.card.reset();
+        wires.saves.data = self.wires.saves.data;
+        wires.pads.kind = self.chosen.unwrap_or(self.wanted);
+        self.wires = wires;
+        self.cpu = Cpu::new();
+        self.cpu.reset(&mut self.wires);
     }
 
     fn region(&self, region: &str) -> Option<&[u8]> {
@@ -316,6 +353,7 @@ impl System for PcEngine {
     fn save_state(&self, w: &mut StateWriter) {
         let wires = &self.wires;
         w.section(STATE, STATE_VERSION);
+        w.bool(self.is_supergrafx());
         self.cpu.save_state(w);
         wires.chip.save_state(w);
         w.bytes(&wires.ram);
@@ -331,11 +369,16 @@ impl System for PcEngine {
 
     fn load_state(&mut self, r: &mut StateReader) -> Result<(), StateError> {
         let version = r.section(STATE)?;
-        if version != STATE_VERSION {
+        if !(1..=STATE_VERSION).contains(&version) {
             return Err(StateError::UnsupportedVersion {
                 section: STATE,
                 version,
             });
+        }
+        // The console it was saved on, whatever is chosen now.
+        let supergrafx = version > 1 && r.bool()?;
+        if supergrafx != self.is_supergrafx() {
+            self.power(supergrafx);
         }
         self.cpu = Cpu::load_state(r)?;
         let wires = &mut self.wires;
@@ -351,13 +394,7 @@ impl System for PcEngine {
     }
 
     fn reset(&mut self) {
-        let mut wires = Wires::new(self.wires.card.clone());
-        wires.card.reset();
-        wires.saves.data = self.wires.saves.data;
-        wires.pads.kind = self.chosen.unwrap_or(self.wanted);
-        self.wires = wires;
-        self.cpu = Cpu::new();
-        self.cpu.reset(&mut self.wires);
+        self.power(self.supergrafx.unwrap_or(self.wants_supergrafx));
     }
 
     fn battery_save(&self) -> Option<Vec<u8>> {
@@ -383,6 +420,19 @@ impl System for PcEngine {
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let unknown = || Err(format!("no {key} {value:?}"));
+        if key == "console" {
+            self.supergrafx = match value {
+                "auto" => None,
+                "turbografx" => Some(false),
+                "supergrafx" => Some(true),
+                _ => return unknown(),
+            };
+            if self.supergrafx.unwrap_or(self.wants_supergrafx) != self.is_supergrafx() {
+                self.reset();
+            }
+            return Ok(());
+        }
         if key != "controllers" {
             return Err(format!("unknown setting {key:?}"));
         }
@@ -393,7 +443,7 @@ impl System for PcEngine {
             "run" => Some(Kind::ThreeRun),
             "six" => Some(Kind::Six),
             "mouse" => Some(Kind::Mouse),
-            _ => return Err(format!("no {key} {value:?}")),
+            _ => return unknown(),
         };
         self.wires.pads.kind = self.chosen.unwrap_or(self.wanted);
         Ok(())
@@ -447,7 +497,7 @@ mod tests {
 
     /// A card that keeps the picture chip, the sound and the interrupts
     /// busy: it writes a counting byte to its registers in turn.
-    fn busy() -> PcEngine {
+    fn busy(supergrafx: bool) -> PcEngine {
         #[rustfmt::skip]
         let program = [
             0x78, 0xD4,             // SEI, CSH
@@ -476,7 +526,7 @@ mod tests {
         let mut card = vec![0xEA; 0x2000];
         card[..program.len()].copy_from_slice(&program);
         card[0x1FFE..].copy_from_slice(&[0x00, 0xE0]);
-        PcEngine::new(&card, 0).unwrap()
+        PcEngine::new(&card, 0, supergrafx).unwrap()
     }
 
     fn state(console: &PcEngine) -> Vec<u8> {
@@ -493,72 +543,77 @@ mod tests {
 
     #[test]
     fn a_state_goes_on_as_the_game_did() {
-        let mut one = busy();
-        let mut other = busy();
-        for _ in 0..40 {
-            one.run_frame(&InputState::default());
-            heard(&mut one);
-            let saved = state(&one);
-            other.load_state(&mut StateReader::new(&saved)).unwrap();
-            let again = state(&other);
-            let differs = saved.iter().zip(&again).position(|(a, b)| a != b);
-            assert_eq!((again.len(), differs), (saved.len(), None));
+        // The other starts as the other console, and becomes this one.
+        for supergrafx in [false, true] {
+            let mut one = busy(supergrafx);
+            let mut other = busy(!supergrafx);
+            for _ in 0..40 {
+                one.run_frame(&InputState::default());
+                heard(&mut one);
+                let saved = state(&one);
+                other.load_state(&mut StateReader::new(&saved)).unwrap();
+                let again = state(&other);
+                let differs = saved.iter().zip(&again).position(|(a, b)| a != b);
+                assert_eq!((again.len(), differs), (saved.len(), None));
+            }
+            for _ in 0..20 {
+                one.run_frame(&InputState::default());
+                other.run_frame(&InputState::default());
+                assert!(one.framebuffer().pixels == other.framebuffer().pixels);
+                assert!(heard(&mut one) == heard(&mut other));
+            }
+            assert!(state(&one) == state(&other));
         }
-        for _ in 0..20 {
-            one.run_frame(&InputState::default());
-            other.run_frame(&InputState::default());
-            assert!(one.framebuffer().pixels == other.framebuffer().pixels);
-            assert!(heard(&mut one) == heard(&mut other));
-        }
-        assert!(state(&one) == state(&other));
     }
 
     /// Whatever a damaged state says, the console runs on or says no.
     #[test]
     fn a_damaged_state_does_no_harm() {
-        let mut console = busy();
-        for _ in 0..5 {
-            console.run_frame(&InputState::default());
-        }
-        let good = state(&console);
-        // Past the memory, whose bytes can be anything already.
-        let mut random = 1u32;
-        let mut next = |below: usize| {
-            random ^= random << 13;
-            random ^= random >> 17;
-            random ^= random << 5;
-            random as usize % below
-        };
-        for round in 0..300 {
-            let mut bad = good.clone();
-            for _ in 0..1 + round % 40 {
-                let at = 6 + next(bad.len() - 6);
-                bad[at] = next(256) as u8;
-            }
-            // And the few fields that matter most, near the end.
-            for _ in 0..round % 8 {
-                let from = bad.len() - 12_000;
-                let at = from + next(12_000);
-                bad[at] = [0, 0x7F, 0x80, 0xFF][next(4)];
-            }
-            if console.load_state(&mut StateReader::new(&bad)).is_ok() {
+        for supergrafx in [false, true] {
+            let mut console = busy(supergrafx);
+            for _ in 0..5 {
                 console.run_frame(&InputState::default());
-                console.run_frame(&InputState::default());
-                heard(&mut console);
             }
-        }
-        for len in (0..good.len()).step_by(997) {
-            assert!(
-                console
-                    .load_state(&mut StateReader::new(&good[..len]))
-                    .is_err()
-            );
+            let good = state(&console);
+            // Past the memory, whose bytes can be anything already.
+            let mut random = 1u32;
+            let mut next = |below: usize| {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                random as usize % below
+            };
+            for round in 0..300 {
+                let mut bad = good.clone();
+                for _ in 0..1 + round % 40 {
+                    let at = 7 + next(bad.len() - 7);
+                    bad[at] = next(256) as u8;
+                }
+                // And the few fields that matter most, near the end.
+                for _ in 0..round % 8 {
+                    let from = bad.len() - 12_000;
+                    let at = from + next(12_000);
+                    bad[at] = [0, 0x7F, 0x80, 0xFF][next(4)];
+                }
+                if console.load_state(&mut StateReader::new(&bad)).is_ok() {
+                    console.run_frame(&InputState::default());
+                    console.run_frame(&InputState::default());
+                    heard(&mut console);
+                }
+            }
+            for len in (0..good.len()).step_by(997) {
+                assert!(
+                    console
+                        .load_state(&mut StateReader::new(&good[..len]))
+                        .is_err()
+                );
+            }
         }
     }
 
     #[test]
     fn saves_are_only_there_when_asked_for() {
-        let mut console = busy();
+        let mut console = busy(false);
         let wires = &mut console.wires;
         const AT: u32 = 0xF7 << 13;
         const CD: u32 = 0xFF << 13 | 0x1800;
@@ -573,7 +628,7 @@ mod tests {
         wires.read(CD + 3);
         assert_eq!(wires.read(AT), 0xFF);
         let saved = console.battery_save().unwrap();
-        let mut other = busy();
+        let mut other = busy(false);
         other.load_battery_save(&saved).unwrap();
         other.reset();
         assert_eq!(other.battery_save().unwrap(), saved);

@@ -7,12 +7,12 @@ played by hand, so expect one now and then that goes wrong.
 
 | | |
 |---|---|
-| **Plays** | TurboGrafx-16 cards (TurboChips) and PC Engine cards (HuCards), from America and Japan |
-| **Files** | `.pce`, in a `.zip` or `.7z` or not |
+| **Plays** | TurboGrafx-16 cards (TurboChips), PC Engine cards (HuCards) and SuperGrafx cards, from America and Japan |
+| **Files** | `.pce` and `.sgx`, in a `.zip` or `.7z` or not |
 | **BIOS** | None needed |
 | **Players** | Five |
 
-SuperGrafx and CD games show in the library, but don't play yet.
+CD games show in the library, but don't play yet.
 
 ## Features
 
@@ -42,6 +42,17 @@ such as a homebrew one, choose it in Settings › Systems › TurboGrafx-16 ›
 **More than one player:** the others join in Settings › Players, and the
 console then has its five-player adapter. *Bomberman: Users Battle* won't
 start without a second player.
+
+## SuperGrafx
+
+A later model with a second picture chip, which Japan and France got. Five
+games need it, and *Darius Plus* and *Darius Alpha* look better on it. Tessera
+knows them all, and becomes a SuperGrafx for them.
+
+If a game for it shows an error or a broken picture, such as a homebrew one,
+choose SuperGrafx in Settings › Systems › TurboGrafx-16 › **Console**, for that
+game only. Or put `(SGX)` in its file's name, which moves it to the SuperGrafx
+in the library too.
 
 ## Saves
 

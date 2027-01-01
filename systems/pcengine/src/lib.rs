@@ -2,8 +2,8 @@
 //! SuperGrafx and the CD add-on.
 //!
 //! [`PcEngine`] is the console. Its processor is `tessera-cpu`'s HuC6280;
-//! the picture chip, the color chip and the cards are here. The sound, the
-//! SuperGrafx and the CD follow `docs/systems/pcengine/plan.md`.
+//! the picture chips, the color chip, the sound and the cards are here. The CD
+//! follows `docs/systems/pcengine/plan.md`.
 
 mod card;
 mod console;
@@ -62,20 +62,33 @@ pub const CD_INFO: SystemInfo = SystemInfo {
     ..INFO
 };
 
-pub const SETTINGS: &[SettingDef] = &[SettingDef {
-    key: "controllers",
-    label: "Controllers",
-    description: "What the players hold. Auto knows the games for more than two buttons: Street Fighter II' takes the pad with six, and some shooters the one whose third button is another Select or Run. With another game, six buttons can read as directions held. The mouse is for the few games that know it: it moves as far as whatever points at the picture does, and I or a click is its left button.",
-    kind: SettingKind::Choice(&[
-        ("auto", "Auto"),
-        ("two", "Two buttons"),
-        ("select", "Three buttons (III is Select)"),
-        ("run", "Three buttons (III is Run)"),
-        ("six", "Six buttons"),
-        ("mouse", "Mouse"),
-    ]),
-    default: "auto",
-}];
+pub const SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "console",
+        label: "Console",
+        description: "Auto is a SuperGrafx for the few games made for it, and a TurboGrafx-16 for the rest. The game starts again when it changes.",
+        kind: SettingKind::Choice(&[
+            ("auto", "Auto"),
+            ("turbografx", "TurboGrafx-16"),
+            ("supergrafx", "SuperGrafx"),
+        ]),
+        default: "auto",
+    },
+    SettingDef {
+        key: "controllers",
+        label: "Controllers",
+        description: "What the players hold. Auto knows the games for more than two buttons: Street Fighter II' takes the pad with six, and some shooters the one whose third button is another Select or Run. With another game, six buttons can read as directions held. The mouse is for the few games that know it: it moves as far as whatever points at the picture does, and I or a click is its left button.",
+        kind: SettingKind::Choice(&[
+            ("auto", "Auto"),
+            ("two", "Two buttons"),
+            ("select", "Three buttons (III is Select)"),
+            ("run", "Three buttons (III is Run)"),
+            ("six", "Six buttons"),
+            ("mouse", "Mouse"),
+        ]),
+        default: "auto",
+    },
+];
 
 /// The cards the CD add-on starts from, which hold its program. None runs
 /// every game, but the newest comes close.
@@ -164,6 +177,10 @@ const SUPERGRAFX: &[u32] = &[
     0x1F04_1166,
     0x6B0C_982E,
 ];
+
+/// The two that play on both, and better there: *Darius Plus* and *Darius
+/// Alpha*.
+pub(crate) const BETTER_ON_SUPERGRAFX: &[u32] = &[0xBEBF_E042, 0xEB24_66F9, 0xB0BA_689F];
 
 /// Whether a card needs a SuperGrafx: by its CRC-32 ([`card`]'s), or by its
 /// file's name, which says so in most collections: `.sgx`, or `(SGX)`.

@@ -16,6 +16,9 @@ const LENGTHS: [i32; 4] = [4, 3, 2, 2];
 pub struct Dots {
     /// The control register's low two bits.
     choice: u8,
+    /// A SuperGrafx's, which cuts the dot short at every write to the
+    /// register.
+    cuts: bool,
     /// Clocks in a dot.
     pub length: i32,
     /// Where the first three dots start.
@@ -33,8 +36,9 @@ pub struct Dots {
 }
 
 impl Dots {
-    pub fn new() -> Dots {
+    pub fn new(cuts: bool) -> Dots {
         let mut dots = Dots {
+            cuts,
             choice: 0,
             length: 4,
             first: [0; 3],
@@ -62,6 +66,9 @@ impl Dots {
                     count = 3;
                 }
                 self.choice = new;
+                if self.cuts && count != 0 {
+                    count = 3;
+                }
             }
             let held = match self.choice {
                 0 => count == 3,
@@ -114,9 +121,7 @@ impl Dots {
 
     /// The program chose another length, which counts from clock `at` on.
     pub fn choose(&mut self, choice: u8, at: i32) {
-        // ponytail: a SuperGrafx starts the dot over even for the same
-        // length. That comes with the SuperGrafx.
-        if choice == self.choice {
+        if choice == self.choice && !self.cuts {
             return;
         }
         if at <= self.first[2] {
@@ -125,6 +130,9 @@ impl Dots {
         let since = at - 1 - self.origin;
         let dot = since.div_euclid(self.length);
         let mut count = since.rem_euclid(self.length);
+        if self.cuts && count != 0 {
+            count = 3;
+        }
         self.choice = choice;
         let mut clock = at;
         while count != LENGTHS[usize::from(choice)] - 1 && count != 3 {
@@ -222,7 +230,7 @@ mod tests {
             (1, [2, 5, 8], 455, 7),
             (2, [1, 3, 6], 682, 2),
         ] {
-            let mut dots = Dots::new();
+            let mut dots = Dots::new(false);
             dots.choose(choice, 700);
             for _ in 0..4 {
                 dots.next_line();
@@ -234,7 +242,7 @@ mod tests {
             }
         }
         // With the fourth choice nothing is stretched.
-        let mut dots = Dots::new();
+        let mut dots = Dots::new(false);
         dots.choose(3, 700);
         dots.next_line();
         dots.next_line();
@@ -246,7 +254,7 @@ mod tests {
     /// "CoreGrafx" of "When a write takes effect".
     #[test]
     fn a_change_finishes_the_dot() {
-        let mut dots = Dots::new();
+        let mut dots = Dots::new(false);
         dots.choose(2, 269);
         assert_eq!((dots.start(67), dots.start(68)), (270, 272));
     }

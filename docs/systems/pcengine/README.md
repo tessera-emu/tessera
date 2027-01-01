@@ -1,8 +1,8 @@
 # TurboGrafx-16 and PC Engine
 
 NEC's PC Engine (1987), the TurboGrafx-16 in North America, with the
-SuperGrafx and the CD add-on. Cards play; the other two's games show in the
-library, and starting one says it can't be played yet.
+SuperGrafx and the CD add-on. Cards play, the SuperGrafx's too. CD games show in
+the library, and starting one says it can't be played yet.
 
 | | |
 |---|---|
@@ -28,11 +28,14 @@ For players: [its page in the guide](../../guide/turbografx.md). Also here: the
 - Pads of two, three and six buttons, the five-player adapter and the mouse.
 - *Street Fighter II'*'s large card, *Populous*'s memory, and American cards
   copied with their data lines swapped.
+- The SuperGrafx: its second picture chip, the chip that chooses between the
+  two, and its 32 KB. Turbo Tests' 30 tests for it pass, and its picture
+  matches.
 - Save states, rewind, saves, and cheats as patches of memory.
 
 ## Known gaps
 
-- **SuperGrafx and CD games** don't play yet.
+- **CD games** don't play yet.
 - **The TurboLink cable and the Memory Base 128** aren't there.
 - **The sound** hasn't been set beside a console's.
 
@@ -42,6 +45,7 @@ In Settings › Systems › TurboGrafx-16, for every game or for one.
 
 | Option | Key | What it does |
 |---|---|---|
+| Console | `console` | Auto: a SuperGrafx for its own games, and for *Darius Plus* and *Darius Alpha*, which use it if it's there. Or `turbografx`, `supergrafx`. The game starts again when it changes |
 | Controllers | `controllers` | Auto: six buttons for *Street Fighter II'*, three for a list of about thirty games by CRC-32, and two for the rest. Or `two`, `select` and `run` (three buttons, by what the third is), `six`, `mouse` |
 
 ## How it's built
@@ -51,7 +55,8 @@ In Settings › Systems › TurboGrafx-16, for every game or for one.
   MHz clock, and the picture catches up at each of the processor's cycles.
 - `vdc.rs`, `dots.rs`: the picture chip, which runs by events: when one of its
   counters is done, when it takes a register, when its memory has room for the
-  processor. `video.rs`: the color chip, which counts the lines and frames.
+  processor. `video.rs`: the color chip, which counts the lines and frames, and the
+  SuperGrafx's chooser, which takes a line's rules as the line starts.
 - `psg.rs`: the sound. Each channel is added up over a sample's 64 clocks, so
   no filter is needed for the highest notes. Waves go up and down from the
   middle, as on the later of the two sound chips.

@@ -164,7 +164,10 @@ fn rewind(path: &Path, home: &Path) -> Result<String, String> {
     }
     s.hotkey(Action::Rewind, false);
     let now = checksum(s.system());
-    let at = sums.iter().rposition(|&c| c == now).ok_or("rewind brought back no frame that was played")?;
+    // Some games' memory is the same in several frames. It goes back about
+    // two for each update.
+    let about = inputs.len() - 1 - 2 * 60;
+    let at = (0..sums.len()).filter(|&i| sums[i] == now).min_by_key(|i| i.abs_diff(about)).ok_or("rewind brought back no frame that was played")?;
     for (i, input) in inputs.iter().enumerate().skip(at + 1) {
         step(&mut s, input, &mut audio);
         if checksum(s.system()) != sums[i] {

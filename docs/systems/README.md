@@ -157,7 +157,7 @@ meant to come.
 | `spectravideo` | Spectravideo | bluemsx |  |
 | `stv` | Sega Titan Video Game System | kronos, mame |  |
 | `sufami` | Bandai SuFami Turbo | snes9x, snes9x2010, snes9x2005_plus, bsnes, bsnes_hd_beta, bsnes-jg, bsnes_mercury_accuracy |  |
-| `supergrafx` | NEC SuperGrafx | mednafen_supergrafx, mednafen_pce, geargrafx, mesen2 | Phase 6, tenth: with `pcengine` |
+| `supergrafx` | NEC SuperGrafx | mednafen_supergrafx, mednafen_pce, geargrafx, mesen2 | Phase 6, tenth: playable (2026-12-31), with `pcengine` |
 | `supervision` | Watara Supervision | potator, mame |  |
 | `supracan` | Funtech Super A'Can | mame |  |
 | `tg16` | NEC TurboGrafx-16 | mednafen_pce, mednafen_pce_fast, mednafen_supergrafx, geargrafx, mesen2 | Phase 6, tenth: with `pcengine` |

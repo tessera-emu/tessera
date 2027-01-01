@@ -9,22 +9,19 @@ played by hand.
 
 - Each ran for 2,400 frames (40 seconds) with Run, I and II pressed in turn,
   then 300 more twice over from a save state
-  (`crates/loader/examples/snes_sweep.rs`). All 1,289 that could start played
-  on to the same picture and sound both times.
+  (`crates/loader/examples/snes_sweep.rs`). All 1,289 but the SuperGrafx's
+  played on to the same picture and sound both times.
 - A picture of each of the 318 games that have an archive of their own was
   looked at after 30 seconds, and those that were black, still or silent ran
   again for longer.
+- The SuperGrafx's six archives ran the same way, each with its picture looked
+  at twice and a minute of random buttons played back.
 - 23 cards were played with random buttons for a minute, then again from the
   recording, and after a rewind: each did exactly the same.
 
 **What that doesn't show:** later levels, whether the colors and the sound
 are quite those of a real console, and how a game feels to play. If you find
 a problem, please open an issue with the game and where it happens.
-
-## Not played yet
-
-Seven files that say they're for the SuperGrafx. One, *Darius Plus*, would
-play on a TurboGrafx too.
 
 ## Not faults
 
