@@ -90,6 +90,13 @@ pub trait System {
         false
     }
 
+    /// Whether the left stick does something of its own (a pad with sticks, a
+    /// cartridge that's tilted). Otherwise it's the D-pad too
+    /// ([`InputState::stick_as_dpad`]).
+    fn uses_left_stick(&self) -> bool {
+        false
+    }
+
     /// The most recently completed frame.
     fn framebuffer(&self) -> &Framebuffer;
 

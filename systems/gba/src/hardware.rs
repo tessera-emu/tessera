@@ -177,6 +177,11 @@ impl Hardware {
         self.has & TILT != 0
     }
 
+    /// Whether the cartridge feels how the handheld is tilted or turned.
+    pub fn leans(&self) -> bool {
+        self.has & (TILT | GYRO) != 0
+    }
+
     /// A write to one of the port's three registers, `reg` its address in
     /// the cartridge. `now` is the machine's time, for the motor.
     pub fn write(&mut self, reg: usize, value: u16, now: u64) {

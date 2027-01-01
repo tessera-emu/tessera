@@ -152,7 +152,7 @@ impl NeoGeo {
     }
 }
 
-fn pressed(inputs: &[Option<InputState>]) -> Pressed {
+pub fn pressed(inputs: &[Option<InputState>]) -> Pressed {
     let mut all = Pressed::default();
     for (player, input) in inputs.iter().take(4).enumerate() {
         let Some(input) = input else { continue };
@@ -187,6 +187,10 @@ impl System for NeoGeo {
     }
 
     fn light_gun(&self) -> bool {
+        self.held().turns()
+    }
+
+    fn uses_left_stick(&self) -> bool {
         self.held().turns()
     }
 

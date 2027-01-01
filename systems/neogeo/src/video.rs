@@ -38,8 +38,8 @@ const SHADOW: usize = 0x2000;
 
 /// What the interrupts are, by the bit that puts each out.
 pub const POWERED: u8 = 1;
-const COUNTED: u8 = 2;
-const ENDED: u8 = 4;
+pub const COUNTED: u8 = 2;
+pub const ENDED: u8 = 4;
 
 // What the mode register says: the tiles that move by themselves don't,
 // and of the counter. Its upper half is how long those take.
@@ -61,6 +61,8 @@ pub struct Wiring<'a> {
     pub shrink: &'a [u8],
     pub shadow: bool,
     pub second_palette: bool,
+    /// Nothing is shown at all, as the CD can have it.
+    pub dark: bool,
 }
 
 pub struct Video {
@@ -157,7 +159,7 @@ fn bank_of_line(memory: &[u16; 0x8800], row: usize) -> u16 {
 }
 
 /// Every bit in the lowest of four.
-fn spread(byte: u8) -> u32 {
+pub fn spread(byte: u8) -> u32 {
     let v = u32::from(byte);
     let v = (v | v << 12) & 0x000F_000F;
     let v = (v | v << 6) & 0x0303_0303;
@@ -338,7 +340,7 @@ impl Video {
         let colors = self.shown[bank..].first_chunk::<0x1000>().unwrap();
         let (row, y) = (usize::from(self.line / 8), usize::from(self.line % 8));
         let dots = &mut self.line_drawn;
-        if under_test(self.colors[bank & 0x1000..].first_chunk().unwrap()) {
+        if wiring.dark || under_test(self.colors[bank & 0x1000..].first_chunk().unwrap()) {
             dots.fill([0, 0, 0, 255]);
             return;
         }
@@ -528,6 +530,7 @@ mod tests {
         shrink: &[],
         shadow: false,
         second_palette: false,
+        dark: false,
     };
 
     #[test]

@@ -46,7 +46,7 @@ are:
 | [TurboGrafx-16, PC Engine, SuperGrafx](turbografx.md) | `.pce`, `.sgx`, in a `.zip` or `.7z` or not |
 | [TurboGrafx-CD, PC Engine CD](turbografx.md#cd-games) | `.chd`, `.cue` with its `.bin`, `.m3u`, not zipped |
 | [Sega CD, Mega-CD](sega-cd.md) | `.chd`, `.cue` with its `.bin`, `.m3u`, not zipped |
-| [Neo Geo](neo-geo.md) | `.zip` with the cartridge's chips, as MAME names them, or `.neo` |
+| [Neo Geo](neo-geo.md) | `.zip` with the cartridge's chips, as MAME names them, or `.neo`. Discs as `.chd` or `.cue` |
 | [32X](32x.md) | `.32x`, in a `.zip` or `.7z` or not |
 | [PlayStation](playstation.md) | `.chd`, `.cue` with its `.bin`, `.pbp` and others, not zipped ([all of them](../systems/psx/README.md)) |
 
@@ -56,8 +56,9 @@ Folders for each system, named as [ES-DE](https://es-de.org) names them
 `pcenginecd`, `tg-cd`, `neogeo`, `psx`), are best: a PlayStation `.bin` or `.iso` with no `.cue`
 beside it only shows from a `psx` folder.
 
-No BIOS is needed, except for Famicom Disk System disks, which need
-[the Disk System's](nes.md#famicom-disk-system). Some add a console's
+No BIOS is needed, except for the [Neo Geo](neo-geo.md#bios), the
+[Sega CD](sega-cd.md), the [TurboGrafx-CD](turbografx.md) and
+[Famicom Disk System](nes.md#famicom-disk-system) disks. Some add a console's
 own startup screen, and a few PlayStation games want Sony's: see
 [PlayStation](playstation.md#bios) and
 [the Game Boy's files](../systems/gb/README.md#firmware).

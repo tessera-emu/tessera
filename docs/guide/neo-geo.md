@@ -1,15 +1,15 @@
 # Neo Geo
 
-What Tessera does with Neo Geo cartridge games, in the arcade and at home,
-and the settings worth knowing. The core is new: a library of its games has
+What Tessera does with Neo Geo games, in the arcade, at home and on
+[CD](#neo-geo-cd), and the settings worth knowing. The core is new: a library of its games has
 been [run through](../systems/neogeo/compatibility.md), but few have been
 played by hand, so expect one now and then that goes wrong.
 
 | | |
 |---|---|
-| **Plays** | MVS (arcade) and AES (home) cartridges. Neo Geo CD games show in the library, but can't be played yet |
-| **Files** | `.zip`, as MAME names them (`mslug.zip`), and `.neo`. Not `.7z` |
-| **BIOS** | [`neogeo.zip`](#bios), needed |
+| **Plays** | MVS (arcade) and AES (home) cartridges, and Neo Geo CD discs |
+| **Files** | `.zip`, as MAME names them (`mslug.zip`), and `.neo`. Not `.7z`. Discs as `.chd` or `.cue` |
+| **BIOS** | [`neogeo.zip`](#bios) for cartridges, [`neocdz.zip` or `neocd.zip`](#neo-geo-cd) for discs: needed |
 | **Players** | Two, or four in *Kizuna Encounter* |
 
 ## Features
@@ -78,6 +78,34 @@ A second player joins in Settings › Players.
 - **The trackball and dials** of *The Irritating Maze* and *Pop 'n Bounce* are
   there by themselves, and turn with your mouse, a finger, a stick or the
   arrows. Neither game has been tried yet.
+
+## Neo Geo CD
+
+Put `neocdz.zip` in your BIOS folder, or `neocd.zip`, whole, as MAME has them.
+The BIOS by itself works too, as `neocd.bin`, `uni-bioscd.rom` or the names
+that RetroArch uses, such as `neocd_z.rom`.
+
+Only one game, *Flying Power Disc*, [has been tried](../systems/neogeo/compatibility.md#neo-geo-cd),
+since it's the only one at hand. Others should play. If one doesn't, please open
+an issue.
+
+The buttons are the same, with Select in place of Coin.
+
+| Setting | What it does |
+|---|---|
+| Console | **CDZ**, the last one, reads discs twice as fast. The **Top loader** and the **Front loader** came before it, and open their menu first: press Start to play. **Universe BIOS** does too, and it has menus for cheats and more |
+| Region | The language and, in some games, what's shown. The Universe BIOS has its own setting for this |
+| Faster loading | Up to eight times as fast while a game loads. On at first |
+| Hide the edges | Leaves out 8 columns on each side |
+
+If a BIOS isn't there, another is used.
+
+A game loads in a few seconds, with the animations on its loading screen going by
+as fast. With **Faster loading** off it takes as long as on the console: about 20
+seconds for *Flying Power Disc* on a CDZ, and twice that on the others.
+
+Each game has the console's own 8 KB of memory to itself, and saves there if it
+can.
 
 ## Saves
 

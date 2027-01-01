@@ -1,7 +1,7 @@
 # Neo Geo and Neo Geo CD plan
 
 Begun 2026-12-31, on the [decisions](#decisions) as recommended; any can
-still change. All the cartridge games can be played.
+still change. All the cartridge games can be played, and the one disc there is.
 
 **Goal:** SNK's Neo Geo, in the arcade (MVS, 1990) and at home (AES), and the
 Neo Geo CD and CDZ: accurate first, every game of the library starts, and
@@ -66,7 +66,7 @@ rests on the games than for the last few systems.
 | 8 | How close is the timing? | The picture catches up with the processor on every write it can see, and the two processors on every message between them. Geolith plays every game with less |
 | 9 | The sound chip? | Ported from ymfm (BSD-3), a sample at a time. Nuked-OPNB, which would go deeper, is unfinished |
 | 10 | Copies and hacks? | The games SNK and its partners released first. Bootlegs with boards of their own come later, if anyone asks |
-| 11 | How fast is the CD drive? | As the real one, which was slow: games stopped for half a minute. So a setting to load faster, off at first |
+| 11 | How fast is the CD drive? | As the real one, which was slow: games stopped for half a minute. So a setting to load faster, on at first (decided 2027-01-01) |
 | 12 | Saves? | The arcade's memory and the memory card together in one file for each game, so scores and settings aren't shared between them |
 
 ## Features
@@ -98,7 +98,7 @@ first pull request, and 6 and 7 the second.
 - [x] `tools/fetch-neogeo-test-roms.sh` fetches the diagnostics BIOS, pinned.
   ngdevkit's examples
   aren't offered built, so they wait until something needs them
-- [ ] The icons and the pads, from photos of the front or the top
+- [x] The icons and the pads, from photos of the front or the top
 
 **Done when:** all 119 games show in the library with their full titles, and
 starting one says it can't be played yet.
@@ -191,17 +191,25 @@ app says it's starting meanwhile.
 
 ### 6. The CD
 
-- [ ] The disc controller, the memory it fills and the CD audio
-- [ ] The CD and the CDZ, with the BIOS of each
+- [x] The disc controller, the memory it fills and the CD audio
+- [x] The CD and the CDZ, with the BIOS of each
 
 **Done when:** *Flying Power Disc* plays with its music.
 
+**Done** 2027-01-01: it plays into a match on the CDZ, the top loader, the front
+loader and the Universe BIOS, all unpatched, and the music is the same as the
+disc's tracks. `replay` agrees with itself, rewind too. It runs at 2,300 frames a
+second on a Mac; on the Retroid it was played by hand, and not measured.
+
 ### 7. Every disc
 
-- [ ] Every disc at hand run, and the problems looked into
-- [ ] Loading faster, as a setting
+- [x] Every disc at hand run, and the problems looked into
+- [x] Loading faster, as a setting
 
 **Done when:** every disc starts, or has its reason on a list.
+
+**Done** 2027-01-01, but there was only the one disc, so this should be run again
+with more.
 
 ## Risks
 

@@ -219,6 +219,10 @@ impl System for PlayStation {
         SystemInfo { frame_rate: if pal { crate::FRAME_RATE_PAL } else { INFO.frame_rate }, players, ..INFO }
     }
 
+    fn uses_left_stick(&self) -> bool {
+        true
+    }
+
     fn run_frame(&mut self, input: &InputState) {
         self.run_frame_with(&[Some(*input)]);
     }

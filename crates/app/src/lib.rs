@@ -3007,10 +3007,10 @@ fn poll_library(st: &mut State, ui: &ComponentInstance, now: Instant) {
         }
         // The systems and their counts follow the library; with none left
         // (the folders hold no games) the library says what to do.
-        if st.screen == Screen::Systems {
+        if news && st.screen == Screen::Systems {
             show_systems_screen(st, ui);
         }
-        if st.screen == Screen::TvHome {
+        if news && st.screen == Screen::TvHome {
             show_tv_home(st, ui);
         }
         // The scan may have found firmware, in a folder picked as it ran.
@@ -8815,7 +8815,7 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         let p = pass.draw(fb, None, (size.width, size.height), st.crt, st.config.video.scaling, aspect);
         return place_picture(ui, &mut st.stats, p);
     }
-    let others = link::other_inputs(st, st.screen == Screen::Playing);
+    let mut others = link::other_inputs(st, st.screen == Screen::Playing);
     let Some(session) = st.session.as_mut() else {
         return;
     };
@@ -8829,8 +8829,14 @@ fn frame_hook(st: &mut State, ui: &ComponentInstance, pass: &mut GamePass) {
         // sees it.
         st.audio_fill.record(&mut st.audio, latency, primed);
     }
+    let mut pad = st.pad;
+    if !session.system().uses_left_stick() {
+        for p in std::iter::once(&mut pad).chain(others.iter_mut().flatten()) {
+            *p = p.stick_as_dpad();
+        }
+    }
     session.set_other_inputs(others);
-    let new_frame = session.update(tick.elapsed, &st.pad, &mut st.audio);
+    let new_frame = session.update(tick.elapsed, &pad, &mut st.audio);
     st.clock.record(new_frame);
 
     let window = ui.window();

@@ -1,6 +1,6 @@
 # Neo Geo and Neo Geo CD
 
-Cartridge games [can be played](compatibility.md). The discs say they can't be yet. [The plan](plan.md) has what comes next.
+Cartridge games and CDs [can be played](compatibility.md). [The plan](plan.md) has how it was built.
 
 The crate is `systems/neogeo`:
 
@@ -16,6 +16,7 @@ The crate is `systems/neogeo`:
 | `guard.rs` | The chips that choose the program's bank or answer questions |
 | `controls.rs` | What the players hold, and how each puts it on the board's lines |
 | `console.rs` | The whole, as the app runs it |
+| `cd/` | The Neo Geo CD: its board, its drive, its BIOS and the whole |
 
 It needs `neogeo.zip` in the BIOS folder, or a game's archive with the BIOS's
 chips in it too. The Region setting picks the BIOS, and Europe's serves where
@@ -28,6 +29,28 @@ A game's save is the arcade board's 64 KB of memory, then the memory card's
 The BIOS tests its memory for some five seconds at the start, twice when a game
 has no save yet. The real board shows that as a green screen of letters. Here it's black
 (`under_test` in `video.rs`), and takes as long.
+
+## The CD
+
+The same processors and chips, with 7 MB of memory where the cartridge was.
+The BIOS fills it from the disc: a chip moves blocks about, and each memory has
+to be taken from the chip that uses it first. The interrupts have
+vectors of their own, which the board gives.
+
+- **The BIOS** is known by what's in it, in either byte order: the CDZ's, the
+  top loader's, the front loader's, and the Universe BIOS 3.3. They run
+  unpatched.
+- **The check for copies** counts the index marks on the first track, which disc
+  images don't keep. `index` in `drive.rs` makes them up as the BIOSes expect
+  them.
+- **The Universe BIOS** has to be told which console it's in. Here the
+  console is the one it takes it for.
+- **The chip that shrinks sprites** (`000-lo.lo`) isn't needed from the player:
+  `shrink_table` in `board.rs` makes the same.
+- **Faster loading** runs up to eight pictures in the time of one while
+  the disc gives data, and shows and plays the last.
+
+A game's save is the console's 8 KB of memory.
 
 ## Controllers
 

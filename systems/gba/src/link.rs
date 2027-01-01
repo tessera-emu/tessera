@@ -265,6 +265,10 @@ impl System for Linked {
         self.machines[0].info()
     }
 
+    fn uses_left_stick(&self) -> bool {
+        self.machines[0].uses_left_stick()
+    }
+
     fn run_frame(&mut self, input: &InputState) {
         self.run_frame_with(&[Some(*input)]);
     }

@@ -309,7 +309,7 @@ pub fn show(st: &mut State, ui: &ComponentInstance) {
             let found = firmware_found(st);
             let found = if found.is_empty() { String::new() } else { format!(" Found for {}.", found.join(", ")) };
             let away = if gone(&st.config.paths.bios) { " The folder they were in isn't here." } else { "" };
-            ("Where are your BIOS files?", format!("Sega CD and Famicom Disk System games need them. Everything else plays without.{away}{found}"))
+            ("Where are your BIOS files?", format!("Neo Geo, Sega CD, TurboGrafx-CD and Famicom Disk System games need them. Everything else plays without.{away}{found}"))
         }
         Page::Ready => ("Ready to play", String::new()),
     };

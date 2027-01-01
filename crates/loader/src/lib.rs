@@ -188,7 +188,7 @@ impl SystemKind {
             SystemKind::PcEngine => tessera_pcengine::SETTINGS,
             SystemKind::PcEngineCd => tessera_pcengine::CD_SETTINGS,
             SystemKind::NeoGeo => tessera_neogeo::SETTINGS,
-            SystemKind::NeoGeoCd => &[],
+            SystemKind::NeoGeoCd => tessera_neogeo::CD_SETTINGS,
         }
     }
 
@@ -954,7 +954,13 @@ pub fn load_disc(name: &str, file: Box<dyn ReadSeek>, beside: &mut Beside) -> Re
         });
     }
     if disc::neo_geo(set.discs[set.first].as_mut()).map_err(LoadError::Disc)? {
-        return Err(LoadError::NotPlayableYet { system: NEO_GEO_CD.name });
+        let name = disc::unpacked_name(name);
+        return Ok(Loaded {
+            system: Box::new(tessera_neogeo::NeoGeoCd::new(set.discs.swap_remove(set.first))),
+            kind: SystemKind::NeoGeoCd,
+            title: file_title(name),
+            file: GameFile { name: name.to_string(), data: Vec::new(), archive: None },
+        });
     }
     let own = eboot.and_then(|title| {
         let ps = disc::playstation(set.discs[set.first].as_mut()).ok().flatten();
