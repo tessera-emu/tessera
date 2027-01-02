@@ -61,7 +61,7 @@ anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
 ash = "0.38"
-sdl3 = "0.23"
+sdl3 = "0.24"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 crc32fast = "1.5"
 rustc-hash = "2.1"
