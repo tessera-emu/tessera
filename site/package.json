@@ -13,7 +13,7 @@
     "@astrojs/starlight": "^0.43.4",
     "@fontsource-variable/inter": "^5.2.0",
     "@fontsource/chakra-petch": "^5.2.0",
-    "astro": "^7.5.3",
+    "astro": "^7.5.5",
     "sharp": "^0.35.6"
   }
 }
