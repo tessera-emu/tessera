@@ -23,7 +23,7 @@ export struct TouchControl { kind: string, label: string, x: float, y: float, wi
 // One key or controller button of a binding (`pad` for a controller's), or
 // the words between them (`sep`: "+", "or", "Not set").
 export struct BindChip { text: string, pad: bool, sep: bool }
-// A setting: `kind` says how to draw its value ("toggle", "choice", "step",
+// A setting: `kind` says how to draw its value ("toggle", "choice", "list",
 // "binding", "button", "slider" or ""), with a choice row's `choices`, a
 // binding's `chips` and a slider's `amount` (0-100).
 export struct SettingRow { label: string, value: string, steps: bool, kind: string, choices: [string], chips: [BindChip], amount: float }
@@ -774,28 +774,63 @@ component Fact inherits HorizontalLayout {
     Words { text: fact.value; font-weight: 600; horizontal-stretch: 0; }
 }
 
-// A small round arrow of a stepper.
+// An arrow beside a value.
 component Step inherits Rectangle {
     in property <string> icon;
     callback clicked;
-    width: 34 * S.p;
-    Rectangle {
-        height: 34 * S.p;
-        border-radius: 17 * S.p;
-        background: step-touch.has-hover ? Theme.muted.with-alpha(0.4) : Theme.raised;
-        Icon { name: root.icon; size: 16 * S.p; tint: Theme.text; }
-    }
+    width: 44 * S.p;
+    Icon { name: root.icon; size: 20 * S.p; tint: step-touch.has-hover ? Theme.text : Theme.muted; }
     step-touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// A value between its two arrows, which stay put whatever its length.
+// A value between its two arrows, which stay put whatever its length. The
+// value opens the list it's from.
 component Stepping inherits HorizontalLayout {
     in property <string> value;
     callback step(bool);
-    spacing: 12 * S.p;
+    callback open;
     Step { icon: "chevron-left"; clicked => { root.step(false); } }
-    Words { text: root.value; font-size: 16 * S.p; horizontal-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+    Rectangle {
+        horizontal-stretch: 1;
+        Words { width: 100%; height: 100%; text: root.value; font-size: 16 * S.p; horizontal-alignment: center; }
+        TouchArea { clicked => { root.open(); } }
+    }
     Step { icon: "chevron-right"; clicked => { root.step(true); } }
+}
+
+// A few choices side by side: a tap picks one.
+component Choices inherits Rectangle {
+    in property <[string]> options;
+    in property <string> value;
+    callback picked(int);
+    height: 40 * S.p;
+    border-radius: self.height / 2;
+    background: Theme.base;
+    HorizontalLayout {
+        for option[i] in root.options : Rectangle {
+            property <bool> on: option == root.value;
+            horizontal-stretch: 1;
+            min-width: option-text.preferred-width + 28 * S.p;
+            border-radius: self.height / 2;
+            background: on ? Theme.toggle-off : transparent;
+            option-text := Words { width: 100%; height: 100%; text: option; font-weight: on ? 600 : 500; color: on ? Theme.text : Theme.muted; horizontal-alignment: center; }
+            TouchArea { clicked => { root.picked(i); } }
+        }
+    }
+}
+
+// A number on its track, 0 to 100.
+component Slider inherits Rectangle {
+    in property <float> amount;
+    callback set(float);
+    Rectangle { height: 6 * S.p; border-radius: 3 * S.p; background: Theme.toggle-off; }
+    Rectangle { x: 0; height: 6 * S.p; width: parent.width * root.amount / 100; border-radius: 3 * S.p; background: Theme.text; }
+    Rectangle { x: (parent.width - self.width) * root.amount / 100; width: 20 * S.p; height: self.width; border-radius: self.width / 2; background: Theme.text; }
+    slide := TouchArea {
+        function follow() { root.set(clamp(self.mouse-x / self.width, 0, 1) * 100); }
+        moved => { self.follow(); }
+        clicked => { self.follow(); }
+    }
 }
 
 // The keys and buttons of a binding.
@@ -949,7 +984,10 @@ component SettingLine inherits Rectangle {
     callback select;
     callback step(bool);
     callback set(float);
-    property <bool> steps: setting.kind == "step" || setting.kind == "choice";
+    callback choose(int);
+    // Its choices or its slider, once selected: under the name on a narrow
+    // screen, across the row.
+    property <bool> wide-control: selected && (S.tall || S.small) && (setting.kind == "choice" || setting.kind == "slider");
     // Too many keys and buttons to go beside the name on a narrow screen.
     property <bool> long: setting.kind == "binding" && (S.tall || S.small) && setting.chips.length > 3;
     vertical-stretch: 0;
@@ -957,7 +995,7 @@ component SettingLine inherits Rectangle {
     background: selected || line.has-hover ? (carded ? Theme.raised.with-alpha(0.5) : Theme.surface) : transparent;
     line := TouchArea {
         clicked => {
-            if setting.kind == "toggle" || (root.selected && root.steps) { root.step(true); } else { root.select(); }
+            if setting.kind == "toggle" { root.step(true); } else { root.select(); }
         }
     }
     VerticalLayout {
@@ -971,33 +1009,25 @@ component SettingLine inherits Rectangle {
             if root.adds : Icon { name: "plus"; size: 24 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
             Words { text: setting.label; font-size: 17 * S.p; font-weight: 500; horizontal-stretch: 1; min-width: 0px; }
             if setting.kind == "toggle" : Toggle { on: setting.value == "On"; y: (parent.height - self.height) / 2; }
-            if root.steps : HorizontalLayout {
+            if setting.kind == "slider" && root.selected && !root.wide-control : Slider { width: 200 * S.p; amount: setting.amount; set(v) => { root.set(v); } }
+            if setting.kind == "choice" && root.selected && !root.wide-control : Choices {
                 horizontal-stretch: 0;
-                spacing: (S.tall ? 6 : 10) * S.p;
-                if root.selected : Step { icon: "chevron-left"; clicked => { root.step(false); } }
-                Words { text: setting.value; color: root.selected ? Theme.text : Theme.muted; font-size: 16 * S.p; max-width: (S.small || S.tall ? 150 : 210) * S.p; horizontal-alignment: right; }
-                if root.selected : Step { icon: "chevron-right"; clicked => { root.step(true); } }
+                y: (parent.height - self.height) / 2;
+                options: setting.choices;
+                value: setting.value;
+                picked(i) => { root.choose(i); }
             }
-            if setting.kind == "slider" : HorizontalLayout {
-                horizontal-stretch: 0;
-                spacing: 14 * S.p;
-                if root.selected : track := Rectangle {
-                    width: (S.small ? 110 : 160) * S.p;
-                    Rectangle { height: 6 * S.p; border-radius: 3 * S.p; background: Theme.raised; }
-                    Rectangle { x: 0; height: 6 * S.p; width: parent.width * setting.amount / 100; border-radius: 3 * S.p; background: Theme.text; }
-                    Rectangle { x: (parent.width - self.width) * setting.amount / 100; width: 20 * S.p; height: self.width; border-radius: self.width / 2; background: Theme.text; }
-                    slide := TouchArea {
-                        function follow() { root.set(clamp(self.mouse-x / self.width, 0, 1) * 100); }
-                        moved => { self.follow(); }
-                        clicked => { self.follow(); }
-                    }
-                }
-                Words { text: setting.value; color: root.selected ? Theme.text : Theme.muted; font-size: 16 * S.p; min-width: 48 * S.p; horizontal-alignment: right; }
-            }
+            // The choices say which it is when they're side by side.
+            if setting.kind == "slider" || setting.kind == "list" || (setting.kind == "choice" && !root.selected) : Words { text: setting.value; color: root.selected ? Theme.text : Theme.muted; font-size: 16 * S.p; horizontal-stretch: 0; min-width: setting.kind == "slider" ? 48 * S.p : 0px; max-width: (S.tall ? 170 : S.small ? 200 : 320) * S.p; horizontal-alignment: right; }
             if setting.kind == "binding" && !root.long : Chips { chips: setting.chips; }
             if root.state != "" : Icon { name: root.state == "ok" ? "check" : "alert"; size: 18 * S.p; tint: root.state == "ok" ? S.ok : Theme.focus; y: (parent.height - self.height) / 2; }
             if setting.kind == "" || setting.kind == "button" : Words { text: setting.value; color: root.state == "alert" ? Theme.text : Theme.muted; font-size: 16 * S.p; horizontal-stretch: 0; max-width: (S.tall ? 170 : S.small ? 200 : 320) * S.p; }
-            if root.opens : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+            if root.opens || setting.kind == "list" : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
+        }
+        if root.wide-control : VerticalLayout {
+            padding-bottom: 12 * S.p;
+            if setting.kind == "choice" : Choices { options: setting.choices; value: setting.value; picked(i) => { root.choose(i); } }
+            if setting.kind == "slider" : Slider { height: 40 * S.p; amount: setting.amount; set(v) => { root.set(v); } }
         }
         if root.long : HorizontalLayout {
             height: 42 * S.p;
@@ -1060,37 +1090,44 @@ component MenuLine inherits Rectangle {
         spacing: 12 * S.p;
         Words { text: entry.label; font-size: 18 * S.p; font-weight: 500; horizontal-stretch: 1; }
         Words { text: entry.detail; color: Theme.muted; horizontal-stretch: 0; max-width: 150 * S.p; }
+        if entry.icon == "check" : Icon { name: "check"; size: 20 * S.p; tint: Theme.focus; y: (parent.height - self.height) / 2; }
         if root.chevron : Icon { name: "chevron-right"; size: 18 * S.p; tint: Theme.muted; y: (parent.height - self.height) / 2; }
     }
     Ring { on: root.selected; radius: 14 * S.p; inside: true; }
     menu-touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// A menu: at the left of the screen, or from the bottom of an upright one.
+// A menu: at the left of the screen or, as a list of choices, in its middle;
+// from the bottom of an upright one.
 component Menu inherits Rectangle {
     in property <string> name;
     in property <string> about;
     in property <bool> back;              // it has a menu to go back to
     in property <string> leave: "Close";  // what B does without one
+    in property <bool> middle;
     in property <[MenuEntry]> entries;
     in property <int> item;
     callback picked(int);
     callback close;
     callback go-back;
     property <length> line-h: (S.small ? 44 : 50) * S.p + 2 * S.p;
-    property <length> head: (S.small ? 62 : 74) * S.p;
-    property <length> list-h: min(entries.length * line-h, self.height * (S.tall ? 0.7 : 1) - head - 40 * S.p - S.hints-h);
+    property <length> head: (middle ? 48 : S.small ? 62 : 74) * S.p;
+    property <bool> sized: S.tall || middle;      // as tall as what's in it
+    property <length> around: middle && !S.tall ? 28 * S.p + S.hints-h : 56 * S.p;
+    property <length> list-h: min(entries.length * line-h, self.height * (S.tall ? 0.7 : middle ? 0.9 : 1) - head - (sized ? around - S.hints-h : 40 * S.p) - S.hints-h);
     // The panel, for what's beside it.
-    out property <length> panel-w: S.tall ? self.width : (S.small ? 290 : 360) * S.p;
-    out property <length> panel-h: S.tall ? head + list-h + 56 * S.p : self.height;
+    out property <length> panel-w: S.tall ? self.width : (S.small ? (middle ? 380 : 290) : middle ? 480 : 360) * S.p;
+    out property <length> panel-h: sized ? head + list-h + around : self.height;
     panel := Rectangle {
-        x: 0;
-        y: root.height - self.height;
+        x: middle ? (root.width - self.width) / 2 : 0px;
+        y: middle && !S.tall ? (root.height - self.height) / 2 : root.height - self.height;
         width: panel-w;
         height: panel-h;
         background: Theme.panel;
-        border-top-left-radius: S.tall ? 24 * S.p : 0px;
-        border-top-right-radius: S.tall ? 24 * S.p : 0px;
+        border-top-left-radius: sized ? 24 * S.p : 0px;
+        border-top-right-radius: self.border-top-left-radius;
+        border-bottom-left-radius: middle && !S.tall ? 24 * S.p : 0px;
+        border-bottom-right-radius: self.border-bottom-left-radius;
         TouchArea { }
         if S.hints : HorizontalLayout {
             x: 32 * S.p;
@@ -1104,7 +1141,7 @@ component Menu inherits Rectangle {
         }
         Rectangle {
             x: 16 * S.p;
-            y: S.tall ? 28 * S.p : max(20 * S.p, (panel.height - S.hints-h - root.head - root.list-h) / 2);
+            y: S.tall ? 28 * S.p : middle ? 16 * S.p : max(20 * S.p, (panel.height - S.hints-h - root.head - root.list-h) / 2);
             width: panel.width - 32 * S.p;
             height: root.head + root.list-h;
             if root.back : Pill { x: 0; y: 0; quiet: true; icon: "chevron-left"; clicked => { root.go-back(); } }
@@ -1133,6 +1170,7 @@ component Menu inherits Rectangle {
                     }
                 }
                 changed at => { self.show-at(); }
+                init => { self.show-at(); }
                 for e[i] in root.entries : MenuLine {
                     x: 0;
                     y: i * root.line-h;
@@ -2148,6 +2186,7 @@ export component App inherits Window {
                         }
                         step(forward) => { root.settings-step(i, forward); }
                         set(v) => { root.settings-set(i, v); }
+                        choose(c) => { root.settings-choice(i, c); }
                       }
                        }
                       }
@@ -2170,7 +2209,7 @@ export component App inherits Window {
             if !in-rows : Hint { button: "A"; label: "Open"; }
             // The page says what A does on each of its rows, if anything.
             property <bool> says: listed && settings-title == "" && (tab == "About" || tab == "Folders" || tab == "BIOS files");
-            if in-rows && (!says || about-action != "") : Hint { button: "A"; label: says ? about-action : tab == "Systems" ? "Open" : settings-title == "Recordings" ? (settings-item > 0 ? "Play" : movie != "" ? "Stop" : "Record") : settings-title == "Link cable" && settings-item > 0 ? (settings-item == 1 ? "Pick" : "Connect") : settings-title == "Their game" ? (settings-item == 0 ? "Find" : "Pick") : tab == "Players" ? (settings-item < players.length ? "Edit" : settings-item == players.length ? "Add" : "Change") : tab == "Button names" ? "Choose" : "Change"; }
+            if in-rows && (!says || about-action != "") : Hint { button: "A"; label: says ? about-action : tab == "Systems" ? "Open" : settings-title == "Recordings" ? (settings-item > 0 ? "Play" : movie != "" ? "Stop" : "Record") : settings-title == "Link cable" && settings-item > 0 ? (settings-item == 1 ? "Pick" : "Connect") : settings-title == "Their game" ? (settings-item == 0 ? "Find" : "Pick") : tab == "Players" ? (settings-item < players.length ? "Edit" : settings-item == players.length ? "Add" : "Change") : tab == "Button names" || settings-rows[settings-item].kind == "list" ? "Choose" : "Change"; }
             if in-rows && (settings-bind-count > 0 || Theme.system-icon(settings-title).width > 0 || tab == "General" || tab == "Video" || tab == "Audio" || tab == "Button names") : Hint { button: "X"; key: "Delete"; label: "Default"; }
             // Not the first player, whose saves are Tessera's own folders;
             // nor Add a cheat, which is last, or a recording's first row.
@@ -2469,14 +2508,18 @@ export component App inherits Window {
                     if settings-item == 0 { root.settings-back-clicked(); } else { root.settings-row-clicked(0); }
                 } }
                 Words { text: current.label; font-size: 17 * S.p; font-weight: 600; horizontal-stretch: 1; }
-                if !S.tall : Stepping { width: (S.small ? 242 : 332) * S.p; value: current.value; step(on) => { root.settings-step(settings-item, on); } }
+                if current.kind == "slider" : Words { text: current.value; font-size: 16 * S.p; horizontal-stretch: 0; }
+                if !S.tall && current.kind == "slider" : Slider { width: (S.small ? 200 : 300) * S.p; amount: current.amount; set(v) => { root.settings-set(settings-item, v); } }
+                if !S.tall && current.kind != "slider" : Stepping { width: (S.small ? 242 : 332) * S.p; value: current.value; step(on) => { root.settings-step(settings-item, on); } open => { root.settings-row-clicked(settings-item); } }
             }
             // An upright screen has no room for both beside each other.
-            if S.tall : Stepping { height: 40 * S.p; value: current.value; step(on) => { root.settings-step(settings-item, on); } }
+            if S.tall && current.kind == "slider" : Slider { height: 40 * S.p; amount: current.amount; set(v) => { root.settings-set(settings-item, v); } }
+            if S.tall && current.kind != "slider" : Stepping { height: 40 * S.p; value: current.value; step(on) => { root.settings-step(settings-item, on); } open => { root.settings-row-clicked(settings-item); } }
             Words { text: settings-help; color: Theme.muted; font-size: 14 * S.p; wrap: word-wrap; overflow: clip; }
             if S.hints : HorizontalLayout {
                 alignment: end;
                 spacing: 24 * S.p;
+                if current.kind == "list" : Hint { button: "A"; label: "Choose"; }
                 Hint { button: "‹ ›"; label: "Change"; }
                 Hint { button: "Up / Down"; label: "Other settings"; }
                 Hint { button: "B"; label: "Back"; }
@@ -2815,6 +2858,7 @@ export component App inherits Window {
         TouchArea { clicked => { root.options-clicked(-1); } }
         Menu {
             name: options-game.title;
+            middle: options-game.system == "";    // a setting's choices
             about: options-game.detail == "" ? options-game.system : options-game.system + " · " + options-game.detail;
             entries: options;
             item: options-item;

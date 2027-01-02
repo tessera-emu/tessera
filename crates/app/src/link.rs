@@ -129,6 +129,9 @@ pub struct Link {
     partners: Vec<(Option<u32>, String)>,
 }
 
+/// What machines can be linked by.
+const LINKED_BY: [&str; 2] = ["Link cable", "Wireless Adapter"];
+
 /// A row of the Link cable page.
 #[derive(Clone, Copy, PartialEq)]
 enum Row {
@@ -291,6 +294,20 @@ fn others(st: &State, k: usize) -> Vec<Option<u32>> {
     [None].into_iter().chain(all.map(Some)).collect()
 }
 
+/// What row `i` can be set to, and which it is ([`choices`](super::choices)).
+pub fn row_choices(st: &State, i: usize) -> Option<(Vec<String>, usize)> {
+    match *page(st).get(i)? {
+        Row::By => Some((LINKED_BY.map(String::from).to_vec(), usize::from(wireless(st)))),
+        Row::Count => Some(((2..=most(st)).map(|n| n.to_string()).collect(), count(st) - 2)),
+        Row::Who(k) => {
+            let who = others(st, k);
+            let at = who.iter().position(|w| *w == st.link.players[k]).unwrap_or(0);
+            Some((who.into_iter().map(|id| id.map_or_else(|| "No profile".into(), |id| name(st, Some(id), k))).collect(), at))
+        }
+        Row::Game(_) | Row::Connect => None,
+    }
+}
+
 /// What to call the player `k` places past the first.
 fn name(st: &State, id: Option<u32>, k: usize) -> String {
     id.and_then(|id| st.players.get(id)).map_or_else(|| format!("Player {}", k + 2), |p| p.name.clone())
@@ -319,7 +336,7 @@ pub fn rows(st: &State) -> (Vec<Value>, String) {
     let rows = page
         .iter()
         .map(|row| match *row {
-            Row::By => step("Linked by", if wireless(st) { "Wireless Adapter" } else { "Link cable" }),
+            Row::By => step("Linked by", LINKED_BY[usize::from(wireless(st))]),
             Row::Count => step("Players", &count(st).to_string()),
             Row::Who(k) => step(&format!("{} player", PLACES[k]), &who(k)),
             Row::Game(k) => skin::setting_row("Their game", st.link.games[k].as_ref().map_or("The same game", |g| g.title.as_str()), false),

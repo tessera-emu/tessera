@@ -380,7 +380,7 @@ pub fn entries(page: Page, ctx: &Context) -> Vec<&'static Entry> {
 }
 
 /// A choice entry's choices, as (stored id, what the user reads).
-fn choices(entry: &Entry, ctx: &Context) -> Vec<(String, String)> {
+pub fn choices(entry: &Entry, ctx: &Context) -> Vec<(String, String)> {
     if entry.key == "skin" {
         // The built-in one, then the skins folder's.
         let mut all = vec![(String::new(), "Default".to_string())];

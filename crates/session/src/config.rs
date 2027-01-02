@@ -69,6 +69,9 @@ pub struct General {
     /// Ask GitHub at start whether a newer release of the channel is out
     /// (General › Check for updates). Dev builds never ask.
     pub check_updates: bool,
+    /// Look for new games at start, and watch the game folders (Folders ›
+    /// Look for new games). Off, only when asked.
+    pub find_games: bool,
     /// Setup hasn't been gone through on this device: it's shown at the
     /// next start.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -306,7 +309,7 @@ pub struct Profile {
 
 impl Default for General {
     fn default() -> Self {
-        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, pc_engine: false, mega_drive: false, check_updates: true, setup_pending: false }
+        Self { auto_resume: true, library_view: LibraryView::Grid, fps_counter: FpsCounter::Off, touch_speed_buttons: true, skin: None, theme: ThemeChoice::Dark, button_names: ButtonNames::Auto, search_keyboard: SearchKeyboard::Auto, system_icons: SystemIcons::Consoles, pc_engine: false, mega_drive: false, check_updates: true, find_games: true, setup_pending: false }
     }
 }
 
@@ -341,14 +344,15 @@ impl Config {
     }
 
     /// Take what every player shares from `main`, the first player's config:
-    /// the folders, the window, the sound's device and delay, and the update
-    /// check.
+    /// the folders, the window, the sound's device and delay, the update check
+    /// and the look for new games.
     pub fn share_from(&mut self, main: &Config) {
         self.paths = main.paths.clone();
         self.window = main.window.clone();
         self.audio.device = main.audio.device.clone();
         self.audio.latency_ms = main.audio.latency_ms;
         self.general.check_updates = main.general.check_updates;
+        self.general.find_games = main.general.find_games;
         self.general.setup_pending = main.general.setup_pending;
     }
 

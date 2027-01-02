@@ -634,11 +634,14 @@ enum Choice {
     SaveStates,
     Favorite,
     Settings,
+    /// Not a game's: a setting's choice, by its place in the list.
+    Value(usize),
 }
 
-/// A game's options, open over the screen.
+/// A game's options, or a setting's choices, open over the screen.
 pub struct Options {
-    /// Where the game is: the library can change under them.
+    /// Where the game is: the library can change under them. Empty for a
+    /// setting's choices.
     location: String,
     choices: Vec<Choice>,
     item: usize,
@@ -675,6 +678,7 @@ pub fn open_options(st: &mut State, ui: &ComponentInstance, entry: usize) {
                 Choice::Favorite if favorite => ("Remove from favorites", "star"),
                 Choice::Favorite => ("Add to favorites", "star"),
                 Choice::Settings => ("Settings for this game", "settings"),
+                Choice::Value(_) => ("", ""),
             };
             skin::menu_entry(label, "", icon)
         })
@@ -702,6 +706,17 @@ pub fn open_options(st: &mut State, ui: &ComponentInstance, entry: usize) {
     st.options_clicked = None;
     skin::set(ui, "options-game", game);
     skin::set(ui, "options-item", Value::Number(0.0));
+    skin::set(ui, "options", skin::model(rows));
+}
+
+/// Open the choices of the selected setting, `label`, on the one it has.
+pub fn open_choices(st: &mut State, ui: &ComponentInstance, label: &str, names: &[String], at: usize) {
+    let rows = names.iter().enumerate().map(|(i, n)| skin::menu_entry(n, "", if i == at { "check" } else { "" })).collect();
+    let item = at.min(names.len().saturating_sub(1));
+    st.options = Some(Options { location: String::new(), choices: (0..names.len()).map(Choice::Value).collect(), item });
+    st.options_clicked = None;
+    skin::set(ui, "options-game", skin::game(label, "", Default::default(), Default::default(), "", "", false, ""));
+    skin::set(ui, "options-item", Value::Number(item as f64));
     skin::set(ui, "options", skin::model(rows));
 }
 
@@ -757,6 +772,10 @@ pub fn options_input(
     let Some((choice, location)) = choice else {
         return;
     };
+    if let Choice::Value(c) = choice {
+        super::choices::choose(st, ui, st.settings_item, c, frame, now);
+        return show_settings(st, ui);
+    }
     let Some(entry) = st.entries.iter().position(|e| e.location == location) else {
         return;
     };
@@ -810,7 +829,7 @@ pub fn options_input(
                 show_settings(st, ui);
             }
         }
-        Choice::Play | Choice::Favorite => {}
+        Choice::Play | Choice::Favorite | Choice::Value(_) => {}
     }
 }
 

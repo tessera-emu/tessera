@@ -116,12 +116,18 @@ pub struct Param {
 impl Param {
     /// Move `value` one step, staying in range.
     pub fn step(&self, value: f32, forward: bool) -> f32 {
-        let step = if self.step > 0.0 {
-            self.step
-        } else {
-            (self.max - self.min) / 20.0
-        };
-        let v = if forward { value + step } else { value - step };
+        let step = self.by();
+        self.snap(if forward { value + step } else { value - step })
+    }
+
+    /// How far a step goes.
+    fn by(&self) -> f32 {
+        if self.step > 0.0 { self.step } else { (self.max - self.min) / 20.0 }
+    }
+
+    /// The nearest value on a step, in range.
+    pub fn snap(&self, v: f32) -> f32 {
+        let step = self.by();
         // Snap to the step's grid from the minimum, so repeated steps
         // don't drift (0.1 + 0.1 + 0.1 ...).
         let snapped = if step > 0.0 {

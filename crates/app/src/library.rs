@@ -71,6 +71,10 @@ pub trait GameFolders: Send + Sync {
     /// [`list`]: GameFolders::list
     fn changed(&self) -> bool;
 
+    /// Take the folders as they are for listed, without listing them: they
+    /// haven't changed then, and needn't be watched until they're listed.
+    fn leave(&self) {}
+
     /// How many folders there are.
     fn folder_count(&self) -> usize;
 
@@ -272,6 +276,13 @@ impl GameFolders for DirFolders {
         self.watch.seen.lock().unwrap().is_none() || self.watch.changed.load(Ordering::Relaxed)
     }
 
+    fn leave(&self) {
+        let mut seen = self.watch.seen.lock().unwrap();
+        let n = seen.as_ref().map_or(0, |s| s.0 + 1);
+        *seen = Some((n, Arc::default()));
+        self.watch.changed.store(false, Ordering::Relaxed);
+    }
+
     fn folder_count(&self) -> usize {
         self.roots.len()
     }
@@ -323,6 +334,11 @@ impl GameFolders for PickedAndPaths {
 
     fn changed(&self) -> bool {
         self.picked.changed() || self.dirs.changed()
+    }
+
+    fn leave(&self) {
+        self.picked.leave();
+        self.dirs.leave();
     }
 
     fn folder_count(&self) -> usize {
@@ -1360,6 +1376,15 @@ pub fn cached(paths: &Paths) -> Option<Vec<Entry>> {
     Some(known_games(files, &load_ids(&paths.library_ids)))
 }
 
+/// Whether the last scan got through every game it found, so that [`cached`]
+/// says all there is to say of them.
+pub fn all_read(paths: &Paths) -> bool {
+    let known = load_ids(&paths.library_ids);
+    load_list(&paths.library_cache).is_some_and(|files| {
+        files.iter().all(|f| known.get(&f.location).is_some_and(|k| k.size == f.size && k.modified == f.modified))
+    })
+}
+
 /// The games in `folders` as they are now, with what earlier reads of them
 /// found. Nothing is read, and nothing is kept.
 pub fn listed(folders: &dyn GameFolders, paths: &Paths) -> Vec<Entry> {
@@ -1902,7 +1927,7 @@ mod tests {
             &["roms/gb/game.gb", "roms/gb/other.zip", "roms/saturn/no.zip"],
         );
         let cache = Paths::new(&dir.join("config"), &dir.join("data"));
-        assert!(cached(&cache).is_none());
+        assert!(cached(&cache).is_none() && !all_read(&cache));
         let folders = Arc::new(DirFolders::new(vec![dir.join("roms")]));
         let scan = Scan::start(folders, cache.clone(), &[]);
         let mut entries = Vec::new();
@@ -1917,6 +1942,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let kept = cached(&cache).unwrap();
+        assert!(all_read(&cache));
+        // As when it's stopped before it has read them.
+        std::fs::remove_file(&cache.library_ids).unwrap();
+        assert!(!all_read(&cache));
         std::fs::remove_dir_all(&dir).unwrap();
         let titles = |e: &[Entry]| e.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
         assert_eq!(titles(&entries), ["game", "other"]);
@@ -1960,6 +1989,16 @@ mod tests {
             let _ = std::fs::create_dir(&later);
         };
         assert!(noticed(&make_later), "a missing folder appearing");
+
+        // Left as they are, they aren't watched until they're listed.
+        folders.leave();
+        for i in 100..110 {
+            add_game(i);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!folders.changed());
+        folders.list(&mut |_| {});
+        assert!(noticed(&|i| add_game(200 + i)), "watched again");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

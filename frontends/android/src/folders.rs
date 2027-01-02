@@ -155,6 +155,10 @@ impl GameFolders for SafFolders {
         }
     }
 
+    fn leave(&self) {
+        *self.listed_version.lock().unwrap() = self.version();
+    }
+
     fn folder_count(&self) -> usize {
         self.with_activity("folderCount", |env, activity| {
             env.call_method(activity, jni_str!("folderCount"), jni_sig!("()I"), &[])?

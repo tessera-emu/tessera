@@ -15,9 +15,9 @@ and how to keep saves on a card or a synced folder.
 Settings are in two files. `settings.toml` has the ones you'd want on every
 device: controls, picture, shaders, and the settings of each system and game.
 `config.toml` has the ones for this device only: the window, the sound device
-and its delay, whether to check for updates, and game folders that are only on
-this device. The second player and on have a `settings.toml` in
-`players/<number>`.
+and its delay, whether to check for updates and to look for new games, and game
+folders that are only on this device. The second player and on have a
+`settings.toml` in `players/<number>`.
 
 Up to version 0.4.0, everything was in `config.toml`. Tessera splits it at the
 first start and keeps the old one as `config.toml.bak`.
@@ -100,6 +100,12 @@ Settings → Folders lists the game folders, and adds and removes them
 folder](#moving-the-tessera-folder), and **Go through setup** asks where
 everything is, as at the first start.
 
+Tessera looks for new games when it starts, and follows changes to your folders
+while it runs. With a slow card or network folder, set **Look for new games** in
+Settings → Folders to "Only when I ask". **Look for games now** then finds games
+you added, and drops those you removed. A folder you add is looked through
+either way.
+
 Settings → BIOS files does the same for the BIOS folders, and lists each
 system's files: found, missing, or optional.
 
@@ -111,7 +117,7 @@ On Android, **Add a BIOS folder** opens the folder picker at the `BIOS` folder
 beside your games, if there is one (a handheld's card often has `BIOS` beside
 `ROMs`); pick the folder your BIOS files are in, whatever it's called. It's used
 where it is: Tessera finds files by name in it and two levels of folders inside,
-and looks through it again each time it starts. A folder called `bios` inside a
+and looks through it again each time it looks for games. A folder called `bios` inside a
 game folder works the same way. Tessera's own folder,
 `Android/data/io.github.tessera_emu.tessera/files/bios`, comes first; a file
 manager or `adb push` reaches it.
@@ -131,9 +137,8 @@ folder = 'D:\Sync\Tessera'  # the Tessera folder
 `beside_games` and `game_data`, from 0.4.0 and before, still work: the folder
 they name becomes the Tessera folder the first time this version starts.
 
-Game folders are used alongside any given on the command line. The
-library follows changes to them while the app runs. They're searched two
-levels deep, and two more inside a folder named for a system as
+Game folders are used alongside any given on the command line. They're searched
+two levels deep, and two more inside a folder named for a system as
 [ES-DE](https://es-de.org) names them (`gb`, `gbc`, `psx`). A `bios` folder beside
 those, or beside the game folder itself (a card's `ROMs` and `BIOS`), is
 searched for firmware without being added.

@@ -176,7 +176,11 @@ Controls heading), `"pad"` (a card on the Button names page: `choices[0]` is the
 `Theme.glyphs` it shows, `choices[1]` is `"on"` for the one chosen, `label`
 names it and `value` says what tells it apart; Left, Right, Up and Down move
 through the cards four to a row, or two to a row in a skin with `places`) or `""` (a value to open or act
-on). A chip is a key
+on). A skin with `places` gets `"list"` instead of `"step"`: more choices
+than fit side by side. A, or a tap on the row, opens them in `options`, where
+`options-game.title` is the setting's name, its `system` is empty, and the
+choice it has now has the icon `"check"`. Every number is a `"slider"` there,
+with `amount` at its share of the range. A chip is a key
 (`pad` false) or a controller button (`pad` true); `sep` marks the words
 between chips: "+" in a combo, "or" between a hotkey's alternatives, and
 "Not set".
